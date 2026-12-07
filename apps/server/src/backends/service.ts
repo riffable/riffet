@@ -551,9 +551,11 @@ export class NativeBackendService {
   }
 
   dispatchHold(session: Session): 'attention' | 'turn_running' | null | undefined {
-    const backendId = backendIdOf(session);
-    if (this.unavailable(backendId)) return undefined;
-    return this.registry.require(backendId).dispatchHold?.(session);
+    try {
+      return this.registry.get(backendIdOf(session))?.dispatchHold?.(session, this.host);
+    } catch {
+      return undefined;
+    }
   }
 
   status(sessionId: string): NativeStatus {

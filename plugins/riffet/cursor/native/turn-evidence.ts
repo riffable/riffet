@@ -53,8 +53,7 @@ export class CursorTurnEvidence {
   clear(): void { this.stoppedLiveSteps.clear(); }
 
   /** A checkpoint seals a step while the same protocol stream can still be running. */
-  activeLiveTurn(session: AgentSessionView): CursorLiveStep | undefined {
-    const step = session.nativeSessionId ? this.deps.live?.read(session.nativeSessionId) : undefined;
+  activeLiveTurn(session: AgentSessionView, step = session.nativeSessionId ? this.deps.live?.read(session.nativeSessionId) : undefined): CursorLiveStep | undefined {
     if (!step) return undefined;
     if (step.turnEnds) return this.openUnstopped(session.id, step) ? step : undefined;
     return !step.sealed && this.stoppedLiveSteps.get(session.id) !== step.step ? step : undefined;

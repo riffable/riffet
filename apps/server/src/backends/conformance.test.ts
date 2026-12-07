@@ -23,6 +23,7 @@ import { PluginRegistry } from '../plugins/registry.js';
 import { RiffetMcpService } from '../riffet-mcp/service.js';
 import { restartObservation } from '../session-identity.js';
 import { Store } from '../store.js';
+import { TranscriptIngest } from '../sync/ingest.js';
 import { ChatBackendAdapter } from './chat/index.js';
 import { ClaudeBackendAdapter } from './claude/index.js';
 import { traexFlavor } from './codex/flavors.js';
@@ -349,6 +350,8 @@ describe('backend conformance suite', () => {
       registry,
     });
     const journalFeed = new JournalFeed(store.journal);
+    const ingest = new TranscriptIngest({ journal: store.journal, source: id => service.transcriptSource(id) });
+    service.attachIngest(ingest, journalFeed);
     const dispatchBackend = {
       ...new DispatchFeed({ service, feed: journalFeed, store }).backend(),
       supportsTargetedStop: (session: Session) => service.supportsTargetedStop(session),
@@ -365,6 +368,8 @@ describe('backend conformance suite', () => {
 
     cleanups.push(async () => {
       await dispatcher.close();
+      ingest.close();
+      journalFeed.close();
       await service.closeAll();
       store.close();
     });

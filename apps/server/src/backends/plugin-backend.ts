@@ -1,5 +1,5 @@
 import type {
-  AgentBackend, AgentContext, AgentControlMessage, AgentDelivery, AgentDispatchBinding, AgentEvent, AgentHost, AgentProfile, AgentReservation, AgentRunRef, AgentSessionView,
+  AgentBackend, AgentContext, AgentControlMessage, AgentDelivery, AgentDispatchBinding, AgentDispatchHold, AgentEvent, AgentHost, AgentInterruptOutcome, AgentProfile, AgentReservation, AgentRunRef, AgentSessionView,
   AgentTerminalView, AgentTranscript, AgentTranscriptBatch, AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
 import { basename } from 'node:path';
@@ -14,7 +14,7 @@ import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, source
 import { isWarmupTerminal, warmupOf, type WarmupTerminalInfo } from '../terminal/service.js';
 import type {
   NativeBackendAvailability, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendProfileConfig, NativeBackendSendRequest,
-  NativeControlMessage, NativeDispatchBinding, NativeDriverAdmin, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativeShareReadOptions, NativeShareTranscript,
+  NativeControlMessage, NativeDispatchBinding, NativeDriverAdmin, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativeInterruptOutcome, NativeShareReadOptions, NativeShareTranscript,
 } from './types.js';
 
 /*
@@ -80,6 +80,28 @@ const projectView = (project: Project) => ({
   ...(project.mainSessionId !== undefined ? { mainSessionId: project.mainSessionId } : {}),
   ...(project.agentMemberId !== undefined ? { agentMemberId: project.agentMemberId } : {}),
 });
+
+/** Only the core driver can report that the outcome is already journaled. */
+function interruptOutcome(outcome: AgentInterruptOutcome): NativeInterruptOutcome {
+  const { kind, turnId, nativeSessionId } = outcome;
+  const target = {
+    ...(turnId !== undefined ? { turnId } : {}),
+    ...(nativeSessionId !== undefined ? { nativeSessionId } : {}),
+  };
+  switch (kind) {
+    case 'interrupted':
+    case 'input_retracted':
+      return { kind, ...target };
+    case 'already_ended':
+      return {
+        kind, ...target,
+        ...(outcome.status !== undefined ? { status: outcome.status } : {}),
+        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+      };
+    default:
+      throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The plugin returned an unknown stop outcome', 409);
+  }
+}
 
 const runRef = (run: Run): AgentRunRef => ({
   id: run.id, sessionId: run.sessionId, commandId: run.commandId, state: run.state,
@@ -446,15 +468,32 @@ export class PluginBackendDriver implements NativeBackendDriver {
     } finally { if (guard) this.stopGuards.delete(request.session.id); }
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<void> {
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<NativeInterruptOutcome | void> {
     if (!this.backend.interrupt) throw new AppError('NATIVE_STOP_UNSUPPORTED', `${this.label} cannot stop a running turn from here`, 409);
     if (options?.beforeWrite) this.stopGuards.set(session.id, options.beforeWrite);
     try {
-      await this.backend.interrupt(this.hostFor(host), this.context(host, session, profile), {
+      const { onConfirmed } = options ?? {};
+      const outcome = await this.backend.interrupt(this.hostFor(host), this.context(host, session, profile), {
         ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
         ...(options?.expectedStop ? { expectedStop: options.expectedStop } : {}),
+        ...(onConfirmed ? { onConfirmed: (confirmed: AgentInterruptOutcome) => onConfirmed(interruptOutcome(confirmed)) } : {}),
       });
+      if (outcome !== undefined) return interruptOutcome(outcome);
     } finally { this.stopGuards.delete(session.id); }
+  }
+
+  dispatchHold(session: Session, host?: NativeBackendHost): AgentDispatchHold {
+    if (this.retired || !host) return undefined;
+    try {
+      if (!this.backend.dispatchHold) return undefined;
+      const profile = host.getProfile?.(session);
+      if (!profile || profile.backendId !== this.id) return undefined;
+      const hold = this.backend.dispatchHold(this.hostFor(host), this.context(host, session, profile));
+      if (hold === 'attention' || hold === 'turn_running' || hold === null) return hold;
+    } catch {
+      // Missing context or plugin evidence leaves admission to the core's status checks.
+      return undefined;
+    }
   }
 
   respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: Parameters<NativeBackendDriver['respond']>[3]): Promise<NativeInteractionResult> {

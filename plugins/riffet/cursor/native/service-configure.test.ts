@@ -650,6 +650,27 @@ describe('NativeService deferring a switch asked for mid-turn', () => {
     expect(session().configPending).toBe(false);
   });
 
+  it('applies pending settings before the admitted run writes, even if it got the session lock first', async () => {
+    const { service, session, screens, created, inFlight } = watchHarness(busyScreen);
+    await service.refreshStatus(session().id);
+    await service.configure(session(), { approval: 'unrestricted' });
+    expect(session().configPending).toBe(true);
+    inFlight.push({ ...sentRun, delivery: 'preparing' });
+    screens.value = idleScreen;
+    await service.refreshStatus(session().id);
+
+    // The new turn appeared after the idle observation and before the preparing run tried to relaunch.
+    screens.value = busyScreen;
+    await expect(service.applyConfigBeforeDispatch(session().id, sentRun.id)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    expect(created).toEqual([]);
+
+    screens.value = idleScreen;
+    await expect(service.applyConfigBeforeDispatch(session().id, sentRun.id)).resolves.toMatchObject({
+      terminalId: 'terminal-2', approval: 'unrestricted', configPending: false,
+    });
+    expect(created).toHaveLength(1);
+  });
+
   it('applies the deferred relaunch under the session lock and re-checks for a delivery that took the lock first', async () => {
     const { service, session, screens, created, stopped, inFlight, locks, lockGate } = watchHarness(busyScreen);
     service.subscribe(session().id, () => undefined);

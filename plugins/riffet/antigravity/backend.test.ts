@@ -61,6 +61,7 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
     screen.mockResolvedValue(text);
     await poll(h, f.runtime);
     expect(f.runtime.status, name).toMatchObject(setup);
+    expect(f.backend.dispatchHold(f.host, f.context), name).toBe('attention');
   }
   vi.mocked(required).mockImplementationOnce(realRequired);
   await expect(f.backend.send(f.host, {
@@ -76,11 +77,13 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
   await f.status({ conversation_id: conversationId, agent_state: 'initializing' });
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('starting');
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
   expect(f.runtime.status.requiredAction).toBeUndefined();
   expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
   await f.status({ conversation_id: conversationId, agent_state: 'idle' });
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('idle');
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(f.runtime.status.requiredAction).toBeUndefined();
 });
 
@@ -263,6 +266,45 @@ async function fixture() {
   return { backend, runtime, host, context, session, root, geminiDir, bridgeDir, cwd, pending, saved, emitEvent, emit, status, hook };
 }
 
+it('holds dispatch for native activity and restarts, and defers offline admission to the core', async () => {
+  const { backend, runtime, host, context, session } = await fixture();
+  const hold = () => backend.dispatchHold(host, context);
+  expect(hold()).toBeUndefined();
+  hub(backend).runtimes.set(session.id, runtime);
+  expect(hold()).toBeNull();
+
+  runtime.status.phase = 'busy';
+  expect(hold()).toBe('turn_running');
+  runtime.status.requiredAction = { reason: 'terminal', target: 'terminal' };
+  expect(hold()).toBe('attention');
+  delete runtime.status.requiredAction;
+  runtime.status.phase = 'idle';
+  runtime.cancelling = true;
+  expect(hold()).toBe('turn_running');
+  runtime.cancelling = false;
+  runtime.applying = true;
+  expect(hold()).toBe('turn_running');
+  runtime.applying = false;
+  runtime.appearancePending = true;
+  expect(hold()).toBe('turn_running');
+  runtime.appearancePending = false;
+
+  context.session.configRevision = 2;
+  context.session.configPending = true;
+  runtime.launch.configRevision = 1;
+  expect(hold()).toBe('turn_running');
+  runtime.configBlocked = 'draft';
+  expect(hold()).toBe('attention');
+  runtime.launch.configRevision = 2;
+  expect(hold()).toBeNull();
+
+  runtime.status = { phase: 'offline', connection: { state: 'disconnected' } };
+  expect(hold()).toBeUndefined();
+  runtime.status = { phase: 'idle', connection: { state: 'connected' } };
+  runtime.stopped = true;
+  expect(hold()).toBeUndefined();
+});
+
 it('shows the launch’s confirmed Auto fallback during edit approval and clears it when the CLI confirms a new mode', async () => {
   const f = await fixture();
   const h = hub(f.backend);
@@ -360,17 +402,22 @@ it('tracks the newest Antigravity execution when steps of an older execution out
   f.runtime.rpc.call.mockImplementationOnce(async () => f.status({ conversation_id: conversationId, agent_state: 'idle' }));
   const screen = vi.fn(async () => '');
   vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) => body({ screen, paste: vi.fn(), keys: vi.fn() }));
+  const outcome = { kind: 'interrupted', turnId: 'current', nativeSessionId: conversationId };
+  const onConfirmed = vi.fn();
   screen.mockImplementationOnce(async () => {
     expect(f.runtime.snapshot).toBe(stopped);
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
     return '';
   });
-  await f.backend.interrupt(f.host, f.context);
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual(outcome);
   expect(f.runtime.rpc.call).toHaveBeenCalledWith('CancelCascadeInvocation', { cascadeId: conversationId, killBackgroundTasks: true });
   expect(f.runtime.status.activeTurn).toBeUndefined();
 
   // After a restart, even the last executor may be absent while agy accepts input.
   f.runtime.rpc.snapshot.mockResolvedValue(idleBeforeEnd);
-  await f.backend.interrupt(f.host, f.context);
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toEqual({
+    kind: 'already_ended', turnId: 'current', nativeSessionId: conversationId,
+  });
   expect(f.runtime.status.activeTurn).toBeUndefined();
 
   f.host.transcript.endTurn = vi.fn(async () => {});
@@ -390,6 +437,34 @@ it('tracks the newest Antigravity execution when steps of an older execution out
     f.session.id, 'current', 'interrupted', expect.any(String), 'Antigravity terminal exited',
   );
   f.runtime.stream?.abort();
+});
+
+it.each(['before cancellation', 'before a successor'])('preserves an Antigravity failure recorded %s', async timing => {
+  const f = await fixture();
+  const failed = snapshot([user('failed', 0, 'request')]);
+  failed.executors = [{
+    executionId: 'failed', lastStepIdx: 0, terminationReason: 'EXECUTOR_TERMINATION_REASON_ERROR',
+    executionError: 'The model request failed',
+  }];
+  await f.status({ conversation_id: conversationId, agent_state: 'working' });
+  if (timing === 'before a successor') {
+    f.runtime.rpc.snapshot.mockResolvedValueOnce({ ...failed, executors: [], status: 'CASCADE_RUN_STATUS_RUNNING' });
+    f.runtime.rpc.snapshot.mockResolvedValue({
+      ...failed, steps: [...failed.steps, user('successor', 1, 'another request')], status: 'CASCADE_RUN_STATUS_RUNNING',
+    });
+  } else {
+    f.runtime.rpc.snapshot.mockResolvedValue(failed);
+    f.runtime.rpc.call.mockImplementationOnce(async () => f.status({ conversation_id: conversationId, agent_state: 'idle' }));
+  }
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => '', paste: vi.fn(), keys: vi.fn() }));
+
+  const onConfirmed = vi.fn();
+  const outcome = {
+    kind: 'already_ended', turnId: 'failed', nativeSessionId: conversationId, status: 'failed', error: 'The model request failed',
+  };
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual(outcome);
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
 });
 
 it('lists home skills only for the default Gemini root and gives its native skills precedence', async () => {
@@ -896,7 +971,9 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
   // Case 1: terminal already exited before interrupt ran.
   vi.mocked(required).mockClear();
   vi.mocked(f.host.terminals.get).mockResolvedValueOnce({ id: 'terminal', state: 'exited', epoch: 1 });
-  await expect(f.backend.interrupt(f.host, f.context)).resolves.toBeUndefined();
+  const onConfirmed = vi.fn();
+  await expect(f.backend.interrupt(f.host, f.context, { onConfirmed })).resolves.toEqual({ kind: 'already_ended' });
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'already_ended' });
   expect(required).not.toHaveBeenCalled();
 
   // Case 2: runtime is alive and idle with no bound cascade and an unsubmitted residual draft.
@@ -922,7 +999,9 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
     } as any),
   );
 
-  await expect(runFake(f.backend.interrupt(f.host, f.context))).resolves.toBeUndefined();
+  onConfirmed.mockClear();
+  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).resolves.toEqual({ kind: 'input_retracted' });
+  expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'input_retracted' });
   expect(pressedKeys.flat()).not.toContain('C-c');
   expect(pressedKeys.flat()).toContain('C-u');
   expect(f.runtime.rpc.call).not.toHaveBeenCalled();
@@ -933,7 +1012,8 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
   await f.status({ conversation_id: '', agent_state: 'initializing' });
   f.runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
   f.runtime.rpc = undefined as any;
-  await expect(f.backend.interrupt(f.host, f.context)).resolves.toBeUndefined();
+  vi.mocked(required).mockRejectedValueOnce(f.host.error('CLI_BUSY', 'Antigravity is not ready', 409));
+  await expect(f.backend.interrupt(f.host, f.context)).resolves.toEqual({ kind: 'already_ended' });
   expect(f.host.terminals.interact).not.toHaveBeenCalled();
 });
 

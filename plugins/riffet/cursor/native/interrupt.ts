@@ -1,6 +1,7 @@
-import type { NativeStopRequest } from '@contracts';
+import type { NativeStopRequest, NativeTurnTarget } from '@contracts';
 import { AppError } from '@riffet/plugin-api/kit';
-import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
+import type { AgentInterruptOutcome, AgentSessionView, AgentStopOptions, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
+import { cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import { clearComposerInput, leaveSubview } from './input-delivery.js';
 import type { CursorLiveStep } from './live.js';
@@ -19,9 +20,7 @@ const CURSOR_INTERRUPT_OPEN_GRACE_MS = 2_000;
 /** "Press Ctrl+C again to exit" stays up for about two seconds (2026.10.01); a press inside it quits. */
 const CURSOR_EXIT_WINDOW_MS = 3_000;
 
-export interface InterruptOptions {
-  clearPrompt?: boolean;
-  expectedStop?: NativeStopRequest;
+export interface InterruptOptions extends AgentStopOptions {
   beforeWrite?: (allowEnded?: boolean) => void | Promise<void>;
 }
 
@@ -31,6 +30,8 @@ export interface InterruptEvidence {
   refreshTurnIdentity(session: AgentSessionView, expectedStop?: NativeStopRequest): void;
   activeLiveTurn(session: AgentSessionView): CursorLiveStep | undefined;
   hasOpenTurn(session: AgentSessionView, live: CursorLiveStep | undefined): boolean;
+  activeTurn(session: AgentSessionView): NativeTurnTarget | undefined;
+  recordedOutcome(sessionId: string, target: NativeTurnTarget): AgentTurnStatus | undefined;
 }
 
 /**
@@ -42,7 +43,31 @@ export interface InterruptEvidence {
  * Ctrl+C again to exit", during which a second one quits the CLI. So the stop waits for the hint,
  * and a press that did not take is repeated once, after the exit window has closed.
  */
-export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvidence, session: AgentSessionView, id: string, options: InterruptOptions): Promise<void> {
+export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvidence, session: AgentSessionView, id: string, options: InterruptOptions): Promise<AgentInterruptOutcome> {
+  const nativeSessionId = options.expectedStop?.nativeSessionId || session.nativeSessionId;
+  let turnId = options.expectedStop?.turnId;
+  let sawTurn = Boolean(turnId);
+  const rememberTurn = (current: AgentSessionView, live = evidence.activeLiveTurn(current)) => {
+    const active = evidence.activeTurn(current);
+    sawTurn ||= Boolean(active || live);
+    if (nativeSessionId && current.nativeSessionId === nativeSessionId) {
+      turnId ??= active?.nativeSessionId === nativeSessionId ? active.turnId : live?.turn;
+    }
+  };
+  rememberTurn(session);
+  let outcome: AgentInterruptOutcome | undefined;
+  const confirm = (kind: AgentInterruptOutcome['kind']) => {
+    if (outcome) return outcome;
+    const chat = nativeSessionId ? { nativeSessionId } : {};
+    const turn = turnId ? { turnId } : {};
+    const status = kind === 'already_ended' && nativeSessionId && turnId
+      ? evidence.recordedOutcome(session.id, { nativeSessionId, turnId }) : undefined;
+    outcome = kind === 'input_retracted' ? { kind, ...chat }
+      : kind === 'interrupted' ? { kind, ...chat, ...turn }
+      : { kind, ...chat, ...turn, ...(status && status !== 'interrupted' ? { status } : {}) };
+    options.onConfirmed?.(outcome);
+    return outcome;
+  };
   const checkBeforeWrite = async (allowEnded?: boolean) => {
     if (options.expectedStop) evidence.refreshTurnIdentity(port.getSession(session.id), options.expectedStop);
     await options.beforeWrite?.(allowEnded);
@@ -61,16 +86,17 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
       deadline += moved;
     }
   };
-  let sentInterrupt = false, dismissed = false, idleSamples = 0, clearingPrompt = false, confirmed = false;
+  let sentInterrupt = false, dismissed = false, idleSamples = 0, clearingPrompt = false;
+  const confirmTurn = () => confirm(sentInterrupt || dismissed ? 'interrupted' : 'already_ended');
   let presses = 0, pressedAt = 0, feedbackSent = false;
   let idleOpenSince: number | undefined;
   const retryable = new Set(['TERMINAL_INTERACTION_BUSY', 'TERMINAL_INTERACTION_STALE', 'TERMINAL_DETACHED']);
   for (;;) {
     const initial = await port.terminals.get(id);
-    if (initial.state === 'exited') { confirmed = true; break; }
+    if (initial.state === 'exited') return confirmTurn();
     if (Date.now() >= deadline) break;
     try {
-      await port.terminals.interact(id, async control => {
+      return await port.terminals.interact(id, async control => {
         for (;;) {
           // The read after a sleep that crossed the deadline is the final probe: it can confirm
           // idle, and it does not press another key.
@@ -92,45 +118,59 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
               if (options.expectedStop) evidence.refreshTurnIdentity(current, options.expectedStop);
               const live = evidence.activeLiveTurn(current);
               const openTurn = !sentInterrupt && !dismissed && evidence.hasOpenTurn(current, live);
+              if (!sentInterrupt && !dismissed) rememberTurn(current, live);
+              sawTurn ||= openTurn;
               if (openTurn) idleOpenSince ??= Date.now();
               else idleOpenSince = undefined;
               const waitingForOpenTurn = openTurn && (live || Date.now() - idleOpenSince! < CURSOR_INTERRUPT_OPEN_GRACE_MS);
               // After input, require two observations so an intermediate paint is not a stop receipt.
               if (!waitingForOpenTurn && ((!sentInterrupt && !dismissed) || ++idleSamples >= 2)) {
+                const retractingDraft = options.clearPrompt && !sawTurn && !sentInterrupt && !dismissed
+                  && Boolean(cursorPromptBar(screen!)) && !cursorPromptBarEmpty(screen!);
+                if (!outcome && options.expectedStop) await checkBeforeWrite(true);
+                const turnOutcome = retractingDraft ? undefined : confirmTurn();
                 if (options.clearPrompt) {
                   // Clearing mutates the CLI's draft. If the lease changes during that operation,
                   // leave it for a deliberate retry instead of risking new browser text.
                   clearingPrompt = true;
                   await checkBeforeWrite(true);
-                  await clearComposerInput(control, screen!, () => checkBeforeWrite(true));
+                  const empty = await clearComposerInput(control, screen!, () => checkBeforeWrite(true));
+                  if (retractingDraft) {
+                    if (!empty) throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the draft was cleared; try again shortly', 409);
+                    return confirm('input_retracted');
+                  }
                 }
-                return;
+                return turnOutcome!;
               }
             }
           } else if (!overdue) {
             idleSamples = 0;
             idleOpenSince = undefined;
             const controls = parsed?.phase === 'busy' ? turnControls(screen!) : undefined;
+            sawTurn ||= Boolean(controls);
             if (controls?.stoppable && (presses === 0 || (presses < 2 && Date.now() - pressedAt >= CURSOR_EXIT_WINDOW_MS))) {
               // Count the press before awaiting the key: a stale post-write lease error must not
               // turn into an extra Ctrl+C that could land inside the exit window.
+              await checkBeforeWrite();
+              if (!sentInterrupt && !dismissed) rememberTurn(port.getSession(session.id));
               sentInterrupt = true;
               presses += 1;
               pressedAt = Date.now();
-              await checkBeforeWrite();
               await control.keys(['C-c']);
             } else if (screen && parsed?.phase === 'attention' && cursorFeedbackPrompt(screen)) {
               // Esc on an approval opens the CLI's feedback box, and a second Esc backs out into
               // the approval again. Enter with nothing typed skips the command and frees the CLI.
               if (!feedbackSent) {
+                await checkBeforeWrite();
+                if (!sentInterrupt && !dismissed) rememberTurn(port.getSession(session.id));
                 feedbackSent = true;
                 dismissed = true;
-                await checkBeforeWrite();
                 await control.keys(['Enter']);
               }
             } else if (screen && parsed?.phase === 'attention' && !dismissed && await port.dialogs.current(session.id)) {
-              dismissed = true;
               await checkBeforeWrite();
+              if (!sentInterrupt) rememberTurn(port.getSession(session.id));
+              dismissed = true;
               await control.keys(['Escape']);
             }
           } else {
@@ -141,15 +181,13 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
           await pause(150);
         }
       });
-      confirmed = true;
-      break;
     } catch (error) {
       // A target guard refusal remains authoritative even if a replacement process exited.
       if (error instanceof AppError && error.code === 'NATIVE_STOP_TARGET_CHANGED') throw error;
       // A browser claim/release may change the control epoch during an observation. Retry only
       // before draft cleanup; a sent Ctrl+C is remembered and never repeated across leases.
       const latest = await port.terminals.get(id).catch(() => undefined);
-      if (latest?.id === id && latest.state === 'exited') { confirmed = true; break; }
+      if (latest?.id === id && latest.state === 'exited') return confirmTurn();
       const code = error instanceof AppError ? error.code : '';
       if (clearingPrompt || !retryable.has(code)) throw error;
       idleSamples = 0;
@@ -158,9 +196,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
       await pause(80);
     }
   }
-  if (!confirmed) {
-    const latest = await port.terminals.get(id).catch(() => undefined);
-    if (latest?.id === id && latest.state === 'exited') confirmed = true;
-  }
-  if (!confirmed) throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the turn stopped; try again shortly', 409);
+  const latest = await port.terminals.get(id).catch(() => undefined);
+  if (latest?.id === id && latest.state === 'exited') return confirmTurn();
+  throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the turn stopped; try again shortly', 409);
 }

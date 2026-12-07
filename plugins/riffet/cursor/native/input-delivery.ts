@@ -163,9 +163,9 @@ export async function leaveSubview(control: AgentTerminalControl, screen: string
  * writes and poll for the bar to repaint between them (bounded, never failing closed with
  * `CLI_INPUT_NOT_EMPTY`) so `\x15` is consumed before the paste is written.
  */
-export async function clearComposerInput(control: AgentTerminalControl, initial: string, beforeWrite?: () => void | Promise<void>): Promise<void> {
+export async function clearComposerInput(control: AgentTerminalControl, initial: string, beforeWrite?: () => void | Promise<void>): Promise<boolean> {
   if (!initial || parseScreen(initial).phase !== 'idle') throw new AppError('CLI_BUSY', 'The CLI input is not ready yet', 409);
-  if (cursorPromptBarEmpty(initial)) return;
+  if (cursorPromptBarEmpty(initial)) return true;
   await beforeWrite?.();
   await control.keys(['C-u']);
   const afterCu = await waitForClearStep(control, initial, CURSOR_CLEAR_WAIT_MS);
@@ -179,6 +179,7 @@ export async function clearComposerInput(control: AgentTerminalControl, initial:
       : CURSOR_CLEAR_SETTLE_MS;
   const after = await waitForClearStep(control, afterCu ?? initial, ckTimeout);
   if (!after || parseScreen(after).phase !== 'idle') throw new AppError('CLI_BUSY', 'The CLI input is not ready yet', 409);
+  return cursorPromptBarEmpty(after);
 }
 
 /** Wait up to `timeoutMs` for an editing key to change or empty the prompt bar (or leave idle). */

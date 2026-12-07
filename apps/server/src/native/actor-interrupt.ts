@@ -258,7 +258,8 @@ function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest, 
     const native = run.native;
     if (!native || native.delivery === 'queued' || native.queueReleasedAt) return false;
     if (!stop) return true;
-    if (native.nativeSessionId !== stop.nativeSessionId) return false;
+    const preparing = native.delivery === 'preparing' && !native.nativeSessionId && !stop.turnId;
+    if (!preparing && (native.nativeSessionId ?? '') !== stop.nativeSessionId) return false;
     if (runId !== undefined) return true;
     if (stop.terminalId !== undefined && native.terminalId !== undefined && native.terminalId !== stop.terminalId) return false;
     if (stop.turnId === undefined) return true;
@@ -285,7 +286,7 @@ function stopTurnIds(deps: ActorControlDeps, sessionId: string, receipt: StopRec
 
 function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, events: NativeWorkbenchEvent[], turnIds: string[]): boolean {
   const nativeId = receipt.request.nativeSessionId;
-  const journalBacked = deps.traits(deps.store.getSession(sessionId).backendId).statusFromJournalTurns;
+  const statusFromJournalTurns = deps.traits(deps.store.getSession(sessionId).backendId).statusFromJournalTurns;
   return turnIds.some(turnId => {
     const key = turnKey(nativeId, turnId);
     const outcome = (event: NativeWorkbenchEvent) => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type)
@@ -294,7 +295,7 @@ function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopRecei
     const pending = deps.pendingTurnOutcomes.get(key);
     const precise = events.filter(outcome);
     if (pending && outcome(pending)) precise.push(pending);
-    if (precise.length) return precise.some(event => !journalBacked || event.data.turnEndStatus !== 'interrupted');
+    if (precise.length) return precise.some(event => !statusFromJournalTurns || event.data.turnEndStatus !== 'interrupted');
     return deps.store.findRunsByNativeTurn(sessionId, nativeId, turnId).some(run =>
         run.native?.stage === 'provider_cancelled' && run.native.delivery === 'cancelled' && run.state === 'interrupted'
         || run.native?.stage === 'provider_failed' && run.state === 'failed'
@@ -315,13 +316,9 @@ async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: S
   deps.observe(sessionId, { type: 'events', events });
   deps.observe(sessionId, { type: 'status', status: snapshot.status });
   assertStopBinding(deps.store, sessionId, receipt.request, receipt);
-  const ended = stopEnded(deps, sessionId, receipt, events, turnIds);
-  if (!ended && receipt.outcome && needsStopJournal(receipt.outcome)) {
-    const turnId = turnIds[0];
-    if (!turnId) throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The confirmed stop has no Journal turn identity', 409);
-    await deps.adapter.endConfirmedTurn(sessionId, turnId, receipt.outcome);
-    observeStopEnd(deps, sessionId, turnId);
-  } else if (!ended && !receipt.outcome) {
+  if (receipt.outcome) {
+    await recordConfirmedStop(deps, sessionId, turnIds, receipt.outcome);
+  } else if (!stopEnded(deps, sessionId, receipt, events, turnIds)) {
     if (unended) return unended();
     throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The previous stop has not been confirmed; check the original task status', 409);
   }
@@ -351,8 +348,10 @@ async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: S
     const outcome = events.find(event => event.nativeTurnId && turnIds.includes(event.nativeTurnId)
       && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === receipt.request.nativeSessionId
       && (event.type === 'run_completed' || event.type === 'run_failed'));
-    const interrupted = receipt.outcome || outcome || deps.traits(session.backendId).statusFromJournalTurns
-      ? undefined : settleInterrupted(deps, targets, deps.traits(session.backendId));
+    const interrupted = receipt.outcome
+      ? settleConfirmedStop(deps, new Map(receipt.targets ?? targets), receipt.outcome, turnIds)
+      : outcome || deps.traits(session.backendId).statusFromJournalTurns
+        ? undefined : settleInterrupted(deps, targets, deps.traits(session.backendId));
     const run = submit ? acceptFollowUp(deps.store, submit, promotedRunId) : interrupted;
     saveStopReceipt(deps.store, sessionId, { ...receipt, state: 'completed', ...(run ? { runId: run.id } : {}) });
     return run;
@@ -410,9 +409,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
         ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}) });
     }
     const onConfirmed = stop && ((outcome: NativeInterruptOutcome) => {
-      const safe = outcome.kind === 'already_ended' && outcome.error
-        ? { ...outcome, error: redactSensitiveText(outcome.error).slice(0, 1000) } : outcome;
-      saveStopReceipt(deps.store, sessionId, { ...readStopReceipt(deps.store, sessionId, stop)!, outcome: safe });
+      saveStopReceipt(deps.store, sessionId, { ...readStopReceipt(deps.store, sessionId, stop)!, outcome });
     });
     let run: Run | undefined;
     try { run = await performInterrupt(deps, sessionId, submit, targets, promotedRunId, stop, targetRunId, onConfirmed || undefined); }
@@ -457,10 +454,40 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
   return task;
 }
 
-function observeStopEnd(deps: ActorControlDeps, sessionId: string, turnId: string | undefined): void {
-  if (!turnId) return;
-  const events = deps.native.turnEndEvents?.(sessionId, [turnId]);
-  if (events?.length) deps.observe(sessionId, { type: 'events', events });
+async function recordConfirmedStop(deps: ActorControlDeps, sessionId: string, turnIds: string[], outcome: NativeInterruptOutcome): Promise<void> {
+  const [turnId] = turnIds;
+  if (!turnId || outcome.kind === 'input_retracted') return;
+  let events = deps.native.turnEndEvents?.(sessionId, turnIds) ?? [];
+  // A live event can arrive before the durable end. Only the Journal can satisfy the write.
+  const writeEnd = needsStopJournal(outcome)
+    || outcome.kind === 'already_ended' && outcome.status !== undefined && outcome.journaled !== true;
+  if (writeEnd && !events.some(event => event.data.turnEndStatus !== 'interrupted')) {
+    await deps.adapter.endConfirmedTurn(sessionId, turnId, outcome);
+    events = deps.native.turnEndEvents?.(sessionId, turnIds) ?? [];
+  }
+  if (events.length) deps.observe(sessionId, { type: 'events', events });
+}
+
+function settleConfirmedStop(deps: ActorControlDeps, targets: Map<string, NativeDeliveryState>, outcome: NativeInterruptOutcome, turnIds: string[]): Run | undefined {
+  const runs = [...targets.keys()].map(id => deps.store.getRun(id));
+  if (outcome.kind !== 'input_retracted' && turnIds.length) {
+    // The Journal end has already been observed. Return its Run without rewriting its result.
+    return runs.find(run => !run.native?.intent && run.native?.nativeTurnId && turnIds.includes(run.native.nativeTurnId)
+      && (run.state === 'completed' || run.state === 'failed'
+        || run.state === 'interrupted' && run.native.delivery === 'cancelled'));
+  }
+  if (outcome.kind === 'already_ended') return undefined;
+  // Without a turn id, a command id or a single unbound input must identify the stopped Run.
+  const candidates = runs.filter(run => run.native && !run.native.intent && !run.native.nativeTurnId && !run.native.queueReleasedAt
+    && (outcome.kind !== 'input_retracted' || (!run.native.nativeMessageId && (!outcome.commandId || run.commandId === outcome.commandId))));
+  if (candidates.length !== 1) return undefined;
+  const [run] = candidates;
+  if (run.native?.delivery !== 'cancelled') {
+    // The driver confirmed this input stopped, even if it normally keeps pending input on Stop.
+    settleInterrupted(deps, new Map([[run.id, targets.get(run.id)!]]), {});
+  }
+  const settled = deps.store.getRun(run.id);
+  return settled.native?.delivery === 'cancelled' ? settled : undefined;
 }
 
 async function performInterrupt(deps: ActorControlDeps, sessionId: string, submit: (() => Run) | undefined, targets: Map<string, NativeDeliveryState>, promotedRunId?: string, stop?: NativeStopRequest, runId?: string, onConfirmed?: (outcome: NativeInterruptOutcome) => void): Promise<Run | undefined> {
@@ -514,18 +541,33 @@ async function performInterrupt(deps: ActorControlDeps, sessionId: string, submi
     }
   }
   if (stop) assertStopTarget(deps, sessionId, stop, runId);
+  const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !run.native?.intent);
+  const fallbackTurnId = stop?.turnId ?? activeTurnId ?? (foreground.length === 1 ? foreground[0].native?.nativeTurnId : undefined);
+  const stopEvidence = (outcome: NativeInterruptOutcome): NativeInterruptOutcome => {
+    if (outcome.kind === 'input_retracted') return outcome;
+    const turnId = outcome.turnId ?? fallbackTurnId;
+    const identified = turnId ? { ...outcome, turnId } : outcome;
+    if (identified.kind !== 'already_ended') return identified;
+    return {
+      ...identified,
+      ...(identified.error ? { error: redactSensitiveText(identified.error).slice(0, 1000) } : {}),
+      // A natural result reported by a driver may still need its Journal end.
+      ...(turnId && identified.status && identified.journaled === undefined ? { journaled: false } : {}),
+    };
+  };
   const outcome = await deps.adapter.stopTurn(session, {
     clearPrompt: Boolean(submit), hasTargets: targets.size > 0,
-    ...(onConfirmed && deps.traits(session.backendId).statusFromJournalTurns ? { onConfirmed } : {}),
+    ...(onConfirmed ? { onConfirmed: (confirmed: NativeInterruptOutcome) => onConfirmed(stopEvidence(confirmed)) } : {}),
     ...(stop && targetedStop ? { expectedStop: stop } : {}),
     ...(runId ? { checkTarget: (status, allowEnded) => assertRunStopTarget(deps.store, sessionId, runId, status, allowEnded) } : {}),
   });
   let interrupted: Run | undefined;
   if (outcome) {
-    const turnId = ('turnId' in outcome ? outcome.turnId : undefined) ?? stop?.turnId ?? activeTurnId;
-    onConfirmed?.(outcome);
-    if (turnId && needsStopJournal(outcome)) await deps.adapter.endConfirmedTurn(sessionId, turnId, outcome);
-    if (outcome.kind !== 'input_retracted') observeStopEnd(deps, sessionId, turnId);
+    const confirmed = stopEvidence(outcome);
+    onConfirmed?.(confirmed);
+    const turnIds = confirmed.turnId ? [confirmed.turnId] : [];
+    await recordConfirmedStop(deps, sessionId, turnIds, confirmed);
+    interrupted = settleConfirmedStop(deps, targets, confirmed, turnIds);
   } else {
     await deps.adapter.endInterruptedTurns(sessionId, targets, stop, activeTurnId);
     interrupted = settleInterrupted(deps, targets, deps.traits(session.backendId));

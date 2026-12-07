@@ -13,8 +13,8 @@ import {
   versionAtLeast,
 } from '@riffet/plugin-api/kit';
 import {
-  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentModelQuery,
-  type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
+  AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentDispatchHold, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost,
+  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { choiceOpen, emptyComposer, sameInput } from './composer.js';
 import { agyAppearanceTone, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
@@ -212,6 +212,21 @@ export class AntigravityBackend implements AgentBackend {
     return this.runtimes.get(id)?.status ?? { phase: pending ? 'starting' : 'offline', connection: { state: 'disconnected' } };
   }
 
+  dispatchHold(_host: AgentHost, context: AgentContext): AgentDispatchHold {
+    const session = context.session;
+    const runtime = this.runtimes.get(session.id);
+    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
+    const { phase, interaction, requiredAction, connection } = runtime.status;
+    const configPending = session.configPending && session.configRevision !== runtime.launch.configRevision;
+    if (phase === 'attention' || interaction || requiredAction || (configPending && runtime.configBlocked === 'draft')) {
+      return 'attention';
+    }
+    if (phase === 'busy' || phase === 'starting' || runtime.cancelling || configPending || runtime.appearancePending || runtime.applying) {
+      return 'turn_running';
+    }
+    return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
+  }
+
   async start(host: AgentHost): Promise<void> {
     const targets = host.view.sessions().filter(session => session.terminalId && !session.archivedAt);
     const BATCH_SIZE = 4;
@@ -269,7 +284,7 @@ export class AntigravityBackend implements AgentBackend {
     this.runtimes.get(id)?.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   }
 
-  interrupt(host: AgentHost, context: AgentContext, options: AgentStopOptions = {}) {
+  interrupt(host: AgentHost, context: AgentContext, options: AgentStopOptions = {}): Promise<AgentInterruptOutcome> {
     return interrupt(this.hub, host, context, options);
   }
 

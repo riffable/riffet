@@ -1,6 +1,7 @@
 import type {
   NativeContext, NativeJob, NativeStatus, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, Session, SessionState,
 } from '@contracts';
+import type { AgentDispatchHold } from '@riffet/plugin-api/experimental/agent';
 import type { StatsSink } from '@riffet/plugin-api/kit';
 import { CursorTranscriptMeter } from './cursor-metrics.js';
 import type { ChatMeta } from './chat-store.js';
@@ -83,6 +84,8 @@ export class Watch {
   chat: Transcript | undefined;
   context: NativeContext | undefined;
   status: NativeStatus = { phase: 'offline' };
+  /** Admission evidence from the last pane capture, scoped to its chat and terminal lease. */
+  paneDispatch: { terminalId: string; epoch: number; nativeSessionId?: string; hold: AgentDispatchHold } | undefined;
   /** Last moment the pane itself accounted for the CLI's work: it showed busy, or a stop settled. */
   paneBusyAt = 0;
   /**

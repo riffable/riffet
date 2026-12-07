@@ -1,14 +1,14 @@
 import type { NativeStatus } from '@contracts';
 import { AppError } from '@riffet/plugin-api/kit';
 import type { AgentProjectView, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import { cursorAgentAdapter } from '../cli-adapter.js';
+import { cursorAgentAdapter, cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import { approvalArgs, cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import { writeChatApproval } from './chat-store.js';
 import { configureGate, configureRefusal } from './configure-gate.js';
 import type { CursorLive } from './live.js';
 import { MODEL_ID } from './model-list.js';
-import { parseScreen } from './screen.js';
+import { cursorFeedbackPrompt, cursorLoginPrompt, parseScreen, turnControls } from './screen.js';
 
 /**
  * `backendProfileId` moves the conversation to another profile sharing its chats (`backend/profiles.ts#shareCursorChats`).
@@ -112,8 +112,9 @@ export class CursorConfigSwitch {
    * run that left the queue owns the pane until it is confirmed), and the pane itself must be idle.
    * `offline` is not evidence of idleness — nothing has read it — so the screen answers instead.
    */
-  private async mustDefer(session: AgentSessionView): Promise<boolean> {
-    if ((await this.deps.port.unfinishedRuns(session.id)).some(run => (run.delivery ?? 'queued') !== 'queued')) return true;
+  private async mustDefer(session: AgentSessionView, dispatchRunId?: string): Promise<boolean> {
+    if ((await this.deps.port.unfinishedRuns(session.id)).some(run => !run.queueReleasedAt && (run.delivery ?? 'queued') !== 'queued'
+      && !(run.id === dispatchRunId && run.delivery === 'preparing'))) return true;
     const phase = this.deps.phase(session.id);
     const screenPhase = phase === 'offline' && session.terminalId ? await this.screenPhase(session.terminalId) : undefined;
     const verdict = configureGate({ phase, screenPhase });
@@ -144,16 +145,18 @@ export class CursorConfigSwitch {
   /**
    * Relaunches the CLI with the recorded settings, once nothing is running and the pane is idle.
    * Runs under the same session lock as start/send/configure; everything is re-read once it is held.
+   * The dispatcher can apply the switch itself when its own preparing run has yet to write input.
    */
-  private async applyPending(sessionId: string): Promise<void> {
+  async applyPending(sessionId: string, dispatchRunId?: string): Promise<void> {
     const { port } = this.deps;
     const pending = (session: AgentSessionView) => Boolean(session.configPending) && !session.archivedAt && Boolean(session.terminalId);
     if (!pending(port.getSession(sessionId))) return;
     await port.withSessionLock(sessionId, async () => {
       const session = port.getSession(sessionId);
-      if (!pending(session) || await this.mustDefer(session)) return;
+      if (!session.terminalId || !pending(session) || await this.mustDefer(session, dispatchRunId)) return;
+      if (await this.screenPhase(session.terminalId) !== 'idle' || await port.dialogs.current(sessionId)) return;
       await this.restart(session, {});
-    }, { detached: true });
+    }, { detached: dispatchRunId === undefined });
   }
 
   /**
@@ -166,7 +169,10 @@ export class CursorConfigSwitch {
   private async screenPhase(terminalId: string): Promise<NativeStatus['phase'] | undefined> {
     const screen = await this.deps.port.terminals.screen(terminalId).catch(() => undefined);
     if (screen === undefined) return undefined;
+    if (cursorLoginPrompt(screen) || cursorFeedbackPrompt(screen)) return 'attention';
     const parsed = parseScreen(screen);
+    if (turnControls(screen).followUps) return 'busy';
+    if (parsed.phase === 'idle' && cursorPromptBar(screen) && !cursorPromptBarEmpty(screen)) return 'attention';
     return parsed.footer ? parsed.phase : 'starting';
   }
 

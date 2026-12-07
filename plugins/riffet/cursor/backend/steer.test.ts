@@ -93,22 +93,27 @@ describe('Cursor strict tool-boundary steering', () => {
       writes.push('C-c');
       await f.hook('stop', { status: 'completed' });
       if (successor) await f.hook('preToolUse', { generation_id: 'successor' });
+      const outcome = { kind: 'interrupted', ...expected } as const;
+      options?.onConfirmed?.(outcome);
       await options?.beforeWrite?.(true);
       writes.push('C-u');
+      return outcome;
     };
     const backend = new CursorBackend({ stateDir: f.stateDir });
     // Use this fixture's real hooked bridge, without starting a second hook server.
     Object.assign(backend, { built: { port: f.port, native: f.native, runtime: {}, profile: {}, steering: f.bridge } });
-    const stopped = backend.interrupt(f.host, f.context(), { clearPrompt: true, expectedStop: { requestId: 'stop-once', ...expected } });
+    const onConfirmed = vi.fn();
+    const stopped = backend.interrupt(f.host, f.context(), { clearPrompt: true, expectedStop: { requestId: 'stop-once', ...expected }, onConfirmed });
     if (successor) {
       await expect(stopped).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
       expect(writes).toEqual(['C-c']);
       expect(f.bridge.activeTurn(f.session())?.turnId).toBe('successor');
     } else {
-      await stopped;
+      await expect(stopped).resolves.toEqual({ kind: 'interrupted', ...expected });
       expect(writes).toEqual(['C-c', 'C-u']);
       expect(f.bridge.activeTurn(f.session())).toBeUndefined();
     }
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', ...expected });
   });
 
   it('does not leave a hook server running when close races asynchronous plugin preparation', async () => {

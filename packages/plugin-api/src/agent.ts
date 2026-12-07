@@ -112,6 +112,8 @@ export interface AgentTraits {
    * idle then as well. Every backend's queued messages wait while it runs.
    */
   acceptsInputWhileBusy?: boolean;
+  /** Status reads main-lane journal turns. Turn marks refresh status and targeted stops receive `onConfirmed`. */
+  statusFromJournalTurns?: boolean;
   /** A slash command is answered in the CLI's own pane: its successful submission completes the run. */
   settlesSlashOnSubmit?: boolean;
   /** The Agent's echo of a prompt carries no command id, so a receipt is matched by text. */
@@ -237,11 +239,21 @@ export type AgentDelivery =
   | { state: 'accepted'; nativeMessageId?: string; nativeTurnId?: string }
   | { state: 'completed'; status: 'completed' | 'failed' | 'cancelled'; nativeMessageId?: string; nativeTurnId?: string; error?: string };
 
+/** Provider evidence that the target turn stopped or had already ended, or that its input was retracted. */
+export type AgentInterruptOutcome =
+  | { kind: 'interrupted'; turnId?: string; nativeSessionId?: string }
+  | { kind: 'already_ended'; turnId?: string; nativeSessionId?: string; status?: 'completed' | 'failed' | 'cancelled'; error?: string }
+  | { kind: 'input_retracted'; turnId?: string; nativeSessionId?: string };
+
+export type AgentDispatchHold = 'attention' | 'turn_running' | null | undefined;
+
 export interface AgentStopOptions {
   /** Also drop a message the Agent holds in its input. */
   clearPrompt?: boolean;
   /** The turn the caller saw. The plugin calls `host.checkStopTarget` right before it writes. */
   expectedStop?: NativeStopRequest;
+  /** Report confirmed evidence before attempting to record it in the journal. */
+  onConfirmed?: (outcome: AgentInterruptOutcome) => void;
 }
 
 export interface AgentConfigurePatch { model?: string; mode?: string; approval?: string }
@@ -506,7 +518,7 @@ export interface AgentBackend {
    */
   steer?(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget }): Promise<AgentDelivery | { deferred: true } | void>;
   /** Stops the running turn. Without it the core refuses to stop this Agent's sessions. */
-  interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<void>;
+  interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<AgentInterruptOutcome | void>;
   /** A notice before the session lock is taken, so a send waiting for its receipt can release the lock. Must not write or start anything. */
   requestInterrupt?(host: AgentHost, sessionId: string): void;
   /** Applies a model, mode or permission change. Without it the core records the change and the next open reads it. */
@@ -581,6 +593,8 @@ export interface AgentBackend {
   // Session state the core shows or asks for, beyond what `observe` reports.
   /** The session's status now, read synchronously at every publish; the last one `emit` carried when absent. */
   status?(host: AgentHost, context: AgentContext): AgentStatus;
+  /** Read current admission evidence synchronously. `null` allows a pending relaunch; `undefined` uses status defaults. */
+  dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
   /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
   canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
   /** A different native turn started after this input was written and completed, and this input can no longer run. Read-only. */

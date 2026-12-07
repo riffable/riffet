@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { ApprovalMode, NativeInteractionResponse, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent } from '@contracts';
 import { AppError, firstMessageTitlePatch, nativeTitlePatch, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
-import { type AgentProjectView, type AgentSessionView } from '@riffet/plugin-api/experimental/agent';
+import { type AgentDispatchHold, type AgentInterruptOutcome, type AgentProjectView, type AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
@@ -99,7 +99,14 @@ export class NativeService {
     });
     this.configs = new CursorConfigSwitch({
       port, options,
-      phase: sessionId => this.status(sessionId).phase,
+      phase: sessionId => {
+        const session = port.getSession(sessionId);
+        const phase = this.status(sessionId).phase;
+        const hold = this.dispatchHold(session);
+        if (hold === 'attention') return 'attention';
+        if (hold === 'turn_running' && phase !== 'starting') return 'busy';
+        return phase === 'idle' && hold !== null ? 'offline' : phase;
+      },
       prepareModel: (model, project, session) => this.prepareModel(model, project, session),
       configDirFor: (project, session) => this.configDirFor(project, session),
       restarted: session => this.resetPane(session),
@@ -186,8 +193,8 @@ export class NativeService {
   }
 
   /** Stores and announces `next` when it differs from what the watch last announced. */
-  private publish(watch: Watch, next: NativeStatus): void {
-    if (JSON.stringify(next) === JSON.stringify(watch.status)) return;
+  private publish(watch: Watch, next: NativeStatus, dispatchChanged = false): void {
+    if (!dispatchChanged && JSON.stringify(next) === JSON.stringify(watch.status)) return;
     watch.status = next;
     watch.emit({ type: 'status', status: next });
   }
@@ -350,6 +357,24 @@ export class NativeService {
     return status;
   }
 
+  /** The queue reads the last pane observation without starting a watch or reading the store. */
+  dispatchHold(session: AgentSessionView): AgentDispatchHold {
+    const terminal = session.terminalId && !session.archivedAt ? this.port.findTerminal(session.terminalId) : undefined;
+    if (!terminal || terminal.state === 'exited') return undefined;
+    if (session.terminalHold || this.port.dialogs.isResponding(terminal.id)) return 'attention';
+    if (this.configs.restarting(session.id)) return 'turn_running';
+    const watch = this.watches.get(session.id);
+    if (!watch || watch.closed || watch.status.phase === 'offline') return undefined;
+    const { status, paneDispatch } = watch;
+    if (paneDispatch?.terminalId !== terminal.id || paneDispatch.epoch !== terminal.epoch
+      || paneDispatch.nativeSessionId !== session.nativeSessionId) return undefined;
+    const { hold } = paneDispatch;
+    if (status.phase === 'attention' || status.interaction || status.requiredAction || hold === 'attention') return 'attention';
+    if (status.phase === 'busy' || status.activeTurn || hold === 'turn_running') return 'turn_running';
+    if (status.phase === 'starting' && (session.configPending || this.configs.booting(session.id, terminal.id))) return 'turn_running';
+    return hold;
+  }
+
   /** Passive read-only refresh of a session watch (creating a short-lived passive watch if absent) before recovery checks. */
   async refreshStatus(sessionId: string): Promise<void> {
     const watch = this.ensureWatch(sessionId, true);
@@ -456,22 +481,33 @@ export class NativeService {
   }
 
   /** Confirm a stop against the live pane (`interrupt.ts`); never send Ctrl+C to an idle CLI. */
-  async interrupt(session: AgentSessionView, options: InterruptOptions = {}): Promise<void> {
-    if (!session.terminalId) return;
-    await confirmInterrupt(this.port, {
+  async interrupt(session: AgentSessionView, options: InterruptOptions = {}): Promise<AgentInterruptOutcome> {
+    if (!session.terminalId) {
+      if (options.expectedStop?.turnId) throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI is not running', 409);
+      const outcome = { kind: 'already_ended', ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}) } as const;
+      options.onConfirmed?.(outcome);
+      return outcome;
+    }
+    const watch = this.watches.get(session.id);
+    const outcome = await confirmInterrupt(this.port, {
       refreshTurnIdentity: (current, expectedStop) => this.refreshTurnIdentity(current, expectedStop),
       activeLiveTurn: current => this.turns.activeLiveTurn(current),
       hasOpenTurn: (current, live) => this.turns.hasOpenTurn(current, live),
-    }, session, session.terminalId, options);
-    const current = this.port.getSession(session.id);
-    const liveStep = current.nativeSessionId ? this.options.live?.read(current.nativeSessionId) : undefined;
-    if (liveStep) this.turns.noteStopped(session.id, liveStep.step);
-    const watch = this.watches.get(session.id);
-    // Keeps a store write from the aborted turn from satisfying `transcriptWorking`
-    // (`lastActivityAt > paneBusyAt + TRANSCRIPT_SETTLE_MS`), and the error line it left from counting as current.
-    // That is the fallback without a live tap; with one, the stopped run is fenced by its request (`stoppedLiveSteps`).
-    if (watch) watch.paneBusyAt = Date.now();
-    if (watch && !watch.closed) await this.updateStatus(watch, current);
+      activeTurn: current => this.turnObserver?.activeTurn(current),
+      recordedOutcome: (sessionId, target) => this.turnObserver?.recordedOutcome?.(sessionId, target),
+    }, session, session.terminalId, {
+      ...options,
+      onConfirmed: confirmed => {
+        options.onConfirmed?.(confirmed);
+        if (confirmed.kind !== 'interrupted') return;
+        const live = confirmed.nativeSessionId ? this.options.live?.read(confirmed.nativeSessionId) : undefined;
+        if (live && (!confirmed.turnId || cursorLiveTurnIs(live, confirmed.turnId))) this.turns.noteStopped(session.id, live.step);
+        // A late store write from the stopped turn must not look like a new turn.
+        if (watch) watch.paneBusyAt = Date.now();
+      },
+    });
+    if (watch && !watch.closed) await this.updateStatus(watch, this.port.getSession(session.id));
+    return outcome;
   }
 
   /** Ends one background shell or subagent through the CLI's own task list (`task-stop.ts`). */
@@ -529,6 +565,13 @@ export class NativeService {
     return this.configs.configure(session, patch);
   }
 
+  async applyConfigBeforeDispatch(sessionId: string, runId: string): Promise<AgentSessionView> {
+    await this.configs.applyPending(sessionId, runId);
+    const current = this.port.getSession(sessionId);
+    if (current.configPending) throw new AppError('CLI_BUSY', 'Cursor is waiting to apply the pending settings', 409);
+    return current;
+  }
+
   /**
    * The pane restarted, so drop pane-level state from the old process and re-read on the next tick;
    * keep `watch.chat` when resuming the same chatId so the SQLite history is not re-parsed from scratch.
@@ -536,6 +579,7 @@ export class NativeService {
   private resetPane(session: AgentSessionView): void {
     const watch = this.watches.get(session.id);
     if (!watch) return;
+    watch.paneDispatch = undefined;
     if (watch.chat && watch.chat.chatId !== session.nativeSessionId) {
       watch.chat.close();
       watch.chat = undefined;
@@ -676,6 +720,7 @@ export class NativeService {
     let startupNotice: string | undefined;
     let startupNoticeLevel: NativeStatus['noticeLevel'] = 'warning';
     let idlePane: IdlePane | undefined;
+    let paneDispatch: Watch['paneDispatch'];
     // What this tick actually saw, as opposed to the cached values `status` may fall back to.
     let observedApproval: ApprovalMode | undefined;
     const info = session.terminalId && !session.archivedAt ? this.port.findTerminal(session.terminalId) : undefined;
@@ -707,10 +752,12 @@ export class NativeService {
         return;
       } else {
         const stalled = Date.now() - booting.since >= CURSOR_BOOT_STALL_MS;
+        paneDispatch = { terminalId: info.id, epoch: info.epoch, nativeSessionId: session.nativeSessionId, hold: undefined };
         if (screen !== undefined) {
           const reading = readPane(watch as Watch & { booting: typeof booting }, session,
             { terminal: info, screen, shown, chat, root, screenTurn, stalled }, this.pane);
           ({ status, idlePane, observedApproval } = reading);
+          paneDispatch.hold = reading.dispatchHold;
           startupNotice = reading.notice;
           startupNoticeLevel = reading.noticeLevel;
         } else if (watch.booting.login || (this.port.dialogs.isResponding(info.id) && watch.status.interaction)) {
@@ -739,7 +786,12 @@ export class NativeService {
       ...(watch.transcript ? { transcript: watch.transcript } : {}),
       ...(startupNotice ? { notice: startupNotice, noticeLevel: startupNoticeLevel } : {}),
     };
-    this.publish(watch, next);
+    const previous = watch.paneDispatch;
+    const dispatchChanged = previous?.hold !== paneDispatch?.hold || (paneDispatch?.hold !== undefined
+      && (previous?.epoch !== paneDispatch.epoch || previous.terminalId !== paneDispatch.terminalId
+        || previous.nativeSessionId !== paneDispatch.nativeSessionId));
+    watch.paneDispatch = paneDispatch;
+    this.publish(watch, next, dispatchChanged);
     this.followState(watch, session, next);
     if (next.phase === 'offline') await recoverOfflineWaiting(this.lifecycle, session, watch);
     if (watch.closed) return;

@@ -1,11 +1,11 @@
 import type { ApprovalMode, NativeStatus } from '@contracts';
-import type { AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import { CURSOR_AGENT_READY_PATTERN } from '../cli-adapter.js';
+import type { AgentDispatchHold, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
+import { CURSOR_AGENT_READY_PATTERN, cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
 import type { CursorLive } from './live.js';
-import { cursorLoginPrompt, parseScreen } from './screen.js';
+import { cursorFeedbackPrompt, cursorLoginPrompt, parseScreen, turnControls } from './screen.js';
 import type { Transcript } from './transcript.js';
 import { cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
 import type { NativeTurnObserver } from './turn-observer.js';
@@ -46,6 +46,7 @@ export interface PaneContext {
 /** One status pass's reading of a captured pane. */
 export interface PaneReading {
   status: NativeStatus;
+  dispatchHold: AgentDispatchHold;
   notice?: string;
   noticeLevel: NativeStatus['noticeLevel'];
   /** Set when the pane sits at its idle prompt with a painted footer. */
@@ -56,7 +57,7 @@ export interface PaneReading {
 
 /** The pane as one status pass captured it, with what the watch's chat named before the capture. */
 export interface PaneCapture {
-  terminal: { id: string; epoch: number };
+  terminal: { id: string; epoch: number; ownerId?: string };
   screen: string;
   shown: Awaited<ReturnType<CursorPort['dialogs']['current']>> | undefined;
   chat: Transcript | undefined;
@@ -89,9 +90,9 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   const booting = !readyFooter && !subview && watch.booted !== info.id && !(session.resumePicker && !session.nativeSessionId);
   // After the login splash, the TUI can wait for browser authentication or redraw. Only
   // a real prompt, a recognized dialog or a new terminal may close this wait.
-  if (booting && cursorLoginPrompt(screen)) watch.booting.login = true;
+  if (!footer && !subview && cursorLoginPrompt(screen)) watch.booting.login = true;
   if (readyFooter || subview || interaction) watch.booting.login = false;
-  const login = booting && watch.booting.login;
+  const login = watch.booting.login;
   if (login) {
     stalled = true;
     if (configBoot) context.configs.endBoot(session.id);
@@ -123,10 +124,11 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     && context.turns.storeAwaitsReply(session, watch.chat);
   const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
     && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
-  let phase: NativeStatus['phase'] = interaction || login ? 'attention'
+  const feedback = cursorFeedbackPrompt(screen);
+  let phase: NativeStatus['phase'] = interaction || login || feedback ? 'attention'
     : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
     : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
-  if (phase !== 'attention' || interaction || booting) watch.unrecognized = undefined;
+  if (phase !== 'attention' || interaction || login || feedback || booting) watch.unrecognized = undefined;
   else {
     watch.unrecognized ??= { since: Date.now(), logged: false };
     const unread = Date.now() - watch.unrecognized.since;
@@ -162,8 +164,17 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   };
   const idle = effectiveFooter && !subview && effectiveParsedPhase === 'idle' && status.phase === 'idle'
     && watch.chat === chat && chat?.rootId === root;
+  const atComposer = effectiveFooter && effectiveParsedPhase === 'idle' && !subview;
+  const emptyComposer = atComposer && cursorPromptBarEmpty(screen);
+  const draft = atComposer && !emptyComposer && Boolean(cursorPromptBar(screen));
+  const dispatchHold = status.phase === 'attention' || interaction || login || feedback || draft || (info.ownerId && subview)
+    ? 'attention'
+    : status.phase === 'busy' || turnControls(screen).followUps ? 'turn_running'
+    : status.phase === 'idle' && context.turns.hasOpenTurn(session, liveStep && context.turns.activeLiveTurn(session, liveStep)) ? 'turn_running'
+    : emptyComposer && status.phase === 'idle' ? null : undefined;
   return {
     status,
+    dispatchHold,
     notice: startupNotice,
     noticeLevel: startupNoticeLevel,
     ...(idle ? { idlePane: { terminalId: info.id, error: currentError, outcomeKnown } } : {}),

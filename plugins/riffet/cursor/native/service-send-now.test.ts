@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import { CursorBackend } from '../backend.js';
 import { CursorSteerBridge } from '../backend/steer.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
@@ -275,7 +276,115 @@ describe('NativeService.deliver', () => {
   });
 });
 
+describe('CursorBackend.dispatchHold', () => {
+  it('reads bound pane evidence synchronously, including readiness for a deferred relaunch', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    const backend = new CursorBackend({ stateDir: '' });
+    const context = { session, project, profile: { id: 'default', name: 'Cursor CLI', config: {} } };
+    const hold = () => backend.dispatchHold(host, context);
+    expect(hold()).toBeUndefined();
+
+    Object.assign(backend, { built: { native: service } });
+    expect(hold()).toBeUndefined();
+    await service.refreshStatus(session.id);
+    expect(hold()).toBeNull();
+
+    context.session = { ...session, configPending: true };
+    expect(hold()).toBeNull();
+    host.screen = () => 'redrawing';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBeUndefined();
+    host.screen = () => cli.screen();
+    cli.turn = 'processing';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+
+    cli.turn = 'idle';
+    service.useTurnObserver({
+      activeTurn: () => ({ nativeSessionId: 'chat-1', turnId: 'running-between-steps' }),
+      offline: () => undefined,
+    });
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+    service.useTurnObserver({ activeTurn: () => undefined, offline: () => undefined });
+
+    cli.queue.push('CLI follow-up');
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('turn_running');
+
+    cli.queue.length = 0;
+    cli.bar = 'terminal draft';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    host.screen = () => '→ Tell the agent what to do instead (Enter to send, empty to skip)';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    host.screen = () => 'Cursor Agent\nPress any key to log in...';
+    await service.refreshStatus(session.id);
+    expect(hold()).toBe('attention');
+
+    const terminal = host.terminalRecords.get(session.terminalId!)!;
+    host.terminalRecords.set(terminal.id, { ...terminal, state: 'exited' });
+    expect(hold()).toBeUndefined();
+  });
+});
+
 describe('NativeService.interrupt', () => {
+  it.each([undefined, 'failed'] as const)('keeps the natural outcome of a turn already idle (recorded: %s)', async status => {
+    const cli = new FakeCursorCli();
+    const { service, session } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const target = { nativeSessionId: 'chat-1', turnId: 'previous-turn' };
+    service.useTurnObserver({
+      activeTurn: () => undefined,
+      offline: () => undefined,
+      recordedOutcome: (_sessionId, turn) => turn.turnId === target.turnId ? status : undefined,
+    });
+    const onConfirmed = vi.fn();
+    const outcome = await service.interrupt(session, { expectedStop: { requestId: 'stop', ...target }, clearPrompt: true, onConfirmed });
+    expect(outcome).toEqual({ kind: 'already_ended', ...target, ...(status ? { status } : {}) });
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(cli.keys).toEqual([]);
+  });
+
+  it('reports a retract only after removing an unsubmitted draft', async () => {
+    const cli = new FakeCursorCli();
+    cli.bar = 'unsubmitted';
+    const { service, session } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const onConfirmed = vi.fn(() => { expect(cli.bar).toBe(''); });
+    const outcome = await service.interrupt(session, { clearPrompt: true, onConfirmed });
+    expect(outcome).toEqual({ kind: 'input_retracted', nativeSessionId: 'chat-1' });
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+    expect(cli.keys).toEqual(['C-u', 'C-k']);
+  });
+
+  it('reports a confirmed interrupt before a prompt cleanup failure', async () => {
+    const cli = new FakeCursorCli();
+    cli.turn = 'processing';
+    const { service, session, host } = harness(cli);
+    session.nativeSessionId = 'chat-1';
+    const target = { nativeSessionId: 'chat-1', turnId: 'old-turn' };
+    const onConfirmed = vi.fn();
+    host.control!.keys = async keys => {
+      if (keys[0] === 'C-c') {
+        cli.press('C-c');
+        cli.exitArmedUntil = 0;
+        cli.bar = 'legacy draft';
+      } else {
+        expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'interrupted', ...target });
+        throw new AppError('TERMINAL_INTERACTION_STALE', 'The terminal lease changed');
+      }
+    };
+    await expect(service.interrupt(session, {
+      expectedStop: { requestId: 'stop', ...target }, clearPrompt: true, onConfirmed,
+    })).rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_STALE' });
+    expect(cli.keys).toEqual(['C-c']);
+  });
+
   it('refuses a stop for the previous turn while the successor is between steps', async () => {
     const cli = new FakeCursorCli();
     const step: CursorLiveStep = {
@@ -310,7 +419,7 @@ describe('NativeService.interrupt', () => {
     cli.pendingMs = 400;
     cli.submit('old task');
     const { service, session } = harness(cli);
-    await service.interrupt(session);
+    await expect(service.interrupt(session)).resolves.toEqual({ kind: 'interrupted' });
     expect(cli.keys).toEqual(['C-c']);
     expect(cli.exited).toBe(false);
     expect(cli.turn).toBe('idle');

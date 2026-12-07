@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Plugin } from '@riffet/plugin-api';
-import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentEvent, type AgentHost, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
+import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentDispatchHold, type AgentEvent, type AgentHost, type AgentInterruptOutcome, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
 import type { NativeWorkbenchEvent, Run } from '../../../../packages/contracts/src/index.js';
 import { SessionLock } from '../agent-host/session-lock.js';
 import { PluginRegistry } from '../plugins/registry.js';
@@ -100,6 +100,71 @@ async function build(plugin: Plugin, workspace: object = {}) {
 }
 
 describe('an Agent backend from a plugin', () => {
+  it('forwards confirmed interrupt evidence through the plugin boundary and accepts legacy stops', async () => {
+    const plugin = memoryPlugin({ statusFromJournalTurns: true });
+    const { plugins, service, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    expect(service.catalog.traits('test.agent').statusFromJournalTurns).toBe(true);
+    const target = { turnId: 'turn', nativeSessionId: 'chat' };
+    const outcomes: AgentInterruptOutcome[] = [
+      { kind: 'interrupted', ...target },
+      { kind: 'already_ended', ...target, status: 'failed', error: 'Provider error' },
+      { kind: 'input_retracted', ...target },
+    ];
+    const onConfirmed = vi.fn();
+    for (const outcome of outcomes) {
+      onConfirmed.mockClear();
+      plugin.backend.interrupt = async (_host, _context, options) => {
+        const evidence = { ...outcome, journaled: true, commandId: 'private' };
+        options?.onConfirmed?.(evidence);
+        expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
+        return evidence;
+      };
+      await expect(service.interrupt(session.id, { onConfirmed })).resolves.toStrictEqual(outcome);
+    }
+
+    onConfirmed.mockClear();
+    plugin.backend.interrupt = async () => {};
+    await expect(service.interrupt(session.id, { onConfirmed })).resolves.toBeUndefined();
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('reads the plugin dispatch hold synchronously and falls back when evidence is unavailable', async () => {
+    const plugin = memoryPlugin();
+    const { plugins, registry, service, session } = await build(plugin.plugin);
+    let hold: AgentDispatchHold;
+    const dispatchHold = vi.fn<NonNullable<AgentBackend['dispatchHold']>>(() => hold);
+    plugin.backend.dispatchHold = dispatchHold;
+    expect(service.dispatchHold(session)).toBeUndefined();
+    await plugins.update('test.agent', { enablement: 'on' });
+    const driver = registry.require('test.agent');
+
+    for (const value of ['attention', 'turn_running', null, undefined] as const) {
+      hold = value;
+      expect(service.dispatchHold(session)).toBe(value);
+    }
+    expect(dispatchHold).toHaveBeenLastCalledWith(expect.objectContaining({ view: expect.any(Object) }), {
+      session: expect.objectContaining({ id: session.id }),
+      project: expect.objectContaining({ id: session.projectId, cwd: '/tmp/riffet-plugin-backend' }),
+      profile: expect.objectContaining({ id: 'default', config: {} }),
+    });
+
+    dispatchHold.mockClear();
+    expect(service.dispatchHold({ ...session, backendProfileId: 'missing' })).toBeUndefined();
+    expect(service.dispatchHold({ ...session, projectId: 'missing' })).toBeUndefined();
+    expect(dispatchHold).not.toHaveBeenCalled();
+    dispatchHold.mockImplementationOnce(() => { throw new Error('plugin evidence unavailable'); });
+    expect(service.dispatchHold(session)).toBeUndefined();
+
+    dispatchHold.mockClear();
+    await plugins.update('test.agent', { enablement: 'off' });
+    expect(driver.dispatchHold?.(session, service.host)).toBeUndefined();
+    expect(dispatchHold).not.toHaveBeenCalled();
+
+    const unimplemented = new PluginBackendDriver(memoryPlugin().backend, 'test.agent');
+    expect(unimplemented.dispatchHold(session, service.host)).toBeUndefined();
+  });
+
   it('releases its sessions at shutdown without stopping their CLI', async () => {
     // `stop` ends the native process; a CLI kept in tmux must outlive a restart (docs/DELIVERY.md §8).
     const plugin = memoryPlugin({ survivesRestart: true });

@@ -1,4 +1,4 @@
-import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
+import type { AgentDiscussionRequest, AgentDispatchHold, AgentExtensionLayout, AgentInterruptOutcome } from '@riffet/plugin-api/experimental/agent';
 import type {
   CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, NativeModelApiProtocol, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult,
@@ -12,7 +12,6 @@ import type { Journal } from '../journal/journal.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../journal/ingest.js';
 import type { TerminalBehaviour, TerminalInteractionControl, TerminalLaunchEnv, TerminalObserver, TerminalService } from '../terminal/service.js';
 import type { CliVersionRange } from './shared/cli-version.js';
-import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
 
 export type NativeTerminalControls = Pick<TerminalService,
   'get' | 'screen' | 'paste' | 'sendKeys' | 'stop' | 'observe' | 'subscribe' | 'withInteraction' | 'panePid'
@@ -25,10 +24,10 @@ export interface NativeBackendProfileConfig extends NativeBackendProfile {
 }
 
 /** Confirmed provider evidence for the exact target of a stop. */
-export type NativeInterruptOutcome =
-  | { kind: 'interrupted'; turnId?: string; journaled?: boolean }
-  | { kind: 'already_ended'; turnId?: string; status?: 'completed' | 'failed' | 'cancelled'; journaled?: boolean; error?: string }
-  | { kind: 'input_retracted'; commandId?: string };
+export type NativeInterruptOutcome = AgentInterruptOutcome & (
+  | { kind: 'interrupted' | 'already_ended'; journaled?: boolean }
+  | { kind: 'input_retracted'; commandId?: string }
+);
 
 /** Internal options for stopping through the dispatcher. */
 export interface NativeInterruptOptions {
@@ -153,7 +152,7 @@ export interface NativeBackendHost {
   listTerminals?(): TerminalInfo[];
   /** The agent was active in the session at `at`: `lastActivityAt` moves forward only. Returns the session when it moved. */
   recordActivity?(sessionId: string, at: string): Session | undefined;
-  /** Desired settings for a long-lived history reader after the profile is edited. */
+  /** The profile resolved for this session, including settings for long-lived readers. */
   getProfile?(session: Session): NativeBackendProfileConfig;
   /** A configured profile of `backendId` as the driver would receive it (`config` merged, secrets included); absent when there is none. */
   findProfile?(backendId: NativeBackendId, profileId: string): NativeBackendProfileConfig | undefined;
@@ -833,7 +832,7 @@ export interface NativeBackendDriver {
   ownedForegroundTurn?(session: Session): (NativeTurnTarget & { ownerRunId: string }) | undefined;
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
   /** Provider-owned admission evidence. null means its pending relaunch can proceed; undefined uses status defaults. */
-  dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
+  dispatchHold?(session: Session, host?: NativeBackendHost): AgentDispatchHold;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */

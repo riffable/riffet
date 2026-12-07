@@ -6,7 +6,7 @@ import { samePromptText, type NativeActivity, type NativeInteractionResponse, ty
 import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentActivityLedger, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
-  type AgentControlMessage, type AgentDelivery, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
+  type AgentControlMessage, type AgentDelivery, type AgentDispatchHold, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentInterruptOutcome, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
   type AgentPrewarmResult, type AgentProfile, type AgentProjectConfigs, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
@@ -137,6 +137,7 @@ export const CURSOR_TRAITS: AgentTraits = {
   untaggedEcho: true,
   survivesRestart: true,
   ownsSessionObservation: true,
+  relaunchesForPendingConfig: true,
   resumesByNativeId: true,
   terminalName: 'Cursor',
   approvalDialogScrolls: true,
@@ -685,7 +686,8 @@ export class CursorBackend implements AgentBackend {
     if (host.standing?.newTopic?.(request.context.session.id, sourceText)) return await this.newTopic(host, request);
     const { text } = await materializeNativeInput(attachments(host), request.input);
     const { native, port, receipts } = this.parts(host, request.context.profile);
-    const session = port.getSession(request.context.session.id);
+    let session = port.getSession(request.context.session.id);
+    if (session.configPending) session = await native.applyConfigBeforeDispatch(session.id, request.runId);
     const { text: deliveredText, seeded } = this.maybeWrapStandingPrompt(host, session, request.context.project, text);
     let sentAt = Date.now();
     const fence = async ({ terminalId, epoch, chatId }: { terminalId: string; epoch: number; chatId?: string }) => {
@@ -756,13 +758,13 @@ export class CursorBackend implements AgentBackend {
     return steering.enqueue(request, text);
   }
 
-  async interrupt(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<void> {
+  async interrupt(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<AgentInterruptOutcome> {
     const { native, steering, port } = this.parts(host, context.profile);
     const sessionId = context.session.id;
     const current = port.getSession(sessionId);
     if (options?.expectedStop) {
       native.refreshTurnIdentity?.(current, options.expectedStop);
-      await host.checkStopTarget(sessionId);
+      await host.checkStopTarget(sessionId, true);
       const active = steering.activeTurn(port.getSession(sessionId));
       if (active && (active.nativeSessionId !== options.expectedStop.nativeSessionId
         || (options.expectedStop.turnId && active.turnId !== options.expectedStop.turnId))) {
@@ -771,7 +773,8 @@ export class CursorBackend implements AgentBackend {
     }
     const target = steering.activeTurn(port.getSession(sessionId));
     steering.rejectPending(sessionId, 'Current task is stopping');
-    await native.interrupt(port.getSession(sessionId), {
+    const outcome = await native.interrupt(port.getSession(sessionId), {
+      onConfirmed: options?.onConfirmed,
       ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
       ...(options?.expectedStop ? { expectedStop: options.expectedStop, beforeWrite: allowEnded => host.checkStopTarget(sessionId, allowEnded) } : {}),
     });
@@ -779,6 +782,7 @@ export class CursorBackend implements AgentBackend {
     if (target && remaining?.nativeSessionId === target.nativeSessionId && remaining.turnId === target.turnId) {
       steering.reject(sessionId, 'Current task was stopped');
     }
+    return outcome;
   }
 
   /**
@@ -902,6 +906,14 @@ export class CursorBackend implements AgentBackend {
   async interaction(host: AgentHost, context: AgentContext) {
     const { native, port } = this.parts(host, context.profile);
     return (await native.interaction(port.getSession(context.session.id))) ?? undefined;
+  }
+
+  dispatchHold(_host: AgentHost, context: AgentContext): AgentDispatchHold {
+    try {
+      return this.shutdown ? undefined : this.built?.native.dispatchHold(context.session);
+    } catch {
+      return undefined;
+    }
   }
 
   status(host: AgentHost, context: AgentContext) {
