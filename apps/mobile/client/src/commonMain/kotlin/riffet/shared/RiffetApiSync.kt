@@ -134,3 +134,24 @@ suspend fun RiffetApi.syncFind(id: String, lane: SyncLane, generation: String, q
     "/api/v3/sessions/${id.enc()}/find",
     listOf("lane" to lane, "generation" to generation, "q" to query),
 ).decode()
+
+/** One lane of a conversation as `GET /api/sessions/:id/trace` lists it (`TraceLane`): `main`, or a subagent's `sub:<toolCallId>`. */
+@Serializable
+data class SessionLane(
+    val lane: SyncLane,
+    val toolCallId: String? = null,
+    val title: String? = null,
+    val subagentType: String? = null,
+)
+
+@Serializable
+private data class SessionLanes(val lanes: List<SessionLane> = emptyList())
+
+/**
+ * Every lane the conversation's journal holds, read from the trace summary (docs/TRACE.md). The sync
+ * stream names only the subagents whose call lies in the resident window; this names all of them.
+ * The summary's model steps are not read.
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.sessionLanes(id: String): List<SessionLane> =
+    get("/api/sessions/${id.enc()}/trace").decode<SessionLanes>().lanes

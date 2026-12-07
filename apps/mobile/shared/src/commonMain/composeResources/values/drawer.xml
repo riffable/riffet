@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="drawer_favorites">收藏的文件夹</string>
+    <string name="drawer_usage">用量</string>
+    <string name="drawer_recent_projects">最近项目</string>
+    <string name="drawer_stats_sessions">近 30 天 %1$s 个会话</string>
+    <string name="drawer_terminal_sessions">终端会话</string>
+    <string name="details_created_active">%1$s创建 · %2$s活动</string>
+    <string name="details_created">%1$s创建</string>
+    <string name="team_pin_member">置顶成员</string>
+    <string name="team_unpin_member">取消置顶成员</string>
 </resources>

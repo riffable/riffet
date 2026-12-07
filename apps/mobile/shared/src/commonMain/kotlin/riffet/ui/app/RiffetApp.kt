@@ -207,6 +207,10 @@ class RiffetNavigation {
         internal set(value) = setPage(RiffetPage.Abilities, value)
     /** The project the 能力 page is scoped to; null is the assistant's. */
     internal var abilitiesProject: String? by mutableStateOf(null)
+    /** 扩展管理, opened from the drawer over the workbench. */
+    var extensionsOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Extensions }
+        internal set(value) = setPage(RiffetPage.Extensions, value)
     /** The 团队 tab's page over the tabs: the new-member form. */
     internal var teamPage: TeamPage? by mutableStateOf(null)
     var pairingRequested: Boolean
@@ -625,7 +629,6 @@ fun RiffetApp(
                                         marks = marks,
                                         connection = connection,
                                         onPaired = paired,
-                                        owner = owner,
                                         settings = {
                                             if (api != null && owner != null) SettingsScreen(
                                                 api = api,
@@ -668,6 +671,13 @@ fun RiffetApp(
                                         title = stringResource(Res.string.assistant_abilities),
                                         onBack = back,
                                         backend = NativeBackendId.CLAUDE,
+                                    )
+                                    RiffetPage.Extensions -> if (api != null) ExtensionsPage(
+                                        api = api,
+                                        // The project 设置's own 扩展管理 opens on.
+                                        projectId = navigation.projectId ?: store.list.collectAsState().value.projects.firstOrNull { !it.isAssistant }?.id,
+                                        title = stringResource(Res.string.settings_extra_section_extensions),
+                                        onBack = back,
                                     )
                                     RiffetPage.Downloads -> DownloadsScreen(
                                         api = api,
@@ -772,13 +782,13 @@ internal fun Workbench(
     connection: RiffetConnection,
     onPaired: (RiffetApi) -> Unit,
     marks: SessionMarks? = null,
-    /** The owner's personal info on this server, for the drawer's header; null while unconnected. */
-    owner: OwnerController? = null,
     /** The 设置 tab's content. */
     settings: @Composable () -> Unit,
 ) {
     // Navigation waits for a Compose frame; the host's write scope only carries Dispatchers.Main.
     val navigationScope = rememberCoroutineScope()
+    // The drawer's 用量 for this server, starting from the last read kept on this device.
+    val drawerFigures = remember(api) { api?.let { DrawerFigures(it, createAppPreferences()) } }
     val list by store.list.collectAsState()
     val session = navigation.session
     val drafts = LocalComposerDrafts.current
@@ -1238,18 +1248,11 @@ internal fun Workbench(
             startDrawer = {
                 WorkbenchDrawer(
                     api = api,
-                    owner = owner,
+                    store = store,
+                    figures = drawerFigures,
                     connection = connection,
                     status = store.listConnection.collectAsState().value,
-                    onClose = { navigation.drawerOpen = false },
                     onPaired = onPaired,
-                    onOwner = {
-                        navigation.drawerOpen = false
-                        navigation.statsOpen = false
-                        navigation.downloadsOpen = false
-                        navigation.ownerPageRequested = true
-                        navigation.tab = HomeTab.SETTINGS
-                    },
                     onRepair = { address ->
                         navigation.drawerOpen = false
                         navigation.requestPairing(address)
@@ -1276,6 +1279,18 @@ internal fun Workbench(
                         navigation.downloadsOpen = false
                         navigation.statsOpen = true
                     },
+                    onProject = { projectId ->
+                        navigation.drawerOpen = false
+                        navigation.openStart(projectId)
+                    },
+                    onTerminalSessions = {
+                        navigation.drawerOpen = false
+                        importScope = ImportScope(null)
+                    },
+                    onExtensions = {
+                        navigation.drawerOpen = false
+                        navigation.extensionsOpen = true
+                    },
                     operationScope = scope,
                     connectionOperation = navigation.connectionOperation,
                 )
@@ -1289,7 +1304,6 @@ internal fun Workbench(
                         project = list.projects.firstOrNull { it.id == open.projectId },
                         api = api,
                         controller = controller,
-                        onClose = { navigation.detailsOpen = false },
                         onOpenGit = { navigation.panel = ProjectPanel.GIT },
                         onOpenFiles = {
                             navigation.fileTarget = null
@@ -1310,7 +1324,7 @@ internal fun Workbench(
                         member = memberEntries,
                     )
                 } else if (memberEntries != null && onTeamRoot) {
-                    MemberPaneStandalone(memberEntries, store, onClose = { navigation.detailsOpen = false })
+                    MemberPaneStandalone(memberEntries, store)
                 }
             },
         ) {
@@ -1602,7 +1616,7 @@ private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: Str
 @Composable
 private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?): riffet.ui.settings.SettingsCoverInfo {
     fun cover(list: riffet.ui.state.SessionListState): riffet.ui.settings.SettingsCoverInfo {
-        val server = list.servers.firstOrNull { it.self == true }?.name
+        val server = riffet.ui.home.selfServerName(list)
             ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/').orEmpty()
         return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable)
     }
@@ -1631,6 +1645,7 @@ internal sealed interface RiffetPage {
     data object Stats : RiffetPage
     data object Downloads : RiffetPage
     data object Abilities : RiffetPage
+    data object Extensions : RiffetPage
     data class Panel(val panel: ProjectPanel, val file: FileTarget? = null) : RiffetPage
     data class Subagent(val target: SubagentTarget) : RiffetPage
     data class Terminal(val target: TerminalTarget) : RiffetPage

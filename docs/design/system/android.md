@@ -91,8 +91,8 @@ riffet 的字阶见 §10。
 |---|---|---|
 | 底栏 | 新会话、助理、任务、设置四个目的地，只有图标；启动时停在「设置 → 通用 → 启动时打开」选的一项（默认新会话，仅存本机）；有底栏时，tab 根页上左右滑动切到相邻 tab，只有新会话上右滑打开侧栏；助理页在 tab 里直接画主对话，没有主对话时是新会话页的输入框加 记忆 / 规则 / 能力 三张卡片；宽屏换成侧边导航栏。`variants.navigation` 决定平铺（贴底、表面延伸到手势区）或浮动（胶囊外壳、四周留白）。页面底部是会话输入框的 tab（助理的主对话）里，底栏收成一个圆钮，只留当前目的地的图标，停在输入框左侧同一行（`TabComposerDock`）；点圆钮展开成完整底栏，盖住输入框，选一个目的地、点别处或返回都会收回；键盘弹出后输入框恢复整行宽；被收起的目的地上的未读数画在圆钮右上角。新会话和团队（有团队成员时）的根页不收圆钮，输入框（新会话首次使用时是设置卡片）与底栏合成一块底座（[移动端页面](mobile.md) §1.1，`HomeShell(mergedTabs)`） | `ui/app/HomeTabs.kt`、`ui/design/TabBar.kt` |
 | 页面栈 | 统计、下载、Git、文件、子 Agent、终端等压栈打开，二级页隐藏底栏；会话页是工作台上的一层 | `ui/app/PageStack.kt`、`PageHost` |
-| 左侧栏 | 头部是你的头像和名字；服务器卡片（点开在选择面板里切换）、下载和统计磁贴、收藏的文件夹 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/app/PaneParts.kt` |
-| 右侧栏 | 会话详情：变更、文件、终端、查找磁贴，正在进行的子 Agent 与后台任务，紧凑的详情，一行操作，删除；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt` |
+| 左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板），印在与右侧栏头部同一种淡纸面上；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为分组页底色；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/app/PaneParts.kt` |
+| 右侧栏 | 会话详情：居中的身份头部（Agent 标志或成员头像、完整标题、状态 · 模型或职责，印在淡纸面上，滚动后收成一行；右上只有 ⋯，没有关闭键），一排四个目的地磁贴，正在进行的子 Agent 与后台任务（行首状态，标题最多两行，长按停止；子 Agent 含已加载窗口之外的），事实与脚注，低频操作在 ⋯ 的底部面板；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt`、`team/MemberPane.kt` |
 
 - 返回：系统返回、预测式返回（页面缩到 0.9 并带圆角）和页面右滑返回走同一个分发（`PageBackDispatcher`）。右滑超过屏宽 33%，或超过 5% 且速度超过 500dp/s 时返回；下层页面随之移回。设置里可以关掉右滑或只留边缘。
 - 横向滑动留给侧栏和返回，列表行不做左滑操作。
@@ -147,7 +147,7 @@ riffet 的字阶见 §10。
 
 - 菜单：`RiffetDropdownMenu`、`RiffetMenuItem`、`RiffetMenuLabel`、`RiffetMenuSeparator`（`ui/pickers/RiffetMenu.kt`）。行高 `menuRowHeight`，宽 `menuMinWidth`–`menuMaxWidth`，圆角 `menuRadius`；最高为屏高的 70%，超出时内容在固定的外壳里滚动。
 - 底部面板：`PickerSheetFrame` / `PickerSheet`（`ui/pickers/PickerUi.kt`）。最高为屏高的 70%，宽屏不超过 `sheetMaxWidth`；遮罩挂在窗口层，盖住顶栏和底栏。
-- 侧栏（§3.1）不是浮层：固定标题与关闭按钮，正文独立滚动，点遮罩关闭。
+- 侧栏（§3.1）不是浮层：没有关闭按钮，返回、点遮罩、拖回关闭；读屏靠面板的 `paneTitle` 与 dismiss 动作关闭（`SideDrawers.kt` 的 `DrawerSheet`）。
 
 **现状**：`ui/pickers/PickerUi.kt` 里还有第二个自定义 `Popup`。
 
@@ -294,7 +294,7 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
 - **中性底**：输入框和次要按钮的底是墨色的一档透明度（浅色 5% / 7%，深色 10% / 12%），不取调色板的 `bgMuted`：深色下它和卡片几乎同色。
 - **设置里的单选组**用 `GroupRows` 排，选项之间和其他行一样不画线。
 - **视图页签**（`ViewTabs`）只留选中项下面的指示条，没有横贯整页的底线。
-- **侧边面板**：头部标题 17 / 22，500（`PaneHeader`），会话标题完整换行；内容标题和状态行离第一张卡片半个分组间距；详情行的值与设置行同一档。
+- **侧边面板**：右侧栏的身份头部（`PaneIdentity`）居中，标题 17 / 22，500，完整换行，下面一行 13 / 18 `fg2`；滚过标题后收成一行，面板底色、下沿淡出不画线。目的地是四个独立的圆角磁贴（`PaneTiles`，高 62、间距 8，卡片圆角）。左侧栏与右侧栏同一种底：分组页底色、白色卡片、`GroupTitle` 分组标题，顶部的服务器行印在同一种纸面上（`rememberPaneTint`），状态圆点在卡片行的标记列里。进入下一级时用 `PaneHeader`（返回、标题一行）。详情行的值与设置行同一档；位置取 `MOBILE_SIDE_PANES`。
 - **设置行**（`GroupRow`）：标题一行、行档（`titleLines` 默认 1）；一行 48、两行 60；行首图标位 28，文字起于 56；行尾的值 13 / 18 `fg3`。分组标题（`GroupTitle`）13 / 500 `fg`。
 - **轮次胶囊**：只在滚动时和菜单打开时出现，停下 1.5 秒后淡出，不压在正文上。
 - **底栏**：浮动胶囊；会话输入框所在的页面里收成圆钮（§3.1）。

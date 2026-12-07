@@ -261,8 +261,10 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
 - **设置是分组卡片**：分组页底（`groupedPage`）上的圆角卡片（`Group`），每行前面一个彩色 `IconTile`（颜色取调色板的
   语义色、图表色与 agent 色，`SettingsSection.tint`），尾部 chevron；开关整行可点。
 - **底栏**是 `RiffetTabBar`：图标加 11sp 标签，一个强调色胶囊在三项之间弹性滑动，选中的图标轻弹一下；顶部一根发丝线。
-- **左抽屉**放上下文与次级入口，不放会话列表和项目目录（`WorkbenchDrawer.kt`）：当前服务器（有其他已配对服务器时
-  展开即可切换，失效的走重新配对）、主机的文件夹收藏（点一个就在那个目录开新会话）、下载、统计。
+- **左抽屉**是目录加用量，不放会话列表（`WorkbenchDrawer.kt`，[移动端页面](design/system/mobile.md) §2.7）：顶部固定当前服务器（有其他已配对服务器时
+  点开即可切换，失效的走重新配对）；中间滚动：主机的文件夹收藏（点一个就在那个目录开新会话）、
+  用量（各 Agent 的额度与近 30 天会话数，侧栏打开时读一次；上一次的读数按服务器存在本机偏好里，打开时立即显示、读到新的原地替换、读失败保留，`DrawerFigures`）、最近项目（这台服务器上最近有会话活动的项目，
+  点一个在那里开新会话）；底部固定下载、终端会话（导入）、扩展管理。
   从顶层页顶栏的菜单按钮打开；有底栏时只有「新会话」上右滑打开，侧边导航栏时任意顶层页右滑打开（还能横向滚动的子控件先拿手势）；
   会话页里不开。
 - **外部入口**：`RiffetNavigation.request(sessionId, sequence)` 打开会话；`requestStart(text)`（`riffet://new?prompt=`）
@@ -287,7 +289,10 @@ tab 里面推进去的页面（设置的各个分区）由 `PageHost` 报给 `Ta
   连续进度；松手按速度（400dp/s）或位置（过半）决定开合，结果回写 `RiffetNavigation`。拖动直接写进度，收尾按剩余距离和松手速度计算有限时长，避免弹簧在边缘被裁切后出现慢尾巴；抽屉打开时页面同步平移一个完整抽屉宽度，两者的边缘始终贴合。
   右抽屉显示的会话没了（归档、删除、离开助理页），`SideDrawers` 当场把 `detailsOpen` 关掉：标志不比它画的东西活得久。
   之前它会留着，抽屉已经看不见，返回目标却一直是「关抽屉」，所有横滑都被这个看不见的抽屉拦下。
-  左抽屉内容用 M3 `NavigationDrawerItem`。
+  两边都是分组页底加卡片（`PaneParts.kt`），顶部的纸面画到状态栏后面，所以 `DrawerSheet` 不替内容让出状态栏，由 `LocalPaneTopInset` 交给内容自己让；右抽屉的头部是 `PaneIdentity`。
+  两边都没有关闭键，`DrawerSheet` 带 `paneTitle` 和 dismiss 语义，读屏时从操作菜单关闭（遮罩和页面对读屏是隐藏的）。
+  左抽屉中间的滚动位置不存：`rememberSaveableStateHolder` 会把上次的偏移还回来，内容晚到时就像停在半路，所以每次从顶端开始。
+  右抽屉的子 Agent 来自已加载的时间线窗口（`SessionStore.timeline` / `subagents` 都只看窗口里的行）；窗口前面还有历史时，`SessionStore.refreshSubagentLanes` 读 `GET /api/sessions/:id/trace` 的 lane 列表补齐更早的子 Agent。
 - 两者互斥：打开任一侧都会先关另一侧。
 - **它自己取数**：会话（`store.selected`）与子 Agent行（对时间线做一次增量投影，再并上
   `store.subagents` 里父转录尚未写到的子会话——Cursor 的前台 Task 跑完才进父转录）在

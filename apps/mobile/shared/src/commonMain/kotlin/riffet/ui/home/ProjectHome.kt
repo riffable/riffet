@@ -342,8 +342,7 @@ fun ProjectHome(
     }
 
     // The place the scene and the folded top bar show (mobile.md §9.13).
-    val selfServer = list.servers.firstOrNull { it.self == true }
-    val serverName = activeServer?.name ?: selfServer?.name ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
+    val serverName = activeServer?.name ?: selfServerName(list) ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
     val serverOnline = activeServer?.takeIf { !it.self }?.online ?: !list.unreachable
     val running = remember(list.sessions, activeProject?.id) {
         val projectId = activeProject?.id

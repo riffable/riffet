@@ -367,7 +367,7 @@ fun SessionList(
     val projectServerNames = remember(list.projects, list.objectServers, list.servers) {
         if (peerServers.isEmpty()) emptyMap()
         else {
-            val selfName = list.servers.firstOrNull { it.self == true }?.name
+            val selfName = riffet.ui.home.selfServerName(list)
             list.projects.mapNotNull { project ->
                 val label = serverBadgeFor(project.id, list)?.label ?: selfName ?: return@mapNotNull null
                 project.id to label

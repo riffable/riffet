@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="drawer_favorites">Favorite folders</string>
+    <string name="drawer_usage">Usage</string>
+    <string name="drawer_recent_projects">Recent projects</string>
+    <string name="drawer_stats_sessions">%1$s sessions in 30 days</string>
+    <string name="drawer_terminal_sessions">Terminal sessions</string>
+    <string name="details_created_active">Created %1$s · active %2$s</string>
+    <string name="details_created">Created %1$s</string>
+    <string name="team_pin_member">Pin member</string>
+    <string name="team_unpin_member">Unpin member</string>
 </resources>

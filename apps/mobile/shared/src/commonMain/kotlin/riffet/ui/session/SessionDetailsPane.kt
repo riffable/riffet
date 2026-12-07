@@ -1,6 +1,30 @@
 package riffet.ui.session
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import riffet.ui.app.LocalPaneTopInset
+import riffet.ui.app.PaneAgentMark
+import riffet.ui.app.PaneFootnote
+import riffet.ui.app.PaneIdentity
+import riffet.ui.app.PaneMoreSheet
+import riffet.ui.app.PaneSheetGap
+import riffet.ui.app.PaneStatus
+import riffet.ui.app.PaneStatusMark
+import riffet.ui.app.PaneTiles
+import riffet.ui.app.rememberPaneTint
+import riffet.ui.design.SidePaneAvatar
+import riffet.ui.design.SidePaneBarMark
+import riffet.ui.design.SidePaneMark
+import riffet.ui.design.SidePaneSheetMark
+import riffet.ui.design.SidePaneTilesTop
+import riffet.ui.pickers.SheetActionRow
+import riffet.ui.timeline.Spinner
+import riffet.ui.timeline.activityDuration
+import riffet.ui.timeline.activityElapsedMs
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +62,7 @@ import riffet.core.SubagentState
 import riffet.core.subagentEntries
 import riffet.shared.isAssistant
 import riffet.shared.RiffetApi
+import riffet.shared.SessionLane
 import riffet.shared.SessionUpdate
 import riffet.shared.startSession
 import riffet.ui.app.LocalRiffetSnackbar
@@ -44,7 +70,6 @@ import riffet.ui.state.supportsNativeTerminal
 import riffet.ui.app.PageBackHandler
 import riffet.ui.app.PaneAction
 import riffet.ui.app.PaneActionBar
-import riffet.ui.app.PaneDot
 import riffet.ui.app.PaneEnd
 import riffet.ui.app.PaneIcon
 import riffet.ui.app.PaneRow
@@ -84,10 +109,13 @@ import riffet_mobile.shared.generated.resources.*
 /**
  * 会话信息与操作: the workbench's **right drawer** (mobile.md §2.7).
  *
- * Top to bottom: [PaneHeader] (title, state · backend), a notice only for an exception, the
- * destination tiles (changes, files, terminal, find), 正在进行 (up to three subagents or background
- * tasks inline, the rest one level down), the runtime extension's actions, the read-only facts, the
- * low-frequency actions, and delete alone at the bottom.
+ * Top to bottom: an identity head ([PaneIdentity]: the Agent's mark, or a member's avatar, the whole title and one line
+ * of state · model or the member's 职责, printed on a soft paper), a notice only for an exception, one row of
+ * destination tiles (changes, files, terminal, find; a member's 记忆, 规则, 能力, 文件), the assistant's setup rows, the
+ * member's conversations, what is running (up to three subagents or background tasks with their state, the rest one
+ * level down; stopping is the row's long press there, and a button in the full list), the runtime extension's
+ * actions, the facts, and a footnote of when it was made and last moved. Everything rarer (pin, rename, archive,
+ * resume in a terminal, delete) is in the head's ⋯ sheet.
  *
  * ## Why this pane reads the store itself
  *
@@ -104,7 +132,6 @@ internal fun SessionDetailsPane(
     project: Project?,
     api: RiffetApi?,
     controller: SessionDetailController?,
-    onClose: () -> Unit,
     onOpenGit: (() -> Unit)?,
     onOpenFiles: (() -> Unit)?,
     /** Opens this session’s terminal, after an explicit start when needed. */
@@ -120,7 +147,7 @@ internal fun SessionDetailsPane(
     modifier: Modifier = Modifier,
     /** The assistant's main conversation (docs/ASSISTANT.md §3.1): no code, directory or list actions; its setup rows instead. */
     assistant: riffet.ui.assistant.AssistantEntries? = null,
-    /** A team member's conversation (docs/TEAM.md): the member heads the panel and its own rows follow the session's actions. */
+    /** A team member's conversation (docs/TEAM.md): the member heads the panel and its own tiles replace the session's. */
     member: riffet.ui.team.MemberPaneEntries? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -146,180 +173,207 @@ internal fun SessionDetailsPane(
     val resumeFailed = stringResource(Res.string.session_resume_failed)
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
     var resumeOpen by remember(current.id) { mutableStateOf(false) }
+    var moreOpen by remember(current.id) { mutableStateOf(false) }
+    var deletingMember by remember(current.id) { mutableStateOf(false) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
     // Nothing left to list: fall back to the first level.
     val shownAll = showAll?.takeIf { (it == WorkKind.SUBAGENTS && subTasks.subagents.isNotEmpty()) || (it == WorkKind.TASKS && subTasks.tasks.isNotEmpty()) }
     PageBackHandler(enabled = shownAll != null) { showAll = null }
     // Anything in the assistant's directory is not code work: no changes, files or listing actions.
     val inAssistant = assistant != null || project?.isAssistant == true || (member != null && member.member.scope.kind != "project")
-    val subtitle = listOfNotNull(state.first, backendName(current.backendId).takeIf { assistant == null }).joinToString(" · ")
+    val intended = detail?.intended(current) ?: current
+    val modelName = detailModelLabel(detail, intended).takeIf { it.isNotBlank() }
+    val approvalName = if (quickChat) null else detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))?.takeIf { it.isNotBlank() }
+    val backendWire = (current.backendId ?: NativeBackendId.CURSOR).name.lowercase()
+    val running = current.state == SessionState.RUNNING || current.state == SessionState.STARTING || current.state == SessionState.CANCELLING
+
+    // The destinations, and where they go when a member's own tiles take the row.
+    val terminalId = current.terminalId
+    val tools = buildList {
+        if (!quickChat && !inAssistant) {
+            onOpenGit?.let { add(PaneAction(RiffetIcons.Branch, stringResource(Res.string.session_changes), onClick = it)) }
+            onOpenFiles?.let { add(PaneAction(RiffetIcons.Folder, stringResource(Res.string.session_files), onClick = it)) }
+        }
+        // The agent's own terminal is the assistant's too: it is how a prompt that needs keys is answered.
+        val canStartTerminal = api != null && writeBlocked == null && current.terminalHold == null &&
+            supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
+        if (!quickChat && onOpenTerminal != null && (terminalId != null || canStartTerminal)) {
+            add(PaneAction(RiffetIcons.SquareTerminal, stringResource(Res.string.session_terminal), enabled = !openingTerminal) {
+                if (terminalId != null) onOpenTerminal(terminalId)
+                else if (api != null && !openingTerminal) {
+                    openingTerminal = true
+                    terminalScope.launch {
+                        try {
+                            val result = api.startSession(current.id)
+                            val started = result.session?.takeIf { it.id == current.id }
+                            if (started != null) store.applySession(started)
+                            val id = started?.terminalId ?: result.terminal?.takeIf { it.sessionId == current.id }?.id
+                            if (id != null && store.selected.value?.id == current.id) onOpenTerminal(id)
+                            else if (id == null) snackbar?.show(resumeFailed)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Throwable) {
+                            snackbar?.show(failure.message ?: resumeFailed)
+                        } finally { openingTerminal = false }
+                    }
+                }
+            })
+        }
+        // Find reads the conversation itself, so it is here for a quick chat too, and open while archived.
+        onFind?.let { add(PaneAction(RiffetIcons.Search, stringResource(Res.string.session_find), onClick = it)) }
+    }
 
     Column(modifier = modifier.fillMaxHeight().background(
         materialContentBackground(LocalRiffetSurfaces.current.groupedPage),
     )) {
-        PaneHeader(
-            title = when (shownAll) {
-                WorkKind.SUBAGENTS -> stringResource(Res.string.details_subagents)
-                WorkKind.TASKS -> stringResource(Res.string.details_tasks)
-                null -> if (assistant != null) stringResource(Res.string.assistant_title) else member?.member?.name ?: current.shownTitle
-            },
-            subtitle = if (shownAll != null) current.shownTitle else member?.member?.description?.takeIf { it.isNotBlank() } ?: subtitle,
-            leading = if (member != null && shownAll == null) ({ riffet.ui.team.MemberAvatar(member.member, riffet.ui.team.MemberPaneAvatarSize) }) else null,
-            onClose = onClose,
-            onBack = if (shownAll != null) ({ showAll = null }) else null,
-            contentTitle = shownAll == null && member == null,
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = metrics.controlInset * 2),
-        ) {
-            when (shownAll) {
-                WorkKind.SUBAGENTS -> SubagentSection(subTasks, store, onOpenSubagent, limit = null) {}
-                WorkKind.TASKS -> TaskSection(subTasks.tasks, store, limit = null) {}
-                null -> {
-                    // At most one notice, and only for an exception.
-                    val error = detail?.error
-                    if (error != null && controller != null) {
-                        Box(Modifier.padding(horizontal = metrics.pageInset)) {
-                            PageBanner(stringResource(Res.string.session_last_change_failed, error), SettingsNoticeKind.ERROR,
-                                stringResource(Res.string.details_dismiss)) { controller.clearError() }
-                        }
-                        PaneGap()
-                    } else if (writeBlocked != null) {
-                        // Archived is the one block with a single safe remedy: restoring.
-                        val restore = if (current.archivedAt != null && controller != null && !writeBusy) ({ controller.update(SessionUpdate(archived = false)) }) else null
-                        Box(Modifier.padding(horizontal = metrics.pageInset)) { PageBanner(writeBlocked, SettingsNoticeKind.INFO, restore?.let { stringResource(Res.string.session_restore) }, restore) }
-                        PaneGap()
-                    }
-
-                    val terminalId = current.terminalId
-                    val tools = buildList {
-                        if (!quickChat && !inAssistant) {
-                            onOpenGit?.let { add(PaneAction(RiffetIcons.Branch, stringResource(Res.string.session_changes), onClick = it)) }
-                            onOpenFiles?.let { add(PaneAction(RiffetIcons.Folder, stringResource(Res.string.session_files), onClick = it)) }
-                        }
-                        // The agent's own terminal is the assistant's too: it is how a prompt that needs keys is answered.
-                        val canStartTerminal = api != null && writeBlocked == null && current.terminalHold == null &&
-                            supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
-                        if (!quickChat && onOpenTerminal != null && (terminalId != null || canStartTerminal)) {
-                            add(PaneAction(RiffetIcons.SquareTerminal, stringResource(Res.string.session_terminal), enabled = !openingTerminal) {
-                                if (terminalId != null) onOpenTerminal(terminalId)
-                                else if (api != null && !openingTerminal) {
-                                    openingTerminal = true
-                                    terminalScope.launch {
-                                        try {
-                                            val result = api.startSession(current.id)
-                                            val session = result.session?.takeIf { it.id == current.id }
-                                            if (session != null) store.applySession(session)
-                                            val id = session?.terminalId ?: result.terminal?.takeIf { it.sessionId == current.id }?.id
-                                            if (id != null && store.selected.value?.id == current.id) onOpenTerminal(id)
-                                            else if (id == null) snackbar?.show(resumeFailed)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (failure: Throwable) {
-                                            snackbar?.show(failure.message ?: resumeFailed)
-                                        } finally { openingTerminal = false }
-                                    }
-                                }
-                            })
-                        }
-                        // Find reads the conversation itself, so it is here for a quick chat too, and open while archived.
-                        onFind?.let { add(PaneAction(RiffetIcons.Search, stringResource(Res.string.session_find), onClick = it)) }
-                    }
-                    // In a member's conversation the header names the member and its own actions lead. 查找 alone would be
-                    // a card of one cell; it joins the low-frequency bar at the end instead.
-                    val toolsAtEnd = member != null && tools.size == 1
-                    if (!toolsAtEnd) PaneActionBar(tools)
-
-                    if (assistant != null) {
-                        PaneGap()
-                        riffet.ui.assistant.AssistantPaneRows(assistant)
-                    }
-                    if (member != null) {
-                        if (!toolsAtEnd) PaneGap()
-                        riffet.ui.team.MemberPaneRows(member, store, showsPin = false)
-                    }
-                    if (subTasks.subagents.isNotEmpty()) SubagentSection(subTasks, store, onOpenSubagent, limit = InlineWork) { showAll = WorkKind.SUBAGENTS }
-                    if (subTasks.tasks.isNotEmpty()) TaskSection(subTasks.tasks, store, limit = InlineWork) { showAll = WorkKind.TASKS }
-
-                    if (runtimeControl != null) {
-                        PaneGap()
-                        PaneSection {
-                            val accent = LocalRiffetColors.current.accent
-                            runtimeControl.actions.orEmpty().forEach { action ->
-                                PaneRow(
-                                    title = localizedAppearanceTitle(action.label),
-                                    subtitle = action.hint?.let { localizedAppearanceTitle(it) }?.takeIf { it.isNotEmpty() },
-                                    leading = { PaneIcon(RiffetIcons.Puzzle, accent) },
-                                    tone = accent,
-                                    enabled = controller != null && !runtimePending && action.disabled != true,
-                                ) { controller?.runRuntimeAction(action, runtimeControl.revision) }
-                            }
-                        }
-                    }
-
-                    val now = platformNowMillis()
-                    val branch = project?.worktree?.branch?.removePrefix("refs/heads/")?.takeIf { it.isNotBlank() }
-                    // Monospace only for what is code: the path and the branch.
-                    val facts = buildList<Triple<String, String, Boolean>> {
-                        if (!quickChat && !inAssistant) {
-                            project?.let { add(Triple(stringResource(Res.string.session_project), if (it.worktree != null) stringResource(Res.string.session_project_with_worktree, it.name) else it.name, false)) }
-                            project?.let { add(Triple(stringResource(Res.string.session_directory), tildePath(it.cwd), true)) }
-                            branch?.let { add(Triple(stringResource(Res.string.session_branch), it, true)) }
-                        }
-                        detailModelLabel(detail, detail?.intended(current) ?: current).takeIf { it.isNotBlank() }?.let { add(Triple(stringResource(Res.string.session_model), it, false)) }
-                        if (!quickChat) {
-                            detailApprovalLabel(detail, detail?.intended(current) ?: current, stringResource(Res.string.pickers_approval_title))?.takeIf { it.isNotBlank() }?.let { add(Triple(stringResource(Res.string.session_permission), it, false)) }
-                        }
-                        if (current.tags.isNotEmpty() && !inAssistant) add(Triple(stringResource(Res.string.session_tags), current.tags.joinToString(stringResource(Res.string.session_tag_separator)), false))
-                        relativeTimeAgo(current.createdAt, now)?.let { add(Triple(stringResource(Res.string.session_created), it, false)) }
-                        relativeTimeAgo(activityAt(current), now)?.let { add(Triple(stringResource(Res.string.session_recent_activity), it, false)) }
-                    }
-                    if (facts.isNotEmpty()) PaneSection(stringResource(Res.string.session_details)) {
-                        facts.forEach { (label, value, mono) -> PaneValueRow(label, value, mono) }
-                    }
-
-                    val canResume = api != null && current.nativeSessionId != null && current.terminalHold == null && current.archivedAt == null && !quickChat && !inAssistant
-                    val editable = writeBlocked == null && !writeBusy
-                    PaneGap()
-                    PaneActionBar(buildList {
-                        if (!inAssistant) add(PaneAction(
-                            if (current.pinnedAt != null) RiffetIcons.PinOff else RiffetIcons.Pin,
-                            if (current.pinnedAt != null) stringResource(Res.string.details_unpin) else stringResource(Res.string.details_pin),
-                            enabled = editable,
-                        ) { controller?.update(SessionUpdate(pinned = current.pinnedAt == null)) })
-                        if (!inAssistant) add(PaneAction(RiffetIcons.Pencil, stringResource(Res.string.session_rename), enabled = editable, onClick = onRename))
-                        add(PaneAction(
-                            if (current.archivedAt != null) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
-                            if (current.archivedAt != null) stringResource(Res.string.details_unarchive) else stringResource(Res.string.details_archive),
-                            // Restoring is how an archived session becomes writable again.
-                            enabled = editable || current.archivedAt != null,
-                        ) { controller?.update(SessionUpdate(archived = current.archivedAt == null)) })
-                        if (canResume) add(PaneAction(RiffetIcons.Terminal, stringResource(Res.string.details_resume)) { resumeOpen = true })
-                        if (member != null) add(riffet.ui.team.memberPinAction(member))
-                        if (toolsAtEnd) addAll(tools)
-                    })
-
-                    if (onDelete != null) {
-                        PaneGap()
-                        PaneSection {
-                            val danger = LocalRiffetColors.current.danger
-                            PaneRow(stringResource(Res.string.session_delete_menu), leading = { PaneIcon(RiffetIcons.Trash, danger) },
-                                tone = danger, enabled = !deleteBusy, onClick = onDelete)
-                        }
-                    }
-                    if (member != null) riffet.ui.team.MemberPaneDelete(member)
+        if (shownAll != null) {
+            Spacer(Modifier.height(LocalPaneTopInset.current))
+            PaneHeader(
+                title = stringResource(if (shownAll == WorkKind.SUBAGENTS) Res.string.details_subagents else Res.string.details_tasks),
+                subtitle = current.shownTitle,
+                onBack = { showAll = null },
+            )
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset * 2)) {
+                when (shownAll) {
+                    WorkKind.SUBAGENTS -> SubagentSection(subTasks, store, onOpenSubagent, limit = null) {}
+                    WorkKind.TASKS -> TaskSection(subTasks.tasks, store, limit = null) {}
                 }
+                PaneEnd()
             }
-            PaneEnd()
+        } else {
+            PaneIdentity(
+                title = when {
+                    member != null -> member.member.name
+                    assistant != null -> stringResource(Res.string.assistant_title)
+                    else -> current.shownTitle
+                },
+                subtitle = member?.member?.description?.takeIf { it.isNotBlank() }
+                    ?: listOfNotNull(state.first, modelName ?: backendName(current.backendId).takeIf { assistant == null }).joinToString(" · "),
+                markSize = if (member != null) SidePaneAvatar.dp else SidePaneMark.dp,
+                mark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member) else PaneAgentMark(backendWire, SidePaneMark.dp) },
+                barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else PaneAgentMark(backendWire, SidePaneBarMark.dp) },
+                onMore = { moreOpen = true },
+                tint = if (member != null) riffet.ui.team.memberPaneTint(member.member) else rememberPaneTint(),
+                modifier = Modifier.weight(1f),
+            ) {
+                // At most one notice, and only for an exception.
+                val error = detail?.error
+                if (error != null && controller != null) {
+                    Box(Modifier.padding(start = metrics.pageInset, end = metrics.pageInset, top = SidePaneTilesTop.dp)) {
+                        PageBanner(stringResource(Res.string.session_last_change_failed, error), SettingsNoticeKind.ERROR,
+                            stringResource(Res.string.details_dismiss)) { controller.clearError() }
+                    }
+                } else if (writeBlocked != null) {
+                    // Archived is the one block with a single safe remedy: restoring.
+                    val restore = if (current.archivedAt != null && controller != null && !writeBusy) ({ controller.update(SessionUpdate(archived = false)) }) else null
+                    Box(Modifier.padding(start = metrics.pageInset, end = metrics.pageInset, top = SidePaneTilesTop.dp)) {
+                        PageBanner(writeBlocked, SettingsNoticeKind.INFO, restore?.let { stringResource(Res.string.session_restore) }, restore)
+                    }
+                }
+
+                Spacer(Modifier.height(SidePaneTilesTop.dp))
+                if (member != null) riffet.ui.team.MemberPaneTiles(member) else PaneTiles(tools)
+
+                if (assistant != null) {
+                    PaneGap()
+                    riffet.ui.assistant.AssistantPaneRows(assistant)
+                }
+                if (member != null) riffet.ui.team.MemberPaneSessions(member, store)
+                if (subTasks.subagents.isNotEmpty()) SubagentSection(subTasks, store, onOpenSubagent, limit = InlineWork) { showAll = WorkKind.SUBAGENTS }
+                if (subTasks.tasks.isNotEmpty()) TaskSection(subTasks.tasks, store, limit = InlineWork) { showAll = WorkKind.TASKS }
+
+                if (runtimeControl != null) {
+                    PaneGap()
+                    PaneSection {
+                        val accent = LocalRiffetColors.current.accent
+                        runtimeControl.actions.orEmpty().forEach { action ->
+                            PaneRow(
+                                title = localizedAppearanceTitle(action.label),
+                                subtitle = action.hint?.let { localizedAppearanceTitle(it) }?.takeIf { it.isNotEmpty() },
+                                leading = { PaneIcon(RiffetIcons.Puzzle, accent) },
+                                tone = accent,
+                                enabled = controller != null && !runtimePending && action.disabled != true,
+                            ) { controller?.runRuntimeAction(action, runtimeControl.revision) }
+                        }
+                    }
+                }
+
+                if (member != null) {
+                    riffet.ui.team.MemberPaneFacts(member, store, model = modelName, approval = approvalName)
+                } else {
+                    val branch = project?.worktree?.branch?.removePrefix("refs/heads/")?.takeIf { it.isNotBlank() }
+                    val workspace = project?.takeIf { !quickChat && !inAssistant }
+                    val tags = current.tags.takeIf { it.isNotEmpty() && !inAssistant }
+                    if (workspace != null || approvalName != null || tags != null) PaneSection(stringResource(Res.string.session_details)) {
+                        workspace?.let {
+                            PaneRow(
+                                title = if (it.worktree != null) stringResource(Res.string.session_project_with_worktree, it.name) else it.name,
+                                // Monospace only for what is code: the branch and the path.
+                                subtitle = listOfNotNull(branch, tildePath(it.cwd)).joinToString(" · "),
+                                subtitleMono = true,
+                                leading = { PaneIcon(RiffetIcons.Folder) },
+                            )
+                        }
+                        approvalName?.let { PaneRow(stringResource(Res.string.session_permission), leading = { PaneIcon(RiffetIcons.Shield) }, value = it) }
+                        tags?.let { PaneRow(stringResource(Res.string.session_tags), leading = { PaneIcon(RiffetIcons.Tag) }, value = it.joinToString(stringResource(Res.string.session_tag_separator))) }
+                    }
+                }
+
+                val now = platformNowMillis()
+                val created = relativeTimeAgo(current.createdAt, now)
+                val active = relativeTimeAgo(activityAt(current), now)
+                if (created != null) PaneFootnote(
+                    if (active != null) stringResource(Res.string.details_created_active, created, active) else stringResource(Res.string.details_created, created),
+                )
+                PaneEnd()
+            }
         }
     }
+
+    if (moreOpen) {
+        val canResume = api != null && current.nativeSessionId != null && current.terminalHold == null && current.archivedAt == null && !quickChat && !inAssistant
+        val editable = writeBlocked == null && !writeBusy
+        val now = platformNowMillis()
+        val meta = listOfNotNull(
+            member?.member?.name ?: project?.name?.takeIf { !inAssistant },
+            relativeTimeAgo(current.createdAt, now)?.let { stringResource(Res.string.details_created, it) },
+        ).joinToString(" · ")
+        PaneMoreSheet(
+            title = current.shownTitle,
+            meta = meta,
+            mark = { if (member != null) riffet.ui.team.MemberAvatar(member.member, SidePaneSheetMark.dp) else PaneAgentMark(backendWire, SidePaneSheetMark.dp) },
+            onDismiss = { moreOpen = false },
+        ) { act ->
+            if (!inAssistant) {
+                val pinned = current.pinnedAt != null
+                SheetActionRow(stringResource(if (pinned) Res.string.details_unpin else Res.string.details_pin),
+                    if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin, enabled = editable,
+                    onClick = { act { controller?.update(SessionUpdate(pinned = !pinned)) } })
+                SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, enabled = editable, onClick = { act(onRename) })
+            }
+            val archived = current.archivedAt != null
+            SheetActionRow(stringResource(if (archived) Res.string.details_unarchive else Res.string.details_archive),
+                if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
+                // Restoring is how an archived session becomes writable again.
+                enabled = editable || archived,
+                onClick = { act { controller?.update(SessionUpdate(archived = !archived)) } })
+            if (canResume) SheetActionRow(stringResource(Res.string.session_resume_title), RiffetIcons.SquareTerminal, onClick = { act { resumeOpen = true } })
+            if (member != null) {
+                riffet.ui.team.MemberPinRow(member, act)
+                // A member's tiles are its own; the conversation's destinations are here instead.
+                tools.forEach { tool -> SheetActionRow(tool.label, tool.icon, enabled = tool.enabled, onClick = { act(tool.onClick) }) }
+                riffet.ui.team.MemberDeleteRow(member, act) { deletingMember = true }
+            } else if (onDelete != null) {
+                PaneSheetGap()
+                SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = !deleteBusy, onClick = { act(onDelete) })
+            }
+        }
+    }
+    if (member != null) riffet.ui.team.MemberDeleteDialog(member, deletingMember) { deletingMember = false }
     if (resumeOpen && api != null) TerminalResumeDialog(api = api, sessionId = current.id, onDismiss = { resumeOpen = false })
 }
 
+/** The head's mark for a conversation: the Agent's own, with a small turning arc on its lower right while it runs. */
 /*
  * The three values the details pane and the session screen both need, so the sidebar and the
  * composer can never disagree about what is writable or what the current model is called. They were
@@ -365,15 +419,37 @@ private class SubTasks(
  */
 @Composable
 private fun rememberSubTasks(store: SessionStore, session: Session): SubTasks {
+    // The window holds only the newest rows: a child spawned before it is named by the conversation's lanes.
+    val partial = store.history.collectAsState().value?.hasMore == true
+    LaunchedEffect(store, session.id, partial) { if (partial) store.refreshSubagentLanes() }
     val tasks by produceState(SubTasks(emptyList(), emptyList()), store, session.id) {
         value = SubTasks(emptyList(), emptyList())
-        combine(store.timeline, store.subagents, store.status) { timeline, stored, status ->
-            val subagents = subagentEntries(timeline, stored)
+        combine(store.timeline, store.subagents, store.status, store.subagentLanes) { timeline, stored, status, lanes ->
+            val activities = activityDock(status?.activity, timelineActivities(timeline)).tasks
+            val loaded = subagentEntries(timeline, stored)
+            val earlier = lanes?.takeIf { it.sessionId == session.id }?.let { earlierSubagents(loaded, it.lanes, activities) }.orEmpty()
             // Keep the activity's stop capability on its single, retained subagent row.
-            SubTasks(subagents, activityDock(status?.activity, timelineActivities(timeline)).tasks)
+            SubTasks(loaded + earlier, activities)
         }.flowOn(Dispatchers.Default).collect { value = it }
     }
     return tasks
+}
+
+/**
+ * The children [lanes] names that the window does not, after the window's own (they started before it).
+ * The lanes carry no times, so these keep the server's order; one still working has an activity.
+ */
+private fun earlierSubagents(loaded: List<SubagentEntry>, lanes: List<SessionLane>, activities: List<NativeActivity>): List<SubagentEntry> {
+    val known = loaded.mapTo(HashSet()) { it.toolCallId }
+    val working = activities.mapNotNullTo(HashSet()) { it.toolCallId }
+    return lanes.mapNotNull { lane ->
+        val id = lane.toolCallId?.takeIf { it.isNotBlank() } ?: lane.lane.removePrefix("sub:")
+        if (id.isBlank() || id in known) return@mapNotNull null
+        known += id
+        val type = lane.subagentType?.trim()?.takeIf { it.isNotEmpty() }
+        val name = lane.title?.trim()?.takeIf { it.isNotEmpty() } ?: type ?: "subagent"
+        SubagentEntry(id, name, detail = type?.takeIf { it != name }, state = if (id in working) SubagentState.RUNNING else SubagentState.DONE)
+    }
 }
 
 /** A running task the reader asked to stop, named in the confirmation. */
@@ -407,13 +483,13 @@ private fun StopButton(onClick: () -> Unit) {
 }
 
 /**
- * 子 Agent: most recently activated first, each opening its transcript; a running one has a stop control. With a
- * [limit], the first few under a labelled block and a 「全部 N 个」 row ([onAll]); without, all of
- * them with their detail (the second level).
+ * 子 Agent: most recently activated first, each opening its transcript. With a [limit] (the panel's first level), the
+ * first few under a labelled block, each with its state in front and how long it has run at the end; a running one
+ * stops on a long press, after a confirmation; then a 「全部 N 个」 row ([onAll]). Without, all of them with their
+ * detail and a visible stop control (the second level).
  */
 @Composable
 private fun SubagentSection(tasks: SubTasks, store: SessionStore, onOpen: ((SubagentEntry) -> Unit)?, limit: Int?, onAll: () -> Unit) {
-    val colors = LocalRiffetColors.current
     val stopping by store.stoppingActivities.collectAsState()
     val byTool = remember(tasks.activities) { tasks.activities.associateBy { it.toolCallId } }
     var confirming by remember { mutableStateOf<StopRequest?>(null) }
@@ -421,6 +497,7 @@ private fun SubagentSection(tasks: SubTasks, store: SessionStore, onOpen: ((Suba
     val all = tasks.subagents
     val running = all.count { it.state == SubagentState.RUNNING }
     val shown = if (limit != null) all.take(limit) else all
+    val stopLabel = stringResource(Res.string.session_stop)
     PaneSection(
         title = if (limit != null) stringResource(Res.string.details_subagents) else null,
         figure = if (limit == null) null else if (running > 0) stringResource(Res.string.details_running_of, running, all.size) else all.size.toString(),
@@ -428,39 +505,38 @@ private fun SubagentSection(tasks: SubTasks, store: SessionStore, onOpen: ((Suba
         shown.forEach { entry ->
             val task = byTool[entry.toolCallId]
             val view = task?.let { activityView(it, stopping = it.id in stopping, nowMillis = now) }
-            val status = view?.stats ?: when (entry.state) {
-                SubagentState.RUNNING -> stringResource(Res.string.session_subagent_running)
-                SubagentState.FAILED -> stringResource(Res.string.session_failed)
-                SubagentState.DONE, SubagentState.UNKNOWN -> null
-            }
+            val stop = if (task != null && view?.canStop == true) ({ confirming = StopRequest(task, entry.name) }) else null
             PaneRow(
                 title = entry.name,
+                titleLines = 2,
                 subtitle = if (limit == null) entry.detail?.takeIf { it.isNotBlank() } else null,
                 leading = {
-                    PaneDot(when (entry.state) {
-                        SubagentState.RUNNING -> colors.accent
-                        SubagentState.FAILED -> colors.danger
-                        SubagentState.DONE, SubagentState.UNKNOWN -> colors.fg4
+                    PaneStatusMark(when (entry.state) {
+                        SubagentState.RUNNING -> PaneStatus.RUNNING
+                        SubagentState.FAILED -> PaneStatus.FAILED
+                        SubagentState.DONE, SubagentState.UNKNOWN -> PaneStatus.DONE
                     })
                 },
-                value = status.takeIf { view?.canStop != true },
-                trailing = if (view?.canStop == true) ({ StopButton { confirming = StopRequest(task, entry.name) } }) else null,
+                value = (if (limit != null) task?.let { activityElapsedMs(it, now) }?.let(::activityDuration) else view?.stats).takeIf { stop == null || limit != null },
+                trailing = if (limit == null && stop != null) ({ StopButton(stop) }) else null,
+                onLongClick = if (limit != null) stop else null,
+                onLongClickLabel = stopLabel.takeIf { limit != null && stop != null },
                 onClick = onOpen?.let { { it(entry) } },
             )
         }
-        if (limit != null && all.size > limit) PaneRow(stringResource(Res.string.details_all, all.size), tone = colors.accent, chevron = true, onClick = onAll)
+        if (limit != null && all.size > limit) PaneRow(stringResource(Res.string.details_all, all.size), chevron = true, onClick = onAll)
     }
     StopTaskDialog(confirming, store) { confirming = null }
 }
 
-/** 后台任务: what each runs and for how long, with its stop control; the first few or all, as [SubagentSection]. */
+/** 后台任务: what each runs and for how long; the first few (stopped on a long press) or all (with a stop control), as [SubagentSection]. */
 @Composable
 private fun TaskSection(tasks: List<NativeActivity>, store: SessionStore, limit: Int?, onAll: () -> Unit) {
-    val colors = LocalRiffetColors.current
     val stopping by store.stoppingActivities.collectAsState()
     var confirming by remember { mutableStateOf<StopRequest?>(null) }
     val now = rememberTickingNow(active = true)
     val shown = if (limit != null) tasks.take(limit) else tasks
+    val stopLabel = stringResource(Res.string.session_stop)
     PaneSection(
         title = if (limit != null) stringResource(Res.string.details_tasks) else null,
         figure = if (limit != null) tasks.size.toString() else null,
@@ -468,14 +544,17 @@ private fun TaskSection(tasks: List<NativeActivity>, store: SessionStore, limit:
         shown.forEach { task ->
             val view = activityView(task, stopping = task.id in stopping, nowMillis = now)
             val name = view.subject ?: view.label
+            val stop = if (view.canStop) ({ confirming = StopRequest(task, name) }) else null
             PaneRow(
                 title = name,
                 subtitle = view.stats,
-                leading = { PaneDot(colors.accent) },
-                trailing = if (view.canStop) ({ StopButton { confirming = StopRequest(task, name) } }) else null,
+                leading = { PaneStatusMark(PaneStatus.RUNNING) },
+                trailing = if (limit == null && stop != null) ({ StopButton(stop) }) else null,
+                onLongClick = if (limit != null) stop else null,
+                onLongClickLabel = stopLabel.takeIf { limit != null && stop != null },
             )
         }
-        if (limit != null && tasks.size > limit) PaneRow(stringResource(Res.string.details_all, tasks.size), tone = colors.accent, chevron = true, onClick = onAll)
+        if (limit != null && tasks.size > limit) PaneRow(stringResource(Res.string.details_all, tasks.size), chevron = true, onClick = onAll)
     }
     StopTaskDialog(confirming, store) { confirming = null }
 }

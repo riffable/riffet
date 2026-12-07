@@ -173,6 +173,31 @@ export const MOBILE_SETTINGS_COVER = {
   paperLight: [0.91, 0.026], paperDark: [0.245, 0.026],
 } as const;
 
+/**
+ * The Android side panels (mobile.md §2.7), in dp. Type, row height, radii and colours are the page's; these are only
+ * where things sit.
+ *
+ * Left: the server row is [serverHeight] tall, [serverTop] under the status bar, its state dot [serverDot] wide on the left
+ * edge of the cards' row icons; the paper behind it is solid through the row and fades over the right head's fade length
+ * ([tintEnd] − [tintSolid]). The scrolling middle's first card is [tilesTop] under the server row; the fixed foot card
+ * has [footTop] above it. While the middle scrolls, its edges fade into what is behind them over [fadeTop] and
+ * [fadeBottom]. It lists at most [recentProjects] recent projects.
+ *
+ * Right: the head starts [headTop] under the status bar: a session's Agent mark is [mark], a member's
+ * avatar [avatar]. The title is [titleTop] under it, wrapping within [titleInset] of either side; the line under it is [subtitleGap] lower and wraps within [roleInset]. The paper under
+ * the head is solid for [tintSolid] from the panel's top and gone by [tintEnd]; its OKLCH lightness and chroma per
+ * mode are [tintLight] / [tintDark], chroma scaled with the theme accent's as on the settings cover. The four tiles are
+ * [tilesTop] under the head, [tileHeight] tall, [tileGap] apart, icon and word [tileLabelGap] apart. Scrolled, the head
+ * folds into one bar: a [barMark] mark [barGap] before the title, its lower edge fading over [barFade]. The footnote
+ * under the last card is [footnoteTop] below it. The ⋯ sheet's header has [sheetTop] above it and [sheetMark] marks.
+ */
+export const MOBILE_SIDE_PANES = {
+  serverTop: 4, serverHeight: 56, serverDot: 6, footTop: 8, fadeTop: 16, fadeBottom: 28, recentProjects: 7,
+  headTop: 16, mark: 40, avatar: 56, titleTop: 12, titleInset: 40, roleInset: 32, subtitleGap: 4,
+  tintSolid: 120, tintEnd: 300, tintLight: [0.955, 0.018], tintDark: [0.23, 0.02],
+  tilesTop: 16, tileHeight: 62, tileGap: 8, tileLabelGap: 5,
+  barMark: 22, barGap: 10, barFade: 16, footnoteTop: 12, sheetTop: 24, sheetMark: 28,
+} as const;
 
 /**
  * Where the iPhone app departs from `MOBILE_IPHONE_DIMENSIONS`, and why. Everything else it draws

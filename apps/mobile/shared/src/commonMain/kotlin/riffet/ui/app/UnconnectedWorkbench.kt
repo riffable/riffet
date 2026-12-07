@@ -65,22 +65,24 @@ internal fun UnconnectedWorkbench(
             startDrawer = {
                 WorkbenchDrawer(
                     api = null,
-                    owner = null,
+                    store = null,
+                    figures = null,
                     connection = connection,
                     status = riffet.ui.state.ConnectionView.Current,
-                    onClose = { navigation.drawerOpen = false },
                     onPaired = onPaired,
-                    onOwner = {},
                     onRepair = { address ->
                         navigation.drawerOpen = false
                         navigation.requestPairing(address)
                     },
                     onFavorite = {},
+                    onProject = {},
                     onDownloads = {
                         navigation.drawerOpen = false
                         navigation.downloadsOpen = true
                     },
                     onStats = {},
+                    onTerminalSessions = {},
+                    onExtensions = {},
                     operationScope = scope,
                     connectionOperation = navigation.connectionOperation,
                 )

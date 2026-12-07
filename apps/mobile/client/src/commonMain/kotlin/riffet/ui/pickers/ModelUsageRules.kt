@@ -103,9 +103,22 @@ fun accountCreditsLabel(account: AccountUsage): String? {
 fun hasAccountQuota(account: AccountUsage?): Boolean =
     account != null && (account.windows.isNotEmpty() || account.limitReached || accountCreditsLabel(account) != null)
 
+/** The account's plan as a reader names it: `max_5x` reads `Max 5x`. */
+fun planName(account: AccountUsage): String? =
+    account.plan?.takeIf { it.isNotBlank() }?.replace('_', ' ')?.replaceFirstChar { it.uppercaseChar() }
+
+/** The metered window with the least left, the one that runs out first; null when none is metered. */
+fun tightestWindow(account: AccountUsage): UsageWindow? = account.windows.maxByOrNull { it.usedPercent }
+
+/** A window's share left on one line, `5h 33% left`. */
+fun windowLeftLabel(window: UsageWindow): String = "${windowName(window.windowMinutes)} ${remainingPercent(window.usedPercent)}% left"
+
+/** Below this share left, a window turns to warning; at none it is danger. */
+const val LOW_QUOTA_LEFT = 20
+
 /** One line for provider settings: plan, each metered window, limit status, or fallback credits when windowless. */
 fun accountSummary(account: AccountUsage, now: Long = platformNowMillis(), offsetOf: (Long) -> Long = ::platformUtcOffsetMillis): String {
-    val plan = account.plan?.replace('_', ' ')?.replaceFirstChar { it.uppercaseChar() }
+    val plan = planName(account)
     val windows = account.windows.map { windowSummary(it, now, offsetOf) }
     val hasZeroWindow = account.windows.any { remainingPercent(it.usedPercent) <= 0 }
     val limit = if (account.limitReached && !hasZeroWindow) "Limit reached" else null

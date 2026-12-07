@@ -47,7 +47,7 @@ internal fun ModelStatusTags(status: ModelStatus?) {
         status.quota?.let { quota ->
             QuotaTag(quotaLabel(quota), when {
                 quota.depleted -> colors.danger
-                quota.remaining == null && remainingPercent(quota.usedPercent) < LOW_LEFT -> colors.warning
+                quota.remaining == null && remainingPercent(quota.usedPercent) < LOW_QUOTA_LEFT -> colors.warning
                 else -> colors.fg3
             })
         }
@@ -72,9 +72,6 @@ internal fun ModelStatusTags(status: ModelStatus?) {
 private fun QuotaTag(text: String, color: androidx.compose.ui.graphics.Color) {
     Text(text = text, style = LocalRiffetTypography.current.caption, color = color, maxLines = 1)
 }
-
-/** Below this share left, a window turns to warning. */
-private const val LOW_LEFT = 20
 
 /**
  * The account's quota as one weak surface over the panel's parameters: one row per metered window
@@ -108,7 +105,7 @@ internal fun AccountQuotaStrip(account: AccountUsage, modifier: Modifier = Modif
                 val left = remainingPercent(window.usedPercent)
                 val tone = when {
                     left <= 0 -> colors.danger
-                    left < LOW_LEFT -> colors.warning
+                    left < LOW_QUOTA_LEFT -> colors.warning
                     else -> colors.fg2
                 }
                 val reset = resetLabel(window.resetsAt, now, ::platformUtcOffsetMillis)

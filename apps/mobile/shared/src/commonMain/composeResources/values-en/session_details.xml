@@ -10,5 +10,4 @@
     <string name="details_unpin">Unpin</string>
     <string name="details_archive">Archive</string>
     <string name="details_unarchive">Restore</string>
-    <string name="details_resume">Resume</string>
 </resources>

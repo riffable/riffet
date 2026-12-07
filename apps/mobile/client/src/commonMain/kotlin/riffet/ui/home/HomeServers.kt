@@ -117,6 +117,12 @@ data class ServerBadgeInfo(
     val multiPeer: Boolean,
 )
 
+/**
+ * The connected (entry) server's own name, as it reports its host (`GET /api/servers`' `self`); null before the list
+ * arrives. The paired record's name is what pairing saw, which may be a machine id instead.
+ */
+fun selfServerName(list: SessionListState): String? = list.servers.firstOrNull { it.self == true }?.name?.takeIf { it.isNotBlank() }
+
 /** Linked server badge for [objectId] (`sessionId` or `projectId`), or null for the entry server. */
 fun serverBadgeFor(objectId: String?, list: SessionListState): ServerBadgeInfo? {
     if (objectId.isNullOrEmpty()) return null

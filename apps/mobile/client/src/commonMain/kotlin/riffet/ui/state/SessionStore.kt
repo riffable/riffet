@@ -89,6 +89,8 @@ import riffet.shared.sessionBlob
 import riffet.shared.sessionCatalog
 import riffet.shared.agentSlashCatalog
 import riffet.shared.stopNativeActivity
+import riffet.shared.SessionLane
+import riffet.shared.sessionLanes
 
 /**
  * The bridge from `shared`'s network layer and `core`'s projection into observable Compose state.
@@ -383,6 +385,28 @@ class SessionStore(
     val subagents: StateFlow<List<StoredSubagent>> = Projection(core.state) { it.subagents }
     val loadingSubagent: StateFlow<String?> = sync.loadingLane
     val subagentError: StateFlow<String?> = sync.laneError
+
+    private val _subagentLanes = MutableStateFlow<SubagentLanes?>(null)
+
+    /**
+     * The open conversation's subagent lanes, read past the resident window ([refreshSubagentLanes]):
+     * [subagents] and the timeline only see the children whose call lies in the window. One
+     * conversation's list at a time, replaced by the next read; tagged with the conversation it describes.
+     */
+    val subagentLanes: StateFlow<SubagentLanes?> = _subagentLanes.asStateFlow()
+
+    /** Reads [subagentLanes] for the open conversation; a failed read keeps the last list. */
+    suspend fun refreshSubagentLanes() {
+        val sessionId = core.value.sessionId ?: return
+        val lanes = try {
+            api.sessionLanes(sessionId).filter { it.lane.startsWith("sub:") }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            return
+        }
+        _subagentLanes.value = SubagentLanes(sessionId, lanes)
+    }
 
     /** Sync v3: the server does not speak it, so nothing syncs until the server is updated. Always false for v2. */
     val serverTooOld: StateFlow<Boolean> = sync.serverTooOld
@@ -1239,3 +1263,6 @@ private const val REFRESH_ON_WAKE_MILLIS = 30_000L
 
 /** What the connection and the list say once the server has rejected this device's token. */
 internal val UNAUTHENTICATED_REASON: String get() = L10n.uiText("auth.unauthenticated")
+
+/** Every subagent lane of [sessionId] (`sub:<toolCallId>`), as the trace summary lists them. */
+data class SubagentLanes(val sessionId: String, val lanes: List<SessionLane>)

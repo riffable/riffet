@@ -2,7 +2,7 @@ package riffet.ui.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -185,6 +185,8 @@ internal fun GroupRow(
     subtitle: String? = null,
     /** A description or a result can run longer than a summary. */
     subtitleLines: Int = 1,
+    /** The line under the title is code (a branch and a path): monospaced, a long one keeping its end. */
+    subtitleMono: Boolean = false,
     /**
      * Titles stay on one line and truncate (mobile.md §3). More only for a row whose title is prose the reader has to
      * see whole (a long setting's explanation used as its title).
@@ -201,9 +203,16 @@ internal fun GroupRow(
     role: Role? = null,
     /** An action row's title is its verb, in the accent (or danger) colour. */
     titleColor: Color? = null,
+    /** A second action on a long press (a running subagent's 停止), named by [onLongClickLabel] for accessibility. */
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
+    val press = if (onClick != null || onLongClick != null) Modifier.combinedClickable(
+        enabled = enabled, onClickLabel = onClickLabel, role = role ?: Role.Button,
+        onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick ?: {},
+    ) else Modifier
     if (!LocalInterfaceStyle.current.components.lists.grouped) {
         ListItem(
             headlineContent = { Text(title, style = LocalRiffetTypography.current.body, maxLines = titleLines, overflow = TextOverflow.Ellipsis) },
@@ -224,7 +233,7 @@ internal fun GroupRow(
                 containerColor = Color.Transparent,
                 headlineColor = if (enabled) titleColor ?: LocalRiffetColors.current.fg else surfaces.disabledContent,
             ),
-            modifier = modifier.heightIn(min = maxOf(metrics.controlHeight, if (subtitle != null) metrics.rowSubtitleHeight else metrics.rowHeight)).then(if (onClick != null) Modifier.clickable(enabled = enabled, onClickLabel = onClickLabel, role = role ?: Role.Button, onClick = onClick) else Modifier),
+            modifier = modifier.heightIn(min = maxOf(metrics.controlHeight, if (subtitle != null) metrics.rowSubtitleHeight else metrics.rowHeight)).then(press),
         )
         return
     }
@@ -234,7 +243,7 @@ internal fun GroupRow(
         modifier
             .groupDividerInset(if (leading != null) metrics.rowPadding + metrics.iconSlot + metrics.controlInset else metrics.rowPadding)
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClickLabel = onClickLabel, role = role ?: Role.Button, onClick = onClick) else Modifier)
+            .then(press)
             .heightIn(min = maxOf(metrics.controlHeight, if (subtitle != null) metrics.rowSubtitleHeight else metrics.rowHeight))
             .padding(start = metrics.rowPadding, end = metrics.rowPadding),
         verticalAlignment = Alignment.CenterVertically,
@@ -244,7 +253,8 @@ internal fun GroupRow(
         if (leading != null) Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) { leading() }
         Column(Modifier.weight(1f).padding(vertical = (metrics.rowPadding / 2))) {
             Text(title, style = type.row, color = if (enabled) titleColor ?: colors.fg else surfaces.disabledContent, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = type.bodySmall, color = colors.fg3, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
+            if (subtitle != null) Text(subtitle, style = if (subtitleMono) type.monoSmall else type.bodySmall, color = colors.fg3, maxLines = subtitleLines,
+                overflow = if (subtitleMono) TextOverflow.StartEllipsis else TextOverflow.Ellipsis, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         }
         // A step below the title in size as well as ink: at the title's own size the two read as one line of text.
         if (value != null) Text(value, style = type.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
