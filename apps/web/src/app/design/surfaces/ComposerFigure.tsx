@@ -29,6 +29,7 @@ const SPLIT_MODES: NativeBackendOption[] = [
   { id: 'agent', label: 'Agent', description: 'Asks before each file edit' },
   { id: 'plan', label: 'Plan', description: 'Investigates read-only and proposes a plan before changing anything' },
   { id: 'accept-edits', label: 'Accept edits', description: 'Edits files in the workspace without asking' },
+  { id: 'auto', label: 'Auto', description: 'Edits without asking; another model reviews commands that leave the sandbox' },
 ];
 const SPLIT_PERMISSIONS: NativeBackendOption[] = [
   { id: 'request-review', label: 'Ask each time', description: 'Asks before each command' },
@@ -37,10 +38,16 @@ const SPLIT_PERMISSIONS: NativeBackendOption[] = [
 ];
 
 /** The real permission menu for an agent with modes: the modes above, the permissions below. */
-export function SplitPermissionMenu() {
-  const [mode, setMode] = useState('accept-edits');
+export function SplitPermissionMenu({ fallback = false }: { fallback?: boolean }) {
+  const [mode, setMode] = useState(fallback ? 'auto' : 'accept-edits');
   const [approval, setApproval] = useState('proceed-in-sandbox');
-  return <ApprovalPicker value={approval} options={SPLIT_PERMISSIONS} onChange={setApproval} modes={SPLIT_MODES} mode={mode} onModeChange={setMode} compact size="sm" side="bottom" />;
+  return <ApprovalPicker value={approval} options={SPLIT_PERMISSIONS} onChange={setApproval} modes={SPLIT_MODES} mode={mode} onModeChange={setMode} backendId="antigravity" modeFallback={fallback && mode === 'auto' ? { requestedMode: 'auto', actualMode: 'agent' } : undefined} compact size="sm" side="bottom" />;
+}
+
+export function CustomPermissionMenu() {
+  const [approval, setApproval] = useState('custom');
+  return <ApprovalPicker value={approval} options={[{ id: 'on-request', label: 'Workspace Edit' }, { id: 'read-only', label: 'Read Only' }]} onChange={setApproval}
+    requestedApproval={approval === 'custom' ? 'Workspace Edit' : undefined} compact side="bottom" />;
 }
 
 /** The model button as the toolbar draws it: mark and name. */

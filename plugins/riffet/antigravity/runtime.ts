@@ -38,6 +38,8 @@ export interface Runtime {
   models?: AgyModel[];
   /** agy started on another model than the launch asked for; said while this launch runs. */
   modelFallback?: string;
+  /** Startup log evidence, scoped to this launch and superseded by an explicit working mode. */
+  autoModeRejected?: boolean;
   applying?: boolean;
   conflict?: boolean;
   host: AgentHost;

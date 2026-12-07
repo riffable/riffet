@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The Web permission menu shows the active permission reported by the agent, including custom Codex and TRAE CLI policies, and flags providers where Claude Code reported that Auto could not review actions.
+- When Antigravity falls back from Auto to Agent, the permission icon shows a warning and its menu shows the active work mode (Web).
 - Exporting a reply as an image raises the fallback truncation limit to 12,000 characters, breaks cleanly at block boundaries instead of splitting math blocks, diagrams, table headers, or unclosed code fences, and starts at 960 px wide (portrait) or 1080 px wide (wide) with adaptive scaling bounded by height and pixel area (Web).
 - Sending the first message in a new Antigravity conversation no longer briefly shows a folder-trust notice above the input box.
 - Controls, containers, cards, and overlays use a unified, slightly crisper corner scale by default, and Settings › Appearance › Typography adds a Corner style setting (Square, Sharp, Compact, Standard, Soft) while keeping pills and round buttons circular (Web).

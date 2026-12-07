@@ -68,6 +68,8 @@ export const NativeJobSchema = z.object({
   outputPath: z.string().optional(),
 });
 
+const NativeModeFallbackSchema = z.object({ requestedMode: z.string(), actualMode: z.string() });
+
 export const NativeModelFallbackSchema = z.object({
   model: z.string(),
   originalModel: z.string().optional(),
@@ -212,9 +214,11 @@ export const NativeStatusSchema = z.object({
   connection: z.object({ state: z.enum(['connected', 'disconnected', 'reconnecting', 'conflict', 'failed']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   history: z.object({ state: z.enum(['loading', 'ready', 'error']).meta({ open: true }), message: z.string().optional(), messageRef: TextRefSchema.optional() }).optional(),
   model: z.string().optional(),
+  modeFallback: NativeModeFallbackSchema.optional(),
   modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
+  approvalWarning: z.record(z.string(), z.string()).optional(),
   transcript: z.enum(['ok', 'unavailable', 'unparsed']).meta({ open: true }).optional(),
   notice: z.string().optional(),
   noticeLevel: z.enum(['info', 'warning', 'error']).meta({ open: true }).optional(),
@@ -398,9 +402,11 @@ export const SessionControlSnapshotSchema = z.object({
   notice: z.string().optional(),
   noticeLevel: NoticeLevelSchema.optional(),
   model: z.string().optional(),
+  modeFallback: NativeModeFallbackSchema.optional(),
   modelFallback: NativeModelFallbackSchema.optional(),
   permission: z.string().optional(),
   approval: z.string().optional(),
+  approvalWarning: z.record(z.string(), z.string()).optional(),
   profilePending: z.boolean().optional(),
   transcript: TranscriptStateSchema.optional(),
 });

@@ -18,7 +18,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - `turns.ts#CodexTurns`：当前回合与回合、命令、Run 的对应，只能经它的方法改。
 - `thread.ts#CodexThread`：打开或恢复线程、常驻配置、已加载线程的归属。
 - `pending.ts#CodexInteractions`：审批、提问、异步问题与模式变更请求。
-- `settings.ts#CodexSettings`：权限、协作模式、模型、目标、标题。
+- `settings.ts#CodexSettings`：权限、协作模式、模型、目标、标题。Codex 启动、恢复和设置回报中的沙箱、审批策略与审核方共同决定显示的权限；自定义配置只更新状态，不写回保存的预设。
 - `dispatch.ts#CodexDispatch`：发送、插话、打断、斜杠命令及其围栏。
 - `notifications.ts#CodexNotifications`：通知分发表，按方法名交给负责的对象；顺序由连接的 `NotificationGate` 保证。
 - `event-log.ts#CodexEventLog`：会话事件的常驻窗口、编号与 item 的投影。

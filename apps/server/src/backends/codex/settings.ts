@@ -4,7 +4,7 @@ import { firstHumanMessage, firstMessageTitlePatch, isPromptTitle, nativeTitlePa
 import type { NativeBackendHost } from '../types.js';
 import { fastServiceTier, listModels, modelBackendVariant, resolveModelSelection } from './catalog.js';
 import {
-  collaborationModeOf, hasNativePermissions, normalizePermission, permissionOf, permissionParamsOf, reportedTraePermission, sandboxPolicyOf,
+  collaborationModeOf, hasNativePermissions, normalizePermission, permissionOf, permissionParamsOf, reportedCodexPermission, reportedTraePermission, sandboxPolicyOf,
 } from './config.js';
 import type { CodexConnection } from './connection.js';
 import type { CodexEventLog } from './event-log.js';
@@ -35,7 +35,7 @@ export interface CodexSettingsContext {
   emit(message: NativeStreamMessage): void;
   openOrResume(override?: { model?: string; approval?: string }): Promise<string>;
   applyThreadStatus(status: RpcThread['status']): void;
-  refreshStatus(change: { approval: string }): void;
+  refreshStatus(change: { approval: string | undefined }): void;
 }
 
 /**
@@ -63,6 +63,11 @@ export class CodexSettings {
   /** The native mode readback in flight, which a send waits for. */
   modeReconciliation: Promise<void> | undefined;
   permissionObservation = 0;
+  private codexApprovalRevision = 0;
+  /** A partial Codex notification can fence a command without superseding a permission readback. */
+  get approvalReadRevision(): number {
+    return this.ctx.flavor.id === 'codex' ? this.codexApprovalRevision : this.permissionObservation;
+  }
   permissionSettings: Record<string, unknown> | undefined;
   /** Receives every settings notification of the thread while a native command's settings are being verified. */
   commandConfigObserver?: (settings: Record<string, unknown>) => void;
@@ -82,11 +87,20 @@ export class CodexSettings {
 
   private reportedPermission(settings: Record<string, unknown> | undefined): string | undefined {
     const member = reportedStandingPermission(settings);
-    return member && this.ctx.thread().standingLaunch() ? member : reportedTraePermission(settings);
+    if (member && this.ctx.thread().standingLaunch()) return member;
+    return this.ctx.flavor.id === 'codex' ? reportedCodexPermission(settings) : reportedTraePermission(settings);
   }
 
   adoptApproval(settings: Record<string, unknown> | undefined): void {
-    if (this.ctx.flavor.id !== 'traex' || this.configuring) return;
+    if (this.ctx.flavor.id === 'codex') {
+      const approval = this.reportedPermission(settings);
+      if (approval) {
+        this.codexApprovalRevision += 1;
+        this.ctx.refreshStatus({ approval });
+      }
+      return;
+    }
+    if (this.configuring) return;
     const session = this.ctx.host.getSession(this.ctx.sessionId);
     if (session.configPending) return;
     const approval = this.reportedPermission(settings);
@@ -204,6 +218,7 @@ export class CodexSettings {
       // TRAE has an explicit settings setter. A new, already-attached thread may have no rollout
       // until its first turn, so resuming it merely to change settings would fail before the setter.
       if (this.ctx.flavor.id !== 'traex') {
+        const observation = this.approvalReadRevision;
         const response = await transport.request<{ thread: RpcThread } & Record<string, unknown>>('thread/resume', {
           threadId,
           cwd: this.ctx.project.cwd,
@@ -214,6 +229,7 @@ export class CodexSettings {
           excludeTurns: true,
         });
         this.ctx.thread().noteThread(response.thread, response);
+        if (this.approvalReadRevision === observation) this.ctx.refreshStatus({ approval: this.reportedPermission(response) });
       }
       // Resume carries no mode; the thread's own settings do, which is also what an attached TUI shows.
       const mode = collaborationModeOf(config.mode);

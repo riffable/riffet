@@ -77,6 +77,10 @@ msgstr "{active} running"
 msgid "{active} 进行中"
 msgstr "{active} running"
 
+#: src/app/session/ApprovalPicker.tsx
+msgid "{agent} 无法启用 {requested}，当前使用 {actual} 模式。"
+msgstr "{agent} couldn’t enable {requested} and is running in {actual} mode."
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "{agents} 个子 Agent 运行中"
 msgstr "{agents, plural, one {# subagent running} other {# subagents running}}"
@@ -128,6 +132,10 @@ msgstr "{pendingConfirmationCount, plural, one {# item needs} other {# items nee
 #: src/app/session/Composer.tsx
 msgid "{referenceCount} 个引用"
 msgstr "{referenceCount, plural, one {# reference} other {# references}}"
+
+#: src/app/session/ApprovalPicker.tsx
+msgid "{requested} 未生效，编辑文件需要确认"
+msgstr "{requested} is unavailable. File edits require approval."
 
 #: src/app/session/SessionWorkActions.tsx
 msgid "{running} 运行 · {done} 完成"
@@ -548,6 +556,11 @@ msgstr "Session views"
 #: src/app/session/TranscriptView.tsx
 msgid "会话记录"
 msgstr "Transcript"
+
+#. placeholder {0}: current.label
+#: src/app/session/ApprovalPicker.tsx
+msgid "会话选择了 {requestedApproval}，当前权限为 {0}。"
+msgstr "This session selected {requestedApproval}. The active permission is {0}."
 
 #: src/app/session/speed.ts
 msgid "估算 token 数"

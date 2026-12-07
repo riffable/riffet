@@ -36,6 +36,11 @@ export interface NativeJob {
   truncated?: boolean;
   outputPath?: string;
 }
+/** A work mode the running CLI explicitly fell back from and the mode it applied. */
+export interface NativeModeFallback {
+  requestedMode: string;
+  actualMode: string;
+}
 /** Provider-reported fallback/downgrade from the configured model. */
 export interface NativeModelFallback {
   /** Actual model currently answering (e.g. `claude-opus-5`). */
@@ -150,12 +155,15 @@ export interface NativeStatus {
   /** Result of loading the conversation transcript, independent of the provider's execution phase. */
   history?: { state: 'loading' | 'ready' | 'error'; message?: string; messageRef?: TextRef };
   model?: string;
+  modeFallback?: NativeModeFallback;
   /** Active model downgrade/fallback reported by the provider or CLI. */
   modelFallback?: NativeModelFallback;
   permission?: string;
   /** The approval mode the CLI's footer reports, when it is one we recognise. */
   /** The provider's own permission setting, when it reports one we recognise. */
   approval?: string;
+  /** A provider-reported limitation of the active approval preset, in the provider’s words. */
+  approvalWarning?: Record<string, string>;
   /**
    * Whether the CLI chat store could be read. `unavailable` means the store file is missing;
    * `unparsed` that it exists but no longer decodes. Surfacing this turns a CLI format change

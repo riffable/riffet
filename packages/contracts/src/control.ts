@@ -75,9 +75,11 @@ export interface SessionControlSnapshot {
   notice?: string;
   noticeLevel?: 'info' | 'warning' | 'error';
   model?: string;
+  modeFallback?: NativeStatus['modeFallback'];
   modelFallback?: NativeStatus['modelFallback'];
   permission?: string;
   approval?: string;
+  approvalWarning?: NativeStatus['approvalWarning'];
   profilePending?: boolean;
   transcript?: NativeStatus['transcript'];
 }

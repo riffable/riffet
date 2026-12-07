@@ -206,7 +206,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
       canSwitchProfile: () => this.canSwitchProfile,
       busy: () => this.activeTurnId !== undefined || this.status.phase === 'busy',
       readThread: threadId => this.history.readThread(threadId, false),
-      permissionObservation: () => this.settings.permissionObservation,
+      permissionObservation: () => this.settings.approvalReadRevision,
       modeObservation: () => this.settings.modeObservation,
       permissionParams: (permission, sandboxField, force) => this.settings.permissionParams(permission, sandboxField, force),
       adoptApproval: settings => this.settings.adoptApproval(settings),

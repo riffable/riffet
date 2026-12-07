@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -57,6 +58,20 @@ export function permissionOf(value: string | undefined, flavor: CodexFlavor['id'
   return { ...permission, id, approvalsReviewer: id === 'auto-review' ? 'auto_review' : 'user', permissions: {
     type: 'profile', id: id === 'read-only' ? ':read-only' : id === 'danger-full-access' ? ':danger-full-access' : ':workspace',
   } };
+}
+
+/** Read Codex's effective settings without changing the user's saved preset. Incomplete replies carry no verdict. */
+export function reportedCodexPermission(settings: Record<string, unknown> | undefined): CodexPermissionId | 'custom' | undefined {
+  const sandbox = asRecord(settings?.sandboxPolicy ?? settings?.sandbox);
+  if (!sandbox?.type || !settings?.approvalPolicy || !settings.approvalsReviewer) return undefined;
+  const profile = asRecord(settings.activePermissionProfile ?? settings.permissionProfile);
+  if (settings.approvalsReviewer !== 'user' || (profile && (!Array.isArray(profile.modifications) || profile.modifications.length))) return 'custom';
+  for (const [id, preset] of Object.entries(CODEX_PERMISSIONS)) {
+    const profileId = preset.sandbox === 'workspace-write' ? ':workspace' : ':' + preset.sandbox;
+    if (profile && profile.id !== profileId) continue;
+    if (settings.approvalPolicy === preset.approvalPolicy && isDeepStrictEqual(sandbox, sandboxPolicyOf(preset.sandbox))) return id as CodexPermissionId;
+  }
+  return 'custom';
 }
 
 /** Recognize the native presets only; custom profiles must not be relabelled as a built-in. */

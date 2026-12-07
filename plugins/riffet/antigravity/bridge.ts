@@ -1,8 +1,10 @@
+import { text as streamText } from 'node:stream/consumers';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { agyRecord, type AgyRecord } from './protocol.js';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { FILE_BUDGET } from '@contracts';
+import { AGY_ID, agyRecord, type AgyRecord } from './protocol.js';
 import type { PreparedAgySession } from './config.js';
 import type { StandingGuardPolicy } from './standing.js';
 
@@ -59,6 +61,21 @@ export async function readJson(path: string): Promise<AgyRecord | undefined> {
     }
   } catch {
     return undefined;
+  }
+}
+/** agy 1.5.18 omits the default cycle_mode from its status line, but records an explicit Auto refusal at startup. */
+export async function launchRejectedAuto({ root, logPath }: Pick<PreparedAgySession, 'root' | 'logPath'>): Promise<boolean> {
+  if (!logPath) return false;
+  const launchId = basename(dirname(logPath));
+  if (!AGY_ID.test(launchId) || logPath !== join(root, 'launches', launchId, 'agy.log')) return false;
+  try {
+    await safeFile(logPath, false);
+    const handle = await open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // The stream owns the descriptor and closes it on EOF or error.
+    const log = await streamText(handle.createReadStream({ start: 0, end: FILE_BUDGET.previewTextBytes - 1 }));
+    return /^I\d{4} [\d:.]+ +\d+ manager\.go:\d+\] auto mode is unavailable, falling back to default\r?$/m.test(log);
+  } catch {
+    return false;
   }
 }
 async function writeBytes(path: string, bytes: string): Promise<void> {

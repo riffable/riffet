@@ -1,0 +1,2 @@
+I0101 00:00:00.000000 1 manager.go:1796] SetCycleMode called: auto
+I0101 00:00:00.000000 1 manager.go:1802] auto mode is unavailable, falling back to default

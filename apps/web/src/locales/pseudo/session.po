@@ -77,6 +77,10 @@ msgstr ""
 msgid "{active} 进行中"
 msgstr ""
 
+#: src/app/session/ApprovalPicker.tsx
+msgid "{agent} 无法启用 {requested}，当前使用 {actual} 模式。"
+msgstr ""
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "{agents} 个子 Agent 运行中"
 msgstr ""
@@ -127,6 +131,10 @@ msgstr ""
 
 #: src/app/session/Composer.tsx
 msgid "{referenceCount} 个引用"
+msgstr ""
+
+#: src/app/session/ApprovalPicker.tsx
+msgid "{requested} 未生效，编辑文件需要确认"
 msgstr ""
 
 #: src/app/session/SessionWorkActions.tsx
@@ -547,6 +555,11 @@ msgstr ""
 
 #: src/app/session/TranscriptView.tsx
 msgid "会话记录"
+msgstr ""
+
+#. placeholder {0}: current.label
+#: src/app/session/ApprovalPicker.tsx
+msgid "会话选择了 {requestedApproval}，当前权限为 {0}。"
 msgstr ""
 
 #: src/app/session/speed.ts

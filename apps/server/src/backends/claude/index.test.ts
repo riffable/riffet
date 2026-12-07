@@ -1146,6 +1146,20 @@ describe('Claude context meter from the status line', () => {
     expect(overlay.statusLine?.command).toContain("--forward 'project-bar'");
   });
 
+  it('publishes the provider’s Auto check warning without changing the active permission', async () => {
+    const h = await makeHarness();
+    h.store.update({ approval: 'auto' });
+    await h.open();
+    await h.deliverSessionStart('auto');
+    expect(h.adapter.status(h.host, h.getSession()).approvalWarning).toBeUndefined();
+    await appendRows(h, { type: 'system', subtype: 'informational', uuid: 'auto-check', content: "Auto mode can't check actions in this session." });
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshTranscript(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await runtime.refreshTranscript();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ approval: 'auto', approvalWarning: { en: expect.any(String) } });
+    await h.deliverSessionStart('acceptEdits');
+    expect(h.adapter.status(h.host, h.getSession()).approvalWarning).toBeUndefined();
+  });
+
   it('publishes modelFallback from transcript refusal fallback or statusLine mismatch and clears it when reconfigured', async () => {
     const h = await makeHarness();
     h.store.update({ model: 'claude-opus-5-5[effort=high,fast=true]' });

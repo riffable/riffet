@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeModelFallback, NativeProfileContinuation, Session, ToolGroupId } from '@contracts';
+import type { ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeModeFallback, NativeModelFallback, NativeProfileContinuation, Session, ToolGroupId } from '@contracts';
 import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
+import { localizedText } from '@/lib/plugins';
 import { cleanLabel, errorMessage } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { backendSelection, launchSelection, sessionBackend } from '@/lib/backends';
@@ -165,7 +166,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
  * The controls a native conversation's composer carries: permission and mode, skills and tools,
  * the model, and which Agents it may call. Picks are saved with the session and apply at the next launch.
  */
-export function useNativeComposerControls({ session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel, onRememberModel, onSessionChanged, onError }: {
+export function useNativeComposerControls({ session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, requestedApproval, approvalWarning, changeApproval, mode, changeMode, modeFallback, pickersBlocked, pickerBlocked, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel, onRememberModel, onSessionChanged, onError }: {
   session: Session;
   backendCapabilities: NativeBackendCapabilities | undefined;
   backendId: NativeBackendId;
@@ -176,9 +177,12 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   /** The CLI answers in its pane as well, so a permission change waits for the turn to end. */
   paneAnswers: boolean;
   approval: string;
+  requestedApproval?: string;
+  approvalWarning?: Record<string, string>;
   changeApproval: (next: string) => void;
   mode: string | undefined;
   changeMode: (next: string) => void;
+  modeFallback?: NativeModeFallback;
   pickersBlocked: boolean;
   pickerBlocked: string | undefined;
   catalog: ModelInfo[];
@@ -195,19 +199,27 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
+  const warning = approvalWarning ? localizedText(approvalWarning) : undefined;
+  const options = backendCapabilities?.permissions;
+  const requested = options?.find(item => item.id === requestedApproval);
+  const warningBadge = !!(modeFallback || warning || requested || options?.find(item => item.id === approval)?.tone === 'warning');
   // Without the backend's permissions there is no name to show, only an id.
-  const approvalSummary = useMemo(() => (backendCapabilities?.permissions.length ? <ApprovalSummary mode={approval} options={backendCapabilities.permissions} /> : undefined), [approval, backendCapabilities]);
+  const approvalSummary = useMemo(() => (backendCapabilities?.permissions.length ? <ApprovalSummary mode={approval} options={backendCapabilities.permissions} warningBadge={warningBadge} /> : undefined), [approval, backendCapabilities, warningBadge]);
   const approvalPicker = useMemo(() => (backendCapabilities?.permissions.length ? (
     <ApprovalPicker
       compact={!mobileViewport}
       value={approval}
+      requestedApproval={requested?.label}
+      approvalWarning={warning}
+      backendId={backendId}
+      modeFallback={modeFallback}
       options={backendCapabilities.permissions}
       onChange={changeApproval}
       {...(backendCapabilities.supportsModeSelection ? { modes: backendCapabilities.modes, mode, onModeChange: changeMode } : {})}
       disabled={pickersBlocked || !backendCapabilities.supportsPermissionSelection}
       note={paneAnswers && busy ? t`本轮结束后生效` : undefined}
     />
-  ) : undefined), [backendCapabilities, mobileViewport, approval, changeApproval, mode, changeMode, pickersBlocked, paneAnswers, busy, t]);
+  ) : undefined), [backendCapabilities, backendId, modeFallback, requested, warning, mobileViewport, approval, changeApproval, mode, changeMode, pickersBlocked, paneAnswers, busy, t]);
   const [toolGroupsValue, changeSessionToolGroups] = useSessionPick(session, 'toolGroups', NO_TOOL_GROUPS, onSessionChanged, onError);
   // A linked server picked here is what the project's next conversation starts with too; a conversation opened
   // without a project sits in a system project of its own, so it shares the scope of those.

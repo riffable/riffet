@@ -283,7 +283,7 @@ export class CodexDispatch {
         this.ctx.turns.addSteerClaim(steerClaim);
       }
       let response: { turn?: { id: string }; turnId?: string };
-      const permissionObservation = this.ctx.settings.permissionObservation;
+      const permissionObservation = this.ctx.settings.approvalReadRevision;
       try {
         response = activeTurnId
           ? await transport.request<{ turn?: { id: string }; turnId?: string }>('turn/steer', {
@@ -304,6 +304,13 @@ export class CodexDispatch {
       // Codex acknowledges with the turn; TRAE CLI's steer answers with just its id.
       const turnId = response.turn?.id ?? str(response.turnId);
       if (!turnId) throw new Error(`${this.ctx.flavor.label} app-server did not acknowledge the submitted turn`);
+      // turn/start overrides Codex's thread policy and only acknowledges the turn id. A conflicting
+      // readback from before this request can no longer describe the running turn. Keep any newer report.
+      const previousApproval = this.ctx.status().approval;
+      if (!activeTurnId && this.ctx.flavor.id === 'codex' && previousApproval && previousApproval !== permission.id
+        && this.ctx.settings.approvalReadRevision === permissionObservation) {
+        this.ctx.refreshStatus({ approval: undefined });
+      }
       if (!activeTurnId && this.ctx.flavor.id === 'traex' && Object.hasOwn(params, 'approvalPolicy')) {
         if (this.ctx.host.getSession(this.ctx.sessionId).configPending) {
           this.ctx.log.emit({ type: 'session', session: this.ctx.host.updateSession(this.ctx.sessionId, { configPending: false }) });

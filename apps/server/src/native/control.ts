@@ -233,9 +233,11 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     ...(status.notice !== undefined ? { notice: status.notice } : {}),
     ...(status.noticeLevel ? { noticeLevel: status.noticeLevel } : {}),
     ...(status.model !== undefined ? { model: status.model } : {}),
+    ...(status.modeFallback ? { modeFallback: status.modeFallback } : {}),
     ...(status.modelFallback ? { modelFallback: status.modelFallback } : {}),
     ...(status.permission !== undefined ? { permission: status.permission } : {}),
     ...(status.approval !== undefined ? { approval: status.approval } : {}),
+    ...(status.approvalWarning ? { approvalWarning: status.approvalWarning } : {}),
     ...(status.profilePending !== undefined ? { profilePending: status.profilePending } : {}),
     ...(status.transcript ? { transcript: status.transcript } : {}),
   };

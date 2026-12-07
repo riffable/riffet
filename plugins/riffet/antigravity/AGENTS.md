@@ -29,6 +29,8 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 
 ## 排障
 
+- Auto 下工作区编辑仍逐次审批时，在该次启动的 `agy.log` 查 `auto mode is unavailable, falling back to default`。它确认 agy 已回退到 Agent；状态行可能省略默认模式。工作模式回退只归这次启动，保存的模式供下次启动使用。用 `pnpm record antigravity auto-mode-fallback < agy.log` 录制这两条脱敏诊断。
+
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
 - 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#checkInputRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
 - 终端已报错回到空闲却一直卡在「发送中」循环重试：多为 agy 在终端弹出体验反馈提示（`How's the CLI experience so far? … [0] Skip`）、菜单或草稿占住输入框，`runtime.ts#nativeStatus` 仍报 `idle` 而 `send.ts` 反复因 `!emptyComposer(screen)` 抛 `CLI_INTERACTION_REQUIRED`。现启动配置默认写入 `showFeedbackSurvey: false`（`config.ts#prepare`），且 `send.ts` 遇空闲终端输入框被占时经 `poll.ts#blockOnTerminal` 发布 `phase: 'attention'` 与 `requiredAction: { reason: 'terminal', target: 'terminal' }`，待终端恢复空输入框后自动继续派发。

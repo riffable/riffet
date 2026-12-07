@@ -255,8 +255,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const providerFailureOwnedByAction = requiredSettings && native.connected && connectionState === 'failed';
   const requiredActionDiagnostic = providerFailureOwnedByAction ? native.status.connection?.message : undefined;
   const nativeRunInProgress = native.runs.some((run) => Boolean(run.native) && (run.state === 'queued' || run.state === 'running'));
-  const { approval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel } = useNativeConfigSwitch({
-    session, fallbackApproval: native.status.approval ?? backendCapabilities?.permissions[0]?.id, nativeRunInProgress, sending: native.sending, interaction, phase, onSessionChanged, onError,
+  const effective = native.control ?? native.status;
+  const { approval, requestedApproval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel } = useNativeConfigSwitch({
+    session, reportedApproval: native.connected && (!effective.connection || effective.connection.state === 'connected') ? effective.approval : undefined, defaultApproval: backendCapabilities?.defaultPermission ?? backendCapabilities?.permissions[0]?.id, nativeRunInProgress, sending: native.sending, interaction, phase, onSessionChanged, onError,
   });
   const silentConfigBoot = (configRelaunching || switchingConfig || switchingModel)
     && !nativeRunInProgress
@@ -524,15 +525,15 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     />
     ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   const remoteSession = Boolean(serverOfObject(session.id));
-  const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
+  const { modelFallback = native.status.modelFallback, modeFallback } = effective;
   const fallbackActualLabel = modelFallback ? displayModelLabel(modelFallback.model, catalog) : undefined;
   const fallbackOriginalLabel = modelFallback?.originalModel ? displayModelLabel(modelFallback.originalModel, catalog) : undefined;
   const modelsWarning = fallbackActualLabel
     ? (fallbackOriginalLabel ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`)
     : undefined;
   const { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
-    session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
-    catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
+    session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, requestedApproval, approvalWarning: approval === effective.approval ? effective.approvalWarning : undefined, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
+    catalog, continuations, profiles, providerLabel, modelFallback, modeFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
   });
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }

@@ -8,11 +8,15 @@ import { CLAUDE_PERMISSIONS } from './launch.js';
 
 const FILE = 'claude-auto-mode.json';
 
-const UNCHECKED_AUTO: NativeBackendOption = {
-  ...CLAUDE_PERMISSIONS.find(option => option.id === 'auto')!,
-  description: 'Asks before most actions: the gateway blocks its check',
-  tone: 'warning',
+const AUTO_WARNING = {
+  en: 'Auto checks have been unavailable on this provider. Actions that need review may ask for approval.',
+  'zh-Hans': '此提供商曾无法执行 Auto 检查，需要检查的操作可能会逐次询问。',
 };
+const UNCHECKED_AUTO = {
+  ...CLAUDE_PERMISSIONS.find(option => option.id === 'auto')!,
+  description: AUTO_WARNING.en,
+  tone: 'warning',
+} satisfies NativeBackendOption;
 
 interface Seen { endpoint: string; at: string }
 
@@ -37,6 +41,10 @@ export class ClaudeAutoModeChecks {
   unchecked(profile: NativeBackendProfileConfig): boolean {
     const entry = this.read()[profile.id];
     return entry !== undefined && entry.endpoint === endpointOf(profile);
+  }
+
+  warning(profile: NativeBackendProfileConfig, approval: string | undefined): typeof AUTO_WARNING | undefined {
+    return approval === 'auto' && this.unchecked(profile) ? AUTO_WARNING : undefined;
   }
 
   /** The permission modes as the picker shows them for `profile`. */

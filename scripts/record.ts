@@ -1,6 +1,7 @@
 /**
  * Records a scenario against a real agent CLI for the replay tests (docs/guide/aif.md §5.4).
  *
+ *   pnpm record antigravity auto-mode-fallback < agy.log
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
  *
@@ -40,6 +41,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { open, rename, rm } from 'node:fs/promises';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { CodexAppServer } from '../apps/server/src/backends/shared/codex-app-server.js';
 import { resolveCliExecutable } from '../apps/server/src/backends/shared/cli-resolve.js';
 import { transcriptLines } from '../apps/server/src/backends/shared/transcript-file.js';
@@ -50,6 +52,21 @@ import type { JournalRow } from '../apps/server/src/journal/journal.js';
 
 const root = join(import.meta.dirname, '..');
 const [backend, scenarioName, ...rest] = process.argv.slice(2);
+if (backend === 'antigravity' && scenarioName === 'auto-mode-fallback') {
+  // A launch log can include paths and credentials. Retain only these two native diagnostics.
+  let requested: string | undefined;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const event = /^I\d{4} [\d:.]+ +\d+ (manager\.go:\d+\] (SetCycleMode called: auto|auto mode is unavailable, falling back to default))$/.exec(line);
+    if (!event) continue;
+    const sanitized = `I0101 00:00:00.000000 1 ${event[1]}`;
+    if (event[2] === 'SetCycleMode called: auto') requested = sanitized;
+    else if (requested) {
+      writeFileSync(join(root, 'plugins/riffet/antigravity/fixtures/auto-mode-fallback.txt'), `${requested}\n${sanitized}\n`);
+      process.exit(0);
+    }
+  }
+  throw new Error('The log contains no confirmed Auto mode fallback');
+}
 if (backend === 'claude') {
   // Claude Code runs as a TUI under tmux, so it records through an isolated server: scripts/record-claude.ts.
   process.exit(spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'record-claude.ts'), ...process.argv.slice(3)], { stdio: 'inherit' }).status ?? 1);

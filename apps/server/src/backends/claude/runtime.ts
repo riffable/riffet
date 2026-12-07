@@ -499,7 +499,7 @@ export class ClaudeSessionRuntime {
     const phase = this.phase();
     if (phase !== 'starting') this.readyGate.clear();
     // The launch failure is only true while the launch has not recovered.
-    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, modelFallback: _oldFallback, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, ...withoutInteraction } = requested as NativeStatus;
+    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, modelFallback: _oldFallback, approvalWarning: _oldApprovalWarning, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, ...withoutInteraction } = requested as NativeStatus;
     // A card the CLI raised through a hook lives exactly as long as the request behind it: a status built before the request
     // went away must not bring it back.
     const interaction = requestedInteraction?.transport === 'protocol' && !this.interactions.has(requestedInteraction.id) ? undefined : requestedInteraction;
@@ -512,9 +512,12 @@ export class ClaudeSessionRuntime {
     const activeTurnId = this.activeTurnId(phase);
     const runtimeControl = this.relaunchControl();
     const modelFallback = this.effectiveModelFallback();
+    const approval = requested.approval ?? this.session.approval;
+    const approvalWarning = phase !== 'offline' && this.autoMode?.warning(this.binding.profile, approval);
     // Background work and compaction in progress, independent of the main turn. A CLI that has exited has none: its tasks died with it.
     const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
       ...(modelFallback ? { modelFallback } : {}),
+      ...(approvalWarning ? { approval, approvalWarning } : {}),
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...(this.nativeTurn && (phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn } : {}),
       ...(runtimeControl ? { runtimeControl } : {}) });
     if (!recheckDelivery && JSON.stringify(this.current) === JSON.stringify(status)) return;

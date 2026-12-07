@@ -263,6 +263,47 @@ async function fixture() {
   return { backend, runtime, host, context, session, root, geminiDir, bridgeDir, cwd, pending, saved, emitEvent, emit, status, hook };
 }
 
+it('shows the launch’s confirmed Auto fallback during edit approval and clears it when the CLI confirms a new mode', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  f.context.session.mode = 'auto';
+  f.context.session.approval = 'proceed-in-sandbox';
+  f.runtime.launch.config = { mode: 'auto', approval: 'proceed-in-sandbox' };
+  f.runtime.launch.startedAt = Date.now();
+  const launchDir = join(f.root, 'launches', otherId);
+  await mkdir(launchDir, { recursive: true });
+  f.runtime.launch.logPath = join(launchDir, 'agy.log');
+  f.host.updateSession = async (_id, patch) => Object.assign(f.context.session, patch);
+  const status = async (extra: AgyRecord) => {
+    await writeJson(join(f.root, 'bridge', 'status.json'), {
+      nonce: f.runtime.launch.nonce, at: Date.now(),
+      payload: { agent_state: 'tool_use', conversation_id: conversationId, ...extra },
+    });
+    await poll(h, f.runtime);
+  };
+  await status({ tool_confirmation_pending: true, cycle_mode: '' });
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('auto');
+
+  const recorded = await readFile(new URL('./fixtures/auto-mode-fallback.txt', import.meta.url));
+  await writeFile(f.runtime.launch.logPath, recorded);
+  await status({ tool_confirmation_pending: true });
+  expect(f.runtime.status.modeFallback).toEqual({ requestedMode: 'auto', actualMode: 'agent' });
+  expect(f.context.session).toMatchObject({ mode: 'auto', approval: 'proceed-in-sandbox' });
+  f.context.session.configPending = true;
+  f.context.session.mode = 'accept-edits';
+  await status({ tool_confirmation_pending: true });
+  expect(f.runtime.status.modeFallback?.actualMode).toBe('agent');
+  f.context.session.configPending = false;
+
+  await status({ agent_state: 'idle', cycle_mode: 'accept-edits' });
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('accept-edits');
+  await status({});
+  expect(f.runtime.status.modeFallback).toBeUndefined();
+  expect(f.context.session.mode).toBe('accept-edits');
+});
+
 it('waits for the first submitted input to bind before cancelling its cascade', async () => {
   const f = await fixture();
   delete f.context.session.nativeSessionId;

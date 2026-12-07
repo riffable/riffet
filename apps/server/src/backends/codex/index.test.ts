@@ -4752,6 +4752,46 @@ describe('TRAE CLI flavor', () => {
     await h.adapter.dispose(h.host, h.session.id);
   });
 
+  it('reports the effective Codex sandbox without rewriting the selected preset', async () => {
+    const recorded = JSON.parse(readFileSync(new URL('./fixtures/rpc/0.172.0/permission-readback.json', import.meta.url), 'utf8')) as Array<{ requested: string; settings: Record<string, unknown> }>;
+    const readOnly = recorded.find(row => row.requested === 'read-only')!.settings;
+    const h = makeHarness({ onTransport: transport => transport.setThreadSettings(readOnly) });
+    h.session.approval = 'danger-full-access';
+    await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
+    const report = (threadSettings: Record<string, unknown>) => h.transport!.emitNativeNotification('thread/settings/updated', { threadId: 'native-thread', threadSettings });
+    for (const { requested, settings } of recorded) {
+      report(settings);
+      expect(h.adapter.status(h.host, h.session).approval).toBe(requested);
+    }
+    report(readOnly);
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
+    report({ model: 'another-model' });
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
+    report({ ...readOnly, sandboxPolicy: { type: 'readOnly', networkAccess: true } });
+    expect(h.adapter.status(h.host, h.session).approval).toBe('custom');
+    const gate = h.deferEndpointRequest(h.transport!.remoteAddress, 'turn/start');
+    const sending = h.send('turn-override', 'next-model', 'danger-full-access');
+    await gate.entered;
+    report({ model: 'next-model' });
+    gate.release();
+    await sending;
+    expect(h.adapter.status(h.host, h.session).approval).toBeUndefined();
+    h.transport!.finishTurn('turn-1', 'completed');
+
+    const nextGate = h.deferEndpointRequest(h.transport!.remoteAddress, 'turn/start');
+    const next = h.send('later-readback', 'next-model', 'danger-full-access');
+    await nextGate.entered;
+    report(readOnly);
+    report({ model: 'next-model' });
+    nextGate.release();
+    await next;
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
+    expect(h.session.approval).toBe('danger-full-access');
+    expect(h.host.bumpConfig).not.toHaveBeenCalled();
+    await h.adapter.dispose(h.host, h.session.id);
+  });
+
   it.each([
     { activePermissionProfile: { id: ':workspace', modifications: [{ type: 'additionalWritableRoot', path: '/extra' }] } },
     { activePermissionProfile: null, sandboxPolicy: { type: 'workspaceWrite', networkAccess: false, writableRoots: [], excludeTmpdirEnvVar: false, excludeSlashTmp: false } },

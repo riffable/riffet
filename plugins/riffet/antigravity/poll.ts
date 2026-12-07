@@ -1,5 +1,6 @@
 import { runProcess } from '@riffet/plugin-api/kit';
-import type { NativeStatus } from '@contracts';
+import { SERVER_BUDGET, type NativeStatus } from '@contracts';
+import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
 import { emptyComposer, onboardingScreen } from './composer.js';
@@ -235,6 +236,27 @@ function deriveActivity(runtime: Runtime, status: AgyRecord, sessionId: string) 
   return compacting || background > 0 ? { compacting, background } : undefined;
 }
 
+function observedMode(status: AgyRecord): string | undefined {
+  if (status.cycle_mode === '') return 'agent';
+  return ['plan', 'accept-edits', 'auto', 'agent'].includes(status.cycle_mode) ? status.cycle_mode : undefined;
+}
+
+async function modeFallback(runtime: Runtime, status: AgyRecord, session: Session): Promise<NativeStatus['modeFallback']> {
+  if (runtime.launch.config?.mode !== 'auto' || ['initializing', 'authenticating'].includes(status.agent_state)) return;
+  const observed = status.cycle_mode;
+  const switchedInTerminal = typeof observed === 'string' && observed !== '' && observed !== 'agent';
+  if (switchedInTerminal || (!session.configPending && session.mode && !['auto', 'agent'].includes(session.mode))) {
+    runtime.autoModeRejected = false;
+    return;
+  }
+  if (runtime.autoModeRejected === undefined) {
+    const rejected = await launchRejectedAuto(runtime.launch);
+    // The first bridge callback may win the race with agy's startup log. Stop probing after startup.
+    if (rejected || Date.now() - runtime.launch.startedAt >= SERVER_BUDGET.agentStartupNoticeMs) runtime.autoModeRejected = rejected;
+  }
+  if (runtime.autoModeRejected) return { requestedMode: 'auto', actualMode: 'agent' };
+}
+
 /**
  * Mirror the model, mode and permission the terminal reports back into the session. agy running the model its launch
  * asked for keeps that launch's selection (its effort, a gateway id); another one - a pick in agy's `/model`, or the
@@ -254,12 +276,8 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
   if (label && requested && !asked && session.model === selected)
     runtime.modelFallback = `Antigravity could not use ${requested.id}; running ${label} instead.`;
   const model = !label ? undefined : asked ? selected : runtime.models?.find(item => item.name === label)?.value;
-  const mode =
-    typeof status.cycle_mode === 'string' && status.cycle_mode === ''
-      ? 'agent'
-      : typeof status.cycle_mode === 'string' && ['plan', 'accept-edits', 'auto', 'agent'].includes(status.cycle_mode)
-        ? status.cycle_mode
-        : runtime.launch.config?.mode ?? session.mode;
+  // A confirmed fallback describes this process only. Keep the saved choice for the next launch.
+  const mode = runtime.status.modeFallback?.actualMode ?? observedMode(status) ?? session.mode ?? runtime.launch.config?.mode;
   const rawApproval = status.tool_permission ?? status.toolPermission ?? status.approval;
   let observedApproval: string | undefined;
   if (typeof rawApproval === 'string' && rawApproval) {
@@ -270,8 +288,11 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
     }
   }
   const approval = session.approval === 'dontAsk' ? 'dontAsk' : (observedApproval ?? runtime.launch.config?.approval);
-  const patch = { ...(model ? { model } : {}), mode, ...(approval ? { approval } : {}) };
-  runtime.status = { ...runtime.status, ...patch };
+  const observed = { ...(model ? { model } : {}), mode, ...(approval ? { approval } : {}) };
+  runtime.status = { ...runtime.status, ...observed };
+  // A default-mode callback can precede the startup diagnostic. Keep Auto until that check settles.
+  const keepAuto = runtime.launch.config?.mode === 'auto' && mode === 'agent' && runtime.autoModeRejected !== false;
+  const patch = keepAuto ? { ...observed, mode: session.mode } : observed;
   if (Object.entries(patch).some(([key, value]) => session[key as keyof typeof session] !== value)) {
     await runtime.host.updateSession(session.id, patch);
   }
@@ -372,8 +393,11 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (turn && id && (phase === 'attention' || phase === 'busy')) {
     runtime.lastActiveTurn = { nativeSessionId: id, turnId: turn.id };
   }
+  const fallback = await modeFallback(runtime, status, session);
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   runtime.status = {
     phase,
+    ...(fallback ? { modeFallback: fallback } : {}),
     ...(requiredAction ? { requiredAction } : {}),
     ...(turn && id ? { activeTurnId: turn.id, activeTurn: {
       nativeSessionId: id, turnId: turn.id, ...(owner ? { ownerRunId: owner.id } : {}),

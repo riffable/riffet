@@ -2,9 +2,10 @@ import type { ReactNode, SVGProps } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
-import { IconFilePenLine, IconInfinity, IconListTodo, IconMessageCircleQuestion, IconSparkles } from '@/components/icons';
+import { IconCircleAlert, IconFilePenLine, IconInfinity, IconListTodo, IconMessageCircleQuestion, IconSparkles } from '@/components/icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import type { NativeBackendOption } from '@contracts';
+import type { NativeBackendId, NativeBackendOption, NativeModeFallback } from '@contracts';
+import { backendLabel } from '@/lib/backends';
 import { Tip } from '@/components/ui/tooltip';
 import { createStore, useStore } from '@/lib/store';
 import { cn, readStored, writeStored } from '@/lib/utils';
@@ -166,8 +167,14 @@ export function PermissionGlyph({ tier, iconStyle, className, ...props }: SVGPro
   );
 }
 
-export function PermissionIcon({ mode, iconStyle, className, ...props }: SVGProps<SVGSVGElement> & { mode: string; iconStyle?: PermissionIconStyle }) {
-  return <PermissionGlyph tier={permissionTierOf(mode)} iconStyle={iconStyle} className={className} {...props} />;
+export function PermissionIcon({ mode, iconStyle, warningBadge, ...props }: SVGProps<SVGSVGElement> & { mode: string; iconStyle?: PermissionIconStyle; warningBadge?: boolean }) {
+  const glyph = <PermissionGlyph tier={permissionTierOf(mode)} iconStyle={iconStyle} {...props} />;
+  return warningBadge ? (
+    <span className="relative inline-flex shrink-0">
+      {glyph}
+      <IconCircleAlert aria-hidden className="absolute -right-1 -top-1 size-3 rounded-full bg-elevated text-warning" />
+    </span>
+  ) : glyph;
 }
 
 const modeIcons: Record<string, typeof IconInfinity> = {
@@ -195,17 +202,18 @@ export function modeDescriptionOf(option: Pick<NativeBackendOption, 'id' | 'desc
 /** The toolbar's name for a mode: the backend's short one where its label would crowd the row. */
 export function approvalShortLabel(options: NativeBackendOption[], mode: string) {
   const option = options.find((item) => item.id === mode);
-  return option ? option.shortLabel ?? option.label : mode;
+  return option ? option.shortLabel ?? option.label : mode === 'custom' ? i18n._(msg`自定义`) : mode;
 }
 
 /** The mode's glyph ahead of the mobile settings summary. */
-export function ApprovalSummary({ mode, options }: { mode: string; options: NativeBackendOption[] }) {
+export function ApprovalSummary({ mode, options, warningBadge }: { mode: string; options: NativeBackendOption[]; warningBadge?: boolean }) {
   if (!mode) return null;
   const label = approvalShortLabel(options, mode);
   return (
     <PermissionIcon
       mode={mode}
       aria-label={label}
+      warningBadge={warningBadge}
       className={cn('size-3.5 shrink-0', warned(options, mode) && 'text-warning')}
     />
   );
@@ -218,7 +226,7 @@ export function ApprovalSummary({ mode, options }: { mode: string; options: Nati
  * where switching restarts the CLI with the flag — hence the note, and hence the same control in
  * both places. The trigger shows the permission alone.
  */
-export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 'top', note, compact, className, options, modes, mode, onModeChange }: {
+export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 'top', note, compact, className, options, modes, mode, onModeChange, modeFallback, backendId, requestedApproval, approvalWarning }: {
   value: string;
   onChange: (value: string) => void;
   /** The backend's own `capabilities.permissions`, in its words. */
@@ -235,25 +243,39 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
   modes?: NativeBackendOption[];
   mode?: string;
   onModeChange?: (value: string) => void;
+  modeFallback?: NativeModeFallback;
+  requestedApproval?: string;
+  approvalWarning?: string;
+  backendId?: NativeBackendId;
 }) {
   const { t } = useLingui();
   const modeChoices = onModeChange && modes && modes.length > 1 ? modes : undefined;
-  const currentMode = modeChoices && (modeChoices.find((item) => item.id === mode) ?? modeChoices.find((item) => item.id === 'agent') ?? modeChoices[0]);
+  const activeMode = modeFallback?.actualMode ?? mode;
+  const currentMode = modeChoices && (modeChoices.find((item) => item.id === activeMode) ?? modeChoices.find((item) => item.id === 'agent') ?? modeChoices[0]);
   const option = options.find((mode) => mode.id === value);
   const current = option ?? { id: value, label: value === 'custom' ? t`自定义` : value || t`权限模式` };
   const name = (compact && option?.shortLabel) || current.label;
   const risky = warned(options, current.id);
   // A mode that will not work here says why without opening the menu.
-  const caution = option?.tone === 'warning' ? option.description : undefined;
+  const caution = approvalWarning ?? (option?.tone === 'warning' ? option.description : undefined);
+  const approvalDifference = requestedApproval ? t`会话选择了 ${requestedApproval}，当前权限为 ${current.label}。` : undefined;
+  const warningBadge = !!(modeFallback || approvalDifference || caution);
   const permissionLine = t`权限模式：${current.label}`;
   const modeLine = currentMode ? t`工作模式：${currentMode.label}` : undefined;
-  const tip = caution || modeLine
+  const requested = modes?.find(item => item.id === modeFallback?.requestedMode)?.label ?? modeFallback?.requestedMode;
+  const actual = currentMode?.label ?? modeFallback?.actualMode;
+  const agent = backendId && backendLabel(backendId);
+  const fallbackMessage = requested && actual && agent ? t`${agent} 无法启用 ${requested}，当前使用 ${actual} 模式。` : undefined;
+  const fallbackTip = requested && backendId === 'antigravity' && activeMode === 'agent' && value === 'proceed-in-sandbox'
+    ? t`${requested} 未生效，编辑文件需要确认`
+    : fallbackMessage;
+  const tip = approvalDifference ?? fallbackTip ?? (caution || modeLine
     ? <span className="flex flex-col gap-0.5">{modeLine && <span>{modeLine}</span>}<span>{permissionLine}</span>{caution && <span>{caution}</span>}</span>
-    : permissionLine;
+    : permissionLine);
   const trigger = (
     <DropdownMenuTrigger
-      aria-label={modeLine ? `${modeLine} · ${permissionLine}` : permissionLine}
-      disabled={disabled || !options.length}
+      aria-label={[modeLine, permissionLine, fallbackTip, approvalDifference, caution].filter(Boolean).join(' · ')}
+      disabled={(disabled && !warningBadge) || !options.length}
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent aria-expanded:bg-hover aria-expanded:text-fg',
         compact
@@ -265,7 +287,7 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
         className,
       )}
     >
-      <PermissionIcon mode={current.id} className={compact ? 'size-[18px]' : 'size-3.5'} />
+      <PermissionIcon mode={current.id} warningBadge={warningBadge} className={compact ? 'size-[18px]' : 'size-3.5'} />
       {/* Capped only where the control sits inline with text; the composer row uses the icon alone,
           and the mobile settings sheet gives it a full line of its own. */}
       {!compact && <span className="min-w-0 truncate md:max-w-44">{name}</span>}
@@ -273,17 +295,18 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
   );
   return (
     <DropdownMenu>
-      <Tip label={tip} disabled={!caution && !modeLine && !compact && name === current.label}>{trigger}</Tip>
+      <Tip label={tip} disabled={!warningBadge && !modeLine && !compact && name === current.label}>{trigger}</Tip>
       <DropdownMenuContent side={side} align={size === 'xs' ? 'end' : 'start'} className="max-h-[min(70dvh,560px)] w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
         {note && <div className="px-2 pb-1 pt-1.5 text-xs text-fg-3">{note}</div>}
         {modeChoices && <>
           <DropdownMenuLabel>{t`工作模式`}</DropdownMenuLabel>
+          {fallbackMessage && <p className="px-2 pb-1 text-xs leading-normal text-fg-2">{fallbackMessage}</p>}
           <DropdownMenuRadioGroup value={currentMode?.id} onValueChange={onModeChange}>
             {modeChoices.map((item) => {
               const ModeIcon = modeIconOf(item.id);
               const description = modeDescriptionOf(item);
               return (
-                <DropdownMenuRadioItem key={item.id} value={item.id} textValue={item.label} className="h-auto items-start gap-2.5 py-2.5 md:py-2.5">
+                <DropdownMenuRadioItem key={item.id} value={item.id} disabled={disabled} textValue={item.label} className="h-auto items-start gap-2.5 py-2.5 md:py-2.5">
                   <ModeIcon className="mt-0.5 size-4 text-fg-3" />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="break-words font-medium leading-snug">{item.label}</span>
@@ -296,16 +319,19 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
           <DropdownMenuSeparator />
         </>}
         <DropdownMenuLabel>{t`权限模式`}</DropdownMenuLabel>
+        {approvalDifference && <p className="px-2 pb-1 text-xs leading-normal text-fg-2">{approvalDifference}</p>}
         <DropdownMenuRadioGroup value={current.id} onValueChange={onChange}>
+          {!option && current.id === 'custom' && <DropdownMenuRadioItem value={current.id} disabled>{current.label}</DropdownMenuRadioItem>}
           {options.map((mode) => {
-            const modeRisky = warned(options, mode.id);
+            const description = mode.id === current.id ? caution ?? mode.description : mode.description;
+            const modeRisky = warned(options, mode.id) || (mode.id === current.id && !!approvalWarning);
             // The description wraps in full: a tooltip does not open on a menu item, and touch has none.
             return (
-              <DropdownMenuRadioItem key={mode.id} value={mode.id} textValue={mode.label} className="h-auto items-start gap-2.5 py-2.5 md:py-2.5">
+              <DropdownMenuRadioItem key={mode.id} value={mode.id} disabled={disabled} textValue={mode.label} className="h-auto items-start gap-2.5 py-2.5 md:py-2.5">
                 <PermissionIcon mode={mode.id} className={cn('mt-0.5 size-4', modeRisky ? 'text-warning' : 'text-fg-3')} />
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className={cn('break-words font-medium leading-snug', modeRisky && 'text-warning')}>{mode.label}</span>
-                  {mode.description && <span className="break-words text-xs leading-normal text-fg-3">{mode.description}</span>}
+                  {description && <span className="break-words text-xs leading-normal text-fg-3">{description}</span>}
                 </span>
               </DropdownMenuRadioItem>
             );

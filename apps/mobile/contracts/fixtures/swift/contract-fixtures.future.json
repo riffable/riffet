@@ -5787,6 +5787,11 @@
         "futureField": 4
       },
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text",
+        "futureField": 4
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -5797,6 +5802,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "transcript": "ok",
       "notice": "text",
       "noticeLevel": "info",
@@ -6377,6 +6385,11 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text",
+        "futureField": 4
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -6387,6 +6400,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "profilePending": true,
       "transcript": "ok",
       "futureField": 4
@@ -6685,6 +6701,11 @@
         "futureField": 4
       },
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text",
+        "futureField": 4
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -6695,6 +6716,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "transcript": "ok",
       "notice": "text",
       "noticeLevel": "info",
@@ -7599,6 +7623,11 @@
       "notice": "text",
       "noticeLevel": "info",
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text",
+        "futureField": 4
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -7609,6 +7638,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "profilePending": true,
       "transcript": "ok",
       "futureField": 4
@@ -10156,6 +10188,10 @@
         }
       },
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -10165,6 +10201,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "transcript": "future-value",
       "notice": "text",
       "noticeLevel": "future-value",
@@ -10683,6 +10722,10 @@
       "notice": "text",
       "noticeLevel": "future-value",
       "model": "text",
+      "modeFallback": {
+        "requestedMode": "text",
+        "actualMode": "text"
+      },
       "modelFallback": {
         "model": "text",
         "originalModel": "text",
@@ -10692,6 +10735,9 @@
       },
       "permission": "text",
       "approval": "text",
+      "approvalWarning": {
+        "key": "text"
+      },
       "profilePending": true,
       "transcript": "future-value"
     }

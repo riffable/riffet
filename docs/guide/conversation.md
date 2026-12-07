@@ -95,6 +95,8 @@ Droid 的设置请求必须由对应 `requestId` 的 `settings_updated` 确认�
 
 Droid 标准额度耗尽时，原生超额使用策略可能把 Opus 等标准模型切到 Droid Core，例如 Kimi。Riffet 会显示原生 `user_only` 系统通知；若明确选定的主模型发生未请求的变化，会尽快停止该轮、报告期望和实际模型，并保留原选择。Auto 的 `routedModelId` 和 Spec 的独立模型不当作主模型变更。额度路由发生在原生 CLI 内，收到通知后停止仍有传输和调度延迟，不能保证备用模型已经产生的请求或费用为零。用户可在 Droid `/limits` 检查额度与超额偏好，Riffet 不自动启用付费超额或修改全局偏好。详见 [Factory CLI Reference](https://docs.factory.com/droid-cli/cli-reference)。
 
+Web 会话的权限菜单会勾选 Agent 回报的实际权限。Codex 或 TRAE CLI 使用自定义权限时，菜单显示「自定义」并保留原选项供重选。Claude Code 报告某个提供商无法自动检查操作时，该提供商的 Auto 显示警示；保持 Auto 后，需要检查的操作仍可能逐次询问。权限信息随会话从所属服务器同步。Mac：W 类，本次更新 Web 会话。
+
 上下文用量显示在输入框的模型选择器右侧（环形进度 + 百分比）。计量及对应上限**必须由 provider 给出**（CLI 存储、协议帧，或它自己写的 rollout）才会画这个环；分项只有 CLI 提供分解时才列出，没有分项时点开只有比例条——工作台不会用事件日志去估算一个数字冒充模型用量。低于 75% 为蓝色、75% 起橙色、90% 起红色。
 
 Droid 的表明确显示「压缩预算」：分子使用原生 `get_context_breakdown.lastCallCompactionTokens`，包含最近一次模型请求的输入、缓存写入、缓存读取及输出；分母 `contextBudget` 是自动压缩阈值，并非模型的硬输入窗口。没有最近计量时不显示主表。原生 `usedTokens` 和 `categories` 是另一套内容字符估算，只在详情中以「内容估算」和 `~` 展示，分项占比按估算总量计算，不与主表相加。超过阈值时保留真实数字，环形和条形图只限制绘制范围。选择「最高 1M」请求的是延后自动压缩，实际阈值由 Droid 收敛，不会把分母直接改写成 1M。旧版 Droid 缓存中的估算主表不再恢复，会话正文与历史仍保留。

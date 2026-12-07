@@ -4069,6 +4069,21 @@
                   "model": {
                     "type": "string"
                   },
+                  "modeFallback": {
+                    "type": "object",
+                    "properties": {
+                      "requestedMode": {
+                        "type": "string"
+                      },
+                      "actualMode": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "requestedMode",
+                      "actualMode"
+                    ]
+                  },
                   "modelFallback": {
                     "type": "object",
                     "properties": {
@@ -4097,6 +4112,15 @@
                   },
                   "approval": {
                     "type": "string"
+                  },
+                  "approvalWarning": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "transcript": {
                     "type": "string",
@@ -6260,6 +6284,21 @@
                   "model": {
                     "type": "string"
                   },
+                  "modeFallback": {
+                    "type": "object",
+                    "properties": {
+                      "requestedMode": {
+                        "type": "string"
+                      },
+                      "actualMode": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "requestedMode",
+                      "actualMode"
+                    ]
+                  },
                   "modelFallback": {
                     "type": "object",
                     "properties": {
@@ -6288,6 +6327,15 @@
                   },
                   "approval": {
                     "type": "string"
+                  },
+                  "approvalWarning": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "profilePending": {
                     "type": "boolean"
@@ -10142,6 +10190,21 @@
                   "model": {
                     "type": "string"
                   },
+                  "modeFallback": {
+                    "type": "object",
+                    "properties": {
+                      "requestedMode": {
+                        "type": "string"
+                      },
+                      "actualMode": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "requestedMode",
+                      "actualMode"
+                    ]
+                  },
                   "modelFallback": {
                     "type": "object",
                     "properties": {
@@ -10170,6 +10233,15 @@
                   },
                   "approval": {
                     "type": "string"
+                  },
+                  "approvalWarning": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "transcript": {
                     "type": "string",
@@ -13549,6 +13621,21 @@
                   "model": {
                     "type": "string"
                   },
+                  "modeFallback": {
+                    "type": "object",
+                    "properties": {
+                      "requestedMode": {
+                        "type": "string"
+                      },
+                      "actualMode": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "requestedMode",
+                      "actualMode"
+                    ]
+                  },
                   "modelFallback": {
                     "type": "object",
                     "properties": {
@@ -13577,6 +13664,15 @@
                   },
                   "approval": {
                     "type": "string"
+                  },
+                  "approvalWarning": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "profilePending": {
                     "type": "boolean"
