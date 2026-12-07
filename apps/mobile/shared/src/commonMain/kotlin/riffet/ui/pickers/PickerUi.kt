@@ -921,9 +921,12 @@ internal fun SheetActionRow(
     onClick: () -> Unit,
     danger: Boolean = false,
     enabled: Boolean = true,
+    /** A second line for what the label alone does not say (where it runs, what it takes over); the row is then 60. */
+    description: String? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
     val surfaces = LocalRiffetSurfaces.current
     val source = remember { MutableInteractionSource() }
     val tint = when {
@@ -939,7 +942,7 @@ internal fun SheetActionRow(
             .then(if (sheetRowsFilled) Modifier.background(materialContentBackground(surfaces.card)) else Modifier)
             .pickerFocus(source)
             .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = LocalIndication.current, onClick = onClick)
-            .heightIn(min = maxOf(metrics.controlHeight, metrics.rowHeight))
+            .heightIn(min = maxOf(metrics.controlHeight, if (description.isNullOrBlank()) metrics.rowHeight else metrics.rowSubtitleHeight))
             .pickerRowDivider(SheetInset + metrics.iconSlot + metrics.controlInset)
             .padding(horizontal = (SheetInset - SheetGutter).coerceAtLeast(0.dp), vertical = metrics.rowPadding / 2),
         verticalAlignment = Alignment.CenterVertically,
@@ -948,7 +951,15 @@ internal fun SheetActionRow(
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(metrics.iconSize))
         }
         Spacer(Modifier.width(metrics.controlInset))
-        Text(text = label, style = SheetRowText, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(text = label, style = SheetRowText, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!description.isNullOrBlank()) Text(
+                text = description, style = typography.bodySmall,
+                color = if (enabled) colors.fg3 else surfaces.disabledContent,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = metrics.hairlineWidth * 2),
+            )
+        }
     }
 }
 

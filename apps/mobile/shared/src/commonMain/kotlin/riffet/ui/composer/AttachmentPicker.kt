@@ -43,6 +43,9 @@ interface AttachmentPicker {
     val available: Boolean
 
     fun launch()
+
+    /** The host's photo picker where it has one; otherwise the same picker as [launch]. */
+    fun launchMedia() = launch()
 }
 
 /**

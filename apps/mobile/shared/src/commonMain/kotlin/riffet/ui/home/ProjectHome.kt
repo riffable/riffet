@@ -9,13 +9,17 @@ import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import kotlinx.coroutines.delay
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.Dp
 import riffet.ui.app.TabTopBar
+import riffet.shared.DisplaySettings
+import riffet.shared.NewSessionStyle
+import riffet.ui.sessionlist.activityAt
+import riffet.ui.sessionlist.isRunningSession
+import riffet.ui.timeline.instantMillis
+import riffet_mobile.shared.generated.resources.onboarding_brand
 import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSheet
 import riffet.contracts.AppSettings
@@ -30,7 +34,6 @@ import riffet.ui.app.RiffetPageScaffold
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
-import riffet_mobile.shared.generated.resources.session_tab_new
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.heightIn
 import riffet.ui.timeline.Spinner
@@ -177,7 +180,6 @@ import riffet_mobile.shared.generated.resources.session_cannot_use_directory
 import riffet_mobile.shared.generated.resources.session_catalog_read_failed
 import riffet_mobile.shared.generated.resources.session_create_session_failed
 import riffet_mobile.shared.generated.resources.session_default_model
-import riffet_mobile.shared.generated.resources.session_loading_projects
 import riffet_mobile.shared.generated.resources.session_mode
 import riffet_mobile.shared.generated.resources.session_model
 import riffet_mobile.shared.generated.resources.session_new_session
@@ -187,9 +189,6 @@ import riffet_mobile.shared.generated.resources.session_provider_not_read
 import riffet_mobile.shared.generated.resources.session_provider_unavailable
 import riffet_mobile.shared.generated.resources.session_refresh
 import riffet_mobile.shared.generated.resources.session_remove
-import riffet_mobile.shared.generated.resources.external_import_action
-import riffet_mobile.shared.generated.resources.session_terminal
-import riffet_mobile.shared.generated.resources.session_switch_project
 import riffet_mobile.shared.generated.resources.session_task_placeholder
 import riffet_mobile.shared.generated.resources.session_reference_limit
 import riffet.ui.design.agentMarkTint
@@ -346,96 +345,92 @@ fun ProjectHome(
         }
     }
 
+    // The place the scene and the folded top bar show (mobile.md §9.13).
+    val selfServer = list.servers.firstOrNull { it.self == true }
+    val serverName = activeServer?.name ?: selfServer?.name ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
+    val serverOnline = activeServer?.takeIf { !it.self }?.online ?: !list.unreachable
+    val history = remember(list.sessions, activeProject?.id) {
+        val here = activeProject?.let { shownProject -> list.sessions.filter { it.projectId == shownProject.id } }.orEmpty()
+        NewSessionHistory(
+            running = here.count { it.archivedAt == null && isRunningSession(it) },
+            total = here.size,
+            latestAt = here.mapNotNull { instantMillis(activityAt(it)) }.maxOrNull(),
+        )
+    }
+    val openServers: (() -> Unit)? = if (homeServerOptions.isNotEmpty()) ({ serverSheet = true }) else null
+    val openPicker: (() -> Unit)? = if (api != null) ({ bindError = null; pickerOpen = true }) else null
+    // What the composer was last showing: while it fades out after the project is gone, it still has something to draw.
+    val last = remember { arrayOfNulls<Project>(1) }
+    activeProject?.let { last[0] = it }
+    val shown = when {
+        activeProject != null || needsRemoteDirectory -> HomeShown.Composer
+        !list.loaded -> HomeShown.Loading
+        list.error != null -> HomeShown.Failed
+        else -> HomeShown.Setup
+    }
+    val brand = stringResource(Res.string.onboarding_brand)
+    // 画面 (mobile.md §9.13): the projects to swipe between, and the Agent dial over the composer.
+    val style = DisplaySettings.shared.newSessionStyle
+    val scene = style == NewSessionStyle.SCENE && shown == HomeShown.Composer
+    val deck = if (scene && !needsRemoteDirectory) {
+        rememberPlaceDeck(list, api, activeProject, serverName) { picked -> pickedServerId = ""; onSelectProject(picked) }
+    } else null
+    val place = when (shown) {
+        HomeShown.Composer -> if (needsRemoteDirectory) NewSessionPlace(
+            title = stringResource(Res.string.session_add_directory), onTitle = openPicker,
+            server = serverName, online = serverOnline, onServer = openServers,
+        ) else NewSessionPlace(
+            title = (activeProject ?: last[0])?.name, onTitle = { projectSheet = true },
+            server = serverName, online = serverOnline, history = history, onServer = openServers, deck = deck,
+        )
+        HomeShown.Loading -> NewSessionPlace(title = null, onTitle = null, server = null, online = false)
+        HomeShown.Failed, HomeShown.Setup -> NewSessionPlace(title = brand, onTitle = null, server = serverName, online = serverOnline, onServer = openServers)
+    }
+
     // A Box, so the sheets emitted after the page cover the header too.
     Box(
         modifier = modifier
             .fillMaxSize()
             .appearancePageBackground(LocalRiffetSurfaces.current.page)
-            // The hero composer's ring goes away the way the session screen's does: a tap on the
-            // page ends its focus, a tap on the composer card is its own (`keepsFocusOnTap`).
+            // The composer's ring goes away the way the session screen's does: a tap on the page ends its focus, a
+            // tap on the composer card is its own (`keepsFocusOnTap`).
             .blurOnTap(),
     ) {
-        RiffetPageScaffold(
-            modifier = Modifier.fillMaxSize(),
-            topBar = { TabTopBar(title = stringResource(Res.string.session_tab_new), onOpenMenu = onOpenMenu) },
-        ) { contentInsets ->
-            Box(Modifier.fillMaxSize()) {
-                // What the composer was last showing: while it fades out after the project is gone,
-                // it still has something to draw.
-                val last = remember { arrayOfNulls<Project>(1) }
-                activeProject?.let { last[0] = it }
-                val shown = when {
-                    activeProject != null || needsRemoteDirectory -> HomeShown.Composer
-                    !list.loaded -> HomeShown.Loading
-                    list.error != null -> HomeShown.Failed
-                    else -> HomeShown.Setup
-                }
-                AnimatedContent(
-                    targetState = shown,
-                    transitionSpec = { pageMotion.transition() using null },
-                    label = "homeContent",
-                ) { state ->
-                    if (state != HomeShown.Composer) {
-                        // Reading the projects (or failing to) keeps its own state; once they are known the
-                        // steps still missing sit in the composer's place.
-                        if (state == HomeShown.Loading) {
-                            var slow by remember { mutableStateOf(false) }
-                            LaunchedEffect(Unit) { delay(SLOW_LOAD_MILLIS); slow = true }
-                            AnimatedVisibility(visible = slow, enter = fadeIn(LocalRiffetMotion.current.effects())) {
-                                HomeEmptyState(loaded = false, error = null, canAdd = false, onAdd = {}, onRefresh = {}, contentPadding = contentInsets)
-                            }
-                        } else if (state == HomeShown.Failed) HomeEmptyState(
-                            loaded = true,
-                            error = list.error,
-                            canAdd = api != null,
-                            onAdd = {
-                                bindError = null
-                                pickerOpen = true
-                            },
-                            onRefresh = { store.refresh() },
-                            contentPadding = contentInsets,
-                        ) else riffet.ui.onboarding.HomeSetupPage(
-                            api = api,
-                            projects = list.projects,
-                            contentPadding = contentInsets,
-                            onSelectProject = onSelectProject,
-                            onAddDirectory = if (api != null) ({
-                                bindError = null
-                                pickerOpen = true
-                            }) else null,
-                        )
-                    } else {
-                        val shownTarget = if (needsRemoteDirectory) null else (activeProject ?: last[0])
-                        HomeContent(
-                            store = store,
-                            api = api,
-                            target = shownTarget,
-                            config = configs.task,
-                            slot = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().height(SlotHeight),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (homeServerOptions.isNotEmpty() && activeServer != null) {
-                                        ServerContextPill(server = activeServer, onClick = { serverSheet = true })
-                                    }
-                                    if (needsRemoteDirectory) {
-                                        ChooseDirectoryPill(onClick = { bindError = null; pickerOpen = true })
-                                    } else if (activeProject != null) {
-                                        ProjectContext(activeProject, onClick = { projectSheet = true }, modifier = Modifier.weight(1f, fill = false))
-                                    }
-                                }
-                            },
-                            onOpenSession = onOpenSession,
-                            onImport = if (api != null && activeServerId.isEmpty()) onImportSession else null,
-                            onOpenTerminal = onOpenTerminal,
-                            contentPadding = contentInsets,
-                            activeServerId = activeServerId,
-                            activeServerName = activeServer?.takeIf { !it.self }?.name,
-                            serverUnavailableReason = serverUnavailableReason,
-                        )
-                    }
+        NewSessionPage(style = style, place = place, onOpenMenu = onOpenMenu) {
+            AnimatedContent(
+                targetState = shown,
+                transitionSpec = { pageMotion.transition() using null },
+                label = "homeContent",
+            ) { state ->
+                when (state) {
+                    // The scene already shows the mark; nothing is docked until the projects are known.
+                    HomeShown.Loading -> Box(Modifier)
+                    HomeShown.Failed -> HomeEmptyState(
+                        error = list.error,
+                        canAdd = api != null,
+                        onAdd = { openPicker?.invoke() },
+                        onRefresh = { store.refresh() },
+                    )
+                    HomeShown.Setup -> riffet.ui.onboarding.HomeSetupCard(
+                        api = api,
+                        projects = list.projects,
+                        onSelectProject = onSelectProject,
+                        onAddDirectory = openPicker,
+                    )
+                    HomeShown.Composer -> HomeContent(
+                        store = store,
+                        api = api,
+                        target = if (needsRemoteDirectory) null else (activeProject ?: last[0]),
+                        config = configs.task,
+                        slot = {},
+                        onOpenSession = onOpenSession,
+                        onImport = if (api != null && activeServerId.isEmpty()) onImportSession else null,
+                        onOpenTerminal = onOpenTerminal,
+                        activeServerId = activeServerId,
+                        activeServerName = activeServer?.takeIf { !it.self }?.name,
+                        serverUnavailableReason = serverUnavailableReason,
+                        newSession = NewSessionDock(serverName = serverName, dial = scene),
+                    )
                 }
             }
         }
@@ -477,75 +472,18 @@ fun ProjectHome(
     }
 }
 
-/** The slot above the composer: a fixed line, so the composer does not move when the project loads. */
-private val SlotHeight = 48.dp
-
-/**
- * Where the task starts, as the line the composer hangs from: the directory's name, where it lives,
- * and a chevron to the project sheet. Text, not a chip: it is context first and a control second.
- */
+/** The projects could not be read: why, and the ways on, docked where the composer goes. */
 @Composable
-private fun ProjectContext(project: Project, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .height(metrics.controlHeight)
-                .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                .clickable(onClickLabel = stringResource(Res.string.session_switch_project), role = Role.Button, onClick = onClick)
-                .padding(horizontal = metrics.controlInset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-        ) {
-            Icon(RiffetIcons.Folder, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-            Text(project.name, style = typography.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
-        }
-    }
-}
-
-@Composable
-private fun ChooseDirectoryPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Row(
-        modifier = modifier
-            .height(metrics.controlHeight)
-            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = metrics.controlInset),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-    ) {
-        Icon(RiffetIcons.FolderPlus, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-        Text(
-            text = stringResource(Res.string.session_add_directory),
-            style = typography.headline,
-            color = colors.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** No project yet: the way to the first one. */
-@Composable
-private fun HomeEmptyState(loaded: Boolean, error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit, contentPadding: PaddingValues = PaddingValues()) {
+private fun HomeEmptyState(error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit) {
     riffet.ui.design.EmptyState(
-        message = error.takeIf { loaded },
-        modifier = Modifier.padding(contentPadding),
+        message = error,
         icon = RiffetIcons.Folder,
-        title = if (loaded) stringResource(Res.string.session_no_directory) else stringResource(Res.string.session_loading_projects),
-        actions = if (loaded) {
-            {
-                riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd, enabled = canAdd, primary = true)
-                riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
-            }
-        } else null,
+        title = stringResource(Res.string.session_no_directory),
+        fill = false,
+        actions = {
+            riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd, enabled = canAdd, primary = true)
+            riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
+        },
     )
 }
 
@@ -657,6 +595,8 @@ private fun HomeContent(
     activeServerId: String = "",
     activeServerName: String? = null,
     serverUnavailableReason: String? = null,
+    /** The 新会话 tab's composer: docked by [NewSessionPage], its `+` opening the panel with the terminal entries. */
+    newSession: NewSessionDock? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -708,6 +648,7 @@ private fun HomeContent(
     // One sheet for the settings → agent / model / mode / tools hop: the scrim and the sheet stay up
     // and only the page changes, so the pickers never tear down and remount.
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    var plusOpen by remember { mutableStateOf(false) }
     val catalogReady = config.capabilities != null
     // Regular conversations start from the last pick on this device; a team member (including the
     // default assistant) starts from its own configured defaults (`member.toolGroups`) without
@@ -908,6 +849,7 @@ private fun HomeContent(
         },
     )
     val agentMark = config.backendId.name.lowercase()
+    val agentName = config.backends.firstOrNull { it.backendId == config.backendId }?.label?.takeIf { it.isNotBlank() } ?: backendName(config.backendId)
     val noticeText = error
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
@@ -936,20 +878,15 @@ private fun HomeContent(
                     }
                     if (assistant != null) {
                         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { assistant.cards(this) }
-                    } else if (target != null && (onImport != null || targetApi != null)) {
-                        Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeToolCard(RiffetIcons.Terminal, stringResource(Res.string.session_terminal), ::openShell, Modifier.weight(1f))
-                            if (onImport != null) {
-                                HomeToolCard(RiffetIcons.Clock, stringResource(Res.string.external_import_action), onImport, Modifier.weight(1f))
-                            }
-                        }
                     }
                 }
     }
     val formSlot: @Composable () -> Unit = {
                 Column {
-                    slot()
-                    Spacer(Modifier.height(metrics.controlInset / 2))
+                    if (newSession == null) {
+                        slot()
+                        Spacer(Modifier.height(metrics.controlInset / 2))
+                    }
                     ComposerCard(
                         text = text,
                         onTextChange = { text = it },
@@ -961,9 +898,16 @@ private fun HomeContent(
                             attachments = attachments.filterNot { it.id == id }
                             thumbnails = thumbnails - id
                         },
-                        onAttach = if (picker.available && target != null) ({ picker.launch() }) else null,
-                        settings = ComposerSettings(
+                        onAttach = when {
+                            target == null -> null
+                            // The 新会话 tab's `+` opens the panel: attachments, then the terminal entries.
+                            newSession != null -> ({ plusOpen = true })
+                            picker.available -> ({ picker.launch() })
+                            else -> null
+                        },
+                        settings = if (newSession?.dial == true) null else ComposerSettings(
                             label = currentModelLabel,
+                            agent = if (newSession != null) agentName else null,
                             icon = AgentMarks.vector(agentMark) ?: RiffetIcons.Bot,
                             iconTint = colors.agentMarkTint(agentMark),
                             enabled = controlsEnabled,
@@ -976,7 +920,7 @@ private fun HomeContent(
                         onSend = ::create,
                         dictation = dictation,
                         hero = true,
-                        heroMinLines = if (docked != null) 1 else 4,
+                        heroMinLines = if (docked != null || newSession != null) 1 else 4,
                         slash = config.slash,
                         sessionCandidates = if (config.capabilities?.supportsSessionReferences == true) sameServerSessions else emptyList(),
                         sessionProjects = list.projects,
@@ -995,7 +939,19 @@ private fun HomeContent(
                     )
                 }
     }
-    if (docked != null) {
+    if (newSession != null) {
+        // The 新会话 tab: the page docks this column above the tab bar; the scene above it is the page's.
+        Column(Modifier.fillMaxWidth()) {
+            val shownError = remember { arrayOfNulls<String>(1) }
+            if (noticeText != null) shownError[0] = noticeText
+            AnimatedVisibility(visible = noticeText != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                Text(text = shownError[0].orEmpty(), style = typography.caption, color = noticeColor,
+                    modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
+            }
+            if (newSession.dial) AgentDial(agents, agentName, currentModelLabel, enabled = controlsEnabled, onOpen = { sheet = HomeSheet.Model })
+            formSlot()
+        }
+    } else if (docked != null) {
         // A member's own page: its conversations above, the composer docked below them.
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { docked(PaddingValues(top = topPadding)) }
@@ -1027,6 +983,17 @@ private fun HomeContent(
             form = formSlot,
         )
     }
+
+    if (plusOpen && newSession != null) HomePlusSheet(
+        title = target?.name.orEmpty(),
+        onDismiss = { plusOpen = false },
+        onPhotos = if (picker.available) picker::launchMedia else null,
+        onFiles = if (picker.available) picker::launch else null,
+        uploading = uploading,
+        onTerminal = if (targetApi != null && target != null) ::openShell else null,
+        terminalServer = newSession.serverName,
+        onImport = onImport,
+    )
 
     sheet?.let { page ->
         // A pick applies its choice first and the sheet then slides away on its own
@@ -1100,14 +1067,17 @@ private fun HomeContent(
     }
 }
 
-/** How long the projects may take to read before the page says it is loading them. */
-private const val SLOW_LOAD_MILLIS = 400L
-
 /** What the new-session page shows: the projects being read, failing to be, the setup steps, or the composer. */
 private enum class HomeShown { Loading, Failed, Setup, Composer }
 
 /** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
 private enum class HomeSheet { Model, Settings, Mode, Approval, Tools }
+
+/**
+ * The 新会话 tab's composer (mobile.md §9.13): [serverName] is where 打开终端 opens its shell; with [dial] (画面) the
+ * Agent is picked on a dial above the composer, which then shows no settings chip.
+ */
+internal class NewSessionDock(val serverName: String?, val dial: Boolean = false)
 
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(

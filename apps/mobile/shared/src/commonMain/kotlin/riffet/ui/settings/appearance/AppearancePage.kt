@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.DisplaySettings
+import riffet.shared.NewSessionStyle
 import riffet.shared.ThemeMode
 import riffet.theme.RiffetCodeThemes
 import riffet.ui.app.PageHost
@@ -104,6 +105,16 @@ internal fun AppearancePage(
                         title = stringResource(Res.string.settings_amoled),
                         description = stringResource(Res.string.settings_amoled_desc),
                         checked = display.amoled, onCheckedChange = display::changeAmoled,
+                    )
+                    SettingsChoiceRow(
+                        title = stringResource(Res.string.settings_new_session_page),
+                        options = listOf(
+                            NewSessionStyle.MIST.key to stringResource(Res.string.settings_new_session_mist),
+                            NewSessionStyle.SKY.key to stringResource(Res.string.settings_new_session_sky),
+                            NewSessionStyle.SCENE.key to stringResource(Res.string.settings_new_session_scene),
+                        ),
+                        value = display.newSessionStyle.key,
+                        onSelect = { key -> NewSessionStyle.entries.firstOrNull { it.key == key }?.let(display::changeNewSessionStyle) },
                     )
                 }
                 val codeThemeTitle = stringResource(Res.string.settings_code_theme)

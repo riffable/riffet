@@ -169,6 +169,9 @@ internal class TabChrome {
     /** How far the bar has opened over a docked composer: 0 folded beside it, 1 open. Read while drawing. */
     var dockOpen: State<Float>? = null
         internal set
+
+    /** Whether the active tab root draws its own scene to the bottom edge ([ClaimScenicPage]). */
+    val scenic = ScenicPageClaim()
 }
 
 internal val LocalTabChrome = staticCompositionLocalOf<TabChrome?> { null }
@@ -185,6 +188,23 @@ internal val LocalTabDockInset = compositionLocalOf { 0.dp }
 internal class TabDockMerge(val hang: androidx.compose.ui.unit.Density.() -> Int)
 
 internal val LocalTabDockMerge = compositionLocalOf<TabDockMerge?> { null }
+
+/**
+ * A card in a merged dock, laid out as if it ended on the bar's top edge while measured [TabDockMerge.hang] taller.
+ * Goes before the card's clip and fill; [dockHangSurface] goes after them.
+ */
+internal fun Modifier.dockHangRoom(merge: TabDockMerge?): Modifier = if (merge == null) this else layout { measurable, constraints ->
+    val hang = with(merge) { hang() }
+    val placeable = measurable.measure(constraints.copy(maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + hang else constraints.maxHeight))
+    layout(placeable.width, (placeable.height - hang).coerceAtLeast(0)) { placeable.place(0, 0) }
+}
+
+/** The card's fill runs on down behind the bar by the hang; its content keeps its own height. */
+internal fun Modifier.dockHangSurface(merge: TabDockMerge?): Modifier = if (merge == null) this else layout { measurable, constraints ->
+    val hang = with(merge) { hang() }
+    val placeable = measurable.measure(constraints.offset(vertical = -hang))
+    layout(placeable.width, placeable.height + hang) { placeable.place(0, 0) }
+}
 
 /**
  * A tab whose page ends in a session composer: the bar folds to a disc and the resting composer
@@ -404,8 +424,8 @@ internal fun HomeShell(
     rail: Boolean,
     /** The tab whose page ends in a docked composer ([TabComposerDock]): there the bar folds beside it. */
     dockTab: HomeTab? = null,
-    /** On [dockTab] the bar becomes the lower half of the composer's card instead of folding beside it. */
-    dockMerged: Boolean = false,
+    /** The tabs whose composer (or setup card) the bar becomes the lower half of (`TabComposerDock(merged = true)`). */
+    mergedTabs: Set<HomeTab> = emptySet(),
     /** The pages' scroll position in tabs (0 is the first), read while laying out and drawing. */
     position: () -> Float = { tab.ordinal.toFloat() },
     /**
@@ -415,8 +435,7 @@ internal fun HomeShell(
     heading: () -> HomeTab = { tab },
     content: @Composable () -> Unit,
 ) {
-    val dock = tab == dockTab && !dockMerged
-    val mergeTab = dockTab.takeIf { dockMerged }
+    val dock = tab == dockTab
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
@@ -507,17 +526,22 @@ internal fun HomeShell(
     // unfolds it, at the finger's pace. Opening the disc unfolds it on its own spring.
     val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatial(), label = "dock")
     val latestPosition by rememberUpdatedState(position)
-    val fold = remember(dockTab, dockMerged) {
+    val fold = remember(dockTab) {
         derivedStateOf {
-            val docked = dockTab?.takeIf { !dockMerged } ?: return@derivedStateOf 0f
+            val docked = dockTab ?: return@derivedStateOf 0f
             (1f - kotlin.math.abs(latestPosition() - docked.ordinal)).coerceIn(0f, 1f) * (1f - unfolded.value)
         }
     }
-    // The merge follows the pages the same way: the 团队 page coming into view lays its card under the bar.
-    val merge = remember(mergeTab) {
+    // The merge follows the pages the same way: a merged page coming into view lays its card under the bar. Between
+    // two merged pages (新会话 and 团队) it stays whole, so the bar never comes apart halfway across.
+    val merge = remember(mergedTabs) {
         derivedStateOf {
-            val merged = mergeTab ?: return@derivedStateOf 0f
-            (1f - kotlin.math.abs(latestPosition() - merged.ordinal)).coerceIn(0f, 1f)
+            if (mergedTabs.isEmpty()) return@derivedStateOf 0f
+            val at = latestPosition().coerceIn(0f, HomeTab.entries.lastIndex.toFloat())
+            val before = kotlin.math.floor(at).toInt()
+            val after = kotlin.math.ceil(at).toInt()
+            fun merged(index: Int) = if (HomeTab.entries[index] in mergedTabs) 1f else 0f
+            merged(before) + (merged(after) - merged(before)) * (at - before)
         }
     }
     val opened = rememberUpdatedState(dock && navOpen)
@@ -560,11 +584,13 @@ internal fun HomeShell(
                         selected = HomeTab.entries.indexOf(shown),
                         onSelect = { onTab(HomeTab.entries[it]) },
                         onReselect = { if (dock) navOpen = false else chrome.reselected += 1 },
-                        folded = shown == dockTab && !navOpen && !dockMerged,
+                        folded = shown == dockTab && !navOpen,
                         fold = { fold.value },
                         merge = { merge.value },
                         position = { latestPosition() },
                         onUnfold = { navOpen = true },
+                        // A page that draws its scene to the bottom edge is not faded into the bar.
+                        pageFade = !chrome.scenic.claimed,
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.
                         modifier = Modifier
                             .then(if (barShown) Modifier.snackbarBottomBar() else Modifier.leaving())

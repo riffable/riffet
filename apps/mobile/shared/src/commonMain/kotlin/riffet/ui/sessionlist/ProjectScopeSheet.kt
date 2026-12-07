@@ -168,7 +168,7 @@ private fun scopeState(entry: ProjectScopeEntry, now: Long): Pair<String, Color?
  * A second line for each project whose name another one shares: the server when that alone tells
  * them apart (the same checkout on two linked servers), otherwise where it lives.
  */
-private fun disambiguations(projects: List<Project>, serverNames: Map<String, String>): Map<String, String> =
+internal fun disambiguations(projects: List<Project>, serverNames: Map<String, String>): Map<String, String> =
     projects.groupBy { it.name }.values.filter { it.size > 1 }.flatMap { same ->
         val servers = same.map { serverNames[it.id] }
         val byServer = servers.none { it == null } && servers.distinct().size == same.size

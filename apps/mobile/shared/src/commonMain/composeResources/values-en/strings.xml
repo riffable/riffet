@@ -345,6 +345,10 @@
     <string name="settings_style_material">Material 3</string>
     <string name="settings_amoled">AMOLED black</string>
     <string name="settings_amoled_desc">Only in dark mode</string>
+    <string name="settings_new_session_page">New session page</string>
+    <string name="settings_new_session_mist">Mist</string>
+    <string name="settings_new_session_sky">Sky</string>
+    <string name="settings_new_session_scene">Scene</string>
     <string name="settings_style_footnote">Stored only on this device</string>
     <string name="settings_surface_material">Surface material</string>
     <string name="settings_material_solid">Solid</string>

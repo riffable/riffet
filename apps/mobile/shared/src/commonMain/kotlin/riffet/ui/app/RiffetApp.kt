@@ -1317,10 +1317,14 @@ internal fun Workbench(
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
                         HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks, teamWaiting = waiting.team, rail = rail,
-                            // The 团队 tab's composer and bar are one dock wherever the page ends in a composer: a conversation,
-                            // or a fresh member's page (mobile.md §1.1).
-                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && if (team == null) assistantMain != null else teamMain != null || teamCurrent?.continuous == false },
-                            dockMerged = team != null,
+                            // Without a team the assistant's composer folds the bar beside it.
+                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && team == null && assistantMain != null },
+                            // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
+                            // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
+                            mergedTabs = if (rail) emptySet() else buildSet {
+                                if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
+                                if (team != null && (teamMain != null || teamCurrent?.continuous == false)) add(HomeTab.ASSISTANT)
+                            },
                             position = { tabPager.currentPage + tabPager.currentPageOffsetFraction },
                             heading = { HomeTab.entries[tabSwipe.heading] }) {
                             // The leaving tab stays composed while it is in view but no longer owns back or input.
@@ -1355,7 +1359,7 @@ internal fun Workbench(
                                     CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {
                                         tabs.SaveableStateProvider(shown.name) {
                                             when (shown) {
-                                                HomeTab.NEW_SESSION -> ProjectHome(
+                                                HomeTab.NEW_SESSION -> TabComposerDock(enabled = !rail, merged = true) { ProjectHome(
                                                     store = store,
                                                     api = api,
                                                     project = homeProject,
@@ -1365,7 +1369,7 @@ internal fun Workbench(
                                                     onOpenSession = openSession,
                                                     onImportSession = { importScope = ImportScope(homeProject?.id) },
                                                     onOpenTerminal = { id, title -> navigation.terminal = TerminalTarget(id, title) },
-                                                )
+                                                ) }
                                                 HomeTab.ASSISTANT -> if (team != null && teamCurrent != null) TeamTab(
                                                     store = store,
                                                     members = team,

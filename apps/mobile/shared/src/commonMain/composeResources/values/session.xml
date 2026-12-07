@@ -162,6 +162,14 @@
     <string name="session_projects_recent">最近</string>
     <string name="session_projects_every">全部</string>
     <string name="session_projects_running">%1$d 个运行中</string>
+    <plurals name="session_sky_running_label">
+        <item quantity="one">个会话在跑</item>
+        <item quantity="other">个会话在跑</item>
+    </plurals>
+    <string name="session_sky_history">累计 %1$d 个 · 最近 %2$s</string>
+    <string name="session_place_running">在跑</string>
+    <string name="session_place_running_count">%1$d 在跑</string>
+    <string name="session_place_all">所有项目</string>
     <string name="session_messages_count">消息 · %1$s</string>
     <string name="session_hit_user">你</string>
     <string name="session_hit_tool">工具</string>
@@ -249,4 +257,8 @@
     <string name="session_find_next">下一个</string>
     <string name="session_find_close">关闭查找</string>
     <string name="session_find_placeholder">查找</string>
+    <string name="home_plus_photos">照片</string>
+    <string name="home_plus_open_terminal">打开终端</string>
+    <string name="home_plus_shell_on">%1$s 上的 Shell</string>
+    <string name="home_plus_import_hint">接过终端里正在运行的 Agent CLI</string>
 </resources>

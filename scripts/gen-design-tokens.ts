@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, MOTION_EASING, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_CORNER_STYLES, type CornerStyleRadii } from '../packages/contracts/src/interface-styles.js';
-import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_NEW_SESSION_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SKY, MOBILE_SKY_LAYOUT, MOBILE_SHARED_MOTION, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle, type Oklch, type SkyKeyframe } from '../packages/contracts/src/mobile-styles.js';
+import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_NEW_SESSION_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SKY, MOBILE_SKY_LAYOUT, MOBILE_PLACE, MOBILE_PLACE_LAYOUT, MOBILE_SHARED_MOTION, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type PlaceGlowLayer, type MobileTextStyle, type Oklch, type SkyKeyframe } from '../packages/contracts/src/mobile-styles.js';
 import { THEME_DIMENSION_BOUNDS, THEME_MOTION_BOUNDS } from '../packages/contracts/src/theme-design.js';
 
 /**
@@ -83,6 +83,14 @@ const kList = (name: string, entries: string[], prefix = '') => [`internal val $
 const kUpper = (name: string) => `${name[0]!.toUpperCase()}${name.slice(1)}`;
 const kGlow = (name: string, layers: readonly MistGlowLayer[]) => [`internal val ${name} = listOf(`,
   ...layers.map((layer) => `    MistGlowRecipe(${Object.entries(layer).map(([key, value]) => `${key} = ${kf(value)}`).join(', ')}),`), ')'];
+const kPlace = (name: string, layers: readonly PlaceGlowLayer[]) => [`internal val ${name} = listOf(`,
+  ...layers.map((layer) => `    PlaceGlowRecipe(${Object.entries(layer).map(([key, value]) => `${key} = ${kf(value)}`).join(', ')}),`), ')'];
+const kNumbers = (prefix: string, values: Record<string, unknown>) => Object.entries(values).flatMap(([name, value]) => {
+  if (typeof value === 'number') return [`internal const val ${prefix}${kUpper(name)} = ${kf(value)}`];
+  if (Array.isArray(value) && typeof value[0] === 'number') return [`internal val ${prefix}${kUpper(name)} = floatArrayOf(${(value as number[]).map(kf).join(', ')})`];
+  if (Array.isArray(value)) return [`internal val ${prefix}${kUpper(name)} = listOf(${(value as number[][]).map((row) => `floatArrayOf(${row.map(kf).join(', ')})`).join(', ')})`];
+  return [];
+});
 const kOklch = ([l, c, h]: Oklch) => `Oklch(${kf(l)}, ${kf(c)}, ${kf(h)})`;
 const kSkyValue = (value: number | Oklch | readonly Oklch[]): string => typeof value === 'number' ? kf(value)
   : typeof value[0] === 'number' ? kOklch(value as Oklch) : `listOf(${(value as readonly Oklch[]).map(kOklch).join(', ')})`;
@@ -141,6 +149,10 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     ...kSky('SkyLight', MOBILE_SKY.light),
     ...kSky('SkyDark', MOBILE_SKY.dark),
     ...Object.entries(MOBILE_SKY_LAYOUT).map(([name, value]) => kSkyLayout(name, value)),
+    ...kNumbers('Place', { hues: MOBILE_PLACE.hues, vividDays: MOBILE_PLACE.vividDays, vivid: MOBILE_PLACE.vivid, fieldVivid: MOBILE_PLACE.fieldVivid, miniVivid: MOBILE_PLACE.miniVivid, baseStops: MOBILE_PLACE.baseStops, lightBase: MOBILE_PLACE.light.base, darkBase: MOBILE_PLACE.dark.base }),
+    ...kPlace('PlaceLightGlow', MOBILE_PLACE.light.lights), ...kPlace('PlaceDarkGlow', MOBILE_PLACE.dark.lights),
+    ...kPlace('PlaceLightMini', MOBILE_PLACE.light.mini), ...kPlace('PlaceDarkMini', MOBILE_PLACE.dark.mini),
+    ...kNumbers('Place', MOBILE_PLACE_LAYOUT),
     '',
   ].join('\n'),
   'apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift': (text, file) => {

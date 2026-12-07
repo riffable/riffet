@@ -162,6 +162,14 @@
     <string name="session_projects_recent">Recent</string>
     <string name="session_projects_every">All</string>
     <string name="session_projects_running">%1$d running</string>
+    <string name="session_sky_history">%1$d in all · latest %2$s</string>
+    <string name="session_place_running">running</string>
+    <string name="session_place_running_count">%1$d running</string>
+    <string name="session_place_all">All projects</string>
+    <plurals name="session_sky_running_label">
+        <item quantity="one">session running</item>
+        <item quantity="other">sessions running</item>
+    </plurals>
     <string name="session_messages_count">Messages · %1$s</string>
     <string name="session_hit_user">You</string>
     <string name="session_hit_tool">Tool</string>
@@ -249,4 +257,8 @@
     <string name="session_find_next">Next</string>
     <string name="session_find_close">Close find</string>
     <string name="session_find_placeholder">Find</string>
+    <string name="home_plus_photos">Photos</string>
+    <string name="home_plus_open_terminal">Open terminal</string>
+    <string name="home_plus_shell_on">Shell on %1$s</string>
+    <string name="home_plus_import_hint">Take over an agent CLI running in a terminal</string>
 </resources>

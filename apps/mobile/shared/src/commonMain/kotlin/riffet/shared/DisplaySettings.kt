@@ -30,6 +30,16 @@ enum class InterfaceStyle(val key: String) {
     MATERIAL3("material3"),
 }
 
+/**
+ * The new-session page's 首页风格 (docs/design/system/mobile.md §9.13): one set of controls under three
+ * sceneries, chosen on this device. [key] is the stored id; an unknown one falls back to [MIST].
+ */
+enum class NewSessionStyle(val key: String) {
+    MIST("mist"),
+    SKY("sky"),
+    SCENE("scene"),
+}
+
 /** Surface material is independent of layout/style and stored only on this device. */
 enum class SurfaceMaterial(val key: String) {
     SOLID("solid"),
@@ -171,6 +181,33 @@ class DisplaySettings(private val preferences: AppPreferences?) {
         preferences?.setString(SPACING_KEY, value.key)
     }
 
+    /** The new-session page's scenery; 雾面 until chosen. */
+    var newSessionStyle: NewSessionStyle by mutableStateOf(
+        NewSessionStyle.entries.firstOrNull { it.key == preferences?.string(NEW_SESSION_STYLE_KEY) } ?: NewSessionStyle.MIST,
+    )
+        private set
+
+    fun changeNewSessionStyle(style: NewSessionStyle) {
+        preferences?.setString(NEW_SESSION_STYLE_KEY, style.key)
+        newSessionStyle = style
+    }
+
+    /**
+     * 画面's 「最近」 (mobile.md §9.13): the projects the new-session page swipes between, by id, front first. Only
+     * this device's choices write it (the new-session page); ids of projects no longer listed are skipped when read
+     * and drop out at the next write, which keeps at most seven.
+     */
+    var recentPlaces: List<String> by mutableStateOf(
+        preferences?.string(RECENT_PLACES_KEY)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty(),
+    )
+        private set
+
+    fun changeRecentPlaces(ids: List<String>) {
+        if (ids == recentPlaces) return
+        preferences?.setString(RECENT_PLACES_KEY, ids.joinToString("\n"))
+        recentPlaces = ids
+    }
+
     /** The tab a launch opens (`HomeTab.key`); 新会话 until chosen. */
     var launchTab: String by mutableStateOf(preferences?.string(LAUNCH_TAB_KEY) ?: "new")
         private set
@@ -193,12 +230,14 @@ class DisplaySettings(private val preferences: AppPreferences?) {
 
     companion object {
         internal const val LAUNCH_TAB_KEY = "display.launch-tab"
+        internal const val NEW_SESSION_STYLE_KEY = "display.new-session-style"
         internal const val PAGE_ANIMATION_KEY = "display.page-animation"
         internal const val INTERFACE_STYLE_KEY = "display.interface-style"
         internal const val SURFACE_MATERIAL_KEY = "display.surface-material"
         internal const val MATERIAL_STRENGTH_KEY = "display.material-strength"
         internal const val TERMINAL_QUICK_KEYS_KEY = "display.terminal-quick-keys"
         private const val AMOLED_KEY = "display.amoled"
+        private const val RECENT_PLACES_KEY = "display.recent-places"
         private const val CODE_THEME_KEY = "display.code-theme"
         private const val TEXT_SIZE_KEY = "display.text-size"
         private const val SPACING_KEY = "display.spacing"

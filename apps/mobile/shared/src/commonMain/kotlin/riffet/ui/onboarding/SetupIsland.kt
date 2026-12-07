@@ -1,5 +1,7 @@
 package riffet.ui.onboarding
 
+import riffet.ui.app.dockHangRoom
+import riffet.ui.app.dockHangSurface
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -7,20 +9,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,17 +37,14 @@ import riffet.contracts.Project
 import riffet.shared.RiffetApi
 import riffet.shared.backends
 import riffet.shared.isAssistant
-import riffet.ui.app.LocalTabContentBottomPadding
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.design.materialContentBackground
-import riffet.ui.home.HomeBands
 import riffet.ui.home.ProjectPickerSheet
 import riffet.ui.icons.Icon
-import riffet.ui.icons.LiveBrandMark
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.session.backendName
 import riffet.ui.theme.LocalRiffetColors
@@ -85,21 +78,19 @@ private sealed interface AgentLookup {
 }
 
 /**
- * The new-session page while something is missing: the mark, and in the composer's place the island
- * with the three steps 服务器 · Agent · 项目. It is shown for an unconnected device, and for a
- * connected one with no project yet; when the steps are done the page swaps it for the composer.
+ * What the new-session page docks in the composer's place while something is missing (mobile.md §9.13): the island
+ * with the three steps 服务器 · Agent · 项目. It is shown for an unconnected device, and for a connected one with no
+ * project yet; when the steps are done the page swaps it for the composer.
  */
 @Composable
-internal fun HomeSetupPage(
+internal fun HomeSetupCard(
     api: RiffetApi?,
     projects: List<Project>,
-    contentPadding: PaddingValues,
     onSelectProject: (Project) -> Unit,
     /** Opens the directory browser; null where the server cannot add one. */
     onAddDirectory: (() -> Unit)?,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
     val actions = LocalSetupActions.current
     val busy = actions?.busy?.value != null
 
@@ -142,43 +133,21 @@ internal fun HomeSetupPage(
     // A failed lookup says nothing about the agents, so it does not hold the project step back.
     val projectStep: StepState = if (agentStep is StepState.Done || agent is AgentLookup.Failed && api != null) StepState.Current else StepState.Pending
 
-    // The viewport's height, read only while the bands measure, as the composer page does.
-    val viewport = remember { mutableIntStateOf(0) }
-    val topPadding = contentPadding.calculateTopPadding()
-    val bottomPadding = contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current
-    Box(
-        Modifier.fillMaxSize().layout { measurable, constraints ->
-            viewport.intValue = constraints.maxHeight
-            val placeable = measurable.measure(constraints)
-            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        }.verticalScroll(rememberScrollState())
-            .padding(start = metrics.pageInset, end = metrics.pageInset)
-            .padding(top = topPadding, bottom = bottomPadding),
+    SetupIsland(
+        steps = listOf(
+            stringResource(Res.string.setup_server) to server,
+            stringResource(Res.string.setup_agent) to agentStep,
+            stringResource(Res.string.setup_project) to projectStep,
+        ),
     ) {
-        HomeBands(
-            viewport = viewport,
-            verticalPadding = topPadding + bottomPadding,
-            mark = { LiveBrandMark(modifier = Modifier.fillMaxSize(), fg = colors.fg, accent = colors.accent) },
-            form = {
-                SetupIsland(
-                    steps = listOf(
-                        stringResource(Res.string.setup_server) to server,
-                        stringResource(Res.string.setup_agent) to agentStep,
-                        stringResource(Res.string.setup_project) to projectStep,
-                    ),
-                ) {
-                    if (server is StepState.Current && actions != null) ServerBody(actions)
-                    else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-                        val lookup = agent
-                        if (agentStep is StepState.Current) AgentBody(lookup, onRecheck = { recheck++ })
-                        if (projectStep is StepState.Current) ProjectBody(
-                            onPick = { if (choices.isEmpty()) onAddDirectory?.invoke() else sheet = true },
-                        )
-                    }
-                }
-            },
-            tools = {},
-        )
+        if (server is StepState.Current && actions != null) ServerBody(actions)
+        else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+            val lookup = agent
+            if (agentStep is StepState.Current) AgentBody(lookup, onRecheck = { recheck++ })
+            if (projectStep is StepState.Current) ProjectBody(
+                onPick = { if (choices.isEmpty()) onAddDirectory?.invoke() else sheet = true },
+            )
+        }
     }
 
     if (sheet) {
@@ -236,10 +205,14 @@ private fun SetupIsland(steps: List<Pair<String, StepState>>, body: @Composable 
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val shape = RoundedCornerShape(style.composerRadius)
+    // In the merged dock the card runs on down behind the tab bar, as the composer it stands in for does.
+    val dockMerge = riffet.ui.app.LocalTabDockMerge.current
     Column(
         Modifier.fillMaxWidth()
+            .dockHangRoom(dockMerge)
             .clip(shape)
             .background(materialContentBackground(LocalRiffetSurfaces.current.card), shape)
+            .dockHangSurface(dockMerge)
             .animateContentSize(LocalRiffetMotion.current.spatial()),
     ) {
         RiffetMaterialContent {

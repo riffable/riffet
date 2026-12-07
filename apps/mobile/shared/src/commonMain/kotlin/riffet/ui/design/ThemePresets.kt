@@ -74,7 +74,7 @@ private val MaterialPreset = ThemePreset(
 // white plain pages and grey grouped ones, and rows in regular weight so a title or an unread row stands out.
 // Six sizes (android.md §10, mobile.md §1.1): page title 20/26 on the tab roots, title 17/22 (bars, sheets, panels,
 // dialogs), body 16/24 for prose and the composer only, row 15/20, secondary 13/18, meta 12/16. UI text runs at
-// about 1.33 line height; 1.5 is for prose. 28 is left to onboarding's headline.
+// about 1.33 line height; 1.5 is for prose. 28 is left to onboarding's headline and the new-session page's project name.
 private val RiffetPageTitle = MaterialStyleTypography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
 private val RiffetStyleTypography = MaterialStyleTypography.copy(
     headlineLarge = MaterialStyleTypography.headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium),

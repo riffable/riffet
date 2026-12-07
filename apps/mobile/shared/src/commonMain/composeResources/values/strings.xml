@@ -345,6 +345,10 @@
     <string name="settings_style_material">Material 3</string>
     <string name="settings_amoled">AMOLED 纯黑</string>
     <string name="settings_amoled_desc">仅在深色模式生效</string>
+    <string name="settings_new_session_page">新会话页</string>
+    <string name="settings_new_session_mist">雾面</string>
+    <string name="settings_new_session_sky">天空</string>
+    <string name="settings_new_session_scene">画面</string>
     <string name="settings_style_footnote">仅保存在这台设备</string>
     <string name="settings_surface_material">表面材质</string>
     <string name="settings_material_solid">纯色</string>

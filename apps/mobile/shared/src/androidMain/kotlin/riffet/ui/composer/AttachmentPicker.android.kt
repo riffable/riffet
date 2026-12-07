@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,11 +42,11 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
     val scope = rememberCoroutineScope()
     val latest = rememberUpdatedState(onPicked)
     val latestError = rememberUpdatedState(onError)
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    val receive: (List<Uri>) -> Unit = receive@{ uris ->
+        if (uris.isEmpty()) return@receive
         if (uris.size > MAX_ATTACHMENTS_PER_MESSAGE) {
             latestError.value(AppLanguages.localize(context).getString(R.string.host_attachment_batch_limit, MAX_ATTACHMENTS_PER_MESSAGE))
-            return@rememberLauncherForActivityResult
+            return@receive
         }
         scope.launch {
             try {
@@ -59,13 +60,18 @@ actual fun rememberAttachmentPicker(onError: (String) -> Unit, onPicked: (List<P
             }
         }
     }
-    return remember(launcher) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { receive(it) }
+    // The system photo picker: the photo library by date, no file manager on the way.
+    val media = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENTS_PER_MESSAGE)) { receive(it) }
+    return remember(launcher, media) {
         object : AttachmentPicker {
             override val available: Boolean = true
 
             override fun launch() = launcher.launch(
                 arrayOf("*/*"),
             )
+
+            override fun launchMedia() = media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
 }

@@ -73,6 +73,33 @@ object RiffetIcons {
         }
     }.build()
 
+    /**
+     * 画面's way to every project: lucide's `layout-grid` (four rounded squares), drawn here because the icon
+     * packs have no counterpart yet; it keeps the set's stroke.
+     */
+    val Grid: ImageVector = ImageVector.Builder(
+        name = "RiffetGrid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        for ((x, y) in listOf(3f to 3f, 14f to 3f, 14f to 14f, 3f to 14f)) {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.25f) {
+                moveTo(x + 1f, y)
+                lineTo(x + 6f, y)
+                arcTo(1f, 1f, 0f, false, true, x + 7f, y + 1f)
+                lineTo(x + 7f, y + 6f)
+                arcTo(1f, 1f, 0f, false, true, x + 6f, y + 7f)
+                lineTo(x + 1f, y + 7f)
+                arcTo(1f, 1f, 0f, false, true, x, y + 6f)
+                lineTo(x, y + 1f)
+                arcTo(1f, 1f, 0f, false, true, x + 1f, y)
+                close()
+            }
+        }
+    }.build()
+
     val Plus: ImageVector get() = LucideIcons.Plus
 
     /** 新会话: a chat bubble with a plus. */

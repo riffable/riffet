@@ -1,5 +1,7 @@
 package riffet.ui.composer
 
+import riffet.ui.app.dockHangRoom
+import riffet.ui.app.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.contracts.SessionGoal
 import riffet.ui.design.riffetMaterial
@@ -19,6 +21,7 @@ import riffet.ui.design.ComponentBackend
 import androidx.compose.foundation.LocalIndication
 import riffet.ui.timeline.Chevron
 import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.EmphasisWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.togetherWith
 import riffet.ui.theme.animatePremultipliedColorAsState
@@ -203,6 +206,11 @@ class ComposerSettings(
     val iconTint: Color? = null,
     /** How full the agent's context window is; the ring leads the model name. Null, or not yet reported, draws none. */
     val context: NativeContext? = null,
+    /**
+     * The Agent's name ahead of [label] (the new-session page, mobile.md §9.13): the name in ink, the model in the
+     * third ink, then a chevron. Null keeps the model alone.
+     */
+    val agent: String? = null,
 )
 
 /** A message to quote into the draft; [token] lets the same text be quoted twice. */
@@ -752,11 +760,7 @@ internal fun ComposerCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (dockMerge == null) Modifier else Modifier.layout { measurable, constraints ->
-                val hang = with(dockMerge) { hang() }
-                val placeable = measurable.measure(constraints.copy(maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + hang else constraints.maxHeight))
-                layout(placeable.width, (placeable.height - hang).coerceAtLeast(0)) { placeable.place(0, 0) }
-            })
+            .dockHangRoom(dockMerge)
             .keepsFocusOnTap()
             // The home's composer is the page itself, not a layer over it: nothing scrolls behind it
             // to blur, so it is solid, the strongest surface on the page, and the tools under it stay
@@ -769,11 +773,7 @@ internal fun ComposerCard(
             .then(if (hero) Modifier.background(materialContentBackground(
                     if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card), shape)
                 else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating))
-            .then(if (dockMerge == null) Modifier else Modifier.layout { measurable, constraints ->
-                val hang = with(dockMerge) { hang() }
-                val placeable = measurable.measure(constraints.offset(vertical = -hang))
-                layout(placeable.width, placeable.height + hang) { placeable.place(0, 0) }
-            }),
+            .dockHangSurface(dockMerge),
     ) {
         // The overlay leaves as the finger lifts, in one motion, while the last sentence finishes in the bar; a failure brings it
         // back. Its popup leaves a zero-size node where it is called: here, inside the card, where nothing spaces it. Called next
@@ -1126,7 +1126,19 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
             ContextGlyph(usage, size = metrics.smallIconSize)
             Spacer(Modifier.width(metrics.controlInset / 2))
         }
-        Text(text = settings.label, style = typography.buttonSmall, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        val agent = settings.agent
+        if (agent != null) {
+            // The Agent keeps its name; a long model name gives way first.
+            Text(text = agent, style = typography.buttonSmall, fontWeight = EmphasisWeight, maxLines = 1,
+                color = if (settings.enabled) colors.fg else LocalRiffetSurfaces.current.disabledContent)
+            Spacer(Modifier.width(metrics.controlInset / 3))
+        }
+        Text(text = settings.label, style = typography.buttonSmall, color = if (agent != null && settings.enabled) colors.fg3 else ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (agent != null) {
+            Spacer(Modifier.width(metrics.controlInset / 3))
+            Icon(RiffetIcons.ChevronDown, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(metrics.smallIconSize))
+        }
         if (!leading && status) {
             Spacer(Modifier.width(metrics.controlInset / 2))
             indicator()
