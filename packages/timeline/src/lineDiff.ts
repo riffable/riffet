@@ -78,6 +78,12 @@ export function contentDiffStats(contents: readonly Record<string, unknown>[], a
   let added = 0;
   let removed = 0;
   for (const item of diffs) {
+    // A backend can supply the applied patch counts even when the texts are only a preview.
+    if (typeof item.added === 'number' && Number.isFinite(item.added) && typeof item.removed === 'number' && Number.isFinite(item.removed)) {
+      added += Math.max(0, Math.floor(item.added));
+      removed += Math.max(0, Math.floor(item.removed));
+      continue;
+    }
     const before = typeof item.oldText === 'string' ? item.oldText : '';
     const after = String(item.newText ?? '');
     const diff = align(before, after);
@@ -167,12 +173,7 @@ export function toolFileChanges(data: Record<string, unknown>): ToolFileChange[]
     const binary = block.binary === true;
     const before = typeof block.oldText === 'string' ? block.oldText : '';
     const after = typeof block.newText === 'string' ? block.newText : '';
-    const hasExplicitCounts = typeof block.added === 'number' && typeof block.removed === 'number';
-    const stats = binary
-      ? { added: 0, removed: 0 }
-      : hasExplicitCounts
-        ? { added: Math.max(0, Math.floor(block.added as number)), removed: Math.max(0, Math.floor(block.removed as number)) }
-        : contentDiffStats([block]) ?? { added: 0, removed: 0 };
+    const stats = binary ? { added: 0, removed: 0 } : contentDiffStats([block]) ?? { added: 0, removed: 0 };
     const isPartialHunk = typeof block.lineOffset === 'number' || typeof block.newLineOffset === 'number';
     const created = explicitStatus !== undefined
       ? explicitStatus === 'created'

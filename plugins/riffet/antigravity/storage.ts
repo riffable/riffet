@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { FILE_EDIT_TYPE, fileEditHunks } from './file-edit.js';
 import { AGY_ID, AGY_STEP_LIMIT, type AgyRecord, type AgySnapshot } from './protocol.js';
 
 // Field numbers are taken from agy 1.5.6 and 1.5.10's embedded protobuf descriptors. Only
@@ -257,6 +258,16 @@ const kinds: Record<number, [string, number, string]> = {
   132: ['GENERIC', 140, 'generic'],
   138: ['ASK_QUESTION', 154, 'askQuestion'],
 };
+function storedFileEdit(bytes: Uint8Array) {
+  try {
+    const edit = fields(bytes), diff = sub(edit, 3);
+    const lines = repeated(sub(diff, 3), 3).map(line => ({ type: num(line, 2), text: str(line, 1) }));
+    return fileEditHunks({ kind: num(edit, 1), path: str(edit, 2), diff: { startLine: num(diff, 1), unifiedDiff: { lines } } });
+  } catch {
+    // The generic tool result still replays if its optional diff exceeds the protobuf reader's limits.
+    return [];
+  }
+}
 function payload(kind: number, f: Fields): AgyRecord {
   switch (kind) {
     case 14:
@@ -331,6 +342,7 @@ function payload(kind: number, f: Fields): AgyRecord {
         typeUrl = str(any, 1),
         bytes = blob(any, 2);
       let typed: AgyRecord | undefined;
+      if (bytes && typeUrl === FILE_EDIT_TYPE) typed = { fileEditHunks: storedFileEdit(bytes) };
       if (bytes && typeUrl === 'type.googleapis.com/exa.cortex.core.tools.AskQuestion') typed = { askQuestion: question(fields(bytes)) };
       if (bytes && typeUrl === 'type.googleapis.com/exa.cortex.core.tools.InvokeSubagent')
         typed = { invokeSubagent: invoke(fields(bytes), true) };
@@ -391,7 +403,7 @@ function decodeStep(row: AgyRecord): AgyRecord {
     if (!f.has(kind[1])) refuse('step payload is missing');
     out[kind[2]] = payload(row.step_type, sub(f, kind[1]));
     if (row.step_type === 132)
-      for (const key of ['runCommand', 'askQuestion', 'invokeSubagent'] as const)
+      for (const key of ['runCommand', 'askQuestion', 'invokeSubagent', 'fileEditHunks'] as const)
         if (out.generic[key]) out[key] = out.generic[key];
   } else out.unsupportedPayload = true;
   return out;

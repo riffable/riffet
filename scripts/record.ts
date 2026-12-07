@@ -2,6 +2,7 @@
  * Records a scenario against a real agent CLI for the replay tests (docs/guide/aif.md §5.4).
  *
  *   pnpm record antigravity auto-mode-fallback < agy.log
+ *   pnpm record antigravity file-edit <conversation.db> <step-index> <cli-version>
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
  *
@@ -66,6 +67,11 @@ if (backend === 'antigravity' && scenarioName === 'auto-mode-fallback') {
     }
   }
   throw new Error('The log contains no confirmed Auto mode fallback');
+}
+if (backend === 'antigravity' && scenarioName === 'file-edit') {
+  const { recordFileEdit } = await import('./record-antigravity.js');
+  recordFileEdit(rest, join(root, 'plugins/riffet/antigravity/fixtures/file-edit.json'));
+  process.exit(0);
 }
 if (backend === 'claude') {
   // Claude Code runs as a TUI under tmux, so it records through an isolated server: scripts/record-claude.ts.

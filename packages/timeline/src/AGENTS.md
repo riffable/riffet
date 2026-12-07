@@ -30,6 +30,8 @@ co-change:
 
 ## 外部行为
 
+- 工具行和文件变更汇总优先使用 diff 块记录的增删行数。只有缺少计数时才用前后文本计算，预览可能只包含部分正文。
+
 - 折叠规则被服务端 `apps/server/src/timeline/` 持久化并经同步协议 v3 推送给各端；工具呈现规则同时被 Web `apps/web/src/app/session/toolView.ts` 直接消费。
 
 ## 排障

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -405,6 +405,70 @@ function createAgyDb(
     db.close();
   }
 }
+
+it('backfills the recorded FileEdit into its settled tool row and replays the same diff from disk', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'riffet-agy-edit-'));
+  try {
+    const toolCall = { id: 'edit-1', name: 'edit_file', argumentsJson: '{}' };
+    const step = { type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: { ...md('run-a', 0), toolCall }, generic: { result: { result: 'Edited', payload: { '@type': 'type.googleapis.com/exa.cortex.core.tools.FileEdit' } } } };
+    const snapshot = { conversationId: cid, trajectoryId: tid, steps: [step], executors: [] };
+    const { w, batches, lifecycle } = writer();
+    const open = () => new AntigravityTranscriptSource({
+      sessionId: 'session', nativeId: () => cid, geminiDir: () => root, live: () => snapshot, watch: () => () => {},
+    });
+    const signal = new AbortController().signal;
+    const old = open();
+    await old.pull(w, signal);
+    await old.settleTurnEnd(w, { turnId: 'run-a', status: 'interrupted', at: '2026-11-13T00:01:00Z' });
+    const prior = batches.length;
+
+    const { value } = JSON.parse(readFileSync(new URL('./fixtures/file-edit.json', import.meta.url), 'utf8'));
+    const payload = Buffer.concat([pbBytes(1, 'type.googleapis.com/exa.cortex.core.tools.FileEdit'), pbBytes(2, Buffer.from(value, 'hex'))]);
+    const tool = Buffer.concat([pbBytes(1, toolCall.id), pbBytes(2, toolCall.name), pbBytes(3, toolCall.argumentsJson)]);
+    const metadata = Buffer.concat([pbBytes(4, tool), pbBytes(12, 'run-a'), pbBytes(20, Buffer.concat([pbBytes(1, tid), pbBytes(4, cid)]))]);
+    createAgyDb(root, cid, tid, [{ type: 132, status: 3, field: 140, metadata,
+      body: pbBytes(2, Buffer.concat([pbBytes(1, 'Edited'), pbBytes(6, payload)])) }]);
+
+    const reopened = open();
+    await reopened.pull(w, signal);
+    const updates = batches.slice(prior).flatMap(batch => batch.events);
+    expect(updates.map(e => e.nativeId)).toEqual(['agy:tool:edit-1:result']);
+    expect(updates[0].data.content).toEqual([
+      { type: 'content', content: { type: 'text', text: 'Edited' } },
+      { type: 'diff', path: '/workspace/project/notes.txt', oldText: 'line 1\n', newText: 'line 2\n', status: 'modified',
+        added: 1, removed: 1, lineOffset: 0, newLineOffset: 0 },
+    ]);
+    expect(readAgyHistory(root, cid).events.find(e => e.type === 'tool_call_update')?.data.content).toEqual(updates[0].data.content);
+    expect(w.turnEndStatus('run-a')).toBe('interrupted');
+    expect(lifecycle.filter(([edge]) => edge === 'reopened')).toEqual([]);
+    const count = batches.length;
+    await reopened.pull(w, signal);
+    expect(batches).toHaveLength(count);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('reads confirmed live FileEdit hunks with separate old and new line offsets', () => {
+  const s = snapshot();
+  const lines = (type: string, ...texts: string[]) => texts.map(text => ({ text, type: `UNIFIED_DIFF_LINE_TYPE_${type}` }));
+  const payload = { '@type': 'type.googleapis.com/exa.cortex.core.tools.FileEdit', kind: 'OVERWRITE', path: '/work/notes',
+    diff: { unifiedDiff: { lines: [...lines('INSERT', 'first'), ...lines('UNCHANGED', ...Array(10).fill('same')), ...lines('DELETE', 'last')] } } };
+  const edit = { type: 'CORTEX_STEP_TYPE_GENERIC', status: 'CORTEX_STEP_STATUS_DONE', metadata: { ...md('run-a', 2),
+    toolCall: { id: 'write-1', name: 'write_file', argumentsJson: '{}' } }, generic: { result: { payload } } };
+  s.steps.push(edit);
+  const result = () => mapAgySnapshot(s).events.find(e => e.type === 'tool_call_update')?.data.content;
+  expect(result()).toMatchObject([
+    { type: 'diff', status: 'modified', added: 1, removed: 0, lineOffset: 0, newLineOffset: 0, newText: 'first\nsame\nsame\nsame' },
+    { type: 'diff', status: 'modified', added: 0, removed: 1, lineOffset: 7, newLineOffset: 8, oldText: 'same\nsame\nsame\nlast' },
+  ]);
+  payload.kind = 'CREATE';
+  payload.diff.unifiedDiff.lines = lines('INSERT', 'created');
+  expect(result()).toMatchObject([{ status: 'created', oldText: '', newText: 'created' }]);
+  edit.status = 'CORTEX_STEP_STATUS_ERROR';
+  expect(result()).toEqual([]);
+});
 
 it('hydrates persisted GENERIC steps with live snapshots without triggering identity-changed rebuilds', async () => {
   const root = mkdtempSync(join(tmpdir(), 'riffet-agy-generic-'));

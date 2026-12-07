@@ -7,6 +7,7 @@ import {
   type AgentHistory, type AgentHistoryOptions, type AgentHost, type AgentLaneWriter, type AgentTranscriptSource, type AgentTurnStatus, type AgentUsageRecord,
 } from '@riffet/plugin-api/experimental/agent';
 import { AGY_ID, agyRecord, composerInput, type AgyRecord, type AgySnapshot } from './protocol.js';
+import { completedEditHunks } from './file-edit.js';
 import { AgyRunMetrics, resolveRun } from './run-metrics.js';
 import { readAgySnapshot } from './storage.js';
 
@@ -346,6 +347,9 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
         const result = resultText(step),
           images = record(step.mcpTool).images ?? record(record(step.generic).result).media;
         const content: unknown[] = result ? [{ type: 'content', content: { type: 'text', text: display(result) } }] : [];
+        if (!failed && step.status === 'CORTEX_STEP_STATUS_DONE') {
+          for (const hunk of completedEditHunks(step)) content.push(hunk);
+        }
         if (Array.isArray(images))
           for (const i of images.slice(0, 4)) {
             const data = text(record(i).base64Data ?? record(i).data),
@@ -560,7 +564,13 @@ function cursor(raw: string | null): Cursor | undefined {
 }
 function turnFingerprint(turnId: string, mapped: MappedAgyTranscript): string {
   const turn = mapped.turns.find(t => t.id === turnId);
-  const events = mapped.events.filter(e => e.nativeTurnId === turnId);
+  // A late FileEdit payload enriches an existing result, including results hashed by older plugins.
+  // Only native progress can reopen a turn that the host already settled.
+  const events = mapped.events.filter(e => e.nativeTurnId === turnId).map(event => {
+    const content = event.data.content;
+    if (event.type !== 'tool_call_update' || !Array.isArray(content) || !content.some(block => block.type === 'diff')) return event;
+    return { ...event, data: { ...event.data, content: content.filter(block => block.type !== 'diff') } };
+  });
   const drafts = mapped.drafts.filter(d => d.event.nativeTurnId === turnId);
   return digest({ turn, events, drafts });
 }
