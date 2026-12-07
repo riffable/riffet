@@ -6,6 +6,7 @@ import type { NativeBackendDriver, NativeBackendTraits, NativeControlMessage } f
 import { CodexBackendAdapter } from './codex/index.js';
 import { codexFlavor, traexFlavor } from './codex/flavors.js';
 import { DSH_TRAITS } from './dsh/index.js';
+import { isDeliveringRun } from '../store/runs.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`); the service reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
@@ -29,6 +30,7 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
     mode: 'agent', nativeSessionId: 'thread-1', createdAt: '2026-10-10T00:00:00.000Z', updatedAt: '2026-10-10T00:00:00.000Z',
   };
   const unfinished: Run[] = [];
+  const runListeners = new Set<(run: Run) => void>();
   const terminals = new Map<string, { state: 'running' | 'exited' }>();
   const counts = { subscribed: 0, released: 0 };
   const saved = new Map<string, unknown>();
@@ -56,6 +58,8 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
       listTerminals: () => [],
       getTerminal: (id: string) => { const terminal = terminals.get(id); if (!terminal) throw new Error('no terminal'); return terminal; },
       listUnfinishedNativeRuns: () => unfinished,
+      onRunChanged: (listener: (run: Run) => void) => { runListeners.add(listener); return () => { runListeners.delete(listener); }; },
+      isDeliveringNativeRun: () => unfinished.some(isDeliveringRun),
       saveNativeContext: (id: string, chat: string, context: unknown) => { if (context) saved.set(id, { chat, context }); else saved.delete(id); },
       getNativeContext: (id: string, chat: string) => { const entry = saved.get(id) as { chat: string; context: unknown } | undefined; return entry?.chat === chat ? entry.context : undefined; },
     } as never,
@@ -71,7 +75,8 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
   const emit = (message: NativeControlMessage) => { for (const pump of pumps) pump(message); };
   /** A one-shot use of the conversation (an open): it borrows the watch. */
   const borrow = () => service.ensure(service.host.getSession('session'));
-  return { service, driver, counts, live, unfinished, terminals, patch, emit, status, borrow };
+  const runChanged = (run: Run) => { for (const listener of runListeners) listener(run); };
+  return { service, driver, counts, live, unfinished, terminals, patch, emit, status, borrow, runChanged };
 }
 
 /** A reader on the control path: a sync stream, or the dispatcher's receipt observer. */
@@ -329,6 +334,34 @@ describe('NativeBackendService provider watch lifecycle', () => {
     expect(deriveSessionState({ current: 'starting', terminalLive: false })).toBe('idle');
     expect(deriveSessionState({ current: 'running', terminalLive: false })).toBe('idle');
     expect(deriveSessionState({ current: 'starting', terminalLive: false, startError: true })).toBe('failed');
+  });
+
+  it('holds a conversation in starting from taking a message up until the CLI has it, and lets go when delivery fails', async () => {
+    const h = harness();
+    const reader = listen(h.service);
+    const run = { id: 'run-1', sessionId: 'session', commandId: 'c1', prompt: 'hi', state: 'queued', native: { delivery: 'preparing' } } as unknown as Run;
+    h.unfinished.push(run);
+    h.runChanged(run);
+    await Promise.resolve();
+    expect(h.service.host.getSession('session').state).toBe('starting');
+    // The CLI has booted and reads idle; the message is not in it yet.
+    h.status.phase = 'idle';
+    h.emit({ type: 'status', status: h.status });
+    expect(h.service.host.getSession('session').state).toBe('starting');
+    h.unfinished.splice(0);
+    h.runChanged({ ...run, state: 'failed', native: { delivery: 'failed' } } as unknown as Run);
+    await Promise.resolve();
+    expect(h.service.host.getSession('session').state).toBe('idle');
+    reader.unsubscribe();
+  });
+
+  it('keeps a session opening its turn while a message is on its way, whatever the booted CLI reads', () => {
+    expect(deriveSessionState({ current: 'starting', phase: 'idle', delivering: true })).toBe('starting');
+    expect(deriveSessionState({ current: 'idle', phase: 'idle', delivering: true })).toBe('starting');
+    expect(deriveSessionState({ current: 'starting', terminalLive: false, delivering: true })).toBe('starting');
+    expect(deriveSessionState({ current: 'starting', phase: 'busy', delivering: true })).toBe('running');
+    expect(deriveSessionState({ current: 'starting', phase: 'attention', delivering: true })).toBe('waiting');
+    expect(deriveSessionState({ current: 'starting', phase: 'idle', delivering: false })).toBe('idle');
   });
 
   it('reconciles session state to the driver phase after relaunchForAppearance', async () => {

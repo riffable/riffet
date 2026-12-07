@@ -783,6 +783,8 @@ export class Store {
     return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);
   }
   listUnfinishedNativeRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listUnfinishedNativeRuns(this.port, sessionId); }
+  /** A message of the conversation is on its way into the CLI (`runs.ts#isDeliveringRun`). */
+  isDeliveringNativeRun(sessionId: string): boolean { return runsApi.listUnfinishedNativeRuns(this.port, sessionId).some(runsApi.isDeliveringRun); }
   listRecentNativeRuns(sessionId: string, limit = 100): IdentifiedRun[] { return runsApi.listRecentNativeRuns(this.port, sessionId, limit); }
   listProviderEndedNativeRuns(): IdentifiedRun[] { return runsApi.listProviderEndedNativeRuns(this.port); }
   searchPrompts(pattern: string, limit: number, sessionId?: string, excludedBackendIds?: readonly string[], excludeTaskWorkspaces = false, hidePluginAgents = false, assistantHistory = false): MessageSearchHit[] {

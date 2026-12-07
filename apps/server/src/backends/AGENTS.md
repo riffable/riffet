@@ -21,7 +21,7 @@ verify:
 ## 不变量
 
 - 读屏推断、多步按键、按推测补写 CLI 状态（L2）只在已验证的版本上做：用后端声明的 `cliVersions` 配 `cliCapabilityMode` / `isVerifiedCliVersion` 判断，未验证版本上交给终端或报告待操作，不按画面猜着继续（[cli-compat.md](../../../../docs/guide/cli-compat.md) §5.3）。只认一个确切版本号的写法不行：CLI 一升级就失效（`plugins/riffet/antigravity/config.ts#ONBOARDING_CACHE_RANGE`）。
-- 会话的运行状态只由 `service.ts#deriveSessionState` 根据证据推出；插件传来的状态不能直接写入，否则会与核心的证据竞争（`plugin-backend.ts#PluginBackendDriver` 的 `host.view` 写入处）。
+- 会话的运行状态只由 `service.ts#deriveSessionState` 根据证据推出；插件传来的状态不能直接写入，否则会与核心的证据竞争（`plugin-backend.ts#PluginBackendDriver` 的 `host.view` 写入处）。证据除了 CLI 报的阶段，还有正在投递的消息（`delivering`）：CLI 收下消息前会报空闲。
 - 日志里的事件号以第一行为准，围栏的 `baselineSequence` 用同一套编号（`service.ts#journalBaseline`）。
 - 回合的结束就是它那次运行的结果：`dispatch-feed.ts#DispatchFeed` 先读并发出转写里记下的结局，再处理指名下一回合的状态，使前一回合自己的结局先于较新的回合把它判为未确认。
 - Claude Code 的结束行成批写入而 hook 立即到达，所以状态指向下一回合时要再读一小段时间（`dispatch-feed.ts#TURN_END_WAIT_MS`）。切换原生会话 ID 前用 `host.transcript.drain(sessionId, { deliver: true })`，让调度器在旧 ID 下收到这批回执。
@@ -53,6 +53,7 @@ verify:
 
 ## 排障
 
+- 发送或新建会话时会话在「进行中」和「今天」之间来回跳，页面在后台时误报「已完成」：冷启动的 CLI 先报 `starting`，启动完报 `idle`，几秒后才收下消息。消息在投递（run 处于 `preparing`、`dispatching`、`input_sent`）期间，`service.ts#deriveSessionState` 凭 `delivering`（`Store.isDeliveringNativeRun`）保持 `starting`；核心观察的后端，状态写入者都要传这条事实（自己管状态的 Cursor 不传，否则投递结束后没人把它推回 `idle`），投递阶段变化时由 `watch-hub.ts#noteRun` 重新推导。
 - Antigravity 1.5.18 的输入框边框从第 1 列开始，正文续行缩进两格。首轮刚提交时模型可能已经在输出，status hook 还没绑定 cascade ID；此时停止要等本次启动的绑定，再调用取消 RPC。
 
 - 定向停止期间，驱动在每次写入停止按键前调用 `beforeWrite`（插件用 `host.checkStopTarget`）。该检查用写入时的状态核对调用轮次和当前终端租约；重试按键时也要重新核对。

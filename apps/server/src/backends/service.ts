@@ -42,6 +42,11 @@ export interface SessionStateFacts {
   runningSubagents?: number;
   /** The CLI or its runtime failed to start; the only way to reach `failed`. */
   startError?: boolean;
+  /**
+   * A message is on its way into the CLI (`Store.isDeliveringNativeRun`). The CLI still reads idle
+   * until it takes the message up, and a cold send reads `starting`, then idle once it has booted.
+   */
+  delivering?: boolean;
 }
 
 /**
@@ -54,7 +59,7 @@ export function deriveSessionState(facts: SessionStateFacts): SessionState {
   if (facts.startError) return 'failed';
   if (phase === 'attention') return 'waiting';
   if (phase === 'busy' || runningSubagents > 0) return 'running';
-  if (phase === 'starting') return 'starting';
+  if (phase === 'starting' || facts.delivering) return 'starting';
   if (phase === 'idle') return 'idle';
   if (current === 'failed') return 'failed';
   if (!terminalLive) return 'idle';
@@ -345,7 +350,7 @@ export class NativeBackendService {
         current = this.options.store.getSession(current.id);
         const status = opened.status ?? driver.status(this.host, current, profile);
         if (status.phase !== 'offline') {
-          const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch) });
+          const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch), delivering: !driver.traits?.ownsSessionObservation && this.options.store.isDeliveringNativeRun(current.id) });
           current = this.options.store.updateSession(current.id, sessionStatePatch(current, state));
           this.watches.broadcast(current.id, { type: 'status', status });
         }

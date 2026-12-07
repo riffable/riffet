@@ -1,4 +1,5 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
+import { isDeliveringRun } from '../store/runs.js';
 
 /**
  * Where a conversation stands. Derived from its unfinished runs and the operations in flight, never
@@ -28,7 +29,7 @@ export function phaseOf(runs: readonly Run[], inFlight: InFlight): SessionPhase 
   if (inFlight.stopping) return 'stopping';
   if (inFlight.recovering) return 'recovering';
   const deliveries = new Set(runs.filter(run => !run.native?.queueReleasedAt).map(run => run.native?.delivery));
-  if (inFlight.sending || deliveries.has('preparing') || deliveries.has('dispatching') || deliveries.has('input_sent')) return 'sending';
+  if (inFlight.sending || runs.some(isDeliveringRun)) return 'sending';
   if (deliveries.has('observed')) return 'running';
   if (deliveries.has('uncertain')) return 'unconfirmed';
   return deliveries.has('queued') ? 'queued' : 'idle';

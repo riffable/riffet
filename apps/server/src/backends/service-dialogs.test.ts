@@ -78,6 +78,7 @@ function harness(options: { backendId?: 'claude' | 'cursor'; screenDialogs?: fal
     appendEvent: () => undefined,
     listTerminals: () => [terminalInfo],
     getProject: () => project,
+    onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false,
   } as unknown as Store;
 
   const terminal = {

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- After you send a message or start a conversation, it stays under In progress instead of briefly dropping back to Today between the agent starting and taking the message, and a background page no longer reports it as done in that gap.
 - TRAE CLI now supports gateway routing model source plugins (using the CLI's own login and full model catalog) and in-place cross-model-family provider switching within an active conversation.
 - Antigravity file edits now show the lines added and removed in the conversation, including edits recovered from saved sessions.
 - Browser tab titles show just the conversation title, and pages without a conversation read "Page · Riffet". Running, pending and unread-in-the-background now show as a mark on the corner of the tab icon, pending titles still start with "Pending", and an installed app shows the unread count on its icon (Web).

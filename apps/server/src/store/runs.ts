@@ -271,6 +271,12 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
   return run;
 }
 
+/** The run's message has been taken up for the CLI and the CLI has not been seen with it yet. */
+export function isDeliveringRun(run: Run): boolean {
+  const delivery = run.native?.delivery;
+  return !run.native?.queueReleasedAt && (delivery === 'preparing' || delivery === 'dispatching' || delivery === 'input_sent');
+}
+
 export function listUnfinishedNativeRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {
   const sessionFilter = sessionId === undefined ? '' : 'AND r.session_id=?';
   const parameters = sessionId === undefined ? [] : [sessionId];

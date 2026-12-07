@@ -1,6 +1,6 @@
 import type {
   NativeBackendId, NativeContext, NativeJob, NativeStatus,
-  NativeWorkbenchEvent, Session, SessionState,
+  NativeWorkbenchEvent, Run, Session, SessionState,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
@@ -10,6 +10,8 @@ import type { JournalFeed } from '../journal/feed.js';
 import { OutputRateTracker } from '../metrics/output-rate.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
+import { isDeliveringRun } from '../store/runs.js';
+import { ACTIVE_SESSION_STATES } from '../store/shared.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import { BackendCatalog, safeBackendReason } from './catalog.js';
 import type { NativeBackendRegistry } from './registry.js';
@@ -65,7 +67,7 @@ export interface WatchHubDeps {
   unavailable(backendId: NativeBackendId): AppError | undefined;
   resolveSync(session: Session): { driver: NativeBackendDriver; profile: NativeBackendProfileConfig };
   bindProfile(session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): void;
-  deriveSessionState(facts: { current: SessionState; phase?: NativeStatus['phase']; terminalLive?: boolean; runningSubagents?: number; startError?: boolean }): SessionState;
+  deriveSessionState(facts: { current: SessionState; phase?: NativeStatus['phase']; terminalLive?: boolean; runningSubagents?: number; startError?: boolean; delivering?: boolean }): SessionState;
   sessionStatePatch(session: Session, state: SessionState, error?: string): Partial<Session>;
   selectedProfile(sessionId: string): { driver: NativeBackendDriver; profile: NativeBackendProfileConfig } | undefined;
   clearProfilesForBackend(backendId: NativeBackendId): void;
@@ -81,8 +83,64 @@ export class WatchHub {
   private readonly eventListeners = new Map<string | undefined, Set<(event: NativeWorkbenchEvent) => void>>();
   private readonly jobs = new Map<string, Map<string, NativeJob>>();
   private readonly jobListeners = new Set<(sessionId: string, job: NativeJob) => void>();
+  /** Runs whose message is on its way into the CLI, by run id, with their session; held only while delivery lasts. */
+  private readonly deliveringRuns = new Map<string, string>();
+  private readonly staleStates = new Set<string>();
+  private readonly offRuns: () => void;
 
-  constructor(private readonly deps: WatchHubDeps) {}
+  constructor(private readonly deps: WatchHubDeps) {
+    // A message entering or leaving delivery changes the derived state with no word from the CLI.
+    this.offRuns = deps.store.onRunChanged(run => this.noteRun(run));
+  }
+
+  /** Only a run entering or leaving delivery reads the state again; usage and metrics writes do not. */
+  private noteRun(run: Run): void {
+    const delivering = isDeliveringRun(run);
+    if (delivering === this.deliveringRuns.has(run.id)) return;
+    if (delivering) this.deliveringRuns.set(run.id, run.sessionId);
+    else this.deliveringRuns.delete(run.id);
+    if (this.staleStates.has(run.sessionId)) return;
+    this.staleStates.add(run.sessionId);
+    queueMicrotask(() => {
+      this.staleStates.delete(run.sessionId);
+      this.refreshState(run.sessionId);
+    });
+  }
+
+  /**
+   * Derives the state again from the provider's last status and the session's deliveries. Only a state
+   * that delivery alone can change is read: idle with a message on its way, or `starting` with none.
+   */
+  private refreshState(sessionId: string): void {
+    if (this.deps.isClosed()) return;
+    let loaded: Session;
+    try { loaded = this.deps.store.getSession(sessionId); } catch { return; }
+    if (loaded.kind !== 'native' || loaded.archivedAt || this.deps.catalog.traits(backendIdOf(loaded)).ownsSessionObservation) return;
+    const delivering = this.deps.store.isDeliveringNativeRun(sessionId);
+    if (delivering ? ACTIVE_SESSION_STATES.has(loaded.state) : loaded.state !== 'starting') return;
+    const watch = this.watches.get(sessionId);
+    let status = watch?.status;
+    if (!status) {
+      try {
+        const { driver, profile } = this.deps.resolveSync(loaded);
+        status = driver.status(this.deps.host(), loaded, profile);
+      } catch { return; }
+    }
+    this.applyState(sessionId, loaded, this.deps.terminalDialogs.merge(loaded, status), watch, delivering);
+  }
+
+  /** Persists the state `status` and the session's other facts derive; returns the session when it changed. */
+  private applyState(sessionId: string, current: Session, status: NativeStatus, watch: BackendWatch | undefined, delivering: boolean): Session | undefined {
+    const targetState = this.deps.deriveSessionState({
+      current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch),
+      terminalLive: Boolean(current.terminalId && this.liveNativeTerminal(current)), delivering,
+    });
+    if (current.archivedAt || (current.state === targetState && (targetState === 'failed' || !current.error))) return undefined;
+    const updated = this.deps.store.updateSession(sessionId, this.deps.sessionStatePatch(current, targetState));
+    this.deps.store.appendEvent(sessionId, 'session', { session: updated });
+    this.follow(sessionId);
+    return updated;
+  }
 
   private controlSet(sessionId: string): Set<(message: ControlMessage) => void> {
     let readers = this.controlReaders.get(sessionId);
@@ -344,19 +402,9 @@ export class WatchHub {
     let delivered: NativeControlMessage = message;
     let statusSession: Session | undefined;
     if (rawStatus && loaded && !this.deps.catalog.traits(backendIdOf(loaded)).ownsSessionObservation) {
-      const current = loaded;
-      const status = this.deps.terminalDialogs.merge(current, rawStatus);
+      const status = this.deps.terminalDialogs.merge(loaded, rawStatus);
       if (message.type === 'status') delivered = { ...message, status };
-      const targetState = this.deps.deriveSessionState({
-        current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch),
-        terminalLive: Boolean(current.terminalId && this.liveNativeTerminal(current)),
-      });
-      const patch = this.deps.sessionStatePatch(current, targetState);
-      if (!current.archivedAt && (current.state !== targetState || (targetState !== 'failed' && current.error))) {
-        statusSession = this.deps.store.updateSession(sessionId, patch);
-        this.deps.store.appendEvent(sessionId, 'session', { session: statusSession });
-        this.follow(sessionId);
-      }
+      statusSession = this.applyState(sessionId, loaded, status, watch, this.deps.store.isDeliveringNativeRun(sessionId));
     }
     if (delivered.type === 'status') delivered = { ...delivered, status: this.withOutputRate(sessionId, delivered.status, statusSession ?? loaded) };
     if (watch && (delivered.type === 'status' || delivered.type === 'context' || delivered.type === 'metrics')) {
@@ -481,6 +529,7 @@ export class WatchHub {
   }
 
   disposeSession(sessionId: string): void {
+    for (const [runId, owner] of this.deliveringRuns) if (owner === sessionId) this.deliveringRuns.delete(runId);
     this.outputRates.delete(sessionId);
     this.jobs.delete(sessionId);
     this.unfollow(sessionId);
@@ -500,6 +549,8 @@ export class WatchHub {
 
   /** Shutdown: every watch and reader is released; the sessions themselves are the drivers' `close` to release. */
   closeAll(): void {
+    this.offRuns();
+    this.deliveringRuns.clear();
     clearInterval(this.outputRateTimer);
     this.outputRateTimer = undefined;
     this.outputRates.clear();

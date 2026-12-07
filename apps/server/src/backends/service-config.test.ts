@@ -70,6 +70,7 @@ function harness() {
     listTerminals: () => [],
     getProject: () => project,
     getRun: () => currentRun,
+    onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false,
     transaction: <T>(operation: () => T): T => operation(),
     transitionNativeRun: (_id: string, _expected: string[], nativePatch: Record<string, unknown>, runPatch: Partial<Run> = {}) => {
       currentRun = { ...currentRun, ...runPatch, native: { ...currentRun.native!, ...nativePatch } } as Run;
@@ -375,7 +376,7 @@ describe('NativeBackendService.slashCatalog', () => {
       ...(slashItems ? { slashItems } : {}),
     } as unknown as NativeBackendDriver;
     const service = new NativeBackendService({
-      store: {} as never, workspace: {} as never, terminal: {} as never,
+      store: { onRunChanged: () => () => undefined } as never, workspace: {} as never, terminal: {} as never,
       runtime: { withSession: async <T>(_id: string, operation: () => Promise<T> | T) => await operation() } as never,
       registry: { require: () => driver } as never,
       ...(options.newTopic ? { standing: { launch: () => undefined, newTopic: options.newTopic } } : {}),
