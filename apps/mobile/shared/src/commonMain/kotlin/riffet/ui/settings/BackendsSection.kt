@@ -8,10 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import riffet.ui.design.ViewTabs
+import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -112,18 +109,22 @@ internal fun defaultProfilePatch(settings: riffet.contracts.AppSettings, backend
     )
 }
 
-/** A backend's providers (a directory page). */
+/**
+ * One Agent's page (mobile.md §2.4, one thing a page): under 「Agent」 its launch settings, under 「模型提供商」 its
+ * providers. The directory ([BackendSettingsPage]) lists the Agents; this page is titled with the one it shows.
+ */
 @Composable
-internal fun BackendProfilesPage(controller: SettingsController, backend: NativeBackendId, onBack: () -> Unit, onEdit: (String) -> Unit, onAdd: () -> Unit, agentSettings: Boolean = false, onSelectBackend: ((NativeBackendId) -> Unit)? = null) {
+internal fun BackendProfilesPage(controller: SettingsController, backend: NativeBackendId, onBack: () -> Unit, onEdit: (String) -> Unit, onAdd: () -> Unit, agentSettings: Boolean = false) {
     val state by controller.state.collectAsState()
     val settings = state.settings
     val loading = state.profilesLoading[backend] == true
     val profiles = state.profileLists[backend]
     val colors = LocalRiffetColors.current
     LaunchedEffect(controller, backend) { controller.loadProfiles(backend) }
+    LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
     val setDefaultMessage = stringResource(Res.string.settings_set_as_default_done)
     SettingsPage(
-        stringResource(if (agentSettings) Res.string.settings_agent_settings else Res.string.settings_model_providers), onBack,
+        backendLabel(backend), onBack,
         refreshing = loading && profiles != null,
         onRefresh = { controller.loadProfiles(backend) },
         actions = {
@@ -132,12 +133,6 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
             }
         },
     ) {
-        if (agentSettings && settings != null) SettingsGroup("") {
-            SettingsChoiceRow(stringResource(Res.string.settings_default_agent), backendOrder.map { it.name to backendLabel(it) }, (settings.defaultBackendId ?: backendOrder.first()).name, enabled = !state.saving) { next ->
-                controller.saveSettings(AppSettingsUpdate(defaultBackendId = NativeBackendId.valueOf(next)), setDefaultMessage)
-            }
-        }
-        if (onSelectBackend != null) ViewTabs(backendOrder.map(::backendLabel), backendOrder.indexOf(backend).coerceAtLeast(0), { onSelectBackend(backendOrder[it]) })
         ControllerMessages(controller)
         state.profilesErrors[backend]?.let { message ->
             PageBanner(message, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { controller.loadProfiles(backend) }
@@ -170,30 +165,54 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
                 }
             }
         }
-
     }
 }
 
-/** Agent configuration and the provider directory share one horizontal Agent navigation row. */
+/**
+ * 「Agent」 and 「模型提供商」 as a directory of the Agents (mobile.md §2.1): a row each, opening that Agent's page,
+ * instead of a row of tabs too narrow for eight names. Under 「Agent」 the default Agent is the choice above the list,
+ * and each row's value is the provider its new sessions use; under 「模型提供商」 it is how many providers it has.
+ */
 @Composable
-internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> Unit, agentSettings: Boolean, onEdit: (NativeBackendId, String) -> Unit, onAdd: (NativeBackendId) -> Unit, initialBackend: NativeBackendId? = null) {
+internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> Unit, agentSettings: Boolean, onOpen: (NativeBackendId) -> Unit) {
     val state by controller.state.collectAsState()
-    val preferred = initialBackend ?: state.settings?.defaultBackendId
-    var backendName by rememberSaveable(controller) { mutableStateOf((preferred?.takeIf { it in backendOrder } ?: backendOrder.first()).name) }
-    var backendChosen by rememberSaveable(controller) { mutableStateOf(initialBackend != null || state.settings != null) }
-    val backend = NativeBackendId.valueOf(backendName)
-    LaunchedEffect(state.settings?.defaultBackendId) {
-        if (!backendChosen && state.settings != null) {
-            backendName = (state.settings?.defaultBackendId?.takeIf { it in backendOrder } ?: backendOrder.first()).name
-            backendChosen = true
-        }
-    }
+    val title = stringResource(if (agentSettings) Res.string.settings_agent_settings else Res.string.settings_model_providers)
     LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
-    if (state.settings == null) {
-        SettingsPage(stringResource(if (agentSettings) Res.string.settings_agent_settings else Res.string.settings_model_providers), onBack) { ServerSettingsLoad(controller) }
+    // The values in the rows: each Agent's providers, read once when the directory opens.
+    LaunchedEffect(controller) { backendOrder.forEach { if (controller.state.value.profileLists[it] == null) controller.loadProfiles(it) } }
+    val settings = state.settings
+    if (settings == null) {
+        SettingsPage(title, onBack) { ServerSettingsLoad(controller) }
         return
     }
-    BackendProfilesPage(controller, backend, onBack, agentSettings = agentSettings, onEdit = { onEdit(backend, it) }, onAdd = { onAdd(backend) }, onSelectBackend = { backendName = it.name; backendChosen = true })
+    val colors = LocalRiffetColors.current
+    val metrics = LocalInterfaceStyle.current.metrics
+    val setDefaultMessage = stringResource(Res.string.settings_set_as_default_done)
+    SettingsPage(title, onBack, refreshing = state.profilesLoading.values.any { it }, onRefresh = { backendOrder.forEach { controller.loadProfiles(it) } }) {
+        ControllerMessages(controller)
+        if (agentSettings) SettingsGroup("") {
+            SettingsChoiceRow(stringResource(Res.string.settings_default_agent), backendOrder.map { it.name to backendLabel(it) }, (settings.defaultBackendId ?: backendOrder.first()).name, enabled = !state.saving) { next ->
+                controller.saveSettings(AppSettingsUpdate(defaultBackendId = NativeBackendId.valueOf(next)), setDefaultMessage)
+            }
+        }
+        SettingsGroup(if (agentSettings) "Agent" else "") {
+            backendOrder.forEach { backend ->
+                val profiles = state.profileLists[backend]
+                val value = when {
+                    profiles == null -> null
+                    agentSettings -> defaultProfileId(state, backend)?.let { id -> profiles.firstOrNull { it.id == id }?.name }
+                    else -> profiles.size.toString()
+                }
+                val mark = backend.name.lowercase()
+                GroupRow(
+                    title = backendLabel(backend), value = value, chevron = true,
+                    leading = { riffet.ui.icons.AgentMark(mark, size = metrics.iconSize, tint = colors.agentMarkTint(mark) ?: colors.fg) },
+                    onClick = { onOpen(backend) },
+                    modifier = Modifier.settingsSearchAnchor(backendLabel(backend)),
+                )
+            }
+        }
+    }
 }
 
 /** One provider's settings. */

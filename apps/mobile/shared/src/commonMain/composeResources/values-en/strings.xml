@@ -54,18 +54,16 @@
     <string name="settings_permission_icons_ring">Ring</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_session_spacing">Message spacing</string>
-    <string name="settings_local_only_footnote">Stored only on this device</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_color_mode">Color mode</string>
 
     <!-- Logs -->
     <string name="settings_upload_logs">Upload logs to the server</string>
-    <string name="settings_upload_logs_desc">Stored on the computer running Riffet.</string>
     <string name="settings_upload_success">Uploaded: %1$s (%2$d KB)</string>
     <string name="settings_upload_failed">Upload failed: %1$s</string>
     <string name="settings_export_logs">Export logs</string>
     <string name="settings_clear_logs">Clear logs</string>
-    <string name="settings_export_logs_desc">Saved to Downloads/Riffet and ready to share.</string>
+    <string name="settings_export_logs_desc">Exported logs are saved to Downloads/Riffet.</string>
     <string name="settings_clear">Clear</string>
     <string name="settings_logs_cleared">Logs cleared</string>
     <string name="settings_share_logs">Share logs</string>
@@ -80,7 +78,7 @@
     <string name="settings_allowed">Allowed</string>
     <string name="settings_background">Background</string>
     <string name="settings_background_sessions">Follow running sessions in the background</string>
-    <string name="settings_background_sessions_desc">Keeps the connection alive with an ongoing notification; when off, background alerts may be delayed or missing.</string>
+    <string name="settings_background_sessions_desc">Shows a persistent notification while on</string>
     <string name="settings_input">Input</string>
     <string name="settings_task_output_to">Messages sent while running</string>
     <string name="settings_queue">Queue</string>
@@ -88,7 +86,6 @@
     <string name="settings_motion">Motion</string>
     <string name="settings_gestures">Gestures and haptics</string>
     <string name="settings_page_animation">Page animation</string>
-    <string name="settings_page_animation_desc">Stored only on this device</string>
     <string name="settings_page_animation_slide">Slide</string>
     <string name="settings_page_animation_fade">Fade</string>
     <string name="settings_page_animation_scale">Scale</string>
@@ -103,17 +100,15 @@
     <string name="settings_reclaim_save_failed">Could not save resource reclaim settings</string>
     <string name="settings_reclaim">Resource reclaim</string>
     <string name="settings_reclaim_idle">Stop CLIs when idle</string>
-    <string name="settings_reclaim_idle_desc">The timer starts when there is no task, request or viewer; sending a message resumes it, and background CLI tasks end.</string>
+    <string name="settings_reclaim_idle_desc">Starts when nobody is using it; background tasks end, a message resumes it</string>
     <string name="settings_reclaim_memory">CLI memory limit</string>
     <string name="settings_reclaim_unlimited">Unlimited</string>
     <string name="settings_reclaim_limit_gb">%1$d GB</string>
-    <string name="settings_local_effect_note">Stored only on this device</string>
-    <string name="settings_server_effect_note">Stored on the server and applied to all devices.</string>
 
     <!-- Files and editor -->
     <string name="settings_file_access">File access</string>
     <string name="settings_allow_outside_read">Allow previewing files outside the project</string>
-    <string name="settings_allow_outside_read_desc">Opens paths outside the project read-only; the file tree and search stay within the project.</string>
+    <string name="settings_allow_outside_read_desc">Read-only; the file tree and search stay in the project</string>
     <string name="settings_editor">Editor</string>
     <string name="settings_editor_command">Editor command</string>
     <string name="settings_editor_command_desc">Used when opening files on the server computer.</string>
@@ -203,7 +198,7 @@
     <string name="settings_approval_cli_default">Use the CLI default</string>
     <string name="settings_approval_default_named">Default (%1$s)</string>
     <string name="settings_approval_mode">Default permission mode</string>
-    <string name="settings_approval_mode_desc">%1$s for new sessions; existing sessions keep their configuration.</string>
+    <string name="settings_approval_mode_desc">New sessions only</string>
     <string name="settings_approval_unsupported">Selection not supported</string>
     <string name="settings_approval_saving">Saving</string>
     <string name="settings_approval_saved">Default permission mode saved</string>
@@ -312,7 +307,7 @@
     <string name="pairing_discovering">Looking for Riffet on your local network…</string>
     <string name="pairing_discovered_servers">Servers found</string>
     <string name="settings_icon_pack">Interface icons</string>
-    <string name="settings_icon_pack_footnote">Stored only on this device. Enabled icon extensions are listed here too.</string>
+    <string name="settings_icon_pack_footnote">Enabled icon extensions are listed here too.</string>
     <string name="settings_icon_pack_loading">Loading icons…</string>
     <string name="settings_icon_pack_unavailable">The selected icon pack is unavailable. Using default icons and keeping your selection.</string>
     <string name="settings_general">General</string>
@@ -320,14 +315,13 @@
     <string name="settings_language_system">Follow system</string>
     <string name="settings_language_chinese">简体中文</string>
     <string name="settings_language_english">English</string>
-    <string name="settings_language_footnote">Conversations keep their original language. Stored only on this device.</string>
-    <string name="settings_typography">Typography</string>
+    <string name="settings_typography">Text and spacing</string>
     <string name="settings_group_behavior">Behavior</string>
-    <string name="settings_group_models">Models</string>
+    <string name="settings_group_models">Agents and models</string>
     <string name="settings_group_connection">Connection</string>
     <string name="settings_model_settings">Model settings</string>
     <string name="settings_auxiliary_models">Auxiliary models</string>
-    <string name="settings_connection_access">Connection and access</string>
+    <string name="settings_connection_access">Servers and devices</string>
     <string name="settings_extensions">Extensions</string>
     <string name="settings_theme_summary">%1$s · %2$s</string>
     <string name="settings_auxiliary_default">Default model</string>
@@ -349,7 +343,6 @@
     <string name="settings_new_session_mist">Mist</string>
     <string name="settings_new_session_sky">Sky</string>
     <string name="settings_new_session_scene">Scene</string>
-    <string name="settings_style_footnote">Stored only on this device</string>
     <string name="settings_surface_material">Surface material</string>
     <string name="settings_material_solid">Solid</string>
     <string name="settings_material_frosted">Frosted</string>

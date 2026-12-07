@@ -54,18 +54,16 @@
     <string name="settings_permission_icons_ring">圆环</string>
     <string name="settings_appearance">外观</string>
     <string name="settings_session_spacing">消息间距</string>
-    <string name="settings_local_only_footnote">仅保存在这台设备</string>
     <string name="settings_text_size">文字大小</string>
     <string name="settings_color_mode">深浅模式</string>
 
     <!-- Logs -->
     <string name="settings_upload_logs">上传日志到服务器</string>
-    <string name="settings_upload_logs_desc">保存到运行 Riffet 的电脑上。</string>
     <string name="settings_upload_success">已上传：%1$s（%2$d KB）</string>
     <string name="settings_upload_failed">上传失败：%1$s</string>
     <string name="settings_export_logs">导出日志</string>
     <string name="settings_clear_logs">清空日志</string>
-    <string name="settings_export_logs_desc">保存到 下载/Riffet，可直接分享。</string>
+    <string name="settings_export_logs_desc">导出的日志保存在 下载/Riffet。</string>
     <string name="settings_clear">清空</string>
     <string name="settings_logs_cleared">日志已清空</string>
     <string name="settings_share_logs">分享日志</string>
@@ -80,7 +78,7 @@
     <string name="settings_allowed">已允许</string>
     <string name="settings_background">后台运行</string>
     <string name="settings_background_sessions">后台跟进运行中的会话</string>
-    <string name="settings_background_sessions_desc">通过常驻通知保持连接；关闭后后台提醒可能延迟或缺失。</string>
+    <string name="settings_background_sessions_desc">开启时显示一条常驻通知</string>
     <string name="settings_input">输入</string>
     <string name="settings_task_output_to">运行中发送的消息</string>
     <string name="settings_queue">排队</string>
@@ -88,7 +86,6 @@
     <string name="settings_motion">动效</string>
     <string name="settings_gestures">手势与触觉</string>
     <string name="settings_page_animation">页面动效</string>
-    <string name="settings_page_animation_desc">仅保存在这台设备</string>
     <string name="settings_page_animation_slide">滑动</string>
     <string name="settings_page_animation_fade">淡入淡出</string>
     <string name="settings_page_animation_scale">缩放</string>
@@ -103,17 +100,15 @@
     <string name="settings_reclaim_save_failed">无法保存资源回收设置</string>
     <string name="settings_reclaim">资源回收</string>
     <string name="settings_reclaim_idle">空闲后停止 CLI</string>
-    <string name="settings_reclaim_idle_desc">无任务、无请求且无人查看时开始计时；发消息会恢复，CLI 后台任务会结束。</string>
+    <string name="settings_reclaim_idle_desc">无人使用时开始计时；后台任务会结束，发消息即恢复</string>
     <string name="settings_reclaim_memory">CLI 内存上限</string>
     <string name="settings_reclaim_unlimited">不限</string>
     <string name="settings_reclaim_limit_gb">%1$d GB</string>
-    <string name="settings_local_effect_note">仅保存在这台设备</string>
-    <string name="settings_server_effect_note">保存在服务器，所有设备生效。</string>
 
     <!-- Files and editor -->
     <string name="settings_file_access">文件访问</string>
     <string name="settings_allow_outside_read">允许预览项目外的文件</string>
-    <string name="settings_allow_outside_read_desc">只读打开项目外路径；文件树与搜索仍限项目内。</string>
+    <string name="settings_allow_outside_read_desc">只读；文件树和搜索仍限项目内</string>
     <string name="settings_editor">编辑器</string>
     <string name="settings_editor_command">编辑器命令</string>
     <string name="settings_editor_command_desc">在服务器电脑上打开文件时使用。</string>
@@ -203,7 +198,7 @@
     <string name="settings_approval_cli_default">沿用 CLI 默认</string>
     <string name="settings_approval_default_named">默认（%1$s）</string>
     <string name="settings_approval_mode">默认权限模式</string>
-    <string name="settings_approval_mode_desc">%1$s 新会话使用；已有会话保持原配置。</string>
+    <string name="settings_approval_mode_desc">只影响新会话</string>
     <string name="settings_approval_unsupported">暂不支持选择</string>
     <string name="settings_approval_saving">正在保存</string>
     <string name="settings_approval_saved">已保存默认权限模式</string>
@@ -312,7 +307,7 @@
     <string name="pairing_discovering">正在查找局域网中的 Riffet…</string>
     <string name="pairing_discovered_servers">发现的服务器</string>
     <string name="settings_icon_pack">界面图标</string>
-    <string name="settings_icon_pack_footnote">仅保存在这台设备。启用的图标扩展也会列在这里。</string>
+    <string name="settings_icon_pack_footnote">启用的图标扩展也会列在这里。</string>
     <string name="settings_icon_pack_loading">正在加载图标…</string>
     <string name="settings_icon_pack_unavailable">所选图标包暂不可用，已使用默认图标。你的选择会保留。</string>
     <string name="settings_general">通用</string>
@@ -320,14 +315,13 @@
     <string name="settings_language_system">跟随系统</string>
     <string name="settings_language_chinese">简体中文</string>
     <string name="settings_language_english">English</string>
-    <string name="settings_language_footnote">会话内容保留原文。仅保存在这台设备。</string>
-    <string name="settings_typography">排版</string>
+    <string name="settings_typography">文字与间距</string>
     <string name="settings_group_behavior">行为</string>
-    <string name="settings_group_models">模型</string>
+    <string name="settings_group_models">Agent 与模型</string>
     <string name="settings_group_connection">连接</string>
     <string name="settings_model_settings">模型设置</string>
     <string name="settings_auxiliary_models">辅助模型</string>
-    <string name="settings_connection_access">连接与访问</string>
+    <string name="settings_connection_access">服务器与设备</string>
     <string name="settings_extensions">扩展</string>
     <string name="settings_theme_summary">%1$s · %2$s</string>
     <string name="settings_auxiliary_default">默认模型</string>
@@ -349,7 +343,6 @@
     <string name="settings_new_session_mist">雾面</string>
     <string name="settings_new_session_sky">天空</string>
     <string name="settings_new_session_scene">画面</string>
-    <string name="settings_style_footnote">仅保存在这台设备</string>
     <string name="settings_surface_material">表面材质</string>
     <string name="settings_material_solid">纯色</string>
     <string name="settings_material_frosted">磨砂</string>

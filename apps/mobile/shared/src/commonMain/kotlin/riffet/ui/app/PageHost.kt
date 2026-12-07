@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -389,6 +391,7 @@ internal fun SwipeBackPage(
     val built = !deferred || active || uncovering
     if (deferred && built) SideEffect { onBuilt() }
 
+    val bars = if (LocalPageCoversBars.current) systemBarsPadding(includeDisplayCutout = false) else null
     BoxWithConstraints(modifier.fillMaxSize()) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         // This sibling sits above the entire previous page, including the exposed strip. It also
@@ -412,7 +415,8 @@ internal fun SwipeBackPage(
         ) {
             val corner = with(LocalDensity.current) { PreviewCorner.toPx() }
             val edgeShift = with(LocalDensity.current) { (widthPx / 20f - 8.dp.toPx()).coerceAtLeast(0f) }
-            Box(Modifier.fillMaxSize().then(accessibility).focusProperties { canFocus = active }.graphicsLayer {
+            Box(Modifier.fillMaxSize().then(if (bars != null) Modifier.coverSystemBars(bars) else Modifier)
+                .then(accessibility).focusProperties { canFocus = active }.graphicsLayer {
                 val preview = state.preview
                 val revealed = state.revealed
                 val pageMotion = state.pageMotion
@@ -433,18 +437,29 @@ internal fun SwipeBackPage(
                 }
                 shadowElevation = if (revealed > 0f || preview > 0f) 8.dp.toPx() else 0f
             }.coveredBy(cover).pageBackground(colors.bg)) {
-                if (built) CompositionLocalProvider(LocalPageBack provides state, LocalPageContentReady provides contentReady) {
-                    TraceLifecycle("page")
-                    content(state::request)
-                }
-                // A second finger, accessibility action or tap cannot act on a page while it settles.
-                if (active && (state.dragging || state.settling || state.entering > 0f)) {
-                    Box(Modifier.fillMaxSize().swallowTouches { true })
+                Box(Modifier.fillMaxSize().then(if (bars != null) Modifier.padding(bars) else Modifier)) {
+                    if (built) CompositionLocalProvider(LocalPageBack provides state, LocalPageContentReady provides contentReady) {
+                        TraceLifecycle("page")
+                        content(state::request)
+                    }
+                    // A second finger, accessibility action or tap cannot act on a page while it settles.
+                    if (active && (state.dragging || state.settling || state.entering > 0f)) {
+                        Box(Modifier.fillMaxSize().swallowTouches { true })
+                    }
                 }
             }
         }
     }
 }
+
+/**
+ * Pages under this reach the window's edges: their host sits inside the app's system-bar padding, so a page's
+ * status and navigation bar areas are its own, drawn by the page (mobile.md §4). [SwipeBackPage] then grows its
+ * moving layer over the bars and restores the padding inside it: a fading layer is drawn offscreen and clipped to
+ * its bounds, and a page that only overflowed into the bars would leave them to whatever lies beneath until the
+ * fade ends (the settings home's cover stayed in the status bar of the page pushed over it).
+ */
+internal val LocalPageCoversBars = staticCompositionLocalOf { false }
 
 /** The corner a page reaches at the end of a system back preview. */
 private val PreviewCorner = 28.dp

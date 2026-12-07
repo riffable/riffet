@@ -58,17 +58,15 @@ internal fun LocalSettingsScreen(
     PageHost(pages, modifier) { route, back ->
         when (route) {
             LocalSettingsRoute.Home -> SettingsPage(stringResource(Res.string.settings_title), onBack, large = true) {
-                SectionList(themeMode, themes, themeId, "", iconPacks, connected = false) { pages.push(LocalSettingsRoute.Section(it)) }
+                SectionList(themeMode, onThemeModeChange, themes, themeId, "", iconPacks, connected = false) { pages.push(LocalSettingsRoute.Section(it)) }
             }
             is LocalSettingsRoute.Section -> {
                 val section = route.section
                 if (section == SettingsSection.APPEARANCE) AppearancePage(
-                    section.label, back, null, themeMode, onThemeModeChange, themes, themeId, onThemeIdChange,
+                    section.label, back, null, themes, themeId, onThemeIdChange,
                 ) else SettingsPage(section.label, back) {
                     when {
                         section.needsServer -> NeedsServerState(onConnect = { setup?.showSetup?.invoke() }, fill = false)
-                        section == SettingsSection.LANGUAGE -> LanguageSection()
-                        section == SettingsSection.LAUNCH_TAB -> LaunchTabSection()
                         section == SettingsSection.STYLE -> InterfaceStylePicker()
                         section == SettingsSection.MOTION -> MotionSection()
                         section == SettingsSection.GESTURES -> GesturesSection()

@@ -30,7 +30,7 @@
     <string name="assistant_background">Background runs</string>
     <string name="assistant_background_note">Uses the assistant\'s model, billed by usage</string>
     <string name="assistant_supervision">Follow up on tasks</string>
-    <string name="assistant_supervision_idle">When a task\'s conversation stops while you\'re away, checks the delivery or moves it on</string>
+    <string name="assistant_supervision_idle">Moves a task on when its conversation stops while you\'re away</string>
     <string name="assistant_consolidation">Memory consolidation</string>
     <string name="assistant_consolidation_idle">Nightly, and before the main conversation is compacted</string>
     <string name="assistant_delegations_active">%1$d active</string>

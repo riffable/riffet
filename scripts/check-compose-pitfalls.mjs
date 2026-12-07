@@ -16,7 +16,7 @@ const sources = ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobil
 const staticLocals = new Set([
   'LocalAppearanceResources', 'LocalComposerDrafts', 'LocalDialogAction', 'LocalFileAccess', 'LocalFocusCoordinator',
   'LocalInteractionDrafts', 'LocalInterfaceStyle', 'LocalMarkActions', 'LocalMaterial', 'LocalNativeFeatures',
-  'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageDepth', 'LocalPickerHost',
+  'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageCoversBars', 'LocalPageDepth', 'LocalPickerHost',
   'LocalPickerNavigationPanel', 'LocalQuote', 'LocalRestoreNativeRun', 'LocalRunRecoveryStore',
   'LocalSessionReferenceOpen', 'LocalSessionReferenceStore', 'LocalSettingsSearchTarget', 'LocalSubagentOpen',
   'LocalTabChrome', 'LocalTabContentBottomPadding', 'LocalTabMenu', 'LocalTerminalOpen', 'LocalVisualHostResumed',

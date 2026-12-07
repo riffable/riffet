@@ -151,6 +151,24 @@ internal class SkyScenery : NewSessionScenery {
 }
 
 /**
+ * The sky at this minute in the light or dark mode, read again each minute while the page is in sight: the settings
+ * cover (mobile.md §2.4) paints the same sky as this page.
+ */
+@Composable
+internal fun rememberSkyNow(dark: Boolean): SkyFrame {
+    val clock = remember { SkyClock() }
+    val active = visualWorkActive()
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            clock.tick()
+            delay(MinuteMillis - platformNowMillis() % MinuteMillis + TickSlackMillis)
+        }
+    }
+    return clock.frame(dark)
+}
+
+/**
  * A debuggable Android build's time-of-day override (`debug.riffet.sky.time`, `HH:MM`) for checking the sky at any
  * hour; null everywhere else.
  */

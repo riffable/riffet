@@ -107,11 +107,11 @@
     <!-- Keep-alive (通知与后台) -->
     <string name="settings_keepalive_allow">允许</string>
     <string name="settings_keepalive_background">允许后台运行</string>
-    <string name="settings_keepalive_hint_oppo">耗电管理 › 允许后台行为</string>
-    <string name="settings_keepalive_hint_xiaomi">省电策略 › 无限制</string>
-    <string name="settings_keepalive_hint_vivo">允许后台高耗电</string>
-    <string name="settings_keepalive_hint_huawei">应用启动管理 › 关闭自动管理，允许后台活动</string>
-    <string name="settings_keepalive_hint_default">电池 › 不受限制</string>
+    <string name="settings_keepalive_hint_oppo">在系统设置里选 耗电管理 › 允许后台行为。</string>
+    <string name="settings_keepalive_hint_xiaomi">在系统设置里选 省电策略 › 无限制。</string>
+    <string name="settings_keepalive_hint_vivo">在系统设置里打开 允许后台高耗电。</string>
+    <string name="settings_keepalive_hint_huawei">在系统设置里选 应用启动管理，关闭自动管理并允许后台活动。</string>
+    <string name="settings_keepalive_hint_default">在系统设置里选 电池 › 不受限制。</string>
     <string name="settings_keepalive_autostart">自启动</string>
     <string name="settings_keepalive_cutoff">离开 App 后连接曾中断，可检查以上设置。</string>
     <string name="settings_keepalive_cutoff_summary">后台连接曾中断</string>
@@ -127,11 +127,11 @@
     <string name="approval_verify_failed">设备验证未完成，操作尚未提交。</string>
     <string name="approval_verify_changed">会话或请求已变化，操作尚未提交。请同步当前请求。</string>
 
-    <!-- 能力与设备 (docs/DEVICES.md) -->
-    <string name="settings_extra_section_devices">能力与设备</string>
+    <!-- 手机控制 (docs/DEVICES.md) -->
+    <string name="settings_extra_section_devices">手机控制</string>
     <string name="settings_device_group">这台设备</string>
     <string name="settings_device_allow">允许 Agent 操作这台设备</string>
-    <string name="settings_device_allow_desc">仅保存在这台设备，开启期间保持常驻连接</string>
+    <string name="settings_device_allow_desc">仅保存在这台设备，开启时常驻连接</string>
     <string name="settings_device_capabilities">能力</string>
     <string name="settings_device_cap_notify">通知</string>
     <string name="settings_device_cap_clipboard">剪贴板</string>

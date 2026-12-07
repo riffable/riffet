@@ -11,6 +11,8 @@ import riffet.shared.AppLanguages
 import riffet.shared.DeviceControl
 import riffet.shared.DisplaySettings
 import riffet.shared.NativeFeature
+import riffet.shared.NewSessionStyle
+import androidx.compose.foundation.layout.size
 import riffet.shared.appLanguageSupported
 import riffet.shared.supported
 import riffet.ui.icons.IconPackState
@@ -20,35 +22,55 @@ import riffet.ui.app.title
 import riffet.ui.theme.ThemeEntry
 import riffet_mobile.shared.generated.resources.*
 
-/** Settings groups describe broad areas; each listed page has one concrete responsibility. */
+/**
+ * The settings home's groups (mobile.md §2.4「设置首页」): first what this phone keeps for itself, then what lives on
+ * the server it is connected to. A [server] group names that server at the end of its title, so the pages under it
+ * need not say where their values are kept.
+ */
+internal enum class SettingsGroupKey(val title: StringResource, val server: Boolean) {
+    APPEARANCE(Res.string.settings_appearance, false),
+    GENERAL(Res.string.settings_general, false),
+    MODELS(Res.string.settings_group_models, true),
+    FEATURES(Res.string.settings_group_features, true),
+    CONNECTION(Res.string.settings_group_access, true),
+    SUPPORT(Res.string.settings_extra_group_support, false),
+}
+
+/**
+ * Each row of the settings home, in its order. Most open a page; a [choice] row picks its value in place (a menu or
+ * a picker sheet) and has no page of its own.
+ */
 internal enum class SettingsSection(
     val title: StringResource,
-    val group: StringResource?,
+    val group: SettingsGroupKey,
     val icon: ImageVector,
     val serverSettings: Boolean = false,
+    val choice: Boolean = false,
 ) {
-    LANGUAGE(Res.string.settings_language, null, RiffetIcons.Globe),
-    LAUNCH_TAB(Res.string.settings_launch_tab, null, RiffetIcons.ListTodo),
-    EXTENSIONS(Res.string.settings_extra_section_extensions, null, RiffetIcons.Puzzle),
-    STYLE(Res.string.settings_interface_style, Res.string.settings_appearance, RiffetIcons.Layers),
-    APPEARANCE(Res.string.settings_theme, Res.string.settings_appearance, RiffetIcons.Palette),
-    TYPOGRAPHY(Res.string.settings_typography, Res.string.settings_appearance, RiffetIcons.FileText),
-    ICONS(Res.string.settings_icons, Res.string.settings_appearance, RiffetIcons.Image),
-    MOTION(Res.string.settings_motion, Res.string.settings_appearance, RiffetIcons.Sliders),
-    GESTURES(Res.string.settings_gestures, Res.string.settings_group_behavior, RiffetIcons.Pointer),
-    INTERACTION(Res.string.settings_input, Res.string.settings_group_behavior, RiffetIcons.Reply, true),
-    NOTIFICATIONS(Res.string.settings_notifications, Res.string.settings_group_behavior, RiffetIcons.Bell),
-    FILES(Res.string.settings_extra_section_files, Res.string.settings_group_behavior, RiffetIcons.FilePenLine, true),
-    ASSISTANT(Res.string.assistant_title, Res.string.settings_group_features, RiffetIcons.Bot, true),
-    TASK_BOARD(Res.string.task_board_title, Res.string.settings_group_features, RiffetIcons.ListTodo, true),
-    BACKENDS(Res.string.settings_agent_settings, Res.string.settings_group_models, RiffetIcons.Bot, true),
-    PROVIDERS(Res.string.settings_model_providers, Res.string.settings_group_models, RiffetIcons.Layers, true),
-    AUXILIARY(Res.string.settings_auxiliary_models, Res.string.settings_group_models, RiffetIcons.Brain, true),
-    CONNECTION(Res.string.settings_connection_access, Res.string.settings_group_access, RiffetIcons.Monitor),
-    DEVICES(Res.string.settings_extra_section_devices, Res.string.settings_group_access, RiffetIcons.Shield),
-    SERVICE(Res.string.settings_extra_section_service, Res.string.settings_group_server, RiffetIcons.Chart),
-    DIAGNOSTICS(Res.string.settings_extra_section_diagnostics, Res.string.settings_extra_group_support, RiffetIcons.Bug),
-    ABOUT(Res.string.settings_extra_section_about, Res.string.settings_extra_group_support, RiffetIcons.Info);
+    THEME_MODE(Res.string.settings_color_mode, SettingsGroupKey.APPEARANCE, RiffetIcons.Moon, choice = true),
+    APPEARANCE(Res.string.settings_theme, SettingsGroupKey.APPEARANCE, RiffetIcons.Palette),
+    NEW_SESSION_STYLE(Res.string.settings_new_session_page, SettingsGroupKey.APPEARANCE, RiffetIcons.MessageSquarePlus, choice = true),
+    STYLE(Res.string.settings_interface_style, SettingsGroupKey.APPEARANCE, RiffetIcons.LayoutPanelTop),
+    TYPOGRAPHY(Res.string.settings_typography, SettingsGroupKey.APPEARANCE, RiffetIcons.Type),
+    ICONS(Res.string.settings_icons, SettingsGroupKey.APPEARANCE, RiffetIcons.Shapes),
+    MOTION(Res.string.settings_motion, SettingsGroupKey.APPEARANCE, RiffetIcons.Blend),
+    LANGUAGE(Res.string.settings_language, SettingsGroupKey.GENERAL, RiffetIcons.Globe, choice = true),
+    LAUNCH_TAB(Res.string.settings_launch_tab, SettingsGroupKey.GENERAL, RiffetIcons.AppWindow, choice = true),
+    NOTIFICATIONS(Res.string.settings_notifications, SettingsGroupKey.GENERAL, RiffetIcons.Bell),
+    GESTURES(Res.string.settings_gestures, SettingsGroupKey.GENERAL, RiffetIcons.Pointer),
+    INTERACTION(Res.string.settings_input, SettingsGroupKey.GENERAL, RiffetIcons.Keyboard, true),
+    BACKENDS(Res.string.settings_agent_settings, SettingsGroupKey.MODELS, RiffetIcons.SquareTerminal, true),
+    PROVIDERS(Res.string.settings_model_providers, SettingsGroupKey.MODELS, RiffetIcons.Layers, true),
+    AUXILIARY(Res.string.settings_auxiliary_models, SettingsGroupKey.MODELS, RiffetIcons.Brain, true),
+    ASSISTANT(Res.string.assistant_title, SettingsGroupKey.FEATURES, RiffetIcons.Bot, true),
+    TASK_BOARD(Res.string.task_board_title, SettingsGroupKey.FEATURES, RiffetIcons.SquareKanban, true),
+    EXTENSIONS(Res.string.settings_extra_section_extensions, SettingsGroupKey.FEATURES, RiffetIcons.Puzzle),
+    FILES(Res.string.settings_extra_section_files, SettingsGroupKey.FEATURES, RiffetIcons.FilePenLine, true),
+    CONNECTION(Res.string.settings_connection_access, SettingsGroupKey.CONNECTION, RiffetIcons.Wifi),
+    DEVICES(Res.string.settings_extra_section_devices, SettingsGroupKey.CONNECTION, RiffetIcons.Smartphone),
+    SERVICE(Res.string.settings_extra_section_service, SettingsGroupKey.CONNECTION, RiffetIcons.Activity),
+    DIAGNOSTICS(Res.string.settings_extra_section_diagnostics, SettingsGroupKey.SUPPORT, RiffetIcons.Bug),
+    ABOUT(Res.string.settings_extra_section_about, SettingsGroupKey.SUPPORT, RiffetIcons.Info);
 
     val label: String @Composable get() = stringResource(title)
 
@@ -70,41 +92,104 @@ internal fun appLanguageLabel(language: AppLanguage): String = stringResource(wh
     AppLanguage.ENGLISH -> Res.string.settings_language_english
 })
 
+/**
+ * The settings home's rows (mobile.md §2.4「设置首页」), group by group. A row's value says what is set in words a
+ * reader uses: the server's name, not its address; two parts that read the same are written once.
+ */
 @Composable
 internal fun SectionList(
-    themeMode: ThemeMode, themes: List<ThemeEntry>, themeId: String, server: String,
-    iconPacks: IconPackState, connected: Boolean = true, onSelect: (SettingsSection) -> Unit,
+    themeMode: ThemeMode, onThemeModeChange: (ThemeMode) -> Unit,
+    themes: List<ThemeEntry>, themeId: String,
+    /** The connected server's name; empty without one. */
+    server: String,
+    iconPacks: IconPackState, connected: Boolean = true,
+    /** A choice row a search result landed on: it opens as if tapped, then [onChoiceOpened] clears it. */
+    openChoice: SettingsSection? = null,
+    onChoiceOpened: () -> Unit = {},
+    onSelect: (SettingsSection) -> Unit,
 ) {
     val display = DisplaySettings.shared
-    val mode = stringResource(when (themeMode) {
-        ThemeMode.SYSTEM -> Res.string.settings_theme_mode_system
-        ThemeMode.LIGHT -> Res.string.settings_theme_mode_light
-        ThemeMode.DARK -> Res.string.settings_theme_mode_dark
-    })
     val appearance = riffet.ui.theme.LocalAppearanceResources.current
     val theme = appearance?.effective?.palette?.title?.let { riffet.ui.theme.localizedAppearanceTitle(it) }
         ?: themes.firstOrNull { it.id == themeId }?.name ?: themes.first().name
     val deviceAllowed by DeviceControl.allowed.collectAsState()
-    val entries = SettingsSection.entries.filter { it.available }
-    entries.groupBy { it.group }.forEach { (group, sections) ->
-        SettingsGroup(group?.let { stringResource(it) }.orEmpty()) {
+    val hasTeam = riffet.ui.app.LocalHasTeam.current
+    SettingsSection.entries.filter { it.available }.groupBy { it.group }.forEach { (group, sections) ->
+        SettingsGroup(stringResource(group.title), value = server.takeIf { group.server && connected && it.isNotEmpty() }) {
             sections.forEach { section ->
-                val offline = !connected && (section.needsServer || section == SettingsSection.CONNECTION)
-                val summary = if (offline) stringResource(Res.string.needs_server_state) else when (section) {
-                    SettingsSection.LANGUAGE -> appLanguageLabel(AppLanguages.current)
-                    SettingsSection.STYLE -> interfaceStyleLabel(display.interfaceStyle) + " · " + surfaceMaterialLabel(display.surfaceMaterial)
-                    SettingsSection.APPEARANCE -> stringResource(Res.string.settings_theme_summary, theme, mode)
-                    SettingsSection.TYPOGRAPHY -> textSizeLabel(display.textSize) + " · " + spacingLabel(display.spacing)
-                    SettingsSection.ICONS -> iconPacks.choices.firstOrNull { it.id == iconPacks.selected }?.title
-                        ?.let { riffet.ui.theme.localizedAppearanceTitle(it) }.orEmpty()
-                    SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
-                    SettingsSection.LAUNCH_TAB -> riffet.ui.app.HomeTab.entries.firstOrNull { it.key == riffet.ui.app.homeTabKey(display.launchTab) }?.let { stringResource(it.title(riffet.ui.app.LocalHasTeam.current)) }.orEmpty()
-                    SettingsSection.CONNECTION -> server
-                    SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
-                    else -> ""
+                val icon: @Composable () -> Unit = { SettingsRowIcon(section.icon) }
+                when (section) {
+                    SettingsSection.THEME_MODE -> SettingsChoiceRow(
+                        title = section.label,
+                        options = ThemeMode.entries.map { it.name to themeModeLabel(it) },
+                        value = themeMode.name, leading = icon,
+                        openRequest = openChoice == section, onOpened = onChoiceOpened,
+                        onSelect = { name -> ThemeMode.entries.firstOrNull { it.name == name }?.let(onThemeModeChange) },
+                    )
+                    SettingsSection.NEW_SESSION_STYLE -> SettingsChoiceRow(
+                        title = section.label,
+                        options = NewSessionStyle.entries.map { it.key to newSessionStyleLabel(it) },
+                        value = display.newSessionStyle.key, leading = icon, sheet = true,
+                        openRequest = openChoice == section, onOpened = onChoiceOpened,
+                        onSelect = { key -> NewSessionStyle.entries.firstOrNull { it.key == key }?.let(display::changeNewSessionStyle) },
+                    )
+                    SettingsSection.LANGUAGE -> SettingsChoiceRow(
+                        title = section.label,
+                        options = AppLanguage.entries.map { it.name to appLanguageLabel(it) },
+                        value = AppLanguages.current.name, leading = icon,
+                        openRequest = openChoice == section, onOpened = onChoiceOpened,
+                        onSelect = { name -> AppLanguage.entries.firstOrNull { it.name == name }?.let(AppLanguages::change) },
+                    )
+                    SettingsSection.LAUNCH_TAB -> SettingsChoiceRow(
+                        title = section.label,
+                        options = riffet.ui.app.HomeTab.entries.map { it.key to stringResource(it.title(hasTeam)) },
+                        value = riffet.ui.app.homeTabKey(display.launchTab), leading = icon,
+                        openRequest = openChoice == section, onOpened = onChoiceOpened,
+                        onSelect = display::changeLaunchTab,
+                    )
+                    else -> {
+                        val offline = !connected && (section.needsServer || section == SettingsSection.CONNECTION)
+                        val summary = if (offline) stringResource(Res.string.needs_server_state) else when (section) {
+                            SettingsSection.STYLE -> interfaceStyleLabel(display.interfaceStyle) + " · " + surfaceMaterialLabel(display.surfaceMaterial)
+                            SettingsSection.APPEARANCE -> theme
+                            SettingsSection.TYPOGRAPHY -> listOf(textSizeLabel(display.textSize), spacingLabel(display.spacing)).distinct().joinToString(" · ")
+                            SettingsSection.ICONS -> iconPacks.choices.firstOrNull { it.id == iconPacks.selected }?.title
+                                ?.let { riffet.ui.theme.localizedAppearanceTitle(it) }.orEmpty()
+                            SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
+                            SettingsSection.CONNECTION -> server
+                            SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
+                            else -> ""
+                        }
+                        SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
+                    }
                 }
-                SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
             }
         }
     }
+}
+
+@Composable
+internal fun themeModeLabel(mode: ThemeMode): String = stringResource(when (mode) {
+    ThemeMode.SYSTEM -> Res.string.settings_theme_mode_system
+    ThemeMode.LIGHT -> Res.string.settings_theme_mode_light
+    ThemeMode.DARK -> Res.string.settings_theme_mode_dark
+})
+
+@Composable
+internal fun newSessionStyleLabel(style: NewSessionStyle): String = stringResource(when (style) {
+    NewSessionStyle.MIST -> Res.string.settings_new_session_mist
+    NewSessionStyle.SKY -> Res.string.settings_new_session_sky
+    NewSessionStyle.SCENE -> Res.string.settings_new_session_scene
+})
+
+/**
+ * A settings row's leading glyph: bare, 22 with the 1.25 stroke, in the row's own text colour (mobile.md §3); the
+ * style's tonal tile where it draws icons on tiles.
+ */
+@Composable
+internal fun SettingsRowIcon(glyph: ImageVector) {
+    val style = riffet.ui.design.LocalInterfaceStyle.current
+    val colors = riffet.ui.theme.LocalRiffetColors.current
+    if (style.variants.settingsIcons == riffet.ui.design.SettingsIconPresentation.TONAL) riffet.ui.design.IconTile(glyph, colors.accent)
+    else riffet.ui.icons.Icon(glyph, null, androidx.compose.ui.Modifier.size(style.metrics.iconSize), colors.fg)
 }

@@ -163,7 +163,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 |---|---|
 | 导航行 | `NavigationLink(value:)` 加 `SettingsRowLabel(title:symbol:value:)`，箭头由系统画，不手画 `chevron.right` |
 | 开关行 | `Toggle` |
-| 选择行 | 8 个以内、不需要搜索和说明行：`Picker` 的 `.menu` 样式，行尾是当前值；更多、或选项要说明行：打开选择面板。`RiffetPickerRow` 按这条自己选，调用处不判断 |
+| 选择行 | 行尾是当前值和上下箭头（`chevron.up.chevron.down`，[移动端页面](mobile.md) §2.4），与进下一页的 › 区分。8 个以内、不需要搜索和说明行：`Picker` 的 `.menu` 样式，箭头由系统画；更多、或选项要说明行：打开选择面板。`RiffetPickerRow` 按这条自己选，调用处不判断 |
 | 操作行 | `RiffetActionRow`，标题是 `accent` 色的动词，进行中行尾转圈；删除类 `destructive: true`，单独一个 Section 放在最底下 |
 
 - 详情页和面板里的只读事实用 `LabeledContent`：标签在左，值在右（`fg3`）；路径、分支用等宽并截断开头，长按可复制。

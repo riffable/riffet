@@ -87,6 +87,9 @@ private sealed interface SettingsPageRoute {
     data object Owner : SettingsPageRoute
     data object TerminalBench : SettingsPageRoute
     data object PairDevice : SettingsPageRoute
+    data object EditorCommand : SettingsPageRoute
+    /** One Agent's page under 「Agent」 or 「模型提供商」: the directory lists the Agents, each opens here. */
+    data class Backend(val backend: NativeBackendId, val agentSettings: Boolean) : SettingsPageRoute
 }
 
 @Composable
@@ -101,14 +104,15 @@ internal fun AgentRecoverySettings(
     val scope = rememberCoroutineScope()
     val controller = remember(api, session.projectId) { SettingsController(api, scope, session.projectId, onSettingsSaved, onProfilesChanged) }
     val section = if (agentSettings) SettingsSection.BACKENDS else SettingsSection.PROVIDERS
-    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Section(section)) }
+    // Recovery opens on the session's own Agent; back from it reaches the directory of all of them.
+    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Section(section)).also { stack -> session.backendId?.let { stack.push(SettingsPageRoute.Backend(it, agentSettings)) } } }
     PageHost(pages) { route, back ->
         when (route) {
-            is SettingsPageRoute.Section -> BackendSettingsPage(
-                controller, onBack, agentSettings,
-                onEdit = { backend, id -> pages.push(SettingsPageRoute.Profile(backend, id, launchOnly = agentSettings)) },
-                onAdd = { backend -> pages.push(SettingsPageRoute.Add(backend)) },
-                initialBackend = session.backendId,
+            is SettingsPageRoute.Section -> BackendSettingsPage(controller, onBack, agentSettings) { pages.push(SettingsPageRoute.Backend(it, agentSettings)) }
+            is SettingsPageRoute.Backend -> BackendProfilesPage(
+                controller, route.backend, back, agentSettings = route.agentSettings,
+                onEdit = { id -> pages.push(SettingsPageRoute.Profile(route.backend, id, launchOnly = route.agentSettings)) },
+                onAdd = { pages.push(SettingsPageRoute.Add(route.backend)) },
             )
             is SettingsPageRoute.Profile -> BackendProfilePage(controller, route.backend, route.id, back, onDeleted = { pages.pop() }, launchOnly = route.launchOnly)
             is SettingsPageRoute.Add -> AddProfilePage(controller, route.backend, back, onCreated = { pages.pop() })
@@ -140,6 +144,8 @@ internal fun SettingsScreen(
     onDisconnected: () -> Unit,
     operationScope: CoroutineScope? = null,
     connectionOperation: MutableState<String?> = remember { mutableStateOf<String?>(null) },
+    /** What the home's cover names: the server and the project whose colour 画面 uses. */
+    cover: SettingsCoverInfo = SettingsCoverInfo.None,
     modifier: Modifier = Modifier,
     onSettingsSaved: (riffet.contracts.AppSettings) -> Unit = {},
     onProfilesChanged: () -> Unit = {},
@@ -161,28 +167,45 @@ internal fun SettingsScreen(
         onOwnerRequestHandled()
     }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // Search opens from the bar's key only: the cover leaves no room for a field pulled down above the list (mobile.md §4).
+    var searching by rememberSaveable { mutableStateOf(false) }
+    // A search result that is a row of the home itself (a choice with no page) opens that row's choice there.
+    var openChoice by remember { mutableStateOf<SettingsSection?>(null) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     PageHost(pages, modifier) { route, back ->
         when (route) {
-            SettingsPageRoute.Home -> SettingsPage(stringResource(Res.string.settings_title), onBack, large = true,
-                search = riffet.ui.app.PageSearch(searchQuery, { searchQuery = it }, stringResource(Res.string.settings_search), drawer = true)) {
+            SettingsPageRoute.Home -> if (searching) SettingsPage(stringResource(Res.string.settings_title), onBack, large = true,
+                search = riffet.ui.app.PageSearch(searchQuery, { searchQuery = it }, stringResource(Res.string.settings_search),
+                    open = true, onClose = { searching = false })) {
                 SettingsSearchResults(searchQuery) { entry ->
                     focusManager.clearFocus()
                     keyboard?.hide()
-                    pages.push(SettingsPageRoute.Section(entry.section, entry.id))
+                    if (entry.section.choice) {
+                        searchQuery = ""
+                        searching = false
+                        openChoice = entry.section
+                    } else pages.push(SettingsPageRoute.Section(entry.section, entry.id))
                 }
-                if (searchQuery.isBlank()) OwnerHeaderRow(owner) { pages.push(SettingsPageRoute.Owner) }
-                if (searchQuery.isBlank()) SectionList(themeMode, themes, themeId, api.baseUrl, iconPacks) { pages.push(SettingsPageRoute.Section(it)) }
+            } else SettingsHomePage(
+                owner, cover, onBack,
+                onOwner = { pages.push(SettingsPageRoute.Owner) },
+                onServer = { pages.push(SettingsPageRoute.Section(SettingsSection.CONNECTION)) },
+                onSearch = { searching = true },
+            ) {
+                SectionList(
+                    themeMode, onThemeModeChange, themes, themeId, cover.server, iconPacks,
+                    openChoice = openChoice, onChoiceOpened = { openChoice = null },
+                ) { pages.push(SettingsPageRoute.Section(it)) }
             }
             // A section with pages of its own beneath it owns its whole page, top bar included.
             is SettingsPageRoute.Section -> if (route.section == SettingsSection.EXTENSIONS) ExtensionsPage(api, projectId, route.section.label, back)
-            else if (route.section == SettingsSection.PROVIDERS || route.section == SettingsSection.BACKENDS) BackendSettingsPage(controller, back, agentSettings = route.section == SettingsSection.BACKENDS,
-                onEdit = { backend, id -> pages.push(SettingsPageRoute.Profile(backend, id, launchOnly = route.section == SettingsSection.BACKENDS)) },
-                onAdd = { backend -> pages.push(SettingsPageRoute.Add(backend)) },
-            ) else if (route.section == SettingsSection.APPEARANCE) AppearancePage(
+            else if (route.section == SettingsSection.PROVIDERS || route.section == SettingsSection.BACKENDS) {
+                val agentSettings = route.section == SettingsSection.BACKENDS
+                BackendSettingsPage(controller, back, agentSettings) { pages.push(SettingsPageRoute.Backend(it, agentSettings)) }
+            } else if (route.section == SettingsSection.APPEARANCE) AppearancePage(
                 route.section.label, back, sectionSearchTarget(route.searchTargetId),
-                themeMode, onThemeModeChange, themes, themeId, onThemeIdChange,
+                themes, themeId, onThemeIdChange,
             ) else if (route.section == SettingsSection.DIAGNOSTICS) DiagnosticsPage(
                 api, controller, route.section.label, back, sectionSearchTarget(route.searchTargetId),
                 onOpenBenchmark = { pages.push(SettingsPageRoute.TerminalBench) },
@@ -202,8 +225,7 @@ internal fun SettingsScreen(
                     if (section.serverSettings && state.settings == null) {
                         ServerSettingsLoad(controller)
                     } else when (section) {
-                        SettingsSection.LANGUAGE -> LanguageSection()
-                        SettingsSection.LAUNCH_TAB -> LaunchTabSection()
+                        SettingsSection.THEME_MODE, SettingsSection.NEW_SESSION_STYLE, SettingsSection.LANGUAGE, SettingsSection.LAUNCH_TAB -> Unit
                         SettingsSection.STYLE -> InterfaceStylePicker()
                         SettingsSection.MOTION -> MotionSection()
                         SettingsSection.GESTURES -> GesturesSection()
@@ -223,7 +245,7 @@ internal fun SettingsScreen(
                         SettingsSection.TASK_BOARD -> TaskBoardSettingsSection(api, controller)
                         SettingsSection.BACKENDS -> Unit
                         SettingsSection.PROVIDERS -> Unit
-                        SettingsSection.FILES -> FilesSettingsSection(controller)
+                        SettingsSection.FILES -> FilesSettingsSection(controller) { pages.push(SettingsPageRoute.EditorCommand) }
                         SettingsSection.EXTENSIONS -> Unit
                         SettingsSection.DEVICES -> DevicesSection(api)
                         SettingsSection.CONNECTION -> {
@@ -243,6 +265,12 @@ internal fun SettingsScreen(
             SettingsPageRoute.Owner -> OwnerProfilePages(owner, back)
             SettingsPageRoute.PairDevice -> SettingsPage(stringResource(Res.string.settings_pair_device), back) { PairDeviceSection(api) }
             SettingsPageRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
+            SettingsPageRoute.EditorCommand -> EditorCommandPage(controller, back)
+            is SettingsPageRoute.Backend -> BackendProfilesPage(
+                controller, route.backend, back, agentSettings = route.agentSettings,
+                onEdit = { id -> pages.push(SettingsPageRoute.Profile(route.backend, id, launchOnly = route.agentSettings)) },
+                onAdd = { pages.push(SettingsPageRoute.Add(route.backend)) },
+            )
         }
     }
 }
@@ -259,10 +287,7 @@ internal fun SettingsNavigationRow(title: String, summary: String, icon: ImageVe
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val colors = LocalRiffetColors.current
-    val leading: (@Composable () -> Unit)? = icon?.let { glyph -> {
-        if (style.variants.settingsIcons == riffet.ui.design.SettingsIconPresentation.TONAL) riffet.ui.design.IconTile(glyph, colors.accent)
-        else Icon(glyph, null, Modifier.size(metrics.iconSize), colors.fg2)
-    } }
+    val leading: (@Composable () -> Unit)? = icon?.let { glyph -> { SettingsRowIcon(glyph) } }
     if (style.components.lists.grouped) {
         val textStyle = LocalRiffetTypography.current.row
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
@@ -416,26 +441,6 @@ private fun appIconLabel(value: AppIcon): String = stringResource(
 )
 
 @Composable
-internal fun LanguageSection() {
-    val current = AppLanguages.current
-    SettingsGroup("") {
-        GroupRows(Modifier.fillMaxWidth().selectableGroup()) {
-            AppLanguage.entries.forEach { language ->
-                val label = appLanguageLabel(language)
-                val selected = language == current
-                GroupRow(
-                    title = label,
-                    trailing = { SelectionMark(selected) },
-                    modifier = Modifier.settingsSearchAnchor(label)
-                        .selectable(selected, role = Role.RadioButton) { AppLanguages.change(language) },
-                )
-            }
-        }
-    }
-    SettingsFootnote(stringResource(Res.string.settings_language_footnote))
-}
-
-@Composable
 internal fun TypographySection() {
     val metrics = LocalInterfaceStyle.current.metrics
     val display = DisplaySettings.shared
@@ -455,7 +460,6 @@ internal fun TypographySection() {
             onSelect = { name -> Spacing.entries.firstOrNull { it.name == name }?.let(display::changeSpacing) },
         )
     }
-    SettingsFootnote(stringResource(Res.string.settings_local_only_footnote))
 }
 
 /** 文字大小 as a stepped slider, the way Android's own font-size setting reads. */
@@ -504,7 +508,7 @@ internal fun AppIconPicker() {
         riffet.ui.design.GroupRow(
             title = appIconLabel(current),
             leading = { AppIconTile(current, 32.dp) },
-            trailing = { Icon(RiffetIcons.ChevronDown, null, Modifier.size(20.dp)) },
+            chevron = true, chevronIcon = RiffetIcons.ChevronsUpDown,
             role = Role.DropdownList,
             onClick = { open = true },
         )
@@ -549,18 +553,16 @@ internal fun NotificationsSection() {
     val access = rememberNotificationAccess()
     SettingsGroup("") {
         FeatureSwitch(NativeFeature.ALERTS, stringResource(Res.string.settings_session_alerts), stringResource(Res.string.settings_session_alerts_desc))
-        if (access != NotificationAccess.ALLOWED) SettingsActionRow(
-            stringResource(Res.string.setp_notification_allow),
-            onClick = ::openNotificationSettings,
-            subtitle = stringResource(Res.string.setp_notification_blocked_desc),
-        )
+    }
+    // The switches and the ways out to the system's own pages are separate groups: a card reads as one kind of row.
+    if (access != NotificationAccess.ALLOWED) {
+        SettingsGroup("") { SettingsActionRow(stringResource(Res.string.setp_notification_allow), onClick = ::openNotificationSettings) }
+        SettingsFootnote(stringResource(Res.string.setp_notification_blocked_desc))
     }
     SettingsGroup(stringResource(Res.string.settings_background)) {
         FeatureSwitch(NativeFeature.BACKGROUND_WATCH, stringResource(Res.string.settings_background_sessions), stringResource(Res.string.settings_background_sessions_desc))
-        KeepAliveRows()
     }
-    if (KeepAliveNotice.cutOffAt != null) SettingsFootnote(stringResource(Res.string.settings_keepalive_cutoff))
-    LocalPreferenceNote()
+    KeepAliveRows()
 }
 
 /**
@@ -575,10 +577,6 @@ private fun KeepAliveRows() {
         KeepAliveNotice.dismiss()
         openKeepAlivePage(page)
     }
-    if (status.batteryExempt == false) SettingsActionRow(
-        stringResource(Res.string.setp_keepalive_battery_allow),
-        onClick = { open(KeepAlivePage.BATTERY) },
-    )
     val hint = when (status.vendor) {
         KeepAliveVendor.OPPO -> Res.string.settings_keepalive_hint_oppo
         KeepAliveVendor.XIAOMI -> Res.string.settings_keepalive_hint_xiaomi
@@ -586,8 +584,17 @@ private fun KeepAliveRows() {
         KeepAliveVendor.HUAWEI, KeepAliveVendor.HONOR -> Res.string.settings_keepalive_hint_huawei
         KeepAliveVendor.SAMSUNG, null -> Res.string.settings_keepalive_hint_default
     }
-    SettingsActionRow(stringResource(Res.string.settings_keepalive_background), onClick = { open(KeepAlivePage.BACKGROUND) }, subtitle = stringResource(hint))
-    if (status.autostart) SettingsActionRow(stringResource(Res.string.setp_keepalive_autostart_allow), onClick = { open(KeepAlivePage.AUTOSTART) })
+    SettingsGroup("") {
+        if (status.batteryExempt == false) SettingsActionRow(
+            stringResource(Res.string.setp_keepalive_battery_allow),
+            onClick = { open(KeepAlivePage.BATTERY) },
+        )
+        SettingsActionRow(stringResource(Res.string.settings_keepalive_background), onClick = { open(KeepAlivePage.BACKGROUND) })
+        if (status.autostart) SettingsActionRow(stringResource(Res.string.setp_keepalive_autostart_allow), onClick = { open(KeepAlivePage.AUTOSTART) })
+    }
+    // Where the maker hides the switch, and whether the connection has already been cut: what the reader cannot see.
+    val cutOff = if (KeepAliveNotice.cutOffAt != null) stringResource(Res.string.settings_keepalive_cutoff) else null
+    SettingsFootnote(listOfNotNull(cutOff, stringResource(hint)).joinToString(" "))
 }
 
 /** 确认操作前验证本人, as on iPhone: turning it on needs one successful verification. */
@@ -644,47 +651,18 @@ private fun InteractionSection(controller: SettingsController) {
     ApprovalVerificationGroup()
 }
 
-/** Which tab a launch opens; this device's choice, like the rest of what is stored locally. */
-@Composable
-internal fun LaunchTabSection() {
-    val display = DisplaySettings.shared
-    val title = stringResource(Res.string.settings_launch_tab)
-    SettingsGroup("") {
-        GroupRows(Modifier.fillMaxWidth().selectableGroup().settingsSearchAnchor(title)) {
-            riffet.ui.app.HomeTab.entries.forEach { tab ->
-                val selected = tab.key == riffet.ui.app.homeTabKey(display.launchTab)
-                GroupRow(
-                    title = stringResource(tab.title(riffet.ui.app.LocalHasTeam.current)),
-                    trailing = { SelectionMark(selected) },
-                    modifier = Modifier.selectable(selected, role = Role.RadioButton) { display.changeLaunchTab(tab.key) },
-                )
-            }
-        }
-    }
-    LocalPreferenceNote()
-}
-
 @Composable
 internal fun MotionSection() {
     val display = DisplaySettings.shared
-    val title = stringResource(Res.string.settings_page_animation)
-    SettingsGroup(title) {
-        GroupRows(Modifier.fillMaxWidth().selectableGroup().settingsSearchAnchor(title)) {
-            PageAnimation.entries.forEach { animation ->
-                val selected = animation == display.pageAnimation
-                GroupRow(
-                    title = pageAnimationLabel(animation),
-                    trailing = { SelectionMark(selected) },
-                    modifier = Modifier.selectable(selected, role = Role.RadioButton) { display.changePageAnimation(animation) },
-                )
-            }
-        }
-    }
-    SettingsFootnote(stringResource(Res.string.settings_page_animation_desc))
     SettingsGroup("") {
+        ChoiceRow(
+            title = stringResource(Res.string.settings_page_animation),
+            options = PageAnimation.entries.map { it.name to pageAnimationLabel(it) },
+            value = display.pageAnimation.name,
+            onSelect = { name -> PageAnimation.entries.firstOrNull { it.name == name }?.let(display::changePageAnimation) },
+        )
         FeatureSwitch(NativeFeature.FADE_IN, stringResource(Res.string.settings_fade_in), stringResource(Res.string.settings_fade_in_desc))
     }
-    LocalPreferenceNote()
 }
 
 @Composable
@@ -694,7 +672,6 @@ internal fun GesturesSection() {
         FeatureSwitch(NativeFeature.PREDICTIVE_BACK, stringResource(Res.string.settings_predictive_back))
         FeatureSwitch(NativeFeature.HAPTICS, stringResource(Res.string.settings_haptics))
     }
-    LocalPreferenceNote()
 }
 
 private val IDLE_RECLAIM_PRESETS = listOf(0, 60, 360, 1440)
@@ -747,50 +724,44 @@ internal fun ReclaimSection(controller: SettingsController) {
 }
 
 @Composable
-private fun LocalPreferenceNote() {
-    SettingsFootnote(stringResource(Res.string.settings_local_effect_note))
-}
-
-@Composable
-private fun FilesSettingsSection(controller: SettingsController) {
-    val metrics = LocalInterfaceStyle.current.metrics
+private fun FilesSettingsSection(controller: SettingsController, onEditEditor: () -> Unit) {
     val state by controller.state.collectAsState()
     val settings = state.settings ?: return
-    // Only the corresponding saved field changes the baseline, not an unrelated switch update.
-    var editor by remember { mutableStateOf(settings.editorCommand.orEmpty()) }
-    var baseline by remember { mutableStateOf(settings.editorCommand.orEmpty()) }
-    val dirty = editor != baseline
-    val busy = state.saving
     val savedMessage = stringResource(Res.string.settings_saved)
-    fun save(after: () -> Unit = {}) {
-        controller.saveSettings(AppSettingsUpdate(editorCommand = editor), savedMessage) {
-            baseline = controller.state.value.settings?.editorCommand.orEmpty()
-            editor = baseline
-            after()
-        }
-    }
-    UnsavedSettingsGuard(dirty, busy)
     SettingsGroup(stringResource(Res.string.settings_file_access)) {
         SettingsSwitchRow(
             stringResource(Res.string.settings_allow_outside_read),
             stringResource(Res.string.settings_allow_outside_read_desc),
             checked = settings.allowOutsideRead != false,
-            enabled = !busy,
+            enabled = !state.saving,
             onCheckedChange = { controller.saveSettings(AppSettingsUpdate(allowOutsideRead = it), savedMessage) },
         )
     }
-    SettingsFootnote(stringResource(Res.string.settings_server_effect_note))
+    // One value, edited on its own page (mobile.md §2.3), not a field and a save button inside the card.
+    val title = stringResource(Res.string.settings_editor_command)
     SettingsGroup(stringResource(Res.string.settings_editor)) {
-        Column(Modifier.padding(metrics.pageInset)) {
-            Text(stringResource(Res.string.settings_editor_command), style = LocalRiffetTypography.current.row, color = LocalRiffetColors.current.fg)
-            Text(stringResource(Res.string.settings_editor_command_desc), style = LocalRiffetTypography.current.caption, color = LocalRiffetColors.current.fg3)
-            Spacer(Modifier.height(8.dp))
-            SettingsField(editor, onValueChange = { editor = it }, placeholder = "cursor", enabled = !busy, mono = true)
-            // The save belongs to this one field, so it sits under it rather than beside the group's title.
-            Spacer(Modifier.height(metrics.controlInset))
-            SettingsButton(if (busy) stringResource(Res.string.settings_saving) else stringResource(Res.string.settings_save), enabled = dirty && !busy,
-                primary = true, onClick = { save() }, modifier = Modifier.align(Alignment.End))
+        SettingsNavigationRow(title, settings.editorCommand?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.session_not_set), onClick = onEditEditor)
+    }
+}
+
+/** 编辑器命令 as an edit page: the field, its one note, save in the bar; leaving with a change asks first. */
+@Composable
+private fun EditorCommandPage(controller: SettingsController, onBack: () -> Unit) {
+    val state by controller.state.collectAsState()
+    val saved = state.settings?.editorCommand.orEmpty()
+    var draft by remember { mutableStateOf(saved) }
+    val pageBack = riffet.ui.app.LocalPageBack.current
+    val savedMessage = stringResource(Res.string.settings_saved)
+    val title = stringResource(Res.string.settings_editor_command)
+    val save = {
+        controller.saveSettings(AppSettingsUpdate(editorCommand = draft.trim()), savedMessage) { pageBack?.leaveConfirmed() ?: onBack() }
+    }
+    EditPage(title, onBack, dirty = draft.trim() != saved, busy = state.saving, onSave = save) {
+        state.error?.let { PageBanner(it, SettingsNoticeKind.ERROR); Spacer(Modifier.height(LocalInterfaceStyle.current.metrics.controlInset)) }
+        SettingsGroup("") {
+            riffet.ui.design.GroupField(value = draft, onValueChange = { draft = it }, placeholder = "cursor", mono = true)
         }
+        SettingsFootnote(stringResource(Res.string.settings_editor_command_desc))
     }
 }
 

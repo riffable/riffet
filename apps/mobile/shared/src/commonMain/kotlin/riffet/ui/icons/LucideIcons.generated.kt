@@ -41,8 +41,24 @@ private fun lucide(name: String, pathData: String, strokeWidth: Float = 1.25f, f
         )
         .build()
 
-/** Created on first use: a screen touches a handful of these, not all 86. */
+/** Created on first use: a screen touches a handful of these, not all 96. */
 internal object LucideIcons {
+    /** lucide `activity`. */
+    val Activity: ImageVector by lazy {
+        lucide(
+            "Activity",
+            "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2",
+        )
+    }
+
+    /** lucide `app-window`. */
+    val AppWindow: ImageVector by lazy {
+        lucide(
+            "AppWindow",
+            "M4 4H20A2 2 0 0 1 22 6V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18V6A2 2 0 0 1 4 4ZM10 4v4M2 8h20M6 4v4",
+        )
+    }
+
     /** lucide `archive`. */
     val Archive: ImageVector by lazy {
         lucide(
@@ -88,6 +104,14 @@ internal object LucideIcons {
         lucide(
             "Bell",
             "M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326",
+        )
+    }
+
+    /** lucide `blend`. */
+    val Blend: ImageVector by lazy {
+        lucide(
+            "Blend",
+            "M2 9A7 7 0 1 0 16 9A7 7 0 1 0 2 9ZM8 15A7 7 0 1 0 22 15A7 7 0 1 0 8 15Z",
         )
     }
 
@@ -168,6 +192,14 @@ internal object LucideIcons {
         lucide(
             "ChevronRight",
             "M0 0m9 18 6-6-6-6",
+        )
+    }
+
+    /** lucide `chevrons-up-down`. */
+    val ChevronsUpDown: ImageVector by lazy {
+        lucide(
+            "ChevronsUpDown",
+            "M0 0m7 15 5 5 5-5M0 0m7 9 5-5 5 5",
         )
     }
 
@@ -368,6 +400,14 @@ internal object LucideIcons {
         lucide(
             "Layers",
             "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83zM2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17",
+        )
+    }
+
+    /** lucide `layout-panel-top`. */
+    val LayoutPanelTop: ImageVector by lazy {
+        lucide(
+            "LayoutPanelTop",
+            "M4 3H20A1 1 0 0 1 21 4V9A1 1 0 0 1 20 10H4A1 1 0 0 1 3 9V4A1 1 0 0 1 4 3ZM4 14H9A1 1 0 0 1 10 15V20A1 1 0 0 1 9 21H4A1 1 0 0 1 3 20V15A1 1 0 0 1 4 14ZM15 14H20A1 1 0 0 1 21 15V20A1 1 0 0 1 20 21H15A1 1 0 0 1 14 20V15A1 1 0 0 1 15 14Z",
         )
     }
 
@@ -581,6 +621,14 @@ internal object LucideIcons {
         )
     }
 
+    /** lucide `shapes`. */
+    val Shapes: ImageVector by lazy {
+        lucide(
+            "Shapes",
+            "M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1ZM4 14H9A1 1 0 0 1 10 15V20A1 1 0 0 1 9 21H4A1 1 0 0 1 3 20V15A1 1 0 0 1 4 14ZM14 17.5A3.5 3.5 0 1 0 21 17.5A3.5 3.5 0 1 0 14 17.5Z",
+        )
+    }
+
     /** lucide `shield`. */
     val Shield: ImageVector by lazy {
         lucide(
@@ -602,6 +650,22 @@ internal object LucideIcons {
         lucide(
             "Sliders",
             "M21 4L14 4M10 4L3 4M21 12L12 12M8 12L3 12M21 20L16 20M12 20L3 20M14 2L14 6M8 10L8 14M16 18L16 22",
+        )
+    }
+
+    /** lucide `smartphone`. */
+    val Smartphone: ImageVector by lazy {
+        lucide(
+            "Smartphone",
+            "M7 2H17A2 2 0 0 1 19 4V20A2 2 0 0 1 17 22H7A2 2 0 0 1 5 20V4A2 2 0 0 1 7 2ZM12 18h.01",
+        )
+    }
+
+    /** lucide `square-kanban`. */
+    val SquareKanban: ImageVector by lazy {
+        lucide(
+            "SquareKanban",
+            "M5 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3ZM8 7v7M12 7v4M16 7v9",
         )
     }
 
@@ -687,6 +751,14 @@ internal object LucideIcons {
         )
     }
 
+    /** lucide `type`. */
+    val Type: ImageVector by lazy {
+        lucide(
+            "Type",
+            "M12 4v16M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2M9 20h6",
+        )
+    }
+
     /** lucide `user`. */
     val User: ImageVector by lazy {
         lucide(
@@ -708,6 +780,14 @@ internal object LucideIcons {
         lucide(
             "Warning",
             "M0 0m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01",
+        )
+    }
+
+    /** lucide `wifi`. */
+    val Wifi: ImageVector by lazy {
+        lucide(
+            "Wifi",
+            "M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0M8.5 16.429a5 5 0 0 1 7 0",
         )
     }
 

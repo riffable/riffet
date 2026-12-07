@@ -115,9 +115,11 @@ riffet 的字阶见 §10。
 
 ### 3.3 设置
 
-- 首页按 通用、外观、行为、模型、连接、支持 分组（[决定](../DECISIONS.md) 2026-11-12：分类保持原样），二级页压栈打开并隐藏底栏。
-- 分组用 `Group` / `GroupRow` / `GroupTitle` / `GroupFootnote`（`ui/design/Groups.kt`），图标用 `IconTile`，按 `variants.settingsIcons` 画成裸图标或彩色底板。
-- 行只有四种（[移动端页面](mobile.md) §2.4）：导航 `SettingsNavigationRow` / `SettingsLinkRow`，开关 `SettingsSwitchRow`，选择 `SettingsChoiceRow`（行尾当前值，点开菜单），操作 `SettingsActionRow`（标题是强调色的动词，删除类用 `danger` 并单独成组放最底下）。`SettingsRow { SettingsButton }` 和 `SettingsButtonsRow` 不再新增，`pnpm check:compose` 会拦下。
+- 首页（`settings/SettingsHome.kt` 的 `SettingsHomePage`）是封面加分组列表，分组和收起见 [移动端页面](mobile.md) §2.4「设置首页」（[决定](../DECISIONS.md) 2026-12-07「设置首页的封面」）。分组与行的顺序只在 `settings/SettingsNavigation.kt`（`SettingsGroupKey`、`SettingsSection`）；服务器上的组由 `GroupTitle(value)` 在标题右边写服务器名。没有配对服务器时（`LocalSettings.kt`）仍是普通的设置页，没有封面。二级页压栈打开并隐藏底栏。
+- 分组用 `Group` / `GroupRow` / `GroupTitle` / `GroupFootnote`（`ui/design/Groups.kt`）。设置首页与设置搜索的行首图标用 `SettingsRowIcon`：裸图标时与文字同色（`fg`），彩色底板时用 `IconTile`，按 `variants.settingsIcons`。
+- 行只有四种（[移动端页面](mobile.md) §2.4）：导航 `SettingsNavigationRow` / `SettingsLinkRow`，开关 `SettingsSwitchRow`，选择 `SettingsChoiceRow`（行尾当前值加上下箭头 `RiffetIcons.ChevronsUpDown`，点开菜单；不用 `SettingsChoiceRow` 的选择行给 `GroupRow` 传 `chevron = true, chevronIcon = RiffetIcons.ChevronsUpDown`；`sheet = true` 时点开选择面板，首页的新会话页就是这样），操作 `SettingsActionRow`（标题是强调色的动词，删除类用 `danger` 并单独成组放最底下）。`SettingsRow { SettingsButton }` 和 `SettingsButtonsRow` 不再新增，`pnpm check:compose` 会拦下。
+- 页面的状态栏和导航栏区域属于页面（[移动端页面](mobile.md) §4）：`RiffetApp` 在页面区提供 `LocalPageCoversBars`，`SwipeBackPage` 把转场的图层扩到系统栏下面、在图层里还原内边距。淡入淡出的图层在离屏缓冲里画、按自身边界裁剪，只靠画出边界伸进状态栏的页面在转场中会被裁掉，状态栏那一条要等转场结束才换色。
+- `SettingsActionRow` 没有第二行：要交代的写进组下面的 `SettingsFootnote`。Agent 与模型提供商是目录（`BackendSettingsPage`）加每个 Agent 的页（`BackendProfilesPage`，路由 `SettingsPageRoute.Backend`），不再用 `ViewTabs`。编辑器命令是值行加编辑页（`EditorCommandPage`）。
 - 表单有未保存的改动时，返回（取消、系统返回、右滑）先确认「放弃未保存的修改？」，只有放弃和继续编辑两个答案；保存是页面顶栏的按钮（`settings/UnsavedSettingsGuard.kt`）。
 
 ## 4. 浮层
@@ -311,6 +313,7 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
 | 新会话页（雾面） | 光团每层呼吸、漂移，只改图层属性；键盘弹起时项目名淡出、顶栏切换器淡入，马头和光团缩小上移，都读键盘的位移（[移动端页面](mobile.md) §9.13） |
 | 新会话页（天空） | 没有自走的动画：天色每分钟换一次，页面看不见时不换；键盘弹起时天、光、山只平移缩放，项目名缩小，大数字淡出，都读键盘的位移（[移动端页面](mobile.md) §9.13） |
 | 新会话页（画面） | 光团整体呼吸，只改图层透明度；左右滑换项目跟手，文字块只平移和淡入淡出，色场的渐变按项目录一次、滑动时只改透明度；转盘跟手、松手按弹簧落到最近一步；键盘弹起时只摆放和缩放（[移动端页面](mobile.md) §9.13） |
+| 设置首页 | 只由滚动位置驱动，不起弹簧：封面以 0.5 倍视差上移并淡出（绘制阶段读滚动，`drawWithCache`），头像沿弧线缩到搜索键左边（布局阶段放置、图层缩放），过半后垫上 `rowSelected` 的底色（浅色模式下用乘法色滤乘进图片，只在过半时用效果弹簧换一次色），服务器名和名字先后淡出，「设置」在进度 0.65 后淡入；收起后顶栏是页面的中性色实底。减弱动效时头像不飞，只淡入淡出（[移动端页面](mobile.md) §2.4「设置首页」） |
 | 输入框 | 工具行的展开只有一个驱动：键盘上升的前一段位移（`keyboardUnfoldSpan`，约 106dp）里展开并变宽，之后只随键盘平移；空草稿收起键盘时在同一段位移里折回。没有软键盘可跟（外接键盘、悬浮键盘）时才用自己的弹簧。高度随草稿缓动只作用于草稿区 |
 
 同一次操作里的几段变化共用一个驱动，不各走各的曲线：跟着键盘动的东西在布局阶段读键盘的位移，不另起弹簧。面板在键盘开着时打开，直接落在底边，由落下的键盘把它露出来（`keyboardPadding(keyboardLeaving = true)`），不先出现在键盘上方再跟着降下来。键盘由页面自己收起，面板的窗口在键盘落完前不取焦点（`rememberKeyboardHandoff`）：取了焦点，系统会替新窗口收走键盘，页面收不到键盘动画，输入框和正文在一帧内掉下去。对话框同样先由页面收起键盘，键盘落完再出现。菜单不收键盘：键盘开着时打开的菜单不取焦点，返回先收键盘、再关菜单（`rememberKeyboardUpWhen`）。
@@ -327,5 +330,6 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
 - 选目录的面板（`home/ProjectPickerSheet.kt`，新会话页、成员编辑、首次设置）每行仍带文件夹图标和所在目录（[移动端页面](mobile.md) §7.2）。
 - 2026-12-06 的基线只在模拟器（Pixel 8，连正式服务的真实数据）上对照过团队根页（玻璃开与关、键盘起来）、成员面板、话题面板、会话列表、设置首页与子页、成员与会话详情面板、模型面板、会话操作面板、项目范围面板和会话列表的 ⋯ 菜单。对话里的问答卡片（`interaction/InteractionCard.kt`）的选项和动作仍是正文 16，属于转录、没有改；Git、文件、统计、下载里随行档改成 15 的行没有逐页看过；真机上还没看过，键盘起落的帧也还没在真机上量。
 - iPhone 的项目范围还没有跟进。
+- 设置首页的封面（2026-12-07）只在模拟器（360dp 宽）上看过雾面、天空、画面的浅色与深色、收起中段和收起后；减弱动效、新会话页的选择面板、长名字和英文界面没有看过，真机上也没看过。
 - 新会话页（[移动端页面](mobile.md) §9.13）三种风格都做了，iPhone 没有跟进；`+` 面板没有相机，输入框的麦克风还在 `+` 旁边。天空的新关键帧（深浅只跟模式）只在模拟器上看过，真机上看过的是旧的一版；呼吸与漂移的帧也还没用 benchmark 包量。画面只在模拟器上看过，转盘的 Agent 切换没在真机上走过。新会话页从加载中或读取失败切到有输入框（或设置卡片）时，底栏直接变成合并的底座、没有过渡，与团队页一致。
 

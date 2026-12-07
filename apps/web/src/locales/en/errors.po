@@ -674,6 +674,11 @@ msgstr "The file exceeds the {limit} preview limit; download the original instea
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_PATH_UNAVAILABLE"
+msgstr "The project directory can't be found; it may have been moved or deleted. Restore it and try again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
 msgstr "This task was already saved as a project under another name"
 

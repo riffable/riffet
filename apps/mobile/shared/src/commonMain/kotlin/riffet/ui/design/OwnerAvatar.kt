@@ -28,6 +28,9 @@ import coil3.size.Scale
 import riffet.contracts.OwnerInfo
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.rememberRiffetImageLoader
@@ -38,10 +41,18 @@ import riffet.ui.timeline.rememberRiffetImageLoader
  * [imageUrl] is `RiffetApi.ownerAvatarUrl`; the shared image loader sends the device credentials.
  */
 @Composable
-internal fun OwnerAvatar(owner: OwnerInfo?, imageUrl: String?, size: Dp, modifier: Modifier = Modifier) {
+internal fun OwnerAvatar(
+    owner: OwnerInfo?,
+    imageUrl: String?,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    fill: Color? = null,
+    /** Multiplied into the picture, so a picture's own light ground takes this tone. */
+    imageTone: Color? = null,
+) {
     val colors = LocalRiffetColors.current
     val monogram = owner?.monogram
-    Box(modifier.size(size).clip(CircleShape).background(colors.bgMuted), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).background(fill ?: colors.bgMuted), contentAlignment = Alignment.Center) {
         if (monogram != null) {
             Text(
                 monogram,
@@ -49,16 +60,19 @@ internal fun OwnerAvatar(owner: OwnerInfo?, imageUrl: String?, size: Dp, modifie
                 color = colors.fg2, maxLines = 1, overflow = TextOverflow.Clip,
             )
         } else Icon(RiffetIcons.User, null, Modifier.size(size * 0.5f), colors.fg2)
-        if (imageUrl != null) OwnerAvatarImage(imageUrl, size)
+        if (imageUrl != null) OwnerAvatarImage(imageUrl, size, imageTone)
     }
 }
 
 /** Drawn over the fallback, so a slow or failed load leaves the monogram showing. */
 @Composable
-private fun OwnerAvatarImage(url: String, size: Dp) {
+private fun OwnerAvatarImage(url: String, size: Dp, tone: Color?) {
     val painter = rememberAvatarPainter(url, size)
     val state by painter.state.collectAsState()
-    if (state is AsyncImagePainter.State.Success) Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    if (state is AsyncImagePainter.State.Success) Image(
+        painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        colorFilter = tone?.let { ColorFilter.tint(it, BlendMode.Multiply) },
+    )
 }
 
 /** A round avatar's picture at [size], through the shared loader that sends the device credentials. */

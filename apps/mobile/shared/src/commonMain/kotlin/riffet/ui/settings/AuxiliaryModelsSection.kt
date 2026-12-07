@@ -98,6 +98,7 @@ internal fun AuxiliaryModelRow(
     Box {
         // A model reads `<provider> · <model>`, too long for the row's end: it goes under the title.
         riffet.ui.design.GroupRow(title = title, subtitle = loadError ?: currentLabel, subtitleLines = 2,
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown,
             enabled = !busy && options != null, onClick = { modelOpen = true }, modifier = Modifier.settingsSearchAnchor(title))
         Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd)) {
             RiffetDropdownMenu(expanded = modelOpen, onDismissRequest = { modelOpen = false }, modifier = Modifier.widthIn(min = 200.dp)) {

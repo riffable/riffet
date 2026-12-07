@@ -30,7 +30,7 @@
     <string name="assistant_background">后台运行</string>
     <string name="assistant_background_note">用个人助理的模型，按用量计费</string>
     <string name="assistant_supervision">跟进任务</string>
-    <string name="assistant_supervision_idle">任务的会话停下、你不在时，核对交付或推动它</string>
+    <string name="assistant_supervision_idle">会话停下且你不在时推进任务</string>
     <string name="assistant_consolidation">记忆整理</string>
     <string name="assistant_consolidation_idle">每晚，以及主对话压缩前</string>
     <string name="assistant_delegations_active">%1$d 项进行中</string>

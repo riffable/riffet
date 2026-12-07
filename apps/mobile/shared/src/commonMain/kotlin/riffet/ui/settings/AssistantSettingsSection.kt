@@ -119,7 +119,7 @@ internal fun AssistantSettingsSection(api: RiffetApi, controller: SettingsContro
         GroupRow(
             title = modelTitle, subtitle = backend?.label,
             value = choice?.model?.takeIf { it.isNotEmpty() }?.let { modelLabel(catalog, it).ifEmpty { it } },
-            chevron = true, enabled = !busy && backendId != null, onClick = { modelOpen = true },
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown, enabled = !busy && backendId != null, onClick = { modelOpen = true },
             modifier = Modifier.settingsSearchAnchor(modelTitle),
         )
     }

@@ -674,6 +674,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_PATH_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
 msgstr ""
 

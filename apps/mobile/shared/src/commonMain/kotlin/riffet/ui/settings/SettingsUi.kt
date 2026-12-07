@@ -81,11 +81,13 @@ internal fun SettingsGroup(
     title: String,
     action: (@Composable () -> Unit)? = null,
     card: Boolean = true,
+    /** A fact about the whole group at the end of its title line (mobile.md §2.4: the server the group lives on). */
+    value: String? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth().bleed()) {
         if (title.isNotEmpty() || action != null) Box(Modifier.fillMaxWidth().settingsSearchAnchor(title, SettingsSearchAnchor.GROUP)) {
-            GroupTitle(title, action = action)
+            GroupTitle(title, value = value, action = action)
         } else Spacer(Modifier.size(16.dp))
         if (card) Group(content = content)
     }
@@ -185,10 +187,29 @@ internal fun SettingsChoiceRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
+    /** Opens a picker sheet (mobile.md §2.5) instead of a menu anchored at the value. */
+    sheet: Boolean = false,
+    /** Opens the choice as if the row were tapped (a search result that lands on this row); [onOpened] clears it. */
+    openRequest: Boolean = false,
+    onOpened: () -> Unit = {},
     onSelect: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     val colors = LocalRiffetColors.current
+    androidx.compose.runtime.LaunchedEffect(openRequest) {
+        if (openRequest) {
+            open = true
+            onOpened()
+        }
+    }
+    val pageActive = riffet.ui.app.LocalPageActive.current
+    if (sheet && open && pageActive) riffet.ui.pickers.PickerSheetFrame(onDismiss = { open = false }) {
+        riffet.ui.pickers.PickerPage(title = title) {
+            options.forEach { (id, label) ->
+                riffet.ui.pickers.OptionRow(label, selected = id == value, onClick = { open = false; if (id != value) onSelect(id) })
+            }
+        }
+    }
     Box {
         // Where the current value goes follows the platform, as SettingsNavigationRow does: Android
         // settings show it as the summary under the title, grouped (iOS-like) styles at the row's end.
@@ -200,11 +221,12 @@ internal fun SettingsChoiceRow(
             subtitle = if (trailing) subtitle else listOfNotNull(current, subtitle).joinToString("\n"),
             subtitleLines = 4, leading = leading,
             value = current.takeIf { trailing },
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown,
             enabled = enabled, onClick = { open = true }, modifier = Modifier.settingsSearchAnchor(title),
         )
         // Anchored at the row's end, where the value is.
         Box(Modifier.align(Alignment.TopEnd)) {
-            RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            RiffetDropdownMenu(expanded = open && !sheet, onDismissRequest = { open = false }) {
                 options.forEach { (id, label) ->
                     RiffetMenuItem(onClick = { open = false; if (id != value) onSelect(id) }, selected = id == value, showCheck = true) {
                         Text(label, style = RiffetMenuText, color = colors.fg)
@@ -218,13 +240,13 @@ internal fun SettingsChoiceRow(
 /**
  * A row that does one thing (mobile.md §2.4): its title is the verb, in the accent colour, or the
  * danger colour for a removal, which then belongs in its own group at the bottom of the page.
- * [busy] shows a spinner in place of the trailing slot while the action runs.
+ * [busy] shows a spinner in place of the trailing slot while the action runs. The title is the whole row: what the
+ * reader cannot infer goes under the group ([SettingsFootnote]), not under the verb as a second line.
  */
 @Composable
 internal fun SettingsActionRow(
     title: String,
     onClick: () -> Unit,
-    subtitle: String? = null,
     danger: Boolean = false,
     enabled: Boolean = true,
     busy: Boolean = false,
@@ -232,7 +254,7 @@ internal fun SettingsActionRow(
 ) {
     val colors = LocalRiffetColors.current
     GroupRow(
-        title = title, subtitle = subtitle, subtitleLines = 2, leading = leading,
+        title = title, leading = leading,
         titleColor = if (danger) colors.danger else colors.accent,
         trailing = if (busy) ({ riffet.ui.timeline.Spinner(size = 16.dp) }) else null,
         enabled = enabled && !busy, onClick = onClick, modifier = Modifier.settingsSearchAnchor(title),

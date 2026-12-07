@@ -63,5 +63,4 @@ internal fun SurfaceMaterialPicker() {
             }
         }
     }
-    SettingsFootnote(stringResource(Res.string.settings_style_footnote))
 }

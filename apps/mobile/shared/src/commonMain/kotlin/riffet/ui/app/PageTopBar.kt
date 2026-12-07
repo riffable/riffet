@@ -182,7 +182,13 @@ internal fun PageBarAction(
  * field above the content instead, folded until the page is pulled down at its top (a root page's
  * search, as iPhone's navigation bar drawer).
  */
-internal class PageSearch(val query: String, val onQueryChange: (String) -> Unit, val placeholder: String, val drawer: Boolean = false)
+internal class PageSearch(
+    val query: String, val onQueryChange: (String) -> Unit, val placeholder: String, val drawer: Boolean = false,
+    /** A bar search that opens with the page: a page that is only shown while searching (the settings home's search). */
+    val open: Boolean = false,
+    /** Runs after the bar's search closes (back or the arrow), the query already cleared. */
+    val onClose: (() -> Unit)? = null,
+)
 
 /**
  * The bar's search icon for a [SearchReveal] field: it fades by as much as the field shows, handing
@@ -242,8 +248,8 @@ internal fun ScrollablePage(
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val largeState = rememberLargeTitleState(scroll)
     val barSearch = search?.takeIf { !it.drawer }
-    var searching by rememberSaveable { mutableStateOf(barSearch?.query?.isNotEmpty() == true) }
-    val closeSearch: () -> Unit = { searching = false; search?.onQueryChange?.invoke("") }
+    var searching by rememberSaveable { mutableStateOf(barSearch?.open == true || barSearch?.query?.isNotEmpty() == true) }
+    val closeSearch: () -> Unit = { searching = false; search?.onQueryChange?.invoke(""); search?.onClose?.invoke() }
     PageBackHandler(enabled = searching && barSearch != null) { closeSearch() }
     var drawerFocused by remember { mutableStateOf(false) }
     var drawerFocusRequest by remember { mutableStateOf(false) }

@@ -363,6 +363,32 @@ export const MOBILE_PLACE_LAYOUT = {
 } as const;
 
 /**
+ * The Android settings home's cover (mobile.md §2.4「设置首页」), in dp measured from the top bar's lower edge. The
+ * avatar ([avatar]) is centred [avatarCenter] under the bar, the name's line starts at [nameTop] and the server's at
+ * [serverTop]; the first group starts at [listTop]. The paper is solid for [solid], then eases into the page colour by
+ * [height]. Scrolling [collapse] folds the cover: it rides up at [parallax] of the page, its visible height shrinks
+ * to the bar's edge and the soft lower edge ([fade]) with it; the avatar shrinks to [avatarFolded] beside the search
+ * key; the server line fades out by [serverOut] of the fold, the name by [nameOut] (shrinking by [nameShrink]); the
+ * whole cover fades out from [coverOut]; the bar's title fades in after [titleIn], rising [titleRise]; the bar takes
+ * the page's own colour after [barIn], as the other tab roots' solid bars, with a plain lower edge. The paper's OKLCH
+ * lightness and chroma per mode are [paperLight] / [paperDark] (雾面's chroma is for the default accent and scales
+ * with the theme's; 画面 uses it on the project's hue); 天空 brings the sky to the same chroma and squeezes its
+ * lightness towards the paper's by [skySquash]. No grain or texture: the paper is a smooth tint.
+ * 天空 has no sun or moon: the sky's colour and the ridges carry it.
+ */
+export const MOBILE_SETTINGS_COVER = {
+  avatar: 92, avatarFolded: 32, avatarCenter: 54, nameTop: 114, serverTop: 154, listTop: 208,
+  solid: 58, height: 308, fade: 110, collapse: 200, parallax: 0.5,
+  serverOut: 0.3, nameOut: 0.45, nameShrink: 0.08, coverOut: 0.35, titleIn: 0.65, titleRise: 8, barIn: 0.5,
+  paperLight: [0.91, 0.026], paperDark: [0.245, 0.026], skySquash: 0.35,
+  // 天空's far ridges, far to near: [ridgeBase] + [ridgeSteps] under the bar, rising [ridgeLift] towards the sides (a
+  // valley under the name, its lowest point [ridgeShift] off centre, the right side [ridgeTilt] as steep), with two
+  // small waves each ([ridgeWaves]: amplitude, cycles, phase twice); each fades into the haze over [ridgeFade].
+  ridgeBase: 188, ridgeSteps: [0, 14, 28, 44], ridgeLift: [58, 42, 26, 16], ridgeShift: [14, -26, 30, -40], ridgeTilt: [1.25, 0.8, 1.2, 1],
+  ridgeWaves: [[4, 2.3, 0.9, 3, 4.1, 2.2], [5, 1.6, 1.3, 2, 3.7, 0.2], [5, 1.1, 2.6, 0, 0, 0], [4, 0.9, 0.9, 0, 0, 0]], ridgeFade: 80, farRidgeAlpha: 0.8,
+} as const;
+
+/**
  * Where the iPhone app departs from `MOBILE_IPHONE_DIMENSIONS`, and why. Everything else it draws
  * from those.
  */

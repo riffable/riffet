@@ -51,6 +51,7 @@
     "zh": "工作目录与创建记录不一致，请检查原目录后重试",
     "en": "The task directory does not match its creation record; check the original directory before retrying"
   },
+  "PROJECT_PATH_UNAVAILABLE": { "zh": "找不到项目目录，可能已被移动或删除。恢复目录后重试。", "en": "The project directory can't be found; it may have been moved or deleted. Restore it and try again." },
   "PROJECT_PROMOTION_CONFLICT": {
     "zh": "该任务已用其他名称保存为项目",
     "en": "This task was already saved as a project under another name"

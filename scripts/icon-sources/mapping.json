@@ -1,4 +1,12 @@
 {
+  "Activity": [
+    "activity",
+    "vital_signs"
+  ],
+  "AppWindow": [
+    "app-window",
+    "web_asset"
+  ],
   "Archive": [
     "archive",
     "archive"
@@ -22,6 +30,10 @@
   "Bell": [
     "bell",
     "notifications"
+  ],
+  "Blend": [
+    "circles-relation",
+    "join_full"
   ],
   "Bookmark": [
     "bookmark",
@@ -62,6 +74,10 @@
   "ChevronRight": [
     "chevron-right",
     "keyboard_arrow_right"
+  ],
+  "ChevronsUpDown": [
+    "selector",
+    "unfold_more"
   ],
   "Circle": [
     "circle",
@@ -162,6 +178,10 @@
   "Layers": [
     "layers-intersect",
     "layers"
+  ],
+  "LayoutPanelTop": [
+    "layout-navbar",
+    "web"
   ],
   "Link": [
     "link",
@@ -271,6 +291,10 @@
     "settings",
     "settings"
   ],
+  "Shapes": [
+    "shape",
+    "category"
+  ],
   "Shield": [
     "shield",
     "shield"
@@ -282,6 +306,14 @@
   "Sliders": [
     "adjustments-horizontal",
     "tune"
+  ],
+  "Smartphone": [
+    "device-mobile",
+    "smartphone"
+  ],
+  "SquareKanban": [
+    "layout-kanban",
+    "view_kanban"
   ],
   "SquareTerminal": [
     "terminal-2",
@@ -323,6 +355,10 @@
     "trash",
     "delete"
   ],
+  "Type": [
+    "typography",
+    "text_fields"
+  ],
   "User": [
     "user",
     "person"
@@ -334,6 +370,10 @@
   "Warning": [
     "alert-triangle",
     "warning"
+  ],
+  "Wifi": [
+    "wifi",
+    "wifi"
   ],
   "WifiOff": [
     "wifi-off",

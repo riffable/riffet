@@ -39,6 +39,7 @@ import riffet.shared.deviceAdbStatus
 import riffet.shared.grantDeviceAdb
 import riffet.ui.app.LocalPageActive
 import riffet.ui.design.Group
+import riffet.ui.design.GroupFootnote
 import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupSpacer
 import riffet.ui.design.LocalInterfaceStyle
@@ -54,7 +55,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
 
-/** 能力与设备 (docs/DEVICES.md §3): this device's own 允许 Agent 调用 switch and what it can serve. */
+/** 手机控制 (docs/DEVICES.md §3): this device's own 允许 Agent 调用 switch and what it can serve. */
 @Composable
 internal fun DevicesSection(api: RiffetApi) {
     DeviceControl.platform?.let { ThisDeviceGroup(it, api) }
@@ -176,13 +177,11 @@ private fun AccessibilityGroup(accessibility: DeviceAccessibility, platform: Dev
     SettingsGroup(stringResource(Res.string.settings_device_accessibility)) {
         when {
             running -> GroupRow(stringResource(Res.string.settings_device_accessibility), value = stringResource(Res.string.settings_device_a11y_running))
-            stalled -> SettingsActionRow(
-                stringResource(Res.string.settings_device_a11y_restart), onClick = ::restart,
-                subtitle = stringResource(Res.string.settings_device_a11y_stalled), enabled = !busy,
-            )
+            stalled -> SettingsActionRow(stringResource(Res.string.settings_device_a11y_restart), onClick = ::restart, enabled = !busy)
             else -> SettingsActionRow(stringResource(Res.string.settings_device_a11y_enable), onClick = ::turnOn, enabled = !busy)
         }
     }
+    if (stalled) SettingsFootnote(stringResource(Res.string.settings_device_a11y_stalled))
     if (sheet && pageActive) AccessibilitySheet(accessibility, platform, api) { sheet = false }
 }
 
@@ -218,7 +217,6 @@ private fun AccessibilitySheet(accessibility: DeviceAccessibility, platform: Dev
                 Group {
                     SettingsActionRow(
                         stringResource(Res.string.settings_device_a11y_computer),
-                        subtitle = grantError ?: if (ready) null else stringResource(Res.string.settings_device_a11y_unauthorized),
                         enabled = ready, busy = granting,
                         onClick = {
                             if (packageName == null) return@SettingsActionRow
@@ -242,6 +240,7 @@ private fun AccessibilitySheet(accessibility: DeviceAccessibility, platform: Dev
                         },
                     )
                 }
+                (grantError ?: if (ready) null else stringResource(Res.string.settings_device_a11y_unauthorized))?.let { GroupFootnote(it) }
                 GroupSpacer()
             }
             Group {

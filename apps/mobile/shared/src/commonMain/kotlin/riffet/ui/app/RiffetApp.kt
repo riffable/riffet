@@ -153,6 +153,8 @@ import riffet.ui.composer.ComposerDrafts
 import riffet.ui.composer.LocalComposerDrafts
 import riffet.ui.stats.StatsScreen
 import riffet.ui.state.SessionStore
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import riffet.ui.state.SessionMarks
 import androidx.compose.ui.graphics.toArgb
 import riffet.ui.theme.LocalRiffetColors
@@ -551,6 +553,7 @@ fun RiffetApp(
                     // page, not here: the tabs let the keyboard cover their bottom bar (`HomeShell`).
                     // The window's one horizontal swipe arbiter: pages, tabs, drawers and scrollers enlist under it.
                     Box(modifier = Modifier.fillMaxSize().horizontalSwipeArbiter().padding(insets).consumeWindowInsets(insets)) {
+                      CompositionLocalProvider(LocalPageCoversBars provides true) {
                         // Keep a stable backdrop under the system bars while page alpha layers clip
                         // their overflow during transitions. This source is a sibling of all surfaces.
                         Box(Modifier.matchParentSize().coverSystemBars().riffetMaterialSource(key = origin)) {
@@ -643,6 +646,7 @@ fun RiffetApp(
                                                 onDisconnected = disconnected,
                                                 operationScope = scope,
                                                 connectionOperation = navigation.connectionOperation,
+                                                cover = rememberSettingsCover(store, api, navigation.projectId, serverPreferences),
                                                 onSettingsSaved = store::applySavedSettings,
                                                 onProfilesChanged = store::invalidateBackendCatalog,
                                             )
@@ -744,6 +748,7 @@ fun RiffetApp(
                                 },
                             )
                         }
+                      }
                     }
                 }
                 }
@@ -1576,16 +1581,37 @@ private class ImportScope(val projectId: String?)
 private fun rememberHomeProject(store: SessionStore, navigation: RiffetNavigation, preferences: AppPreferences): Project? {
     val list by store.list.collectAsState()
     val project: Project? = remember(list.projects, list.sessions, navigation.projectId) {
-        val live = list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
-        live.firstOrNull { it.id == navigation.projectId }
-            ?: live.firstOrNull { it.id == preferences.string(PreferenceKeys.PROJECT) }
-            ?: visibleGroups(live, list.sessions, "", false).firstOrNull()?.project
-            ?: live.firstOrNull()
+        homeProjectOf(list, navigation.projectId, preferences.string(PreferenceKeys.PROJECT))
     }
     LaunchedEffect(project?.id) {
         project?.id?.let { preferences.setString(PreferenceKeys.PROJECT, it) }
     }
     return project
+}
+
+/** The project the new-session page opens on: the one asked for, else the last used, else the busiest. */
+private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: String?, saved: String?): Project? {
+    val live = list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
+    return live.firstOrNull { it.id == requested }
+        ?: live.firstOrNull { it.id == saved }
+        ?: visibleGroups(live, list.sessions, "", false).firstOrNull()?.project
+        ?: live.firstOrNull()
+}
+
+/**
+ * What the settings home's cover names (mobile.md §2.4): the connected server, whether it answers, and the project
+ * whose colour 画面 paints, the one the new-session page opens on. Changes only when one of those does.
+ */
+@Composable
+private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?, projectId: String?, preferences: AppPreferences): riffet.ui.settings.SettingsCoverInfo {
+    fun cover(list: riffet.ui.state.SessionListState): riffet.ui.settings.SettingsCoverInfo {
+        val server = list.servers.firstOrNull { it.self == true }?.name
+            ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/').orEmpty()
+        val project = homeProjectOf(list, projectId, preferences.string(PreferenceKeys.PROJECT))
+        return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable, project?.name)
+    }
+    val flow = remember(store, api, projectId) { store.list.map(::cover).distinctUntilChanged() }
+    return flow.collectAsState(initial = remember(store, api, projectId) { cover(store.list.value) }).value
 }
 
 /** The full-screen project panels a session can open. */

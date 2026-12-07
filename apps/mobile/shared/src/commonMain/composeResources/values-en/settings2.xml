@@ -107,11 +107,11 @@
     <!-- Keep-alive (通知与后台) -->
     <string name="settings_keepalive_allow">Allow</string>
     <string name="settings_keepalive_background">Allow background activity</string>
-    <string name="settings_keepalive_hint_oppo">Battery usage › Allow background activity</string>
-    <string name="settings_keepalive_hint_xiaomi">Battery saver › No restrictions</string>
-    <string name="settings_keepalive_hint_vivo">Allow high background power consumption</string>
-    <string name="settings_keepalive_hint_huawei">App launch › Turn off Manage automatically, allow background activity</string>
-    <string name="settings_keepalive_hint_default">Battery › Unrestricted</string>
+    <string name="settings_keepalive_hint_oppo">In system settings, choose Battery usage › Allow background activity.</string>
+    <string name="settings_keepalive_hint_xiaomi">In system settings, choose Battery saver › No restrictions.</string>
+    <string name="settings_keepalive_hint_vivo">In system settings, turn on Allow high background power consumption.</string>
+    <string name="settings_keepalive_hint_huawei">In system settings, open App launch, turn off Manage automatically and allow background activity.</string>
+    <string name="settings_keepalive_hint_default">In system settings, choose Battery › Unrestricted.</string>
     <string name="settings_keepalive_autostart">Auto-start</string>
     <string name="settings_keepalive_cutoff">The connection dropped after you left the app. Check the settings above.</string>
     <string name="settings_keepalive_cutoff_summary">Background connection dropped</string>
@@ -127,11 +127,11 @@
     <string name="approval_verify_failed">Device verification was not completed and the action was not submitted.</string>
     <string name="approval_verify_changed">The session or request changed and the action was not submitted. Sync the current request.</string>
 
-    <!-- 能力与设备 (docs/DEVICES.md) -->
-    <string name="settings_extra_section_devices">Capabilities &amp; devices</string>
+    <!-- 手机控制 (docs/DEVICES.md) -->
+    <string name="settings_extra_section_devices">Phone control</string>
     <string name="settings_device_group">This device</string>
     <string name="settings_device_allow">Let agents operate this device</string>
-    <string name="settings_device_allow_desc">Stored on this device only; keeps a persistent connection while on</string>
+    <string name="settings_device_allow_desc">Stored on this device only; stays connected while on</string>
     <string name="settings_device_capabilities">Capabilities</string>
     <string name="settings_device_cap_notify">Notifications</string>
     <string name="settings_device_cap_clipboard">Clipboard</string>

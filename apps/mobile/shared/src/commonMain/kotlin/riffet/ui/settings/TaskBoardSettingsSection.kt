@@ -89,11 +89,12 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
                 controller.saveAssistant({ it.setWorkItemAgent(next, null, null) })
             },
         )
+        // The model belongs to a chosen Agent: following the composer, the composer's model is used, so there is no row.
         val modelTitle = stringResource(Res.string.task_board_model)
-        GroupRow(
+        if (backendId != null) GroupRow(
             title = modelTitle,
             value = workItems?.model?.takeIf { it.isNotEmpty() }?.let { modelLabel(catalog, it).ifEmpty { it } },
-            chevron = true, enabled = !busy && backendId != null, onClick = { modelOpen = true },
+            chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown, enabled = !busy, onClick = { modelOpen = true },
             modifier = Modifier.settingsSearchAnchor(modelTitle),
         )
     }

@@ -674,6 +674,11 @@ msgstr "文件超过 {limit} 预览上限，可下载原文件查看"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_PATH_UNAVAILABLE"
+msgstr "找不到项目目录，可能已被移动或删除。恢复目录后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
 msgstr "该任务已用其他名称保存为项目"
 

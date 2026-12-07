@@ -21,7 +21,6 @@ import riffet.shared.appIconSupported
 import riffet.shared.supported
 import riffet.ui.app.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.platform.VerificationAvailability
 import riffet.ui.platform.approvalVerificationAvailability
@@ -49,8 +48,10 @@ private val sectionAliases = mapOf(
     SettingsSection.MOTION to "motion animation transition 动效 动画 dongxiao donghua",
     SettingsSection.GESTURES to "gestures swipe back haptics vibration interaction 手势 返回 触觉 振动 shoushi fanhui chujue jiaohu",
     SettingsSection.STYLE to "interface style material glass liquid frosted blur 材质 玻璃 液态 磨砂 fengge jiemian yangshi caizhi boli",
-    SettingsSection.APPEARANCE to "theme palette colors appearance 配色 颜色 明暗 zhuti peise waiguan zt",
-    SettingsSection.TYPOGRAPHY to "typography font text spacing 字体 字号 字间距 paiban ziti zihao wenzi jianju pb",
+    SettingsSection.THEME_MODE to "color mode dark light system night appearance 深浅模式 深色 浅色 明暗 夜间 外观 跟随系统 shenqian moshi shense qianse mingan yejian waiguan sqms",
+    SettingsSection.APPEARANCE to "theme palette colors amoled code theme 配色 颜色 代码主题 zhuti peise yanse zt",
+    SettingsSection.NEW_SESSION_STYLE to "new session page home style mist sky scene 首页 风格 雾面 天空 画面 xin hui hua ye shouye fengge wumian tiankong huamian xhhy",
+    SettingsSection.TYPOGRAPHY to "typography font text size spacing 排版 字体 字号 字间距 paiban ziti zihao wenzi yu jianju pb wzyjj",
     SettingsSection.ICONS to "icons lucide fluent mdi remix octicons tubiao",
     SettingsSection.INTERACTION to "input approval security shuru shenpi anquan",
     SettingsSection.NOTIFICATIONS to "notifications background alerts tongzhi houtai tixing",
@@ -59,12 +60,12 @@ private val sectionAliases = mapOf(
     SettingsSection.AUXILIARY to "auxiliary models title summary fuzhu moxing biaoti zhaiyao",
     SettingsSection.TASK_BOARD to "task board work items composer sessions default agent model renwu kanban",
     SettingsSection.ASSISTANT to "personal assistant background runs follow up memory delegations 个人助理 助理 后台运行 委托 gerenzhuli zhuli houtai yunxing weituo",
-    SettingsSection.CONNECTION to "connection server pairing lianjie fuwuqi peidui",
+    SettingsSection.CONNECTION to "connection access server servers devices pairing 连接与访问 服务器 配对 lianjie yu fangwen fuwuqi yu shebei peidui ljyfw fwqysb",
     SettingsSection.SERVICE to "service status reclaim cpu memory fuwu zhuangtai huishou neicun",
     SettingsSection.DIAGNOSTICS to "diagnostics logs environment benchmark zhenduan rizhi huanjing",
     SettingsSection.ABOUT to "about version license guanyu banben xukezheng",
     SettingsSection.EXTENSIONS to "extensions plugin skill mcp hook rules kuozhan chajian jineng guize",
-    SettingsSection.DEVICES to "capabilities device control accessibility permissions clipboard nengli shebei kongzhi wuzhangai quanxian jiantieban",
+    SettingsSection.DEVICES to "phone control capabilities devices device control accessibility permissions clipboard 能力与设备 控制 nengli yu shebei shouji kongzhi wuzhangai quanxian jiantieban nlysb sjkz",
 )
 
 /** Pinyin syllables also provide initials; aliases stay local and never require a server lookup. */
@@ -95,9 +96,7 @@ internal val settingsSearchCatalogue: List<SettingsSearchEntry> = buildList {
     row("gestures.predictive-back", SettingsSection.GESTURES, Res.string.settings_predictive_back, "predictive back gesture", "yu ce fan hui") { NativeFeature.PREDICTIVE_BACK.supported }
     row("motion.fade", SettingsSection.MOTION, Res.string.settings_fade_in, "fade in animation reduced motion", "xin nei rong dan ru dong hua") { NativeFeature.FADE_IN.supported }
     row("gestures.haptics", SettingsSection.GESTURES, Res.string.settings_haptics, "haptics vibration 震动 振动", "chu jue fan kui zhen dong") { NativeFeature.HAPTICS.supported }
-    group("appearance.mode", SettingsSection.APPEARANCE, Res.string.settings_appearance, "light dark system mode", "ming an mo shi gen sui xi tong")
     row("appearance.amoled", SettingsSection.APPEARANCE, Res.string.settings_amoled, "amoled oled black", "chun hei hei se")
-    row("appearance.new-session", SettingsSection.APPEARANCE, Res.string.settings_new_session_page, "new session page home style mist sky scene 首页 风格 雾面 天空 画面", "xin hui hua ye shou ye feng ge wu mian tian kong hua mian")
     group("appearance.code-theme", SettingsSection.APPEARANCE, Res.string.settings_code_theme, "code syntax highlighting theme intellij github vitesse catppuccin solarized monochrome 代码 高亮 语法", "dai ma gao liang yu fa feng ge")
     group("appearance.material", SettingsSection.STYLE, Res.string.settings_surface_material, "surface material solid frosted blur glass liquid strength 纯色 磨砂 玻璃 液态 通透 强度", "biao mian cai zhi chun se mo sha bo li ye tai qiang du")
     row("appearance.resources", SettingsSection.APPEARANCE, Res.string.settings_appearance_resources, "appearance resources plugins", "wai guan zi yuan cha jian")
@@ -176,7 +175,7 @@ internal fun settingsSearchResults(query: String): List<SettingsSearchResult> {
     }.sortedBy { it.first }.map { it.second }
 }
 
-/** What the settings page's drawer search ([riffet.ui.app.PageSearch]) finds, in place of the sections. */
+/** What the settings home's search ([riffet.ui.app.PageSearch], opened from the bar) finds. */
 @Composable
 internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchEntry) -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -188,7 +187,7 @@ internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchEntry
         else SettingsGroup("") {
             results.forEach { result ->
                 SettingsLinkRow(result.title, result.sectionTitle.takeIf { it != result.title }, leading = {
-                    Icon(result.entry.section.icon, null, Modifier.size(metrics.iconSize), colors.fg2)
+                    SettingsRowIcon(result.entry.section.icon)
                 }) { onSelect(result.entry) }
             }
         }

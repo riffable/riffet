@@ -51,10 +51,11 @@ internal val GroupInset
 
 /**
  * A group's label above its card, aligned with the rows' text: 13 / 500 in the text colour (mobile.md §1.1), or the
- * third tone where the style marks sections with its accent instead.
+ * third tone where the style marks sections with its accent instead. [value] is a fact about the whole group at the
+ * line's end, in the rows' value size and tone (the settings home's server name, mobile.md §2.4).
  */
 @Composable
-internal fun GroupTitle(text: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+internal fun GroupTitle(text: String, modifier: Modifier = Modifier, value: String? = null, action: (@Composable () -> Unit)? = null) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val heading = !LocalInterfaceStyle.current.components.lists.accentSections
@@ -64,6 +65,8 @@ internal fun GroupTitle(text: String, modifier: Modifier = Modifier, action: (@C
     ) {
         Text(text, style = LocalRiffetTypography.current.footnote, color = if (heading) colors.fg else colors.fg3,
             fontWeight = if (heading) riffet.ui.theme.EmphasisWeight else null, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (!value.isNullOrEmpty()) Text(value, style = LocalRiffetTypography.current.bodySmall, color = colors.fg3, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = metrics.controlInset))
         action?.invoke()
     }
 }
@@ -190,6 +193,8 @@ internal fun GroupRow(
     leading: (@Composable () -> Unit)? = null,
     value: String? = null,
     chevron: Boolean = false,
+    /** The chevron's glyph: › opens a next page; a choice row (picked in place) passes [RiffetIcons.ChevronsUpDown]. */
+    chevronIcon: ImageVector = RiffetIcons.ChevronRight,
     trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     onClickLabel: String? = null,
@@ -212,7 +217,7 @@ internal fun GroupRow(
                     if (value != null) Text(value, style = LocalRiffetTypography.current.bodySmall, color = LocalRiffetColors.current.fg3,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
                     trailing?.invoke()
-                    if (chevron) Icon(RiffetIcons.ChevronRight, null, Modifier.size(metrics.smallIconSize))
+                    if (chevron) Icon(chevronIcon, null, Modifier.size(metrics.smallIconSize))
                 }
             }) else null,
             colors = ListItemDefaults.colors(
@@ -244,7 +249,7 @@ internal fun GroupRow(
         // A step below the title in size as well as ink: at the title's own size the two read as one line of text.
         if (value != null) Text(value, style = type.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
         trailing?.invoke()
-        if (chevron) Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
+        if (chevron) Icon(chevronIcon, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
     }
 }
 

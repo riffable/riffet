@@ -175,28 +175,6 @@ internal class OwnerController(private val api: RiffetApi, private val scope: Co
     }
 }
 
-/** The settings home's first row: avatar and name, or the page title while there is no name. */
-@Composable
-internal fun OwnerHeaderRow(controller: OwnerController, onClick: () -> Unit) {
-    rememberResourceEnvironment()
-    val state by controller.state.collectAsState()
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    val title = state.owner?.name?.takeIf { it.isNotBlank() } ?: L10n.uiText("owner.title")
-    SettingsGroup("") {
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-                .heightIn(min = metrics.rowHeight).padding(horizontal = metrics.rowPadding, vertical = metrics.rowPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.rowPadding),
-        ) {
-            OwnerAvatar(state.owner, controller.avatarUrl(state.owner), 44.dp)
-            Text(title, style = LocalRiffetTypography.current.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(RiffetIcons.ChevronRight, null, Modifier.size(metrics.smallIconSize), colors.fg4)
-        }
-    }
-}
-
 private sealed interface OwnerRoute {
     data object Profile : OwnerRoute
     data object Name : OwnerRoute

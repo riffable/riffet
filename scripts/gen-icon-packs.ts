@@ -9,6 +9,8 @@ import { iconPackProblem, type IconGlyph, type IconPath } from '../packages/cont
 
 // Semantic Riffet names, not library-specific names, are the plugin compatibility boundary.
 const mapping: Record<string, string> = {
+  Activity: 'Pulse', AppWindow: 'AppWindow', Blend: 'Intersect', LayoutPanelTop: 'Layout', Shapes: 'Shapes',
+  ChevronsUpDown: 'CaretUpDown', Smartphone: 'DeviceMobile', SquareKanban: 'Kanban', Type: 'TextT', Wifi: 'WifiHigh',
   Archive: 'Archive', ArchiveRestore: 'Archive', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft',
   ArrowRightLeft: 'ArrowsLeftRight', Bell: 'Bell', Bookmark: 'BookmarkSimple', Bot: 'Robot', Brain: 'Brain',
   Branch: 'GitBranch', Bug: 'Bug', Chart: 'ChartBar', Check: 'Check', ChevronDown: 'CaretDown',
