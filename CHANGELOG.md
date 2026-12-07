@@ -77,6 +77,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- With the tab bar off, each pane keeps only the conversation it shows, so splitting the canvas no longer brings up conversations opened long ago that had piled up out of sight (Web).
 - When a Claude Code subagent compacts its context, its transcript shows one compaction row as the conversation does, instead of the continuation summary as a long user message (Web; subagents read before this update keep what was shown).
 - On Android, chips and switches no longer flash dark for a moment after a sheet closes or a selection changes.
 - On Android, the line counting a conversation's running subagents and workflows shows the number instead of a literal %d.

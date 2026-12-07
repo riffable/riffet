@@ -98,7 +98,39 @@ afterEach(() => {
 });
 
 describe('workspace invariants', () => {
+  it('keeps only the shown conversation in each pane while the tab bar is off', () => {
+    // Tabs gathered while the bar was on, or by an older version while it was off.
+    storage.set('riffet.workspace.v1', JSON.stringify({
+      panes: [{ id: 'pane-1', tabs: [
+        { id: 'session:one', kind: 'session', sessionId: 'one', preview: false },
+        { id: 'session:two', kind: 'session', sessionId: 'two', preview: true },
+      ], activeTabId: 'session:two', weight: 1 }],
+      activePaneId: 'pane-1', activeSessionPaneId: 'pane-1',
+    }));
+    const workspace = createWorkspaceStore(dependencies([session('one'), session('two'), session('three'), session('four')], 'two'));
+    const sessionsIn = (index: number) => workspace.get().panes[index]!.tabs.flatMap((tab) => tab.kind === 'session' ? [tab.sessionId] : []);
+    expect(sessionsIn(0)).toEqual(['two']);
+
+    // Nothing gathers out of sight: a kept open replaces the conversation shown.
+    workspace.keepOnOpen('three');
+    workspace.openSession('three', { keep: true });
+    expect(sessionsIn(0)).toEqual(['three']);
+
+    // Opening beside it brings only that conversation, and the first pane keeps its one.
+    workspace.openSession('four', { split: true, keep: true });
+    expect(workspace.get().panes).toHaveLength(2);
+    expect([sessionsIn(0), sessionsIn(1)]).toEqual([['three'], ['four']]);
+
+    // Turning the bar on starts from what is shown; turning it off again closes the rest.
+    workspace.setStyle('inline');
+    workspace.openSession('one', { keep: true, paneId: workspace.get().panes[0]!.id });
+    expect(sessionsIn(0)).toEqual(['three', 'one']);
+    workspace.setStyle('off');
+    expect(sessionsIn(0)).toEqual(['one']);
+  });
+
   it('migrates legacy session tabs into the default pane', () => {
+    storage.set('riffet.sessionTabStyle', 'inline');
     storage.set('riffet.sessionTabs.v1', JSON.stringify([
       { sessionId: 'one', preview: false },
       { sessionId: 'two', preview: true },
@@ -198,6 +230,7 @@ describe('workspace invariants', () => {
   });
 
   it('focuses an existing session normally and moves it instead of duplicating it for side opening', () => {
+    storage.set('riffet.sessionTabStyle', 'inline');
     const workspace = createWorkspaceStore(dependencies([session('one'), session('two')]));
     workspace.add('two');
     workspace.openSession('two', { keep: true });
@@ -447,6 +480,7 @@ describe('workspace invariants', () => {
   });
 
   it('retires deleted sessions but keeps their file tabs as Git diffs', () => {
+    storage.set('riffet.sessionTabStyle', 'inline');
     const workspace = createWorkspaceStore(dependencies([session('one'), session('two')]));
     workspace.add('two');
     workspace.openFile({

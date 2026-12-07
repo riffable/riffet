@@ -232,6 +232,16 @@ function normalizedWeights(panes: WorkspacePane[]): WorkspacePane[] {
   return panes.map((pane, index) => ({ ...pane, weight: values[index]! / total }));
 }
 
+/** The conversation a pane shows (its active tab, else the last one it showed), and no other conversation. */
+function withOneSession(pane: WorkspacePane): WorkspacePane {
+  const sessions = pane.tabs.filter((tab) => tab.kind === 'session');
+  if (sessions.length < 2) return pane;
+  const shown = sessions.find((tab) => tab.id === pane.activeTabId)
+    ?? sessions.find((tab) => tab.id === pane.anchorTabId)
+    ?? sessions.at(-1)!;
+  return { ...pane, tabs: pane.tabs.filter((tab) => tab.kind !== 'session' || tab.id === shown.id) };
+}
+
 function normalizeState(state: WorkspaceState): WorkspaceState {
   let panes = state.panes.slice(0, WORKSPACE_PANE_BUDGET.maxPanes);
   if (!panes.length) panes = [{ id: 'pane-1', tabs: [], activeTabId: '', weight: 1 }];
@@ -253,6 +263,10 @@ function normalizeState(state: WorkspaceState): WorkspaceState {
     }
     return tabs.length === pane.tabs.length ? pane : { ...pane, tabs };
   });
+  // With the tab bar off there are no tabs to keep: a pane holds the conversation it shows and no other, so
+  // nothing gathers out of sight and turns up when the canvas splits. Files and diffs keep their tabs; a pane
+  // holding one shows its tab bar even then (`shouldShowPaneTabs`).
+  if (state.tabStyle === 'off') panes = panes.map(withOneSession);
   if (panes.length > 1) {
     const nonempty = panes.filter((pane) => pane.tabs.length);
     panes = nonempty.length ? nonempty : [panes[0]!];
@@ -357,7 +371,7 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
   const selected = tabs.find((tab) => tab.kind === 'session' && tab.sessionId === readStored('riffet.selectedSessionId'));
   const activeTabId = selected?.id ?? tabs[0]?.id ?? '';
   return {
-    state: {
+    state: normalizeState({
       tabStyle,
       openMode,
       newMode,
@@ -366,7 +380,7 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
       activePaneId: 'pane-1',
       activeSessionPaneId: 'pane-1',
       lastDiffPathBySession: {},
-    },
+    }),
     migrated: !raw && Boolean(readStored(STORAGE.legacyTabs)),
   };
 }
@@ -992,7 +1006,8 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
         });
     },
     setStyle(tabStyle: TabStyle) {
-      store.set({ tabStyle });
+      // Turning the bar off closes every conversation but the one each pane shows (`normalizeState`).
+      update(() => ({ tabStyle }));
       if (tabStyle !== 'off' && nav.get().sessionId) actions.openSession(nav.get().sessionId);
     },
     setOpenMode(openMode: TabOpenMode) {
