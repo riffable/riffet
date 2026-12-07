@@ -7,6 +7,7 @@ import type { ClaudeTranscript } from './history.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { string, asRecord, pause } from './launch.js';
+import { suggestionActions } from './permission-suggestions.js';
 
 const MAX_INTERACTION_TEXT = 4000;
 const ACK_TIMEOUT_MS = 4000;
@@ -33,6 +34,8 @@ export interface PendingInteraction {
   toolInput: Record<string, unknown>;
   interaction: NativeInteraction;
   questions?: ClaudeQuestion[];
+  /** The CLI's own offers behind the `suggestion:<n>` actions, as received; a response can only pick one of these. */
+  suggestions?: Map<string, Record<string, unknown>>;
   questionIndex: number;
   revision: number;
   answers: Record<string, string>;
@@ -151,8 +154,9 @@ export class ClaudeInteractions {
     }
     if (pending.terminalSettled) return { status: 'uncertain', message: 'Claude already resolved this native interaction. Sync the current request.' };
     if (pending.kind === 'question') return this.respondQuestion(pending, response);
-    const behavior = response.action === 'allow' ? 'allow' : response.action === 'deny' ? 'deny' : undefined;
-    if (!behavior) throw new AppError('INVALID_NATIVE_INTERACTION', 'Choose allow or deny for this Claude permission request');
+    const suggested = pending.suggestions?.get(response.action);
+    const behavior = response.action === 'allow' || suggested ? 'allow' : response.action === 'deny' ? 'deny' : undefined;
+    if (!behavior) throw new AppError('INVALID_NATIVE_INTERACTION', 'Choose one of the actions this Claude permission request offers');
     const reason = response.otherText?.slice(0, 1000);
     // An allow that carries `updatedInput` is checked again against the CLI's own rules, even unchanged, and a
     // safety check no rule may allow (`rm -rf $(…)`) then draws the dialog again; a bare allow is taken as given.
@@ -161,7 +165,7 @@ export class ClaudeInteractions {
     const output = {
       hookSpecificOutput: {
         hookEventName: 'PermissionRequest',
-        decision: { behavior, ...input, ...(reason ? { message: reason } : {}) },
+        decision: { behavior, ...input, ...(suggested ? { updatedPermissions: [suggested] } : {}), ...(reason ? { message: reason } : {}) },
       },
     };
     this.stageCandidate(pending, response, fingerprint, output, 'Claude is still confirming the permission decision.');
@@ -297,12 +301,14 @@ export class ClaudeInteractions {
       : safeToolText(toolInput.command ?? toolInput.file_path ?? toolInput.path ?? toolInput.url ?? toolInput);
     const fingerprint = this.toolFingerprint(toolName, toolInput);
     const recentToolUse = string(payload.tool_use_id) ?? this.announcedToolUses.get(fingerprint)?.toolUseId ?? this.recentToolUses.get(fingerprint);
+    const offered = plan ? [] : suggestionActions(payload.permission_suggestions);
     const interaction: NativeInteraction = {
       id: `claude-permission:${requestId}`, revision: '1', transport: 'protocol', requestId,
       request: { toolName, toolInput, permissionSuggestions: payload.permission_suggestions },
       kind: plan ? 'plan' : 'permission', title: plan ? 'Review Claude’s plan' : `${toolName} needs permission`, ...(preview ? { message: preview } : {}),
       options: [], actions: [
         { id: 'allow', label: 'Allow', tone: 'primary' },
+        ...offered.map(({ action }) => action),
         { id: 'deny', label: 'Deny', tone: 'danger' },
       ],
     };
@@ -310,6 +316,7 @@ export class ClaudeInteractions {
       kind: 'permission', nativeRequestId: requestId,
       ...(recentToolUse ? { toolUseId: recentToolUse } : {}),
       toolName, toolInput, interaction, abortSignal: signal, mainThread: payload.agent_id === undefined,
+      ...(offered.length ? { suggestions: new Map(offered.map(({ action, update }) => [action.id, update])) } : {}),
     });
   }
 

@@ -1453,6 +1453,25 @@ describe('Claude protocol interaction acknowledgement', () => {
     await question;
   });
 
+  // Recorded on 2.1.332: an addRules/localSettings answer wrote the rule and the next matching call did not ask.
+  it('answers a persistent choice with the CLI\u2019s own suggestion, and refuses an action it did not offer', async () => {
+    const h = await start();
+    const rule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test *' }], behavior: 'allow', destination: 'localSettings' };
+    const toolInput = { command: 'npm test', description: 'Run tests' };
+    const hook = h.deliver({ hook_event_name: 'PermissionRequest', session_id: h.getSession().nativeSessionId, tool_name: 'Bash', tool_use_id: 'sg-1', tool_input: toolInput,
+      permission_suggestions: [rule, { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm *' }], behavior: 'deny', destination: 'localSettings' }] });
+    const interaction = await waitFor(() => {
+      const current = h.adapter.interaction(h.host, h.getSession());
+      return current?.requestId === 'sg-1' ? current : undefined;
+    });
+    expect(interaction.actions.map(action => action.id)).toEqual(['allow', 'suggestion:0', 'deny']);
+    expect(interaction.actions[1]!.detail).toContain('Bash(npm test *)');
+    const answer = { interactionId: interaction.id, revision: interaction.revision };
+    await expect(h.adapter.respond(h.host, h.getSession(), h.profile, { ...answer, requestId: 'web-forged', action: 'suggestion:1' })).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
+    void h.adapter.respond(h.host, h.getSession(), h.profile, { ...answer, requestId: 'web-sg-1', action: 'suggestion:0' });
+    expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedPermissions: [rule] } } });
+  });
+
   it.each(['allow', 'deny'])('records a provider denial truthfully after %s without granting persistent permissions', async action => {
     const h = await start();
     const p = await permission(h, 'denied-plan', { allowedPrompts: [{ tool: 'Bash', prompt: 'anything' }] });
