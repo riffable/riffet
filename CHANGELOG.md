@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Triple-clicking a paragraph of narration, or the last paragraph of a reply, now shows the selection toolbar, as dragging across it does (Web).
 - After you send a message or start a conversation, it stays under In progress instead of briefly dropping back to Today between the agent starting and taking the message, and a background page no longer reports it as done in that gap.
 - TRAE CLI now supports gateway routing model source plugins (using the CLI's own login and full model catalog) and in-place cross-model-family provider switching within an active conversation.
 - Antigravity file edits now show the lines added and removed in the conversation, including edits recovered from saved sessions.

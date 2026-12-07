@@ -113,6 +113,22 @@ function selectableOf(node: Node | null): HTMLElement | undefined {
   return element?.closest<HTMLElement>('[data-mark-ids], [data-narration]') ?? undefined;
 }
 
+/**
+ * [range] if it ends inside [body]. A triple-click selects a paragraph through the start of the
+ * next block, which for the last paragraph (and for narration, usually one paragraph) lies past
+ * [body]; when nothing but that boundary is past it, the range is ended at [body]'s end instead.
+ */
+function endingIn(range: Range, body: HTMLElement): Range | undefined {
+  if (selectableOf(range.endContainer) === body) return range;
+  const past = document.createRange();
+  past.setStart(body, body.childNodes.length);
+  past.setEnd(range.endContainer, range.endOffset);
+  if (past.collapsed || past.toString().trim()) return undefined;
+  const clamped = range.cloneRange();
+  clamped.setEnd(body, body.childNodes.length);
+  return clamped;
+}
+
 function ColorButtons({ current, onPick }: { current?: MarkColor; onPick: (color: MarkColor) => void }) {
   return (
     <span className="flex items-center gap-1">
@@ -272,11 +288,11 @@ export function MarkLayer({ scrollRef, onDiscuss, onQuote }: { scrollRef: RefObj
     const readSelection = () => {
       const selection = document.getSelection();
       if (!selection || selection.isCollapsed || !selection.rangeCount) { setSelected(undefined); return; }
-      const range = selection.getRangeAt(0);
-      const body = selectableOf(range.startContainer);
+      const body = selectableOf(selection.getRangeAt(0).startContainer);
+      const range = body && endingIn(selection.getRangeAt(0), body);
       // Narration has no anchor: it offers what needs none (引用, the plugin items, 复制).
       const target = body?.hasAttribute('data-narration') ? undefined : body && markBodies.get(body);
-      if (!body || (!target && !body.hasAttribute('data-narration')) || selectableOf(range.endContainer) !== body || !scroller.contains(body)) { setSelected(undefined); return; }
+      if (!body || !range || (!target && !body.hasAttribute('data-narration')) || !scroller.contains(body)) { setSelected(undefined); return; }
       const text = body.textContent ?? '';
       const start = textOffset(body, range.startContainer, range.startOffset);
       const end = textOffset(body, range.endContainer, range.endOffset);
