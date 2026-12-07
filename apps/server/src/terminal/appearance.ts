@@ -1,10 +1,23 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { TERMINAL_APPEARANCE_HEADER, type TerminalAppearance } from '../../../../packages/contracts/src/index.js';
+import { parseColor, relativeLuminance, TERMINAL_APPEARANCE_HEADER, type TerminalAppearance } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { resolveTerminalAppearance } from '../../../../packages/plugin-api/src/kit/terminal-appearance.js';
 import type { Store } from '../store.js';
 
 export { resolveTerminalAppearance };
+
+/** Matches the threshold in `packages/contracts/src/vscode-code-theme.ts`. */
+export function terminalAppearanceTone(appearance?: TerminalAppearance): 'dark' | 'light' | undefined {
+  const bg = appearance ? parseColor(appearance.background) : null;
+  if (!bg) return undefined;
+  return relativeLuminance(bg) < 0.25 ? 'dark' : 'light';
+}
+
+/** `COLORFGBG` hint for CLIs that fall back to it instead of querying OSC 10/11. */
+export function terminalColorFgBg(appearance?: TerminalAppearance): '15;0' | '0;15' | undefined {
+  const tone = terminalAppearanceTone(appearance);
+  return tone === 'dark' ? '15;0' : tone === 'light' ? '0;15' : undefined;
+}
 
 export function readTerminalAppearance(headers?: IncomingHttpHeaders): TerminalAppearance | undefined {
   const value = headers?.[TERMINAL_APPEARANCE_HEADER];

@@ -34,6 +34,7 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 
 - Agent 和登录终端的 `paneTitle` 去掉盲文转圈前缀后只发给这个终端的查看者。Shell 标题去重，按 `TERMINAL_BUDGET.shellTitleWriteMs` 合并入库。
 - `secretEnv` 从 tmux 客户端传给目标会话。目标客户端用 `-N`，只有清理过凭据的客户端能启动 tmux 服务并执行启动配置。创建会话前也清理旧 tmux 服务全局环境中的同名变量。
+- 创建终端前从 tmux 全局环境清理宿主终端泄漏变量（`COLORFGBG`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`TERM_SESSION_ID`），并按 `appearance` 明暗为会话写入对应的 `COLORFGBG`（深色 `15;0`、浅色 `0;15`，未指定则清除），与 `window-style` 提供的 OSC 10/11 保持一致。
 - 外部输入是 tmux（至少 3.2）的 control 流与 `capture-pane`、`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 3 帧（`apps/server/src/routes/terminals.ts`）。
 - 录制：移动端 VT 引擎的 tmux 流录制由 `scripts/record-terminal-fixtures.ts` 生成，位于 `apps/mobile/terminal/fixtures/tmux/`，与本模块用同一套 tmux 环境。服务端没有独立的录制回放，`history.test.ts` 对拍 tmux 的网格。
 - 各 Agent 的启动失败文案与就绪判断由驱动给出（`service.ts#TerminalBehaviourSource`），本模块不认识具体 Agent。

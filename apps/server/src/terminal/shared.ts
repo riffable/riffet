@@ -6,6 +6,7 @@ import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
 import { exec, ExecError } from '../exec.js';
+import { terminalColorFgBg } from './appearance.js';
 import type { ControlClient } from './control.js';
 import type { OuterTerminalState } from './protocol-state.js';
 
@@ -291,10 +292,18 @@ export function trimTrailingBlankLines(text: string): string {
   return text.replace(/\r?\n\s*$/, '');
 }
 
+/** Caller terminal emulator variables that must never leak through an adopted tmux server's global environment. */
+export const HOST_TERMINAL_ENV = ['COLORFGBG', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID'] as const;
+
 /** No appearance leaves the pane on tmux's defaults, which each viewer paints with its own theme. */
 export function appearanceCommands(id: string, appearance: TerminalAppearance | undefined): string[] {
+  const name = terminalName(id);
   const style = appearance ? `fg=${appearance.foreground},bg=${appearance.background}` : 'default';
-  return [';', 'set-option', '-p', '-t', `${terminalName(id)}:0.0`, 'window-style', style, ';', 'set-option', '-p', '-t', `${terminalName(id)}:0.0`, 'window-active-style', style];
+  const colorFgBg = terminalColorFgBg(appearance);
+  const envCommand = colorFgBg
+    ? [';', 'set-environment', '-t', name, 'COLORFGBG', colorFgBg]
+    : [';', 'set-environment', '-u', '-t', name, 'COLORFGBG'];
+  return [';', 'set-option', '-p', '-t', `${name}:0.0`, 'window-style', style, ';', 'set-option', '-p', '-t', `${name}:0.0`, 'window-active-style', style, ...envCommand];
 }
 
 export function parsePaneExitCode(result: string): number | null | undefined {

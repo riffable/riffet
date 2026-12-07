@@ -28,8 +28,11 @@ const execFile = promisify(execFileCallback);
 
 /** Agent-runtime variables that must never reach a daemon or a terminal it starts. */
 const LEAKED_PREFIXES = ['ANTHROPIC_', 'CLAUDE_', 'CLAUDE_CODE_', 'CURSOR_', 'MIRAGE_', 'SSH_', 'RIFFET_RESTART_'];
-/** Shell/session bookkeeping that would confuse a fresh login inside a terminal. */
-const LEAKED_KEYS = new Set(['TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED']);
+/** Shell/session bookkeeping and caller terminal identity that would confuse a fresh login or colour detection inside a terminal. */
+const LEAKED_KEYS = new Set([
+  'TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED',
+  'COLORFGBG', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID',
+]);
 
 export type PathSource = 'explicit' | 'login-shell' | 'cache' | 'inherited' | 'default';
 

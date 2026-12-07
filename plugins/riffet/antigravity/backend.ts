@@ -17,10 +17,10 @@ import {
   type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { choiceOpen, emptyComposer, sameInput } from './composer.js';
-import { agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
+import { agyAppearanceTone, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
 import { AntigravityExternalSessions } from './external.js';
-import { queueConfiguration } from './config-queue.js';
+import { applyPendingRestart, queueConfiguration } from './config-queue.js';
 import { interrupt, runtimeAction } from './control.js';
 import { interactionOf } from './interactions.js';
 import { attach } from './lifecycle.js';
@@ -247,6 +247,18 @@ export class AntigravityBackend implements AgentBackend {
     // A stopped session picks it up on its next explicit open.
     if (runtime) queueConfiguration(this.hub, runtime);
     return patch;
+  }
+
+  async relaunchForAppearance(host: AgentHost, context: AgentContext): Promise<void> {
+    const runtime = await attach(this.hub, host, context);
+    if (!runtime || runtime.stopped) return;
+    const wantedTone = agyAppearanceTone(context.session.terminalAppearance);
+    if (!wantedTone || wantedTone === runtime.launch.appearanceTone) {
+      runtime.appearancePending = false;
+      return;
+    }
+    runtime.appearancePending = true;
+    await applyPendingRestart(this.hub, runtime);
   }
 
   runtimeAction(host: AgentHost, context: AgentContext, request: { action: string; revision: string }): Promise<void> {

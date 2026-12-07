@@ -18,6 +18,7 @@ export interface Launch extends PreparedAgySession {
   /** The `--model` this launch passed and the labels agy reports for it (models.ts `agyLaunchModel`). */
   requestedModel?: { id: string; labels: string[] };
   configRevision?: number;
+  appearanceTone?: 'dark' | 'light';
   command: string;
   args: string[];
   marker: string;
@@ -40,6 +41,7 @@ export interface Runtime {
   modelFallback?: string;
   /** Startup log evidence, scoped to this launch and superseded by an explicit working mode. */
   autoModeRejected?: boolean;
+  appearancePending?: boolean;
   applying?: boolean;
   conflict?: boolean;
   host: AgentHost;

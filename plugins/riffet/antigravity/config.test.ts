@@ -111,6 +111,25 @@ describe('Antigravity launch configuration', () => {
     expect(second.settingsPath).not.toBe(first.settingsPath);
     expect(agySessionGeminiDir(f.input().stateDir, 'session-1')).toBe(f.source);
   });
+  it('aligns a conflicting user colorScheme to the terminal appearance without modifying user settings', async () => {
+    const f = await fixture();
+    const dark = { foreground: '#d2d4d7', background: '#141416' };
+    const light = { foreground: '#24292f', background: '#ffffff' };
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'colorblind-friendly light' });
+    const original = await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8');
+    const onDark = await prepareAgySession({ ...f.input(), appearance: dark });
+    expect(JSON.parse(await readFile(onDark.settingsPath, 'utf8')).colorScheme).toBe('colorblind-friendly dark');
+    const onLight = await prepareAgySession({ ...f.input(), appearance: light });
+    expect(JSON.parse(await readFile(onLight.settingsPath, 'utf8')).colorScheme).toBeUndefined();
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'tokyo night' });
+    const tokyoOnLight = await prepareAgySession({ ...f.input(), appearance: light });
+    expect(JSON.parse(await readFile(tokyoOnLight.settingsPath, 'utf8')).colorScheme).toBe('light');
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'terminal' });
+    const terminalOnDark = await prepareAgySession({ ...f.input(), appearance: dark });
+    expect(JSON.parse(await readFile(terminalOnDark.settingsPath, 'utf8')).colorScheme).toBeUndefined();
+    await f.put('antigravity-cli/settings.json', { colorScheme: 'colorblind-friendly light' });
+    expect(await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8')).toBe(original);
+  });
   it('resumes a session started before native history on its private root', async () => {
     const f = await fixture();
     const state = join(f.root, 'state');

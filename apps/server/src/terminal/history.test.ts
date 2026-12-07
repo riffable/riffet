@@ -96,21 +96,27 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     const project = store.getProject(terminal.projectId);
     const light = { foreground: '#283040', background: '#f4f5f6' };
     const dark = { foreground: '#d2d4d7', background: '#141416' };
-    const launch = async (appearance: TerminalAppearance, name: string) => {
+    const launch = async (appearance: TerminalAppearance, name: string, expectedColorFgBg: string) => {
       const output = join(directory, `${name}.txt`);
-      const script = `const fs=require('node:fs');process.stdin.setRawMode(true);process.stdin.resume();let data='';process.stdin.on('data',chunk=>{data+=chunk;if(data.includes(']10;rgb:')&&data.includes(']11;rgb:'))fs.writeFileSync(${JSON.stringify(output)},data)});process.stdout.write('\\x1b]10;?\\x07\\x1b]11;?\\x07');setInterval(()=>{},1000);`;
+      const script = `const fs=require('node:fs');process.stdin.setRawMode(true);process.stdin.resume();let data='';process.stdin.on('data',chunk=>{data+=chunk;if(data.includes(']10;rgb:')&&data.includes(']11;rgb:'))fs.writeFileSync(${JSON.stringify(output)},JSON.stringify({replies:data,colorFgBg:process.env.COLORFGBG,termProgram:process.env.TERM_PROGRAM,termSessionId:process.env.TERM_SESSION_ID}))});process.stdout.write('\\x1b]10;?\\x07\\x1b]11;?\\x07');setInterval(()=>{},1000);`;
       const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', terminalAppearance: appearance });
       const created = await service.create(project, { kind: 'native', sessionId: session.id, launchSpec: { command: process.execPath, args: ['-e', script], cwd: directory } });
       cleanups.push(async () => { await service.stop(created.id).catch(() => undefined); });
       await vi.waitFor(() => expect(existsSync(output)).toBe(true), { timeout: 5000 });
-      const replies = readFileSync(output, 'utf8');
+      const { replies, colorFgBg, termProgram, termSessionId } = JSON.parse(readFileSync(output, 'utf8')) as {
+        replies: string; colorFgBg?: string; termProgram?: string; termSessionId?: string;
+      };
       const rgb = (color: string) => color.slice(1).match(/../g)!.map(value => value + value).join('/');
       expect(replies).toContain(`]10;rgb:${rgb(appearance.foreground)}`);
       expect(replies).toContain(`]11;rgb:${rgb(appearance.background)}`);
+      expect(colorFgBg).toBe(expectedColorFgBg);
+      expect(termProgram).not.toBe('host-terminal');
+      expect(termSessionId).toBeUndefined();
       expect(created.appearance).toEqual(appearance);
       return { session, created };
     };
-    const [first, second] = await Promise.all([launch(light, 'light'), launch(dark, 'dark')]);
+    execFileSync('tmux', ['-S', service.socket, 'set-environment', '-g', 'COLORFGBG', '0;15', ';', 'set-environment', '-g', 'TERM_PROGRAM', 'host-terminal', ';', 'set-environment', '-g', 'TERM_SESSION_ID', 'host-session']);
+    const [first, second] = await Promise.all([launch(light, 'light', '0;15'), launch(dark, 'dark', '15;0')]);
     store.updateSession(first.session.id, { terminalAppearance: dark });
     store.updateSession(second.session.id, { terminalAppearance: light });
     expect((await service.get(first.created.id)).appearance).toEqual(light);

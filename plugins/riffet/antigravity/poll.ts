@@ -63,6 +63,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
     !(runtime.status.activity?.background) &&
     runtime.status.connection?.state === 'connected' &&
     Boolean(runtime.stream && !runtime.stream.signal.aborted) &&
+    !runtime.appearancePending &&
     !runtime.host.view.session(runtime.context.session.id)?.configPending;
   runtime.timer = setTimeout(() => {
     void refresh(hub, runtime).finally(() => schedule(hub, runtime));
@@ -410,7 +411,10 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
     ...(runtime.modelFallback ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const } : {}),
   };
   if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
-  if (idle(runtime, status) && session.configPending) await settleConfiguration(hub, runtime, session);
+  if (idle(runtime, status)) {
+    if (session.configPending) await settleConfiguration(hub, runtime, session);
+    else if (runtime.appearancePending) queueConfiguration(hub, runtime);
+  }
   if (!runtime.host.view.session(session.id)?.configPending) await adoptObservedConfig(runtime, session, status);
   const meter = status.context_window;
   if (Number.isFinite(meter?.context_window_size) && meter.context_window_size > 0) {

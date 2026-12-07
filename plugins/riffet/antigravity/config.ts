@@ -3,7 +3,7 @@ import { constants, readFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { parseSelection } from '@contracts';
+import { parseColor, parseSelection, relativeLuminance, type TerminalAppearance } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { AppError, isVerifiedCliVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import { AGY_TESTED_VERSION, agyRecord } from './protocol.js';
@@ -148,6 +148,37 @@ export function agyToolPermission(value: string | undefined): string | undefined
   if (value === 'unrestricted' || value === 'dontAsk') return 'always-proceed';
   if (['request-review', 'proceed-in-sandbox', 'always-proceed', 'strict'].includes(value)) return value;
   return invalid('Antigravity approval mode is unsupported');
+}
+const COLOR_SCHEME_PAIRS: Readonly<Record<string, { dark: string; light: string }>> = {
+  light: { dark: 'dark', light: 'light' },
+  dark: { dark: 'dark', light: 'light' },
+  'solarized light': { dark: 'solarized dark', light: 'solarized light' },
+  'solarized dark': { dark: 'solarized dark', light: 'solarized light' },
+  'colorblind-friendly light': { dark: 'colorblind-friendly dark', light: 'colorblind-friendly light' },
+  'colorblind-friendly dark': { dark: 'colorblind-friendly dark', light: 'colorblind-friendly light' },
+  'tokyo night': { dark: 'tokyo night', light: 'light' },
+};
+/** Matches the luminance threshold in `packages/contracts/src/vscode-code-theme.ts`. */
+export function agyAppearanceTone(appearance?: TerminalAppearance): 'dark' | 'light' | undefined {
+  const bg = appearance ? parseColor(appearance.background) : null;
+  if (!bg) return undefined;
+  return relativeLuminance(bg) < 0.25 ? 'dark' : 'light';
+}
+/** Maps a user's saved agy colorScheme to the pane's dark/light tone only when the two conflict. */
+export function agyColorSchemeForAppearance(saved: unknown, appearance?: TerminalAppearance): string | undefined {
+  const tone = agyAppearanceTone(appearance);
+  if (!tone || typeof saved !== 'string') return undefined;
+  const raw = saved.trim().toLowerCase();
+  if (!raw || raw === 'terminal') return undefined;
+  const paired = COLOR_SCHEME_PAIRS[raw];
+  const wanted = paired
+    ? paired[tone]
+    : tone === 'dark' && /\blight\b/.test(raw)
+      ? 'dark'
+      : tone === 'light' && /\bdark\b/.test(raw)
+        ? 'light'
+        : undefined;
+  return wanted && wanted !== raw ? wanted : undefined;
 }
 function contained(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -317,6 +348,7 @@ export interface PrepareAgySessionInput {
   customModel?: string;
   mode?: string;
   approval?: string;
+  appearance?: TerminalAppearance;
 }
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 /** Restore launch-specific paths from the saved launch record; current is only the conventional inspection path. */
@@ -432,12 +464,15 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   // settings (or the standing member's own settings when isolated), which agy keeps reading.
   // Custom models are read only when this launch adds one, so a user's own model credentials never stop a launch.
   let saved: Record<string, unknown> | undefined;
+  let savedColorScheme: unknown;
   let settings: Record<string, unknown>;
   if (legacy) {
     saved = await json(nativeSettingsPath);
+    savedColorScheme = saved?.colorScheme;
     settings = nativeSettings(saved);
   } else if (input.geminiDirOverride) {
     const memberSaved = await userSettings(nativeSettingsPath);
+    savedColorScheme = memberSaved?.colorScheme;
     const ownerSaved = await userSettings(join(sourceDir, 'antigravity-cli', 'settings.json'));
     const picked: Record<string, unknown> = {};
     for (const key of ['trustedWorkspaces', 'statusLine', 'useG1Credits', ...(input.customModel ? ['customModelsConfig'] : [])]) {
@@ -456,9 +491,11 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
     settings = nativeSettings(picked);
   } else {
     saved = await userSettings(nativeSettingsPath);
+    savedColorScheme = saved?.colorScheme;
     const extended = ['trustedWorkspaces', 'statusLine', ...(input.customModel ? ['customModelsConfig'] : [])];
     settings = nativeSettings(Object.fromEntries(extended.flatMap(key => (saved?.[key] === undefined ? [] : [[key, saved[key]]]))));
   }
+  const alignedColorScheme = agyColorSchemeForAppearance(savedColorScheme, input.appearance);
   // Picking the project for this conversation is the trust decision agy's first-run dialog asks for (as for
   // Claude Code). It goes into this launch's settings only; a legacy private root also keeps it in its own file.
   const trusted = trustedList(settings.trustedWorkspaces);
@@ -469,6 +506,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   Object.assign(
     settings,
     { queuedMessages: 'queue', altScreenMode: 'always', showFeedbackSurvey: false, trustedWorkspaces },
+    alignedColorScheme ? { colorScheme: alignedColorScheme } : {},
     input.profile.hasApiKey ? { modelProvider: 'gemini' } : {},
     input.customModel ? { customModelsConfig: withCustomModel(settings.customModelsConfig, input.customModel) } : {},
     mode !== undefined ? { agentMode: mode } : {},

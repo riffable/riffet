@@ -52,10 +52,12 @@ describe('scrubEnvironment', () => {
       MIRAGE_TOKEN: 'x',
       SSH_AUTH_SOCK: '/tmp/agent',
       TMUX: '/tmp/tmux,1,0',
+      COLORFGBG: '0;15',
+      TERM_PROGRAM: 'otty',
       HOME: '/home/u',
     });
     expect(environment).toEqual({ PATH: '/usr/bin:/bin', HOME: '/home/u' });
-    expect(dropped).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_SSE_PORT', 'CURSOR_API_KEY', 'MIRAGE_TOKEN', 'SSH_AUTH_SOCK', 'TMUX']);
+    expect(dropped).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_SSE_PORT', 'COLORFGBG', 'CURSOR_API_KEY', 'MIRAGE_TOKEN', 'SSH_AUTH_SOCK', 'TERM_PROGRAM', 'TMUX']);
   });
 
   it('keeps the server configuration the daemon is supposed to read', () => {

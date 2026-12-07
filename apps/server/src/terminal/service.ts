@@ -11,14 +11,14 @@ import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { sendKeysLines, tmuxTooOld, TMUX_MIN_VERSION } from './control.js';
-import { resolveTerminalAppearance, sameTerminalAppearance } from './appearance.js';
+import { resolveTerminalAppearance, sameTerminalAppearance, terminalColorFgBg } from './appearance.js';
 import { claimTmuxServerCommands } from './orphans.js';
 import { launchArgAccepted, tmuxArgument } from './launch-args.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { PaneInspector } from './pane-inspection.js';
 import { TerminalStream } from './stream.js';
 import {
-  appearanceCommands, BACKGROUND_COLS, BACKGROUND_ROWS, defaultShell, HISTORY_LIMIT,
+  appearanceCommands, BACKGROUND_COLS, BACKGROUND_ROWS, defaultShell, HISTORY_LIMIT, HOST_TERMINAL_ENV,
   isAgentTerminal, isWarmupTerminal, LAUNCH_MARKER, LAUNCH_MARKER_OPTION, LAUNCH_PID_OPTION,
   MAX_INPUT_CHARS, MAX_UNACKED_CHARS, PANE_HANGUP_GRACE_MS, run, SCREEN_CACHE_MS, terminalName,
   tmuxTargetMissing, trimTrailingBlankLines, validDimension, warmupOf,
@@ -208,13 +208,14 @@ export class TerminalService {
     const env = secretNames.length ? { ...commandEnv, ...secretEnv } : commandEnv;
     const launchMarker = kind !== 'shell' && LAUNCH_MARKER.test(input.launchSpec?.launchMarker ?? '') ? input.launchSpec!.launchMarker : undefined;
     try {
-      const sessionEnv = { ...terminalEnvironment(), ...(tmuxEnv ?? {}) };
+      const colorFgBg = terminalColorFgBg(appearance);
+      const sessionEnv = { ...terminalEnvironment(), ...(colorFgBg ? { COLORFGBG: colorFgBg } : {}), ...(tmuxEnv ?? {}) };
       const updateEnvironment = [...new Set([...launchEnv.managed, ...secretNames])].flatMap(name => [
         ';', 'if-shell', '-F', `#{m/r:(^| )${name}( |$),#{update-environment}}`, '', `set-option -ga update-environment ${name}`,
       ]);
-      const clearGlobalSecrets = launchEnv.secrets.flatMap(name => [';', 'set-environment', '-gu', name]);
+      const clearGlobalEnv = [...new Set([...launchEnv.secrets, ...HOST_TERMINAL_ENV])].flatMap(name => [';', 'set-environment', '-gu', name]);
       await this.launchPane(async () => [
-        ...claimTmuxServerCommands(this.stateDir), ...clearGlobalSecrets, ...updateEnvironment,
+        ...claimTmuxServerCommands(this.stateDir), ...clearGlobalEnv, ...updateEnvironment,
         ';', 'set-option', '-s', 'escape-time', '10', ';', 'set-option', '-g', 'focus-events', 'on',
         ';', 'set-option', '-g', 'history-limit', String(HISTORY_LIMIT), ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session',
         ...Object.entries(sessionEnv).flatMap(([key, value]) => ['-e', tmuxArgument(`${key}=${value}`)]), '-d', '-P', '-F', '#{session_id}',

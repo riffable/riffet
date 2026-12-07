@@ -196,7 +196,7 @@ esac
 # So: scrub the leak-prone names, then take PATH from the user's own shell with
 # fallbacks. Deprecated RIFFET_* names are still honoured by the served CLI.
 LEAKED_PREFIXES=(ANTHROPIC_ CLAUDE_ CLAUDE_CODE_ CURSOR_ MIRAGE_ SSH_ RIFFET_RESTART_)
-LEAKED_KEYS=(TMUX TMUX_PANE OLDPWD SHLVL _ PROMPT_COMMAND)
+LEAKED_KEYS=(TMUX TMUX_PANE OLDPWD SHLVL _ PROMPT_COMMAND COLORFGBG TERM_PROGRAM TERM_PROGRAM_VERSION TERM_SESSION_ID)
 if [[ -n ${RIFFET_ENV_DROP:-} ]]; then
   # shellcheck disable=SC2206
   LEAKED_PREFIXES+=(${RIFFET_ENV_DROP})

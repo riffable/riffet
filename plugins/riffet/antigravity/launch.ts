@@ -5,7 +5,7 @@ import { AGENT_CALL_BUDGET } from '@contracts';
 import type { AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
-import { agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionLayout, parseAgyProfile, prepareAgySession, type PreparedAgySession } from './config.js';
+import { agyAppearanceTone, agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionLayout, parseAgyProfile, prepareAgySession, type PreparedAgySession } from './config.js';
 import { attach } from './lifecycle.js';
 import { mcpConfigPath, mcpServerName } from './mcp-scope.js';
 import { agyLaunchModel, nativeModels } from './models.js';
@@ -107,6 +107,7 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
     ...(model.custom ? { customModel: model.custom } : {}),
     mode: context.session.mode,
     approval: context.session.approval,
+    ...(context.session.terminalAppearance ? { appearance: context.session.terminalAppearance } : {}),
   });
   const nonce = randomBytes(24).toString('hex');
   await prepareBridge(paths, nonce, preparedStanding?.guard);
@@ -151,10 +152,12 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
       if (hub.closed || epochOf(hub, context.session.id) !== epoch) {
         throw host.error('AGENT_BACKEND_CLOSED', 'Antigravity launch was cancelled', 409);
       }
+      const appearanceTone = agyAppearanceTone(context.session.terminalAppearance);
       const launch: Launch = {
         config: { model: context.session.model, mode: context.session.mode, approval: context.session.approval },
         ...(model.model && model.labels.length ? { requestedModel: { id: model.model, labels: model.labels } } : {}),
         configRevision: context.session.configRevision,
+        ...(appearanceTone ? { appearanceTone } : {}),
         ...paths,
         command: profile.executable,
         args,
