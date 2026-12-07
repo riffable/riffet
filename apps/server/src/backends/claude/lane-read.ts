@@ -227,12 +227,13 @@ export class LaneRead {
   constructor(private readonly source: ClaudeTranscriptSource, private readonly w: LaneWriter, cursor: Cursor, private readonly main: boolean, private readonly importing?: LaneWriter) {
     const { m, t, r, d, x } = cursor.s;
     const putBlob = source.hooks.putBlob;
-    const activities = !main ? undefined
-      : m.x ? ClaudeActivities.restore(source.sessionId, { ...(putBlob ? { putBlob } : {}) }, m.x, { retainEnded: RETAIN_ENDED })
-        : new ClaudeActivities(source.sessionId, { ...(putBlob ? { putBlob } : {}) }, { retainEnded: RETAIN_ENDED });
+    const tracker = m.x ? ClaudeActivities.restore(source.sessionId, { ...(putBlob ? { putBlob } : {}) }, m.x, { retainEnded: RETAIN_ENDED })
+      : new ClaudeActivities(source.sessionId, { ...(putBlob ? { putBlob } : {}) }, { retainEnded: RETAIN_ENDED });
+    // A subagent's lane tracks only its compactions (`MapperState.compactions`).
+    const activities = main ? tracker : undefined;
     this.mapper = {
       ...(m.n ? { nativeTurnId: m.n } : {}), ...(m.u ? { turnId: m.u } : {}), ...(m.q ? { turnPromptId: m.q } : {}), turnAt: '',
-      calls: new OpenCalls(m.c ?? []), tasks: new Map((m.k ?? []).map(task => [task.id, task])), ...(activities ? { activities } : {}),
+      calls: new OpenCalls(m.c ?? []), tasks: new Map((m.k ?? []).map(task => [task.id, task])), ...(main ? { activities: tracker } : { compactions: tracker }),
     };
     if (t) this.turn = { ...cursorTurn(cursor.s)! };
     this.recent = r ?? [];
@@ -628,7 +629,7 @@ export class LaneRead {
       if (op[0] === 'end') this.w.turnEnded(op[1], op[2], op[3], op[4]);
       else if (op[0] === 'start') this.w.turnStarted(op[1], op[2]);
       else {
-        const activity: NativeActivity | undefined = this.mapper.activities?.get(op[1]);
+        const activity: NativeActivity | undefined = (this.mapper.activities ?? this.mapper.compactions)?.get(op[1]);
         const when = new Date(op[2]);
         if (activity) this.w.activities.apply(activity, Number.isFinite(when.getTime()) ? when : undefined);
       }
@@ -641,7 +642,7 @@ export class LaneRead {
     const mapper: MapperSnapshot = {
       ...(m.nativeTurnId ? { n: m.nativeTurnId } : {}), ...(m.turnId ? { u: m.turnId } : {}), ...(m.turnPromptId ? { q: m.turnPromptId } : {}),
       ...(m.calls.size ? { c: [...m.calls] } : {}), ...(m.tasks.size ? { k: [...m.tasks.values()] } : {}),
-      ...(m.activities ? { x: m.activities.state() } : {}),
+      ...(m.activities ?? m.compactions ? { x: (m.activities ?? m.compactions)!.state() } : {}),
     };
     const state: LaneState = {
       m: mapper, ...(this.turn ? { t: this.turn } : {}), ...(this.recent.length ? { r: this.recent } : {}),

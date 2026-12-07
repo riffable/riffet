@@ -76,6 +76,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- When a Claude Code subagent compacts its context, its transcript shows one compaction row as the conversation does, instead of the continuation summary as a long user message (Web; subagents read before this update keep what was shown).
 - On Android, chips and switches no longer flash dark for a moment after a sheet closes or a selection changes.
 - On Android, the line counting a conversation's running subagents and workflows shows the number instead of a literal %d.
 - With the interface in English, the reason a message was not sent or could not be confirmed now appears in English (Web, Mac, iPhone); the few such reasons that existed only in English appear in Chinese in the Chinese interface.

@@ -57,7 +57,14 @@ export interface ToolCall { name: string; input: Record<string, unknown>; runId?
 export interface ClaudeTask { id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; }
 
 /** `turnPromptId` is the CLI prompt id of the row that opened `turnId`, kept even when its rows carry no `nativeTurnId`. */
-export interface MapperState { nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; modelFallback?: NativeModelFallback; }
+export interface MapperState {
+  nativeTurnId?: string; turnId?: string; turnPromptId?: string; turnAt: string; calls: Map<string, ToolCall>; tasks: Map<string, ClaudeTask>; activities?: ClaudeActivities; modelFallback?: NativeModelFallback;
+  /**
+   * A subagent's lane: its compactions, mapped as the conversation's are (boundary and summary as one row). Its
+   * other activities are not tracked there: its background work is reported and settled in the conversation's lane.
+   */
+  compactions?: ClaudeActivities;
+}
 
 export interface ClaudeTranscriptHooks {
   /** Complete static export; live/browser reads retain their existing payload bounds. */
@@ -356,6 +363,9 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     if (queued && row.operation === 'remove') state.activities.dequeuedWithoutRow(queued);
     return [];
   }
+  if (type === 'system' && allowSidechain && row.subtype === 'compact_boundary' && state.compactions) {
+    return state.compactions.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
+  }
   if (type === 'system' && !allowSidechain && row.agentId === undefined) {
     const fallback = claudeModelFallback(row);
     if (fallback) {
@@ -484,10 +494,11 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
       if (!notice && row.isMeta === true) return events;
       const activities = state.activities;
       const promptId = promptIdOf(row);
+      // The summary a compaction left behind, and what a local command printed, are system activities: they
+      // are neither something the reader said nor a turn, and must not move the turn the next reply belongs to.
+      const compactions = activities ?? state.compactions;
+      if (compactions && !notice && row.isCompactSummary === true) return [...events, ...compactions.compactionSummary(uuid, raw, createdAt, state.turnId)];
       if (activities && !notice) {
-        // The summary a compaction left behind, and what a local command printed, are system activities: they
-        // are neither something the reader said nor a turn, and must not move the turn the next reply belongs to.
-        if (row.isCompactSummary === true) return [...events, ...activities.compactionSummary(uuid, raw, createdAt, state.turnId)];
         const output = localCommandOutput(raw);
         if (output) return [...events, ...activities.localOutput(output, uuid, promptId, createdAt, state.turnId)];
         // A `!` command is typed the way `/cost` is: the reader's message, and one command row for it and what it

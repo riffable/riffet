@@ -526,6 +526,31 @@ describe('Claude transcript source', () => {
     assertUnchanged(before, snapshot(journal, 'wb'), 'late duration after Stop');
   });
 
+  it('shows a subagent\'s auto compaction as one compaction row, not its summary as a prompt', async () => {
+    const { file, source, dir } = scenario();
+    const root = join(dir, file().id, 'subagents');
+    mkdirSync(root, { recursive: true });
+    const sidechain = { isSidechain: true, agentId: 'long' };
+    const child = new SessionFile(root, 'agent-long').prompt('child', 'Build the page', sidechain).answer('child');
+    writeFileSync(join(root, 'agent-long.meta.json'), JSON.stringify({ toolUseId: 'long-call' }));
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    await importAll(source(), journal);
+    // Read in two passes, so the boundary's activity and the summary it waits for cross a cursor.
+    child.write({ type: 'system', subtype: 'compact_boundary', uuid: 'cb', ...sidechain, compactMetadata: { trigger: 'auto', preTokens: 477494, postTokens: 11562, durationMs: 126229 } });
+    await importAll(source(), journal);
+    child.write({ type: 'user', uuid: 'cs', ...sidechain, isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: 'user', content: 'This session is being continued from a previous conversation that ran out of context.' } })
+      .answer('after');
+    await importAll(source(), journal);
+    const key = laneKey('wb', 'sub:long-call');
+    const compactions = rowsOf(journal, key).flatMap(row => activityOfEvent(row.payload) ?? []).filter(activity => activity.kind === 'compaction');
+    expect(compactions.at(-1)).toMatchObject({ id: 'claude:compaction:cb', status: 'completed', compaction: { trigger: 'auto', preTokens: 477494, postTokens: 11562 }, detail: expect.stringContaining('continued from a previous conversation') });
+    expect(new Set(compactions.map(activity => activity.id))).toEqual(new Set(['claude:compaction:cb']));
+    const prompts = rowsOf(journal, key).filter(row => row.kind === 'user_message_chunk').map(row => JSON.stringify(row.payload));
+    expect(prompts.some(text => text.includes('continued from a previous conversation'))).toBe(false);
+    // The conversation's own lane knows nothing of it.
+    expect(rowsOf(journal, 'wb').some(row => activityOfEvent(row.payload)?.id === 'claude:compaction:cb')).toBe(false);
+  });
+
   it('records a child API failure as failed without treating a recoverable stream error as its end', async () => {
     const { file, source, dir } = scenario();
     const root = join(dir, file().id, 'subagents');
