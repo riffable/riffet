@@ -1288,12 +1288,15 @@ class LaneRead {
   /** What one message means for the lane: its events under their ids and turn, the turns it ends, the subagents it names. */
   private step(position: number, blob: string, message: ChatMessage): Step[] {
     const steps: Step[] = [];
+    const turnSteer = message.providerOptions?.cursor?.turnSteer === true;
     const mapped = expandMessage(this.mapper, position, blob, message, this.seenAt, this.additionalContext);
     mapped.forEach(({ event, aliasPart, extraAlias }, part) => {
       let turn = this.state.turn;
       const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
       let origin: string | undefined;
+      let opened = false;
       if (opens && event.runId !== turn?.run) {
+        opened = true;
         const requestId = event.nativeTurnId;
         // A prompt filed under a request that re-sent an earlier one goes on with that turn rather than ending it (T7).
         origin = requestId && !this.state.recent.includes(requestId) ? this.chainOrigin(requestId) : undefined;
@@ -1315,7 +1318,7 @@ class LaneRead {
       }
       if (event.createdAt) turn.at = event.createdAt;
       this.noteTask(event);
-      const claims = event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && turn.id === event.nativeTurnId;
+      const claims = opened && !turnSteer && event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && turn.id === event.nativeTurnId;
       const mappedEvent = this.eventOf(event, position, blob, part, turn.id, claims, aliasPart, extraAlias);
       // The prompt is also the origin's: the run its receipt bound under the origin's id keeps its one row.
       if (origin && claims) mappedEvent.nativeAliases = [...(mappedEvent.nativeAliases ?? []), cursorPromptAlias(origin)];

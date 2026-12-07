@@ -50,7 +50,7 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
  */
 
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
-export const FOLD_VERSION = 22;
+export const FOLD_VERSION = 23;
 const READ_BATCH = 2000;
 const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
@@ -79,7 +79,7 @@ export interface FoldContext {
 
 interface Entity { event: WorkbenchEvent; draft: boolean }
 interface Emitted { item?: TimelineItem; deco: string; state: RowState }
-interface Seed { seenRunIds: Set<string>; echoedRuns: Set<string>; echoedPrompts: Set<string> }
+interface Seed { seenRunIds: Set<string>; claimedHumanRuns: Set<string>; echoedRuns: Set<string>; echoedPrompts: Set<string> }
 
 export class LaneFold {
   generation = '';
@@ -107,7 +107,7 @@ export class LaneFold {
   private toolActivities = new Map<string, NativeActivity>();
   private emitted = new Map<string, Emitted>();
   private outlines = new Map<string, TurnOutlineV3>();
-  private seed: Seed = { seenRunIds: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
+  private seed: Seed = { seenRunIds: new Set(), claimedHumanRuns: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
   private frozenTurns = new Map<string, number>();
   private frozenTurnIds = new Map<string, number>();
   private frozenTools: Map<string, Array<{ key: string; run?: string; pos: number }>> | undefined;
@@ -412,7 +412,7 @@ export class LaneFold {
       }
     }
     const boundary = start * POS_STEP;
-    this.seed = { seenRunIds: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
+    this.seed = { seenRunIds: new Set(), claimedHumanRuns: new Set(), echoedRuns: new Set(), echoedPrompts: new Set() };
     for (const user of tables.usersBefore(this.sessionId, this.lane, boundary)) this.seedFromRow(JSON.parse(user.payload) as RowContent);
     this.frozenTurns = new Map();
     this.frozenTurnIds = new Map();
@@ -590,6 +590,7 @@ export class LaneFold {
     // A run row (an unechoed prompt) is made with empty data; a row folded from an event never is (see `rows.ts`).
     if (!Object.keys(row.event.data).length) { this.seed.echoedRuns.add(row.runId); return; }
     this.seed.seenRunIds.add(row.runId);
+    if (row.event.type === 'user_message_chunk') this.seed.claimedHumanRuns.add(row.runId);
     this.seed.echoedRuns.add(row.runId);
     if (!this.runsById(row.runId)?.native) this.seed.echoedPrompts.add(row.text);
   }

@@ -795,4 +795,47 @@ describe('timeline projection contract', () => {
     ];
     expect(activeTurnState(steeredItems, analyzeTimelineTurns(steeredItems, true), at(20))).toEqual({ inTimeline: true, startedAt: ms(20) });
   });
+
+  it('keeps a later user_message_chunk with a reused native prompt alias as its own message', () => {
+    const owner = nativeRun('run-owner', 'completed', 'start five workers', 1, {
+      nativeMessageId: 'request:req-1', nativeTurnId: 'req-1', nativeSessionId: 'chat-1',
+    });
+    const events = [
+      ev(1, 'user_message_chunk', text('start five workers'), {
+        runId: 'turn:87:blob', nativeId: '87:0', nativeAliases: ['87:blob:0', 'request:req-1'], nativeTurnId: 'req-1',
+      }),
+      ev(2, 'agent_message_chunk', text('Workers launched.'), {
+        runId: 'turn:87:blob', nativeId: '101:1', nativeTurnId: 'req-1',
+      }),
+      ev(3, 'user_message_chunk', text('move charts to plugin repo'), {
+        runId: 'turn:87:blob', nativeId: '107:0', nativeAliases: ['107:blob:0', 'request:req-1'], nativeTurnId: 'req-1',
+      }),
+      ev(4, 'agent_message_chunk', text('Checking plugin repo.'), {
+        runId: 'turn:87:blob', nativeId: '108:1', nativeTurnId: 'req-1',
+      }),
+    ];
+    const items = buildTimeline(projectEvents(events), [owner], undefined, undefined, 'chat-1');
+    const users = items.filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(users.map(u => ({ key: u.key, text: u.text, runId: u.run?.id }))).toEqual([
+      { key: 'user:cmd-run-owner', text: 'start five workers', runId: 'run-owner' },
+      { key: 'event:107:0', text: 'move charts to plugin repo', runId: undefined },
+    ]);
+    expect(timelineTurnKeys(items)).toEqual(['run:run-owner', 'run:run-owner', 'run:run-owner', 'run:run-owner']);
+
+    // Incremental and seeded (frozen earlier user row) builds match the same invariant.
+    const incremental = new IncrementalTimeline();
+    const projected = projectEvents([]);
+    const indexes = projectionIndexes(projected);
+    for (let count = 1; count <= events.length; count += 1) {
+      appendProjectedEvents(projected, [events[count - 1]!], indexes);
+      expect(incremental.build(projected, [owner], undefined, 'chat-1'))
+        .toEqual(buildTimeline(projectEvents(events.slice(0, count)), [owner], undefined, undefined, 'chat-1'));
+    }
+    const seeded = new IncrementalTimeline({ seenRunIds: ['run-owner'], claimedHumanRuns: ['run-owner'], echoedRuns: ['run-owner'] });
+    const tailUsers = seeded.build(projectEvents(events.slice(2)), [owner], undefined, 'chat-1')
+      .filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(tailUsers.map(u => ({ key: u.key, text: u.text, runId: u.run?.id }))).toEqual([
+      { key: 'event:107:0', text: 'move charts to plugin repo', runId: undefined },
+    ]);
+  });
 });

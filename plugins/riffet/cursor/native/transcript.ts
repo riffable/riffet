@@ -98,7 +98,7 @@ export function* historyStartSteps(ids: readonly string[], end: number, limits: 
   for (let index = end - 1; index >= 0 && scanned < messageLimit; index -= 1) {
     scanned += 1;
     const message = yield ids[index]!;
-    if (message?.role === 'user' && userQuery(message)) {
+    if (message?.role === 'user' && userQuery(message) && message.providerOptions?.cursor?.turnSteer !== true) {
       turns += 1;
       const previousUser = oldestUser;
       oldestUser = index;

@@ -861,4 +861,67 @@ describe('Cursor transcript source', () => {
     expect(turnEnds(offline.lanes)).toEqual([['req-1', 'completed'], [expect.stringMatching(/^turn:4:/), 'completed']]);
     checkSession(offline.lanes);
   });
+
+  it('does not stamp the opening prompt alias onto a mid-turn turnSteer user message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-turn-steer-'));
+    dirs.push(dir);
+    const steer: ChatMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: query('move charts to plugin repo') }],
+      providerOptions: { cursor: { requestId: 'req-1', turnSteer: true } },
+    };
+    const sameReqFollowup: ChatMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: query('also icons') }],
+      providerOptions: { cursor: { requestId: 'req-1' } },
+    };
+    const messages = [
+      ...SYSTEM,
+      ask('run five workers', 'req-1'),
+      call('t1', 'Shell', { command: 'echo start' }),
+      result('t1', 'Shell', 'start'),
+      steer,
+      sameReqFollowup,
+      say('Noted, checking plugin repo.'),
+    ];
+    writeChat(dir, 'chat-1', { messages });
+
+    const { lanes, writer } = openLanes();
+    const source = new CursorTranscriptSource({ chatsDir: () => dir, chatId: () => 'chat-1', sessionId: 's' });
+    await catchUp(source, writer);
+    const opening = writer.entity('2:0')!.payload as { nativeAliases?: string[]; nativeTurnId?: string };
+    const midTurn = writer.entity('5:0')!.payload as { nativeAliases?: string[]; nativeTurnId?: string };
+    const extra = writer.entity('6:0')!.payload as { nativeAliases?: string[]; nativeTurnId?: string };
+    expect(opening.nativeAliases).toContain('request:req-1');
+    expect(midTurn.nativeAliases).not.toContain('request:req-1');
+    expect(extra.nativeAliases).not.toContain('request:req-1');
+    expect(midTurn.nativeTurnId).toBe('req-1');
+    expect(extra.nativeTurnId).toBe('req-1');
+    checkSession(lanes);
+
+    // Even when a tail window starts after the opening prompt, a turnSteer message never claims request:<id>.
+    const tailDir = mkdtempSync(join(tmpdir(), 'cursor-turn-steer-tail-'));
+    dirs.push(tailDir);
+    writeChat(tailDir, 'chat-1', {
+      messages: [
+        ...SYSTEM,
+        ask('run five workers', 'req-1'),
+        call('t1', 'Shell', { command: 'echo start' }),
+        result('t1', 'Shell', 'start'),
+        steer,
+        say('Noted, checking plugin repo.'),
+      ],
+    });
+    const tail = openLanes();
+    const tailSource = new CursorTranscriptSource({
+      chatsDir: () => tailDir, chatId: () => 'chat-1', sessionId: 's',
+      limits: { stepMessages: 3, tailTurns: 1, tailMessages: 2 },
+    });
+    await pullLane(tailSource, tail.writer, new AbortController().signal);
+    const scratch = tail.writer.scratch;
+    expect(scratch).toBeDefined();
+    const tailSteer = rowsOf(tail.lanes, scratch!.key).find(row => row.kind === 'user_message_chunk');
+    expect(tailSteer).toBeDefined();
+    expect((tailSteer!.payload as { nativeAliases?: string[] }).nativeAliases).not.toContain('request:req-1');
+  });
 });

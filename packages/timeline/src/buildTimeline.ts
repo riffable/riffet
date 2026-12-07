@@ -146,20 +146,21 @@ function timelineContext(runs: Run[], jobs: Map<string, NativeJob> | undefined, 
  */
 interface TimelinePass {
   seenRunIds: Set<string>;
+  claimedHumanRuns: Set<string>;
   echoedRuns: Set<string>;
   echoedPrompts: Set<string>;
   turnFailures: Set<string>;
   log: Array<readonly [index: number, set: Set<string>, value: string]>;
 }
 
-const timelinePass = (): TimelinePass => ({ seenRunIds: new Set(), echoedRuns: new Set(), echoedPrompts: new Set(), turnFailures: new Set(), log: [] });
+const timelinePass = (): TimelinePass => ({ seenRunIds: new Set(), claimedHumanRuns: new Set(), echoedRuns: new Set(), echoedPrompts: new Set(), turnFailures: new Set(), log: [] });
 
 /**
  * What rows built before the first of `events` have already consumed, for a build that folds only the
  * tail of a transcript (the server's open turn, see `apps/server/src/timeline`). Seeded values are not
  * logged, so no rewind gives them back.
  */
-export interface TimelineSeed { seenRunIds?: Iterable<string>; echoedRuns?: Iterable<string>; echoedPrompts?: Iterable<string>; log?: TimelineLog }
+export interface TimelineSeed { seenRunIds?: Iterable<string>; claimedHumanRuns?: Iterable<string>; echoedRuns?: Iterable<string>; echoedPrompts?: Iterable<string>; log?: TimelineLog }
 
 /**
  * The journal log the events were read from: its generation, and the seq the window starts at (an
@@ -173,6 +174,7 @@ export interface TimelineLog { generation: string; from: number }
 function seededPass(seed: TimelineSeed | undefined): TimelinePass {
   const pass = timelinePass();
   for (const id of seed?.seenRunIds ?? []) pass.seenRunIds.add(id);
+  for (const id of seed?.claimedHumanRuns ?? []) pass.claimedHumanRuns.add(id);
   for (const id of seed?.echoedRuns ?? []) pass.echoedRuns.add(id);
   for (const prompt of seed?.echoedPrompts ?? []) pass.echoedPrompts.add(prompt);
   return pass;
@@ -325,20 +327,33 @@ function eventRow(event: ProjectedEvent, index: number, context: TimelineContext
       // receipt falls back to `unconfirmedNativeRun` above, which keeps it a single message.
       const commandRun = runs.find(run => run.native && run.commandId === event.data.commandId
         && (run.native.intent !== 'steer' || run.native.nativeTurnId === (event as Partial<NativeWorkbenchEvent>).nativeTurnId));
-      const run = event.type === 'native_input_receipt' ? commandRun ?? nativeRun : nativeRun ?? commandRun ?? (sourceIds.length ? undefined : event.runId ? runById.get(event.runId) : marker >= 0
-        ? fileReferenceRuns.get(text.slice(0, marker).trimEnd())
-        : undefined) ?? unconfirmedNativeRun(context, marker >= 0 ? text.slice(0, marker).trimEnd() : text, event, pass.echoedRuns);
+      // One native Run represents a single user submission. Once a `user_message_chunk` has already
+      // claimed it (including in a frozen turn), any later `user_message_chunk` carrying a reused
+      // CLI request alias (such as a Cursor `turnSteer` reusing the turn's `requestId`) is a distinct
+      // stored message and must keep its own text, attachments and projection key.
+      const unclaimed = (candidate: Run | undefined): Run | undefined =>
+        candidate && event.type === 'user_message_chunk' && candidate.native && pass.claimedHumanRuns.has(candidate.id)
+          ? undefined
+          : candidate;
+      const run = event.type === 'native_input_receipt'
+        ? commandRun ?? nativeRun
+        : unclaimed(nativeRun) ?? unclaimed(commandRun) ?? (sourceIds.length ? undefined : event.runId ? unclaimed(runById.get(event.runId)) : marker >= 0
+          ? fileReferenceRuns.get(text.slice(0, marker).trimEnd())
+          : undefined) ?? unconfirmedNativeRun(context, marker >= 0 ? text.slice(0, marker).trimEnd() : text, event, pass.echoedRuns);
+      const reusedClaim = Boolean(event.type === 'user_message_chunk' && !run && (nativeRun || commandRun));
       // A queue receipt names a command, not an execution. Its source run id cannot claim a
       // different submission when its command identity did not resolve.
       const runKey = run?.id ?? (event.type !== 'native_input_receipt' ? event.runId : undefined);
       // The first row of a run owns that run's stable key; a later row of the same run is a
       // distinct stored record and keeps its own projection key.
-      const turnKey = runKey && !pass.seenRunIds.has(runKey) ? (run ? userRowKey(run, key) : `user:${runKey}`) : key;
+      const turnKey = !reusedClaim && runKey && !pass.seenRunIds.has(runKey) ? (run ? userRowKey(run, key) : `user:${runKey}`) : key;
       if (runKey) claim(pass, pass.seenRunIds, runKey, index);
+      if (event.type === 'user_message_chunk' && event.runId) claim(pass, pass.seenRunIds, event.runId, index);
       const itemText = run?.prompt ?? text;
       const attachments = messageAttachments(event, run?.native?.input.attachmentIds);
       if (!text.trim() && !attachments.length) return undefined;
       const item = reuse({ kind: 'user', key: turnKey, text: itemText, event, attachments, ...(run ? { run } : {}) });
+      if (run?.native && event.type === 'user_message_chunk') claim(pass, pass.claimedHumanRuns, run.id, index);
       if (runKey) claim(pass, pass.echoedRuns, runKey, index);
       if (!run?.native) claim(pass, pass.echoedPrompts, itemText, index);
       return item;
