@@ -331,6 +331,18 @@ export class CodexDispatch {
       // which started while the response was pending may be replaced by the acknowledgement.
       this.ctx.turns.settleAcknowledged(turnId, foregroundEndedBeforeSend, Boolean(completedBeforeAck));
       this.ctx.refreshStatus({ link: 'quiet', model: input.config.model || undefined, ...(completedBeforeAck ? {} : { notice: undefined }) });
+      // `turn/start` already created a durable turn for this command; confirm delivery now instead
+      // of holding the run in `input_sent` while Codex runs prewarm, plugin refresh and hooks
+      // before echoing the `userMessage` item.
+      if (!activeTurnId) {
+        this.ctx.host.emitEvent(this.ctx.sessionId, this.ctx.log.makeEvent(
+          `${input.nativeSessionId}:${turnId}:web:${input.commandId}:user`,
+          turnId,
+          input.runId,
+          'native_input_receipt',
+          { commandId: input.commandId, receiptKind: 'turn_start', nativeSessionId: input.nativeSessionId },
+        ));
+      }
       return { turnId };
     } finally {
       this.ctx.turns.endDispatch(input.commandId);

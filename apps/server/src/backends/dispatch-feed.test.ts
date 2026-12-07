@@ -454,4 +454,47 @@ describe('dispatcher fed by the journal', () => {
       native: { delivery: 'observed', nativeMessageId: 'cursor-prompt:req-late', nativeTurnId: 'req-late', queueReleasedAt: at(1) },
     }));
   });
+
+  it.each(['with-echo', 'ended-before-echo'] as const)('marks a Codex turn/start receipt observed immediately, keeps inputSentAt, and settles %s', async mode => {
+    let sends = 0;
+    const env = setup('codex', (request, writer, host) => {
+      sends++;
+      request.commitDispatchFence({ backendId: 'codex', nativeSessionId: 'chat-1', baselineSequence: 0, renderedText: request.input.text });
+      writer.turnStarted('turn-1', at(0));
+      host.emitEvent(request.session.id, { ...row(request.session.id, `chat-1:turn-1:web:${request.commandId}:user`, 'native_input_receipt', 'turn-1', {
+        commandId: request.commandId, nativeSessionId: 'chat-1', receiptKind: 'turn_start',
+      }), runId: request.runId });
+    });
+    cleanups.push(env.close);
+    const run = env.store.acceptNativeRun(env.session.id, 'cmd-turn-start', input('hello codex'), { mode: 'agent' }, 0);
+    const dispatcher = env.dispatcher();
+    cleanups.push(() => dispatcher.close());
+    dispatcher.kick();
+    await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({
+      state: 'running',
+      native: {
+        delivery: 'observed',
+        stage: 'executing',
+        nativeTurnId: 'turn-1',
+        nativeMessageId: 'chat-1:turn-1:web:cmd-turn-start:user',
+        timings: { inputSentAt: expect.any(Number), observedAt: expect.any(Number), providerAcceptedAt: expect.any(Number) },
+      },
+    }));
+    const running = env.store.getRun(run.id).native!;
+    expect(running.timings!.inputSentAt!).toBeLessThanOrEqual(running.timings!.observedAt!);
+    if (mode === 'with-echo') {
+      env.writer.commit({
+        events: [{ ...row(env.session.id, 'chat-1:turn-1:web:cmd-turn-start:user', 'user_message_chunk', 'turn-1', {
+          commandId: 'cmd-turn-start', content: { type: 'text', text: 'hello codex' },
+        }), runId: run.id }],
+        cursor: '1',
+      });
+      env.writer.turnEnded('turn-1', 'completed', at(2));
+      await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'completed', native: { delivery: 'observed', stage: 'completed', nativeTurnId: 'turn-1' } }));
+    } else {
+      env.writer.turnEnded('turn-1', 'interrupted', at(2));
+      await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled', stage: 'provider_cancelled', nativeTurnId: 'turn-1' } }));
+    }
+    expect(sends).toBe(1);
+  });
 });

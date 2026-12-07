@@ -287,9 +287,22 @@ export class ExecutionAdapter {
       });
     }
     // The argv path committed `input_sent` itself; both send paths stop at `dispatching`.
+    // A driver whose RPC ACK already confirmed the turn (e.g. Codex `turn/start` receipt) can
+    // have moved the run straight to `observed` before `sendRun` returns; preserve that state
+    // while still recording `inputSentAt` for latency stats.
     if (argvPrompt === undefined) {
       const current = this.store.getRun(runId);
-      this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'input_sent', stage: 'confirmation', timings: { ...current.native?.timings, inputSentAt: now() } });
+      const delivery = current.native?.delivery;
+      const observedAt = current.native?.timings?.observedAt;
+      const confirmed = delivery === 'observed'
+        || ((delivery === 'failed' || delivery === 'cancelled') && typeof observedAt === 'number');
+      if (delivery === 'dispatching' || (confirmed && current.native?.timings?.inputSentAt === undefined)) {
+        const sentAt = confirmed && typeof observedAt === 'number' ? Math.min(now(), observedAt) : now();
+        this.store.transitionNativeRun(runId, [delivery], {
+          ...(delivery === 'dispatching' ? { delivery: 'input_sent', stage: 'confirmation' } : {}),
+          timings: { ...current.native?.timings, inputSentAt: sentAt },
+        });
+      }
     }
     // A slash command the CLI answers in its own pane uses a successful PTY submission as its delivery boundary;
     // a message the backend carried out itself (a new Codex thread) has no turn to wait for.

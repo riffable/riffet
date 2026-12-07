@@ -512,6 +512,56 @@ describe('prewarm', () => {
     await h.send('cmd-own');
     expect(h.factoryCalls).toHaveLength(2);
   });
+
+  it('awaits and adopts an in-flight warm thread whose MCP signature is already known before thread/start completes', async () => {
+    const h = makeHarness();
+    const adopted: string[] = [];
+    const signature = 'mcp-sig-1';
+    h.host.riffetMcp = {
+      provisional: () => ({ server: { command: 'node', args: [] }, signature, adopt: (id: string) => { adopted.push(id); }, revoke: () => undefined }),
+      signature: () => signature,
+    } as unknown as NativeBackendHost['riffetMcp'];
+    h.registerEndpoint('unix:///fake-codex-1.sock');
+    const gate = h.deferEndpointRequest('unix:///fake-codex-1.sock', 'thread/start');
+    try {
+      expect((await h.adapter.prewarm!(h.host, h.project, h.profile, { approval: 'on-request' })).state).toBe('preparing');
+      await gate.entered;
+      const sending = h.send('cmd-in-flight-warm');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(h.factoryCalls).toHaveLength(1);
+      gate.release();
+      await sending;
+      expect(h.factoryCalls).toHaveLength(1);
+      expect(adopted).toEqual([h.session.id]);
+    } finally {
+      gate.release();
+      await h.adapter.close(h.host);
+    }
+  });
+});
+
+describe('turn/start receipts', () => {
+  it('emits a deterministic native_input_receipt on turn/start ACK before userMessage echoes, but not on turn/steer', async () => {
+    const h = makeHarness();
+    const emitted = vi.spyOn(h.host, 'emitEvent');
+    const receipts = () => emitted.mock.calls.map(([, event]) => event).filter(event => event.type === 'native_input_receipt');
+    try {
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      await h.send('cmd-first');
+      expect(receipts()).toEqual([expect.objectContaining({
+        sessionId: h.session.id,
+        runId: 'run-cmd-first',
+        nativeTurnId: 'turn-1',
+        nativeId: 'native-thread:turn-1:web:cmd-first:user',
+        data: expect.objectContaining({ commandId: 'cmd-first', receiptKind: 'turn_start', nativeSessionId: 'native-thread' }),
+      })]);
+      // Steering the active turn waits for the echoed user item rather than emitting an immediate receipt.
+      await h.send('cmd-steer', 'gpt-5-codex', 'on-request', 'Follow up mid-turn');
+      expect(receipts()).toHaveLength(1);
+    } finally {
+      await h.adapter.close(h.host);
+    }
+  });
 });
 
 describe('native runtime attachments', () => {

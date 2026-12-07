@@ -46,6 +46,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - 回看历史拉起的 App Server 和正式回合共用 `CodexBackendAdapter` 的 runtime 表。只有确认原生线程归属才能写入持久绑定。空闲回收从 runtime 取实际进程地址、进程组和读者状态。
 - App Server 通过 `turn/completed` 明确报告 `codexErrorInfo: unauthorized` 时，会话显示登录或提供商配置入口。该回合按原生结局失败，后续回合开始时清掉旧提示。
 - 当前回合的 `item/completed` 带有正文和 `final_answer` 时，发布等待回合结束的进度提示。`error.willRetry` 明确为真时，发布重试提示。两种提示随同回合的新活动、待用户操作、结束或 App Server 断连撤下。回合结局仍取定稿记录。
+- 普通消息的 `turn/start` 应答返回回合 ID 后，`dispatch.ts#CodexDispatch.send` 立即经 `host.emitEvent` 发出同构 `nativeId`（`<thread>:<turn>:web:<commandId>:user`）的 `native_input_receipt`，不等 Codex 完成首轮 prewarm、插件拉取和 `SessionStart` hook 后的 `userMessage` 回显再脱离「发送中」；`turn/steer` 仍等待用户项回显。`launch.ts#startCodexWarm` 在拿到临时 MCP 签名后、拉起 App Server 之前即 `alias` 真实预热键，避免启动途中到达的新会话错过预热并重复冷启动。
 
 - Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。
 - Codex 和 TRAE 的子任务活动按后端、子线程和该次回合生成停止目标。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
