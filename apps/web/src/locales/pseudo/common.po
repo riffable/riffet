@@ -54,10 +54,6 @@ msgstr ""
 msgid "{count, plural, other {# 年前}}"
 msgstr ""
 
-#: src/lib/document-title.ts
-msgid "⏸ 待确认 · {name} — {APP_TITLE}"
-msgstr ""
-
 #: src/components/ContentPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "下载"
@@ -411,6 +407,10 @@ msgstr ""
 
 #: src/lib/shares.ts
 msgid "当前账号没有发布权限"
+msgstr ""
+
+#: src/lib/document-title.ts
+msgid "待确认 · {name}"
 msgstr ""
 
 #: src/lib/themes.ts

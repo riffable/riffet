@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Browser tab titles show just the conversation title, and pages without a conversation read "Page · Riffet". Running, pending and unread-in-the-background now show as a mark on the corner of the tab icon, pending titles still start with "Pending", and an installed app shows the unread count on its icon (Web).
 - Streamlined built-in visual options and previews: Android's new-session page keeps only the Mist look; built-in themes narrow from 12 to 6 original palettes (`Riffet`, `Kiln`, `Sepia`, `Moss`, `Slate`, `Pencil`) with automatic fallback to `Riffet`; built-in icons narrow to Lucide on Android and SF Symbols + Riffet on macOS while keeping plugin icon packs; built-in diagrams keep Mermaid and add the `contributes.diagrams` plugin extension point for extra engines (D2, PlantUML, Graphviz, Vega); Web PDF previews use the browser's native PDF viewer (or Open in new tab / Download where inline PDF is unavailable), CSV/TSV previews keep table rendering without SheetJS, Office/3D/TIFF/HEIC files download directly, and Web code highlighting unifies on Shiki.
 - Plugins with network access can now connect to private services saved in their settings. Model providers that use Riffet’s gateway API can read model lists and quotas from private gateways configured in their profiles.
 - Running Cursor subagents now appear in the conversation sidebar while they are still working, even in workspaces with more than 512 historical Cursor chats, instead of only showing up after they finish.

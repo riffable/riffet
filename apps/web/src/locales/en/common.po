@@ -54,10 +54,6 @@ msgstr "{count, plural, one {# year} other {# years}}"
 msgid "{count, plural, other {# 年前}}"
 msgstr "{count, plural, one {# year ago} other {# years ago}}"
 
-#: src/lib/document-title.ts
-msgid "⏸ 待确认 · {name} — {APP_TITLE}"
-msgstr "⏸ Waiting for confirmation · {name} — {APP_TITLE}"
-
 #: src/components/ContentPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "下载"
@@ -412,6 +408,10 @@ msgstr "Accent text"
 #: src/lib/shares.ts
 msgid "当前账号没有发布权限"
 msgstr "This account doesn't have permission to publish"
+
+#: src/lib/document-title.ts
+msgid "待确认 · {name}"
+msgstr "Pending · {name}"
 
 #: src/lib/themes.ts
 msgid "微冷纸底与石板蓝。"

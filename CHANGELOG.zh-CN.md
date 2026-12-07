@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 浏览器标签页标题只显示会话标题，非会话页显示「页面名 · Riffet」；运行中、待确认和后台有未读改由标签页图标角上的标记表示，待确认的标题前仍有「待确认」；安装为应用后，未读会话数显示在应用图标上（Web）。
 - 精简内置外观与文件预览：Android 新会话页只保留「雾面」一种风格；内置界面主题精简为 6 套原创配色（Riffet、Kiln、Sepia、Moss、Slate、Pencil），旧选择自动回退到 Riffet；内置图标包收敛为 Android 仅 Lucide、macOS 仅 SF Symbols 与 Riffet（保留插件图标包扩展）；内置图表只保留 Mermaid 并新增 `contributes.diagrams` 插件扩展点承载 D2、PlantUML、Graphviz、Vega 等额外引擎；Web PDF 预览改用浏览器原生查看器（不支持内嵌时提供新标签页打开与下载），CSV/TSV 保持表格预览，Office/3D/TIFF/HEIC 改为直接下载，Web 代码高亮统一使用 Shiki。
 - 已获联网权限的插件可以连接你在插件设置里填写的内网服务。使用 Riffet 网关接口的模型提供商也可以从档案指定的内网网关读取模型列表和额度。
 - 在历史 Cursor 聊天超过 512 条的工作区里，运行中的 Cursor 子 Agent 现在会实时出现在会话右侧栏，不再等到执行结束后才显示。

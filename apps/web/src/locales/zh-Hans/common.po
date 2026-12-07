@@ -54,10 +54,6 @@ msgstr "{count, plural, other {# 年}}"
 msgid "{count, plural, other {# 年前}}"
 msgstr "{count, plural, other {# 年前}}"
 
-#: src/lib/document-title.ts
-msgid "⏸ 待确认 · {name} — {APP_TITLE}"
-msgstr "⏸ 待确认 · {name} — {APP_TITLE}"
-
 #: src/components/ContentPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "下载"
@@ -412,6 +408,10 @@ msgstr "强调色文字"
 #: src/lib/shares.ts
 msgid "当前账号没有发布权限"
 msgstr "当前账号没有发布权限"
+
+#: src/lib/document-title.ts
+msgid "待确认 · {name}"
+msgstr "待确认 · {name}"
 
 #: src/lib/themes.ts
 msgid "微冷纸底与石板蓝。"
