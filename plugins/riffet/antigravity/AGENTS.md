@@ -32,6 +32,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 
 ## 排障
 
+- 审批卡提交报「题目已更新」、回合被记成 `cancelled/turn_outcome_unknown`、`server.log` 每 30 秒刷 `[journal] rebuild reason: identity-changed`：在同一数据根其他会话的 `agy.log` 里查 `Resuming N conversation(s) interrupted by server restart`。agy 1.5.18 会接管别的进程正在跑的对话并改写其轨迹；1.5.25 起不会。启动时 `launch.ts#assertSharedRootSafe` 对低于 `AGY_SHARED_ROOT_MIN_VERSION` 且同根已有活会话的启动报 `AGY_UPDATE_REQUIRED`。
 - Auto 下工作区编辑仍逐次审批时，在该次启动的 `agy.log` 查 `auto mode is unavailable, falling back to default`。它确认 agy 已回退到 Agent；状态行可能省略默认模式。工作模式回退只归这次启动，保存的模式供下次启动使用。用 `pnpm record antigravity auto-mode-fallback < agy.log` 录制这两条脱敏诊断。
 
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。

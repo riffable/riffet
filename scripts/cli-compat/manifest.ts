@@ -51,6 +51,7 @@ export const TCK_SCENARIO_IDS = [
   'steer-valid',
   'steer-stale',
   'busy-queue',
+  'shared-root-no-takeover',
   'interrupt-before-first-token',
   'interrupt-mid-stream',
   'interrupt-during-tool',

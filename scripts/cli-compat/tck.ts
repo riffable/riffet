@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -1309,6 +1309,51 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         { name: 'queued turn completed', ok: done2.state === 'completed', detail: done2.state },
         { name: 'queued message dispatched exactly once', ok: queuedRows.length === 1, detail: { count: queuedRows.length } },
         { name: 'queued answer delivered', ok: answer.includes('TCK_BUSY_QUEUED_DELIVERED'), detail: answer.slice(0, 120) },
+      ];
+      return { ok: checks.every(c => c.ok), checks };
+    },
+  },
+
+  {
+    id: 'shared-root-no-takeover',
+    category: 'steer-interrupt',
+    title: 'A second process on the same data root does not take over a mid-turn conversation',
+    requires: { mockLlm: true, mockLlmOnly: true },
+    async run(ctx) {
+      if (ctx.spec.id !== 'antigravity') return { ok: true, status: 'not-applicable', note: 'antigravity shares one data root across sessions', checks: [] };
+      ctx.mockHub.gates.reset('shared-root:hold');
+      const { session: first } = await ctx.createSession({ title: 'TCK shared-root 1' });
+      const run1 = await ctx.sendMessage(first.id, '[TCK:shared-root] hold');
+      let nativeBefore: string | undefined;
+      let run2: Run;
+      let second: Session;
+      try {
+        await ctx.mockHub.gates.waitUntilReached('shared-root:hold', ctx.timeoutMs);
+        await ctx.waitForObserved(run1.id);
+        nativeBefore = ctx.server.services.nativeBackends.status(first.id).activeTurn?.nativeSessionId;
+        second = (await ctx.createSession({ title: 'TCK shared-root 2' })).session;
+        // A completed turn proves the second process started while the first conversation was still mid-turn.
+        run2 = await ctx.sendAndWait(second.id, '[TCK:basic-turn] second process');
+      } finally {
+        ctx.mockHub.gates.release('shared-root:hold');
+      }
+      const done1 = await ctx.waitForRun(run1.id);
+      await waitForSettle();
+      const answer = await ctx.latestAssistantText(first.id);
+      const logs = (id: string): string[] => {
+        const launches = join(ctx.sandbox.stateDir, 'plugin-data', 'riffet.antigravity', 'sessions', id, 'launches');
+        if (!existsSync(launches)) return [];
+        return readdirSync(launches).map(launch => join(launches, launch, 'agy.log')).filter(file => existsSync(file));
+      };
+      const resumed = (id: string): boolean => logs(id).some(file => /Resuming \d+ conversation\(s\) interrupted by server restart/.test(readFileSync(file, 'utf8')));
+      const checks: Check[] = [
+        { name: 'second session turn completed while the first was held', ok: run2.state === 'completed', detail: run2.state },
+        { name: 'second process wrote an agy log', ok: logs(second.id).length > 0, detail: logs(second.id).length },
+        { name: 'second process did not resume an interrupted conversation', ok: !resumed(second.id) },
+        { name: 'first turn completed normally', ok: done1.state === 'completed', detail: done1.state },
+        { name: 'first turn kept its native conversation', ok: !nativeBefore || done1.native?.nativeSessionId === nativeBefore, detail: { nativeBefore, after: done1.native?.nativeSessionId } },
+        { name: 'first answer delivered whole', ok: answer.includes('TCK_SHARED_ROOT_FIRST_HALF') && answer.includes('TCK_SHARED_ROOT_SECOND_HALF'), detail: answer.slice(0, 120) },
+        { name: 'first process did not resume anything', ok: !resumed(first.id) },
       ];
       return { ok: checks.every(c => c.ok), checks };
     },

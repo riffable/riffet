@@ -213,7 +213,7 @@ async function fixture() {
     emit = vi.fn();
   const host = {
     error: (code: string, message: string) => Object.assign(new Error(message), { code }),
-    view: { session: () => session, terminal: () => ({ state: 'running' }) },
+    view: { session: () => session, sessions: () => [session], terminal: () => ({ state: 'running' }) },
     terminals: { inspect, get: vi.fn(async () => ({ id: 'terminal', epoch: 1 })), interact: vi.fn() },
     transcript: { wake: vi.fn() },
     emitEvent,

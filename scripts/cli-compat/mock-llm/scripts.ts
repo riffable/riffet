@@ -573,6 +573,12 @@ export function registerTckScripts(
       });
     }),
 
+    // 12b. A second process on the same data root while this turn is held open
+    routeByTag('[TCK:shared-root]', () => replyText('TCK_SHARED_ROOT_FIRST_HALF TCK_SHARED_ROOT_SECOND_HALF', {
+      chunkSize: 14,
+      gates: { afterChunk: { index: 1, gate: gate('shared-root:hold') } },
+    })),
+
     // 13a. Interrupt before first token
     routeByTag('[TCK:interrupt-before-first-token]', () => {
       return replyText('TCK_SHOULD_NOT_EMIT_BEFORE_FIRST_TOKEN', {

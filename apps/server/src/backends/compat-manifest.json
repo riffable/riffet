@@ -308,15 +308,15 @@
     },
     "antigravity": {
       "tier": "A",
-      "testedThrough": "1.5.23",
+      "testedThrough": "1.5.25",
       "minimum": "1.5.6",
-      "testedAt": "2026-12-03",
+      "testedAt": "2026-12-07",
       "os": "darwin",
       "mode": "mock-llm",
       "notes": "Baseline matching declared cliVersions (1.5.6..1.5.18) and composer screen fixtures; full scenario matrix awaits unified TCK run.",
       "scenarios": {
-        "probe-basic": { "status": "pass", "note": "version=1.5.23" },
-        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=5523ms" },
+        "probe-basic": { "status": "pass", "note": "version=1.5.25" },
+        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=5554ms" },
         "prewarm-hit-miss": { "status": "not-applicable", "note": "Antigravity does not support prewarm" },
         "basic-turn": { "status": "pass" },
         "multi-turn": { "status": "pass" },
@@ -354,7 +354,8 @@
         "cross-version-resume": { "status": "pass" },
         "skills-discovery": { "status": "pass", "note": "ext=true slash=true" },
         "mcp-tools-audit": { "status": "pass", "note": "tools=18" },
-        "side-chat": { "status": "pass" }
+        "side-chat": { "status": "pass" },
+        "shared-root-no-takeover": { "status": "pass" }
       },
       "vocabulary": ["row:ERROR_MESSAGE","row:GENERIC","row:PLANNER_RESPONSE","row:SYSTEM_MESSAGE","row:USER_INPUT","row:slash_command"]
     },

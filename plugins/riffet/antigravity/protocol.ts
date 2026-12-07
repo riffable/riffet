@@ -10,8 +10,13 @@ export interface AgySnapshot {
   fullyIdle?: boolean;
 }
 export const AGY_PROTOCOL_VERSION = '1.5.6';
-export const AGY_TESTED_VERSION = '1.5.23';
+export const AGY_TESTED_VERSION = '1.5.25';
 export const AGY_STEER_MIN_VERSION = '1.5.18';
+/**
+ * The first version verified not to take over a conversation another live agy process is running in the same
+ * `--gemini_dir`. 1.5.18 resumed it at startup as "interrupted by server restart" and rewrote its trajectory.
+ */
+export const AGY_SHARED_ROOT_MIN_VERSION = '1.5.25';
 export const AGY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const AGY_STEP_LIMIT = 100_000;
 export function agyRecord(value: unknown): value is AgyRecord {

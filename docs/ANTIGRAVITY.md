@@ -220,6 +220,8 @@ Riffet 选择沿用现有模型参数表达，例如 `gemini-3.8-flash[effort=me
 
 2026-11-26 修订：新会话的原生数据根就是提供商的 `sourceDir`（默认 `~/.gemini`），对话写进 agy 自己的 `antigravity-cli/conversations/`，用户自己的 agy 和用量工具都能看到。原先为每个会话复制一份私有根，是因为 `/model`、`/mcp` 等原生命令会写持久配置、Riffet 的 MCP 也只能写进配置文件；现在 Riffet 的选择（模型、模式、审批、信任、自定义模型）都只经本次启动的 `--settings` 和参数传入，`--settings` 只带这些键，其余设置仍由 agy 读用户自己的文件；原生命令产生的持久设置沿 CLI 原生作用域，与用户直接运行 agy 一致（启动参数 `--model` 优先于 `/model` 保存的模型，已实测）。Riffet MCP 放进本会话的桥接插件，只有本进程加载。会话第一次准备时在 `initialized.json` 记下布局：`version: 2` 记录数据根；`version: 1` 是此前的私有根，这些会话继续在 `native/` 上恢复，不迁移。对话位于共享目录后，用户可能在自己的终端里同时 `agy --conversation` 打开同一对话；目前不检查这种外部持有者（Claude Code、Codex 的检查见 [TERMINAL-SESSIONS.md](TERMINAL-SESSIONS.md)）。
 
+2026-12-07 补充：agy 1.5.18 启动时会把同一数据根里 `not_fully_idle` 的对话当作「被服务重启打断」接着跑（日志 `Resuming N conversation(s) interrupted by server restart`），不管它是否正被另一个活着的 agy 进程运行；原进程那一回合随后被改写成 cancelled，审批卡提交时报「题目已更新」。1.5.25 实测不再接管其他进程持有的对话（`cli:compat` 场景 `shared-root-no-takeover`）。因此不改数据根布局；启动时若同一数据根已有其他会话的 agy 在跑、而本机 agy 低于 1.5.25，拒绝启动并提示升级（`launch.ts#assertSharedRootSafe`）。
+
 受管会话以 `--gemini_dir` 指明原生数据根，以 `--add-dir` 加载桥接工作区。不把数据根变成 Agent 工作区。额外工作区仅包含非秘密桥接插件和执行脚本，按会话隔离。会话自己的 endpoint Key、控制 token、投递基线和其他会话数据都不能放进这个可由 Agent 访问的目录。
 
 ```text

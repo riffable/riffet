@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- With agy older than 1.5.25, starting a second Antigravity conversation while another one is running now asks you to update agy. Those versions took over the running conversation, which then ended as cancelled and rejected approval answers as outdated.
 - Triple-clicking a paragraph of narration, or the last paragraph of a reply, now shows the selection toolbar, as dragging across it does (Web).
 - After you send a message or start a conversation, it stays under In progress instead of briefly dropping back to Today between the agent starting and taking the message, and a background page no longer reports it as done in that gap.
 - TRAE CLI now supports gateway routing model source plugins (using the CLI's own login and full model catalog) and in-place cross-model-family provider switching within an active conversation.
