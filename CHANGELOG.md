@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Running Cursor subagents now appear in the conversation sidebar while they are still working, even in workspaces with more than 512 historical Cursor chats, instead of only showing up after they finish.
 - Feishu bot setup now lets you confirm a direct-message sender right in the Web settings before the first owner is bound (instead of copying a bind code) and shows the long-connection checklist step as a pending confirmation. Feishu process messages keep narration, tool calls with structured icons and subagent summaries while omitting raw thinking, and final reply cards show the Agent name, compact token context usage (such as `5.2k/1M` with warning colors above 80%/95%), and a collapsed subagent summary panel when subagents ran.
 - Task statuses are renamed: Watching is now On hold and No longer needed is now Canceled, and the status menu lists the main flow first with On hold and Canceled below a divider. The task board's inbox, On hold section, columns and list groups show their first 10 items, with Show N more to expand (Web, Mac, Android, iPhone).
 - A long prompt shown as a preview, such as the first message of a forked conversation, keeps Show all inside its bubble instead of at the far side of the column, and the button reads Collapse once expanded. Start another conversation from here uses the branch icon, as on Mac (Web).

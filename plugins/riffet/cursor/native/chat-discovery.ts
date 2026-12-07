@@ -24,9 +24,10 @@ export class WorkspaceChatScanner {
         if (!info) return undefined;
         // A chat's metadata only changes when the CLI commits to its store (the database or its WAL),
         // so an untouched store is not reopened: a workspace holds dozens of them, scanned every tick.
+        const mtime = Math.max(info.mtimeMs, wal?.mtimeMs ?? 0);
         const stamp = `${info.mtimeMs}:${info.size}:${wal?.mtimeMs ?? 0}:${wal?.size ?? 0}`;
         const cached = this.chatMetas.get(path);
-        if (cached?.stamp === stamp) return { id, mtime: info.mtimeMs, meta: cached.meta };
+        if (cached?.stamp === stamp) return { id, mtime, meta: cached.meta };
         const reader = new ChatReader(path);
         try {
           const meta = reader.meta();
@@ -34,7 +35,7 @@ export class WorkspaceChatScanner {
           this.chatMetas.delete(path);
           this.chatMetas.set(path, { stamp, meta });
           while (this.chatMetas.size > 1024) this.chatMetas.delete(this.chatMetas.keys().next().value!);
-          return { id, mtime: info.mtimeMs, meta };
+          return { id, mtime, meta };
         } finally { reader.close(); }
       }));
       return chats.filter((item): item is WorkspaceChat => Boolean(item));
@@ -121,10 +122,18 @@ export async function discoverWorkingChat(watch: Watch, session: AgentSessionVie
   let entries: WorkspaceChat[];
   try { entries = await probes.workspaceChats(dir); } catch { return session; }
   const topLevel: Array<{ id: string; mtime: number }> = [];
-  for (const { id, mtime, meta } of entries) {
+  const byId = new Map<string, ChatMeta>();
+  // Insert oldest first so the bounded caches evict stale chats rather than active ones that
+  // happen to sit earlier in `readdir` order.
+  const ordered = [...entries].sort((a, b) => a.mtime - b.mtime);
+  for (const { id, mtime, meta } of ordered) {
+    byId.set(id, meta);
     watch.metas.delete(id);
     watch.metas.set(id, meta);
-    if (meta.subagentInfo?.toolCallId) watch.subagentByToolCallId.set(meta.subagentInfo.toolCallId, id);
+    if (meta.subagentInfo?.toolCallId) {
+      watch.subagentByToolCallId.delete(meta.subagentInfo.toolCallId);
+      watch.subagentByToolCallId.set(meta.subagentInfo.toolCallId, id);
+    }
     if (meta.subagentInfo) continue;
     topLevel.push({ id, mtime });
   }
@@ -149,9 +158,20 @@ export async function discoverWorkingChat(watch: Watch, session: AgentSessionVie
     watch.openStoresKnown = true;
     watch.openStoresAt = Date.now();
     watch.openSubagentCalls = open.flatMap((id) => {
-      const toolCallId = watch.metas.get(id)?.subagentInfo?.toolCallId;
-      return toolCallId ? [toolCallId] : [];
+      const meta = byId.get(id) ?? watch.metas.get(id);
+      if (!meta) return [];
+      // Pin currently open stores at the recency tail so long-running quiet subagents survive the
+      // cache caps and remain resolvable by `rehydrateSubagent`.
+      watch.metas.delete(id);
+      watch.metas.set(id, meta);
+      const toolCallId = meta.subagentInfo?.toolCallId;
+      if (!toolCallId) return [];
+      watch.subagentByToolCallId.delete(toolCallId);
+      watch.subagentByToolCallId.set(toolCallId, id);
+      return [toolCallId];
     });
+    while (watch.metas.size > 512) watch.metas.delete(watch.metas.keys().next().value!);
+    while (watch.subagentByToolCallId.size > 256) watch.subagentByToolCallId.delete(watch.subagentByToolCallId.keys().next().value!);
   } else if (Date.now() - watch.openStoresAt >= OPEN_STORES_GRACE_MS) {
     watch.openStoresKnown = false;
     watch.openSubagentCalls = [];
