@@ -277,6 +277,10 @@ msgstr "Linked servers"
 msgid "产出"
 msgstr "Outputs"
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "仅保存在这个浏览器"
+msgstr "Saved only in this browser"
+
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "仅本机"
@@ -383,6 +387,10 @@ msgstr "Session details and actions"
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
 msgstr "Find in session"
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "会话右侧"
+msgstr "Beside the conversation"
 
 #: src/app/Sidebar.tsx
 #: src/app/team/MemberSidebarSessions.tsx
@@ -1100,6 +1108,10 @@ msgstr "Copy address"
 msgid "复制模型 ID"
 msgstr "Copy model ID"
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "外观"
+msgstr "Appearance"
+
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"
 msgid "外观"
@@ -1375,6 +1387,10 @@ msgstr "Expired"
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "已连接"
 msgstr "Connected"
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "布局"
+msgstr "Layout"
 
 #: src/app/team/ExportMemberDialog.tsx
 msgid "带上的记忆"
@@ -2553,6 +2569,7 @@ msgctxt "session-info-tags"
 msgid "标签"
 msgstr "Tags"
 
+#: src/app/onboarding/Onboarding.tsx
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标签样式"
 msgstr "Tab style"

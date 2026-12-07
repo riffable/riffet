@@ -14,11 +14,14 @@ import { regularProjects } from '@/lib/project-family';
 import { hostInfo } from '@/lib/platform';
 import { cn, errorMessage, tildePath } from '@/lib/utils';
 import { DirectoryPicker } from '../DirectoryPicker';
+import { SessionSideSetting } from '../session/SessionSideSetting';
 import { canAskNotifications, saveNotifications } from '../settings/notifications';
+import { ThemeGallery, ThemeModeChoice } from '../settings/ThemeChoices';
+import { TabStyleSetting } from '../tabs/TabStyleSetting';
 import { useCatalog, useLists, useNav, useSettings, useStores } from '../state/stores';
 
-type Page = 'welcome' | 'agent' | 'project' | 'notify' | 'phone';
-const ORDER: Page[] = ['welcome', 'agent', 'project', 'notify', 'phone'];
+type Page = 'welcome' | 'appearance' | 'agent' | 'project' | 'layout' | 'notify' | 'phone';
+const ORDER: Page[] = ['welcome', 'appearance', 'agent', 'project', 'layout', 'notify', 'phone'];
 
 /** The Agents with a stable one-line install; the server says whether an Agent runs, not how to get it. */
 const INSTALLS: Array<{ id: NativeBackendId; command: string }> = [
@@ -33,9 +36,9 @@ interface Pairing { code: string; expiresAt: number; qr: string }
 
 /**
  * The first-run guide on the web: the whole window, one decision per page (patterns §1.5). The page
- * comes from the server, so there is no server to pick: welcome, Agent, project, notifications, phone. A page is
- * there only while it asks for something; finishing or skipping lands on the new-session page with
- * whatever was decided.
+ * comes from the server, so there is no server to pick: welcome, appearance, Agent, project, layout, notifications,
+ * phone. A page is there only while it asks for something; finishing or skipping lands on the new-session page with
+ * whatever was decided. The two preference pages write where settings does, as they are picked.
  */
 export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, onFinish }: {
   loadBootstrap: () => Promise<unknown>;
@@ -178,11 +181,13 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
 
   const primary = useRef<() => void>(undefined);
   // Return runs the page's main button, except where it already means something (a field, a button, a dialog).
+  // A picked choice (a radio, or a selection button already pressed, like a theme card) has nothing left to do.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target instanceof Element ? event.target : undefined;
-      if (target?.closest('input, textarea, select, a, [role="dialog"]') || (target?.closest('button') && target.getAttribute('role') !== 'radio')) return;
+      const picked = target?.getAttribute('role') === 'radio' || target?.getAttribute('aria-pressed') === 'true';
+      if (target?.closest('input, textarea, select, a, [role="dialog"]') || (target?.closest('button') && !picked)) return;
       if (!primary.current) return;
       event.preventDefault();
       primary.current();
@@ -196,6 +201,10 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
       case 'welcome': {
         primary.current = () => advance('welcome');
         return <WelcomePage onStart={() => advance('welcome')} />;
+      }
+      case 'appearance': {
+        primary.current = () => advance('appearance');
+        return <AppearancePage onContinue={() => advance('appearance')} />;
       }
       case 'agent': {
         if (!backendsRead) { primary.current = undefined; return <div className="grid h-40 place-items-center"><Spinner className="size-5" /></div>; }
@@ -212,6 +221,10 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
           <ProjectPage path={directory?.cwd} opening={opening} error={projectError} onChoose={() => void chooseDirectory()} onSkip={skipProject} onContinue={continueProject} />
           <DirectoryPicker open={browsing} onOpenChange={setBrowsing} initialPath={directory?.cwd} onPick={(path) => void openDirectory(path)} onError={setProjectError} />
         </>;
+      }
+      case 'layout': {
+        primary.current = () => advance('layout');
+        return <LayoutPage onContinue={() => advance('layout')} />;
       }
       case 'notify': {
         primary.current = () => void allowNotifications();
@@ -305,6 +318,36 @@ export function WelcomePage({ onStart }: { onStart: () => void }) {
         <PrimaryAction onClick={onStart}><Trans>开始</Trans></PrimaryAction>
       </div>
     </div>
+  );
+}
+
+/** 明暗 and 配色, applied as they are picked: the guide itself is the preview. */
+export function AppearancePage({ onContinue }: { onContinue: () => void }) {
+  const { t } = useLingui();
+  return (
+    <OnboardingColumn title={t`外观`} subtitle={t`仅保存在这个浏览器`}
+      foot={<PrimaryAction onClick={onContinue}><Trans>继续</Trans></PrimaryAction>}>
+      <ThemeModeChoice size="sm" fill />
+      <ThemeGallery className="mt-2" />
+    </OnboardingColumn>
+  );
+}
+
+/** The tab bar and a wide session's right side, with the thumbnails settings uses. */
+export function LayoutPage({ onContinue }: { onContinue: () => void }) {
+  const { t } = useLingui();
+  return (
+    <OnboardingColumn title={t`布局`} subtitle={t`仅保存在这个浏览器`}
+      foot={<PrimaryAction onClick={onContinue}><Trans>继续</Trans></PrimaryAction>}>
+      <section className="flex flex-col">
+        <h2 className="text-sm font-medium text-fg"><Trans>标签样式</Trans></h2>
+        <TabStyleSetting />
+      </section>
+      <section className="mt-2 flex flex-col">
+        <h2 className="text-sm font-medium text-fg"><Trans>会话右侧</Trans></h2>
+        <SessionSideSetting />
+      </section>
+    </OnboardingColumn>
   );
 }
 

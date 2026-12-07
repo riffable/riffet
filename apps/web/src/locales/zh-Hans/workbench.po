@@ -277,6 +277,10 @@ msgstr "互联机器"
 msgid "产出"
 msgstr "产出"
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "仅保存在这个浏览器"
+msgstr "仅保存在这个浏览器"
+
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "仅本机"
@@ -383,6 +387,10 @@ msgstr "会话信息与操作"
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
 msgstr "会话内查找"
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "会话右侧"
+msgstr "会话右侧"
 
 #: src/app/Sidebar.tsx
 #: src/app/team/MemberSidebarSessions.tsx
@@ -1100,6 +1108,10 @@ msgstr "复制地址"
 msgid "复制模型 ID"
 msgstr "复制模型 ID"
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "外观"
+msgstr "外观"
+
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"
 msgid "外观"
@@ -1375,6 +1387,10 @@ msgstr "已过期"
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "已连接"
 msgstr "已连接"
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "布局"
+msgstr "布局"
 
 #: src/app/team/ExportMemberDialog.tsx
 msgid "带上的记忆"
@@ -2553,6 +2569,7 @@ msgctxt "session-info-tags"
 msgid "标签"
 msgstr "标签"
 
+#: src/app/onboarding/Onboarding.tsx
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标签样式"
 msgstr "标签样式"

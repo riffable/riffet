@@ -277,6 +277,10 @@ msgstr ""
 msgid "产出"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "仅保存在这个浏览器"
+msgstr ""
+
 #: src/app/SessionSearchDialog.tsx
 #: src/app/Sidebar.tsx
 msgid "仅本机"
@@ -382,6 +386,10 @@ msgstr ""
 
 #: src/app/hostShortcuts.ts
 msgid "会话内查找"
+msgstr ""
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "会话右侧"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -1100,6 +1108,10 @@ msgstr ""
 msgid "复制模型 ID"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
+msgid "外观"
+msgstr ""
+
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"
 msgid "外观"
@@ -1374,6 +1386,10 @@ msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "已连接"
+msgstr ""
+
+#: src/app/onboarding/Onboarding.tsx
+msgid "布局"
 msgstr ""
 
 #: src/app/team/ExportMemberDialog.tsx
@@ -2553,6 +2569,7 @@ msgctxt "session-info-tags"
 msgid "标签"
 msgstr ""
 
+#: src/app/onboarding/Onboarding.tsx
 #: src/app/tabs/TabStyleSetting.tsx
 msgid "标签样式"
 msgstr ""

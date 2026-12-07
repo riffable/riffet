@@ -14,9 +14,9 @@ import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, PluginAction, ModelContextWindows, ModelInfo, ModelInputModalities, ModelSourceDescriptor, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource, PluginDescriptor } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconArrowLeft, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
+import { IconArrowLeft, IconCpu, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
+import { EmptyState, Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
 import { backendLabel, backendSelection } from '@/lib/backends';
@@ -469,6 +469,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const sources = plugins ? modelSourcesFor(plugins, backendId, consumes) : undefined;
   const connectableSources = (sources ?? []).filter((entry) => entry.source.role !== 'adapter');
   const canAddProvider = allowsCustomApi || connectableSources.length > 0;
+  const startAdding = () => setAdding({ name: '', source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' });
   const canConfigureSource = canAddProvider || Boolean(open?.modelSource);
   const sourceEntry = (choice: SourceChoice) => sources?.find((entry) => entry.source.id === choice);
   const knownSource = (choice: SourceChoice) => plugins?.flatMap((plugin) => plugin.contributes.modelSources ?? []).find((item) => item.id === choice);
@@ -540,7 +541,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       ) : (
         <SettingsGroup
           title={t`模型提供商`}
-          action={!adding && !detail && canAddProvider && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
+          action={!adding && !detail && canAddProvider && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={startAdding}><IconPlus /><Trans>添加</Trans></Button>}
           loading={loading}
         >
             {loadError && <div role="alert" className="flex items-center gap-3 py-3.5"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
@@ -550,7 +551,9 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
               </SettingsRow>
             )}
             {!loadError && !detail && providers.length === 0 && !adding && (
-              <p className="py-6 text-center text-sm text-fg-3"><Trans>还没有提供商。</Trans></p>
+              <EmptyState icon={<IconCpu />} title={t`还没有提供商`}>
+                {canAddProvider && <Button variant="primary" disabled={busy} onClick={startAdding}><IconPlus /><Trans>添加提供商</Trans></Button>}
+              </EmptyState>
             )}
 
             {!loadError && !adding && !detail && providers.map((provider) => (

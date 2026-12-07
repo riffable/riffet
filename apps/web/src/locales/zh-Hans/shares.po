@@ -284,6 +284,10 @@ msgstr "跟随系统"
 msgid "返回"
 msgstr "返回"
 
+#: src/app/shares/SharesSection.tsx
+msgid "还没有分享"
+msgstr "还没有分享"
+
 #: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "重试"

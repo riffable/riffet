@@ -424,6 +424,10 @@ msgstr "<0>{dateToken}</0> becomes the date and <1>{projectToken}</1> the projec
 msgid "运行时选择"
 msgstr "Choose when running"
 
+#: src/app/automations/AutomationsPage.tsx
+msgid "还没有自动化"
+msgstr "No automations yet"
+
 #: src/app/automations/QuickCreate.tsx
 #: src/app/automations/SendLater.tsx
 msgid "选择时间"

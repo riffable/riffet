@@ -1500,10 +1500,6 @@ msgstr "会话标签页"
 msgid "会话标题"
 msgstr "会话标题"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "会话概览"
-msgstr "会话概览"
-
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "会话视图"
 msgstr "会话视图"
@@ -3416,10 +3412,6 @@ msgstr "图片放大、面板出现"
 msgid "圆桌讨论"
 msgstr "圆桌讨论"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "圆点导航条"
-msgstr "圆点导航条"
-
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "圆环"
@@ -3700,6 +3692,7 @@ msgstr "复述界面"
 
 #: src/app/design/android/PhoneMiniature.tsx
 #: src/app/design/foundations/StatesChapter.tsx
+#: src/app/design/patterns/PagesChapter.tsx
 #: src/app/settings/settingsSections.ts
 msgid "外观"
 msgstr "外观"
@@ -6035,7 +6028,7 @@ msgstr "新建"
 msgid "新建 Webhook"
 msgstr "新建 Webhook"
 
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "新建主题"
 msgstr "新建主题"
@@ -6498,6 +6491,7 @@ msgstr "时间线"
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "明暗"
 msgstr "明暗"
 
@@ -7608,7 +7602,7 @@ msgstr "流式生成"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "浅色"
 msgstr "浅色"
@@ -7725,7 +7719,7 @@ msgstr "深海"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "深色"
 msgstr "深色"
@@ -7759,6 +7753,10 @@ msgstr "添加 {platform} 机器人"
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "添加按键"
 msgstr "添加按键"
+
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "添加提供商"
+msgstr "添加提供商"
 
 #: src/app/settings/LinksSection.tsx
 msgid "添加服务器"
@@ -7975,6 +7973,7 @@ msgstr "生成文件"
 msgid "生成绑定码"
 msgstr "生成绑定码"
 
+#: src/app/settings/DevicesSection.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "生成配对码"
 msgstr "生成配对码"
@@ -8702,10 +8701,6 @@ msgstr "纸张"
 msgid "紫雾"
 msgstr "紫雾"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "线条导航条"
-msgstr "线条导航条"
-
 #: src/app/design/overview/SystemChapter.tsx
 msgid "组"
 msgstr "组"
@@ -8892,7 +8887,7 @@ msgid "编辑"
 msgstr "编辑"
 
 #. placeholder {0}: theme.name
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "编辑“{0}”"
 msgstr "编辑“{0}”"
 
@@ -8900,7 +8895,7 @@ msgstr "编辑“{0}”"
 msgid "编辑中，有未保存的修改"
 msgstr "编辑中，有未保存的修改"
 
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "编辑主题"
 msgstr "编辑主题"
@@ -9775,7 +9770,7 @@ msgstr "跟随界面主题"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "跟随系统"
 msgstr "跟随系统"
 
@@ -10032,6 +10027,10 @@ msgstr "还有 {0} 处问题…"
 msgid "还没有 Webhook"
 msgstr "还没有 Webhook"
 
+#: src/app/settings/LinksSection.tsx
+msgid "还没有互联的服务器"
+msgstr "还没有互联的服务器"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "还没有人"
 msgstr "还没有人"
@@ -10045,12 +10044,9 @@ msgid "还没有投递"
 msgstr "还没有投递"
 
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "还没有提供商"
 msgstr "还没有提供商"
-
-#: src/app/settings/BackendProfilesSection.tsx
-msgid "还没有提供商。"
-msgstr "还没有提供商。"
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/ListsChapter.tsx

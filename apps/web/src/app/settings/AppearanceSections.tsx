@@ -2,10 +2,9 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { i18n } from '@lingui/core';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { APPEARANCE_DEFAULT, CODE_THEME_AUTO, isKnownCodeThemeId, parseCodeThemeSelection, type AppearanceCatalog } from '@contracts';
-import { IconCheck, IconPencilLine, IconPlus, IconSquareTerminal } from '@/components/icons';
+import { IconSquareTerminal } from '@/components/icons';
 import { AppIconTile, BrandMark } from '@/components/BrandMark';
 import { AppearanceBackdrop } from '@/components/appearance-backdrop';
-import { ThemeSwatch } from '@/components/theme-swatch';
 import { Button } from '@/components/ui/button';
 import { Badge, Select, Segmented } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
@@ -16,7 +15,7 @@ import { BUILTIN_CODE_THEMES } from '@/lib/code-themes.generated';
 import { promptDialog } from '@/lib/dialogs';
 import { setDisplaySettings, TERMINAL_FONT_PRESETS, useDisplaySettings, type CornerStyle, type Density, type TextSize } from '@/lib/display-settings';
 import { cachedHighlight, highlightCode } from '@/lib/highlight';
-import { setThemeId, setThemeMode, useTheme, type ThemeMode } from '@/lib/theme';
+import { useTheme } from '@/lib/theme';
 import { localizedText } from '@/lib/plugins';
 import { isCustomThemeId, syncThemeLibrary, useCurrentThemeLibrary, useThemeOptions } from '@/lib/theme-library';
 import { type ThemeDefinition } from '@/lib/themes';
@@ -24,41 +23,10 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { PermissionGlyph, setPermissionIconStyle, usePermissionIconStyle, type PermissionIconStyle, type PermissionTier } from '../session/ApprovalPicker';
 import { SettingsGroup as Group, SettingsRow as Row } from './SettingsLayout';
+import { ThemeGallery, ThemeModeChoice } from './ThemeChoices';
 
 const ThemeEditor = lazy(() => import('./ThemeEditor').then((module) => ({ default: module.ThemeEditor })));
 type ThemeEditorTarget = import('./ThemeEditor').ThemeEditorTarget;
-
-/**
- * One palette in the gallery. The swatch is the shared `ThemeSwatch`, which paints the real theme
- * rather than a copied colour — see that component for why that is possible. A custom theme also
- * carries its edit button, beside the card rather than inside it so both stay real buttons.
- */
-function ThemeCard({ theme, selected, onSelect = () => setThemeId(theme.id), onEdit }: { theme: Pick<ThemeDefinition, 'id' | 'name'>; selected: boolean; onSelect?: () => void; onEdit?: () => void }) {
-  const { t } = useLingui();
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-pressed={selected}
-        className={cn(
-          'flex min-h-11 w-full items-center gap-3 rounded-container border px-2.5 py-2 text-left transition-colors',
-          selected ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover',
-          onEdit && 'pr-10',
-        )}
-      >
-        <ThemeSwatch id={theme.id} />
-        <span className="min-w-0 truncate text-sm font-medium text-fg">{theme.name}</span>
-        {selected && <IconCheck className="ml-auto size-4 shrink-0 text-accent" />}
-      </button>
-      {onEdit && (
-        <Tip label={t`编辑主题`}>
-          <Button size="icon-sm" variant="quiet" aria-label={t`编辑“${theme.name}”`} className="absolute top-1/2 right-1.5 -translate-y-1/2" onClick={onEdit}><IconPencilLine /></Button>
-        </Tip>
-      )}
-    </div>
-  );
-}
 
 /** The choices of one appearance slot, led by the host's own. */
 function AppearanceChoice({ label, items, value, onChange }: { label: string; items: ReadonlyArray<{ id: string; title: Record<string, string> }>; value: string | undefined; onChange: (id: string) => void }) {
@@ -185,7 +153,7 @@ function PermissionIconPreview({ style }: { style: PermissionIconStyle }) {
 /** 主题: light or dark, the palette, and the shared library of custom themes. */
 export function ThemeSection() {
   const { t } = useLingui();
-  const { mode, themeId, paletteKey } = useTheme();
+  const { themeId, paletteKey } = useTheme();
   const display = useDisplaySettings();
   const { catalog, selection, effective } = useAppearance();
   const plugins = palettesOf(catalog);
@@ -210,7 +178,7 @@ export function ThemeSection() {
     <div className="flex min-w-0 flex-col gap-6">
       <Group title={t`显示`} action={<span className="text-2xs text-fg-4"><Trans>仅保存在这个浏览器</Trans></span>}>
         <Row title={t`明暗`}>
-          <Segmented<ThemeMode> size="xs" value={mode} onChange={setThemeMode} ariaLabel={t`明暗`} options={[{ value: 'system', label: t`跟随系统` }, { value: 'light', label: t`浅色` }, { value: 'dark', label: t`深色` }]} />
+          <ThemeModeChoice />
         </Row>
       </Group>
       {catalog && (catalog.presets.length > 0 || catalog.backgrounds.length > 0 || (catalog.logos?.length ?? 0) > 0) && <Group>
@@ -225,20 +193,7 @@ export function ThemeSection() {
         </Row>}
       </Group>}
       <Group title={t`配色`}>
-        <div className="grid grid-cols-2 gap-2 pt-3.5 pb-2 max-md:grid-cols-1">
-          {themes.map((theme) => <ThemeCard key={theme.id} theme={theme} selected={!paletteKey && theme.id === themeId} onEdit={theme.builtin ? undefined : () => openEditor({ edit: theme.id })} />)}
-          {/* A plugin's palette sits among the themes without replacing the one chosen above. */}
-          {plugins.map(({ palette, key }) => <ThemeCard key={key} theme={{ id: key, name: localizedText(palette.title) ?? palette.id }} selected={paletteKey === key} onSelect={() => selectAppearanceItem('palette', palette.id)} />)}
-          {/* A new theme starts from the one on screen: pick the closest, then reshape it. */}
-          <button
-            type="button"
-            onClick={() => openEditor({ from: paletteKey ?? themeId })}
-            className="flex min-h-11 items-center gap-3 rounded-container border border-dashed border-line-strong px-2.5 py-2 text-left text-sm text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-          >
-            <span className="flex h-6 w-9 shrink-0 items-center justify-center"><IconPlus className="size-4" /></span>
-            <Trans>新建主题</Trans>
-          </button>
-        </div>
+        <ThemeGallery className="pt-3.5 pb-2" onEdit={(id) => openEditor({ edit: id })} onCreate={() => openEditor({ from: paletteKey ?? themeId })} />
         {/* Upstream credits sit under the gallery rather than in the cards, so every card is one line. */}
         {credits && <p className="pb-3.5 text-xs text-fg-3"><Trans>配色来源：{credits}</Trans></p>}
       </Group>

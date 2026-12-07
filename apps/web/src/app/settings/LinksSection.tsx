@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
-import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
+import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconLink, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { EmptyState, Field, Input, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
@@ -65,6 +65,7 @@ export function LinksSection() {
   return <div className="flex flex-col gap-6">
     <FeedbackNotice scope="links" message={actionError || error} tone="danger" />
     {self && <SelfServerGroup self={self} busy={busy === 'self'} onSave={(name) => void run('self', () => api.updateSelfLinkName(name), t`无法保存服务器名称`)} />}
+    {links.length === 0 && <EmptyState icon={<IconLink />} title={t`还没有互联的服务器`} />}
     {links.map((link) => <LinkGroup key={link.serverId} link={link} busy={busy === link.serverId}
       onInbound={(inbound) => void run(link.serverId, () => api.updateLink(link.serverId, { inbound }), t`无法保存`)}
       onEdit={() => setEditing(link)}

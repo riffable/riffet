@@ -1500,10 +1500,6 @@ msgstr "Conversation tabs"
 msgid "会话标题"
 msgstr "Session titles"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "会话概览"
-msgstr "Session overview"
-
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "会话视图"
 msgstr "Session views"
@@ -3416,10 +3412,6 @@ msgstr "Images zooming in, panels appearing"
 msgid "圆桌讨论"
 msgstr "Roundtable"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "圆点导航条"
-msgstr "Dot rail"
-
 #: src/app/design/foundations/IconChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
 msgid "圆环"
@@ -3700,6 +3692,7 @@ msgstr "Repeating the interface"
 
 #: src/app/design/android/PhoneMiniature.tsx
 #: src/app/design/foundations/StatesChapter.tsx
+#: src/app/design/patterns/PagesChapter.tsx
 #: src/app/settings/settingsSections.ts
 msgid "外观"
 msgstr "Appearance"
@@ -6035,7 +6028,7 @@ msgstr "New"
 msgid "新建 Webhook"
 msgstr "New webhook"
 
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "新建主题"
 msgstr "New theme"
@@ -6498,6 +6491,7 @@ msgstr "Timeline"
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "明暗"
 msgstr "Color mode"
 
@@ -7608,7 +7602,7 @@ msgstr "Streaming"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "浅色"
 msgstr "Light"
@@ -7725,7 +7719,7 @@ msgstr "Abyss"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "深色"
 msgstr "Dark"
@@ -7759,6 +7753,10 @@ msgstr "Add {platform} bot"
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "添加按键"
 msgstr "Add keys"
+
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "添加提供商"
+msgstr "Add provider"
 
 #: src/app/settings/LinksSection.tsx
 msgid "添加服务器"
@@ -7975,6 +7973,7 @@ msgstr "Generated files"
 msgid "生成绑定码"
 msgstr "Generate code"
 
+#: src/app/settings/DevicesSection.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "生成配对码"
 msgstr "Generate pairing code"
@@ -8702,10 +8701,6 @@ msgstr "Paper"
 msgid "紫雾"
 msgstr "Mist"
 
-#: src/app/settings/ViewsSection.tsx
-msgid "线条导航条"
-msgstr "Line rail"
-
 #: src/app/design/overview/SystemChapter.tsx
 msgid "组"
 msgstr "Combine shortcuts with the name on icon-only buttons; use Kbd in lists and shortcutLabel in text."
@@ -8892,7 +8887,7 @@ msgid "编辑"
 msgstr "Edit"
 
 #. placeholder {0}: theme.name
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "编辑“{0}”"
 msgstr "Edit \"{0}\""
 
@@ -8900,7 +8895,7 @@ msgstr "Edit \"{0}\""
 msgid "编辑中，有未保存的修改"
 msgstr "Editing, with unsaved changes"
 
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "编辑主题"
 msgstr "Edit theme"
@@ -9775,7 +9770,7 @@ msgstr "Follow theme"
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
 #: src/app/design/patterns/FormsChapter.tsx
-#: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/ThemeChoices.tsx
 msgid "跟随系统"
 msgstr "System"
 
@@ -10032,6 +10027,10 @@ msgstr "{0, plural, one {# more issue…} other {# more issues…}}"
 msgid "还没有 Webhook"
 msgstr "No webhooks yet"
 
+#: src/app/settings/LinksSection.tsx
+msgid "还没有互联的服务器"
+msgstr "No linked servers yet"
+
 #: src/app/settings/channels/BotDetail.tsx
 msgid "还没有人"
 msgstr "No one yet"
@@ -10045,12 +10044,9 @@ msgid "还没有投递"
 msgstr "No deliveries yet"
 
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "还没有提供商"
 msgstr "No providers yet"
-
-#: src/app/settings/BackendProfilesSection.tsx
-msgid "还没有提供商。"
-msgstr "No providers yet."
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/ListsChapter.tsx

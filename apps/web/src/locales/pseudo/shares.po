@@ -284,6 +284,10 @@ msgstr ""
 msgid "返回"
 msgstr ""
 
+#: src/app/shares/SharesSection.tsx
+msgid "还没有分享"
+msgstr ""
+
 #: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "重试"

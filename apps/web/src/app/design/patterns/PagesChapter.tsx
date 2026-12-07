@@ -8,7 +8,7 @@ import { DEFAULT_CONTENT_WIDTH, MAX_CONTENT_WIDTH, MIN_CONTENT_WIDTH } from '@/l
 import { cn } from '@/lib/utils';
 import { COLUMN_GUTTER_TOTAL } from '../../session/ContentWidthHandle';
 import { PANEL_DEFAULT, panelDockMinWidth, SIDEBAR_DEFAULT } from '../../state/uiStore';
-import { AgentChoicePage, AgentMissingPage, OnboardingFrame, PhonePage, ProjectPage, WelcomePage } from '../../onboarding/Onboarding';
+import { AgentChoicePage, AgentMissingPage, AppearancePage, LayoutPage, OnboardingFrame, PhonePage, ProjectPage, WelcomePage } from '../../onboarding/Onboarding';
 import { WorkItemCard } from '../../work-items/WorkItemCard';
 import { WorkItemOverview } from '../../work-items/WorkItemOverview';
 import { viewWorkItems } from '../../work-items/model';
@@ -253,7 +253,7 @@ function SettingsSketch() {
 const sampleAgent = (backendId: NativeBackendId, label: string, available: boolean, extra: Partial<NativeBackendCatalogEntry> = {}) =>
   ({ backendId, label, available, profiles: [], models: [], capabilities: {}, ...extra }) as unknown as NativeBackendCatalogEntry;
 
-type GuidePage = 'welcome' | 'agents' | 'missing' | 'project' | 'phone';
+type GuidePage = 'welcome' | 'appearance' | 'agents' | 'missing' | 'project' | 'layout' | 'phone';
 
 /** The first-run guide's pages, drawn with the guide's own components and sample data. */
 function FirstRun() {
@@ -266,22 +266,26 @@ function FirstRun() {
     sampleAgent('cursor', 'Cursor', false, { needsLogin: true }),
   ];
   const missing = [sampleAgent('claude', 'Claude Code', false), sampleAgent('codex', 'Codex', false)];
-  const index = page === 'welcome' ? 0 : page === 'project' ? 2 : page === 'phone' ? 3 : 1;
+  const index = ({ welcome: 0, appearance: 1, agents: 2, missing: 2, project: 3, layout: 4, phone: 5 } satisfies Record<GuidePage, number>)[page];
   const none = () => undefined;
   return (
     <div className="flex flex-col gap-3">
       <Segmented ariaLabel={t`页`} size="xs" value={page} onChange={setPage} className="self-start" options={[
         { value: 'welcome', label: t`欢迎` },
+        { value: 'appearance', label: t`外观` },
         { value: 'agents', label: 'Agent' },
         { value: 'missing', label: t`没有 Agent` },
         { value: 'project', label: t`项目` },
+        { value: 'layout', label: t`布局` },
         { value: 'phone', label: t`手机` },
       ]} />
       <Frame>
-        <OnboardingFrame className="h-160" segments={3} index={index} onBack={index > 1 ? none : undefined} onSkip={none}>
+        <OnboardingFrame className="h-160" segments={5} index={index} onBack={index > 1 ? none : undefined} onSkip={none}>
           {page === 'welcome' && <WelcomePage key="welcome" onStart={none} />}
           {page === 'agents' && <AgentChoicePage agents={agents} value={agent} onChange={setAgent} onContinue={none} />}
           {page === 'missing' && <AgentMissingPage agents={missing} rechecking={false} onRecheck={none} />}
+          {page === 'appearance' && <AppearancePage onContinue={none} />}
+          {page === 'layout' && <LayoutPage onContinue={none} />}
           {page === 'project' && <ProjectPage path="~/code/kiln" opening={false} onChoose={none} onSkip={none} onContinue={none} />}
           {page === 'phone' && <PhonePage pairing={undefined} paired={undefined} onLater={none} onDone={none} />}
         </OnboardingFrame>

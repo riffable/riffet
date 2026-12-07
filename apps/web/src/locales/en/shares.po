@@ -284,6 +284,10 @@ msgstr "System"
 msgid "返回"
 msgstr "Back"
 
+#: src/app/shares/SharesSection.tsx
+msgid "还没有分享"
+msgstr "No shares yet"
+
 #: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "重试"

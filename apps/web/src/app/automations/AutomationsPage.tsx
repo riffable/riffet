@@ -244,6 +244,8 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
             onError={onError}
           />
 
+          {empty && <EmptyState className="py-6" icon={<IconCalendarClock />} title={t`还没有自动化`} />}
+
           {upcoming.length > 0 && (
             <Section title={t`即将运行`}>
               <div className={listClass}>

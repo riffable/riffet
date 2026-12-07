@@ -310,6 +310,10 @@ msgstr ""
 msgid "总 token"
 msgstr ""
 
+#: src/app/stats/StatsPage.tsx
+msgid "所选范围内没有数据"
+msgstr ""
+
 #: src/app/stats/AreaChart.tsx
 msgid "拆分"
 msgstr ""
@@ -600,7 +604,7 @@ msgid "还没有可拆解的 Token 数据"
 msgstr ""
 
 #: src/app/stats/StatsPage.tsx
-msgid "还没有可统计的会话。缺失的指标显示为「—」，不是 0。"
+msgid "还没有可统计的会话"
 msgstr ""
 
 #: src/app/stats/SplitBars.tsx

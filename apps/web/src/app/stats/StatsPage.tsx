@@ -1,14 +1,14 @@
 import { memo, useMemo } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { StatsRunRow } from '@contracts';
-import { IconCircleAlert, IconRefreshCw } from '@/components/icons';
+import { IconChartColumn, IconCircleAlert, IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/controls';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { Skeleton } from '@/components/ui/skeleton';
 import { exportStats } from '@/lib/api';
 import { formatTimestamp } from '@/lib/stats-format';
-import { clientTimeZone, previousWindowLabel, resolveWindow, statsFilterKey, statsFilterParams, windowLabel, type StatsUiState } from '@/lib/stats-query';
+import { clientTimeZone, defaultStatsUi, previousWindowLabel, resolveWindow, statsFilterKey, statsFilterParams, windowLabel, type StatsUiState } from '@/lib/stats-query';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
 import { AreaChart } from './AreaChart';
@@ -65,7 +65,10 @@ export const StatsPage = memo(function StatsPage({ state, sidebarCollapsed, onSt
       toast.error(errorMessage(reason, t`导出失败`));
     });
   };
-  const empty = dashboard && dashboard.summary.current.runs === 0 && dashboard.summary.current.sessions === 0 && dashboard.series.points.length === 0;
+  // The series carries a zero point per day, so emptiness is read from the window's totals.
+  const empty = dashboard && dashboard.summary.current.runs === 0 && dashboard.summary.current.sessions === 0;
+  const fallback = defaultStatsUi();
+  const filtered = state.preset !== fallback.preset || state.backends.length + state.models.length + state.projects.length > 0;
   const period = windowLabel(state, new Date());
   // Read again whenever the filter window changes.
   const filterKey = statsFilterKey(state);
@@ -103,7 +106,7 @@ export const StatsPage = memo(function StatsPage({ state, sidebarCollapsed, onSt
         renderMessage={(message, current) => current ? <Trans>{message.text}，仍显示上次的数据。</Trans> : message.text} />
       {dashboard && series && (
         <HighlightProvider>
-          {empty && <p className="rounded-card border border-line bg-subtle px-4 py-3 text-sm text-fg-3"><Trans>还没有可统计的会话。缺失的指标显示为「—」，不是 0。</Trans></p>}
+          {empty ? <EmptyState className="py-16" icon={<IconChartColumn />} title={filtered ? t`所选范围内没有数据` : t`还没有可统计的会话`} /> : <>
           <NorthStar window={northWindow} timeZone={clientTimeZone()} />
           <KpiCards summary={dashboard.summary} series={series} compareLabel={compare} />
           <div className="grid items-stretch gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,0.8fr)]">
@@ -147,6 +150,7 @@ export const StatsPage = memo(function StatsPage({ state, sidebarCollapsed, onSt
             onRetry={data.retryRuns}
             onOpen={onOpenSession}
           />
+          </>}
         </HighlightProvider>
       )}
     </PageScaffold>

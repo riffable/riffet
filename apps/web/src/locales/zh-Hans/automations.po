@@ -424,6 +424,10 @@ msgstr "运行时 <0>{dateToken}</0> 替换为当天日期，<1>{projectToken}</
 msgid "运行时选择"
 msgstr "运行时选择"
 
+#: src/app/automations/AutomationsPage.tsx
+msgid "还没有自动化"
+msgstr "还没有自动化"
+
 #: src/app/automations/QuickCreate.tsx
 #: src/app/automations/SendLater.tsx
 msgid "选择时间"

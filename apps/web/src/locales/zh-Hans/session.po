@@ -529,6 +529,10 @@ msgstr "任务失败"
 msgid "会话"
 msgstr "会话"
 
+#: src/app/session/SessionSideSetting.tsx
+msgid "会话右侧"
+msgstr "会话右侧"
+
 #: src/app/model-chat/ModelChatSession.tsx
 msgid "会话已归档"
 msgstr "会话已归档"
@@ -546,6 +550,7 @@ msgid "会话暂时无法读取，请重试"
 msgstr "会话暂时无法读取，请重试"
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/SessionSideSetting.tsx
 msgid "会话概览"
 msgstr "会话概览"
 
@@ -1066,6 +1071,10 @@ msgstr "图片超过 10 MB，无法收藏"
 #: src/app/session/MermaidDiagram.tsx
 msgid "图表无法渲染，已保留源码"
 msgstr "图表无法渲染，已保留源码"
+
+#: src/app/session/SessionSideSetting.tsx
+msgid "圆点导航条"
+msgstr "圆点导航条"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "在 Finder 中显示"
@@ -2556,6 +2565,10 @@ msgstr "约 {0} tok"
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "纯文本"
 msgstr "纯文本"
+
+#: src/app/session/SessionSideSetting.tsx
+msgid "线条导航条"
+msgstr "线条导航条"
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "终端"
