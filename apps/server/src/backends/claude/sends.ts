@@ -95,6 +95,7 @@ export interface ClaudeSendsDeps {
   inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState;
   observeSurface(surface: ClaudeScreenState): void;
   logSurface(op: 'send', reason: string, surface: ClaudeScreenState): void;
+  recordReceiptOrphan(): void;
   noteActivity(): void;
   ownPublishedTurn(promptId: string | undefined, runId: string): void;
   refreshTranscript(follow?: boolean): Promise<void>;
@@ -112,6 +113,7 @@ export class ClaudeSends {
    * the message back into its input box; seeing one of these there is how a stale message is told from a draft.
    */
   private readonly recentSends: PendingSend[] = [];
+  private readonly orphanedReceipts = new WeakSet<PendingSend>();
   /** Commands whose Run already got its terminal event, so a second cause for the same end says nothing. */
   readonly closedCommands = new Set<string>();
   /** Prompt ids the hook has announced: a send claims the first one it has not seen. */
@@ -368,6 +370,7 @@ export class ClaudeSends {
       if (promptId !== undefined) {
         if (this.seenPromptIds.has(promptId)) return undefined;
         if (promptConsistent(prompt, send)) return send;
+        if (send.submittedAt !== undefined && !send.command) this.recordReceiptOrphan(send.runId);
         console.warn('[riffet] claude: the first prompt after dispatch does not read as the message sent; left unclaimed', {
           session: this.deps.session().id, promptId, commandId: send.commandId, ...promptDiffSummary(send.text, prompt),
         });
@@ -404,6 +407,16 @@ export class ClaudeSends {
     send.received = true;
     send.queued = event.nativeId.includes(':queue:');
     if (!send.queued) this.bindWebTurn(send, event.nativeTurnId);
+  }
+
+  /** A mismatched hook and a later handoff can describe the same live send. */
+  recordReceiptOrphan(runId: string): void {
+    const send = this.recentSends.find(item => item.runId === runId);
+    if (send) {
+      if (this.orphanedReceipts.has(send)) return;
+      this.orphanedReceipts.add(send);
+    }
+    this.deps.recordReceiptOrphan();
   }
 
   /** A manual compaction hook confirms the CLI took the input before its boundary is written. */

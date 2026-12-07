@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
+import { recordCompatSignal } from '../../compat-signals.js';
 import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
@@ -201,6 +202,7 @@ export class ClaudeSessionRuntime {
       inspect: (...args) => this.watch.inspect(...args),
       observeSurface: (...args) => this.observeSurface(...args),
       logSurface: (...args) => this.logSurface(...args),
+      recordReceiptOrphan: () => recordCompatSignal(backendId, 'receipt-orphan', this.binding.cliVersion),
       noteActivity: (...args) => this.noteActivity(...args),
       ownPublishedTurn: (...args) => this.ownPublishedTurn(...args),
       refreshTranscript: (...args) => this.reads.refreshTranscript(...args),
@@ -382,6 +384,11 @@ export class ClaudeSessionRuntime {
   private logSurface(op: SurfaceOperation, reason: string, surface = this.boundSurface()): void {
     if (this.surfaceDecisions.get(op) === reason) return;
     this.surfaceDecisions.set(op, reason);
+    // One decision can describe both an unknown surface and its effect on a config change.
+    if (reason === 'surface_unknown' || reason === 'background_unknown') {
+      recordCompatSignal(backendId, 'surface-unknown', this.binding.cliVersion);
+    }
+    if (op === 'reconfigure') recordCompatSignal(backendId, 'reconfigure-blocked', this.binding.cliVersion);
     let session = this.session;
     try { session = this.host.getSession(session.id); } catch { /* Closing runtimes still log their last binding. */ }
     console.info(`[claude-surface] ${JSON.stringify({
@@ -928,6 +935,7 @@ export class ClaudeSessionRuntime {
     if (typeof event.data.commandId === 'string') this.sends.settleReceipt(event.data.commandId, event);
   }
   deliveredPromptId(commandId: string): string | undefined { return this.sends.deliveredPromptId(commandId); }
+  recordReceiptOrphan(runId: string): void { this.sends.recordReceiptOrphan(runId); }
   /** The send in flight, as the tests read it. */
   get pendingSend(): PendingSend | undefined { return this.sends.pendingSend; }
 

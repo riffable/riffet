@@ -875,9 +875,16 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       else await transcript?.drain(sessionId, { deliver: true });
       const current = host.getSession(sessionId);
       if (this.closing || this.runtimes.get(sessionId) !== runtime || current.nativeSessionId !== runtime.nativeSessionId) return;
+      // Only count Runs the handoff actually releases, after the old transcript had its last chance to claim them.
+      const unreceipted = new Set(host.listRuns?.(sessionId).filter(({ native }) => native?.backendId === backendId
+        && native.nativeSessionId === runtime.nativeSessionId && native.delivery === 'uncertain'
+        && !native.nativeMessageId && !native.queueReleasedAt && !native.slashCommand).map(run => run.id));
       this.creating.delete(sessionId);
       const retiring = this.dispose(host, sessionId);
       const next = host.setNativeSessionId(sessionId, nextId, [...current.previousNativeSessionIds ?? [], runtime.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS));
+      if (unreceipted.size) for (const run of host.listRuns?.(sessionId) ?? []) {
+        if (unreceipted.has(run.id) && run.native?.queueReleasedAt && !run.native.nativeMessageId) runtime.recordReceiptOrphan(run.id);
+      }
       // A terminal-only conversation can have no watcher. Register its next hook route before answering Claude.
       const [, replacement] = await Promise.all([retiring, this.ensureRuntime(host, next, project, profile, false)]);
       return replacement;

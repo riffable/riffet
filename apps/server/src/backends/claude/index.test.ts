@@ -13,6 +13,7 @@ import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding, NativeInteractionReceipt, NativePtyLaunchSpec,
 } from '../types.js';
 import { activityOfEvent } from '../../journal/activity.js';
+import { closeCompatSignals, configureCompatSignals, flushCompatSignals, readCompatSignals } from '../../compat-signals.js';
 import { JournalFeed } from '../../journal/feed.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { Journal } from '../../journal/journal.js';
@@ -60,6 +61,16 @@ beforeAll(async () => {
 });
 
 const cleaning: Array<() => Promise<void>> = [];
+
+async function collectCompatSignals() {
+  const dir = await mkdtemp(join(root, 'compat-'));
+  configureCompatSignals(dir);
+  cleaning.push(async () => { closeCompatSignals(dir); });
+  return () => {
+    flushCompatSignals();
+    return readCompatSignals(dir);
+  };
+}
 
 afterEach(async () => {
   for (const clean of cleaning.splice(0)) await clean();
@@ -1911,6 +1922,7 @@ describe('Claude sending into the composer', () => {
   });
 
   it('drains the old transcript for a durable receipt before binding a terminal /clear', async () => {
+    const signals = await collectCompatSignals();
     const h = await makeHarness();
     const opened = await h.open();
     await h.deliverSessionStart('default');
@@ -1926,7 +1938,22 @@ describe('Claude sending into the composer', () => {
         attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() - 1_000 },
       },
     };
-    h.host.listRuns = () => [run];
+    await appendRows(h, { ...humanRow('clear-old-prompt', prompt), uuid: 'clear-old-user', timestamp: new Date().toISOString() });
+    const afterPrompt = await stat(h.transcriptPath);
+    const missed: Run = {
+      ...run, id: 'clear-missed-run', commandId: 'clear-missed-command', prompt: 'message without a receipt',
+      native: { ...run.native!, input: { text: 'message without a receipt', attachmentIds: [], context: [] },
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: opened.nativeSessionId, inode: file.ino, offset: afterPrompt.size }) },
+    };
+    h.host.listRuns = () => [run, missed];
+    const bind = h.host.setNativeSessionId;
+    h.host.setNativeSessionId = (...args) => {
+      const next = bind(...args);
+      for (const { native } of [run, missed]) {
+        if (native?.delivery === 'uncertain' && !native.nativeMessageId) native.queueReleasedAt = new Date().toISOString();
+      }
+      return next;
+    };
     const journal = new Journal(new DatabaseSync(':memory:'));
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => { ingest.close(); });
@@ -1935,6 +1962,8 @@ describe('Claude sending into the composer', () => {
       if (event.type !== 'native_input_receipt') return;
       expect(h.getSession().nativeSessionId).toBe(opened.nativeSessionId);
       receipts.push(event);
+      run.native!.nativeMessageId = event.nativeId;
+      run.native!.delivery = 'observed';
     };
     const drain = vi.fn((id: string) => ingest.drain(id));
     h.host.journal = journal;
@@ -1943,7 +1972,6 @@ describe('Claude sending into the composer', () => {
       drain, endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
       wake: () => undefined, withSource: (id, task) => ingest.control(id, task),
     };
-    await appendRows(h, { ...humanRow('clear-old-prompt', prompt), uuid: 'clear-old-user', timestamp: new Date().toISOString() });
     const next = randomUUID();
     await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: next, riffet_owner: session.id,
       transcript_path: join(dirname(h.transcriptPath), next + '.jsonl') });
@@ -1952,6 +1980,9 @@ describe('Claude sending into the composer', () => {
     expect(h.getSession()).toMatchObject({ nativeSessionId: next, previousNativeSessionIds: [opened.nativeSessionId], terminalId: opened.terminalId });
     expect(h.control.pastes).toEqual([]);
     expect(h.control.keys).toEqual([]);
+    expect(signals().filter(signal => signal.kind === 'receipt-orphan')).toEqual([
+      expect.objectContaining({ cliVersion: '2.1.252', count: 1 }),
+    ]);
   });
 
   it('holds the Enter until the composer shows the paste', async () => {
@@ -2173,6 +2204,7 @@ describe('Claude status while a turn runs', () => {
   });
 
   it('claims a fenced send wrapped with IDE metadata and escaped pasted_content tags, but rejects near-match or shortened manual prompts', async () => {
+    const signals = await collectCompatSignals();
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
@@ -2186,6 +2218,7 @@ describe('Claude status while a turn runs', () => {
       commitDispatchFence: () => ({} as Run),
     });
     expect(h.control.keys).toContainEqual(['Enter']);
+    expect(signals()).toEqual([]);
     const runtime = (h.adapter as unknown as { runtimes: Map<string, { deliveredPromptId(commandId: string): string | undefined }> }).runtimes.get(session.id)!;
 
     // A near-match manual prompt differing by a single character (A -> B) must NOT be misbound.
@@ -2211,6 +2244,7 @@ describe('Claude status while a turn runs', () => {
     });
     expect(runtime.deliveredPromptId('command-escaped-paste')).toBe('prompt-escaped-paste');
     expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-escaped-paste' });
+    expect(signals()).toEqual([expect.objectContaining({ kind: 'receipt-orphan', cliVersion: '2.1.252', count: 1 })]);
   });
 
   it('does not call a turn finished when the Stop of an earlier prompt arrives while the next one is already running', async () => {
@@ -2460,6 +2494,32 @@ describe('Claude sending while background work is tracked', () => {
     input: { text: prompt, attachmentIds: [], context: [] },
     config: { mode: 'agent' },
     commitDispatchFence: () => ({} as Run),
+  });
+
+  it('counts an unknown reconfigure surface once while repeated observations report the same block', async () => {
+    const signals = await collectCompatSignals();
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; refreshStatus(): void }> }).runtimes.get(session.id)!;
+    await runtime.refreshScreenState();
+    h.store.update({ configPending: true });
+    h.terminals.screens.set(session.terminalId!, BARE_SCREEN);
+    for (let poll = 0; poll < 3; poll++) {
+      await runtime.refreshScreenState();
+      runtime.refreshStatus();
+    }
+    expect(signals()).toHaveLength(2);
+    expect(signals()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'surface-unknown', cliVersion: '2.1.252', count: 1 }),
+      expect.objectContaining({ kind: 'reconfigure-blocked', cliVersion: '2.1.252', count: 1 }),
+    ]));
+
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'));
+    await runtime.refreshScreenState();
+    expect(signals().find(signal => signal.kind === 'reconfigure-blocked')?.count).toBe(2);
+    expect(signals().find(signal => signal.kind === 'surface-unknown')?.count).toBe(1);
   });
 
   it('writes straight away while only background agents run, and reports the session idle', async () => {

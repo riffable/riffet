@@ -253,7 +253,8 @@ describe('Glasspane Phase 2', () => {
       composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
       terminalId: () => terminal.id, blocksSend: () => false, inspect: frame => ({ ...claudeSurface(frame), epoch: 1, terminalId: terminal.id }) as never,
-      observeSurface: () => undefined, logSurface: () => undefined, refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
+      observeSurface: () => undefined, logSurface: () => undefined, recordReceiptOrphan: () => undefined,
+      refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
       schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
       stopLateTurn: async () => undefined, untestedVersion: async () => 'unverified version', waitUntil: async () => false,
     });

@@ -11,8 +11,12 @@ import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
  * - `screen-drift`: a draft read from the screen differed from the text the transcript then recorded.
  * - `conservative-hold`: an untested version made Riffet hand a multi-step screen action to the terminal.
  * - `delivery-uncertain`: a message's delivery could not be confirmed (`docs/DELIVERY.md` §3).
+ * - `surface-unknown`: an unrecognized keyboard, foreground or background state blocked an operation.
+ * - `reconfigure-blocked`: a new block prevented Claude from applying pending settings.
+ * - `receipt-orphan`: a submitted message's prompt hook did not match, or a session handoff released its unreceipted Run.
  */
-export type CompatSignalKind = 'untested-version' | 'screen-drift' | 'conservative-hold' | 'delivery-uncertain';
+export type CompatSignalKind = 'untested-version' | 'screen-drift' | 'conservative-hold' | 'delivery-uncertain'
+  | 'surface-unknown' | 'reconfigure-blocked' | 'receipt-orphan';
 
 export interface CompatSignalRow {
   /** UTC day, `YYYY-MM-DD`. */

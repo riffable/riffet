@@ -237,26 +237,32 @@ const SIGNAL_NOUNS: Partial<Record<CompatSignalKind, [string, string]>> = {
   'screen-drift': ['screen read that disagreed with the transcript', 'screen reads that disagreed with the transcript'],
   'conservative-hold': ['action left to the terminal', 'actions left to the terminal'],
   'delivery-uncertain': ['message whose delivery could not be confirmed', 'messages whose delivery could not be confirmed'],
+  'surface-unknown': ['operation blocked by an unknown terminal surface', 'operations blocked by an unknown terminal surface'],
+  'reconfigure-blocked': ['blocked settings change', 'blocked settings changes'],
+  'receipt-orphan': ['unmatched input receipt', 'unmatched input receipts'],
 };
 
 /** Signs, counted by the server (`compat-signals.ts`), that a CLI version behaves differently from the one Riffet was verified on. */
-function compatSignalChecks(stateDir: string): DoctorCheck[] {
-  const byBackend = new Map<string, { counts: Map<CompatSignalKind, number>; versions: Set<string> }>();
+export function compatSignalChecks(stateDir: string): DoctorCheck[] {
+  const byBackend = new Map<string, Map<string | undefined, Map<CompatSignalKind, number>>>();
   for (const row of readCompatSignals(stateDir)) {
     if (!SIGNAL_NOUNS[row.kind]) continue;
-    const entry = byBackend.get(row.backendId) ?? { counts: new Map(), versions: new Set() };
-    entry.counts.set(row.kind, (entry.counts.get(row.kind) ?? 0) + row.count);
-    if (row.cliVersion) entry.versions.add(row.cliVersion);
-    byBackend.set(row.backendId, entry);
+    const versions = byBackend.get(row.backendId) ?? new Map();
+    const counts = versions.get(row.cliVersion) ?? new Map();
+    counts.set(row.kind, (counts.get(row.kind) ?? 0) + row.count);
+    versions.set(row.cliVersion, counts);
+    byBackend.set(row.backendId, versions);
   }
-  return [...byBackend].map(([backendId, { counts, versions }]) => {
-    const parts = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`);
-    const on = versions.size ? ` on ${[...versions].join(', ')}` : '';
+  return [...byBackend].map(([backendId, versions]) => {
+    const parts = [...versions].map(([version, counts]) => {
+      const summary = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`).join(', ');
+      return `${summary} on ${version ?? 'an unknown CLI version'}`;
+    });
     return {
       id: `compat:${backendId}`,
       label: `${BACKENDS[backendId]?.label ?? backendId} compatibility`,
       status: 'warn' as const,
-      detail: `${parts.join('; ')} in the last ${SERVER_BUDGET.compatSignalDays} days${on}`,
+      detail: `Last ${SERVER_BUDGET.compatSignalDays} days. ${parts.join('. ')}`,
       fix: 'Update Riffet, or install the CLI version it was verified on (shown in the row above).',
     };
   });

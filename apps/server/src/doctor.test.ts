@@ -1,8 +1,40 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { satisfiesMinimum } from './doctor.js';
+import { compatSignalChecks, satisfiesMinimum } from './doctor.js';
+import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
 
 describe('doctor', () => {
+  it('reports persisted Glasspane drift counts against the CLI version that recorded them', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-doctor-'));
+    configureCompatSignals(dir);
+    try {
+      noteCliVersion('claude', '2.1.332', false);
+      recordCompatSignal('claude', 'surface-unknown');
+      recordCompatSignal('claude', 'surface-unknown');
+      recordCompatSignal('claude', 'reconfigure-blocked');
+      recordCompatSignal('claude', 'receipt-orphan', '2.1.333');
+      closeCompatSignals(dir);
+
+      expect(readCompatSignals(dir)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ backendId: 'claude', cliVersion: '2.1.332', kind: 'surface-unknown', count: 2 }),
+        expect.objectContaining({ backendId: 'claude', cliVersion: '2.1.332', kind: 'reconfigure-blocked', count: 1 }),
+        expect.objectContaining({ backendId: 'claude', cliVersion: '2.1.333', kind: 'receipt-orphan', count: 1 }),
+      ]));
+      const [check] = compatSignalChecks(dir);
+      expect(check).toMatchObject({ id: 'compat:claude', label: 'Claude Code compatibility', status: 'warn' });
+      const versionDetails = check!.detail.split('. ');
+      expect(versionDetails.find(detail => detail.endsWith('on 2.1.332'))).toContain('2 operations blocked by an unknown terminal surface');
+      expect(versionDetails.find(detail => detail.endsWith('on 2.1.332'))).toContain('1 blocked settings change');
+      expect(versionDetails).toContain('1 unmatched input receipt on 2.1.333');
+    } finally {
+      closeCompatSignals(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('compares a Node version against a >= engines range', () => {
     expect(satisfiesMinimum('v24.19.0', '>=24.19.0')).toBe(true);
     expect(satisfiesMinimum('v24.20.1', '>=24.19.0')).toBe(true);

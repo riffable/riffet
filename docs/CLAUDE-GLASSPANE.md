@@ -91,7 +91,10 @@
 每次 Claude CLI 发版或 `scripts/cli-compat/weekly.ts` 提示新版本时执行：
 1. **录制必测夹具**（`scripts/probe-claude-e2e.ts --capture` + `scripts/record-claude.ts`）：强制包含 4 类高危帧——① 错误终态帧（429/500/断流恢复框）、② 无 spinner 流式连续帧、③ 主空闲 + 后台 shell 共存帧、④ 长工具中断与替换帧。
 2. **自动化契约回归**：运行 `apps/server/src/backends/claude/screen-fixtures.test.ts`、`apps/server/src/backends/claude/recordings.test.ts`、`pnpm cli:compat check-manifest` 与 `scripts/cli-compat/tck.ts`。
-3. **线上漂移遥测闭环**：通过 `apps/server/src/compat-signals.ts` 收集 `surface-unknown`、`reconfigure-blocked`、`receipt-orphan`（附 CLI 版本号），在 `riffet doctor` 中集中告警，发现哪个版本哪一层开始漂移。
+3. **检查漂移计数**。`apps/server/src/compat-signals.ts` 已接入三项本地计数，`riffet doctor` 按 CLI 版本显示告警。计数按 UTC 日期、后端和可用的 CLI 版本聚合，不保存提示词、屏幕或回答内容。
+   - `surface-unknown` 记录 `logSurface` 新报出的 `surface_unknown` 或 `background_unknown` 阻塞。
+   - `reconfigure-blocked` 记录 `logSurface` 新报出的配置阻塞。未知界面阻塞配置时，两项各计一次。相同操作和原因持续阻塞时，轮询沿用同一条决策。
+   - `receipt-orphan` 记录已提交的消息遇到未能归属的具名提示 hook，或 `/clear` 排干旧转写后释放仍缺少回执的消息。同一条仍在运行时发送记录中的消息遇到两种情况，只计一次。
 4. **保留通往结构化协议的接口边界**：`Glasspane` 将控制面观测/操作与 Journal/DispatchFeed 解耦，未来 Claude `stream-json` 成熟时可直接替换控制面传输实现，Journal 与四端无需改动。
 
 ## 7. 故障排查路线（Runbook）

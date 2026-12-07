@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { NativeInteraction, NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
+import { parseVersion } from '../shared/cli-version.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
 import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
@@ -73,7 +74,7 @@ export class ClaudeTerminalBinding {
   private observedTerminalId?: string;
   /** Counts launches, so a terminal inspection begun before one is not taken as news of the process it started. */
   private launches = 0;
-  private launchedTerminal?: { id: string; previousFile?: Pick<TranscriptFileStamp, 'ino' | 'size'> };
+  private launchedTerminal?: { id: string; previousFile?: Pick<TranscriptFileStamp, 'ino' | 'size'>; cliVersion?: string };
   /** Said once, with the next launch: why it starts a conversation of its own. */
   private launchNotice?: string;
   /** The profile the running CLI was launched with; `profile` can already name the one it moves to next. */
@@ -106,6 +107,10 @@ export class ClaudeTerminalBinding {
    * CLI as absent.
    */
   isLive(): boolean { return this.started || (this.terminalId !== undefined && !this.terminalExited); }
+
+  get cliVersion(): string | undefined {
+    return this.launchedTerminal?.id === this.terminalId ? this.launchedTerminal?.cliVersion : undefined;
+  }
 
   /** A fresh CLI only owns turns opened beyond the file it resumed. A cold attachment keeps its existing turns. */
   ownsTranscriptTurn(file: number, inode: number | undefined, turn: { file?: number; offset?: number }): boolean {
@@ -349,7 +354,7 @@ export class ClaudeTerminalBinding {
       title: 'Claude Agent',
     });
     this.terminalId = terminal.id;
-    this.launchedTerminal = { id: terminal.id, previousFile };
+    this.launchedTerminal = { id: terminal.id, previousFile, cliVersion: parseVersion(availability.version)?.text };
     this.launchedProfileId = this.profile.id;
     this.deps.launchGuard.begin(terminal.id);
     this.attachTerminal(terminal.id);
