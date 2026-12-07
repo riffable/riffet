@@ -115,7 +115,7 @@ export class CodexTerminal {
     return {
       command,
       args,
-      env: standing ? await prepareTraeStandingHome(standing, profile) : flavor.env(profile.config),
+      env: standing ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile) } : flavor.env(profile.config),
       ...(token ? { secretEnv: { [TUI_TOKEN_ENV]: token } } : {}),
       cwd: project.cwd,
       title: this.label,

@@ -203,14 +203,16 @@ private fun ProviderEditorRoot(
         val (sources, availableSources, sourcesLoaded) = rememberProviderSources(controller, backendId)
         val choice = connectionChoice(draft, sources)
         val entry = sources.firstOrNull { it.id == draft.modelSource }
+        val allowCustomApi = hasEndpoint(backendId)
+        val canConfigureSource = allowCustomApi || sources.any { it.role != "adapter" && it.id in availableSources } || draft.modelSource != null
         SettingsGroup("") {
-            if (hasEndpoint(backendId) && !isCursor) ProviderConnectionChoices(draft, sources, !busy && sourcesLoaded, availableSources) { next ->
+            if (canConfigureSource && !isCursor) ProviderConnectionChoices(draft, sources, !busy && sourcesLoaded, availableSources, allowCustomApi = allowCustomApi) { next ->
                 val keepConnection = isApiConnection(choice, sources) && isApiConnection(connectionChoice(next, sources), sources)
                 setDraft(next)
                 if (!keepConnection) { setApiKeyDraft(""); setClearKey(true) }
             }
             GroupField(value = draft.name, onValueChange = { setDraft(draft.copy(name = it)) }, label = stringResource(Res.string.settings_name), enabled = !busy)
-            if (hasEndpoint(backendId) && (isCursor || choice != "login" && (entry == null || "apiEndpoint" in entry.overridable))) GroupField(
+            if (canConfigureSource && (isCursor || choice != "login" && (entry == null || "apiEndpoint" in entry.overridable))) GroupField(
                 value = draft.apiEndpoint,
                 onValueChange = { setDraft(if (isCursor) updateCursorProfileGateway(draft, it) else draft.copy(apiEndpoint = it)) },
                 label = stringResource(Res.string.settings_service_address),

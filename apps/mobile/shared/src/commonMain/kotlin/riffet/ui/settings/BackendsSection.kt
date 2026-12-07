@@ -120,6 +120,8 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
     val loading = state.profilesLoading[backend] == true
     val profiles = state.profileLists[backend]
     val colors = LocalRiffetColors.current
+    val (sources, availableSources, _) = riffet.ui.settings.providers.rememberProviderSources(controller, backend)
+    val canAddProvider = hasEndpoint(backend) || sources.any { it.role != "adapter" && it.id in availableSources }
     LaunchedEffect(controller, backend) { controller.loadProfiles(backend) }
     LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
     val setDefaultMessage = stringResource(Res.string.settings_set_as_default_done)
@@ -128,7 +130,7 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
         refreshing = loading && profiles != null,
         onRefresh = { controller.loadProfiles(backend) },
         actions = {
-            if (!agentSettings && backend != NativeBackendId.CURSOR && hasEndpoint(backend)) {
+            if (!agentSettings && backend != NativeBackendId.CURSOR && canAddProvider) {
                 PageBarAction(RiffetIcons.Plus, stringResource(Res.string.settings_add_provider), onAdd, enabled = !state.saving)
             }
         },

@@ -304,7 +304,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     if (initialTarget.kind === 'edit') {
       const profile = providers.find((item) => item.id === initialTarget.profileId);
       if (profile) nav.setSettingsDetail({ kind: 'provider', backendId, profileId: profile.id });
-    } else if (extras[backendId]?.endpoint !== false) {
+    } else {
       const availableSources = modelSourcesFor(plugins!, backendId, consumes);
       if (!availableSources.some((entry) => entry.source.id === initialTarget.modelSource)) return;
       nav.updateVisit({ settingsProviderBackend: backendId });
@@ -465,7 +465,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
 
   const hint = endpointHints[backendId];
   const extra = extras[backendId] ?? {};
+  const allowsCustomApi = extra.endpoint !== false;
   const sources = plugins ? modelSourcesFor(plugins, backendId, consumes) : undefined;
+  const connectableSources = (sources ?? []).filter((entry) => entry.source.role !== 'adapter');
+  const canAddProvider = allowsCustomApi || connectableSources.length > 0;
+  const canConfigureSource = canAddProvider || Boolean(open?.modelSource);
   const sourceEntry = (choice: SourceChoice) => sources?.find((entry) => entry.source.id === choice);
   const knownSource = (choice: SourceChoice) => plugins?.flatMap((plugin) => plugin.contributes.modelSources ?? []).find((item) => item.id === choice);
   const isApi = (choice: SourceChoice) => choice === 'custom' || knownSource(choice)?.role === 'adapter' || (choice === open?.modelSource && runsAsApi(open, plugins));
@@ -488,8 +492,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const sourceHint = source === 'custom' ? hint?.hint : !isApi(source) && namedEntry ? t`地址留空则使用 ${namedEntry.source.label} 的默认地址` : undefined;
   const choices = (keep?: NativeModelSource | null) => [
     { value: 'login', label: t`CLI 自带登录` },
-    { value: 'custom', label: 'API' },
-    ...(sources ?? []).filter((entry) => entry.source.role !== 'adapter').map((entry) => ({ value: entry.source.id, label: entry.source.label })),
+    ...(allowsCustomApi ? [{ value: 'custom', label: 'API' }] : []),
+    ...connectableSources.map((entry) => ({ value: entry.source.id, label: entry.source.label })),
     ...(keep && !isApi(keep) && !sourceEntry(keep) ? [{ value: keep, label: t`${keep} · 不可用` }] : []),
   ];
   const gatewayChoices = [{ value: 'custom', label: t`通用` }, ...(sources ?? []).filter((entry) => entry.source.role === 'adapter').map((entry) => ({ value: entry.source.id, label: entry.source.label })), ...(named && isApi(named) && !namedEntry ? [{ value: named, label: t`${knownSource(named)?.label ?? named} · 不可用` }] : [])];
@@ -536,7 +540,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       ) : (
         <SettingsGroup
           title={t`模型提供商`}
-          action={!adding && !detail && extra.endpoint !== false && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: 'custom', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
+          action={!adding && !detail && canAddProvider && <Button size="xs" variant="ghost" disabled={busy || Boolean(loadError)} onClick={() => setAdding({ name: '', source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' })}><IconPlus /><Trans>添加</Trans></Button>}
           loading={loading}
         >
             {loadError && <div role="alert" className="flex items-center gap-3 py-3.5"><p className="flex-1 text-sm text-danger">{loadError}</p><Button size="sm" variant="secondary" onClick={() => setProfilesRequest((value) => value + 1)}><IconRefreshCw /><Trans>重试</Trans></Button></div>}
@@ -571,7 +575,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                       <SettingsRow title={t`名称`}>
                         <Input aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={draft.name ?? ''} disabled={busy || cursorBuiltin(provider)} onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))} />
                       </SettingsRow>
-                      {extra.endpoint !== false && (
+                      {canConfigureSource && (
                         <>
                           <SettingsRow title={t`接入方式`}>
                             <Select label={t`接入方式`} value={isApi(source) ? 'custom' : source} options={choices(provider.modelSource)} disabled={busy || !plugins} onChange={(next) => { if (next !== (isApi(source) ? 'custom' : source)) changeSource(next); }} className="w-64 max-md:w-full" />
@@ -591,8 +595,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                             options={modelApis.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                         </SettingsRow>
                       )}
-                      {extra.endpoint !== false && loginRow(namedEntry)}
-                      {extra.endpoint !== false && openOverridable.includes('apiEndpoint') && (
+                      {canConfigureSource && loginRow(namedEntry)}
+                      {canConfigureSource && openOverridable.includes('apiEndpoint') && (
                         <SettingsRow title={t`服务地址`} description={sourceHint}>
                           <Input aria-label={t`服务地址`} className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={draft.apiEndpoint ?? ''} disabled={busy} placeholder={!isApi(source) && named ? namedEntry?.source.defaultEndpoint ?? t`使用来源默认地址` : hint?.placeholder} onChange={(event) => setDraft((current) => ({ ...current, apiEndpoint: event.target.value }))} />
                         </SettingsRow>
@@ -612,8 +616,8 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         </SettingsRow>
                       )}
 
-                      {(sourceEntry(source)?.source.usage || source === 'login') && (draft.modelSource === baseline?.modelSource && draft.apiEndpoint === baseline?.apiEndpoint && !apiKey && !(clearKey && provider.hasApiKey)
-                        ? <ProviderUsage key={connectionRevision} target={{ backendId, profileId: provider.id }} hideWhenEmpty={source === 'login'} />
+                      {(sourceEntry(source)?.source.usage || source === 'login' || backendId === 'traex') && (draft.modelSource === baseline?.modelSource && draft.apiEndpoint === baseline?.apiEndpoint && !apiKey && !(clearKey && provider.hasApiKey)
+                        ? <ProviderUsage key={connectionRevision} target={{ backendId, profileId: provider.id }} hideWhenEmpty={source === 'login' || backendId === 'traex'} />
                         : sourceEntry(source)?.source.usage ? <SettingsRow title={t`额度`}><span className="text-xs text-fg-3"><Trans>保存后读取额度</Trans></span></SettingsRow> : null)}
 
                       <div className="flex flex-col gap-2 py-3.5">

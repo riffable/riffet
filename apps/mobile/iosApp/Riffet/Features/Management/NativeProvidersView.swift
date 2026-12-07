@@ -346,6 +346,10 @@ private struct NativeProfileEditor: View {
     @State private var confirmClearKey = false
     @State private var initialized = false
     private var allowsEndpoint: Bool { backend != .droid && backend != .traex }
+    private var connectableSources: [ModelSourceDescriptor] {
+        sources.filter { $0.role != "adapter" && availableSources.contains($0.id) }
+    }
+    private var canConfigureSource: Bool { allowsEndpoint || !connectableSources.isEmpty || modelSource != nil }
     private var profileFields: NativeBackendProfileFields? {
         (capabilities ?? workbench.backends.first { $0.backendId == backend }?.capabilities)?.profileFields
     }
@@ -445,9 +449,9 @@ private struct NativeProfileEditor: View {
 
     @ViewBuilder private var fields: some View {
         Section { RiffetField(label: String(localized: "名称", bundle: .riffet), prompt: "", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled() }
-        if allowsEndpoint {
+        if canConfigureSource {
             Section {
-                RiffetPickerRow(title: String(localized: "接入方式", bundle: .riffet), options: [.init(id: "login", title: String(localized: "CLI 登录", bundle: .riffet)), .init(id: "api", title: "API")] + sources.filter { $0.role != "adapter" && availableSources.contains($0.id) }.map { .init(id: $0.id, title: $0.label) } + (modelSource != nil && !availableSources.contains(source) && !adapter ? [.init(id: source, title: source + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: connectionSelection).disabled(!sourcesLoaded)
+                RiffetPickerRow(title: String(localized: "接入方式", bundle: .riffet), options: [.init(id: "login", title: String(localized: "CLI 登录", bundle: .riffet))] + (allowsEndpoint ? [.init(id: "api", title: "API")] : []) + connectableSources.map { .init(id: $0.id, title: $0.label) } + (modelSource != nil && !availableSources.contains(source) && !adapter ? [.init(id: source, title: source + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: connectionSelection).disabled(!sourcesLoaded)
                 if apiConnection {
                     RiffetPickerRow(title: String(localized: "网关类型", bundle: .riffet), options: [.init(id: "api", title: String(localized: "通用", bundle: .riffet))] + sources.filter { $0.role == "adapter" && availableSources.contains($0.id) }.map { .init(id: $0.id, title: $0.label) } + (adapter && !availableSources.contains(source) ? [.init(id: source, title: (sourceEntry?.label ?? source) + " · " + String(localized: "不可用", bundle: .riffet))] : []), selection: $source).disabled(!sourcesLoaded)
                 }
@@ -484,7 +488,7 @@ private struct NativeProfileEditor: View {
         } header: { RiffetSectionTitle(String(localized: "模型", bundle: .riffet)) }
         let usageSummary = usage?.account.map { account in accountSummary(account: account, now: platformNowMillis(), offsetOf: { KotlinLong(longLong: platformUtcOffsetMillis(epochMillis: $0.int64Value)) }) }
         let hasUsageSummary = usageSummary?.isEmpty == false
-        if sourceEntry?.usage?.boolValue == true || (source == "login" && (hasUsageSummary || quotaError != nil)) {
+        if sourceEntry?.usage?.boolValue == true || ((source == "login" || backend == .traex) && (hasUsageSummary || quotaError != nil)) {
             Section {
                 HStack {
                     Text(verbatim: hasUsageSummary ? usageSummary! : "—").riffetFont(.body).foregroundStyle(palette.fg3)
@@ -566,7 +570,7 @@ private struct NativeProfileEditor: View {
         } catch { if token == catalogToken { self.error = error.riffetMessage } }
     }
     private func readUsage() async {
-        let canRead = source == "login" || (sourceEntry?.usage?.boolValue == true && availableSources.contains(source))
+        let canRead = source == "login" || backend == .traex || (sourceEntry?.usage?.boolValue == true && availableSources.contains(source))
         guard !launchOnly, !dirty, canRead, let profile, let api = workbench.api else { return }
         let token = catalogToken
         quotaLoading = true; defer { quotaLoading = false }
@@ -586,7 +590,7 @@ private struct NativeProfileEditor: View {
             sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: nil, agentEndpoint: nil, disableAutoUpdate: showsAutoUpdate ? KotlinBoolean(bool: autoUpdateOff) : nil,
             defaultModel: nil, enabledModels: nil, modelInputModalities: nil, modelContextWindows: nil, apiKey: nil, modelSource: nil, apiProtocol: nil
         ) : NativeBackendProfileSettingsUpdate(name: name.trimmingCharacters(in: .whitespaces), description: nil, executable: executable, configDir: showsConfigDir ? configDir : nil,
-            sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: allowsEndpoint ? endpoint.trimmingCharacters(in: .whitespaces) : nil, agentEndpoint: nil,
+            sourceDir: sourceDirKind != nil ? sourceDir : nil, apiEndpoint: canConfigureSource ? endpoint.trimmingCharacters(in: .whitespaces) : nil, agentEndpoint: nil,
             disableAutoUpdate: showsAutoUpdate ? KotlinBoolean(bool: autoUpdateOff) : nil, defaultModel: defaultModel,
             enabledModels: PatchValue.shared.list(value: allModels ? nil : enabled.sorted()), modelInputModalities: sourceReplaced ? PatchValue.shared.modalities(value: nil) : nil, modelContextWindows: sourceReplaced ? PatchValue.shared.contextWindows(value: nil) : nil,
             apiKey: key.isEmpty ? (keyCleared ? PatchValue.shared.key(value: nil) : nil) : PatchValue.shared.key(value: key), modelSource: modelSource == profile?.modelSource ? nil : PatchValue.shared.key(value: modelSource),

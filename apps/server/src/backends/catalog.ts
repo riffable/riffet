@@ -9,7 +9,7 @@ import type { TerminalLaunchEnv } from '../terminal/service.js';
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, prepareSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
+import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
 import { modelFamily, parseNativeModelSelection } from './shared/model-selection.js';
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
@@ -627,9 +627,10 @@ export class BackendCatalog {
    */
   private async continuations(driver: NativeBackendDriver, current: NativeBackendProfileConfig, profiles: NativeBackendProfileConfig[], project: Project | undefined, session: Session): Promise<NativeProfileContinuation[]> {
     const key = driver.continuationKey?.(current);
+    const crossFamily = driver.traits?.crossFamilyProfileContinuation === true;
     const running = session.model ?? profileDefaultModel(driver, current);
-    if (key === undefined || !running) return [];
-    const family = modelFamily(modelNormalizer(driver, current)(running));
+    if (key === undefined || (!crossFamily && !running)) return [];
+    const family = running ? modelFamily(modelNormalizer(driver, current)(running)) : undefined;
     const candidates = profiles.filter(item => item.id !== current.id && driver.continuationKey!(item) === key);
     const listed = await Promise.all(candidates.map(async profile => {
       const normalize = modelNormalizer(driver, profile);
@@ -645,7 +646,7 @@ export class BackendCatalog {
       const timer = setTimeout(late, CONTINUATION_LISTING_WAIT_MS);
       timer.unref?.();
       const models = await Promise.race([listing, waited]).catch(() => undefined).finally(() => clearTimeout(timer));
-      const same = models?.filter(model => modelFamily(normalize(model.value)) === family);
+      const same = crossFamily ? models : models?.filter(model => modelFamily(normalize(model.value)) === family);
       if (!same?.length) return undefined;
       const { config: _config, ...publicProfile } = profile;
       return { profile: publicProfile, models: same };
@@ -670,8 +671,9 @@ export class BackendCatalog {
     if (!profile || (profileId && profile.id !== profileId)) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
     // A saved source that nothing provides shows no quota rather than the CLI login's, even where launches fall back.
     const source = savedModelSourceOf(profile.config);
-    if (source ? !modelSourceProvider(source) : !driver.usage) return undefined;
-    const key = source
+    const cliSourceUsage = Boolean(source && driver.traits?.modelSourceCatalogFromCli);
+    if (source ? !modelSourceProvider(source) || (cliSourceUsage && !driver.usage) : !driver.usage) return undefined;
+    const key = source && !cliSourceUsage
       ? createHash('sha256').update(JSON.stringify([
         'source',
         source,
@@ -689,7 +691,7 @@ export class BackendCatalog {
       if (this.usageReads.size > MAX_MODEL_LISTINGS) this.usageReads.delete(this.usageReads.keys().next().value!);
     }
     const entry = read;
-    entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
+    entry.request ??= (source && !cliSourceUsage ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
       .then(value => { entry.value = value; entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0; return value; })
       .catch(error => {
         if (error instanceof AppError && error.statusCode < 500) throw error;
@@ -791,6 +793,19 @@ export class BackendCatalog {
       const config: Record<string, unknown> = { modelSource: source, ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
       if (apiKey || input.apiKey !== undefined) config.apiKey = apiKey ?? null;
       try {
+        if (driver.traits?.modelSourceCatalogFromCli) {
+          if (!modelSourceSupportsProtocols(source, consumes)) throw new Error(`${modelSourceProvider(source)?.label ?? source} 不支持这个 CLI`);
+          await prepareSource(config);
+          const reason = resolveSource(source, config).reason;
+          if (reason) throw new Error(reason);
+          const { apiEndpoint: _prevEndpoint, apiKey: _prevKey, modelSource: _prevSource, ...baseConfig } = storedConfig ?? {};
+          const probed: NativeBackendProfileConfig = {
+            ...(profile ?? { id: 'probe', backendId, name: driver.label }),
+            config: { ...baseConfig, ...config },
+          };
+          const models = await driver.listModels(this.host, undefined, probed);
+          return models.map(model => ({ ...model, value: normalize(model.value) }));
+        }
         const models = await sourceCatalog(source, consumes, { form: config });
         return models.map(model => ({ ...model, value: normalize(model.value) }));
       } catch (error) {

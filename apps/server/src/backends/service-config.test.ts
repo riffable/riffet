@@ -225,6 +225,53 @@ describe('NativeBackendService.configure', () => {
     expect(notices).toEqual([first, repeated]);
     expect(h.publishedSessions).toEqual([first]);
   });
+
+  it('allows cross-family continuations and CLI-owned source catalog/usage when declared by traits', async () => {
+    const h = harness();
+    Object.defineProperty(h.driver, 'traits', {
+      value: { consumesProtocols: ['trae-gateway'], modelSourceCatalogFromCli: true, crossFamilyProfileContinuation: true },
+    });
+    provideModelSources(() => [{
+      id: 'trae-overseas',
+      label: 'TRAE Overseas',
+      protocols: ['trae-gateway'],
+      resolve: () => ({ endpoints: { 'trae-gateway': { baseUrl: 'https://overseas.example', headers: { 'x-ide-function': 'custom_fn' } } } }),
+      catalog: async () => { throw new Error('plugin catalog should not be called'); },
+    }]);
+    try {
+      h.switchTo({ backendProfileId: 'a', model: 'deepseek-v4.1-flash', configRevision: 1 });
+      h.driver.profiles = () => [
+        { id: 'a', backendId: 'dsh', name: 'Domestic', isDefault: true, config: { store: 'shared' } },
+        { id: 'b', backendId: 'dsh', name: 'Overseas', config: { store: 'shared', modelSource: 'trae-overseas' } },
+      ];
+      h.driver.continuationKey = profile => String(profile.config.store);
+      h.driver.available = async () => ({ available: true });
+      h.driver.listModels = async (_host, _project, profile) => profile.config.modelSource === 'trae-overseas'
+        ? [{ value: 'gpt-6-sol', name: 'GPT-6-Sol', configOptions: [] }, { value: 'seed-evolving', name: 'Seed', configOptions: [] }]
+        : [{ value: 'deepseek-v4.1-flash', name: 'DeepSeek', configOptions: [] }];
+      h.driver.usage = async (_host, _project, profile) => ({
+        account: { plan: String(profile.config.modelSource ?? 'domestic'), windows: [] },
+        models: {},
+        fetchedAt: '2026-12-07T00:00:00Z',
+      });
+      h.driver.configure = async (_host, _session, _profile, patch) => patch;
+
+      const current = h.service.host.getSession('session-a');
+      const catalog = await h.service.catalog.entry('dsh', project as never, undefined, current);
+      expect(catalog.continuations?.map(item => ({ id: item.profile.id, models: item.models.map(m => m.value) }))).toEqual([
+        { id: 'b', models: ['gpt-6-sol', 'seed-evolving'] },
+      ]);
+      const moved = await h.service.configure(current, { backendProfileId: 'b', model: 'gpt-6-sol' });
+      expect(moved).toMatchObject({ backendProfileId: 'b', model: 'gpt-6-sol', configRevision: 2 });
+
+      const probed = await h.service.catalog.probeModels('dsh', { modelSource: 'trae-overseas' });
+      expect(probed.map(m => m.value)).toEqual(['gpt-6-sol', 'seed-evolving']);
+      const usage = await h.service.catalog.usage('dsh', project as never, 'b');
+      expect(usage?.account?.plan).toBe('trae-overseas');
+    } finally {
+      provideModelSources(() => []);
+    }
+  });
 });
 
 describe('NativeBackendService controls after a pending provider is deleted', () => {

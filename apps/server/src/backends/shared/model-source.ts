@@ -58,6 +58,19 @@ export function modelSourceProvider(source: NativeModelSource): ModelSourceProvi
   return providers().find(provider => provider.id === source);
 }
 
+/** Whether a named source serves at least one protocol in `consumes`. Unknown sources return `true` when `consumes` is non-empty so uninstalled plugins remain editable. */
+export function modelSourceSupportsProtocols(source: NativeModelSource, consumes: readonly GatewayProtocol[]): boolean {
+  if (!consumes.length) return false;
+  const provider = modelSourceProvider(source);
+  if (provider) {
+    const served = sourceProtocols(provider);
+    return consumes.some(protocol => served.includes(protocol));
+  }
+  const declared = catalogSettings?.declaration(source);
+  if (declared?.protocols?.length) return consumes.some(protocol => declared.protocols!.includes(protocol));
+  return true;
+}
+
 /** Static identity can outlive enablement; asking for it never activates or resolves a source. */
 export function modelSourceRole(source: NativeModelSource): ModelSourceProvider['role'] {
   const provider = modelSourceProvider(source);

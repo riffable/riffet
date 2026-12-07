@@ -45,7 +45,7 @@ export interface ProfileSwitchSteps {
   bind(runtime: CodexSessionRuntime): Promise<void>;
   /** A new, unstarted runtime for the profile being left, already attached to the feed and published. */
   restore(): CodexSessionRuntime;
-  previousModel: string;
+  previousModel?: string;
   /** The failure as the user may see it, with provider credentials removed. */
   describe(error: unknown): string;
   succeeded(): void;

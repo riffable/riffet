@@ -41,6 +41,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 ## 外部行为
 
 - TRAE CLI 0.217.0 起支持团队成员。进程以成员专用的 `TRAE_HOME` 启动，`TRAECLI_HOME` 保留原生登录和历史。成员的命名权限必须写进专用的 `traecli.toml`（`standing-home.ts`）。只在 `thread/start` 传 `permissions` 表时，后续 `turn/start` 和 `thread/settings/update` 会因找不到表而失败。
+- TRAE CLI 消费 `trae-gateway` 协议的模型源插件（`flavors.ts` 将解析出的 `baseUrl` 与 `x-ide-function` 分别注入 `TRAE_API_BASE_URL` 和 `TRAE_*_FUNCTION`），模型目录与额度仍由带对应环境变量的 CLI 自身提供（`modelSourceCatalogFromCli`）；共享同一 `TRAECLI_HOME` 和可执行文件的 TRAE Profile 允许在会话内跨模型系原位切换续聊（`crossFamilyProfileContinuation`）。
 - TRAE 成员在创建、恢复和开始回合时按工作区、只读或完整访问选择对应的成员权限。公共会话的文件规则隐藏 Riffet 状态和原生配置，只开放本群记忆和成员技能；同一成员换群时使用另一份记忆。公共会话的 `granular` 审批关闭沙箱提权及额外权限申请。后台成员固定使用 `never`。
 
 - 回看历史拉起的 App Server 和正式回合共用 `CodexBackendAdapter` 的 runtime 表。只有确认原生线程归属才能写入持久绑定。空闲回收从 runtime 取实际进程地址、进程组和读者状态。

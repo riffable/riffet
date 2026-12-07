@@ -410,6 +410,16 @@ export interface NativeBackendTraits {
    */
   consumesProtocols?: readonly GatewayProtocol[];
   /**
+   * The CLI reads its own model catalog and account usage even when a profile selects a model source
+   * (the source only supplies routing/gateway parameters for launching the CLI).
+   */
+  modelSourceCatalogFromCli?: boolean;
+  /**
+   * Profiles sharing a continuation key and passing `canContinueProfile` can move a conversation
+   * across model families in place instead of requiring the same `modelFamily`.
+   */
+  crossFamilyProfileContinuation?: boolean;
+  /**
    * The profile settings this backend's launches consume. A saved profile may carry only those: storing any other
    * would look saved while changing nothing. Absent means none of them.
    */

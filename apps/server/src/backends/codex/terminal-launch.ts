@@ -1,6 +1,7 @@
 import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
+import { prepareSource } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativePtyLaunchSpec } from '../types.js';
 import { assertSupportedProfile, executableOf, probeAppServer } from './config.js';
 import type { CodexFlavor } from './flavors.js';
@@ -33,6 +34,7 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
     throw new AppError('TERMINAL_RESUME_UNSUPPORTED', 'A TRAE member needs its connected Riffet terminal to keep its tools and file permissions.', 409);
   }
   // No shared transport: a standalone CLI owns the thread and the core stops the runtime first.
+  await prepareSource(profile.config).catch(() => undefined);
   const own: Record<string, string> = {};
   const secret: Record<string, string> = {};
   for (const [name, value] of Object.entries(ctx.flavor.env(profile.config))) (name === 'CODEX_HOME' || name === 'TRAE_HOME' ? own : secret)[name] = value;

@@ -148,16 +148,16 @@ export function sameNativeProfileKeyTarget(
 export class SettingsService {
   readonly stateDir: string;
   private readonly cursor: CursorSettingsCompat;
-  private readonly consumesModelSources: (backendId: NativeBackendId) => boolean;
+  private readonly consumesModelSources: (backendId: NativeBackendId, source?: NativeModelSource) => boolean;
   private readonly profileRules: (backendId: NativeBackendId) => NativeProfileSettingsRules;
   private readonly modelSourceRole: ModelSourceRole;
   /**
    * `cliPath` is the executable the server was started with, handed to the backend that had one first as
    * a fallback. `validateProfileConfig` asks that backend's driver whether a config can launch it, before it is saved.
-   * `consumesModelSources` says whether a backend's profiles can name a model source (it consumes a gateway protocol); without it none can.
+   * `consumesModelSources` says whether a backend's profiles can name a model source (and, when given one, whether that source speaks a protocol the backend consumes); without it none can.
    * `profileRules` says which other settings a backend's profiles may carry; without it none.
    */
-  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId): boolean; profileRules?(backendId: NativeBackendId): NativeProfileSettingsRules; modelSourceRole?: ModelSourceRole }) {
+  constructor(options: { cliPath?: string; stateDir: string; validateProfileConfig?(backendId: NativeBackendId, config: Record<string, unknown>): void; consumesModelSources?(backendId: NativeBackendId, source?: NativeModelSource): boolean; profileRules?(backendId: NativeBackendId): NativeProfileSettingsRules; modelSourceRole?: ModelSourceRole }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
     this.consumesModelSources = options.consumesModelSources ?? (() => false);
@@ -262,8 +262,13 @@ export class SettingsService {
     if(!rules.modelContextWindows&&values.modelContextWindows!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not consume declared model context windows');
     // Same rule for sources: only a backend that consumes a gateway protocol can be pointed at one, and storing it
     // anywhere else would look saved while changing nothing.
-    if(values.modelSource!==undefined&&values.modelSource!==null&&!this.consumesModelSources(backendId))
-      throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support a model source');
+    if(values.modelSource!==undefined&&values.modelSource!==null){
+      if(!this.consumesModelSources(backendId))
+        throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support a model source');
+      const source=validateNativeModelSource(values.modelSource);
+      if(!this.consumesModelSources(backendId,source))
+        throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support this model source');
+    }
     if(rules.apiProtocols){
       if(rules.apiProtocols.length===1&&values.apiProtocol!==undefined&&values.apiProtocol!==null&&values.apiProtocol!==rules.apiProtocols[0])throw new AppError('INVALID_BACKEND_PROFILE',fixedProtocolMessage(rules.label,rules.apiProtocols[0]!));
     }else if(values.apiProtocol!==undefined)throw new AppError('INVALID_BACKEND_PROFILE','This backend does not support selecting the model API protocol');

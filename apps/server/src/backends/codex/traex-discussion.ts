@@ -6,6 +6,7 @@ import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/age
 import { discussionPrompt } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection } from '../shared/model-selection.js';
+import { modelSourceOf, prepareSource, resolveSource } from '../shared/model-source.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { fastServiceTier, listModels, resolveModelSelection } from './catalog.js';
 import { assertSupportedProfile, credentialDirFor, executableOf, providerEnv } from './config.js';
@@ -20,6 +21,12 @@ export async function streamTraeDiscussion(start: CodexAppServerFactory, profile
   request: AgentDiscussionRequest, remoteAddress?: string): Promise<void> {
   assertSupportedProfile(profile, traexFlavor);
   request.signal.throwIfAborted();
+  if (!remoteAddress) {
+    await prepareSource(profile.config);
+    const source = modelSourceOf(profile.config);
+    const reason = source && resolveSource(source, profile.config).reason;
+    if (reason) throw new Error(reason);
+  }
   const cwd = await mkdtemp(join(tmpdir(), 'riffet-trae-discussion-'));
   const turnId = randomUUID();
   let transport: CodexAppServerClient | undefined, threadId: string | undefined;

@@ -118,7 +118,7 @@ import { registerThemeRoutes } from './routes/themes.js';
 import { registerExtensionRoutes } from './routes/extensions.js';
 import type { Plugin } from '@riffet/plugin-api';
 import { PluginRegistry } from './plugins/registry.js';
-import { modelSourceRole, provideModelSources } from './backends/shared/model-source.js';
+import { modelSourceRole, modelSourceSupportsProtocols, provideModelSources } from './backends/shared/model-source.js';
 import { registerPluginRoutes } from './plugins/routes.js';
 import { TaskService } from './tasks/service.js';
 import { registerTaskRoutes } from './tasks/routes.js';
@@ -223,7 +223,7 @@ export async function createApp(options: AppOptions = {}) {
   configureExecWorker({idleMs:profileBudget.execWorkerIdleMs});
   const legacyCliPath=options.cliPath??process.env.RIFFET_CLI??'cursor-agent';
   // A config that is about to be saved is checked by the driver of the backend it belongs to.
-  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:backendId=>nativeBackends.catalog.consumesProtocols(backendId).length>0});
+  const settings:SettingsService=new SettingsService({cliPath:legacyCliPath,stateDir,modelSourceRole,profileRules:backendId=>nativeBackends.catalog.profileRules(backendId),validateProfileConfig:(backendId,config)=>nativeBackends.catalog.validateProfileConfig(backendId,config),consumesModelSources:(backendId,source)=>{const consumes=nativeBackends.catalog.consumesProtocols(backendId);return source?modelSourceSupportsProtocols(source,consumes):consumes.length>0;}});
   const themes=new ThemeService({stateDir});
   const owner=new OwnerService({stateDir,avatarStyles:()=>plugins});
   options.onStartupPhase?.('databases');

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeBackendOption } from '../../../../../packages/contracts/src/index.js';
-import { launchSource, modelSourceOf, sourceEndpoint } from '../shared/model-source.js';
+import { launchSource, modelSourceOf, modelSourceSupportsProtocols, sourceEndpoint } from '../shared/model-source.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 
 /** What `--help` says a CLI build can do; each flavor decides what it needs out of it. */
@@ -157,12 +157,28 @@ export const traexFlavor: CodexFlavor = {
   stateHome: config => process.env.TRAECLI_HOME?.trim()
     || join(str(config.configDir) ?? (process.env.TRAE_HOME?.trim() || join(homedir(), '.trae')), 'cli'),
   env(config): Record<string, string> {
+    const result: Record<string, string> = {};
     const configDir = str(config.configDir);
-    return configDir ? { TRAE_HOME: configDir } : {};
+    if (configDir) result.TRAE_HOME = configDir;
+    const { resolved } = launchSource(config);
+    const gateway = sourceEndpoint(resolved, 'trae-gateway');
+    if (gateway?.baseUrl) {
+      result.TRAE_API_BASE_URL = gateway.baseUrl;
+      const ideFunction = headerValue(gateway.headers, 'x-ide-function');
+      if (ideFunction) {
+        result.TRAE_SURFACE_FUNCTION = ideFunction;
+        result.TRAE_MODEL_CONFIG_FUNCTION = ideFunction;
+        result.TRAE_RAW_CHAT_FUNCTION = ideFunction;
+      }
+    }
+    return result;
   },
   args: () => [],
   unsupportedProfileSetting(config) {
-    if (str(config.apiEndpoint) || str(config.apiKey) || str(config.agentEndpoint) || modelSourceOf(config)) return 'TRAE CLI signs in with its own TRAE account; a service address or API key is not supported.';
+    if (str(config.apiKey) || str(config.agentEndpoint)) return 'TRAE CLI signs in with its own TRAE account; an API key or agent endpoint is not supported.';
+    const source = modelSourceOf(config);
+    if (source && !modelSourceSupportsProtocols(source, ['trae-gateway'])) return 'This model source does not support TRAE CLI gateway routing.';
+    if (str(config.apiEndpoint) && !source) return 'TRAE CLI signs in with its own TRAE account; select a model source before setting a gateway address.';
     if (str(config.sourceDir)) return 'TRAE CLI sessions always run in the selected project workspace; a profile source directory is not supported.';
     if (config.disableAutoUpdate === true) return 'This TRAE CLI adapter cannot disable CLI auto-updates for a profile.';
     return undefined;
@@ -217,6 +233,15 @@ export function tomlArray(values: readonly string[]): string {
 }
 
 function str(value: unknown): string | undefined { return typeof value === 'string' && value.length ? value : undefined; }
+
+function headerValue(headers: Record<string, string> | undefined, target: string): string | undefined {
+  if (!headers) return undefined;
+  const lower = target.toLowerCase();
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === lower && value.trim()) return value.trim();
+  }
+  return undefined;
+}
 
 /**
  * The variable a source header's value is exported under: `RIFFET_SOURCE_HEADER_` and the header's name in capitals

@@ -61,7 +61,7 @@ internal fun AddProviderPage(controller: SettingsController, backendId: NativeBa
     ) {
         ControllerMessages(controller)
         SettingsGroup("") {
-            ProviderConnectionChoices(connection, sources, !busy && sourcesLoaded, availableSources) { next ->
+            ProviderConnectionChoices(connection, sources, !busy && sourcesLoaded, availableSources, allowCustomApi = hasEndpoint(backendId)) { next ->
                 if (connectionChoice(next, sources) != choice) { apiEndpoint = ""; apiKey = "" }
                 connection = next
             }

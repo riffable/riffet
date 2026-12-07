@@ -42,10 +42,12 @@ internal fun ProviderConnectionChoices(
     sources: List<ModelSourceDescriptor>,
     enabled: Boolean,
     available: Set<String>,
+    allowCustomApi: Boolean = true,
     onChange: (BackendProfileDraft) -> Unit,
 ) {
     val choice = connectionChoice(draft, sources)
-    val choices = listOf("login" to stringResource(Res.string.settings_cli_builtin_login), "api" to stringResource(Res.string.settings_custom_api)) +
+    val choices = listOf("login" to stringResource(Res.string.settings_cli_builtin_login)) +
+        (if (allowCustomApi) listOf("api" to stringResource(Res.string.settings_custom_api)) else emptyList()) +
         sources.filter { it.role != "adapter" && it.id in available }.map { it.id to it.label } +
         listOfNotNull(draft.modelSource?.takeIf { id -> id !in available && sources.none { it.id == id && it.role == "adapter" } }?.let { it to "$it · ${stringResource(Res.string.prov_unavailable)}" })
     SettingsChoiceRow(stringResource(Res.string.prov_connection_method), choices, choice, enabled = enabled) { next ->
@@ -70,7 +72,7 @@ internal fun ProviderQuota(controller: SettingsController, backend: NativeBacken
     val hasSourceUsage = sources.firstOrNull { it.id == profile.modelSource }?.usage == true
     val isLogin = profile.modelSource == null && profile.apiEndpoint.isNullOrBlank()
     val active = isLogin || profile.modelSource in available
-    val canRead = hasSourceUsage || isLogin
+    val canRead = hasSourceUsage || isLogin || backend == NativeBackendId.TRAEX
     var usage by remember(controller, backend, profile) { mutableStateOf<NativeBackendUsage?>(null) }
     var error by remember(controller, backend, profile) { mutableStateOf(false) }
     var loading by remember(controller, backend, profile) { mutableStateOf(false) }

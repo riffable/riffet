@@ -108,4 +108,30 @@ describe('app-server flavors', () => {
       for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
+
+  it('steers TRAE CLI through a trae-gateway model source without requiring an API key', () => {
+    provideModelSources(() => [
+      source('acme-trae', overrides => ({
+        endpoints: {
+          'trae-gateway': {
+            baseUrl: overrides.apiEndpoint ?? 'https://gateway.example',
+            headers: { 'x-ide-function': 'custom_fn' },
+          },
+        },
+      }), { protocols: ['trae-gateway'] }),
+      source('acme-codex', () => ({ codexBaseUrl: 'https://codex.example/v1' }), { protocols: ['openai-responses'] }),
+    ]);
+    expect(traexFlavor.unsupportedProfileSetting({ modelSource: 'acme-trae' })).toBeUndefined();
+    expect(traexFlavor.unsupportedProfileSetting({ modelSource: 'acme-trae', apiEndpoint: 'https://alt-gateway.example' })).toBeUndefined();
+    expect(traexFlavor.unsupportedProfileSetting({ modelSource: 'acme-codex' })).toContain('TRAE CLI');
+    expect(traexFlavor.unsupportedProfileSetting({ apiEndpoint: 'https://gateway.example' })).toContain('model source');
+    expect(traexFlavor.unsupportedProfileSetting({ modelSource: 'acme-trae', apiKey: 'secret' })).toContain('API key');
+    expect(traexFlavor.env({ configDir: '/tmp/trae-home', modelSource: 'acme-trae' })).toEqual({
+      TRAE_HOME: '/tmp/trae-home',
+      TRAE_API_BASE_URL: 'https://gateway.example',
+      TRAE_SURFACE_FUNCTION: 'custom_fn',
+      TRAE_MODEL_CONFIG_FUNCTION: 'custom_fn',
+      TRAE_RAW_CHAT_FUNCTION: 'custom_fn',
+    });
+  });
 });

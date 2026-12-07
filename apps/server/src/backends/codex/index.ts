@@ -185,9 +185,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.warm = new WarmPool<CodexWarm>({ label: flavor.id, stop: async warm => { warm.mcp?.revoke(); await warm.transport.dispose(); } });
     // TRAE background children outlive the foreground turn independently. Keep observing them,
     // but their activity alone must not hold the parent session/sidebar in running.
-    // TRAE CLI signs in with its own account and takes no model source (`traexFlavor.unsupportedProfileSetting`),
-    // so it consumes no external model protocol.
-    this.traits = flavor.id === 'traex' ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: [] } : CODEX_TRAITS;
+    // TRAE CLI signs in with its own account; model sources only steer its gateway routing
+    // while the CLI itself continues to serve the model catalog and cross-family rollouts.
+    this.traits = flavor.id === 'traex'
+      ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: ['trae-gateway'], modelSourceCatalogFromCli: true, crossFamilyProfileContinuation: true }
+      : CODEX_TRAITS;
     this.cliVersions = flavor.cliVersions;
   }
 
@@ -243,14 +245,15 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   continuationKey(profile: NativeBackendProfileConfig): string {
-    return this.id === 'codex' ? resolvePath(this.flavor.stateHome(profile.config)) : profile.id;
+    return resolvePath(this.flavor.stateHome(profile.config));
   }
 
   canContinueProfile(from: NativeBackendProfileConfig, to: NativeBackendProfileConfig): boolean {
+    if (this.id === 'traex') return executableOf(from, this.flavor) === executableOf(to, this.flavor);
     // Keep the native provider identity as well as the thread. Cross-authentication histories
     // need a separately verified protocol route; merely sharing CODEX_HOME is insufficient.
     const customProvider = (profile: NativeBackendProfileConfig) => this.flavor.args(profile.config).includes('model_provider="riffet"');
-    return this.id === 'codex' && customProvider(from) === customProvider(to)
+    return customProvider(from) === customProvider(to)
       && executableOf(from, this.flavor) === executableOf(to, this.flavor);
   }
 
@@ -261,7 +264,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   /** Settings describe the next provider; controls and readers still belong to the live writer. */
   private activeProfile(host: NativeBackendHost, session: Session, desired: NativeBackendProfileConfig): NativeBackendProfileConfig {
-    const actualId = session.configPending && this.id === 'codex' ? session.nativeRuntime?.profileId : undefined;
+    const actualId = session.configPending ? session.nativeRuntime?.profileId : undefined;
     if (!actualId || actualId === desired.id) return desired;
     const live = this.runtimes.get(session.id);
     if (live?.launchProfile.id === actualId) return live.launchProfile;
@@ -270,7 +273,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   private profileSwitchPending(session: Session): boolean {
-    return this.id === 'codex' && session.configPending === true
+    return session.configPending === true
       && Boolean(session.nativeRuntime?.profileId && session.backendProfileId
         && session.nativeRuntime.profileId !== session.backendProfileId);
   }
@@ -321,7 +324,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (!previous.canSwitchProfile) return false;
     const previousModel = previous.currentModel;
     const selectedModel = session.model ?? str(target.config.defaultModel);
-    if (!previousModel || !selectedModel || modelFamily(previousModel) !== modelFamily(selectedModel)) {
+    if (!this.traits.crossFamilyProfileContinuation && (!previousModel || !selectedModel || modelFamily(previousModel) !== modelFamily(selectedModel))) {
       throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409);
     }
     try { await prepareSource(target.config); }
@@ -662,7 +665,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   listModels(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<ModelInfo[]> {
-    return listModelsOf({ flavor: this.flavor, consumesProtocols: this.traits.consumesProtocols ?? [], withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
+    return listModelsOf({ flavor: this.flavor, consumesProtocols: this.traits.consumesProtocols ?? [], modelSourceCatalogFromCli: this.traits.modelSourceCatalogFromCli, withTransport: (project, profile, session, read) => this.withTransport(project, profile, session, read) }, project, profile, session);
   }
 
   usage(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeBackendUsage> {
@@ -693,6 +696,10 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     assertSupportedProfile(profile, this.flavor);
     const existing = session ? this.runtimes.get(session.id)?.transport : undefined;
     if (existing?.isOnline) return await read(existing);
+    await prepareSource(profile.config);
+    const source = modelSourceOf(profile.config);
+    const reason = source && resolveSource(source, profile.config).reason;
+    if (reason) throw new Error(reason);
     const transport = await startShortLivedServer(this.startAppServer, this.flavor, {
       executable: executableOf(profile, this.flavor),
       args: [...this.flavor.args(profile.config), ...(project ? codexTrustArgs(project.cwd) : []), ...extraArgs],
@@ -772,7 +779,10 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (this.runtimeHooks?.runtimeHooks(this.flavor.id).length) return { state: 'skipped', reason: 'runtime_hooks' };
     if (this.flavor.unsupportedProfileSetting(profile.config)) return { state: 'skipped', reason: 'profile_unsupported' };
     const source = modelSourceOf(profile.config);
-    if (source && resolveSource(source, profile.config).reason) return { state: 'skipped', reason: 'model_source_unavailable' };
+    if (source) {
+      try { await prepareSource(profile.config); } catch { return { state: 'skipped', reason: 'model_source_unavailable' }; }
+      if (resolveSource(source, profile.config).reason) return { state: 'skipped', reason: 'model_source_unavailable' };
+    }
     // The tools are known once the thread has its server; until then the key matches no conversation.
     const key = warmKey(project, profile, this.flavor, request.model, request.approval, '?');
     return await this.warm.request({ key, ...(request.claimId ? { claimId: request.claimId } : {}), ...(request.renewOnly ? { renewOnly: true } : {}) }, ({ signal, alias, lost }) => startCodexWarm({
@@ -825,6 +835,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     if (session.projectId !== project.id) {
       throw new AppError('NATIVE_PROJECT_CHANGED', `This session moved to a different project while ${this.label} was reconnecting. Reload the session and retry.`, 409);
     }
+    await prepareSource(profile.config).catch(() => undefined);
     const pending = this.creating.get(session.id);
     if (pending) {
       const matches = pending.projectId === project.id && pending.fingerprint === runtimeFingerprintFor(project, profile, this.flavor);
