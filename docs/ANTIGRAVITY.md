@@ -198,7 +198,7 @@ Riffet 选择沿用现有模型参数表达，例如 `gemini-3.8-flash[effort=me
 2. 在会话锁内重新检查项目 cwd、归档状态、外部 holder 和现有 terminal。先复用可信的 live pane；两个视图并发打开也只能有一个 writer。
 3. 准备会话私有 bridge bundle、不可变启动配置和 launch descriptor。为每次进程启动分配 `launchId`，记录 executable identity、PID 起始时间、cwd 和 profile 指纹。
 4. `host.terminals.launch` 使用 `reuseLive: true`，监听注册先于任何输入。新会话不携带初始 prompt 参数，`supportsInitialPromptArgs=false`。
-5. 确认原生 composer 完成恢复且可完整粘贴，或有可信的有效 busy 状态。启用 MCP 的会话还须确认本次工具 inventory 就绪；服务 initialize 完成不等于首轮模型已取得工具。登录、信任、失败界面是独立状态，不误判为 ready。新项目信任与 Claude Code 驱动一致：在 Riffet 中为会话选定项目即作为信任决定，写入本次启动 `--settings` 的 `trustedWorkspaces`（并入用户已信任的目录），不改用户自己的 agy 配置，并以 info 提示说明（2026-11-13 修订：原做法让首次发送停在信任对话框，对话视图无法处理；2026-11-26 实测 1.5.10 只靠 `--settings` 就不再弹出信任对话框）。
+5. 确认原生 composer 完成恢复且可完整粘贴，或有可信的有效 busy 状态。启用 MCP 的会话还须确认本次工具 inventory 就绪；服务 initialize 完成不等于首轮模型已取得工具。登录、信任、失败界面是独立状态，不误判为 ready。新项目信任与 Claude Code 驱动一致：在 Riffet 中为会话选定项目即作为信任决定，写入本次启动 `--settings` 的 `trustedWorkspaces`（并入用户已信任的目录），不改用户自己的 agy 配置，与 Claude、Codex 一样不另行提示（2026-12-07 修订：原 info 提示在首次发送时于输入框上方闪现，已移除；2026-11-13 修订：原做法让首次发送停在信任对话框，对话视图无法处理；2026-11-26 实测 1.5.10 只靠 `--settings` 就不再弹出信任对话框）。
 
 新会话没有 native ID 时允许 terminal 先绑定 Riffet Session。首条 fence 保存 launch 与 pane 身份；可信 hook 确认 conversation ID、cwd 和 launch 后，才调用 `setNativeSessionId`。第一次绑定失败或候选冲突时停止结构化发送并保留诊断。首次 outcome 不明前不发送第二条受管消息。
 

@@ -91,7 +91,6 @@ describe('Antigravity launch configuration', () => {
     const original = await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8');
     const first = await prepareAgySession({ ...f.input(), mode: 'plan', approval: 'allowlist', customModel: 'gateway-model' });
     expect(first.geminiDir).toBe(f.source);
-    expect(first.trustAdded).toBe(true);
     const overlay = JSON.parse(await readFile(first.settingsPath, 'utf8'));
     // Only Riffet's own choices: everything else, including a model saved by /model, stays agy's to read.
     expect(overlay).toEqual({

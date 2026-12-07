@@ -302,8 +302,6 @@ export interface PreparedAgySession {
   bridgeDir: string;
   settingsPath: string;
   logPath: string;
-  /** This launch is the first to trust the project for the session (see `prepare`). */
-  trustAdded?: boolean;
 }
 export interface PrepareAgySessionInput {
   stateDir: string;
@@ -465,8 +463,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   // Claude Code). It goes into this launch's settings only; a legacy private root also keeps it in its own file.
   const trusted = trustedList(settings.trustedWorkspaces);
   const trustedWorkspaces = [...new Set([...trusted, resolve(input.projectCwd), project])];
-  const trustAdded = !trusted.includes(project);
-  if (legacy && trustAdded) await write(nativeSettingsPath, { ...saved, trustedWorkspaces });
+  if (legacy && !trusted.includes(project)) await write(nativeSettingsPath, { ...saved, trustedWorkspaces });
   // Model selection is a native --model argument; labels saved by /model remain untouched. A custom model goes into
   // this launch's own settings, never a native file, so it lasts exactly as long as the selection.
   Object.assign(
@@ -481,7 +478,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   );
   await write(settingsPath, settings);
   await pruneOldLaunches(launchesDir, launchId);
-  return { root, geminiDir, bridgeDir, settingsPath, logPath, ...(trustAdded ? { trustAdded } : {}) };
+  return { root, geminiDir, bridgeDir, settingsPath, logPath };
 }
 export async function prepareAgySession(input: PrepareAgySessionInput): Promise<PreparedAgySession> {
   // Standing conversations share one native cache. Finish seeding it before another topic

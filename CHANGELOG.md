@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Sending the first message in a new Antigravity conversation no longer briefly shows a folder-trust notice above the input box.
 - Controls, containers, cards, and overlays use a unified, slightly crisper corner scale by default, and Settings › Appearance › Typography adds a Corner style setting (Square, Sharp, Compact, Standard, Soft) while keeping pills and round buttons circular (Web).
 - In Antigravity, Check status, Continue, and Stop now work when the first message could not be confirmed (including after opening or closing the terminal panel), and a prompt that was not taken before pressing Enter returns cleanly instead of blocking the queue.
 - Antigravity sessions disable the CLI feedback survey so it no longer covers the input box, and when a terminal dialog or draft blocks sending, the conversation shows "Waiting for terminal action" instead of looping on "Sending".

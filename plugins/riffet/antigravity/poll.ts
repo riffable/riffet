@@ -383,13 +383,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
     ...(interaction ? { interaction } : {}),
     ...(activity ? { activity } : {}),
     // A model agy would not start with is said for as long as this launch runs: the first message usually rides on it.
-    // Answering agy's trust gate changes what runs in this directory without review, so it is never silent either;
-    // said once, on the launch that recorded it, until the conversation's first input.
-    ...(runtime.modelFallback
-      ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const }
-      : runtime.launch.trustAdded && !runtime.snapshot?.steps.some(step => step.userInput)
-        ? { notice: `Trusted ${runtime.context.project.cwd} for this Antigravity conversation.`, noticeLevel: 'info' as const }
-        : {}),
+    ...(runtime.modelFallback ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const } : {}),
   };
   if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
   if (idle(runtime, status) && session.configPending) await settleConfiguration(hub, runtime, session);
