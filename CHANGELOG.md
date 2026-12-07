@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Exporting a reply as an image raises the fallback truncation limit to 12,000 characters, breaks cleanly at block boundaries instead of splitting math blocks, diagrams, table headers, or unclosed code fences, and starts at 960 px wide (portrait) or 1080 px wide (wide) with adaptive scaling bounded by height and pixel area (Web).
 - Sending the first message in a new Antigravity conversation no longer briefly shows a folder-trust notice above the input box.
 - Controls, containers, cards, and overlays use a unified, slightly crisper corner scale by default, and Settings › Appearance › Typography adds a Corner style setting (Square, Sharp, Compact, Standard, Soft) while keeping pills and round buttons circular (Web).
 - In Antigravity, Check status, Continue, and Stop now work when the first message could not be confirmed (including after opening or closing the terminal panel), and a prompt that was not taken before pressing Enter returns cleanly instead of blocking the queue.

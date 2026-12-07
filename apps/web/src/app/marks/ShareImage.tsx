@@ -10,6 +10,7 @@ import { formatDate, formatNumber } from '@/lib/i18n/format';
 import { parseSelection } from '@/lib/models';
 import { toast } from '@/lib/toast';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
+import { NARROW_CODE_CHARS, prefersWide, shareExcerpt, shareScale } from './shareExcerpt';
 import { Markdown } from '../session/Markdown';
 import { PrintRenderingContext } from '../session/printRendering';
 import { findQuote, rangeAt } from '../session/textQuote';
@@ -81,12 +82,8 @@ interface Prefs { theme: Theme; font: Font; width: Width; meta: MetaShown }
 const PREFS_KEY = 'riffet.shareImage';
 const ALL_META: MetaShown = { title: true, agent: true, model: true, project: true, date: true };
 const DEFAULT_PREFS: Prefs = { theme: 'paper', font: 'sans', width: 'auto', meta: ALL_META };
-/** A longer answer is cut at a paragraph: a picture is for reading, not for archiving. */
-const MAX_CHARS = 3000;
-/** Past this height the canvas fails in Safari; the picture is drawn at a lower density instead. */
-const MAX_PIXELS_TALL = 16384;
-/** Code lines longer than this fold awkwardly in the narrow card. */
-const NARROW_CODE_CHARS = 60;
+
+export { prefersWide, shareExcerpt, shareScale };
 
 function readPrefs(): Prefs {
   try {
@@ -105,33 +102,6 @@ function readPrefs(): Prefs {
 }
 function writePrefs(prefs: Prefs) {
   try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* Storage may be unavailable. */ }
-}
-
-/** A table, or code too wide for the narrow card, asks for the wide one. */
-export function prefersWide(markdown: string): boolean {
-  if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m.test(markdown)) return true;
-  let fenced = false;
-  for (const line of markdown.split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
-    if (fenced && line.length > NARROW_CODE_CHARS) return true;
-  }
-  return false;
-}
-
-/**
- * The answer cut to [MAX_CHARS] at a paragraph, with a fence the cut leaves open closed; `total`
- * (its length to the nearest hundred characters) is set only when something was cut.
- */
-export function shareExcerpt(text: string): { source: string; total?: number } {
-  const trimmed = text.trim();
-  if (trimmed.length <= MAX_CHARS) return { source: trimmed };
-  const head = trimmed.slice(0, MAX_CHARS);
-  let end = head.lastIndexOf('\n\n');
-  if (end < MAX_CHARS / 3) end = head.lastIndexOf('\n');
-  if (end < MAX_CHARS / 3) end = MAX_CHARS;
-  let source = head.slice(0, end).trimEnd();
-  if ((source.match(/^\s*```/gm)?.length ?? 0) % 2 === 1) source += '\n```';
-  return { source, total: Math.round(trimmed.replace(/\s/g, '').length / 100) * 100 };
 }
 
 const quoteTier = (length: number) => length <= 60 ? 'l' : length <= 160 ? 'm' : 's';
@@ -313,7 +283,8 @@ function useSize(element: HTMLElement | null) {
 
 /**
  * 导出图片: the card as it will be saved, beside the few choices that change it. The narrow card
- * is drawn at 3× and the wide one at 2×, so both come out about 1440 px across.
+ * starts at 2× (`960 px` wide) and the wide one at 1.5× (`1080 px` wide), stepping down within
+ * [MAX_PIXELS_TALL] and [MAX_PIXELS_AREA].
  */
 export function ShareImageDialog({ source, open, onOpenChange }: { source: ShareSource; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -352,8 +323,7 @@ function ShareImageContents({ source, open }: { source: ShareSource; open: boole
   const update = (patch: Partial<Prefs>) => setPrefs((current) => { const next = { ...current, ...patch }; writePrefs(next); return next; });
   const shown = useMemo(() => source.kind === 'message' ? shareExcerpt(source.text).source : '', [source]);
   const wide = prefs.width === 'wide' || (prefs.width === 'auto' && (source.kind === 'message' ? prefersWide(shown) : Boolean(passage?.wide)));
-  const density = wide ? 2 : 3;
-  const scale = size.height ? Math.min(density, Math.floor((MAX_PIXELS_TALL / size.height) * 100) / 100) : density;
+  const scale = shareScale(size.width, size.height, wide);
   const fit = size.width && stageSize.width ? Math.min(1, (stageSize.width - 48) / size.width) : 1;
   const render = async (node: HTMLElement) => (await import('modern-screenshot')).domToBlob(node, { scale, type: 'image/png' });
 
@@ -448,7 +418,7 @@ function ShareImageContents({ source, open }: { source: ShareSource; open: boole
           </div>
           <div className="flex shrink-0 flex-col gap-2.5 border-t border-line px-5 py-4">
             <span className="text-xs tabular-nums text-fg-4">
-              {size.width ? `${Math.round(size.width * scale)} × ${Math.round(size.height * scale)} px · PNG · ${scale}×` : '\u00a0'}
+              {size.width ? `${Math.floor(size.width * scale)} × ${Math.floor(size.height * scale)} px · PNG · ${scale}×` : '\u00a0'}
             </span>
             <div className="flex gap-2">
               <Button className="flex-1" disabled={busy || !card} onClick={() => void save()}><IconDownload className="size-3.5" /><Trans>保存 PNG</Trans></Button>
