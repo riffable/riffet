@@ -820,6 +820,8 @@ export interface NativeBackendDriver {
   /** Evidence of the owning Riffet run, independent of whether the protocol accepts steering. */
   ownedForegroundTurn?(session: Session): (NativeTurnTarget & { ownerRunId: string }) | undefined;
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
+  /** Provider-owned admission evidence. null means its pending relaunch can proceed; undefined uses status defaults. */
+  dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */

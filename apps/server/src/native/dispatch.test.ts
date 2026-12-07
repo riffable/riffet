@@ -475,6 +475,33 @@ describe('NativeDispatcher durable delivery', () => {
     expect(send.queue(session.id, backend.status(session.id)).held?.reason).toBe('turn_running');
   });
 
+  it.each(['turn_running', 'attention', null] as const)('uses Claude’s current relaunch hold over journal activity (%s)', async initialHold => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { backendId: 'claude', configPending: true });
+    const run = accept(session.id, 'after-429', 'try again');
+    store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+    const runtime = makeRuntime();
+    let hold = initialHold;
+    const backend = Object.assign(new FakeNative(store), { dispatchHold: () => hold });
+    const idle = { phase: 'idle', activity: { compacting: false, background: 1 } } as const;
+    backend.currentStatus = idle;
+    const send = new NativeDispatcher(store, backend, runtime as never, workspace as never, { intervalMs: 30, busyLimitMs: 1 });
+    cleanups.push(() => store.close(), () => send.close());
+    send.kick();
+    if (initialHold) {
+      await pause(100);
+      expect(send.queue(session.id, idle).held?.reason).toBe(initialHold);
+      expect(store.getRun(run.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', attempt: 0 } });
+      expect(runtime.ensureCalls).toEqual([]);
+      hold = null;
+      backend.emit(session.id, { type: 'status', status: idle });
+    }
+    await until(() => store.getRun(run.id).native?.delivery === 'input_sent', 'dispatch after the surface permits relaunch');
+    expect(runtime.ensureCalls).toEqual([session.id]);
+    expect(store.getRun(run.id).native?.attempt).toBe(1);
+    expect(store.getSession(session.id).state).not.toBe('failed');
+  });
+
   it('keeps a DSH message in the cancellable Riffet queue while autonomous native work is busy', async () => {
     const { store, project, workspace } = setup();
     const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh', nativeSessionId: 'dsh-chat', mode: 'agent' });

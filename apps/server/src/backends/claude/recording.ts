@@ -25,6 +25,7 @@ import { TranscriptIngest } from '../../sync/ingest.js';
 import { stable, stableRows } from '../shared/recording.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { STOP_KEY } from './stops.js';
+import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
 
 export { stable, stableRows };
 
@@ -202,6 +203,7 @@ class FakeTerminals {
   screen = IDLE_SCREEN;
   /** Pasted and not yet submitted: the CLI echoes it into the box. */
   typed?: string;
+  recordedSend?: string;
   readonly observers = new Set<(observation: { type: 'exit' | 'state'; terminal: TerminalInfo }) => void>();
   create(projectId: string, sessionId: string): TerminalInfo {
     this.terminal = {
@@ -222,7 +224,19 @@ class FakeTerminals {
     for (const observer of [...this.observers]) observer({ type: 'exit', terminal: { ...this.terminal } });
   }
   shown(): string {
-    return this.typed === undefined ? this.screen : this.screen.replace(/^❯ ?$/m, `❯ ${this.typed.includes('\n') ? `[Pasted text #1 +${this.typed.split('\n').length - 1} lines]` : this.typed}`);
+    const lines = this.screen.split(/\r?\n/);
+    const box = claudeComposerBounds(lines);
+    if (!box) return this.screen;
+    if (this.typed !== undefined) {
+      const draft = this.typed.includes('\n') ? `[Pasted text #1 +${this.typed.split('\n').length - 1} lines]` : this.typed;
+      lines.splice(box.top + 1, box.bottom - box.top - 1, `❯ ${draft}`);
+    } else if (this.recordedSend) {
+      // The first recorded frame can already show this same paste. The replay's fake terminal
+      // owns the write, so it shows that text only after the current send actually pastes it.
+      const recordedDraft = lines.slice(box.top + 1, box.bottom).join(' ').replace(/^\s*❯\s*/, '').replace(/\s+/g, ' ').trim();
+      if (recordedDraft === this.recordedSend.replace(/\s+/g, ' ').trim()) lines.splice(box.top + 1, box.bottom - box.top - 1, '❯ ');
+    }
+    return lines.join('\n');
   }
 }
 
@@ -377,6 +391,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   for (const event of recording.events) {
     if (event.kind === 'send') {
       turn += 1;
+      terminals.recordedSend = event.text;
       const request: NativeBackendSendRequest = {
         session: structuredClone(session), project, profile, commandId: `command-${turn}`, runId: `run-${turn}`,
         input: { text: event.text, attachmentIds: [], context: [] },
@@ -394,6 +409,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     } else if (event.kind === 'hook') {
       deliveries += 1;
       const payload = JSON.parse(restore(JSON.stringify(event.payload))) as Record<string, unknown>;
+      if (payload.hook_event_name === 'UserPromptSubmit') terminals.recordedSend = undefined;
       const { url, token } = bridge();
       const posted = fetch(`${url}/hook`, {
         method: 'POST',

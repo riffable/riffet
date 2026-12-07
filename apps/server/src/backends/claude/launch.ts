@@ -10,7 +10,7 @@ import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cl
 import { parseVersion, versionAtLeast, type CliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import type { NativeBackendAvailability, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { claudeOwnedScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction } from './screen-dialog.js';
-import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
+import { claudeBackgroundScreen, claudePlainScreen, claudeSurface, type ClaudeSurface } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import type { ClaudeProcess } from './session-state.js';
@@ -307,15 +307,28 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
 }
 
 /** Only the owner of a recognized card can publish its id or answer it. */
-export type ClaudeScreenState =
+type ClaudeScreenRoute =
   | { kind: 'dialog'; interaction: NativeInteraction }
   | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']> }
   | { kind: 'shared' | 'composer' | 'unknown' };
 
-export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
-  // Startup pages have no composer. A transcript can quote the entire page above a live prompt.
-  const lines = screen.trimEnd().split(/\r?\n/);
-  const composer = claudeComposerBounds(lines) || /^[❯>]$/.test(lines.at(-1)?.trim() ?? '');
+export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & { terminalId: string; epoch: number };
+
+export function inspectClaudeScreen(frame: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
+  const screen = claudePlainScreen(frame);
+  const surface = claudeSurface(frame);
+  const route = inspectClaudeRoute(screen, terminal, endorsed, questionHookDue, surface.keyboard !== 'unknown');
+  const identity = { terminalId: terminal.id, epoch: terminal.epoch };
+  if (route.kind === 'composer') return { ...identity, ...route, ...surface };
+  const background = claudeBackgroundScreen(screen);
+  return {
+    ...identity, ...route, draft: false, foreground: 'unknown',
+    keyboard: route.kind === 'dialog' || route.kind === 'shared' || background ? 'dialog' : route.kind === 'terminal' ? 'terminal_blocker' : 'unknown',
+    background: background?.kind === 'empty' ? 'none' : background ? 'present' : 'unknown',
+  };
+}
+
+function inspectClaudeRoute(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue: boolean, composer: boolean): ClaudeScreenRoute {
   if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
     && /^\s*To change this later, run \/theme\s*$/m.test(screen)
     && /^\s*(?:❯\s*)?(?:✔\s*)?Auto \(match terminal\)\s*$/m.test(screen)
@@ -339,7 +352,7 @@ export function inspectClaudeScreen(screen: string, terminal: Pick<TerminalInfo,
   }
   // A rule followed by a focused numbered option also looks like the start of a box.
   // Dispatch and dialog completion require both edges, or a bare prompt at the end of the pane.
-  return { kind: composer ? 'composer' : 'unknown' };
+  return { kind: composer && !dialog ? 'composer' : 'unknown' };
 }
 
 /**

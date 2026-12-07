@@ -3,7 +3,7 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { claudeAgentRows, claudeComposerText, claudeComposerVisible, claudeFooterFocused, claudeScreenBusy, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
+import { claudeSurface, claudeVisibleOutputTail } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscript } from './history.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
@@ -44,9 +44,8 @@ const BACKGROUND_SCREEN_SETTLE_MS = 5_000;
 
 const BACKGROUND_SCREEN_MIN_READS = 2;
 
-function releaseScreenReady(screen: string | undefined): boolean {
-  return Boolean(screen && !claudeScreenBusy(screen) && !claudeViewsSubagent(screen) && !claudeFooterFocused(screen)
-    && !claudeTasksEntryShown(screen) && claudeComposerVisible(screen) && claudeComposerText(screen) === '');
+function releaseScreenReady(surface: ClaudeScreenState): boolean {
+  return surface.keyboard === 'main_composer' && surface.foreground === 'ready' && !surface.draft && surface.background === 'none';
 }
 
 function screenAnswer(question: NativeInteraction, response: NativeInteractionResponse): ScreenAnswer {
@@ -77,7 +76,7 @@ export interface ClaudeScreenWatchDeps {
   status(): NativeStatus;
   checkSilence(): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
-  idleForRelaunch(): boolean;
+  observeSurface(surface: ClaudeScreenState): void;
   screenConvergenceSupported(): Promise<boolean>;
   setScreenAttention(shown: boolean): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
@@ -95,6 +94,7 @@ export class ClaudeScreenWatch {
   private readonly questionHooksDue = new Map<string, number>();
   /** Since when consecutive screen reads show no background work while the records still count some. */
   private backgroundScreen?: { since: number; reads: number };
+  private outputTail?: { terminalId: string; epoch: number; line: string };
   /** An automatic check waited for a reading from this terminal. The poll signals recovery once per outage. */
   private releaseScreen?: { runId: string; terminalId: string; epoch: number; state: 'waiting' | 'notified' | 'waiting_after_notification' };
 
@@ -108,8 +108,8 @@ export class ClaudeScreenWatch {
    */
   schedulePolling(): void {
     if (this.deps.disposed() || !this.deps.monitorStarted()) return;
-    const quiet = this.deps.state().mainTurn.kind === 'idle' && this.deps.state().background.length === 0 && this.deps.state().cliQueue.length === 0;
-    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || !quiet || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.sends.queuedSends.length > 0 || this.deps.interactions.hasPending() || this.deps.screenAttention());
+    const active = this.deps.state().mainTurn.kind !== 'idle' || this.deps.state().background.length > 0;
+    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || active || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.sends.queuedSends.length > 0 || this.deps.interactions.hasPending() || this.deps.screenAttention() || Boolean(this.deps.host.getSession(this.deps.session().id).configPending));
     const changed = dormant !== this.pollDormant;
     const waking = this.pollDormant === true && !dormant;
     this.pollDormant = dormant;
@@ -153,6 +153,21 @@ export class ClaudeScreenWatch {
     return inspectClaudeScreen(screen, terminal, dialog => this.endorsesDialog(dialog), this.hasQuestionHookDue());
   }
 
+  private observeForeground(screen: string, surface: ClaudeScreenState): ClaudeScreenState {
+    const previous = this.outputTail;
+    this.outputTail = undefined;
+    if (surface.keyboard !== 'main_composer' || surface.foreground !== 'unknown') return surface;
+    const line = claudeVisibleOutputTail(screen);
+    if (!line.trim()) return surface;
+    const { terminalId, epoch } = surface;
+    this.outputTail = { terminalId, epoch, line };
+    // Across two frames of the same composer, a line lengthening in place is live output.
+    if (previous?.terminalId === terminalId && previous.epoch === epoch && line.length > previous.line.length && line.startsWith(previous.line)) {
+      return { ...surface, foreground: 'busy' };
+    }
+    return surface;
+  }
+
   /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */
   private publishScreen(blocked: boolean, screen?: ClaudeScreenState): void {
     if (this.screenHeld()) return;
@@ -167,7 +182,7 @@ export class ClaudeScreenWatch {
   blocksSend(screen: string, terminal: TerminalInfo): boolean {
     if (this.screenHeld()) return true;
     const current = this.inspect(screen, terminal);
-    if (current.kind === 'composer' || (current.kind === 'unknown' && !screen.trim())) return false;
+    if (current.kind === 'composer') return false;
     this.publishScreen(true, current);
     return true;
   }
@@ -227,7 +242,7 @@ export class ClaudeScreenWatch {
     if (this.deps.disposed() || this.deps.binding.terminalExited || !terminalId || !binding
       || current.nativeSessionId !== this.deps.nativeSessionId || binding.nativeSessionId !== this.deps.nativeSessionId
       || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)
-      || this.deps.transcript.state !== 'ok' || !this.deps.idleForRelaunch() || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
+      || this.deps.transcript.state !== 'ok' || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
       || this.deps.reads.readActivities().live.length > 0) return false;
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
@@ -242,13 +257,13 @@ export class ClaudeScreenWatch {
         this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
       } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
     }
-    if (!screen || !releaseScreenReady(screen) || this.inspect(screen, terminal).kind !== 'composer') return false;
+    if (!screen || !releaseScreenReady(this.inspect(screen, terminal))) return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
       || checked.sessionId !== current.id || checked.projectId !== current.projectId
       || (requireLaterTurn && checked.ownerId)) return false;
     const latest = this.deps.host.getSession(this.deps.session().id);
-    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.idleForRelaunch() && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
+    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
       && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;
     if (ready && requireLaterTurn && this.releaseScreen === pendingScreen) this.releaseScreen = undefined;
     return ready;
@@ -271,14 +286,18 @@ export class ClaudeScreenWatch {
       if (!terminal || terminal.state === 'exited' || !current()) return;
       const pendingScreen = this.releaseScreen;
       const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-      if (!current()) return;
+      const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+      if (!current() || checked?.state !== 'running' || checked.epoch !== terminal.epoch) return;
       const pending = pendingScreen === this.releaseScreen && pendingScreen?.terminalId === terminalId
         && pendingScreen.epoch === terminal.epoch ? pendingScreen : undefined;
       // After a wake, only a fresh failure seen by this poll can re-arm it. If the probe's read
       // repeatedly fails while polling succeeds, the dispatcher's retry budget still runs out.
       if (!screen && pending?.state === 'waiting_after_notification') this.releaseScreen = { ...pending, state: 'waiting' };
-      if (!screen?.trim()) return;
-      void this.convergeBackground(screen).catch(() => undefined);
+      if (!screen?.trim()) {
+        this.outputTail = undefined;
+        if (pending === undefined) this.deps.observeSurface(this.inspect('', terminal));
+        return;
+      }
       const delivered = this.deps.interactions.delivered();
       let surface = delivered.length ? inspectClaudeScreen(screen, terminal, () => true) : this.inspect(screen, terminal);
       const blocking = surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal';
@@ -290,6 +309,9 @@ export class ClaudeScreenWatch {
         // A held request can endorse a generic menu. Check again after withdrawing that request.
         surface = this.inspect(screen, terminal);
       }
+      surface = this.observeForeground(screen, surface);
+      this.deps.observeSurface(surface);
+      void this.convergeBackground(screen, surface).catch(() => undefined);
       if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
         if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
@@ -308,7 +330,7 @@ export class ClaudeScreenWatch {
         this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined, requiredAction: undefined });
         return;
       }
-      const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseScreenReady(screen);
+      const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseScreenReady(surface);
       if (recheckDelivery) this.releaseScreen = { ...pending, state: 'notified' };
       if (cleared || recheckDelivery) {
         const status = this.deps.status();
@@ -327,25 +349,17 @@ export class ClaudeScreenWatch {
    * CLI draws, and a claim of pending work the screen has contradicted for `BACKGROUND_SCREEN_SETTLE_MS` of consecutive
    * reads is dropped. Only claims that hold the conversation busy are converged; the screen never makes it busy.
    *
-   *   background  derived from the records alone, so one whose end they never show would hold the conversation for
-   *               good. The footer draws a tasks entry for shells and monitors and a list of rows for agents
-   *               (captured on 2.1.302 and 2.1.322); with neither drawn, those entries are over. Workflows are not
-   *               drawn there by any capture, so they are left to the records.
-   *   cliQueue    the CLI's own queue, kept from `queue-operation` rows. A `dequeue` row does not name what it took,
-   *               and the CLI does not take strictly in order, so one wrong guess leaves an entry that is never
-   *               removed. An idle CLI runs whatever it holds at once, so an idle main turn with a queue is not a state.
+   * The footer lists shells, monitors and agents. If it stays empty, matching background records
+   * can be retired. Workflows stay with the records because the captured layouts do not list them.
    */
-  async convergeBackground(screen: string): Promise<void> {
+  async convergeBackground(screen: string, surface = claudeSurface(screen)): Promise<void> {
     const entries = this.deps.state().background.filter(task => task.kind !== 'workflow');
-    const queued = this.deps.state().cliQueue.length;
-    // A screen showing an agent's view or with the footer focused draws the footer differently; it proves nothing.
-    const idleScreen = claudeComposerVisible(screen) && !claudeScreenBusy(screen) && !claudeViewsSubagent(screen) && !claudeFooterFocused(screen);
-    const showsBackground = claudeTasksEntryShown(screen) || claudeAgentRows(screen).length > 0;
-    const background = !showsBackground ? entries : [];
+    const idleScreen = surface.keyboard === 'main_composer' && surface.foreground === 'ready';
+    const background = surface.background === 'none' ? entries : [];
     // Nothing of the conversation is in motion: what the screen showed can be held against the records.
-    const settled = () => this.deps.state().process === 'alive' && this.deps.state().mainTurn.kind === 'idle' && !this.deps.sends.pendingSend
+    const settled = () => this.deps.state().process === 'alive' && !this.deps.sends.pendingSend
       && this.deps.sends.queuedSends.length === 0 && !this.deps.interactions.hasPending() && this.deps.status().interaction === undefined && !this.deps.screenAttention() && !this.deps.stops.interrupting && !this.deps.stops.stopping;
-    if ((!background.length && !queued) || !idleScreen || !settled()) {
+    if (!background.length || !idleScreen || !settled()) {
       this.backgroundScreen = undefined;
       return;
     }
@@ -357,10 +371,6 @@ export class ClaudeScreenWatch {
     if (!await this.deps.screenConvergenceSupported()) return;
     // The version probe can take a while: a stop, a dialog or a send that began meanwhile makes the screen read stale.
     if (!settled() || this.deps.binding.terminalExited) return;
-    if (this.deps.state().cliQueue.length) {
-      console.warn('[claude] cli queue converged from screen', { sessionId: this.deps.session().id, entries: this.deps.state().cliQueue.map(entry => entry.kind) });
-      this.deps.dispatchSignal({ type: 'queue', operation: 'clear' });
-    }
     const current = this.deps.state().background.filter(task => background.some(entry => entry.toolUseId === task.toolUseId));
     if (!current.length) return;
     console.warn('[claude] background converged from screen', { sessionId: this.deps.session().id, tasks: current.map(task => `${task.kind ?? 'agent'}:${task.toolUseId}`) });

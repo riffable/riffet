@@ -6,7 +6,7 @@ import type { NativeStatus } from '../../../../../packages/contracts/src/index.j
  * Four axes that used to be folded into one "busy/idle" guess are kept apart:
  *
  *   mainTurn    what the main agent is doing: idle | running | compacting | attention
- *   cliQueue    text the CLI itself has queued (`queue-operation` rows), not yet turned into a prompt
+ *   cliQueue    `queue-operation` history used to match receipts and removals; never a control gate
  *   background  background agents still working, independent of mainTurn
  *   process     the CLI: starting | alive | exited
  *
@@ -203,7 +203,7 @@ function queue(state: ClaudeSessionState, signal: Extract<ClaudeSignal, { type: 
   if (operation === 'clear') return { state: { ...state, cliQueue: [] }, queue: { operation } };
   if (operation === 'dequeue') {
     // The row does not name what was taken, and the CLI takes a message (typed input, an agent's reply) before a task
-    // report queued earlier. The guess can still be wrong; an idle CLI's leftover queue is converged from its screen.
+    // report queued earlier. The guess can still be wrong, so leftover entries cannot establish current activity.
     let index = state.cliQueue.findIndex(entry => entry.kind === 'input');
     if (index < 0) index = 0;
     const entry = state.cliQueue[index];

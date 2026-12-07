@@ -25,6 +25,8 @@ export interface LaneFacts {
   waitsWhileStarting: boolean;
   /** The session has a config change that only a relaunch applies (`relaunchesForPendingConfig` and `configPending`). */
   pendingRelaunch?: boolean;
+  /** Direct provider evidence; null allows a pending relaunch even if the journal still shows activities. */
+  providerHold?: 'attention' | 'turn_running' | null;
   /** Whether persisted history already proves a steer's target turn is over, even while the CLI is offline. */
   steerTurnSettled?: (run: Run) => boolean;
   /** When the run may be tried again after the CLI refused it, in epoch ms. */
@@ -91,14 +93,17 @@ export function admission(facts: LaneFacts): Admission {
   if (earlier) return held(earlier.native!.delivery === 'observed' ? 'turn_running' : 'sending', earlier.id);
   if (facts.sending) return held('sending');
   if (status?.phase === 'attention') return held('attention');
+  if (facts.providerHold) return held(facts.providerHold);
   // Released history does not waive the provider's current execution boundary,
   // but an offline CLI must still be admitted so the worker can launch or reconnect it.
-  if (runs.some(run => run.native?.queueReleasedAt)
-    && (!status || (status.phase !== 'idle' && status.phase !== 'offline') || status.activeTurn || status.activity?.background || status.activity?.compacting)) return held('turn_running');
-  if (status?.phase === 'busy') return held('turn_running');
+  const verifiedRelaunch = facts.pendingRelaunch && facts.providerHold === null;
+  if (!verifiedRelaunch && runs.some(run => run.native?.queueReleasedAt)
+    && (!status || (status.phase !== 'idle' && status.phase !== 'offline') || status.activeTurn || (facts.providerHold !== null && (status.activity?.background || status.activity?.compacting)))) return held('turn_running');
+  if (!verifiedRelaunch && status?.phase === 'busy') return held('turn_running');
   // The relaunch that applies a pending config waits for the CLI's turn and background work to finish; admitting the
   // message now would only have the backend refuse it (CLI_BUSY) and put it back, over and over.
-  if (facts.pendingRelaunch && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) return held('turn_running');
+  if (facts.pendingRelaunch && facts.providerHold !== null && status?.phase !== 'offline'
+    && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) return held('turn_running');
   if (status?.phase === 'starting' && facts.waitsWhileStarting) return held('turn_running');
   if (next && facts.retryAt(next.id) > facts.now) return held('retrying');
   return next ? { next } : {};

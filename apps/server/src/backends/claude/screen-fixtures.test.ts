@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   claudeAgentRows, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
-  claudeScreenBusy, claudeTasksEntryShown, claudeViewsSubagent,
+  claudePlainScreen, claudeScreenBusy, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
@@ -39,14 +39,14 @@ const atComposer = (screen: string) => {
 
 const expectations: Record<string, (screen: string, version: string) => void> = {
   'initial-theme': screen => {
-    expect(inspectClaudeScreen(screen, terminal, () => false)).toEqual({
-      kind: 'terminal', requiredAction: { reason: 'setup', target: 'terminal' },
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      kind: 'terminal', keyboard: 'terminal_blocker', foreground: 'unknown', background: 'unknown', requiredAction: { reason: 'setup', target: 'terminal' },
     });
-    expect(inspectClaudeScreen(`${screen.trimEnd()}\n❯`, terminal, () => false)).toEqual({ kind: 'composer' });
+    expect(inspectClaudeScreen(`${screen.trimEnd()}\n❯`, terminal, () => false)).toMatchObject({ kind: 'composer', keyboard: 'main_composer' });
   },
   'initial-login': screen => {
-    expect(inspectClaudeScreen(screen, terminal, () => false)).toEqual({
-      kind: 'terminal', requiredAction: { reason: 'login', target: 'terminal' },
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      kind: 'terminal', keyboard: 'terminal_blocker', foreground: 'unknown', background: 'unknown', requiredAction: { reason: 'login', target: 'terminal' },
     });
   },
   'composer-idle': screen => {
@@ -56,6 +56,21 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(claudeComposerHoldsPrompt(screen, 'anything typed')).toBe(false);
     expect(claudeFooterFocused(screen)).toBe(false);
     expect(claudeViewsSubagent(screen)).toBe(false);
+  },
+  'composer-recovery-429': screen => {
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: false, terminalId: terminal.id, epoch: terminal.epoch,
+    });
+    expect(inspectClaudeScreen(claudePlainScreen(screen), terminal, () => false)).toMatchObject({ foreground: 'ready', draft: false });
+    const draft = screen.replace(/^([^\n]*❯)[^\n]*try again[^\n]*$/m, '$1 Resend your message to try again');
+    expect(draft).not.toBe(screen);
+    expect(inspectClaudeScreen(draft, terminal, () => false).draft).toBe(true);
+  },
+  'composer-static-answer': screen => {
+    atComposer(screen);
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', background: 'present' });
+    // A one-line answer in the transcript is also static when the timing summary is absent.
+    expect(claudeScreenBusy(screen.replace(/^✻ .*$/m, ''))).toBe(false);
   },
   'composer-paste': screen => {
     atComposer(screen);
@@ -89,11 +104,15 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(card?.actions.map(action => action.label)).toEqual(['应用', '取消']);
     expect(card?.message).toMatch(/^Auto-compact window\n/);
     expect(card?.message).toMatch(/Select auto-compact window: auto$/);
+    expect(inspectClaudeScreen(screen, terminal, () => true)).toMatchObject({ keyboard: 'dialog', foreground: 'unknown', background: 'unknown' });
   },
   'agent-view': screen => {
     atComposer(screen);
-    expect(claudeScreenBusy(screen)).toBe(true);
+    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({ keyboard: 'footer', foreground: 'unknown', background: 'present' });
     expect(claudeViewsSubagent(screen)).toBe(true);
+    expect(inspectClaudeScreen(screen.replace(/^.*↑\/↓ to select.*$/m, ''), terminal, () => false))
+      .toMatchObject({ keyboard: 'subagent_composer', foreground: 'unknown', background: 'present' });
     expect(claudeAgentRows(screen).find(row => row.name === 'main')?.focused).toBe(false);
   },
   'permission-dialog': screen => {
@@ -165,7 +184,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   // Prose, a heading and a list item cut mid-stream, under a folded tool group.
   'live-text': screen => {
-    expect(claudeScreenBusy(screen)).toBe(true);
+    expect(inspectClaudeScreen(screen, terminal, () => false).foreground).toBe('unknown');
     const turn = live(screen);
     expect(turn.kinds).toEqual(['other', 'text']);
     expect(turn.draft).toMatch(/^The directory contains only a \.git folder — an empty repo\.\n\nWhat a Resilient Job Queue Needs\n\nA job queue is easy to write and hard to make trustworthy\. The naive version — push a job ID into Redis, pop it/);
@@ -174,7 +193,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   // A repaint left a copy of the conversation above; the second text block streams after a tool. Code keeps its lines.
   'live-after-tool': screen => {
-    expect(claudeScreenBusy(screen)).toBe(true);
+    expect(inspectClaudeScreen(screen, terminal, () => false).foreground).toBe('unknown');
     const turn = live(screen);
     expect(turn.kinds).toEqual(['other', 'text', 'tool', 'text']);
     expect(screenMarkdown(turn.blocks[1]!.lines, 98)).toContain('\n\n```\ntype Job<T> = { id: string; payload: T; attempts: number };\n\nasync function process<T>(job: Job<T>, run: (p: T) => Promise<void>) {\n  if (job.attempts >= 5)');
@@ -182,7 +201,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   // Wide characters wrap between characters, and at a space before a Latin word.
   'live-cjk': screen => {
-    expect(claudeScreenBusy(screen)).toBe(true);
+    expect(inspectClaudeScreen(screen, terminal, () => false).foreground).toBe('unknown');
     const turn = live(screen);
     expect(turn.kinds).toEqual(['text']);
     expect(turn.draft).toContain('所以设计的起点不是"怎么派发"');

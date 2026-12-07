@@ -42,6 +42,7 @@ export interface NativeDispatcherBackend {
   canReleaseAfterLaterTurn?(session: Session, run: Run): Promise<boolean>;
   canReleaseInput?(session: Session, run: Run): Promise<boolean>;
   status(sessionId: string): NativeStatus;
+  dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
   /** Whether a driver is bound to the session; without it every session counts as possibly live. */
   hasRuntime?(sessionId: string): boolean;
   settleBeforeLaunch?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { settled: true }>;
@@ -250,6 +251,7 @@ export class NativeDispatcher {
       sending: false, stopping: false, recovering: false,
       workspaceReserved: this.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
+      providerHold: this.native.dispatchHold?.(session),
       pendingRelaunch: Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig),
       steerTurnSettled: run => this.store.isSteerTargetTurnEnded(run),
       retryAt: () => 0, now: now(),

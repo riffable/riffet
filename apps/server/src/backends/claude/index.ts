@@ -574,6 +574,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       } else {
         host.updateSession(session.id, { configPending: true });
         runtime.deferConfig();
+        await runtime.refreshScreenState();
       }
       return { ...patch };
     });
@@ -728,6 +729,12 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   /** Without a running runtime only the screens that block the CLI by themselves are believed. */
   endorsesScreenDialog(_host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean {
     return this.runtimes.get(session.id)?.endorsesDialog(dialog) ?? screenDialogEndorsed(dialog, { held: false, turnOpen: false, open: [] });
+  }
+
+  dispatchHold(session: Session): 'attention' | 'turn_running' | null | undefined {
+    const runtime = this.runtimes.get(session.id);
+    if (runtime) return runtime.dispatchHold(Boolean(session.configPending));
+    if (session.configPending && session.terminalId && session.nativeSessionId) return 'attention';
   }
 
   status(_host: NativeBackendHost, session: Session): NativeStatus {

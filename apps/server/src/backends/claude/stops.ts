@@ -5,13 +5,12 @@ import { isLiveActivity, type ActivityLedger } from '../../journal/activity.js';
 import { stoppable } from './activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import type { NativeBackendHost } from '../types.js';
-import { claudeComposer, claudeScreenBusy } from '../../adapters/cli/claude-code.js';
+import { claudeScreenBusy } from '../../adapters/cli/claude-code.js';
 import { waitFor } from '../shared/wait-for.js';
 import { ClaudeTranscript } from './history.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { TurnEndStatus } from '../../journal/ingest.js';
-import { claudeScreenInteraction } from './screen-dialog.js';
-import { parseDialog } from '../../agent-host/interaction-screen.js';
+import { inspectClaudeScreen, type ClaudeScreenState } from './launch.js';
 import { activeTurnOf, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
 import { ComposerDriver } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
@@ -63,6 +62,7 @@ export interface ClaudeStopsDeps {
   publishActivity(activity: NativeActivity, options?: { restored?: boolean }): void;
   refreshTerminalStatus(force?: boolean): Promise<void>;
   refreshTranscript(follow?: boolean): Promise<void>;
+  logSurface(op: 'interrupt', reason: string, surface?: ClaudeScreenState): void;
   restorePublishedTurn(withdrawn: WithdrawnTurn): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>): void;
   untestedVersion(): Promise<string | undefined>;
@@ -224,8 +224,7 @@ export class ClaudeStops {
       let alreadyIdle = !hasOutput() && this.deps.replayedTurn() && await this.stopIdleScreen(terminalId);
       if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
       if (!alreadyIdle) {
-        if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
-        await this.deps.host.terminal.sendKeys(terminalId, [STOP_KEY]);
+        await this.pressMainStop(terminalId, expectedStop, target);
       }
       let pressedAt = Date.now();
       const pressedTurn = this.deps.turnSeq();
@@ -244,8 +243,7 @@ export class ClaudeStops {
           if (alreadyIdle && !over()) {
             alreadyIdle = false;
             try {
-              if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
-              await this.deps.host.terminal.sendKeys(terminalId, [STOP_KEY]);
+              await this.pressMainStop(terminalId, expectedStop, target);
               pressedAt = Date.now();
             } catch (error) {
               failure = error;
@@ -292,6 +290,22 @@ export class ClaudeStops {
     }
   }
 
+  private async pressMainStop(terminalId: string, expectedStop?: NativeStopRequest, target?: NativeTurnTarget): Promise<void> {
+    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+    const frame = terminal?.state === 'running'
+      ? await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined) : undefined;
+    const surface = terminal ? inspectClaudeScreen(frame ?? '', terminal, dialog => dialog.kind === 'permission' || dialog.kind === 'question') : undefined;
+    if (surface?.keyboard !== 'main_composer' && surface?.kind !== 'shared' && surface?.kind !== 'dialog') {
+      this.deps.logSurface('interrupt', 'surface_unknown', surface);
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code is not showing its main turn. Check its terminal.', 409);
+    }
+    if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, false, target);
+    else if ((await this.deps.host.terminal.get(terminalId).catch(() => undefined))?.epoch !== surface.epoch) {
+      throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'Claude Code terminal control changed before stopping', 409);
+    }
+    await this.deps.host.terminal.sendKeys(terminalId, [STOP_KEY]);
+  }
+
   /** Used only for an explicitly stopped/persistently ended turn, never to infer ordinary live turn state. */
   async stopIdleScreen(terminalId: string): Promise<boolean> {
     if (this.deps.interactions.hasPending() || this.deps.screenAttention()) return false;
@@ -300,8 +314,9 @@ export class ClaudeStops {
     if (!terminal || terminal.state !== 'running' || terminal.kind !== 'native' || terminal.sessionId !== session.id
       || terminal.projectId !== session.projectId || session.terminalId !== terminalId) return false;
     const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-    return screen !== undefined && claudeComposer(screen) !== undefined && !claudeScreenBusy(screen)
-      && !claudeScreenInteraction(screen, terminal) && !parseDialog(screen, terminal);
+    if (screen === undefined) return false;
+    const surface = inspectClaudeScreen(screen, terminal, () => true);
+    return surface.keyboard === 'main_composer' && surface.foreground === 'ready';
   }
 
   /**

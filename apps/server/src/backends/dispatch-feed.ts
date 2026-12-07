@@ -55,6 +55,7 @@ export class DispatchFeed {
       canReleaseAfterLaterTurn: (session, run) => service.canReleaseAfterLaterTurn(session, run),
       canReleaseInput: (session, run) => service.canReleaseInput(session, run),
       status: sessionId => service.status(sessionId),
+      dispatchHold: session => service.dispatchHold(session),
       settleBeforeLaunch: (session, run, fence) => service.settleBeforeLaunch(session, run, fence),
       sendRun: (session, run, fence, options) => service.sendRun(session, run, fence, options),
       supportsSteer: session => service.supportsSteer(session),

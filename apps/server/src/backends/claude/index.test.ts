@@ -663,7 +663,7 @@ describe('Claude configure against a CLI this process did not launch', () => {
   // the change is *recorded* instead: the next launch reads the record, which is exactly what the
   // reader asked for by moving the picker mid-turn. Refusing would leave them with a dead control.
   it('records a change asked for mid-turn instead of refusing it', async () => {
-    const h = await makeHarness();
+    const h = await makeHarness({ screen: IDLE_SCREEN.replace('Welcome back', '✽ Computing…') });
     await appendRows(h, humanRow('p-running'));
     await h.attachColdRuntime('busy');
 
@@ -2497,26 +2497,44 @@ describe('Claude sending while background work is tracked', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  // A `dequeue` row names nothing, so a wrong guess leaves an entry no row removes; an idle CLI holds no queue.
-  it('clears a CLI queue entry left over at an idle screen, which would otherwise block a settings relaunch for good', async () => {
-    const h = await makeHarness();
+  it.each([false, true])('applies pending config after 429 with orphaned notifications (live shell: %s)', async liveShell => {
+    const captured = await readFile(new URL('./fixtures/screens/2.1.332/composer-recovery-429.txt', import.meta.url), 'utf8');
+    const recovery = captured.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+    const frame = liveShell ? recovery : recovery.replace(' · 1 shell · ↓ to manage', '');
+    const h = await makeHarness({ screen: frame });
     await h.open();
     await h.deliverSessionStart('default');
-    await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { convergeBackground(screen: string): Promise<void>; screenConvergenceSupported(): Promise<boolean>; state: { cliQueue: unknown[] } }> }).runtimes.get(h.getSession().id)!;
-    runtime.screenConvergenceSupported = async () => true;
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "x" completed</summary>\n</task-notification>' });
-    await waitFor(() => (runtime.state.cliQueue.length === 1 ? true : undefined));
-    const messages = h.listen();
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      await runtime.convergeBackground(IDLE_SCREEN);
-      expect(runtime.state.cliQueue).toHaveLength(1);
-      vi.setSystemTime(Date.now() + 6_000);
-      await runtime.convergeBackground(IDLE_SCREEN);
-      expect(runtime.state.cliQueue).toEqual([]);
-      expect(messages).toContainEqual(expect.objectContaining({ type: 'status', status: expect.objectContaining({ phase: 'idle' }), recheckDelivery: true }));
-    } finally { vi.useRealTimers(); }
+    h.terminals.screens.set(h.getSession().terminalId!, frame);
+    await appendRows(h, ...['b1', 'b2'].map(id => ({ type: 'queue-operation', operation: 'enqueue',
+      content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` })));
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { state: { cliQueue: unknown[] }; refreshScreenState(): Promise<void>; convergeBackground(screen: string): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    await waitFor(() => runtime.state.cliQueue.length === 2 ? true : undefined);
+    await runtime.refreshScreenState();
+    await runtime.convergeBackground(frame);
+    expect(runtime.state.cliQueue).toHaveLength(2);
+
+    // A shell alone leaves the main composer available.
+    expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+    const launches = h.launches.length;
+    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    expect(h.getSession().configPending).toBe(true);
+    const status = () => h.adapter.status(h.host, h.getSession());
+    if (liveShell) {
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
+      expect(status().runtimeControl?.notice?.action?.id).toBe('apply-config');
+      expect(h.launches).toHaveLength(launches);
+      h.terminals.screens.set(h.getSession().terminalId!, recovery.replace(' · 1 shell · ↓ to manage', ''));
+      await runtime.refreshScreenState();
+    }
+    expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+    await h.open({ takeover: true });
+    expect(h.getSession().configPending).toBe(false);
+    expect(h.launches).toHaveLength(launches + 1);
+    expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('opus');
+    await h.deliverSessionStart('default');
+    await h.adapter.send(h.host, request(h, '/help'));
+    expect(h.control.pastes).toEqual(['/help']);
+    expect(h.control.keys).toContainEqual(['Enter']);
   });
 
   // The "Background" list is walked over several keys; on a version whose screens were never captured nobody checked them.
@@ -3404,7 +3422,7 @@ describe('Claude prompt claiming and late confirmation', () => {
         terminalId: reason === 'wrong-terminal' ? 'another-terminal' : session.terminalId,
         terminalEpoch: reason === 'reopened-terminal' ? 99 : reason === 'epoch-changed' ? 1 : undefined } } as Run;
       // A terminal someone opened and handed back since the send is read as it is now; one that moves during the check is not.
-      expect(await h.adapter.canReleaseInput(h.host, session, h.profile, run)).toBe(reason === 'empty' || reason === 'reopened-terminal');
+      expect(await h.adapter.canReleaseInput(h.host, session, h.profile, run)).toBe(['empty', 'reopened-terminal', 'queued-input'].includes(reason));
       expect(h.launches).toEqual([]);
       expect(h.control.pastes).toEqual([]);
       expect(h.control.keys).toEqual([]);

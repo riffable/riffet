@@ -32,26 +32,31 @@ const CLAUDE_SPINNER_LINE_PATTERN = /^[·✢✳✶✻✽]\s+\S[^\n]*…(?:\s*\([
 /** Tool execution status hanging directly above the composer (`  ⎿  Running… (10s)`, `Waiting…`, `Initializing…`). */
 const CLAUDE_TOOL_BUSY_LINE_PATTERN = /^ {2}⎿\s+(?:Running|Waiting|Initializing)…/;
 
-/** Explicit interruption line that ends a turn without a `✻ Worked for …` summary. */
-const CLAUDE_INTERRUPTED_LINE_PATTERN = /^ {2}⎿\s+Interrupted\b/;
-
 /** Trailing TUI chrome that may sit between an active spinner/answer and the composer's top rule. */
 const CLAUDE_TIP_LINE_PATTERN = /^ {2}⎿\s+Tip:/;
 const CLAUDE_TIP_CONTINUATION_PATTERN = /^ {5}\S/;
 const CLAUDE_TMUX_NOTICE_PATTERN = /^ {2}tmux\s+/;
 const CLAUDE_EFFORT_BADGE_PATTERN = /^\s+[◉●]\s+.*\/effort\s*$/;
 
-/**
- * Whether the captured Claude Code screen shows active turn work: the legacy interrupt hint, a live
- * spinner or running tool line directly above the composer, or an open `⏺` block streaming without a
- * closing `✻ … for …` / `Interrupted` line.
- */
-export function claudeScreenBusy(screen: string): boolean {
-  if (CLAUDE_CODE_BUSY_PATTERN.test(screen)) return true;
-  const lines = screen.split(/\r?\n/);
-  const bounds = claudeComposerBounds(lines);
-  if (!bounds) return false;
-  let end = bounds.top - 1;
+export interface ClaudeSurface {
+  keyboard: 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
+  foreground: 'busy' | 'ready' | 'unknown';
+  background: 'present' | 'none' | 'unknown';
+  draft: boolean;
+}
+
+const TERMINAL_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+const RECOVERY_PLACEHOLDER = 'Resend your message to try again';
+const SUGGESTION_PLACEHOLDER = /^Try "[^"\n]+"$/;
+const DIM_ATTRIBUTE = /\u001b\[(?:0;)?2m/;
+
+export function claudePlainScreen(screen: string): string {
+  return screen.replace(TERMINAL_ESCAPE, '');
+}
+
+/** The last line before the composer, skipping only known TUI chrome. */
+function composerTail(lines: string[], top: number): string {
+  let end = top - 1;
   while (end >= 0) {
     const line = lines[end]!;
     if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_TIP_LINE_PATTERN.test(line)) {
@@ -66,18 +71,49 @@ export function claudeScreenBusy(screen: string): boolean {
         continue;
       }
     }
-    break;
+    return line;
   }
-  if (end < 0) return false;
-  const last = lines[end]!;
-  if (CLAUDE_SPINNER_LINE_PATTERN.test(last) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(last)) return true;
-  if (CLAUDE_INTERRUPTED_LINE_PATTERN.test(last)) return false;
-  for (let index = end; index >= 0; index -= 1) {
-    const line = lines[index]!;
-    if (!line.trim()) continue;
-    if (/^\S/.test(line)) return /^⏺(?: |$)/.test(line);
-  }
-  return false;
+  return '';
+}
+
+/** The visible line immediately above the active input box, for comparing successive ambiguous frames. */
+export function claudeVisibleOutputTail(screen: string): string {
+  const lines = claudePlainScreen(screen).split(/\r?\n/);
+  const bounds = claudeComposerBounds(lines);
+  return bounds ? composerTail(lines, bounds.top).trimEnd() : '';
+}
+
+/** Tests only live chrome beside the current main composer. */
+export function claudeScreenBusy(screen: string): boolean {
+  return claudeSurface(screen).foreground === 'busy';
+}
+
+export function claudeSurface(styled: string): ClaudeSurface {
+  const screen = claudePlainScreen(styled);
+  const lines = screen.trimEnd().split(/\r?\n/);
+  const bounds = claudeComposerBounds(lines);
+  const barePrompt = /^[❯>]$/.test(lines.at(-1)?.trim() ?? '');
+  const subagent = claudeViewsSubagent(screen);
+  const footer = claudeFooterFocused(screen) || claudeTasksEntryFocused(styled);
+  const keyboard = footer ? 'footer' : subagent ? 'subagent_composer' : bounds || barePrompt ? 'main_composer' : 'unknown';
+  const rows = claudeAgentRows(screen);
+  const hasTasks = claudeTasksEntryShown(screen) || (rows.some(row => row.name === 'main') && rows.some(row => row.name !== 'main'));
+  const footerLines = bounds ? lines.slice(bounds.bottom + 1) : [];
+  const footerVisible = footerLines.some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
+  const background = hasTasks ? 'present' : footerVisible && !subagent && !footer ? 'none' : 'unknown';
+  const tail = bounds ? composerTail(lines, bounds.top) : '';
+  const content = bounds ? lines.slice(bounds.top + 1, bounds.bottom).join('\n').replace(/^\s*[❯>!]\s*/, '').trim() : '';
+  const placeholderStyle = styled === screen || Boolean(bounds && DIM_ATTRIBUTE.test(styled.split(/\r?\n/).slice(bounds.top + 1, bounds.bottom).join('\n')));
+  const recovery = placeholderStyle && content === RECOVERY_PLACEHOLDER && /^⏺ API Error:/m.test(lines.slice(0, bounds?.top).join('\n'));
+  const suggestion = placeholderStyle && SUGGESTION_PLACEHOLDER.test(content);
+  const draft = Boolean(content && !recovery && !suggestion);
+  const busy = keyboard === 'main_composer' && (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
+    || footerLines.some(line => CLAUDE_CODE_BUSY_PATTERN.test(line)));
+  // Wrapped answer prose can sit beside an empty prompt while streaming without a spinner.
+  const ambiguous = /^ {2}[^\s⎿]/.test(tail) && !recovery
+    && lines.slice(0, bounds?.top).some(line => /^(?:❯|>)\s+\S/.test(line));
+  const foreground = busy ? 'busy' : keyboard === 'main_composer' && bounds && !ambiguous ? 'ready' : 'unknown';
+  return { keyboard, foreground, background, draft };
 }
 
 /**
@@ -89,9 +125,8 @@ export function claudeScreenBusy(screen: string): boolean {
  * The box's own top rule is the reliable marker: the first composer line always sits directly
  * under it, and a prompt character quoted inside transcript text never does.
  *
- * Being at the composer says nothing about whether a turn is running — Claude keeps the box
- * drawn and accepts typing while it works. What the CLI is doing is read from its transcript and
- * hooks, never from this.
+ * Claude keeps the box drawn and accepts typing during a turn, so this checks visibility only.
+ * `claudeSurface` reads the live status next to the box separately.
  */
 export const CLAUDE_CODE_READY_PATTERN = /(?:^|\n)[^\S\n]*(?:❯|>)[^\S\n]*$|(?:^|\n)[─━]{3,}[^\n]*\n[^\S\n]*(?:❯|>)/m;
 
@@ -311,7 +346,7 @@ export function claudeTasksEntryFocused(styled: string): boolean {
  * Down reaches first from the input box, and Enter opens the "Background" list from (its focus: `claudeTasksEntryFocused`).
  */
 export function claudeTasksEntryShown(screen: string): boolean {
-  return (belowComposer(screen) ?? []).some(line => new RegExp(`·\\s+${TASKS_ENTRY.source}`).test(line));
+  return (belowComposer(screen) ?? []).some(line => new RegExp(`(?:^|·)\\s*${TASKS_ENTRY.source}`).test(line));
 }
 
 /**

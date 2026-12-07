@@ -4,7 +4,7 @@ import type {
   NativeContext, NativeInteraction, NativeJob, NativeInteractionResponse, NativeInteractionResult, NativeStopRequest, NativeWorkbenchEvent,
   NativeBackendProfilesResponse, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeTurnTarget, Project, Run, Session, SessionState, TerminalInfo, WorkbenchEvent,
 } from '../../../../packages/contracts/src/index.js';
-import { AppError, sessionInTerminal } from '../errors.js';
+import { AppError, isNativeOperationDeferred, sessionInTerminal } from '../errors.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
@@ -338,31 +338,29 @@ export class NativeBackendService {
       const { driver, profile } = await this.resolve(current);
       await dispatchOps.assertNotHeldElsewhere(this.dispatchDeps, current, driver, profile);
       await prepareSource(profile.config);
-      try {
-        const project = this.options.store.getProject(current.projectId);
-        await assertTaskWorkspaceAvailable(project);
-        const opened = await driver.openOrResume(this.host, current, project, profile, options);
-        current = this.options.store.getSession(current.id);
-        if (opened.nativeSessionId && opened.nativeSessionId !== current.nativeSessionId) current = this.host.setNativeSessionId(current.id, opened.nativeSessionId);
-        if (opened.terminalId && opened.terminalId !== current.terminalId) current = this.options.store.updateSession(current.id, { terminalId: opened.terminalId });
-        this.bindProfile(current, driver, profile);
-        const watch = this.watches.ensureWatch(current, driver, profile);
-        current = this.options.store.getSession(current.id);
-        const status = opened.status ?? driver.status(this.host, current, profile);
-        if (status.phase !== 'offline') {
-          const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch), delivering: !driver.traits?.ownsSessionObservation && this.options.store.isDeliveringNativeRun(current.id) });
-          current = this.options.store.updateSession(current.id, sessionStatePatch(current, state));
-          this.watches.broadcast(current.id, { type: 'status', status });
-        }
-        this.watches.scheduleWatchRelease(current.id);
-        const terminal = opened.terminalId ? await this.options.terminal.get(opened.terminalId).catch(() => undefined) : undefined;
-        return { ...opened, status: this.watches.withOutputRate(current.id, status), session: current, ...(terminal ? { terminal } : {}) };
-      } catch (error) {
-        if (error instanceof AppError && error.code === 'NATIVE_LAUNCH_ABORTED') throw error;
+      const project = this.options.store.getProject(current.projectId);
+      await assertTaskWorkspaceAvailable(project);
+      const opened = await driver.openOrResume(this.host, current, project, profile, options).catch(error => {
+        if (error instanceof AppError && isNativeOperationDeferred(error.code)) throw error;
         const message = error instanceof Error ? error.message : 'Native backend could not start';
         this.options.store.updateSession(current.id, sessionStatePatch(current, deriveSessionState({ current: current.state, startError: true }), message));
         throw error;
+      });
+      current = this.options.store.getSession(current.id);
+      if (opened.nativeSessionId && opened.nativeSessionId !== current.nativeSessionId) current = this.host.setNativeSessionId(current.id, opened.nativeSessionId);
+      if (opened.terminalId && opened.terminalId !== current.terminalId) current = this.options.store.updateSession(current.id, { terminalId: opened.terminalId });
+      this.bindProfile(current, driver, profile);
+      const watch = this.watches.ensureWatch(current, driver, profile);
+      current = this.options.store.getSession(current.id);
+      const status = opened.status ?? driver.status(this.host, current, profile);
+      if (status.phase !== 'offline') {
+        const state = deriveSessionState({ current: current.state, phase: status.phase, runningSubagents: activeSubagents(watch), delivering: !driver.traits?.ownsSessionObservation && this.options.store.isDeliveringNativeRun(current.id) });
+        current = this.options.store.updateSession(current.id, sessionStatePatch(current, state));
+        this.watches.broadcast(current.id, { type: 'status', status });
       }
+      this.watches.scheduleWatchRelease(current.id);
+      const terminal = opened.terminalId ? await this.options.terminal.get(opened.terminalId).catch(() => undefined) : undefined;
+      return { ...opened, status: this.watches.withOutputRate(current.id, status), session: current, ...(terminal ? { terminal } : {}) };
     });
   }
 
@@ -545,6 +543,12 @@ export class NativeBackendService {
     if (selected?.driver.ownedForegroundTurn) return selected.driver.ownedForegroundTurn(session);
     const turn = status.activeTurn;
     return turn?.ownerRunId ? { ...turn, ownerRunId: turn.ownerRunId } : undefined;
+  }
+
+  dispatchHold(session: Session): 'attention' | 'turn_running' | null | undefined {
+    const backendId = backendIdOf(session);
+    if (this.unavailable(backendId)) return undefined;
+    return this.registry.require(backendId).dispatchHold?.(session);
   }
 
   status(sessionId: string): NativeStatus {

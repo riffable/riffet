@@ -1,9 +1,10 @@
+import type { ClaudeScreenState } from './launch.js';
 import { statSync } from 'node:fs';
 import type { NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { materializeNativeInput } from '../attachments.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
-import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerVisible, claudeFooterFocused, claudeScreenBusy, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
+import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused, claudeScreenBusy, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { ClaudeTranscript } from './history.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
@@ -124,6 +125,9 @@ export interface ClaudeSendsDeps {
   terminalId(): string | undefined;
   assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean, stopping?: NativeTurnTarget): Promise<void>;
   blocksSend(screen: string, terminal: TerminalInfo): boolean;
+  inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState;
+  observeSurface(surface: ClaudeScreenState): void;
+  logSurface(op: 'send', reason: string, surface: ClaudeScreenState): void;
   noteActivity(): void;
   ownPublishedTurn(promptId: string | undefined, runId: string): void;
   refreshTranscript(follow?: boolean): Promise<void>;
@@ -332,11 +336,19 @@ export class ClaudeSends {
         // A menu can appear between polls while leaving the input box drawn. Refuse before the
         // dispatch fence so the message stays queued and no paste or Enter answers the menu.
         if (screen !== undefined && this.deps.blocksSend(screen, info)) {
+          const surface = this.deps.inspect(screen, info);
+          this.deps.observeSurface(surface);
+          this.deps.logSurface('send', surface.keyboard === 'unknown' ? 'surface_unknown' : 'interaction', surface);
           throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
         }
         // Recheck after taking the terminal lease: a hook or the journal can name a turn meanwhile.
         if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
-        if (!claudeComposerVisible(screen)) throw new AppError('CLI_BUSY', 'Claude Code is not at its input prompt', 409);
+        if (!claudeComposerVisible(screen)) {
+          const surface = this.deps.inspect(screen ?? '', info);
+          this.deps.observeSurface(surface);
+          this.deps.logSurface('send', 'surface_unknown', surface);
+          throw new AppError('CLI_BUSY', 'Claude Code is not at its input prompt', 409);
+        }
         // A reader who opened a background agent's view leaves the composer talking to that agent; the
         // message is the main agent's, so the composer is taken back first.
         if (screen !== undefined && (claudeViewsSubagent(screen) || claudeFooterFocused(screen))) {
@@ -360,6 +372,18 @@ export class ClaudeSends {
             throw new AppError('CLI_BUSY', 'Claude Code’s input box still holds an earlier message', 409);
           }
         }
+        let surface = this.deps.inspect(screen ?? '', info);
+        if (!surface.draft && claudeComposerText(screen)) {
+          const styled = await control.screen({ styled: true });
+          if (styled !== undefined) surface = this.deps.inspect(styled, info);
+        }
+        this.deps.observeSurface(surface);
+        if (surface.keyboard !== 'main_composer' || surface.foreground !== 'ready' || surface.draft) {
+          const reason = surface.draft ? 'composer_draft' : surface.foreground === 'busy' ? 'foreground_busy' : 'surface_unknown';
+          this.deps.logSurface('send', reason, surface);
+          throw new AppError(reason === 'foreground_busy' ? 'CLI_BUSY' : 'CLI_INTERACTION_REQUIRED',
+            'Claude Code is not ready to accept a new message. Check its terminal.', 409);
+        }
         // What the composer held before this write, so the poll below can tell "my paste is in" from
         // "something was already sitting there".
         const composerBefore = screen === undefined ? undefined : claudeComposer(screen);
@@ -370,6 +394,7 @@ export class ClaudeSends {
         }
         const terminal = await this.deps.host.terminal.get(terminalId);
         if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+        if (terminal.epoch !== surface.epoch) throw new AppError('TERMINAL_INTERACTION_STALE', 'Claude Code terminal control changed before sending', 409);
         request.commitDispatchFence({
           backendId, nativeSessionId: this.deps.nativeSessionId, terminalId, terminalEpoch: terminal.epoch,
           baselineSequence, renderedText: text, slashCommand: isSlashCommand,

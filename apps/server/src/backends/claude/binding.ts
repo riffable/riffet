@@ -8,7 +8,7 @@ import { ClaudeHookBridge } from './hook-bridge.js';
 import { ClaudeTranscript, findClaudeTranscript } from './history.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, permissionArgs, claudeAvailability } from './launch.js';
+import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, inspectClaudeScreen, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -51,7 +51,10 @@ export interface ClaudeTerminalBindingDeps {
   endorsesDialog(dialog: NativeInteraction): boolean;
   /** `endingBackground`: the relaunch is asked for in spite of background work, which it ends. */
   idleForRelaunch(endingBackground?: boolean): boolean;
-  quiet(endingBackground?: boolean): boolean;
+  inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState;
+  observeSurface(surface: ClaudeScreenState): void;
+  relaunchBlock(endingBackground: boolean, surface: ClaudeScreenState): string | undefined;
+  logSurface(op: 'reconfigure', reason: string, surface?: ClaudeScreenState): void;
   refreshTranscript(follow?: boolean): Promise<void>;
   setScreenAttention(shown: boolean): void;
   setSession(session: Session): void;
@@ -147,7 +150,7 @@ export class ClaudeTerminalBinding {
    * dev server started in the background never ends by itself); the main turn and a dialog still hold it, and
    * what stops it is the caller's to report.
    */
-  async applyPendingConfig(now = false): Promise<void> {
+  async applyPendingConfig(now = false, expectedEpoch?: number): Promise<void> {
     if (this.deps.disposed() || this.configuring || this.startTask || (!now && (Date.now() < this.configSettlesAt || !this.deps.idleForRelaunch()))
       || !this.deps.host.getSession(this.deps.session().id).configPending) return;
     this.configuring = true;
@@ -155,14 +158,12 @@ export class ClaudeTerminalBinding {
       await this.deps.host.withSessionLock(this.deps.session().id, async () => {
         const current = this.deps.host.getSession(this.deps.session().id);
         if (this.deps.disposed() || current.archivedAt || !current.configPending) return;
-        if (!this.deps.idleForRelaunch(now)) {
-          if (!now) return;
-          throw new AppError(this.deps.status().phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY', 'Claude Code must finish its turn before the new settings can be applied', 409);
-        }
-        const opened = this.started ? await this.reconfigure(current, this.profile, now) : await this.start();
+        if (!now && !this.deps.idleForRelaunch()) return;
+        const opened = this.started || now ? await this.reconfigure(current, this.profile, now, expectedEpoch) : await this.start();
         if (this.deps.disposed()) return;
         // A pick that landed while this relaunch ran is still waiting for one of its own.
-        const pending = !this.launchedMatches(this.deps.host.getSession(current.id));
+        const latest = this.deps.host.getSession(current.id);
+        const pending = latest.configRevision !== current.configRevision || !this.launchedMatches(latest);
         const updated = this.deps.host.updateSession(current.id, {
           configPending: pending, ...(opened.terminalId ? { terminalId: opened.terminalId } : {}),
         });
@@ -220,6 +221,7 @@ export class ClaudeTerminalBinding {
       const held = this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol';
       const keepInteraction = held || (this.deps.status().interaction !== undefined && !isClaudeScreenInteraction(this.deps.status().interaction));
       const screen = inspected.screen;
+      if (screen) this.deps.observeSurface(screen);
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
       if (held || inspected.process === 'exited' || (screen && screen.kind !== 'unknown')) {
         this.deps.setScreenAttention(!held && inspected.process !== 'exited' && screen?.kind !== 'composer');
@@ -251,7 +253,7 @@ export class ClaudeTerminalBinding {
     if (this.deps.disposed()) throw new AppError('CLAUDE_RUNTIME_DISPOSED', 'Claude runtime has been closed', 503);
     if (this.started && this.terminalId) {
       const current = this.deps.host.getSession(this.deps.session().id);
-      if (selectedModel(current, this.profile) !== selectedModel(this.deps.session(), this.profile) || current.approval !== this.deps.session().approval
+      if (current.configPending || selectedModel(current, this.profile) !== selectedModel(this.deps.session(), this.profile) || current.approval !== this.deps.session().approval
         || this.launchedProfileId !== this.profile.id) {
         this.setConfiguring(true);
         try { return await this.reconfigure(current); }
@@ -279,7 +281,7 @@ export class ClaudeTerminalBinding {
     await validateModelSelection(this.profile, model);
     const availability = await claudeAvailability(this.profile);
     if (!availability.available) throw new AppError('CLAUDE_UNAVAILABLE', availability.reason ?? 'Claude Code is unavailable', 503);
-    const adopted = await this.adoptExistingTerminal();
+    const adopted = this.stagedConfig ? undefined : await this.adoptExistingTerminal();
     if (adopted) return adopted;
     await this.deps.overlay.ensureHookServer(model);
     const configDir = configDirOf(this.profile);
@@ -336,7 +338,8 @@ export class ClaudeTerminalBinding {
     this.deps.launchGuard.begin(terminal.id);
     this.attachTerminal(terminal.id);
     if (this.deps.state().process === 'starting') this.deps.readyGate.arm();
-    if (this.deps.host.getSession(current.id).configPending) this.deps.host.updateSession(current.id, { configPending: false });
+    const latest = this.deps.host.getSession(current.id);
+    if (latest.configPending && latest.configRevision === current.configRevision) this.deps.host.updateSession(current.id, { configPending: false });
     return terminal;
   }
 
@@ -354,7 +357,7 @@ export class ClaudeTerminalBinding {
     await this.deps.overlay.registerHooks();
     await this.deps.refreshTranscript();
     if (session.configPending) {
-      if (!this.deps.quiet()) throw new AppError('CLI_BUSY', 'Claude Code is still active in the existing terminal. Stop or finish that turn before applying the new settings.', 409);
+      await this.verifyRelaunch(session, terminal.id, false);
       await this.deps.host.terminal.stop(terminal.id);
       this.terminalId = undefined;
       return undefined;
@@ -450,17 +453,15 @@ export class ClaudeTerminalBinding {
   /** The profile the next launch uses; a CLI already running keeps its own until it is relaunched. */
   useProfile(profile: NativeBackendProfileConfig): void { this.profile = profile; }
 
-  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false): Promise<{ nativeSessionId: string; terminalId?: string }> {
+  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false, expectedEpoch?: number): Promise<{ nativeSessionId: string; terminalId?: string }> {
     if (this.deps.disposed()) throw new AppError('CLAUDE_RUNTIME_DISPOSED', 'Claude runtime has been closed', 503);
     // A repeated selection is harmless even while work runs. Compare the applied launch settings,
     // not just the record: the latter can already contain a switch waiting for this turn to end.
-    if (this.started && !this.terminalExited && this.terminalId && this.launchedMatches(next, profile)) {
+    if (this.started && !this.terminalExited && this.terminalId && !next.configPending && this.launchedMatches(next, profile)) {
       return { nativeSessionId: this.deps.nativeSessionId, terminalId: this.terminalId };
     }
-    if (this.deps.status().phase === 'attention' || this.deps.status().phase === 'starting' || !this.deps.quiet(endingBackground)) {
-      throw new AppError(this.deps.status().phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY', 'Claude Code must finish its turn and background work before changing its model or permission mode', 409);
-    }
     await validateModelSelection(profile, selectedModel(next, profile));
+    if (this.terminalId && !this.terminalExited) await this.verifyRelaunch(next, this.terminalId, endingBackground, expectedEpoch);
     this.profile = profile;
     if (this.terminalId) {
       const terminalId = this.terminalId;
@@ -477,6 +478,35 @@ export class ClaudeTerminalBinding {
       const opened = await this.start();
       return opened;
     } finally { this.stagedConfig = undefined; }
+  }
+
+  /** Check the pane and the saved config revision immediately before a destructive relaunch. */
+  private async verifyRelaunch(session: Session, terminalId: string, endingBackground: boolean, expectedEpoch?: number): Promise<void> {
+    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+    const frame = terminal?.state === 'running'
+      ? await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined) : undefined;
+    const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
+    const current = this.deps.host.getSession(session.id);
+    let reason = 'binding_changed';
+    let surface: ClaudeScreenState | undefined;
+    if (terminal && checked?.epoch === terminal.epoch && terminal.kind === 'native' && terminal.sessionId === session.id
+      && terminal.projectId === session.projectId && current.terminalId === terminal.id && current.nativeSessionId === this.deps.nativeSessionId
+      && current.configRevision === session.configRevision && !this.deps.disposed()) {
+      if (checked.state === 'exited') return;
+      surface = frame === undefined ? inspectClaudeScreen('', terminal, () => false) : this.deps.inspect(frame, terminal);
+      this.deps.observeSurface(surface);
+      const blocked = this.deps.relaunchBlock(endingBackground, surface);
+      if (expectedEpoch !== undefined && expectedEpoch !== terminal.epoch) reason = 'binding_changed';
+      else if (!blocked) return;
+      else reason = blocked;
+    } else if (checked?.state === 'running' && terminalId === this.terminalId && current.terminalId === terminalId
+      && checked.kind === 'native' && checked.sessionId === session.id && checked.projectId === session.projectId) {
+      surface = this.deps.inspect('', checked);
+      this.deps.observeSurface(surface);
+    }
+    this.deps.logSurface('reconfigure', reason, surface);
+    throw new AppError(reason === 'interaction' || reason === 'composer_draft' || reason === 'surface_unknown' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
+      'Claude Code must finish its turn and background work before applying the new settings.', 409);
   }
 
   /** Stops watching the terminal and drops the pending settle; the CLI itself keeps running. */

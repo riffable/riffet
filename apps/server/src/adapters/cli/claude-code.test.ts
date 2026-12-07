@@ -28,7 +28,7 @@ describe('claude code screen markers', () => {
     const withSpinner = (above: string[]) => [...above, '', rule, '❯ ', rule, '  ⏵⏵ auto mode on'].join('\n');
     expect(claudeScreenBusy(withSpinner(['✽ Noodling… (6m 22s · ↓ 21.2k tokens)', '  ⎿ \u00a0Tip: Use /btw']))).toBe(true);
     expect(claudeScreenBusy(withSpinner(['✶ Recombobulating…']))).toBe(true);
-    expect(claudeScreenBusy(withSpinner(['⏺ Streaming answer line']))).toBe(true);
+    expect(claudeScreenBusy(withSpinner(['⏺ Static answer line']))).toBe(false);
     expect(claudeScreenBusy(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM']))).toBe(false);
     expect(claudeScreenBusy(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?']))).toBe(false);
   });

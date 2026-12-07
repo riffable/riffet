@@ -496,7 +496,9 @@ export class WatchHub {
 
   private withJournalActivity(sessionId: string, status: NativeStatus): NativeStatus {
     const ingest = this.deps.ingest();
-    if (status.activity || !ingest || !this.following.has(sessionId)) return status;
+    // Journal activity can explain the timeline while the provider is attached. Once it is offline
+    // that history is not evidence of currently running tasks.
+    if (status.phase === 'offline' || status.activity || !ingest || !this.following.has(sessionId)) return status;
     const writer = ingest.writer(sessionId);
     const summary = summarizeActivities((writer.scratch ?? writer).activities.live());
     return summary.compacting || summary.background ? { ...status, activity: summary } : status;

@@ -3,7 +3,7 @@ import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { AppError, errorRefOf, runFailure } from '../errors.js';
+import { AppError, isNativeOperationDeferred, errorRefOf, runFailure } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, steerTurnEnded, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
@@ -491,6 +491,7 @@ export class SessionActor {
       sending: this.worker !== undefined, stopping: this.interrupting, recovering: this.recoveryActive,
       workspaceReserved: this.host.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
+      providerHold: this.native.dispatchHold?.(session),
       pendingRelaunch: Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig),
       steerTurnSettled: run => this.store.isSteerTargetTurnEnded(run),
       retryAt: runId => this.nextAttempt.get(runId) ?? 0, now: now(),
@@ -596,9 +597,14 @@ export class SessionActor {
         this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'queued', stage: undefined, timings }, { state: 'queued', error: undefined });
         throw error;
       }
-      if (['CLI_BUSY', 'CLI_INTERACTION_REQUIRED', 'TERMINAL_INTERACTION_BUSY', 'TERMINAL_INTERACTION_STALE', 'TERMINAL_CONTROL_STALE', 'TERMINAL_DETACHED', 'DISPATCH_STOPPED', 'NATIVE_INTERRUPT_IN_PROGRESS', 'NATIVE_LAUNCH_ABORTED'].includes(code)) {
+      if (isNativeOperationDeferred(code)) {
         const { blockedAt: since, ...timings } = run.native?.timings ?? {};
-        const blockedAt = (code === 'CLI_BUSY' || code === 'CLI_INTERACTION_REQUIRED') && !this.runningTurn(run.sessionId) ? since ?? now() : undefined;
+        const session = this.store.getSession(run.sessionId);
+        const pendingRelaunch = session.configPending && this.traits(session.backendId).relaunchesForPendingConfig;
+        const providerHold = this.native.dispatchHold?.(session);
+        const status = this.readStatus(run.sessionId);
+        const softWait = pendingRelaunch || providerHold || status?.phase === 'busy' || status?.phase === 'attention';
+        const blockedAt = (code === 'CLI_BUSY' || code === 'CLI_INTERACTION_REQUIRED') && !softWait ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
         // Why the backend turned the message back. Without it a run that waited for minutes leaves no trace of which check held it.
         const diagnostic = { code, message: redactSensitiveText(message).slice(0, 1000), stage: 'waiting', at: new Date().toISOString() };
@@ -608,7 +614,9 @@ export class SessionActor {
           });
           return;
         }
-        this.nextAttempt.set(run.id, now() + 1500);
+        // Once the provider advertises the obstruction, only observation can move the queue.
+        if (providerHold || status?.phase === 'busy' || status?.phase === 'attention') this.nextAttempt.delete(run.id);
+        else this.nextAttempt.set(run.id, now() + 1500);
         this.store.transitionNativeRun(run.id, ['preparing'], { delivery: 'queued', stage: initial.stage === 'interrupt_followup' ? 'interrupt_followup' : code === 'CLI_INTERACTION_REQUIRED' ? 'interaction' : 'waiting', timings: blockedAt === undefined ? timings : { ...timings, blockedAt }, diagnostic }, { state: 'queued', error: undefined });
       } else {
         this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'failed', stage: 'prepare',
@@ -620,16 +628,6 @@ export class SessionActor {
 
   private traits(backendId: string | undefined): NativeBackendTraits {
     return (backendId && this.native.traits?.(backendId)) || {};
-  }
-
-  private runningTurn(sessionId: string): boolean {
-    try {
-      const status = this.native.status(sessionId);
-      if (['busy', 'attention'].includes(status.phase)) return true;
-      const session = this.store.getSession(sessionId);
-      return Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig
-        && (status.activity?.background || status.activity?.compacting));
-    } catch { return false; }
   }
 
   steer(sessionId: string, runId: string): Promise<Run> {

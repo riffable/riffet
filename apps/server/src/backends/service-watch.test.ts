@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { NATIVE_STARTUP_SLOW_NOTICE, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { AppError } from '../errors.js';
 import { NativeBackendService, deriveSessionState } from './service.js';
 import type { NativeBackendDriver, NativeBackendTraits, NativeControlMessage } from './types.js';
 import { CodexBackendAdapter } from './codex/index.js';
@@ -87,6 +88,14 @@ function listen(service: NativeBackendService) {
 }
 
 describe('NativeBackendService provider watch lifecycle', () => {
+  it.each(['CLI_BUSY', 'CLI_INTERACTION_REQUIRED', 'CLAUDE_UNAVAILABLE'])('keeps a deferred open out of failed state (%s)', async code => {
+    const h = harness();
+    const open = vi.spyOn(h.driver, 'openOrResume').mockRejectedValue(new AppError(code, 'Cannot open yet', 409));
+    await expect(h.borrow()).rejects.toMatchObject({ code });
+    expect(h.service.host.getSession('session').state).toBe(code === 'CLAUDE_UNAVAILABLE' ? 'failed' : 'idle');
+    open.mockRestore();
+  });
+
   it('reports a slow startup without creating a user action and clears it on readiness', async () => {
     vi.useFakeTimers();
     const h = harness();

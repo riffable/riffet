@@ -4,6 +4,12 @@ import { AppError } from '../../../packages/plugin-api/src/kit/errors.js';
 
 export { AppError, requireString } from '../../../packages/plugin-api/src/kit/errors.js';
 
+/** The current provider or terminal boundary can change without a startup failure. */
+export function isNativeOperationDeferred(code: string): boolean {
+  return ['CLI_BUSY', 'CLI_INTERACTION_REQUIRED', 'TERMINAL_INTERACTION_BUSY', 'TERMINAL_INTERACTION_STALE',
+    'TERMINAL_CONTROL_STALE', 'TERMINAL_DETACHED', 'DISPATCH_STOPPED', 'NATIVE_INTERRUPT_IN_PROGRESS', 'NATIVE_LAUNCH_ABORTED'].includes(code);
+}
+
 /** Stored on a failed Run when the provider reported only its status. */
 export const UNSPECIFIED_NATIVE_RUN_FAILURE = 'Native backend reported that this run failed.';
 
