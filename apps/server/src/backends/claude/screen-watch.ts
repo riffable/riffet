@@ -4,7 +4,6 @@ import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
 import { claudeSurface, claudeVisibleOutputTail } from '../../adapters/cli/claude-code.js';
-import { ClaudeTranscript } from './history.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
@@ -20,7 +19,6 @@ import { ClaudeTranscriptReads } from './transcript-reads.js';
 const CONFIRM_ROW_STEPS = 12;
 
 /** Transcript and screen polls while somebody watches the session or a turn is open. */
-const TRANSCRIPT_POLL_MS = 300;
 
 const SCREEN_POLL_MS = 750;
 
@@ -66,7 +64,7 @@ export interface ClaudeScreenWatchDeps {
   reads: ClaudeTranscriptReads;
   sends: ClaudeSends;
   stops: ClaudeStops;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
   disposed(): boolean;
   monitorStarted(): boolean;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
@@ -84,7 +82,6 @@ export interface ClaudeScreenWatchDeps {
 
 /** Polling and the screen: how often to look, the dialogs the CLI draws itself, and holding the records against an idle screen. */
 export class ClaudeScreenWatch {
-  private pollTimer?: NodeJS.Timeout;
   private terminalPollTimer?: NodeJS.Timeout;
   private pollDormant?: boolean;
   /** Both polls slow to `DORMANT_POLL_MS` once idle and unwatched; a new subscriber or a hook brings them back at once. */
@@ -109,15 +106,12 @@ export class ClaudeScreenWatch {
   schedulePolling(): void {
     if (this.deps.disposed() || !this.deps.monitorStarted()) return;
     const active = this.deps.state().mainTurn.kind !== 'idle' || this.deps.state().background.length > 0;
-    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || active || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.sends.queuedSends.length > 0 || this.deps.interactions.hasPending() || this.deps.screenAttention() || Boolean(this.deps.host.getSession(this.deps.session().id).configPending));
+    const dormant = this.dormancy.dormant(this.deps.listeners.size > 0 || active || !!this.deps.sends.activeWebTurn || !!this.deps.nativeTurn() || !!this.deps.sends.pendingSend || this.deps.interactions.hasPending() || this.deps.screenAttention() || Boolean(this.deps.host.getSession(this.deps.session().id).configPending));
     const changed = dormant !== this.pollDormant;
     const waking = this.pollDormant === true && !dormant;
     this.pollDormant = dormant;
-    if (!changed && this.pollTimer) return;
-    if (this.pollTimer) clearInterval(this.pollTimer);
+    if (!changed && this.terminalPollTimer) return;
     if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
-    this.pollTimer = setInterval(() => { void this.deps.reads.refreshTranscript(false).catch(() => undefined); }, dormant ? DORMANT_POLL_MS : TRANSCRIPT_POLL_MS);
-    this.pollTimer.unref?.();
     // A tick that fails (the conversation deleted while its runtime is being closed) is the next tick's to retry.
     this.terminalPollTimer = setInterval(() => {
       void this.deps.binding.refreshTerminalStatus().catch(() => undefined);
@@ -229,7 +223,6 @@ export class ClaudeScreenWatch {
     await this.deps.binding.refreshTerminalStatus(true);
     await this.deps.reads.refreshTranscript();
     if (!this.deps.host.transcript) return false;
-    await this.deps.host.transcript.drain(this.deps.session().id);
     const transcriptReady = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
       if (!(source instanceof ClaudeTranscriptSource) || (writer.scratch ?? writer).cursor === null) return false;
       if (source.activeTurn(writer) !== undefined) return false;
@@ -242,8 +235,8 @@ export class ClaudeScreenWatch {
     if (this.deps.disposed() || this.deps.binding.terminalExited || !terminalId || !binding
       || current.nativeSessionId !== this.deps.nativeSessionId || binding.nativeSessionId !== this.deps.nativeSessionId
       || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)
-      || this.deps.transcript.state !== 'ok' || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
-      || this.deps.reads.readActivities().live.length > 0) return false;
+      || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
+      || this.deps.reads.activities().filter(isLiveActivity).length > 0) return false;
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
@@ -358,7 +351,7 @@ export class ClaudeScreenWatch {
     const background = surface.background === 'none' ? entries : [];
     // Nothing of the conversation is in motion: what the screen showed can be held against the records.
     const settled = () => this.deps.state().process === 'alive' && !this.deps.sends.pendingSend
-      && this.deps.sends.queuedSends.length === 0 && !this.deps.interactions.hasPending() && this.deps.status().interaction === undefined && !this.deps.screenAttention() && !this.deps.stops.interrupting && !this.deps.stops.stopping;
+      && !this.deps.interactions.hasPending() && this.deps.status().interaction === undefined && !this.deps.screenAttention() && !this.deps.stops.interrupting && !this.deps.stops.stopping;
     if (!background.length || !idleScreen || !settled()) {
       this.backgroundScreen = undefined;
       return;
@@ -467,7 +460,6 @@ export class ClaudeScreenWatch {
 
   /** Stops both polls. */
   dispose(): void {
-    if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.terminalPollTimer) clearInterval(this.terminalPollTimer);
   }
 

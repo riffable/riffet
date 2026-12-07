@@ -24,7 +24,7 @@ import { WarmPool } from '@riffet/plugin-api/kit';
 import { warmTerminals } from '../shared/warm-terminals.js';
 import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, type ClaudeWarm } from './warm.js';
 import type { UsageTranscript } from '../../stats/types.js';
-import { claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
+import { ClaudeStepMetering, claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
 import { findClaudeTranscript, forkClaudeTranscript } from './history.js';
 import { readClaudeImage } from './image-snapshots.js';
 import { readClaudeMeasurements } from './step-meter.js';
@@ -39,7 +39,6 @@ import { ClaudeAutoModeChecks } from './auto-mode.js';
 import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, asRecord, configDirOf, profileEnv, providerEnv, pause, screenDialogEndorsed, claudeAvailability, readClaudeOwnerGateway, STANDING_ISOLATION } from './launch.js';
 import { normalizeClaudeModel, selectedModel, validateModelSelection, gatewayCatalogs, claudeGatewayModels, claudeModels } from './models.js';
 import { QUICK_EXIT_MS, QUICK_EXIT_LIMIT, ClaudeSessionRuntime } from './runtime.js';
-import { rewriteKey } from './sends.js';
 import { recordCompatSignal } from '../../compat-signals.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 export { CLAUDE_CLI_VERSIONS } from './launch.js';
@@ -434,36 +433,34 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   }
 
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
-    return await host.withSessionLock(request.session.id, async () => {
-      const session = host.getSession(request.session.id);
-      if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
-      const sourceText = request.sourceText ?? request.input.text;
-      const newTopic = host.standing?.newTopic?.(request.session.id, sourceText);
-      if (newTopic) {
-        const settled = await this.settleEmptyTopic(host, request);
-        if (settled) return settled;
+    const session = host.getSession(request.session.id);
+    if (this.clearing.has(session.id)) throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
+    const sourceText = request.sourceText ?? request.input.text;
+    const newTopic = host.standing?.newTopic?.(request.session.id, sourceText);
+    if (newTopic) {
+      const settled = await this.settleEmptyTopic(host, request);
+      if (settled) return settled;
+    }
+    const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
+    const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
+      if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
+        throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
       }
-      const runtime = await this.ensureRuntime(host, session, request.project, request.profile, true);
-      const guardedRequest: NativeBackendSendRequest = { ...request, commitDispatchFence: binding => {
-        if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
-          throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
-        }
-        return request.commitDispatchFence(binding);
-      } };
-      await runtime.start();
-      // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
-      if (newTopic) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
-      // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
-      // typed and judged by its text alone.
-      const items = slashTokens(sourceText).length
-        ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
-        : undefined;
-      const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
-      const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;
-      await runtime.send(guardedRequest, {
-        ...(text === request.input.text ? {} : { deliverText: text }),
-        ...(items ? { command: leadsWithCommand(sourceText, items) } : {}),
-      });
+      return request.commitDispatchFence(binding);
+    } };
+    await runtime.start();
+    // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
+    if (newTopic) { await runtime.send(guardedRequest, { deliverText: '/clear', command: true }); return; }
+    // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
+    // typed and judged by its text alone.
+    const items = slashTokens(sourceText).length
+      ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
+      : undefined;
+    const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
+    const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;
+    await runtime.send(guardedRequest, {
+      ...(text === request.input.text ? {} : { deliverText: text }),
+      ...(items ? { command: leadsWithCommand(sourceText, items) } : {}),
     });
   }
 
@@ -648,6 +645,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     const runtime = () => this.runtimes.get(session.id);
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     const tail = host.terminal.tail?.bind(host.terminal);
+    const metering = new ClaudeStepMetering(host, session.id, message => runtime()?.emitMetrics(message));
     const source: ClaudeTranscriptSource = new ClaudeTranscriptSource({
       sessionId: session.id,
       ...(tail ? {
@@ -662,22 +660,27 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       nativeSessionId: () => current().nativeSessionId,
       previousNativeSessionIds: () => current().previousNativeSessionIds ?? [],
       locate: nativeSessionId => findClaudeTranscript(configDir, nativeSessionId),
+      reportedPath: id => runtime()?.nativeSessionId === id ? runtime()?.transcriptPath : undefined,
       inheritedBytes: nativeSessionId => inheritedBytes(current(), nativeSessionId),
-      watch: wake => this.changes.on(session.id, wake),
+      watch: wake => {
+        const off = this.changes.on(session.id, wake);
+        const timer = setInterval(wake, 300);
+        timer.unref();
+        return () => { off(); clearInterval(timer); };
+      },
       exited: () => runtime()?.exitedAt,
       hooks: {
-        inputRuns: host.listRuns ? () => host.listRuns!(session.id) : undefined,
-        inputReceipt: event => host.emitEvent(session.id, event),
-        queueReceipt: event => runtime()?.settleQueueReceipt(event),
-        queuedInput: (row, position) => {
-          const events = queuedInputEvents(host, current(), row, position);
-          if (position.receipt && (row.operation === 'remove' && (events.length || row.reason === 'absorbed_mid_turn')
-            || row.operation === 'dequeue' && position.receipt.nativeId.startsWith(`claude:${current().nativeSessionId}:queue:`))) runtime()?.releaseQueuedInput(position.receipt.commandId);
-          return events;
+        inputRuns: () => host.listRuns?.(session.id) ?? [],
+        inputPromptId: commandId => runtime()?.deliveredPromptId(commandId),
+        mainChanged: events => runtime()?.journalChanged(events),
+        measurements: (steps, ended, serving) => metering.publish(steps, ended, serving),
+        inputReceipt: event => {
+          host.emitEvent(session.id, event);
+          runtime()?.settleQueueReceipt(event);
         },
+        queueReceipt: event => runtime()?.settleQueueReceipt(event),
+        queuedInput: (row, position) => queuedInputEvents(host, current(), row, position),
         additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
-        commandForUserMessage: message => runtime()?.commandForUserMessage(message),
-        promptText: prompt => runtime()?.rewrites.get(rewriteKey(prompt)),
         putBlob: text => host.journal?.putSessionBlob(session.id, Buffer.from(text)),
         observedChanges: toolUseId => this.observer?.changes(session.id, toolUseId),
         fileSnapshots: toolUseId => this.observer?.snapshots(session.id, toolUseId),
@@ -863,7 +866,9 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       // An input already fenced may still be waiting for its receipt. Stop its key retries while
       // the old transcript still names its native session, so the final read can recognize it.
       if (runtime.pendingSend?.text.trim() !== '/clear') runtime.requestInterrupt();
-      await host.transcript?.drain(sessionId, { deliver: true });
+      const transcript = host.transcript;
+      if (transcript?.pullMainTail) await transcript.pullMainTail(sessionId, { deliver: true });
+      else await transcript?.drain(sessionId, { deliver: true });
       const current = host.getSession(sessionId);
       if (this.closing || this.runtimes.get(sessionId) !== runtime || current.nativeSessionId !== runtime.nativeSessionId) return;
       this.creating.delete(sessionId);

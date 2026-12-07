@@ -1,3 +1,6 @@
+import { DatabaseSync } from 'node:sqlite';
+import { Journal } from '../../journal/journal.js';
+import { TranscriptIngest } from '../../sync/ingest.js';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -110,11 +113,14 @@ describe('Claude usage ledger', () => {
       terminal: { get: async () => { throw new Error('no terminal'); }, screen: async () => undefined },
     } as unknown as NativeBackendHost;
     const adapter = new ClaudeBackendAdapter();
-    const stop = adapter.subscribe(host, session, profile, () => undefined);
-    const deadline = Date.now() + 1_000;
-    while (Date.now() < deadline && usage.length < 2) await new Promise(resolve => setTimeout(resolve, 10));
-    stop();
-    await adapter.dispose(host, session.id);
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, session, profile) });
+    host.journal = journal;
+    await ingest.pullMainTail(session.id);
+    ingest.close();
+    database.close();
+    await adapter.close();
 
     const parent = usage.find(item => item.usage.stepId === 'msg_1');
     const child = usage.find(item => item.usage.stepId === 'subagent:tool-1');

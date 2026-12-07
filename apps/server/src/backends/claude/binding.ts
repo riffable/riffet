@@ -1,3 +1,4 @@
+import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { NativeInteraction, NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
@@ -5,7 +6,7 @@ import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
-import { ClaudeTranscript, findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './history.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
 import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, inspectClaudeScreen, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
@@ -41,7 +42,7 @@ export interface ClaudeTerminalBindingDeps {
   project: Project;
   readyGate: ReadyGate;
   resumeRequested: boolean;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
   disposed(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
@@ -293,7 +294,7 @@ export class ClaudeTerminalBinding {
     const oldTranscript = await findClaudeTranscript(configDir, this.deps.nativeSessionId);
     if (this.deps.resumeRequested && !oldTranscript) throw new AppError('CLAUDE_SESSION_NOT_FOUND', 'The saved Claude session could not be found in this profile', 404);
     if (oldTranscript) {
-      await this.deps.transcript.setFile(oldTranscript);
+      this.deps.transcript.setFile(oldTranscript);
       // What the old CLI left behind is history: it is read before the launch, which then starts turn-free.
       await this.deps.refreshTranscript();
     }

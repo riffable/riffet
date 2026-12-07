@@ -3,7 +3,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { NativeContext, NativeStatus, NativeTurnTarget, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { ClaudeTranscript, findClaudeTranscript } from './history.js';
+import { findClaudeTranscript } from './history.js';
 import { claudeFailureText, stripPastedContent } from './rows.js';
 import { ClaudeTranscriptChanges } from './transcript-source.js';
 import { claudeNativeContext } from './context.js';
@@ -73,7 +73,7 @@ export interface ClaudeHookRoutesDeps {
   steerTools: Set<string>;
   steering: DeferredSteerInputs;
   stops: ClaudeStops;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
   watch: ClaudeScreenWatch;
   adoptClear(id: string): Promise<ClaudeHookRoutes | undefined>;
   disposed(): boolean;
@@ -193,7 +193,7 @@ export class ClaudeHookRoutes {
       const reported = await stat(transcriptPath).then(info => info.isFile(), () => false);
       const file = reported ? transcriptPath : (await findClaudeTranscript(configDirOf(this.deps.binding.profile), this.deps.nativeSessionId)) ?? transcriptPath;
       if (this.deps.disposed()) return {};
-      await this.deps.transcript.setFile(file);
+      this.deps.transcript.setFile(file);
       if (this.deps.disposed()) return {};
       this.deps.setSession({ ...this.deps.session(), nativeSessionId: this.deps.nativeSessionId });
       const fields = { model: this.deps.status().model ?? this.deps.session().model ?? string(this.deps.binding.profile.config.defaultModel), approval: this.deps.binding.adoptApproval(payload.permission_mode) };
@@ -237,6 +237,7 @@ export class ClaudeHookRoutes {
     }, { ...this.deps.status(), approval: this.deps.binding.adoptApproval(payload.permission_mode) });
     if (claimant) {
       this.deps.sends.promptSubmitted(claimant, promptId);
+      this.deps.host.transcript?.wake(this.deps.session().id);
       this.deps.setStatus(this.deps.status());
     }
     return {};

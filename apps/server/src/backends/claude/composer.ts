@@ -1,6 +1,6 @@
 import { AppError } from '../../errors.js';
-import type { NativeStopRequest, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
-import { claudeAgentRows, claudeBackgroundScreen, claudeComposer, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeDialogClosable, claudeFooterFocused, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
+import type { NativeStopRequest } from '../../../../../packages/contracts/src/index.js';
+import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeAgentRows, claudeBackgroundScreen, claudeComposer, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeDialogClosable, claudeFooterFocused, claudePlainScreen, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
@@ -11,8 +11,7 @@ const MAX_WIPE_ROUNDS = 12;
 const INTERACTION_RETRY_MS = 4_000;
 
 /**
- * How long the composer is polled for the paste before Enter is pressed regardless. A multi-line
- * paste shows up as a placeholder within a few hundred milliseconds; single lines are immediate.
+ * A paste can take time to appear in the composer. Further checks run outside this initial lease.
  */
 const SUBMIT_VISIBLE_TIMEOUT_MS = 2_000;
 /** Poll spacing while waiting for the paste to appear. */
@@ -35,8 +34,6 @@ export interface PendingSend {
   command: boolean;
   promptId?: string;
   promptSeen: boolean;
-  /** The transcript row matched to this send; a second row never is. */
-  claimedRow?: string;
   /** The write fence is committed: any prompt the CLI submits from here on may be this one. */
   fenced: boolean;
   /** When Enter was last about to be pressed for it: from here the CLI may start the prompt at any moment. */
@@ -45,19 +42,8 @@ export interface PendingSend {
   stopRequested?: boolean;
   /** The CLI queued it (a `queue-operation` enqueue): it holds the text, and a prompt row follows when it takes it. */
   queued?: boolean;
-  /** A `/compact`: since 2.1.322 it writes no row until its boundary, so its manual PreCompact hook is the receipt. */
-  compact?: boolean;
-  /** That hook was heard after the fence: the CLI took the command, and the boundary rows confirm the run later. */
-  compactionStarted?: boolean;
-  /** Ends the receipt wait early; set while `awaitReceipt` is waiting. */
-  receiptWake?: () => void;
-  /** A stop preempts waiting for delivery; it does not assert that the CLI stopped. */
   interruptRequested?: boolean;
-  baselineUserIds: Set<string>;
-  resolveReceipt: (event: NativeWorkbenchEvent) => void;
-  rejectReceipt: (error: Error) => void;
-  receipt: Promise<NativeWorkbenchEvent>;
-  receiptSettled: boolean;
+  received?: boolean;
 }
 
 export interface ScreenAnswer { text: string; choice: number }
@@ -127,36 +113,48 @@ export class ComposerDriver {
    * version the box may just be drawn differently, so Enter is pressed on the bound and `awaitReceipt`
    * judges what happened.
    */
-  async submitPaste(control: TerminalInteractionControl, text: string, before: string | undefined, boxVerified: boolean, pending: PendingSend, canSubmit: (screen: string) => boolean): Promise<boolean> {
-    let changed = false;
-    let stopped: unknown;
-    const shown = !text || await waitFor(async () => {
-      try { checkSendInterrupt(pending); } catch (error) { stopped = error; return true; }
-      const screen = await control.screen().catch(() => undefined);
-      if (screen === undefined) return undefined;
-      // "Changed *and* holds it": a composer that still shows what it showed before the paste — an
-      // earlier failed send's placeholder, a draft the reader left there — is not evidence that
-      // this write has been read yet, and pressing Enter mid-paste is what loses the press.
-      const box = claudeComposer(screen);
-      changed = box !== undefined && box !== before && claudeComposerText(screen) !== '';
-      return changed && claudeComposerHoldsPrompt(screen, text) ? true : undefined;
-    }, { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS });
-    if (stopped) throw stopped;
-    // A box that took something but does not read as the message (an image path the CLI turned into `[Image #1]`,
-    // the start of a message taller than the pane) has it all the same; only an unchanged box was passed by. On a
-    // verified version that is either a paste some other surface took, where Enter would act instead, or one the CLI
-    // is slow to draw (several image paths): no Enter yet, and `awaitReceipt` keeps reading the box.
-    if (!shown && !changed && boxVerified) {
-      console.warn('[claude] paste not shown within the window; handing over to the receipt wait', { sessionId: this.deps.sessionId(), windowMs: SUBMIT_VISIBLE_TIMEOUT_MS });
-      return false;
-    }
-    // A modal can take the keyboard after paste, even when it leaves the filled composer on screen.
-    const screen = await control.screen();
-    if (!screen?.trim() || !canSubmit(screen)) return false;
+  async submitPaste(control: TerminalInteractionControl, pending: PendingSend, before: string | undefined,
+    canSubmit: (screen: string) => boolean): Promise<boolean> {
+    return (await waitFor(async () => await this.submitVisiblePaste(control, pending, before, canSubmit) || undefined,
+      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS })) === true;
+  }
+
+  /** Each Enter requires a fresh, changed main composer containing the complete prompt. */
+  async submitVisiblePaste(control: TerminalInteractionControl, pending: PendingSend, before: string | undefined,
+    canSubmit: (screen: string) => boolean): Promise<boolean> {
     checkSendInterrupt(pending);
+    if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
+    const plain = await control.screen();
+    const screen = plain && claudeTasksEntryShown(plain) ? await control.screen({ styled: true }) : plain;
+    if (!screen || !this.matchesPaste(screen, pending.text, before) || !canSubmit(screen)) return false;
+    checkSendInterrupt(pending);
+    if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     pending.submittedAt = Date.now();
     await control.keys(['Enter']);
     return true;
+  }
+
+  matchesPaste(screen: string, text: string, before?: string): boolean {
+    const plain = claudePlainScreen(screen);
+    const box = claudeComposer(plain);
+    if (!box || box === before) return false;
+    const shown = box.replace(/^\s*[❯>!][ \t]*/, '').trim();
+    if (!shown) return false;
+    // Exact full-text match modulo TUI soft line-wrapping across pane columns.
+    const flat = (value: string) => value.replace(/\s+/g, '');
+    const wanted = flat(text);
+    if (!wanted) return false;
+    if (flat(shown) === wanted) return true;
+    // Multi-line or long pastes collapse into `[Pasted text #N +M lines]` / `[...Truncated text ...]`.
+    if ((text.includes('\n') || text.length > 200) && CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(box)) return true;
+    // Attached image paths render as `[Image #N]`; verify image-only or matching accompanying prose.
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    const attachmentLine = /^\s*\/[^\s/]+\/\S+\s*$/;
+    if (/\[Image #\d+\]/.test(box) && lines.some(line => attachmentLine.test(line))) {
+      if (lines.every(line => attachmentLine.test(line))) return true;
+      return claudeComposerHoldsPrompt(plain, text);
+    }
+    return false;
   }
 
   /**

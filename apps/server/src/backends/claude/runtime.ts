@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
-import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { isLiveActivity, summarizeActivities, withActivity } from '../../journal/activity.js';
+import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import { servingKey, turnMetaId } from '../../journal/ingest.js';
+import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { isVerifiedCliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import { parseNativeModelSelection } from '../shared/model-selection.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { waitFor } from '../shared/wait-for.js';
-import { ClaudeStepMetering } from './metering.js';
-import { ClaudeTranscript, findClaudeTranscript, type ClaudeTranscriptLifecycle } from './history.js';
+import { findClaudeTranscript } from './history.js';
 import { claudeModelBase, isClaudeModelAlias, sameConcreteClaudeModel } from './models.js';
 import { CLAUDE_TURN_FAILED } from './rows.js';
 import type { ClaudeAutoModeChecks } from './auto-mode.js';
 import { ClaudeTranscriptChanges } from './transcript-source.js';
-import { activeTurnOf, initialState, phaseOf, reduce, replay, type ClaudeProcess, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
+import { activeTurnOf, initialState, phaseOf, reduce, type ClaudeProcess, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
 import { executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, configDirOf, type ClaudeScreenState } from './launch.js';
 import { ComposerDriver, type PendingSend } from './composer.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
@@ -23,7 +23,7 @@ import { TranscriptAdoption } from './title-adoption.js';
 import { LaunchCrashGuard } from './launch-guard.js';
 import { ReadyGate } from './ready-gate.js';
 import type { WorkspaceObserver } from '../shared/workspace-observer.js';
-import { ClaudeSends, rewriteKey } from './sends.js';
+import { ClaudeSends } from './sends.js';
 import { ClaudeStops, type WithdrawnTurn } from './stops.js';
 import { ClaudeTerminalBinding } from './binding.js';
 import { ClaudeTranscriptReads } from './transcript-reads.js';
@@ -50,16 +50,12 @@ type SurfaceOperation = 'send' | 'reconfigure' | 'interrupt';
 
 export class ClaudeSessionRuntime {
   readonly nativeSessionId: string;
-  readonly transcript: ClaudeTranscript;
+  readonly transcript: ClaudeTranscriptReads;
   readonly listeners = new Set<(message: NativeControlMessage) => void>();
-  /**
-   * The conversation's state. Transcript rows and the participating hooks are the only inputs
-   * (`session-state.ts` owns the transitions); `status.phase` is read off it and never inferred from the
-   * screen. Only `dispatchSignal` and `replay` change it.
-   */
+  /** Live process and hook state. The control view reads transcript turns from the serving cursor. */
   private state: ClaudeSessionState = initialState();
   private current: NativeStatus = { phase: 'offline', transcript: 'unavailable' };
-  // A journal feed notification can reach WatchHub between runtime polls.
+  // The journal feed can reach WatchHub between terminal observations.
   get status(): NativeStatus {
     const status = this.host.transcript ? this.withActivities(this.current) : this.current;
     const phase = this.phase();
@@ -70,17 +66,7 @@ export class ClaudeSessionRuntime {
   }
 
   private withActivities(status: NativeStatus): NativeStatus {
-    // WatchHub fills an absent summary from the journal. Exit is already conclusive while the
-    // source drains the CLI's last rows and settles activities in its cursor.
-    if (this.state.process === 'exited') return this.host.transcript
-      ? { ...status, activity: { compacting: false, background: 0 } }
-      : withActivity(status, [], { upgradePhase: false });
-    const { live, journalLive } = this.reads.readActivities();
-    const result = withActivity(status, live, { upgradePhase: false });
-    if (result.activity) return result;
-    const journal = summarizeActivities(journalLive);
-    // A confirmed stop also supersedes the ledger while its control write is queued or failed.
-    return journal.compacting ? { ...result, activity: { ...journal, compacting: false } } : result;
+    return withActivity(status, this.state.process === 'exited' ? [] : this.reads.activities(), { upgradePhase: false });
   }
   private surface?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft'>;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
@@ -107,8 +93,9 @@ export class ClaudeSessionRuntime {
   private readonly statusWaiters = new Set<() => void>();
   /** Hooks can prove execution before the CLI flushes its assistant/tool rows. */
   private outputPromptId?: string;
-  /** True only when `state.mainTurn` was opened by a cold transcript replay rather than live signals in this runtime. */
-  private replayedTurn = false;
+  /** The last committed turn identity observed by this runtime. */
+  private journalTurnKey?: string;
+  private releaseTranscript?: () => void;
   /** Counts the turns that have started, so a stop can tell "my turn ended" from "another began". */
   private turnSeq = 0;
   /** A prompt hook can arrive before the conversation is committed to its transcript. */
@@ -124,7 +111,6 @@ export class ClaudeSessionRuntime {
   private observedModel?: string;
   private statusLineModel?: string;
   private session: Session;
-  private readonly metering: ClaudeStepMetering;
 
   private readonly sends: ClaudeSends;
   private readonly stops: ClaudeStops;
@@ -143,7 +129,6 @@ export class ClaudeSessionRuntime {
     this.adoption = new TranscriptAdoption({
       host,
       session: () => this.session,
-      transcriptState: () => this.transcript.state,
       emit: message => this.emit(message),
     });
     this.composer = new ComposerDriver({
@@ -151,14 +136,13 @@ export class ClaudeSessionRuntime {
       sessionId: () => this.session.id,
       assertExpectedStop: (stop, terminalId, allowEnded) => this.stops.assertExpectedStop(stop, terminalId, allowEnded),
     });
-    this.metering = new ClaudeStepMetering(host, session.id, message => this.emit(message));
     this.interactions = new ClaudeInteractions({
       host,
       project,
       observer,
       session: () => this.session,
       status: () => this.current,
-      mainTurn: () => this.state.mainTurn,
+      mainTurn: () => this.controlState().mainTurn,
       isDisposed: () => this.disposed,
       transcript: () => this.transcript,
       setStatus: status => this.setStatus(status),
@@ -188,30 +172,26 @@ export class ClaudeSessionRuntime {
       this.state = initialState('starting');
       this.current = { phase: 'starting', transcript: 'unavailable' };
     }
-    this.transcript = new ClaudeTranscript({ ...session, nativeSessionId: this.nativeSessionId }, this.nativeSessionId, {
-      precedingConfigDir: configDirOf(profile),
-      additionalContext: (text, nativeId, createdAt) => this.steering.receiptEvents(text, nativeId, createdAt),
-      commandForUserMessage: message => this.sends.commandForUserMessage(message),
-      promptText: prompt => this.sends.rewrites.get(rewriteKey(prompt)),
-      putBlob: text => this.host.journal?.putSessionBlob(this.session.id, Buffer.from(text)),
-      observedChanges: toolUseId => this.observer?.changes(this.session.id, toolUseId),
-      fileSnapshots: toolUseId => this.observer?.snapshots(this.session.id, toolUseId),
-      onToolUse: (id, name, input) => this.interactions.onToolUse(id, name, input),
-      onToolResult: (toolUseId, failed) => this.interactions.onToolResult(toolUseId, failed),
-      // Transcript `model` is a display name ("Sonnet 4.5"), not the alias or id `--model` accepts, so
-      // it may only be shown. Following it into the record would leave the next launch with a value
-      // Claude Code cannot resolve — the opposite of what reading the CLI's own state is for.
-      onModel: model => { this.observedModel = model; this.setStatus({ ...this.current, model }); },
+    this.transcript = this.reads = new ClaudeTranscriptReads({
+      host: this.host,
+      nativeSessionId: this.nativeSessionId,
+      session: () => this.session,
+      disposed: () => this.disposed,
+      state: () => this.controlState(),
+      dispatchSignal: signal => { this.dispatchSignal(signal); },
+      compactionStarted: () => this.sends.compactionStarted(),
+      changed: () => this.journalChanged(),
     });
     this.sends = new ClaudeSends({
       composer: this.composer,
       host: this.host,
       nativeSessionId: this.nativeSessionId,
       transcript: this.transcript,
+      locateTranscript: () => findClaudeTranscript(configDirOf(this.binding.profile), this.nativeSessionId),
       disposed: () => this.disposed,
       session: () => this.session,
       started: () => this.binding.started,
-      state: () => this.state,
+      state: () => this.controlState(),
       status: () => this.status,
       terminalId: () => this.binding.terminalId,
       assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
@@ -237,18 +217,17 @@ export class ClaudeSessionRuntime {
       steering: this.steering,
       transcript: this.transcript,
       lastActivityAt: () => this.lastActivityAt,
-      nativeTurn: () => this.nativeTurn,
+      nativeTurn: () => this.nativeTurn ?? this.journalTarget(),
       outputPromptId: () => this.outputPromptId,
-      replayedTurn: () => this.replayedTurn,
+      replayedTurn: () => this.state.mainTurn.kind === 'idle' && !!this.openJournalTurn(),
       screenAttention: () => this.screenAttention,
       session: () => this.session,
-      state: () => this.state,
+      state: () => this.controlState(),
       status: () => this.status,
       terminalExited: () => this.binding.terminalExited,
       terminalId: () => this.binding.terminalId,
       turnSeq: () => this.turnSeq,
       dispatchSignal: (...args) => this.dispatchSignal(...args),
-      publishActivity: (...args) => this.reads.publishActivity(...args),
       refreshTerminalStatus: (...args) => this.binding.refreshTerminalStatus(...args),
       refreshTranscript: (...args) => this.reads.refreshTranscript(...args),
       logSurface: (...args) => this.logSurface(...args),
@@ -271,7 +250,7 @@ export class ClaudeSessionRuntime {
       transcript: this.transcript,
       disposed: () => this.disposed,
       session: () => this.session,
-      state: () => this.state,
+      state: () => this.controlState(),
       status: () => this.current,
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       emit: (...args) => this.emit(...args),
@@ -286,24 +265,6 @@ export class ClaudeSessionRuntime {
       setSession: (...args) => this.setSession(...args),
       setStatus: (...args) => this.setStatus(...args),
     }, profile, session, launchNotice);
-    this.reads = new ClaudeTranscriptReads({
-      adoption: this.adoption,
-      changes: this.changes,
-      host: this.host,
-      metering: this.metering,
-      nativeSessionId: this.nativeSessionId,
-      sends: this.sends,
-      transcript: this.transcript,
-      disposed: () => this.disposed,
-      session: () => this.session,
-      state: () => this.state,
-      status: () => this.current,
-      applyLifecycle: (...args) => this.applyLifecycle(...args),
-      dispatchSignal: (...args) => this.dispatchSignal(...args),
-      emit: (...args) => this.emit(...args),
-      noteActivity: (...args) => this.noteActivity(...args),
-      setStatus: (...args) => this.setStatus(...args),
-    });
     this.watch = new ClaudeScreenWatch({
       binding: this.binding,
       composer: this.composer,
@@ -320,7 +281,7 @@ export class ClaudeSessionRuntime {
       nativeTurn: () => this.nativeTurn,
       screenAttention: () => this.screenAttention,
       session: () => this.session,
-      state: () => this.state,
+      state: () => this.controlState(),
       status: () => this.current,
       checkSilence: (...args) => this.checkSilence(...args),
       dispatchSignal: (...args) => this.dispatchSignal(...args),
@@ -377,6 +338,7 @@ export class ClaudeSessionRuntime {
     const configDir = configDirOf(this.binding.profile);
     const file = await findClaudeTranscript(configDir, this.nativeSessionId);
     if (file) await this.transcript.setFile(file);
+    this.followTranscript();
     this.watch.schedulePolling();
     await this.reads.refreshTranscript();
     await this.binding.refreshTerminalStatus();
@@ -432,11 +394,11 @@ export class ClaudeSessionRuntime {
     if (this.interactions.hasPending() || this.current.interaction || this.screenAttention
       || surface?.keyboard === 'dialog' || surface?.keyboard === 'terminal_blocker') return 'interaction';
     if (this.sends.pendingSend || this.stops.interrupting || this.stops.stopping) return 'write_in_progress';
-    if (surface?.foreground === 'busy' || (!this.replayedTurn && this.state.mainTurn.kind !== 'idle')) return 'foreground_busy';
+    if (surface?.foreground === 'busy' || this.state.mainTurn.kind !== 'idle') return 'foreground_busy';
     if (this.state.process === 'starting') return 'starting';
     if (surface?.keyboard !== 'main_composer' || surface.foreground !== 'ready') return 'surface_unknown';
     if (surface.draft) return 'composer_draft';
-    if (!endingBackground && (surface.background === 'present' || this.state.background.length)) return 'live_background_work';
+    if (!endingBackground && (surface.background === 'present' || this.controlState().background.length)) return 'live_background_work';
     if (!endingBackground && surface.background === 'unknown') return 'background_unknown';
     return undefined;
   }
@@ -521,7 +483,15 @@ export class ClaudeSessionRuntime {
   private phase(): NativeStatus['phase'] {
     const phase = phaseOf(this.state);
     if (this.screenAttention && phase !== 'offline') return 'attention';
-    return phase === 'idle' && this.openJournalTurn() ? 'busy' : phase;
+    const turn = this.reads.turn;
+    const coldSurfaceBusy = !this.binding.started && turn?.open === false && this.boundSurface()?.foreground === 'busy'
+      && this.reads.endStatus(turn.k) === 'cancelled';
+    return phase === 'idle' && (this.openJournalTurn() || coldSurfaceBusy) ? 'busy' : phase;
+  }
+
+  private journalTarget(): NativeTurnTarget | undefined {
+    const turn = this.openJournalTurn();
+    return this.binding.started && turn ? { turnId: turn.turnId, nativeSessionId: this.nativeSessionId } : undefined;
   }
 
   private openJournalTurn(): { turnId: string; promptId?: string } | undefined {
@@ -549,7 +519,7 @@ export class ClaudeSessionRuntime {
     const journalOwner = this.journalOwnerOf(promptId);
     if (journalOwner) return journalOwner;
     if (this.nativeTurn?.turnId === promptId && this.nativeTurn.ownerRunId) return this.nativeTurn.ownerRunId;
-    return this.transcript.rowTurnOf(promptId) ?? promptId;
+    return promptId;
   }
 
   /** The Run the journal filed prompt `promptId` under, when it is not the prompt's own turn. */
@@ -564,7 +534,7 @@ export class ClaudeSessionRuntime {
     try { persisted = this.host.getSession(this.session.id); } catch { persisted = undefined; }
     const configured = (persisted?.model ?? this.session.model ?? this.binding.profile.config.defaultModel);
     const configuredId = typeof configured === 'string' ? claudeModelBase(parseNativeModelSelection(configured).model) : undefined;
-    const transcriptFallback = this.transcript.modelFallback;
+    const transcriptFallback = this.reads.metadata?.fallback;
     if (transcriptFallback) {
       if (configuredId && sameConcreteClaudeModel(configuredId, transcriptFallback.model)) return undefined;
       if (configuredId && !isClaudeModelAlias(configuredId) && transcriptFallback.originalModel && !sameConcreteClaudeModel(configuredId, transcriptFallback.originalModel)) return undefined;
@@ -617,7 +587,7 @@ export class ClaudeSessionRuntime {
     const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
       ...(modelFallback ? { modelFallback } : {}),
       ...(approvalWarning ? { approval, approvalWarning } : {}),
-      ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...(this.nativeTurn && (phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn } : {}),
+      ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...((phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn ?? this.journalTarget() } : {}),
       ...(runtimeControl ? { runtimeControl } : {}) });
     if (!recheckDelivery && !surfaceChanged && JSON.stringify(this.current) === JSON.stringify(status)) return;
     this.current = status;
@@ -636,16 +606,11 @@ export class ClaudeSessionRuntime {
     this.state = transition.state;
     if (transition.ended) this.onTurnEnded(transition.ended);
     if (transition.started) this.onTurnStarted(transition.started);
-    if (transition.queue) this.sends.onQueue(transition.queue);
     if (signal.type === 'process') this.onProcess(signal.process);
     if (signal.type === 'compact_boundary' || signal.type === 'agents_killed') this.noteActivity();
     if (signal.type === 'auto_mode_unchecked') {
       const profile = this.binding.profile;
       this.autoMode?.note(profile, id => this.host.findProfile ? this.host.findProfile(profile.backendId, id) !== undefined : true);
-    }
-    // The boundary completes the compaction its hook started; one a remap of the file lost track of is completed with it.
-    if (signal.type === 'compact_boundary') {
-      for (const activity of this.transcript.activities()) if (activity.kind === 'compaction' && isLiveActivity(activity)) this.reads.publishActivity({ ...activity, status: 'completed' });
     }
     // The callbacks above publish on their own (a turn that ends clears the card it left open): the status that goes out
     // is the one they left, not the one from before them.
@@ -654,44 +619,85 @@ export class ClaudeSessionRuntime {
     return transition;
   }
 
-  /**
-   * Take a transcript read into the state. A first read (or a rewritten file) is the whole conversation:
-   * the state is re-derived from it without carrying out any of the transitions along the way — they
-   * are history. What is still open at its end is what the CLI is doing now.
-   */
-  private async applyLifecycle(lifecycle: ClaudeTranscriptLifecycle): Promise<void> {
-    if (lifecycle.replay) {
-      const history = lifecycle.signals.slice(0, lifecycle.replayCount);
-      const previous = this.state;
-      let state = replay(this.state, history);
-      const turn = activeTurnOf(state.mainTurn);
-      if (turn?.promptId && this.binding.terminalId && this.host.transcript) {
-        const promptId = turn.promptId;
-        const closed = await this.reads.closedPrompt(promptId);
-        // A stop before the first answer need not write anything to JSONL. Its journal cursor is durable;
-        // old versions could, however, confirm without inspecting the terminal, so verify its native idle
-        // surface too. A busy CLI or another prompt is never hidden by an old cancellation.
-        const idle = closed && await this.stops.stopIdleScreen(this.binding.terminalId);
-        // Hooks may have advanced the state while the journal/terminal was read.
-        if (this.state !== previous) state = replay(this.state, history);
-        if (idle && activeTurnOf(state.mainTurn)?.promptId === promptId) state = reduce(state, { type: 'turn_end', source: 'hook', reason: 'interrupted', promptId }).state;
-      }
-      const liveBefore = activeTurnOf(this.state.mainTurn);
-      this.state = state;
-      const replayed = activeTurnOf(state.mainTurn);
-      const wasLive = !this.replayedTurn && liveBefore !== undefined && liveBefore.promptId === replayed?.promptId;
-      this.replayedTurn = replayed !== undefined && !wasLive;
-      if (liveBefore && replayed?.promptId !== liveBefore.promptId) this.sends.finishAbsorbed();
-      if (this.nativeTurn && this.nativeTurn.turnId !== replayed?.promptId) {
-        this.nativeTurn = undefined;
-        this.steerTools.clear();
-      }
-      this.setStatus(this.current);
-      for (const wake of [...this.statusWaiters]) wake();
-    }
-    const live = lifecycle.replay ? lifecycle.signals.slice(lifecycle.replayCount ?? lifecycle.signals.length) : lifecycle.signals;
-    for (const signal of live) this.dispatchSignal(signal);
+  /** Hook state describes live control. A cold turn and background jobs come from the serving cursor. */
+  private controlState(): ClaudeSessionState {
+    const journal = this.openJournalTurn();
+    const turn = this.reads.turn;
+    const mainTurn = this.state.mainTurn.kind === 'idle' && journal ? {
+      kind: turn?.c ? 'compacting' as const : 'running' as const, promptId: journal.promptId ?? journal.turnId,
+      origin: 'other' as const, slash: turn?.s === 1, transcriptSeen: true,
+    } : this.state.mainTurn;
+    const background = this.state.process === 'alive' ? this.reads.activities().flatMap(activity =>
+      isLiveActivity(activity) && activity.task && activity.task.kind !== 'terminal' && activity.toolCallId ? [{ toolUseId: activity.toolCallId, kind: activity.task.kind,
+        taskId: activity.id.slice('claude:'.length), description: activity.title }] : []) : [];
+    return { ...this.state, mainTurn, background };
   }
+
+  private followTranscript(): void {
+    if (!this.releaseTranscript && this.binding.terminalId && !this.binding.terminalExited) {
+      this.releaseTranscript = this.host.transcript?.follow?.(this.session.id);
+    }
+  }
+
+  get transcriptPath(): string | undefined { return this.reads.path; }
+
+  journalChanged(events: readonly NativeWorkbenchEvent[] = []): void {
+    if (this.disposed) return;
+    if (events.length) this.noteActivity();
+    const turn = this.reads.turn;
+    const live = activeTurnOf(this.state.mainTurn);
+    if (turn && turn.k !== this.journalTurnKey) {
+      this.journalTurnKey = turn.k;
+      if (!live || live.promptId !== turn.p) this.turnSeq += 1;
+    }
+    if (live && turn?.open && !live.transcriptSeen && live.promptId !== undefined && live.promptId === turn.p) {
+      this.state = reduce(this.state, { type: 'prompt', source: 'transcript', origin: live.origin, promptId: live.promptId }).state;
+    }
+    const journal = this.host.journal;
+    const closedTurnId = live?.promptId && live.promptId !== turn?.p ? live.promptId
+      : turn && !turn.open && (live?.promptId === turn.p || live?.promptId === turn.k || live?.kind === 'compacting' && !live.promptId && turn.c)
+        ? turn.k : undefined;
+    if (live && journal && closedTurnId) {
+      const end = journal.entity(servingKey(journal, this.session.id, 'main').key, turnMetaId(closedTurnId, 'ended'));
+      const outcome = end?.kind === 'meta.turn_ended' ? end.payload as { status?: string; error?: string } : undefined;
+      if (outcome?.status === 'completed' && live.kind === 'compacting') this.dispatchSignal({ type: 'compact_boundary' });
+      else if (outcome) this.dispatchSignal({ type: 'turn_end', source: 'hook',
+        reason: outcome.status === 'failed' ? 'stop_failure' : outcome.status === 'cancelled' || outcome.status === 'interrupted' ? 'interrupted' : 'stop',
+        promptId: live.promptId, error: outcome.error });
+    }
+    if (live?.kind === 'compacting' && !this.reads.activities().some(activity => activity.kind === 'compaction' && isLiveActivity(activity))
+      && this.reads.activities().some(activity => activity.kind === 'compaction' && activity.status === 'completed'
+        && Date.parse(activity.endedAt ?? '') >= this.lastActivityAt - 1000)) {
+      this.dispatchSignal({ type: 'compact_boundary' });
+    }
+    for (const event of events) {
+      if (event.type === 'user_message_chunk' && typeof event.data.commandId === 'string') this.sends.settleReceipt(event.data.commandId, event);
+      const id = event.data.toolCallId;
+      if (typeof id !== 'string') continue;
+      if (event.type === 'tool_call') {
+        const call = this.reads.openToolUses().find(call => call.id === id);
+        if (call) this.interactions.onToolUse(id, call.name, call.input);
+      } else if (event.type === 'tool_call_update' && (event.data.status === 'completed' || event.data.status === 'failed')) {
+        this.interactions.onToolResult(id, event.data.status === 'failed');
+      }
+    }
+    const web = this.sends.activeWebTurn;
+    if (web?.promptId && this.reads.endStatus(web.promptId)) this.sends.takeWebTurn();
+    const metadata = this.reads.metadata;
+    if (metadata?.firstHuman) this.adoption.nameFromMessage(metadata.firstHuman);
+    const title = metadata?.customTitle ?? metadata?.aiTitle;
+    if (title && (metadata?.firstHuman || metadata?.customTitle || metadata?.fromStart)) this.adoption.adoptTranscriptTitle(title, metadata?.firstHuman, metadata?.customTitle !== undefined);
+    if (metadata?.goal !== undefined) this.adoption.adoptTranscriptGoal(metadata.goal ?? undefined);
+    if (metadata?.autoCheckUnchecked) {
+      const profile = this.binding.profile;
+      this.autoMode?.note(profile, id => this.host.findProfile ? this.host.findProfile(profile.backendId, id) !== undefined : true);
+    }
+    if (metadata?.model) this.observedModel = metadata.model;
+    this.setStatus({ ...this.current, model: metadata?.model ?? this.current.model });
+    for (const wake of [...this.statusWaiters]) wake();
+  }
+
+  emitMetrics(message: Extract<NativeControlMessage, { type: 'metrics' }>): void { this.emit(message); }
 
   /** The record as the running CLI was last launched or last reported itself. */
   private setSession(session: Session): void { this.session = session; }
@@ -732,7 +738,6 @@ export class ClaudeSessionRuntime {
     const web = this.sends.activeWebTurn;
     const ownerRunId = this.journalOwnerOf(promptId) ?? (web && (!web.promptId || web.promptId === promptId) ? web.runId : undefined);
     this.nativeTurn = { nativeSessionId: this.nativeSessionId, turnId: promptId, ...(ownerRunId ? { ownerRunId } : {}) };
-    this.replayedTurn = false;
     this.setStatus(this.current);
   }
 
@@ -744,24 +749,15 @@ export class ClaudeSessionRuntime {
   private onTurnStarted(started: NonNullable<Transition['started']>): void {
     this.noteActivity();
     this.outputPromptId = undefined;
-    this.replayedTurn = false;
     this.turnSeq += 1;
     if (started.source === 'hook' && started.promptId && this.state.process !== 'exited') {
-      this.nativeTurn = { nativeSessionId: this.nativeSessionId, turnId: started.promptId, ...(this.sends.activeWebTurn ? { ownerRunId: this.sends.activeWebTurn.runId } : {}) };
-    } else if (started.source === 'transcript' && started.promptId && !this.nativeTurn && this.state.process !== 'exited') {
-      // A cold start replays the transcript, so a turn that was already running is announced by its
-      // own rows, not by the hook that opened it. The status still has to name that turn: a Run the
-      // restart left unconfirmed is resumed only by activity of this exact session and turn.
       this.nativeTurn = { nativeSessionId: this.nativeSessionId, turnId: started.promptId };
     }
-    // A row that opened the turn after the CLI took it off its own queue names the send it belongs to.
-    if (started.source === 'transcript' && started.uuid) this.sends.rowOpenedTurn(started.uuid, started.promptId);
   }
 
   /** Whatever ended the turn closes everything that hung on it, now, without asking the screen. */
   private onTurnEnded(ended: NonNullable<Transition['ended']>): void {
     this.noteActivity();
-    this.replayedTurn = false;
     // A compaction that ends any way but its boundary did not finish; the rows may say so later, the hook says so now.
     if (ended.compact && (ended.reason === 'stop_failure' || ended.reason === 'interrupted')) this.reads.settleCompactions(ended.reason === 'interrupted' ? 'stopped' : 'failed');
     const target = this.nativeTurn;
@@ -774,7 +770,6 @@ export class ClaudeSessionRuntime {
     this.steering.reject(ended.reason === 'exit' ? 'Claude hook connection was lost.' : 'Claude finished before receiving further guidance.', target);
     const error = ended.reason === 'stop_failure' ? ended.error ?? CLAUDE_TURN_FAILED : undefined;
     if (target) this.steering.finish(target, { type: outcome, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
-    this.sends.finishAbsorbed(ended.reason === 'exit' || ended.reason === 'superseded' ? undefined : outcome, error, reason);
     const web = this.sends.takeWebTurn();
     // A turn a later prompt displaced never had its Stop seen: that is an inference, not an end (T8). The Run is left to
     // the core's idle reconcile, and a real end the transcript records later still corrects it.
@@ -782,8 +777,9 @@ export class ClaudeSessionRuntime {
       // An end the transcript records (an answer's duration row, the API error a failure writes, the next prompt) settles
       // the Run through the journal's turn mark. A transcript we cannot read records nothing: the hook's end goes to the
       // Run by its command id, since an idle screen no longer completes it (docs/TURN-LIFECYCLE.md T4).
-      const marked = this.transcript.state === 'ok' && !this.stops.interrupting
-        && (ended.reason === 'stop' || ended.reason === 'duration' || ended.reason === 'stop_failure');
+      const marked = !!(web.promptId && this.reads.endStatus(web.promptId))
+        || this.transcript.state === 'ok' && !this.stops.interrupting
+          && (ended.reason === 'stop' || ended.reason === 'duration' || ended.reason === 'stop_failure');
       this.sends.emitRunTerminal(outcome, web, error, reason, marked);
     }
   }
@@ -791,13 +787,13 @@ export class ClaudeSessionRuntime {
   private onProcess(process: ClaudeProcess): void {
     if (process === 'exited') {
       this.interactions.cancelPending('Claude Code terminal exited before confirming the response.');
-      this.sends.dropQueued();
-      this.reads.abandonActivities();
+      this.releaseTranscript?.();
+      this.releaseTranscript = undefined;
       if (!this.exitSeen) {
         this.exitSeen = new Date().toISOString();
         this.host.transcript?.wake(this.session.id);
       }
-    } else this.exitSeen = undefined;
+    } else { this.exitSeen = undefined; this.followTranscript(); }
     if (process === 'starting') {
       this.journalTurnAtLaunch = this.reads.journalTurn?.turnId;
       this.screenAttention = false;
@@ -916,13 +912,11 @@ export class ClaudeSessionRuntime {
     this.logSurface(op, reason);
   }
   stopActivity(activityId: string): Promise<NativeActivity> { return this.stops.stopActivity(activityId); }
-  releaseQueuedInput(commandId: string): void { this.sends.releaseQueuedInput(commandId); }
 
   settleQueueReceipt(event: Parameters<ClaudeSends['settleReceipt']>[1]): void {
     if (typeof event.data.commandId === 'string') this.sends.settleReceipt(event.data.commandId, event);
   }
-  commandForUserMessage(message: { uuid: string; promptId?: string; text: string }): string | undefined { return this.sends.commandForUserMessage(message); }
-  get rewrites(): Map<string, string> { return this.sends.rewrites; }
+  deliveredPromptId(commandId: string): string | undefined { return this.sends.deliveredPromptId(commandId); }
   /** The send in flight, as the tests read it. */
   get pendingSend(): PendingSend | undefined { return this.sends.pendingSend; }
 
@@ -937,9 +931,9 @@ export class ClaudeSessionRuntime {
     this.steering.reject('Claude hook connection was closed.');
     this.disposed = true;
     this.interactions.cancelPending('Claude runtime was closed.');
+    this.releaseTranscript?.();
     this.watch.dispose();
     this.binding.dispose();
-    this.sends.dispose();
     this.launchGuard.dispose();
     this.listeners.clear();
     const overlayDisposed = this.overlay.dispose();

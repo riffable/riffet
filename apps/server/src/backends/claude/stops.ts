@@ -1,3 +1,4 @@
+import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import type { NativeActivity, NativeStatus, NativeStopRequest, NativeTurnTarget, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { recordCompatSignal } from '../../compat-signals.js';
@@ -7,7 +8,6 @@ import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import type { NativeBackendHost } from '../types.js';
 import { claudeScreenBusy } from '../../adapters/cli/claude-code.js';
 import { waitFor } from '../shared/wait-for.js';
-import { ClaudeTranscript } from './history.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { TurnEndStatus } from '../../journal/ingest.js';
 import { inspectClaudeScreen, type ClaudeScreenState } from './launch.js';
@@ -46,7 +46,7 @@ export interface ClaudeStopsDeps {
   sends: ClaudeSends;
   statusWaiters: Set<() => void>;
   steering: DeferredSteerInputs;
-  transcript: ClaudeTranscript;
+  transcript: ClaudeTranscriptReads;
   lastActivityAt(): number;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   outputPromptId(): string | undefined;
@@ -59,7 +59,6 @@ export interface ClaudeStopsDeps {
   terminalId(): string | undefined;
   turnSeq(): number;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
-  publishActivity(activity: NativeActivity, options?: { restored?: boolean }): void;
   refreshTerminalStatus(force?: boolean): Promise<void>;
   refreshTranscript(follow?: boolean): Promise<void>;
   logSurface(op: 'interrupt', reason: string, surface?: ClaudeScreenState): void;
@@ -374,7 +373,6 @@ export class ClaudeStops {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code terminal binding could not be verified', 409);
     }
     const doomed = known.filter(stoppable);
-    for (const activity of doomed) if (activity.status !== 'stopping') this.deps.publishActivity({ ...activity, status: 'stopping' });
     const journaled = await this.journalStops(doomed.map(activity => activity.id));
     const task = (async () => { await this.stopBackground(terminalId); })();
     this.stopping = task;
@@ -387,7 +385,6 @@ export class ClaudeStops {
     const kept: string[] = [];
     for (const activity of this.deps.transcript.activities()) {
       if (doomed.some(item => item.id === activity.id) && activity.status === 'stopping') {
-        this.deps.publishActivity({ ...activity, status: 'running' }, { restored: true });
         kept.push(activity.id);
       }
     }

@@ -80,7 +80,7 @@ export interface ClaudeInteractionsDeps {
   status(): NativeStatus;
   mainTurn(): ClaudeSessionState['mainTurn'];
   isDisposed(): boolean;
-  transcript(): ClaudeTranscript;
+  transcript(): Pick<ClaudeTranscript, 'state' | 'openToolUses' | 'hasToolCall'>;
   setStatus(status: Omit<NativeStatus, 'phase'>): void;
   /** Say something about this turn alone: withdrawn once the next turn starts. */
   setTurnNotice(status: Omit<NativeStatus, 'phase'>, notice: string): void;
@@ -97,11 +97,11 @@ export interface ClaudeInteractionsDeps {
 export class ClaudeInteractions {
   private readonly pending = new Map<string, PendingInteraction>();
   private readonly permissionToolUses = new Map<string, string>();
-  private readonly recentToolUses = new Map<string, string>();
-  /** PreToolUse announces calls ahead of the transcript. Keep each question for ambiguity checks. */
+  /** Hook announcements may arrive before the matching tool row. */
   private readonly announcedToolUses = new Map<string, {
     toolUseId: string;
     question?: { fingerprint: string; promptId?: string; agentId: unknown };
+    permission?: { fingerprint: string; promptId?: string; agentId: unknown };
   }>();
 
   constructor(private readonly deps: ClaudeInteractionsDeps) {}
@@ -127,7 +127,7 @@ export class ClaudeInteractions {
     if (toolName === 'AskUserQuestion') {
       const question = { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id };
       this.announcedToolUses.set(`question:${toolUseId}`, { toolUseId, question });
-    } else this.announcedToolUses.set(fingerprint, { toolUseId });
+    } else this.announcedToolUses.set(toolUseId, { toolUseId, permission: { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id } });
     while (this.announcedToolUses.size > 256) this.announcedToolUses.delete(this.announcedToolUses.keys().next().value!);
   }
 
@@ -300,7 +300,24 @@ export class ClaudeInteractions {
       ? (string(toolInput.plan)?.trim() || 'Claude did not provide readable plan content. Open the terminal to review the plan before deciding.')
       : safeToolText(toolInput.command ?? toolInput.file_path ?? toolInput.path ?? toolInput.url ?? toolInput);
     const fingerprint = this.toolFingerprint(toolName, toolInput);
-    const recentToolUse = string(payload.tool_use_id) ?? this.announcedToolUses.get(fingerprint)?.toolUseId ?? this.recentToolUses.get(fingerprint);
+    let toolUseId = string(payload.tool_use_id);
+    if (!toolUseId) {
+      const promptId = this.questionPromptId(payload);
+      if (payload.agent_id === undefined && promptId) {
+        await this.deps.refreshTranscript().catch(() => undefined);
+        if (signal.aborted || this.deps.isDisposed() || activeTurnOf(this.deps.mainTurn())?.promptId !== promptId) return {};
+      }
+      const ids = new Set([...this.announcedToolUses.values()].flatMap(({ toolUseId, permission }) =>
+        promptId && permission?.fingerprint === fingerprint && permission.promptId === promptId
+          && permission.agentId === payload.agent_id ? [toolUseId] : []));
+      if (payload.agent_id === undefined && promptId) {
+        for (const call of this.deps.transcript().openToolUses(promptId)) {
+          if (this.toolFingerprint(call.name, call.input) === fingerprint) ids.add(call.id);
+        }
+      }
+      if (ids.size !== 1) return {};
+      toolUseId = [...ids][0];
+    }
     const offered = plan ? [] : suggestionActions(payload.permission_suggestions);
     const interaction: NativeInteraction = {
       id: `claude-permission:${requestId}`, revision: '1', transport: 'protocol', requestId,
@@ -314,7 +331,7 @@ export class ClaudeInteractions {
     };
     return await this.createPending({
       kind: 'permission', nativeRequestId: requestId,
-      ...(recentToolUse ? { toolUseId: recentToolUse } : {}),
+      ...(toolUseId ? { toolUseId } : {}),
       toolName, toolInput, interaction, abortSignal: signal, mainThread: payload.agent_id === undefined,
       ...(offered.length ? { suggestions: new Map(offered.map(({ action, update }) => [action.id, update])) } : {}),
     });
@@ -457,6 +474,7 @@ export class ClaudeInteractions {
 
   onToolResult(toolUseId: string, failed: boolean): void {
     this.announcedToolUses.delete(`question:${toolUseId}`);
+    this.announcedToolUses.delete(toolUseId);
     // A dialog the CLI drew itself ends when the CLI got its answer, wherever that was typed: the
     // transcript says so before the next screen poll would.
     if (isClaudeScreenInteraction(this.deps.status().interaction)) void this.deps.refreshScreenState().catch(() => undefined);
@@ -513,15 +531,6 @@ export class ClaudeInteractions {
   }
 
   onToolUse(toolUseId: string, toolName: string, toolInput: Record<string, unknown>): void {
-    const fingerprint = this.toolFingerprint(toolName, toolInput);
-    this.recentToolUses.set(fingerprint, toolUseId);
-    while (this.recentToolUses.size > 256) this.recentToolUses.delete(this.recentToolUses.keys().next().value!);
-    const pending = [...this.pending.values()].find(item => item.kind === 'permission' && !item.toolUseId
-      && item.toolName === toolName && stableJson(item.toolInput) === stableJson(toolInput));
-    if (pending) {
-      pending.toolUseId = toolUseId;
-      this.permissionToolUses.set(toolUseId, pending.nativeRequestId);
-    }
     const question = [...this.pending.values()].find(item => item.kind === 'question' && item.candidate && item.toolUseId === toolUseId);
     if (question) {
       const expected = candidateInput(question)?.answers;

@@ -38,6 +38,18 @@ export interface ClaudeStepMeasurement {
   parentStepId?: string;
 }
 
+type ToolParent = { stepId: string; subagentType?: string; nativeMessageId?: string; commandId?: string };
+export interface ClaudeMeterCheckpoint {
+  tail?: { step: ClaudeStepMeasurement; visible?: boolean };
+  toolParents?: Array<[string, ToolParent]>;
+  apiRequestAt?: number;
+  boundaryAt?: number;
+  turnId?: string;
+  nativeTurnId?: string;
+  commandId?: string;
+  nativeMessageId?: string;
+}
+
 export const finiteToken = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 export const maxToken = (current: number | undefined, next: number | undefined) => {
@@ -88,11 +100,20 @@ export const usageOf = (message: Record<string, unknown> | undefined) => {
  */
 export class ClaudeStepMeter {
   /** Without `keepText` a step's `text` stays empty and only whether it had any visible text is kept. */
-  constructor(private readonly keepText = true) {}
+  constructor(private readonly keepText = true, checkpoint?: ClaudeMeterCheckpoint) {
+    if (!checkpoint) return;
+    const { tail, toolParents, apiRequestAt, boundaryAt, turnId, nativeTurnId, commandId, nativeMessageId } = checkpoint;
+    if (tail) {
+      this.order.push(tail.step.stepId);
+      this.open.set(tail.step.stepId, { step: { ...tail.step }, text: [], visible: tail.visible });
+    }
+    for (const [id, parent] of toolParents ?? []) this.toolParents.set(id, parent);
+    Object.assign(this, { apiRequestAt, boundaryAt, turnId, nativeTurnId, commandId, nativeMessageId });
+  }
   private readonly open = new Map<string, { step: ClaudeStepMeasurement; text: string[]; visible?: boolean; built?: ClaudeStepMeasurement; kept?: boolean }>();
   private readonly order: string[] = [];
   private readonly subagents: ClaudeStepMeasurement[] = [];
-  private readonly toolParents = new Map<string, { stepId: string; subagentType?: string; nativeMessageId?: string; commandId?: string }>();
+  private readonly toolParents = new Map<string, ToolParent>();
   /** Timestamp of the explicit `api-request` preceding the next assistant response, if any. */
   private apiRequestAt: number | undefined;
   /** Timestamp of the last conversation-flow boundary (`user`, `assistant`, or `api-request`). */
@@ -191,6 +212,7 @@ export class ClaudeStepMeter {
       for (const part of parts) {
         const block = record(part);
         if (block?.type !== 'tool_use' || typeof block.id !== 'string') continue;
+        if (block.name !== 'Agent' && block.name !== 'Task' && block.name !== 'Skill') continue;
         const input = record(block.input);
         const subagentType = typeof input?.subagent_type === 'string' ? input.subagent_type : undefined;
         this.toolParents.set(block.id, { stepId: messageId, nativeMessageId: entry.step.nativeMessageId,
@@ -233,6 +255,26 @@ export class ClaudeStepMeter {
         this.boundaryAt = this.boundaryAt === undefined ? stamp : Math.max(this.boundaryAt, stamp);
       }
     }
+  }
+
+  /** Streaming readers retain the unfinished response and its context across checkpoint boundaries. */
+  takeSteps(): ClaudeStepMeasurement[] {
+    const steps = this.steps();
+    for (const id of this.order.splice(0, Math.max(0, this.order.length - 1))) this.open.delete(id);
+    this.subagents.length = 0;
+    this.cache = undefined;
+    while (this.toolParents.size > 256) this.toolParents.delete(this.toolParents.keys().next().value!);
+    return steps;
+  }
+
+  checkpoint(): ClaudeMeterCheckpoint {
+    const tail = this.open.get(this.order.at(-1) ?? '');
+    return {
+      ...(tail ? { tail: { step: tail.step, visible: tail.visible } } : {}),
+      ...(this.toolParents.size ? { toolParents: [...this.toolParents] } : {}),
+      apiRequestAt: this.apiRequestAt, boundaryAt: this.boundaryAt, turnId: this.turnId,
+      nativeTurnId: this.nativeTurnId, commandId: this.commandId, nativeMessageId: this.nativeMessageId,
+    };
   }
 
   get retainedEntries(): number { return this.open.size + this.toolParents.size + this.subagents.length; }

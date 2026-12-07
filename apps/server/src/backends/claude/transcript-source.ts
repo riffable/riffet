@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
 import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
+import type { ClaudeStepMeasurement } from './step-meter.js';
 import type { NativeActivity, NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent } from '../../journal/activity.js';
 import { subagentMetaId, turnMetaId, type LaneWriter, type TranscriptSource, type TurnEndStatus } from '../../journal/ingest.js';
@@ -36,7 +37,9 @@ export interface ClaudeTranscriptSourceOptions {
   locate(nativeSessionId: string): Promise<string | undefined>;
   /** How much of a Claude session's transcript a fork copied from its source (`Session.inheritedHistory`); it is not read. */
   inheritedBytes?(nativeSessionId: string): number;
-  /** Calls `wake` when the CLI may have written something (a hook, the runtime's transcript poll); returns how to stop. */
+  /** The validated path initially announced by this runtime's SessionStart hook. */
+  reportedPath?(nativeSessionId: string): string | undefined;
+  /** Calls `wake` when the CLI may have written something (a hook, the source poll); returns how to stop. */
   watch?(wake: () => void): () => void;
   /**
    * Since when the CLI writing the conversation is known to be gone, while it is: what it left open never ends on its
@@ -54,6 +57,9 @@ export interface ClaudeTranscriptSourceOptions {
   hooks?: Pick<ClaudeTranscriptHooks, 'additionalContext' | 'commandForUserMessage' | 'promptText' | 'putBlob' | 'observedChanges' | 'fileSnapshots'> & {
     /** Persisted input fences survive the runtime and the journal's read cursor. */
     inputRuns?: () => readonly Run[];
+    inputPromptId?: (commandId: string) => string | undefined;
+    mainChanged?: (events: readonly NativeWorkbenchEvent[]) => void;
+    measurements?: (steps: ClaudeStepMeasurement[], ended: boolean, serving: boolean) => void;
     inputReceipt?: (event: NativeWorkbenchEvent) => void;
     /** Native input queue receipts use this file's durable byte boundary, never the model's response text. */
     queuedInput?: (row: ClaudeRow, position: { offset: number; inode?: number; receipt?: QueueReceipt; turnId?: string }) => NativeWorkbenchEvent[];
@@ -150,6 +156,16 @@ function suffixPrompts(steps: readonly SuffixStep[]): SuffixPrompt[] {
   return first.missing ? replay(first.missing).users : first.users;
 }
 
+type InputReceipt = { event: NativeWorkbenchEvent; run: Run };
+interface InputScan {
+  nativeSessionId: string;
+  key?: string;
+  commands: Map<string, string>;
+  receipts: InputReceipt[];
+  stamp: { ino: number; size: number; mtimeMs: number };
+  needsHistory?: boolean;
+}
+
 /**
  * The conversation's transcripts, read into its lanes: `main` from the session file (and, before it, the
  * files of the ids it ran under earlier), `sub:<toolCallId>` from each subagent's own file.
@@ -159,11 +175,17 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   private readonly located = new Map<string, string>();
   /** Subagent metadata as last read, by file, and the lane writers handed out for the main writer of one generation. */
   private readonly discovery = new ClaudeSubagentDiscovery();
+  private discoveryRead: Promise<{ path: string | undefined; metas: SubagentMeta[] }> = Promise.resolve({ path: undefined, metas: [] });
+  private childrenTail = Promise.resolve(true);
+  private prepared?: { path: string | undefined; metas: SubagentMeta[]; childrenDone: boolean; cursor: string | null; inputs?: InputScan };
+  private childRead?: { generation: string; identity: string | undefined; abort: AbortController };
   private lanes?: { owner: LaneWriter; generation: string; writers: Map<string, LaneWriter>; bound: Map<string, { spawner: LaneWriter; info: string }>; read: Map<string, string> };
 
-  private readonly inputCommands = new Map<string, string>();
+  private inputCommands = new Map<string, string>();
+  private needsInputHistory = false;
   private clearRuns: readonly Run[] = [];
   private inputScan?: string;
+  private runsByCommand = new Map<string, Run>();
   private readonly repairedInputs = new Set<string>();
 
   /** Drafts of the text the CLI draws, for the turns this process saw open. */
@@ -180,7 +202,11 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   get sessionId(): string { return this.options.sessionId; }
   get hooks(): NonNullable<ClaudeTranscriptSourceOptions['hooks']> {
     const hooks = this.options.hooks ?? {};
-    return { ...hooks, commandForUserMessage: hooks.inputRuns
+    return { ...hooks, promptText: (text, uuid) => {
+      const command = uuid ? this.inputCommands.get(uuid) : undefined;
+      const native = command ? this.runsByCommand.get(command)?.native : undefined;
+      return native?.renderedText && native.renderedText !== native.input.text ? native.input.text : hooks.promptText?.(text);
+    }, commandForUserMessage: hooks.inputRuns
       ? message => this.inputCommands.get(message.uuid)
       : hooks.commandForUserMessage };
   }
@@ -205,6 +231,24 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return undefined;
   }
 
+  /** Durable byte positions reinsert the app input before its echo during scratch promotion. */
+  fencedInputs(file: number): Array<{ offset: number; inode?: number; runId: string; commandId: string; at: string }> {
+    const id = [...(this.options.previousNativeSessionIds?.() ?? []), this.options.nativeSessionId()][file];
+    return (this.options.hooks?.inputRuns?.() ?? []).flatMap(run => {
+      const native = run.native;
+      if (!id || native?.backendId !== 'claude' || native.nativeSessionId !== id || !native.nativeInputBoundary) return [];
+      let fence: Record<string, unknown> | undefined;
+      try { fence = record(JSON.parse(native.nativeInputBoundary)); } catch { return []; }
+      const at = native.timings?.dispatchAt;
+      if (fence?.type !== 'claude-transcript' || fence.nativeSessionId !== id
+        || !Number.isSafeInteger(fence.offset) || (fence.offset as number) < 0
+        || (fence.inode !== undefined && typeof fence.inode !== 'number')
+        || at === undefined || !Number.isFinite(at)) return [];
+      return [{ offset: fence.offset as number, inode: fence.inode as number | undefined,
+        runId: run.id, commandId: run.commandId, at: new Date(at).toISOString() }];
+    }).sort((a, b) => a.offset - b.offset || a.at.localeCompare(b.at));
+  }
+
   identity(): string | undefined {
     const current = this.options.nativeSessionId();
     return current ? [...(this.options.previousNativeSessionIds?.() ?? []), current].join(' ') : undefined;
@@ -220,24 +264,118 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       && this.discovery.invalidates(activity.id.slice('claude:'.length), activity.toolCallId!);
   }
 
+  /** The current native file is the only foreground read. Scratch serves while history catches up. */
+  async pullMainTail(w: LaneWriter, signal?: AbortSignal): Promise<void> {
+    const child = this.childRead;
+    if (child && (child.generation !== w.generation || child.identity !== this.identity())) child.abort.abort();
+    const files = await this.files();
+    const current = files.at(-1);
+    if (!current || signal?.aborted) return;
+    const file = files.length - 1;
+    const target = w.scratch ?? w;
+    const cursor = decode(target.cursor);
+    const importing = decode(w.cursor);
+    if (cursor && !await sameFile(files[cursor.f], cursor) || importing && !await sameFile(files[importing.f], importing)) {
+      child?.abort.abort();
+      w.rebuild('identity-changed');
+    }
+    const runs = this.inputRuns();
+    const scan = await this.scanInputs(w, current, runs, PULL_BYTES, signal);
+    if (signal?.aborted) return;
+    if (scan) this.acceptInputScan(scan);
+    let serving = w.scratch ?? w;
+    let next = decode(serving.cursor);
+    if (serving === w) {
+      const size = await stat(current).then(info => info.size);
+      const floor = this.start(file);
+      const farBehind = next && (next.f !== file || size - next.o > PULL_BYTES);
+      if (!next || farBehind) {
+        const start = await tailStart(current, floor, signal);
+        if (signal?.aborted) return;
+        if (start > (next?.f === file ? next.o : floor) || file > (next?.f ?? 0)) {
+          serving = w.openScratch({ catchUp: Boolean(next) });
+          next = fresh(file, start);
+        } else next ??= fresh(file, start);
+      }
+    }
+    next ??= fresh(file, await tailStart(current, this.start(file), signal));
+    if (next.f !== file) return; // A pre-existing import can still be finishing an earlier native id.
+    const reader = new LaneRead(this, serving, next, true, serving === w ? undefined : w);
+    const result = await reader.run(files, Infinity, signal);
+    if (result.done && !signal?.aborted) await reader.settle([], this.options.exited?.(), false);
+    this.publishInputs(w, scan?.receipts ?? []);
+    this.options.hooks?.mainChanged?.([]);
+  }
+
+  cancelBackground(): void { this.childRead?.abort.abort(); }
+
+  async preparePull(w: LaneWriter, signal: AbortSignal): Promise<void> {
+    const generation = w.generation;
+    const identity = this.identity();
+    const { path, metas } = await this.discover(signal);
+    const inputs = path && this.needsInputHistory ? await this.scanInputs(w, path, this.options.hooks?.inputRuns?.() ?? [], Infinity, signal) : undefined;
+    const abort = new AbortController();
+    const child = { generation, identity, abort };
+    const cursor = w.cursor;
+    this.childRead = child;
+    let childrenDone = false;
+    try {
+      if (w.generation !== generation || this.identity() !== identity || signal.aborted) abort.abort();
+      else childrenDone = await this.readChildren(w, metas, PULL_BYTES, AbortSignal.any([signal, abort.signal]));
+    } finally {
+      if (this.childRead === child) this.childRead = undefined;
+    }
+    this.prepared = { path: abort.signal.aborted ? undefined : path, metas, childrenDone, cursor, inputs };
+  }
+
+  private discover(signal?: AbortSignal): Promise<{ path: string | undefined; metas: SubagentMeta[] }> {
+    const read = this.discoveryRead.catch(() => undefined).then(async () => {
+      const path = (await this.files()).at(-1);
+      return { path, metas: path && !signal?.aborted ? await this.discovery.read(path, signal) : [] };
+    });
+    this.discoveryRead = read;
+    return read;
+  }
+
   async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
+    if (!this.prepared) await this.pullMainTail(w, signal);
     const files = await this.files();
     const current = files.at(-1);
     if (!current) return { caughtUp: true };
-    for (const target of [w, w.scratch]) {
-      const cursor = target ? decode(target.cursor) : undefined;
-      if (cursor && !await sameFile(files[cursor.f], cursor)) { w.rebuild('identity-changed'); break; }
-    }
-    const receipts = await this.recoverInputs(current, signal);
-    const metas = await this.discovery.read(current, signal);
-    await this.window(w, files, metas, signal);
     if (signal.aborted) return { caughtUp: false };
-    const { done } = await this.read(w, files, decode(w.cursor) ?? fresh(0, this.start(0)), PULL_BYTES, metas, signal);
+    const prepared = this.prepared;
+    this.prepared = undefined;
+    if (prepared && prepared.path !== current) return { caughtUp: false };
+    const { metas } = prepared ?? await this.discover(signal);
+    if (signal.aborted) return { caughtUp: false };
+    const scan = prepared?.inputs ?? (!prepared && this.needsInputHistory ? await this.scanInputs(w, current, this.inputRuns(), Infinity, signal) : undefined);
+    let receipts: InputReceipt[] = [];
+    if (scan && !signal.aborted) {
+      const info = await stat(current);
+      const currentRuns = new Map(this.inputRuns().map(run => [run.id, run.native]));
+      const currentClaims = scan.receipts.every(({ event, run }) => {
+        const native = currentRuns.get(run.id);
+        return native?.nativeInputBoundary === run.native?.nativeInputBoundary
+          && native?.nativeSessionId === scan.nativeSessionId
+          && (native.nativeMessageId ? native.nativeMessageId === event.nativeId : !native.queueReleasedAt);
+      });
+      if (currentClaims && scan.stamp.ino === info.ino && scan.stamp.size === info.size && scan.stamp.mtimeMs === info.mtimeMs) {
+        this.acceptInputScan(scan);
+        receipts = scan.receipts;
+      }
+    }
+    const { done } = await this.read(w, files, decode(w.cursor) ?? fresh(0, this.start(0)), PULL_BYTES, metas, signal, !w.scratch);
+    const children = prepared ? prepared.childrenDone && (prepared.cursor === w.cursor || !metas.some(meta => meta.fork))
+      : await this.readChildren(w, metas, PULL_BYTES, signal);
     this.publishInputs(w, receipts);
-    const children = await this.children(w, metas, PULL_BYTES, signal);
-    // Drafts are a preview: one that cannot be drawn never holds up the transcript.
-    if (done && !signal.aborted) await this.drawLive(w).catch(error => console.warn('[claude] live draft skipped', { sessionId: this.sessionId, error: error instanceof Error ? error.message : String(error) }));
-    return { caughtUp: done && children && !signal.aborted };
+    this.options.hooks?.mainChanged?.([]);
+    if (done && children && !signal.aborted && (!w.scratch || decode(w.cursor)?.o === decode(w.scratch.cursor)?.o)) {
+      // Import and scratch have now observed the same bytes. Notify after promotion as well.
+      w.promote();
+      this.options.hooks?.mainChanged?.([]);
+      await this.drawLive(w).catch(error => console.warn('[claude] live draft skipped', { sessionId: this.sessionId, error: error instanceof Error ? error.message : String(error) }));
+    }
+    return { caughtUp: done && children && !signal.aborted && !w.scratch };
   }
 
   watch(_w: LaneWriter, wake: () => void): () => void {
@@ -268,15 +406,15 @@ export class ClaudeTranscriptSource implements TranscriptSource {
   }
 
   async drain(w: LaneWriter): Promise<void> {
+    await this.pullMainTail(w);
     const files = await this.files();
     const current = files.at(-1);
     if (!current) return;
-    const receipts = await this.recoverInputs(current);
-    const metas = await this.discovery.read(current);
-    // A lane never read gets its tail window like a first pull would, not a whole import in one go (G4).
-    if (!await this.window(w, files, metas)) await this.read(w, files, decode(w.cursor) ?? fresh(0, this.start(0)), Infinity, metas);
-    this.publishInputs(w, receipts);
-    await this.children(w, metas, Infinity);
+    const { metas } = await this.discover();
+    const serving = w.scratch ?? w;
+    const cursor = decode(serving.cursor);
+    if (cursor) await this.read(serving, files, cursor, Infinity, metas);
+    await this.readChildren(w, metas, Infinity);
   }
 
   async settleTurnEnd(w: LaneWriter, end: { turnId: string; status: TurnEndStatus; at: string; error?: string }): Promise<boolean> {
@@ -291,7 +429,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
    * turn through `exited` instead). A lane nothing was read into has no turn to end. Returns the turn ended.
    */
   async endTurn(w: LaneWriter, status: TurnEndStatus, at: string, promptId?: string, error?: string): Promise<string | undefined> {
-    await this.drain(w);
+    await this.pullMainTail(w);
     const target = w.scratch ?? w;
     const cursor = decode(target.cursor);
     const turn = cursor && cursorTurn(cursor.s);
@@ -303,6 +441,21 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       target.commit({ events: [], cursor: JSON.stringify(cursor) });
     });
     return turn.k;
+  }
+
+  publishActivity(w: LaneWriter, activity: NativeActivity, options?: { restored?: boolean }): void {
+    const lane = w.scratch ?? w;
+    if (options?.restored) lane.activities.stopFailed(activity.id);
+    else lane.transaction(() => {
+      const applied = lane.activities.apply(activity);
+      const cursor = decode(lane.cursor);
+      const items = cursor?.s.m.x?.items;
+      const index = items?.findIndex(item => item.id === activity.id) ?? -1;
+      if (cursor && items && index >= 0) {
+        items[index] = applied;
+        lane.commit({ events: [], cursor: JSON.stringify(cursor) });
+      }
+    });
   }
 
   /** Records the PreCompact hook after the existing rows, so the boundary can complete the same activity. */
@@ -456,12 +609,24 @@ export class ClaudeTranscriptSource implements TranscriptSource {
    * Every later write (including cancelled/acknowledged writes) fences off the previous input.
    * Both sides must be unique: two native prompts or equal Run boundaries are left unresolved.
    */
-  private async recoverInputs(path: string, signal?: AbortSignal): Promise<Array<{ event: NativeWorkbenchEvent; run: Run }>> {
-    const runs = this.options.hooks?.inputRuns?.();
-    const nativeSessionId = this.options.nativeSessionId();
-    if (!runs || !nativeSessionId) return [];
+  private inputRuns(): readonly Run[] {
+    const runs = this.options.hooks?.inputRuns?.() ?? [];
+    this.runsByCommand = new Map(runs.map(run => [run.commandId, run]));
     this.clearRuns = runs.filter(run => run.native?.backendId === 'claude' && run.native.slashCommand === true
-      && run.native.input.text.trim() === '/new' && run.native.renderedText?.trim() === '/clear');
+      && ['/new', '/clear'].includes(run.native.input.text.trim()) && run.native.renderedText?.trim() === '/clear');
+    return runs;
+  }
+
+  private acceptInputScan(scan: InputScan): void {
+    if (scan.nativeSessionId !== this.options.nativeSessionId()) return;
+    this.inputCommands = scan.commands;
+    this.inputScan = scan.key;
+    this.needsInputHistory = scan.needsHistory === true;
+  }
+
+  private async scanInputs(w: LaneWriter, path: string, runs: readonly Run[], budget: number, signal?: AbortSignal): Promise<InputScan | undefined> {
+    const nativeSessionId = this.options.nativeSessionId();
+    if (!this.options.hooks?.inputRuns || !nativeSessionId) return undefined;
     const fences = runs.flatMap(run => {
       const native = run.native;
       if (native?.backendId !== 'claude' || native.nativeSessionId !== nativeSessionId || !native.nativeInputBoundary) return [];
@@ -474,51 +639,57 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       } catch { return []; }
     });
     const handle = await openFile(path);
-    if (!handle) return [];
+    if (!handle) return undefined;
     try {
       const stamp = await handle.stat();
       const { ino, size, mtimeMs } = stamp;
       const compatible = fences.filter(fence => fence.inode === undefined || fence.inode === ino);
+      const commands = new Map<string, string>();
+      const receipts: InputReceipt[] = [];
+      const scan: InputScan = { nativeSessionId, commands, receipts, stamp };
       // A later fence beyond EOF means this inode was truncated; no earlier fence remains proof.
-      if (compatible.some(fence => fence.offset > size)) { this.inputCommands.clear(); this.inputScan = undefined; return []; }
+      if (compatible.some(fence => fence.offset > size)) return scan;
       const key = JSON.stringify([nativeSessionId, ino, size, mtimeMs, compatible.map(({ run, offset }) =>
-        [run.id, offset, run.native!.nativeMessageId, run.native!.delivery, run.native!.stage, Boolean(run.native!.queueReleasedAt)])]);
-      if (key === this.inputScan) return [];
-      const eligible = compatible.filter(({ run }) => !run.native!.slashCommand && run.native!.intent !== 'steer'
-        && (run.native!.nativeMessageId
-          ? run.native!.nativeMessageId.startsWith(`claude:${nativeSessionId}:`) && !run.native!.nativeMessageId.startsWith(`claude:${nativeSessionId}:queue:`)
-            && !this.repairedInputs.has(`${run.id}:${run.native!.nativeMessageId}`)
-          : !run.native!.queueReleasedAt && ['dispatching', 'input_sent', 'uncertain'].includes(run.native!.delivery)));
-      this.inputCommands.clear();
+        [run.id, offset, run.native!.nativeMessageId, run.native!.delivery, run.native!.stage, Boolean(run.native!.queueReleasedAt), this.options.hooks?.inputPromptId?.(run.commandId)])]);
+      if (key === this.inputScan) return undefined;
+
+      const prefix = `claude:${nativeSessionId}:`;
       for (const { run } of compatible) {
         const id = run.native!.nativeMessageId;
-        const prefix = `claude:${nativeSessionId}:`;
-        if (id?.startsWith(prefix) && id.endsWith(':0') && !id.startsWith(`${prefix}queue:`)) this.inputCommands.set(id.slice(prefix.length, -2), run.commandId);
+        if (!id?.startsWith(prefix) || !id.endsWith(':0') || id.startsWith(`${prefix}queue:`)) continue;
+        commands.set(id.slice(prefix.length, -2), run.commandId);
+        // The Run already named its exact native row. Repair it from the Journal if needed.
+        const event = (w.scratch ?? w).event(id) ?? w.event(id);
+        if (event?.type === 'user_message_chunk' && event.data.commandId !== run.commandId && !run.native!.slashCommand) receipts.push({ event, run });
       }
-      // After `/clear` the earlier files are read again under the new id, but their runs keep the id they
-      // were received under: the row finds its run by command, as ids no longer say.
       const earlier = (this.options.previousNativeSessionIds?.() ?? []).map(id => `claude:${id}:`);
       for (const run of earlier.length ? runs : []) {
         const id = run.native?.nativeMessageId;
-        const prefix = id?.endsWith(':0') ? earlier.find(item => id.startsWith(item) && !id.startsWith(`${item}queue:`)) : undefined;
-        if (prefix) this.inputCommands.set(id!.slice(prefix.length, -2), run.commandId);
+        const prior = id?.endsWith(':0') ? earlier.find(item => id.startsWith(item) && !id.startsWith(`${item}queue:`)) : undefined;
+        if (prior) commands.set(id!.slice(prior.length, -2), run.commandId);
       }
-      if (!eligible.length) { this.inputScan = key; return []; }
-      const from = Math.min(...eligible.map(fence => fence.offset));
+
+      const eligible = compatible.filter(({ run }) => !run.native!.slashCommand && run.native!.intent !== 'steer'
+        && !run.native!.nativeMessageId && !run.native!.queueReleasedAt && ['dispatching', 'input_sent', 'uncertain'].includes(run.native!.delivery));
+      const recent = eligible.filter(fence => size - fence.offset <= budget);
+      scan.needsHistory = recent.length !== eligible.length;
+      if (!scan.needsHistory) scan.key = key;
+      if (!recent.length) return scan;
+      const start = recent.reduce((offset, fence) => Math.min(offset, fence.offset), size);
       // A fence captured in the middle of an unfinished JSONL row must not make that row claimable.
-      const partial = from > 0 && (await readRange(handle, from - 1, from))[0] !== 0x0a;
+      const partial = start > 0 && (await readRange(handle, start - 1, start))[0] !== 0x0a;
       const steps: SuffixStep[] = [];
       let held = 0;
-      for await (const line of transcriptLines(path, { stamp, start: from, signal, allowAppend: true })) {
-        if (partial && line.start === from) continue;
+      for await (const line of transcriptLines(path, { stamp, start, signal, allowAppend: true })) {
+        if (partial && line.start === start) continue;
         const row = await parseScannedRow(path, stamp, line, signal, INPUT_ROWS);
-        if (steps.length >= SERVER_BUDGET.transcriptIndexEntries) return [];
+        if (steps.length >= SERVER_BUDGET.transcriptIndexEntries) return undefined;
         if (!row || row.isSidechain === true || row.agentId !== undefined
           || (row.sessionId !== undefined && row.sessionId !== nativeSessionId)) continue;
         if (row.type === 'queue-operation') {
           const text = typeof row.content === 'string' ? row.content : undefined;
           if (text) held += Buffer.byteLength(text);
-          if (held > SERVER_BUDGET.parsedTranscriptBytes) return [];
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return undefined;
           if (row.operation === 'enqueue') steps.push({ op: 'enqueue', offset: line.start, at: Date.parse(String(row.timestamp)), ...(text !== undefined ? { text } : {}) });
           else if (row.operation === 'dequeue') steps.push({ op: 'dequeue' });
           else if (row.operation === 'popAll') steps.push({ op: 'popAll' });
@@ -536,53 +707,56 @@ export class ClaudeTranscriptSource implements TranscriptSource {
         const notification = record(row.origin)?.kind === 'task-notification' || (typeof content === 'string' && isNotificationText(content));
         if (prompt || event || notification) {
           if (event) held += Buffer.byteLength(JSON.stringify(event));
-          if (held > SERVER_BUDGET.parsedTranscriptBytes) return [];
+          if (held > SERVER_BUDGET.parsedTranscriptBytes) return undefined;
           steps.push({ op: 'prompt', offset: line.start, ...(event ? { event: { ...event, sequence: 0 } } : {}), ...(notification ? { notification: true as const } : {}) });
         }
       }
-      if (nativeSessionId !== this.options.nativeSessionId()) { this.inputCommands.clear(); return []; }
+      if (signal?.aborted || nativeSessionId !== this.options.nativeSessionId()) return undefined;
       const users = suffixPrompts(steps);
-      const matches = eligible.map(fence => {
+      const matches = recent.map(fence => {
         const native = fence.run.native!;
         const next = compatible.filter(other => other.offset > fence.offset).reduce((limit, other) => Math.min(limit, other.offset), Infinity);
         const at = native.timings?.dispatchAt;
+        const hookPrompt = this.options.hooks?.inputPromptId?.(fence.run.commandId);
         const candidates = users.filter(user => {
-          if (native.nativeMessageId) return user.event.nativeId === native.nativeMessageId;
           if (compatible.some(other => other.run.native!.nativeMessageId === user.event.nativeId)
             || compatible.filter(other => other.offset === fence.offset).length !== 1
             || user.offset < fence.offset || user.offset >= next || at === undefined || !Number.isFinite(at)
             || !Number.isFinite(user.at) || user.at < at
             // A queued input is the queue receipt's to claim; this only settles one whose send was left unknown.
             || user.queued && native.delivery !== 'uncertain') return false;
+          if (hookPrompt) return user.event.nativeTurnId === hookPrompt;
           const text = promptText(user.event);
           return text !== undefined && claudeSamePrompt(native.renderedText ?? native.input.text, text);
         });
         return { run: fence.run, candidates };
       });
-      const receipts: Array<{ event: NativeWorkbenchEvent; run: Run }> = [];
       for (const match of matches) {
         if (match.candidates.length !== 1) continue;
         const user = match.candidates[0]!;
         if (matches.filter(other => other.candidates.some(candidate => candidate.event.nativeId === user.event.nativeId)).length !== 1) continue;
         const event = { ...user.event, data: { ...user.event.data, commandId: match.run.commandId } };
-        this.inputCommands.set(event.nativeAliases![0]!, match.run.commandId);
+        commands.set(event.nativeAliases![0]!, match.run.commandId);
         receipts.push({ event, run: match.run });
       }
-      this.inputScan = key;
-      return receipts;
+      return scan;
     } finally { await handle.close(); }
   }
 
   /** Repair already-ingested rows before announcing their receipt; the input itself is never replayed. */
-  private publishInputs(writer: LaneWriter, receipts: Array<{ event: NativeWorkbenchEvent; run: Run }>): void {
+  private publishInputs(writer: LaneWriter, receipts: readonly InputReceipt[]): void {
     for (const { event, run } of receipts) {
       if (run.native?.nativeSessionId !== this.options.nativeSessionId()) { this.inputScan = undefined; continue; }
-      const w = writer.scratch ?? writer;
+      const recent = writer.scratch ?? writer;
+      const w = recent.canReproject(event) ? recent : writer;
       if (!w.canReproject(event)) { this.inputScan = undefined; continue; }
-      w.commit({ events: [event], cursor: w.cursor!, reproject: true });
-      const nativeTurnId = event.nativeTurnId ?? event.runId!;
+      const mapped = w.event(event.nativeId);
+      w.commit({ events: [{ ...(mapped ?? event), data: { ...(mapped ?? event).data, commandId: run.commandId } }], cursor: w.cursor!, reproject: true });
+      const nativeTurnId = mapped?.nativeTurnId ?? event.nativeTurnId ?? event.runId!;
       if (!w.turnEndStatus(nativeTurnId)) w.turnStarted(nativeTurnId, event.createdAt, run.id);
-      this.repairedInputs.add(`${run.id}:${event.nativeId}`);
+      const receiptId = `${run.id}:${event.nativeId}`;
+      if (this.repairedInputs.has(receiptId)) continue;
+      this.repairedInputs.add(receiptId);
       this.options.hooks?.inputReceipt?.({ ...event, runId: run.id, nativeTurnId,
         type: 'native_input_receipt', data: { commandId: run.commandId, nativeSessionId: this.options.nativeSessionId() } });
     }
@@ -593,7 +767,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     if (!current) return [];
     const ids = [...(this.options.previousNativeSessionIds?.() ?? []), current];
     const paths = await Promise.all(ids.map(async id => {
-      const known = this.located.get(id);
+      const known = this.options.reportedPath?.(id) ?? this.located.get(id);
       if (known && await stat(known).then(info => info.isFile(), () => false)) return known;
       const found = await this.options.locate(id);
       if (found) this.located.set(id, found); else this.located.delete(id);
@@ -608,41 +782,23 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return id ? this.options.inheritedBytes?.(id) ?? 0 : 0;
   }
 
-  private async totalSize(files: ReadonlyArray<string | undefined>): Promise<number> {
-    const sizes = await Promise.all(files.map((file, f) => file ? stat(file).then(info => Math.max(0, info.size - this.start(f)), () => 0) : 0));
-    return sizes.reduce((sum, size) => sum + size, 0);
-  }
-
-  /**
-   * The tail window of a first import (G4), opened or read up to the end: what serves while `w` is imported from
-   * the start. True while one serves.
-   */
-  private async window(w: LaneWriter, files: ReadonlyArray<string | undefined>, metas: readonly SubagentMeta[], signal?: AbortSignal): Promise<boolean> {
-    const current = files.at(-1)!;
-    if (w.cursor === null && !w.scratch && await this.totalSize(files) > PULL_BYTES) {
-      const first = this.start(files.length - 1);
-      const start = await tailStart(current, first, signal);
-      if (signal?.aborted) return false;
-      if (start > first || files.length > 1) await this.read(w.openScratch(), files, fresh(files.length - 1, start), Infinity, metas, signal);
-    } else if (w.scratch) {
-      const cursor = decode(w.scratch.cursor) ?? fresh(files.length - 1, await tailStart(current, this.start(files.length - 1), signal));
-      if (signal?.aborted) return false;
-      await this.read(w.scratch, files, cursor, Infinity, metas, signal);
-    }
-    return w.scratch !== undefined;
-  }
-
   /** Reads one main lane from `cursor`; once it is read to the end, what the files beside it say is settled in it too. */
-  private async read(w: LaneWriter, files: ReadonlyArray<string | undefined>, cursor: Cursor, limit: number, metas: readonly SubagentMeta[], signal?: AbortSignal): Promise<{ done: boolean; read: number }> {
+  private async read(w: LaneWriter, files: ReadonlyArray<string | undefined>, cursor: Cursor, limit: number, metas: readonly SubagentMeta[], signal?: AbortSignal, serving = true): Promise<{ done: boolean; read: number }> {
     if (!await this.repairLifecycle(w, files, cursor, true, signal)) return { done: false, read: 0 };
     cursor = decode(w.cursor) ?? cursor;
     if (!await this.repairReadImages(w, files, cursor, signal)) return { done: false, read: 0 };
     cursor = decode(w.cursor) ?? cursor;
     if (!await this.recoverForkActivities(w, files, cursor, metas, signal)) return { done: false, read: 0 };
     cursor = decode(w.cursor) ?? cursor;
-    const reader = new LaneRead(this, w, cursor, true);
+    const reader = new LaneRead(this, w, cursor, true, undefined, serving);
     const result = await reader.run(files, limit, signal);
-    if (result.done && !signal?.aborted) await reader.settle(metas, this.options.exited?.());
+    if (result.done && !signal?.aborted) {
+      await reader.settle(metas, this.options.exited?.());
+      const imported = decode(w.cursor);
+      const turn = imported && cursorTurn(imported.s);
+      const controlled = !serving && turn?.open ? w.scratch?.turnEnd(turn.k) : undefined;
+      if (controlled) reader.finish(controlled.status, controlled.at, controlled.error);
+    }
     return result;
   }
 
@@ -879,6 +1035,12 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return true;
   }
 
+  private readChildren(w: LaneWriter, metas: readonly SubagentMeta[], limit: number, signal?: AbortSignal): Promise<boolean> {
+    const read = this.childrenTail.catch(() => false).then(() => signal?.aborted ? false : this.children(w, metas, limit, signal));
+    this.childrenTail = read;
+    return read;
+  }
+
   /** Every subagent of the conversation into its lane, the agent that spawned it naming it there (G9). */
   private async children(w: LaneWriter, metas: readonly SubagentMeta[], limit: number, signal?: AbortSignal): Promise<boolean> {
     if (this.lanes?.owner !== w || this.lanes.generation !== w.generation) this.lanes = { owner: w, generation: w.generation, writers: new Map(), bound: new Map(), read: new Map() };
@@ -907,6 +1069,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     const exited = this.options.exited?.();
     let budget = limit, caughtUp = true;
     for (const meta of metas) {
+      if (signal?.aborted) return false;
       // The metadata file can acquire its title after this child was first opened. The writer keeps
       // its identity/cursor and only records fields that changed, even when the transcript did not.
       // Its first spawner stays: naming it again from a parent found later would record it twice.
@@ -925,26 +1088,55 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       }
       if (signal?.aborted || budget <= 0) { caughtUp = false; continue; }
       const info = await stat(meta.file).catch(() => undefined);
+      if (signal?.aborted) return false;
       if (!info) continue;
       // A child that has not changed since it was read is not opened again.
       const seen = `${info.ino}:${info.size}:${info.mtimeMs}:${meta.finished}:${meta.stopped}:${exited ?? ''}`;
-      if (lanes.read.get(meta.toolUseId) === `${seen}:${child.cursor}`) continue;
+      if (lanes.read.get(meta.toolUseId) === `${seen}:${child.cursor}`) {
+        this.subagentActivity(bound?.spawner ?? w, child, meta, exited);
+        continue;
+      }
       let cursor = decode(child.cursor);
-      if (cursor && !await sameFile(meta.file, cursor)) { child.rebuild('identity-changed'); cursor = undefined; }
+      if (cursor && !await sameFile(meta.file, cursor)) {
+        if (signal?.aborted) return false;
+        child.rebuild('identity-changed');
+        cursor = undefined;
+      }
       if (cursor && !await this.repairLifecycle(child, [meta.file], cursor, false, signal)) { caughtUp = false; continue; }
       cursor = decode(child.cursor);
       if (cursor && !await this.repairReadImages(child, [meta.file], cursor, signal)) { caughtUp = false; continue; }
       cursor = decode(child.cursor);
+      if (signal?.aborted) return false;
       const reader = new LaneRead(this, child, cursor ?? fresh(0, 0), false);
       const { done, read } = await reader.run([meta.file], budget, signal);
+      if (signal?.aborted) return false;
       budget -= read;
+      if (limit !== Infinity) budget = 0;
       if (!done) { caughtUp = false; continue; }
       // A child stopped or done for good writes no end of its own when it was cut off mid-round, nor one the CLI took with it.
       if (meta.finished || meta.stopped) reader.finish(meta.stopped ? 'cancelled' : 'completed', new Date(info.mtimeMs).toISOString());
       else if (exited) reader.finish('interrupted', exited);
+      this.subagentActivity(lanes.bound.get(meta.toolUseId)?.spawner ?? w, child, meta, exited);
       lanes.read.set(meta.toolUseId, `${seen}:${child.cursor}`);
     }
     return caughtUp;
+  }
+
+  private subagentActivity(owner: LaneWriter, child: LaneWriter, meta: SubagentMeta, exited?: string): void {
+    if (!meta.background) return;
+    const id = activityId('claude', meta.agentId);
+    const status = meta.stopped ? 'stopped' : meta.finished ? 'completed' : exited ? 'unknown' : undefined;
+    const startedAt = meta.at;
+    for (const lane of [owner, owner.scratch]) {
+      if (!lane) continue;
+      const known = lane.activities.get(id) ?? activityOfEvent(lane.event(id));
+      if (status) {
+        if (known && ['running', 'stopping'].includes(known.status)) lane.activities.apply({ ...known, status, endedAt: exited ?? meta.at });
+      } else if (!known && this.activeTurn(child)) {
+        lane.activities.apply({ id, kind: 'background_task', status: 'running', title: meta.info.title ?? 'Claude agent',
+          toolCallId: meta.toolUseId, startedAt, stop: { via: 'session' }, task: { kind: 'agent' } });
+      }
+    }
   }
 
 }

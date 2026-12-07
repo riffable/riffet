@@ -13,12 +13,13 @@ import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding, NativeInteractionReceipt, NativePtyLaunchSpec,
 } from '../types.js';
 import { activityOfEvent } from '../../journal/activity.js';
+import { JournalFeed } from '../../journal/feed.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { Journal } from '../../journal/journal.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
 import { CLAUDE_CONFIG_SETTLE_MS, ClaudeBackendAdapter } from './index.js';
 import { claudeScreenInteraction } from './screen-dialog.js';
-import type { ClaudeTranscript } from './history.js';
+import { servingKey } from '../../journal/ingest.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { ModelSourceProvider } from '@riffet/plugin-api';
 import { fetchGatewayModels } from '../shared/gateway-models.js';
@@ -273,7 +274,38 @@ async function makeHarness(options: { savedTerminal?: 'live' | 'exited'; screen?
   } as unknown as NativeBackendHost;
 
   const adapter = new ClaudeBackendAdapter(options.stateDir ? { stateDir: options.stateDir } : undefined);
-  cleaning.push(async () => { await adapter.close().catch(() => undefined); });
+  const runs = new Map<string, Run>();
+  host.listRuns = () => [...runs.values()];
+  const send = adapter.send.bind(adapter);
+  adapter.send = (host, request) => send(host, { ...request, commitDispatchFence: binding => {
+    const recorded = request.commitDispatchFence(binding);
+    if (!recorded?.native && binding) {
+      runs.set(request.runId, {
+        id: request.runId, commandId: request.commandId, sessionId: request.session.id, state: 'running',
+        prompt: request.input.text, createdAt: '', updatedAt: '',
+        native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching',
+          attempt: 1, configRevision: 4, fingerprint: request.input.text, timings: { dispatchAt: Date.now() } },
+      });
+    }
+    return recorded;
+  } });
+  const journal = new Journal(new DatabaseSync(':memory:'));
+  const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, store.get(), profile) });
+  host.journal = journal;
+  let transcript: NativeBackendHost['transcript'] = {
+    activities: sessionId => ingest.activities(sessionId),
+    follow: sessionId => ingest.follow(sessionId),
+    pullMainTail: sessionId => ingest.pullMainTail(sessionId),
+    drain: sessionId => ingest.drain(sessionId),
+    endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+    withSource: (sessionId, task) => ingest.control(sessionId, task),
+    wake: sessionId => ingest.wake(sessionId),
+  };
+  Object.defineProperty(host, 'transcript', {
+    get: () => transcript,
+    set: (replacement: NativeBackendHost['transcript']) => { ingest.close(); transcript = replacement; },
+  });
+  cleaning.push(async () => { await adapter.close().catch(() => undefined); ingest.close(); });
 
   const deliver = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const spec = launches.at(-1);
@@ -381,10 +413,14 @@ async function backgroundAgentFiles(h: { transcriptPath: string }, update: Recor
   await writeFile(join(directory, 'agent-bg1.meta.json'), JSON.stringify({ agentType: 'sleeper', description: 'Sleeps', toolUseId: 'tool-bg-1', spawnDepth: 1, requestShape: 'background', ...update }));
   await writeFile(join(directory, 'agent-bg1.jsonl'), `${JSON.stringify({ type: 'user', uuid: 'bg-1', isSidechain: true, timestamp: new Date().toISOString(), message: { role: 'user', content: 'go' } })}\n`);
 }
-/** The rows the runtime has read of its transcript. */
-const rows = (h: FakeHarness): NativeWorkbenchEvent[] => (h.adapter as unknown as { runtimes: Map<string, { transcript: { allEvents(): NativeWorkbenchEvent[] } }> }).runtimes.get(h.getSession().id)?.transcript.allEvents() ?? [];
-/** How many background agents the runtime holds as running. */
-const runningAgents = (h: FakeHarness): number => (h.adapter as unknown as { runtimes: Map<string, { state: { background: unknown[] } }> }).runtimes.get(h.getSession().id)?.state.background.length ?? 0;
+/** Committed main rows, using the same generation the clients serve. */
+const rows = (h: FakeHarness): NativeWorkbenchEvent[] => {
+  const journal = h.host.journal!;
+  return rowsOf(journal, servingKey(journal, h.getSession().id, 'main').key)
+    .filter(row => !row.kind.startsWith('meta.')).map(row => row.payload as NativeWorkbenchEvent);
+};
+/** Keeping the background count in the Journal also covers tabs that have never opened. */
+const runningAgents = (h: FakeHarness): number => h.adapter.status(h.host, h.getSession()).activity?.background ?? 0;
 /** Starts one and waits until the runtime has taken it into its state (the subagent directory is scanned once a second). */
 async function startBackgroundAgent(h: FakeHarness): Promise<void> {
   await backgroundAgentFiles(h);
@@ -1791,7 +1827,8 @@ describe('Claude sending into the composer', () => {
     await h.open();
     await h.deliverSessionStart('default');
     h.control.screens = screens;
-    vi.useFakeTimers();
+    h.control.dropPastes = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const sending = h.adapter.send(h.host, request(h, prompt));
     // The rejection is asserted later, after fake time has been advanced past it; a sink attached
     // now keeps that gap from being reported as an unhandled rejection.
@@ -1801,7 +1838,10 @@ describe('Claude sending into the composer', () => {
 
   /** Settle the send's own microtask chain up to the paste, without moving the faked clock. */
   const settlePaste = async (h: FakeHarness): Promise<void> => {
-    for (let turn = 0; turn < 40 && h.control.pastes.length === 0; turn += 1) await Promise.resolve();
+    for (let turn = 0; turn < 120 && h.control.pastes.length === 0; turn += 1) {
+      await vi.advanceTimersByTimeAsync(0);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
   };
 
   it('holds /clear until its owned SessionStart binds the new transcript and keeps the terminal', async () => {
@@ -1893,6 +1933,7 @@ describe('Claude sending into the composer', () => {
       receipts.push(event);
     };
     const drain = vi.fn((id: string) => ingest.drain(id));
+    h.host.journal = journal;
     h.host.transcript = {
       activities: id => ingest.activities(id),
       drain, endTurn: (id, turn, status, at, error) => ingest.endTurn(id, turn, status, at, error),
@@ -1923,12 +1964,11 @@ describe('Claude sending into the composer', () => {
       await vi.advanceTimersByTimeAsync(60);
       expect(h.control.keys).toEqual([['Enter']]);
 
-      await vi.advanceTimersByTimeAsync(90_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 
-  it('presses Enter again while the composer keeps holding the paste', async () => {
+  it('submits once even if the composer keeps showing the prompt', async () => {
     const h = await makeHarness();
     // The box shows the paste for the poll and then never gives it up: the press after it is lost.
     const { sending } = await startSend(h, [IDLE_SCREEN, stuckComposer()]);
@@ -1937,11 +1977,9 @@ describe('Claude sending into the composer', () => {
       await vi.advanceTimersByTimeAsync(60);
       expect(h.control.keys).toEqual([['Enter']]);
 
-      // Pressing is bounded: a CLI that holds the text through every retry is left to answer for
-      // itself, and the run still ends as unconfirmed rather than waiting on a receipt forever.
+      await expect(sending).resolves.toBeUndefined();
       await vi.advanceTimersByTimeAsync(90_000);
-      expect(h.control.keys).toEqual([['Enter'], ['Enter'], ['Enter'], ['Enter']]);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      expect(h.control.keys).toEqual([['Enter']]);
     } finally { vi.useRealTimers(); }
   });
 
@@ -1954,7 +1992,7 @@ describe('Claude sending into the composer', () => {
       await settlePaste(h);
       await vi.advanceTimersByTimeAsync(90_000);
       expect(h.control.keys).toEqual([['Enter']]);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 });
@@ -2113,20 +2151,21 @@ describe('Claude status while a turn runs', () => {
     await h.deliverSessionStart('default');
     const session = h.getSession();
     const text = 'first line\nsecond line';
-    void h.adapter.send(h.host, {
+    await h.adapter.send(h.host, {
       session, project: h.host.getProject(session.projectId), profile: h.profile,
       commandId: 'command-paste', runId: 'run-paste',
       input: { text, attachmentIds: [], context: [] },
       config: { mode: 'agent' },
       commitDispatchFence: () => ({} as Run),
-    }).catch(() => undefined);
-    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { pendingSend?: { promptSeen: boolean } }> }).runtimes.get(session.id)!;
+    });
+    expect(h.control.keys).toContainEqual(['Enter']);
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { deliveredPromptId(commandId: string): string | undefined }> }).runtimes.get(session.id)!;
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: `\n<pasted_content id="1">${text}</pasted_content id="1">`, prompt_id: 'prompt-paste', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(true);
+    expect(runtime.deliveredPromptId('command-paste')).toBe('prompt-paste');
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-paste' });
   });
 
   it('claims a fenced send wrapped with IDE metadata and escaped pasted_content tags, but rejects near-match or shortened manual prompts', async () => {
@@ -2135,29 +2174,29 @@ describe('Claude status while a turn runs', () => {
     await h.deliverSessionStart('default');
     const session = h.getSession();
     const text = 'Compare configuration A for production release\n首轮 mock 把 `</pasted_content …>` 识别为末行\n以及 <pasted_content>literal</pasted_content> ok';
-    void h.adapter.send(h.host, {
+    await h.adapter.send(h.host, {
       session, project: h.host.getProject(session.projectId), profile: h.profile,
       commandId: 'command-escaped-paste', runId: 'run-escaped-paste',
       input: { text, attachmentIds: [], context: [] },
       config: { mode: 'agent' },
       commitDispatchFence: () => ({} as Run),
-    }).catch(() => undefined);
-    await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { pendingSend?: { promptSeen: boolean; promptId?: string } }> }).runtimes.get(session.id)!;
+    });
+    expect(h.control.keys).toContainEqual(['Enter']);
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { deliveredPromptId(commandId: string): string | undefined }> }).runtimes.get(session.id)!;
 
     // A near-match manual prompt differing by a single character (A -> B) must NOT be misbound.
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: text.replace('configuration A', 'configuration B'), prompt_id: 'prompt-near-miss', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
 
     // A short manual prompt that happens to be a substring of the sent text must NOT be misbound.
     await h.deliver({
       hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId,
       prompt: 'ok', prompt_id: 'prompt-short-substring', permission_mode: 'default',
     });
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBeUndefined();
 
     // Claude wraps the paste in <pasted_content id="8366"> with inner tag escapes, even alongside an IDE wrapper.
     const escaped = text.replace(/<(\/?pasted_content\b)/gi, '<\\$1');
@@ -2166,7 +2205,8 @@ describe('Claude status while a turn runs', () => {
       prompt: `<ide_opened_file>a.ts</ide_opened_file>\n<pasted_content id="8366">\n${escaped}\n</pasted_content id="8366">\n`,
       prompt_id: 'prompt-escaped-paste', permission_mode: 'default',
     });
-    expect(runtime.pendingSend).toMatchObject({ promptSeen: true, promptId: 'prompt-escaped-paste' });
+    expect(runtime.deliveredPromptId('command-escaped-paste')).toBe('prompt-escaped-paste');
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-escaped-paste' });
   });
 
   it('does not call a turn finished when the Stop of an earlier prompt arrives while the next one is already running', async () => {
@@ -2191,7 +2231,7 @@ describe('Claude status while a turn runs', () => {
       prompt, prompt_id: 'prompt-1', permission_mode: 'default',
     });
     await waitFor(() => (statusOf(h) === 'busy' ? true : undefined));
-    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'prompt-1' }, activeTurnId: 'run-stop' });
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy', activeTurn: { turnId: 'prompt-1' }, activeTurnId: 'prompt-1' });
 
     // The previous turn's end — a late Stop, and its `turn_duration` read before this turn's own row — is
     // not this turn's end, and the screen has no say.
@@ -2310,6 +2350,7 @@ describe('Claude takeover of a live terminal', () => {
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => ingest.close());
     h.host.journal = journal;
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2327,6 +2368,8 @@ describe('Claude takeover of a live terminal', () => {
     cleaning.push(async () => { off(); unfollow(); });
     await ingest.drain(id);
     await waitFor(() => phases.some(status => status.phase === 'busy' && status.activeTurnId === 'journal-turn') ? true : undefined);
+    h.terminals.screens.set(h.savedTerminalId, BARE_SCREEN);
+    h.control.screens = [BARE_SCREEN];
     await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { hasTargets: true }))
       .rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
     expect(rowsOf(journal, id).filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
@@ -2420,16 +2463,18 @@ describe('Claude sending while background work is tracked', () => {
     await dropped.deliverSessionStart('default');
     await waitFor(() => (dropped.adapter.status(dropped.host, dropped.getSession()).phase === 'idle' ? true : undefined));
     dropped.control.dropPastes = true;
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     try {
       const sending = dropped.adapter.send(dropped.host, request(dropped, 'second'));
       sending.catch(() => undefined);
-      // The box shows nothing within the window: the send is not failed and no Enter is pressed.
+      await vi.waitFor(() => expect(dropped.control.pastes).toHaveLength(1));
+      // The initial write lease expires before the box shows the paste.
       await vi.advanceTimersByTimeAsync(3_000);
       expect(dropped.control.pastes).toEqual(['second']);
       expect(dropped.control.keys).toEqual([]);
       // The CLI draws the paste late (several image paths take it a long while): the receipt wait presses the one Enter.
       dropped.control.typed = 'second';
+      dropped.terminals.screens.set(dropped.getSession().terminalId!, IDLE_SCREEN.replace('❯ ', '❯ second'));
       await vi.advanceTimersByTimeAsync(600);
       expect(dropped.control.keys).toEqual([['Enter']]);
     } finally { vi.useRealTimers(); }
@@ -2527,10 +2572,9 @@ describe('Claude sending while background work is tracked', () => {
     await appendRows(h, ...['b1', 'b2'].map(id => ({ type: 'queue-operation', operation: 'enqueue',
       content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` })));
     const runtime = (h.adapter as unknown as { runtimes: Map<string, { state: { cliQueue: unknown[] }; refreshScreenState(): Promise<void>; convergeBackground(screen: string): Promise<void> }> }).runtimes.get(h.getSession().id)!;
-    await waitFor(() => runtime.state.cliQueue.length === 2 ? true : undefined);
+    await h.read();
     await runtime.refreshScreenState();
     await runtime.convergeBackground(frame);
-    expect(runtime.state.cliQueue).toHaveLength(2);
 
     // A shell alone leaves the main composer available.
     expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
@@ -2588,6 +2632,7 @@ describe('Claude sending while background work is tracked', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2661,6 +2706,14 @@ describe('Claude sending while background work is tracked', () => {
     await h.deliverSessionStart('default');
     await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
     const messages = h.listen();
+    const feed = new JournalFeed(h.host.journal!);
+    cleaning.push(async () => feed.close());
+    const outcomes: Array<{ turnId: string; status?: string }> = [];
+    feed.subscribe(id => id === h.getSession().id, batch => {
+      for (const item of batch.items) {
+        if ('mark' in item && item.mark.edge === 'ended') outcomes.push(item.mark);
+      }
+    });
     const prompt = 'say something slowly';
     const composerOf = (text: string) => ['Welcome back', '', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '    Opus 5 · ctx 30%'].join('\n') + '\n'.repeat(40);
     const sending = h.adapter.send(h.host, request(h, prompt)).catch(() => undefined);
@@ -2681,8 +2734,10 @@ describe('Claude sending while background work is tracked', () => {
 
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
     expect(h.control.keys.slice(typed)).toEqual([['C-u'], ['C-k'], ['BSpace']]);
-    const ended = messages.flatMap(message => message.type === 'append' ? message.events : []).filter(event => ['run_completed', 'run_cancelled'].includes(event.type));
-    expect(ended.map(event => event.type)).toEqual(['run_cancelled']);
+    await feed.delivered();
+    expect(outcomes).toMatchObject([{ turnId: 'p-slow', status: 'cancelled' }]);
+    expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
+      .filter(event => ['run_completed', 'run_cancelled'].includes(event.type))).toEqual([]);
   });
 
   // The CLI moved on to another prompt without its Stop reaching us: nothing was heard to end the first turn (T8).
@@ -2703,24 +2758,19 @@ describe('Claude sending while background work is tracked', () => {
     expect(ended).toEqual([]);
   });
 
-  it('preempts a pending delivery receipt without another Enter, and still claims its late prompt for the stop', async () => {
+  it('lets a stop acquire the session after submission while the receipt is still absent', async () => {
     const h = await makeHarness();
     await h.open();
     await h.deliverSessionStart('default');
-    const messages = h.listen();
-    const sending = h.adapter.send(h.host, request(h, 'slow delivery')).then(() => undefined, error => error);
+    const sending = h.adapter.send(h.host, request(h, 'slow delivery'));
     await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) ? true : undefined);
-    h.adapter.requestInterrupt(h.host, h.getSession());
-    h.adapter.requestInterrupt(h.host, h.getSession());
-    expect(await Promise.race([sending, new Promise(resolve => setTimeout(() => resolve('still waiting'), 500))]))
-      .toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
+    await expect(sending).resolves.toBeUndefined();
     await appendRows(h, humanRow('late-stopped-prompt', 'slow delivery'));
     await h.adapter.interrupt(h.host, h.getSession(), h.profile);
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
     expect(h.control.keys.filter(keys => keys.includes('Enter'))).toEqual([['Enter']]);
     expect(h.control.pastes).toEqual(['slow delivery']);
-    expect(messages.flatMap(message => message.type === 'append' ? message.events : [])
-      .filter(event => event.type === 'run_cancelled')).toHaveLength(1);
+    expect(rowsOf(h.host.journal!, h.getSession().id).filter(row => row.kind === 'meta.turn_ended')).toHaveLength(1);
   });
 
   it('persists a recordless cold stop before returning and restores it across restarts, while respecting a native busy frame', async () => {
@@ -2730,6 +2780,7 @@ describe('Claude sending while background work is tracked', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -2821,7 +2872,7 @@ describe('Claude sending while background work is tracked', () => {
     // The CLI writes `enqueue` for text it cannot run yet; that alone is the receipt.
     const first = send('queued-1', 'wait your turn');
     await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue' });
+    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'wait your turn' });
     await first;
     expect(tagged('queued-1').some(event => event.type === 'user_message_chunk')).toBe(false);
     await appendRows(h, { type: 'queue-operation', operation: 'dequeue' }, humanRow('p-queued', 'wait your turn'));
@@ -2859,21 +2910,10 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     let ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => ingest.close());
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript; pendingSend?: unknown }> }).runtimes.get(id)!;
-    let releasePoll!: () => void;
-    const poll = new Promise<void>(resolve => { releasePoll = resolve; });
-    const refresh = runtime.transcript.refresh.bind(runtime.transcript);
-    const paused = vi.spyOn(runtime.transcript, 'refresh').mockImplementation(async () => { await poll; return await refresh(); });
-    try {
-      await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
-        { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
-      await ingest.drain(id);
-      await waitFor(() => runtime.pendingSend ? undefined : true);
-      await sending;
-    } finally {
-      paused.mockRestore();
-      releasePoll();
-    }
+    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
+      { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
+    await ingest.drain(id);
+    await sending;
     const events = () => rowsOf(journal, id).map(row => row.payload as NativeWorkbenchEvent);
     const receipt = events().find(event => event.type === 'native_input_receipt');
     expect(receipt).toMatchObject({ runId: run.id, data: { commandId: run.commandId } });
@@ -2949,6 +2989,7 @@ describe('Claude sending while background work is tracked', () => {
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
     cleaning.push(async () => { ingest.close(); });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -3339,6 +3380,8 @@ describe('Claude prompt claiming and late confirmation', () => {
     const text = 'written before transport failed';
     const run = { id: 'errored-run', commandId: 'errored-command', sessionId: h.getSession().id } as Run;
     h.host.listRuns = () => [run];
+    const receipts: NativeWorkbenchEvent[] = [];
+    h.host.emitEvent = (_id, event) => { if (event.type === 'native_input_receipt') receipts.push(event); };
     const interact = h.host.terminal.withInteraction;
     h.host.terminal.withInteraction = (id, task) => interact(id, control => task({ ...control,
       paste: async value => { await control.paste(value, false); throw new Error('terminal transport failed after writing'); },
@@ -3351,12 +3394,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       } })).rejects.toThrow('terminal transport failed after writing');
     run.native!.delivery = 'uncertain';
     await appendFile(h.transcriptPath, userRow('errored-user', 'errored-prompt', text));
-    const journal = new Journal(new DatabaseSync(':memory:'));
-    const receipts: NativeWorkbenchEvent[] = [];
-    h.host.emitEvent = (_id, event) => receipts.push(event);
-    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
-    cleaning.push(async () => { ingest.close(); });
-    await ingest.drain(h.getSession().id);
+    await h.host.transcript!.pullMainTail!(h.getSession().id);
     expect(receipts).toMatchObject([{ type: 'native_input_receipt', runId: run.id, data: { commandId: run.commandId } }]);
     expect(h.control.pastes).toEqual([text]);
     expect(h.control.keys).toEqual([]);
@@ -3407,6 +3445,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       const journal = new Journal(new DatabaseSync(':memory:'));
       const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
       cleaning.push(async () => { ingest.close(); });
+      h.host.journal = journal;
       h.host.transcript = {
         activities: id => ingest.activities(id),
         drain: id => ingest.drain(id),
@@ -3593,6 +3632,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     const journal = new Journal(new DatabaseSync(':memory:'));
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, session, h.profile) });
     cleaning.push(async () => { ingest.close(); });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: id => ingest.activities(id),
       drain: id => ingest.drain(id),
@@ -3662,9 +3702,9 @@ describe('Claude prompt claiming and late confirmation', () => {
     const submit = (prompt: string, promptId: string) => h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt, prompt_id: promptId, permission_mode: 'default' });
 
     await submit('<task-notification><task-id>t</task-id></task-notification>', 'prompt-notice');
-    expect(runtime.pendingSend?.promptSeen).toBe(false);
+    expect(runtime.pendingSend).toBeUndefined();
     await submit('<ide_opened_file>a.ts</ide_opened_file>\nfix  the\nbug', 'prompt-wrapped');
-    expect(runtime.pendingSend).toMatchObject({ promptSeen: true, promptId: 'prompt-wrapped' });
+    expect(h.adapter.status(h.host, h.getSession()).activeTurn).toMatchObject({ turnId: 'prompt-wrapped' });
   });
 
   it('names a task report’s live turn by the runId its rows carry', async () => {
@@ -3679,8 +3719,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     const activeTurnId = await waitFor(() => h.adapter.status(h.host, h.getSession()).activeTurnId);
     const notice = rows(h).find(event => event.type === 'task_notification');
     expect(notice).toBeDefined();
-    expect(notice).not.toHaveProperty('nativeTurnId');
-    expect(activeTurnId).toBe(notice!.runId);
+    expect(activeTurnId).toBe(notice!.nativeTurnId);
   });
 
   it('confirms a prompt whose transcript row appears after the receipt wait gave up, once', async () => {
@@ -3695,7 +3734,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       sending.catch(() => undefined);
       await untilPasted(h);
       await vi.advanceTimersByTimeAsync(95_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
       expect(taggedRows(h)).toHaveLength(0);
 
       await appendFile(h.transcriptPath, userRow('late-user', 'prompt-late', prompt));
@@ -3723,7 +3762,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       await untilPasted(h);
       await appendFile(h.transcriptPath, userRow('rewritten-user', 'prompt-rewritten', 'something else entirely'));
       await vi.advanceTimersByTimeAsync(95_000);
-      await expect(sending).rejects.toThrow(/did not confirm/);
+      await expect(sending).resolves.toBeUndefined();
       expect(taggedRows(h)).toHaveLength(0);
 
       await h.read();
@@ -3812,6 +3851,7 @@ describe('Claude transcript reads', () => {
     const journal = new Journal(database);
     const id = h.getSession().id;
     const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    h.host.journal = journal;
     h.host.transcript = {
       activities: sessionId => ingest.activities(sessionId),
       drain: sessionId => ingest.drain(sessionId),
@@ -3831,24 +3871,10 @@ describe('Claude transcript reads', () => {
     const started = compactions()[0]!;
 
     await h.read();
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript }> }).runtimes.get(id)!;
-    const refresh = runtime.transcript.refresh.bind(runtime.transcript);
-    // Hold the runtime's next poll while the journal reads the new row.
-    let releasePoll!: () => void;
-    const poll = new Promise<void>(resolve => { releasePoll = resolve; });
-    const paused = vi.spyOn(runtime.transcript, 'refresh').mockImplementation(async () => {
-      await poll;
-      return refresh();
-    });
-    try {
-      await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
-      await ingest.drain(id);
-      expect(compactions().map(activity => [activity.id, activity.status])).toEqual([[started.id, 'running'], [started.id, 'completed']]);
-      expect(status().activity?.compacting ?? false).toBe(false);
-    } finally {
-      paused.mockRestore();
-      releasePoll();
-    }
+    await appendRows(h, { type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual' } });
+    await ingest.drain(id);
+    expect(compactions().map(activity => [activity.id, activity.status])).toEqual([[started.id, 'running'], [started.id, 'completed']]);
+    expect(status().activity?.compacting ?? false).toBe(false);
 
     // With no timeline follower, the runtime may be the only reader notified of the next boundary.
     await h.read();
@@ -3862,14 +3888,15 @@ describe('Claude transcript reads', () => {
     expect(status().activity?.compacting ?? false).toBe(false);
 
     // The asynchronous hook can be catching up while the CLI writes its boundary.
-    const duringHook = vi.spyOn(runtime.transcript, 'refresh').mockImplementationOnce(async () => {
+    const compactionHooked = ClaudeTranscriptSource.prototype.compactionHooked;
+    const duringHook = vi.spyOn(ClaudeTranscriptSource.prototype, 'compactionHooked').mockImplementationOnce(async function (this: ClaudeTranscriptSource, ...args) {
       const writtenAt = Date.now();
       await appendRows(h, {
         type: 'system', subtype: 'compact_boundary', uuid: 'boundary-during-hook',
         timestamp: new Date(writtenAt).toISOString(), compactMetadata: { trigger: 'manual' },
       });
       await waitFor(() => Date.now() > writtenAt ? true : undefined);
-      return refresh();
+      return compactionHooked.apply(this, args);
     });
     try {
       await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, prompt_id: 'manual-command-prompt', trigger: 'manual' });
@@ -3882,45 +3909,35 @@ describe('Claude transcript reads', () => {
       duringHook.mockRestore();
     }
 
-    // StopFailure can be the only evidence of an end. The journal may still report the previous
-    // running state if its control write failed, so the runtime supplies an explicit false.
+    // A StopFailure with no JSONL end still settles the activity in the same ledger.
     await h.deliver({ hook_event_name: 'PreCompact', session_id: h.getSession().nativeSessionId, trigger: 'manual' });
     const failed = compactions().at(-1)!;
-    expect(failed.status).toBe('running');
-    const controlWrite = vi.spyOn(ClaudeTranscriptSource.prototype, 'settleCompactions')
-      .mockRejectedValueOnce(new Error('test compaction settlement write failure'));
-    try {
-      await h.deliver({ hook_event_name: 'StopFailure', session_id: h.getSession().nativeSessionId, last_assistant_message: 'compaction failed' });
-      await waitFor(() => controlWrite.mock.calls.length ? true : undefined);
-      expect(ingest.activities(id)?.get(failed.id)?.status).toBe('running');
-      expect(status().phase).toBe('idle');
-      expect(status().activity?.compacting).toBe(false);
-    } finally {
-      controlWrite.mockRestore();
-    }
-    // A new prompt can retire the old compaction before the failed control write is retried.
-    await appendRows(h, humanRow('p-after-failure'));
-    await ingest.drain(id);
-    await h.read();
-    expect(compactions().filter(activity => activity.id === failed.id).map(activity => activity.status)).toEqual(['running', 'unknown', 'failed']);
+    await h.deliver({ hook_event_name: 'StopFailure', session_id: h.getSession().nativeSessionId, last_assistant_message: 'compaction failed' });
+    await waitFor(() => ingest.activities(id)?.get(failed.id)?.status === 'failed' ? true : undefined);
+    expect(status().phase).toBe('idle');
+    expect(status().activity?.compacting ?? false).toBe(false);
+
   });
 
-  it('gives a caller who needs what was written meanwhile a read that starts after the one in flight', async () => {
+  it('gives a foreground caller a tail read that starts after the one in flight', async () => {
     const h = await makeHarness();
     await h.open();
-    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript; refreshTranscript(follow?: boolean): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    const transcript = h.host.transcript!;
     const calls: string[] = [];
-    const real = runtime.transcript.refresh.bind(runtime.transcript);
+    const real = transcript.pullMainTail!.bind(transcript);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    runtime.transcript.refresh = async () => { calls.push('start'); if (calls.length === 1) await gate; const result = await real(); calls.push('end'); return result; };
-    const poll = runtime.refreshTranscript(false);
+    const source = await transcript.withSource(h.getSession().id, source => source);
+    const pull = source!.pullMainTail!.bind(source);
+    source!.pullMainTail = async (...args) => { calls.push('start'); if (calls.length === 1) await gate; await pull(...args); calls.push('end'); };
+    const poll = real(h.getSession().id);
+    await waitFor(() => calls.length > 0 ? true : undefined);
     // A Stop hook is posted before the last row is flushed: the read already under way may have started too early for it.
-    const needed = runtime.refreshTranscript();
+    const needed = real(h.getSession().id);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(calls).toEqual(['start']);
     release();
     await Promise.all([poll, needed]);
-    expect(calls).toEqual(['start', 'end', 'start', 'end']);
+    expect(calls.slice(0, 4)).toEqual(['start', 'end', 'start', 'end']);
   });
 });

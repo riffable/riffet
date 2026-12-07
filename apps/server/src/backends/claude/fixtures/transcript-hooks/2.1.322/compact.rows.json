@@ -7,8 +7,6 @@
     "busy",
     "idle",
     "busy",
-    "idle",
-    "busy",
     "idle"
   ],
   "rows": [
@@ -70,6 +68,16 @@
       }
     },
     {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-1>:started",
+      "rev": 2,
+      "turnId": "<id-1>",
+      "payload": {
+        "turnId": "<id-1>",
+        "runId": "run-1"
+      }
+    },
+    {
       "kind": "meta.turn_ended",
       "nativeId": "meta:turn:<id-1>:ended",
       "rev": 1,
@@ -110,6 +118,16 @@
           },
           "commandId": "command-2"
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-5>:started",
+      "rev": 2,
+      "turnId": "<id-5>",
+      "payload": {
+        "turnId": "<id-5>",
+        "runId": "run-2"
       }
     },
     {
@@ -248,8 +266,7 @@
           "content": {
             "type": "text",
             "text": "What are the two secret words? Reply with the two words only."
-          },
-          "commandId": "command-4"
+          }
         }
       }
     },

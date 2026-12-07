@@ -85,14 +85,14 @@ export class ClaudeStepMetering {
    * timer, so a step is only forwarded when its numbers actually moved, and a settled step is
    * dropped once it has been published.
    */
-  publish(steps: ClaudeStepMeasurement[], turnEnded: boolean): void {
+  publish(steps: ClaudeStepMeasurement[], turnEnded: boolean, serving = true): void {
     // An unchanged transcript hands back the very same list: nothing in it can have moved.
     if (this.publishedMeasurements?.steps === steps && this.publishedMeasurements.turnEnded === turnEnded) return;
     this.publishedMeasurements = { steps, turnEnded };
     for (const step of steps) {
       const settled = step.agentKind === 'subagent' || !step.live || turnEnded;
       this.recordClaudeUsage(step, settled);
-      if (step.agentKind === 'subagent') continue;
+      if (!serving || step.agentKind === 'subagent') continue;
       const signature = `${step.outputTokens}:${step.reasoningTokens ?? ''}:${Math.round(step.startedAt)}:${Math.round(step.endedAt)}:${step.live ? 1 : 0}`;
       const previous = this.publishedSteps.get(step.stepId);
       if (previous?.settled) continue;

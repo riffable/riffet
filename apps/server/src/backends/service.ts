@@ -385,6 +385,11 @@ export class NativeBackendService {
     this.ingest = ingest;
     this.host.transcript = {
       activities: id => ingest.activities(id),
+      follow: id => ingest.follow(id),
+      pullMainTail: async (id, options) => {
+        await ingest.pullMainTail(id);
+        if (options?.deliver) await feed?.delivered();
+      },
       drain: async (sessionId, options) => {
         await ingest.drain(sessionId);
         if (options?.deliver) await feed?.delivered();
@@ -395,7 +400,7 @@ export class NativeBackendService {
     };
   }
 
-  drainTranscript(sessionId: string): Promise<void> { return this.ingest?.drain(sessionId) ?? Promise.resolve(); }
+  drainTranscript(sessionId: string): Promise<void> { return this.ingest?.pullMainTail(sessionId) ?? Promise.resolve(); }
 
   async canReleaseInput(session: Session, run: Run): Promise<boolean> {
     const { driver, profile } = this.resolveSync(session);

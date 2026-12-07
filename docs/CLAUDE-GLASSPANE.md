@@ -1,6 +1,6 @@
 # Glasspane：Claude Code TUI 驱动架构（v2）
 
-状态：已立项（2026-12-07），Phase 1 进行中。本文是 [TURN-LIFECYCLE.md](TURN-LIFECYCLE.md)（T1–T10）与 [DELIVERY.md](DELIVERY.md)（S1–S3）在 Claude Code TUI 驱动上的正式落地规格。
+状态：已立项（2026-12-07），Phase 1（`6bc82e9`）与 Phase 2 已落地，Phase 3 待实施。本文是 [TURN-LIFECYCLE.md](TURN-LIFECYCLE.md)（T1–T10）与 [DELIVERY.md](DELIVERY.md)（S1–S3）在 Claude Code TUI 驱动上的正式落地规格。
 
 在 Claude Code 的结构化协议（[CLAUDE-STRUCTURED-DRIVER.md](CLAUDE-STRUCTURED-DRIVER.md)）尚不具备完整替代能力前，Riffet 坚持把 TUI 路线做到极致：**拆掉在 CLI 外部靠历史事件累加出来的“影子状态机”，改成按键看当下终端、历史归属查 Journal、Run 结算走具名回执。**
 

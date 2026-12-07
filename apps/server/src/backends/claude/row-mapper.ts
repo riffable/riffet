@@ -52,7 +52,7 @@ export function agentMessageOf(row: ClaudeRow): { text: string; from: 'coordinat
 }
 
 /** `runId` is the turn the call was issued in: its result keeps it, whatever turn the result row lands in. */
-export interface ToolCall { name: string; input: Record<string, unknown>; runId?: string; nativeTurnId?: string; }
+export interface ToolCall { name: string; input: Record<string, unknown>; matchInput?: Record<string, unknown> | null; matchTurn?: string; runId?: string; nativeTurnId?: string; }
 
 export interface ClaudeTask { id: string; content: string; status: 'pending' | 'in_progress' | 'completed'; }
 
@@ -75,7 +75,7 @@ export interface ClaudeTranscriptHooks {
   additionalContext?: (text: string, sourceNativeId: string, createdAt: string) => NativeWorkbenchEvent[];
   commandForUserMessage?: (message: { uuid: string; promptId?: string; text: string }) => string | undefined;
   /** The user's own text for a prompt the workbench rewrote before typing it, given as read back. */
-  promptText?: (prompt: string) => string | undefined;
+  promptText?: (prompt: string, uuid?: string) => string | undefined;
   onToolUse?: (toolUseId: string, toolName: string, input: Record<string, unknown>) => void;
   onToolResult?: (toolUseId: string, failed: boolean) => void;
   /** What a command changed in the working tree, seen around it (`workspace-observer.ts`); appended to its result. */
@@ -463,7 +463,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     const raw = stripPastedContent(rowText(content)).trim();
     const typed = commandPrompt(raw);
     // `/clear` is shared with the terminal. Only an attributed Run supplies its Riffet text.
-    const text = typed === '/clear' ? typed : hooks.promptText?.(typed) ?? typed;
+    const text = typed === '/clear' ? typed : hooks.promptText?.(typed, uuid) ?? typed;
     if (text && !toolResults.length) {
       // A task's report is stored as a user-role row the CLI injected. Unless it is transcript-only,
       // it opens the turn the reply belongs to, but it is not a human prompt: rendering its XML as one buries

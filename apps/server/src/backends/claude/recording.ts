@@ -17,7 +17,7 @@ import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeInteractionReceipt, NativePtyLaunchSpec } from '../types.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
 import { Journal, laneKey, type JournalRow } from '../../journal/journal.js';
@@ -287,6 +287,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   const sentKeys: string[][] = [];
   const permissionAnswers: string[] = [];
   const receipts = new Map<string, NativeInteractionReceipt>();
+  const runs: Run[] = [];
   const host = {
     getSession: () => structuredClone(session),
     getProject: () => project,
@@ -295,7 +296,14 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     setNativeSessionId: (_id: string, value: string | undefined, previousNativeSessionIds?: string[]) =>
       update({ nativeSessionId: value, cursorSessionId: value, ...(previousNativeSessionIds ? { previousNativeSessionIds } : {}) }),
     emit: () => undefined,
-    emitEvent: () => undefined,
+    emitEvent: (_id: string, event: NativeWorkbenchEvent) => {
+      const run = runs.find(run => run.commandId === event.data.commandId);
+      if (run?.native && event.type === 'native_input_receipt') {
+        run.native.nativeMessageId = event.nativeId;
+        run.native.delivery = 'observed';
+      }
+    },
+    listRuns: () => runs,
     saveRunMetrics: () => undefined,
     findRunIdByCommand: () => undefined,
     findRunIdByNativeMessage: () => undefined,
@@ -329,8 +337,11 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   const adapter = new ClaudeBackendAdapter();
   const journal = new Journal(new DatabaseSync(':memory:'));
   const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, structuredClone(session), profile) });
+  host.journal = journal;
   host.transcript = {
     activities: id => ingest.activities(id),
+    follow: id => ingest.follow(id),
+    pullMainTail: id => ingest.pullMainTail(id),
     drain: sessionId => ingest.drain(sessionId),
     endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
     withSource: (sessionId, task) => ingest.control(sessionId, task),
@@ -392,15 +403,27 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     if (event.kind === 'send') {
       turn += 1;
       terminals.recordedSend = event.text;
+      let fenced!: () => void;
+      const written = new Promise<void>(resolve => { fenced = resolve; });
       const request: NativeBackendSendRequest = {
         session: structuredClone(session), project, profile, commandId: `command-${turn}`, runId: `run-${turn}`,
         input: { text: event.text, attachmentIds: [], context: [] },
         config: { mode: 'agent' },
-        commitDispatchFence: () => ({} as never),
+        commitDispatchFence: binding => {
+          const run = {
+            id: request.runId, commandId: request.commandId, sessionId: id, state: 'running',
+            prompt: request.input.text, createdAt: session.createdAt, updatedAt: session.updatedAt,
+            native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching', attempt: 1, configRevision: 1, fingerprint: request.input.text, timings: { dispatchAt: 0 } },
+          } as Run;
+          runs.push(run);
+          fenced();
+          return run;
+        },
       };
-      // The send waits for the CLI to take the prompt in (the UserPromptSubmit hook and its row), which the replay delivers after it.
-      void adapter.send(host, request).catch(() => undefined);
-      await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
+      // Let the fake terminal receive the paste before playing back the matching hook and rows.
+      const sending = adapter.send(host, request).catch(() => undefined);
+      const budget = turn === 1 ? SETTLE_MS : 1_000;
+      await Promise.race([written, sending, new Promise(resolve => setTimeout(resolve, budget))]);
     } else if (event.kind === 'transcript') {
       const file = transcriptPath(event.file);
       await mkdir(dirname(file), { recursive: true });

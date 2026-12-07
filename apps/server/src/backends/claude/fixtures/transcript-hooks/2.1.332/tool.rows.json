@@ -40,6 +40,16 @@
       }
     },
     {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-1>:started",
+      "rev": 2,
+      "turnId": "<id-1>",
+      "payload": {
+        "turnId": "<id-1>",
+        "runId": "run-1"
+      }
+    },
+    {
       "kind": "tool_call",
       "nativeId": "claude:<id-2>:<id-4>:0",
       "rev": 1,

@@ -13,7 +13,7 @@ export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 export const FINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal']);
 
 /** Every other type is Claude's own bookkeeping and maps to no journal event. */
-export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation']);
+export const MAPPED_TYPES = new Set(['user', 'assistant', 'system', 'attachment', 'queue-operation', 'ai-title', 'custom-title', 'api-request']);
 
 export function leadingRowType(prefix: string): string | undefined {
   return /^\s*\{\s*"type"\s*:\s*"([^"\\]+)"/.exec(prefix)?.[1];

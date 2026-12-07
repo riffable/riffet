@@ -284,9 +284,13 @@ export interface NativeRiffetMcpHost {
  */
 export interface NativeTranscriptHost {
   /** Committed activities in the serving main lane. Reading them does not start or wait for an import. */
-  activities(sessionId: string): Pick<LaneWriter['activities'], 'get' | 'live'> | undefined;
+  activities(sessionId: string): (Pick<LaneWriter['activities'], 'get' | 'live'> & Partial<Pick<LaneWriter['activities'], 'list'>>) | undefined;
   /** Reads what is on disk into the log (G6), optionally waiting for journal readers to observe it. */
   drain(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
+  /** Follow the journal while a native runtime needs it, independent of client streams. */
+  follow?(sessionId: string): () => void;
+  /** Bring the serving main lane to EOF, optionally delivering its receipts before rebinding. */
+  pullMainTail?(sessionId: string, options?: { deliver?: boolean }): Promise<void>;
   /** A turn the transcript will not end: drains first, then ends it on the log that serves, unless what was read ended it. */
   endTurn(sessionId: string, turnId: string, status: TurnEndStatus, at: string, error?: string): Promise<void>;
   /** Runs `task` with the conversation's source and main lane writer; undefined when it has no source or the task failed. */

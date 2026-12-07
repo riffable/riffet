@@ -250,7 +250,8 @@ export class WatchHub {
   private providerLive(sessionId: string): boolean {
     try {
       const session = this.deps.store.getSession(sessionId);
-      if (this.watches.get(sessionId)?.runningSubagents.size) return true;
+      const watch = this.watches.get(sessionId);
+      if (watch?.runningSubagents.size || watch?.status?.interaction) return true;
       if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) return true;
       if (this.deps.catalog.traits(backendIdOf(session)).ownsSessionObservation || !session.terminalId) return false;
       return this.deps.store.getTerminal(session.terminalId).state === 'running';
@@ -284,7 +285,10 @@ export class WatchHub {
   }
 
   private hasUnfinishedRun(sessionId: string): boolean {
-    try { return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt); }
+    try {
+      const journalBacked = this.deps.catalog.traits(backendIdOf(this.deps.store.getSession(sessionId))).statusFromJournalTurns;
+      return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => journalBacked || !run.native?.queueReleasedAt);
+    }
     catch { return false; }
   }
 
