@@ -949,6 +949,7 @@ export function Sidebar(props: Props) {
         <BrandMark className="size-5 shrink-0 text-fg" />
         <span className="text-base font-semibold tracking-tight text-fg">Riffet</span>
         <div className="ml-auto flex items-center">
+          <Tip label={t`搜索内容`} kbd={searchHint}><Button size="icon-sm" variant="quiet" aria-label={t`搜索内容`} onClick={() => props.onOpenSearch()}><IconSearch /></Button></Tip>
           {props.onCollapse && <Tip label={t`收起侧边栏`} kbd={sidebarHint}><Button size="icon-sm" variant="quiet" aria-label={t`收起侧边栏`} onClick={props.onCollapse}><IconPanelLeft /></Button></Tip>}
           {props.onPin && <Tip label={t`固定侧边栏`} kbd={sidebarHint}><Button size="icon-sm" variant="quiet" aria-label={t`固定侧边栏`} onClick={props.onPin}><IconPanelLeft /></Button></Tip>}
           {props.onClose && <Button size="icon-sm" variant="quiet" aria-label={t`关闭侧边栏`} onClick={props.onClose}><IconX /></Button>}
@@ -968,11 +969,6 @@ export function Sidebar(props: Props) {
             <IconSquarePen className="size-[15px] shrink-0" /><Trans context="workbench-sidebar-new-action">新会话</Trans>
           </button>
         )}
-        <button type="button" data-touch-row onClick={() => props.onOpenSearch()} className={sidebarNavRow(mobile)}>
-          <IconSearch className={cn('shrink-0', mobile ? 'size-4 text-fg-2' : 'size-[15px]')} />
-          <span><Trans>搜索内容</Trans></span>
-          <span aria-hidden="true" className="ml-auto hidden text-2xs text-fg-4 md:block">{searchHint}</span>
-        </button>
         <SidebarDestinationRows mobile={mobile} saved={saved} save={canEdit ? save : undefined} offered={offeredIds}
           destinationOf={destinationOf} onCustomize={props.onCustomizeSidebar} />
       </div>

@@ -3481,6 +3481,10 @@ msgstr "连不上 Riffet 服务器"
 msgid "连接中"
 msgstr "连接中"
 
+#: src/app/SidebarUserMenu.tsx
+msgid "连接其他服务器"
+msgstr "连接其他服务器"
+
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "连接失败"
 msgstr "连接失败"
@@ -3538,6 +3542,10 @@ msgstr "选择项目目录"
 msgctxt "plugin-configuration"
 msgid "通用"
 msgstr "通用"
+
+#: src/app/SidebarUserMenu.tsx
+msgid "配对新设备"
+msgstr "配对新设备"
 
 #: src/app/App.tsx
 #: src/app/onboarding/Onboarding.tsx

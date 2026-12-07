@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { NativeBackendCatalogEntry, OwnerInfo } from '@contracts';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { ThemeSwatch } from '@/components/theme-swatch';
-import { IconChevronRight, IconCopy, IconInbox, IconLaptop, IconMonitor, IconMoon, IconServer, IconSettings, IconSun, IconSwatchBook } from '@/components/icons';
+import { IconQrCode } from '@/components/icons-base';
+import { IconChevronRight, IconCopy, IconInbox, IconLaptop, IconLink, IconMonitor, IconMoon, IconServer, IconSettings, IconSun, IconSwatchBook } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
@@ -15,6 +16,7 @@ import { hostInfo } from '@/lib/platform';
 import { setThemeId, setThemeMode, useTheme, type ThemeMode } from '@/lib/theme';
 import { useThemeOptions } from '@/lib/theme-library';
 import { cn } from '@/lib/utils';
+import { ConnectServerDialog, PairDeviceDialog } from './settings/PairingDialogs';
 
 interface Props {
   owner?: OwnerInfo;
@@ -63,7 +65,7 @@ export function SidebarSettingsButton({ backend, onOpen }: { backend?: NativeBac
   );
 }
 
-/** The sidebar footer's account menu: profile, inbox, theme, and connection info. */
+/** The sidebar footer's account menu: profile, inbox, theme, pairing, and connection info. */
 export function SidebarUserMenu({ owner, backend, stale, mobile, inboxCount = 0, onOpenInbox, onOpenChange, onOpenProfile, onOpenSettings, onOpenTheme }: Props) {
   const { t } = useLingui();
   const { local, address } = hostInfo();
@@ -76,6 +78,8 @@ export function SidebarUserMenu({ owner, backend, stale, mobile, inboxCount = 0,
   const HostIcon = local ? IconLaptop : IconServer;
   const hostLabel = local ? t`本机` : t({ message: '远端', context: 'workbench-remote-host' });
   const badgeText = inboxCount > 99 ? '99+' : String(inboxCount);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const avatar = <>
     <OwnerAvatar owner={owner} size={24} />
     {inboxCount > 0 && (
@@ -86,7 +90,7 @@ export function SidebarUserMenu({ owner, backend, stale, mobile, inboxCount = 0,
     )}
     {warning && <StatusDot tone="warning" className={cn('absolute right-0 bottom-0 ring-2', mobile ? 'ring-sidebar' : 'ring-canvas')} />}
   </>;
-  return (
+  return <>
     <DropdownMenu onOpenChange={onOpenChange}>
       <Tip label={tooltip} side="top">
         <DropdownMenuTrigger asChild>
@@ -124,15 +128,22 @@ export function SidebarUserMenu({ owner, backend, stale, mobile, inboxCount = 0,
             {backendNotice && <StatusDot tone="warning" />}
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem onSelect={() => setPairOpen(true)}>
+          <IconQrCode className="size-4" />
+          <span className="min-w-0 flex-1 truncate"><Trans>配对新设备</Trans></span>
+        </DropdownMenuItem>
         <MenuSub icon={<HostIcon className={offline ? 'text-warning' : undefined} />} label={hostLabel} value={offline ? t`无法连接服务器` : stale ? t`正在同步` : address} className="w-64">
           <DropdownMenuLabel>{hostLabel}</DropdownMenuLabel>
           <p className="px-2 pb-1 font-mono text-xs text-fg-2 wrap-anywhere">{address}</p>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void copyWithToast(window.location.origin, t`已复制地址`)}><IconCopy /><Trans>复制地址</Trans></DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setConnectOpen(true)}><IconLink /><Trans>连接其他服务器</Trans></DropdownMenuItem>
         </MenuSub>
       </DropdownMenuContent>
     </DropdownMenu>
-  );
+    <PairDeviceDialog open={pairOpen} onOpenChange={setPairOpen} />
+    <ConnectServerDialog open={connectOpen} onOpenChange={setConnectOpen} />
+  </>;
 }
 
 function ThemeMenu({ onOpenTheme }: { onOpenTheme?: () => void }) {

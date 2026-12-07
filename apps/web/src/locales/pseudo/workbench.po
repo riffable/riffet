@@ -3481,6 +3481,10 @@ msgstr ""
 msgid "连接中"
 msgstr ""
 
+#: src/app/SidebarUserMenu.tsx
+msgid "连接其他服务器"
+msgstr ""
+
 #: src/app/plugins/PluginChannelsBlock.tsx
 msgid "连接失败"
 msgstr ""
@@ -3537,6 +3541,10 @@ msgstr ""
 #: src/app/plugins/PluginsPage.tsx
 msgctxt "plugin-configuration"
 msgid "通用"
+msgstr ""
+
+#: src/app/SidebarUserMenu.tsx
+msgid "配对新设备"
 msgstr ""
 
 #: src/app/App.tsx
