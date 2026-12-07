@@ -2284,6 +2284,38 @@ describe('Claude takeover of a live terminal', () => {
     expect(h.launches).toHaveLength(0);
   });
 
+  it('projects a journal-only main turn and refuses an unverified stop', async () => {
+    const h = await makeHarness();
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const id = h.getSession().id;
+    const ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
+    cleaning.push(async () => ingest.close());
+    h.host.journal = journal;
+    h.host.transcript = {
+      activities: sessionId => ingest.activities(sessionId),
+      drain: sessionId => ingest.drain(sessionId),
+      endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
+      withSource: (sessionId, task) => ingest.control(sessionId, task),
+      wake: sessionId => ingest.wake(sessionId),
+    };
+    const { origin: _origin, ...legacyPrompt } = humanRow('journal-turn');
+    await appendRows(h, { ...legacyPrompt, uuid: 'legacy-user' });
+    const phases: NativeStatus[] = [];
+    const off = h.adapter.subscribe(h.host, h.getSession(), h.profile, message => {
+      if (message.type === 'status') phases.push(message.status);
+    });
+    const unfollow = ingest.follow(id);
+    cleaning.push(async () => { off(); unfollow(); });
+    await ingest.drain(id);
+    await waitFor(() => phases.some(status => status.phase === 'busy' && status.activeTurnId === 'journal-turn') ? true : undefined);
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { hasTargets: true }))
+      .rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+    expect(rowsOf(journal, id).filter(row => row.kind === 'meta.turn_ended')).toEqual([]);
+    await appendRows(h, durationRow());
+    await ingest.drain(id);
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
+  });
+
   it('keeps a taken-over pane’s hook-held question over the dialog the CLI draws for it', async () => {
     const h = await makeHarness();
     await h.open();
@@ -2692,6 +2724,9 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.launches).toEqual([]);
     expect(h.control.pastes).toEqual([]);
     const sentKeys = keys.length;
+    h.host.journal = journal;
+    const unfollow = ingest.follow(id);
+    cleaning.push(async () => unfollow());
     const busy = new ClaudeBackendAdapter();
     cleaning.push(async () => { await busy.close(); });
     h.terminals.screens.set(h.savedTerminalId, `${IDLE_SCREEN.trimEnd()}\n  esc to interrupt`);
@@ -2783,13 +2818,25 @@ describe('Claude sending while background work is tracked', () => {
     });
     await waitFor(() => h.control.pastes.length ? true : undefined);
     expect(JSON.parse(run.native!.nativeInputBoundary!)).toMatchObject({ type: 'claude-transcript', offset: 0, inode: expect.any(Number) });
-    await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
-      { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
-    await sending;
     const journal = new Journal(new DatabaseSync(':memory:'));
     const id = h.getSession().id;
     let ingest = new TranscriptIngest({ journal, source: () => h.adapter.transcript(h.host, h.getSession(), h.profile) });
-    await ingest.drain(id);
+    cleaning.push(async () => ingest.close());
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { transcript: ClaudeTranscript; pendingSend?: unknown }> }).runtimes.get(id)!;
+    let releasePoll!: () => void;
+    const poll = new Promise<void>(resolve => { releasePoll = resolve; });
+    const refresh = runtime.transcript.refresh.bind(runtime.transcript);
+    const paused = vi.spyOn(runtime.transcript, 'refresh').mockImplementation(async () => { await poll; return await refresh(); });
+    try {
+      await appendRows(h, { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' },
+        { type: 'queue-operation', operation: 'enqueue', content: 'it is a devbox' });
+      await ingest.drain(id);
+      await waitFor(() => runtime.pendingSend ? undefined : true);
+      await sending;
+    } finally {
+      paused.mockRestore();
+      releasePoll();
+    }
     const events = () => rowsOf(journal, id).map(row => row.payload as NativeWorkbenchEvent);
     const receipt = events().find(event => event.type === 'native_input_receipt');
     expect(receipt).toMatchObject({ runId: run.id, data: { commandId: run.commandId } });
@@ -2808,12 +2855,20 @@ describe('Claude sending while background work is tracked', () => {
       { type: 'queue-operation', operation: 'remove', content: 'it is a devbox', reason: 'absorbed_mid_turn' });
     await ingest.drain(id);
     await h.read();
-    expect(events().find(event => event.type === 'run_completed')).toMatchObject({ runId: run.id,
-      data: { commandId: run.commandId, nativeMessageId: receipt!.nativeId } });
-    expect(events().filter(event => event.type === 'native_input_receipt')).toHaveLength(1);
-    expect(events().filter(event => event.type === 'run_completed')).toHaveLength(1);
+    expect(journal.entity(id, receipt!.nativeId)?.payload).toMatchObject({
+      type: 'native_input_receipt', runId: run.id, nativeTurnId: 'original', data: { commandId: run.commandId },
+    });
+    expect(events().filter(event => event.type === 'native_input_receipt')).toHaveLength(2);
+    expect(events().filter(event => event.type === 'run_completed')).toEqual([]);
     expect(rowsOf(journal, id).some(row => row.kind === 'meta.turn_ended')).toBe(false);
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+
+    await appendRows(h, durationRow());
+    await ingest.drain(id);
+    expect(rowsOf(journal, id).filter(row => row.kind === 'meta.turn_ended')).toMatchObject([
+      { turnId: 'original', payload: { status: 'completed' } },
+    ]);
+    expect(events().filter(event => event.type === 'run_completed')).toEqual([]);
     expect(h.control.pastes).toEqual(['it is a devbox']);
     expect(h.control.keys.filter(keys => keys.includes('Enter'))).toEqual([['Enter']]);
   });
@@ -2887,12 +2942,19 @@ describe('Claude sending while background work is tracked', () => {
       expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ activeTurnId: 'external-prompt', activeTurn: { turnId: 'external-prompt' } });
       expect(h.adapter.status(h.host, h.getSession()).activeTurn).not.toHaveProperty('ownerRunId');
     }
-    await appendRows(h, { type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' },
+    await appendRows(h,
+      ...(operation === 'remove' ? [humanRow('absorbing-turn')] : []),
+      { type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' },
       ...(operation === 'dequeue' ? [{ ...humanRow('tracked-prompt', 'same input'), uuid: 'tracked-user' }] : []));
     await h.read();
     await ingest.drain(id);
-    if (operation === 'remove') expect(ends()).toMatchObject([{ runId: run.id, data: { commandId: run.commandId } }]);
-    else {
+    if (operation === 'remove') {
+      expect(ends()).toEqual([]);
+      expect(rowsOf(journal, id).map(row => row.payload as NativeWorkbenchEvent)
+        .filter(event => event.type === 'native_input_receipt').at(-1)).toMatchObject({
+        runId: run.id, nativeTurnId: 'absorbing-turn', data: { commandId: run.commandId },
+      });
+    } else {
       expect((journal.entity(id, `claude:${h.getSession().nativeSessionId}:tracked-user:0`)!.payload as NativeWorkbenchEvent).data).toMatchObject({ commandId: run.commandId });
       expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ activeTurnId: 'tracked-prompt', activeTurn: { turnId: 'tracked-prompt' } });
       expect(h.adapter.status(h.host, h.getSession()).activeTurn).not.toHaveProperty('ownerRunId');

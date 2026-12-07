@@ -1,5 +1,8 @@
 import type { NativeActivity, NativeStatus, Session } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
+import { servingKey } from '../../journal/ingest.js';
+import { laneKey } from '../../journal/journal.js';
+import { cursorTurn, decode } from './lane-read.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
 import { ClaudeStepMetering } from './metering.js';
 import { ClaudeTranscript, type ClaudeTranscriptLifecycle } from './history.js';
@@ -39,7 +42,36 @@ export class ClaudeTranscriptReads {
   private transcriptFollow?: Promise<void>;
   /** What the conversation was last named from (see `readTranscript`). */
   private titleInputs?: string;
-  journalTurn?: { turnId: string; promptId?: string };
+  private journalCursor?: { value: string; file: number; turn: ReturnType<typeof cursorTurn> };
+
+  /** Read the serving cursor without waiting for another main-lane or subagent read. */
+  private currentJournalTurn(): ReturnType<typeof cursorTurn> {
+    const journal = this.deps.host.journal;
+    if (!journal) return undefined;
+    const session = this.deps.session();
+    const previous = session.previousNativeSessionIds ?? [];
+    const { key, scratch } = servingKey(journal, session.id, 'main');
+    const head = journal.peek(key);
+    const identity = scratch ? journal.peek(laneKey(session.id, 'main'))?.identity : head?.identity;
+    if (!head?.ingestCursor || identity !== [...previous, this.deps.nativeSessionId].join(' ')) return undefined;
+    if (head.ingestCursor !== this.journalCursor?.value || previous.length !== this.journalCursor.file) {
+      const cursor = decode(head.ingestCursor);
+      this.journalCursor = { value: head.ingestCursor, file: previous.length, turn: cursor?.f === previous.length ? cursorTurn(cursor.s) : undefined };
+    }
+    return this.journalCursor.turn;
+  }
+
+  get journalTurn(): { turnId: string; promptId?: string } | undefined {
+    const turn = this.currentJournalTurn();
+    return turn?.open ? { turnId: turn.k, promptId: turn.p } : undefined;
+  }
+
+  async closedPrompt(promptId: string): Promise<boolean | undefined> {
+    const turn = this.currentJournalTurn();
+    if (turn) return !turn.open && (turn.p === promptId || turn.k === promptId);
+    return await this.deps.host.transcript?.withSource(this.deps.session().id, (source, writer) =>
+      source instanceof ClaudeTranscriptSource && source.closedPrompt(writer, promptId));
+  }
 
   constructor(private readonly deps: ClaudeTranscriptReadsDeps) {}
 
@@ -191,13 +223,12 @@ export class ClaudeTranscriptReads {
         const activity = activityOfEvent(event);
         return activity?.kind === 'compaction' && !isLiveActivity(activity);
       });
-      this.journalTurn = await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
-        if (!(source instanceof ClaudeTranscriptSource) || source.session().nativeSessionId !== sessionId) return undefined;
-        // Without a timeline follower the hook may have opened the activity through control alone.
-        // If the journal still has it open, let its own reader consume the end the runtime just saw.
-        if (compactionEnded && (writer.scratch ?? writer).activities.live().some(activity => activity.kind === 'compaction')) await source.drain(writer);
-        return source.activeTurn(writer);
-      });
+      if (compactionEnded && this.deps.host.transcript.activities(this.deps.session().id)?.live().some(activity => activity.kind === 'compaction')) {
+        // The hook may have opened the activity without a timeline follower.
+        await this.deps.host.transcript.withSource(this.deps.session().id, async (source, writer) => {
+          if (source instanceof ClaudeTranscriptSource && source.session().nativeSessionId === sessionId) await source.drain(writer);
+        });
+      }
     }
     if (this.retryCompactionsAt !== undefined && (result.reset || result.events.length || Date.now() >= this.retryCompactionsAt)) {
       await this.retryCompactionEnds();

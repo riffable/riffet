@@ -66,6 +66,29 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 const waitFor = (check: () => void) => vi.waitFor(check, { timeout: 2_000, interval: 5 });
 
 describe('dispatcher fed by the journal', () => {
+  it('binds an absorbed queue receipt to its turn and waits for the outcome of that turn', async () => {
+    const env = setup('claude');
+    cleanups.push(env.close);
+    const { store, session, writer } = env;
+    const run = store.acceptNativeRun(session.id, 'absorbed', input('continue'), { mode: 'agent' }, 0);
+    store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1', backendId: 'claude' });
+    env.setStatus({ phase: 'busy' });
+    const dispatcher = env.dispatcher();
+    cleanups.push(() => dispatcher.close());
+    dispatcher.kick();
+    const receipt: NativeWorkbenchEvent = {
+      sequence: 0, sessionId: session.id, runId: run.id, nativeId: 'queue-receipt', type: 'native_input_receipt', createdAt: at(1),
+      data: { commandId: run.commandId, nativeSessionId: 'chat-1', content: { type: 'text', text: 'continue' } },
+    };
+    writer.turnStarted('terminal-turn', at(0));
+    writer.commit({ events: [receipt], cursor: '1' });
+    await waitFor(() => expect(store.getRun(run.id)).toMatchObject({ state: 'running', native: { nativeMessageId: receipt.nativeId } }));
+    writer.commit({ events: [{ ...receipt, nativeTurnId: 'terminal-turn' }], cursor: '2' });
+    await waitFor(() => expect(store.getRun(run.id)).toMatchObject({ state: 'running', native: { nativeTurnId: 'terminal-turn' } }));
+    writer.turnEnded('terminal-turn', 'failed', at(3), 'Claude reported a failure');
+    await waitFor(() => expect(store.getRun(run.id)).toMatchObject({ state: 'failed', error: 'Claude reported a failure' }));
+  });
+
   it('settles a drained receipt before releasing only the unresolved inputs of the retired Claude session', async () => {
     const sent = vi.fn((request: NativeBackendSendRequest) => {
       request.commitDispatchFence({ backendId: 'claude', nativeSessionId: 'chat-2', renderedText: request.input.text });

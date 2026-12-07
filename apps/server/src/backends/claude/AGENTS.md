@@ -17,18 +17,16 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - `binding.ts#ClaudeTerminalBinding`：启动、接管已有终端、观察退出、为配置变更重启。
 - `transcript-reads.ts#ClaudeTranscriptReads`：运行时转写轮询与回执重扫，负责手打回合、未闭合工具、测速和标题。没有时间线订阅时仍需读取。
 - `screen-watch.ts#ClaudeScreenWatch`：轮询节奏、CLI 自己画的对话框、拿空闲屏幕核对记录。
-- `hook-routes.ts#ClaudeHookRoutes`：hook 按事件名分发，每个事件一个方法。
 - `session-state.ts#reduce`：会话状态的事件归约，输入是转写行与 hook，不含屏幕。
 - `transcript-source.ts#ClaudeTranscriptSource`：转写 JSONL 进入 journal 的唯一路径，子 agent 各占一条车道；一条车道的一次读取在 `lane-read.ts#LaneRead`。
 - `rows.ts#claudeRowSignals`、`row-mapper.ts#mapRow`：一行转录分别给状态机的信号和给时间线的事件。两处读同一行，改一处的行类型判断时看另一处；`rows.ts` 不导入 `row-mapper.ts`、`step-meter.ts`、`history.ts`。
 - `hook-bridge.ts#ClaudeHookBridge`：本服务所有 CLI 共用的一个回环端点，按 `session_id` 路由。
-- `live/screen.ts#CLAUDE_SCREEN_LAYOUT`：屏幕读取所依赖的版面约定。
 - `auto-mode.ts#ClaudeAutoModeChecks`：记下 CLI 报告过 auto 模式无法检查的 profile，权限列表据此给 Auto 标 `tone: warning`。
 - `request-records.ts#readClaudeRequests`：会话追踪的请求内容（docs/TRACE.md §2.1），读转写里的 `api-request*` 行。
 
 ## 不变量
 
-- 回合的开始和结束以先到的一路为准，第二次报告同一事实是空操作；已见过的 prompt 记在 `seen` 里，晚读到的转写行不能重开或重关回合。`session-state.ts#reduce` 不读屏幕。
+- 回合的开始和结束以先到的一路为准，第二次报告同一事实是空操作；已见过的 prompt 记在 `seen` 里，晚读到的转写行不能重开或重关回合。主线程的 `PreToolUse`、`PermissionRequest` 可以恢复丢失的当前回合，已确认结束的 prompt 和迟到的 `PostToolUse` 不重开。`session-state.ts#reduce` 不读屏幕。
 - 转写只追加：游标是字节偏移加文件身份，`transcript-source.ts#ClaudeTranscriptSource` 按行自带的 `uuid` 与内容分段命名实体，重读不写新行（G2、G7、G8）。
 - 流式草稿只是转写的占位：`live/drafts.ts` 宁可判为「已写入」而少一会儿流式，也不能让答案出现两份；重启之后不为已开始的回合起草。唯一的例外是以 failed 结束的回合：草稿按原 id 转正为这一回合的正文（`live/drafts.ts#plan`），之后转写里又写出同一段时收回转正的那份。转正的正文只在 journal 里，车道按转写重建后就没有了。
 - 自动压缩的 PreCompact hook 可能先于该 prompt 的转写行到达，要按 hook 的 `prompt_id` 压住，等 prompt 行读到后并入同一回合，否则会写成上一回合的尾巴并开出第二个压缩。
@@ -41,19 +39,19 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 对所有 hook 都成立的步骤在 `hook-routes.ts#handleHook` 里按固定顺序先做，`matchesTurn` 在分发前取值：工具 hook 自己可能开出它所属的回合（`noteToolHook`），分发后再取，开出回合的那个 hook 就会被算作属于已发布的回合，引导会在它身上被取走。
 - `index.test.ts` 与 `recording.ts` 经适配器的 `runtimes` 直接调用运行时上的 `refreshTranscript`、`refreshScreenState`、`convergeBackground`、`refreshTerminalStatus`，读 `screenDialogTask`、`pendingSend`、`state`，写 `started`，并替换实例上的 `screenConvergenceSupported`。这些成员在运行时上是转发，不能删；`screenConvergenceSupported` 必须留在运行时实例上并经回调传给 `screen-watch.ts#ClaudeScreenWatch`，搬进别的组后测试的替换不再生效。
 - 预热键由 `warm.ts#sessionClaudeWarmKey` 从 `apps/server/src/backends/shared/launch-input.ts#SessionLaunchInput` 派生；键与启动不一致时静默冷启动。
-- 屏幕读取的版面约定属于 CLI，随时可能变；读不出时一律退化为不画草稿，不能影响转写读取。
+- 屏幕读取的版面约定属于 CLI，随时可能变；读不出时一律退化为不画草稿，不能影响转写读取。CLI 存活且本地未跟踪回合时，`runtime.ts#openJournalTurn` 从同一原生会话的服务车道取活跃回合，用于状态和派发。仅凭 Journal 身份无法定位停止键时，`stops.ts#interrupt` 返回未确认。
 - 被后一条 prompt 顶掉的回合（`superseded`，没见到它的 Stop）是推断不是结束（T8）：`runtime.ts#onTurnEnded` 不为它报 Run 终态，交给核心的空闲收敛记「结果未确认」。注意转写读取在读到下一条 prompt 行时仍会给上一回合写 `completed`（`lane-read.ts#open`），日志的 G3 要求非末尾回合都有结束行，这一路经 `DispatchFeed` 仍会结算 Run，要去掉得先改日志约束。
 ## 外部行为
 
 - 原生多题或多选提问在终端作答，状态为 `attention`。自动模式邀请里的 Yes 由 Claude 自己推进到 `/auto-mode-setup`；已有配置的三项选择经共享终端交互逐页作答。冷重接、轮询和发送前用 `launch.ts#inspectClaudeScreen` 判断键盘归属，识别冷启动的主题选择和登录方式页。上一张卡消失或捕获失败时，仍等下一页或输入框。恢复后由状态变化唤醒队列。协议路径上的 `AskUserQuestion` 会把选项 `description` 与 `preview` 原样透传到 `NativeInteraction`；带双栏预览和 `n to add notes` 的 CLI 原生提问布局只标记为终端阻塞（`attention`），不提升为可作答卡片。
 - Riffet 的 `--mcp-config` 给 HTTP 和 stdio 连接都写入毫秒级 `timeout`。Claude Code 也用它抬高 HTTP 首字节和工具空闲超时的下限。
 - 常驻主会话的 `/new` 先检查当前原生会话的发送记录、prompt hook 和转写，空话题直接结算。`/clear` 的新会话 ID 来自主线程的 `SessionStart(source=clear)`。交接时先从旧转写认领回执，再让旧 ID 下仍未认领的 `uncertain` 消息让出队列。下一条消息等 hook 确认后写入同一终端。新转写可能还没创建，读取器接收 hook 里的路径。Claude 2.1.332 把 `/clear` 写入新文件，读取器按相邻的会话 ID 和发送时间认领属于 `/new` 的命令行，并在这一行结束本地命令回合。终端手打的 `/clear` 仍显示原文。
-- 屏幕：输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
+- 屏幕版面约定见 `live/screen.ts#CLAUDE_SCREEN_LAYOUT`。输入框、页脚 agent 列表与任务入口见 `apps/server/src/adapters/cli/claude-code.ts#claudeComposer`，对话框见 `screen-dialog.ts`。各版本录制在 `fixtures/screens/`，测试 `screen-fixtures.test.ts`。打开页脚的任务入口时，2.1.332 只有一项任务会直接显示详情页，多项才打开列表。
 - 表格在屏幕上有两种画法（2.1.322 渲染器）：放得下时是框线表，表头居中、单元格按列折行并在行内上下居中；比窗格宽或单元格折行超过 4 行时改成逐条记录，每行 `列名: 值`，续行缩进 2 格，记录间是一行 `─`。流式中途从框线表改成记录时，已滚出的框线行留在上方。`live/markdown.ts#drawnTables` 把两种画法及这种拼接还原成 Markdown 表格，读不出就仍放代码块。
 - 新版本验证：`node --import tsx scripts/probe-claude-e2e.ts --capture apps/server/src/backends/claude/fixtures/screens`，让 `screen-fixtures.test.ts` 在新录制上通过，再提高 `launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`，多键走屏只在该版本以内进行；2.1.332 已用真实 CLI 和本地模型桩验过首次发送、审批、提问、前台中断、停止后台任务及重启接管。
 - 转写 JSONL（`<projects>/<dir>/<sessionId>.jsonl`，子 agent 在 `subagents/agent-<id>.jsonl`）：CLI 成批写入，hook 即时到达，所以 hook 报告的新回合可能早于上一回合的结束行。录制在 `fixtures/transcript-hooks/<版本>`（与 hook 同一条时间线），测试 `recordings.test.ts`，重录用 `pnpm record claude <场景|all>`，漂移检查加 `--check`。场景含 `resume`、`compact`、`clear`、`stop-failure`、`approval-stop`（审批卡等待时停止）；`/clear` 之后的新会话转写以 `2:` 为文件名前缀。原生分叉把来源转写复制到新 ID 的文件头部，会话记下复制的字节数（`Session.inheritedHistory`）；日志读取（`ClaudeTranscriptSource.start`）、运行时视图（`ClaudeTranscript`）和用量回填（`readClaudeMeasurements`）都按 ID 从这个偏移读起，否则来源的回合、工具调用和用量会在分叉里再记一遍。
 - `Read` 结果的图片取自该次调用在转写中的字节，原路径留在工具记录。路径图片只记引用，已内联的小图沿用原数据。`image-snapshots.ts#readClaudeImage` 经所属会话的日志核对引用后按行偏移读取。打开以前导入的会话时，`transcript-source.ts#repairReadImages` 给已有结果补引用，保留原有回合和日志代次。
-- hook（UserPromptSubmit、Stop、StopFailure、PermissionRequest、PreToolUse、PreCompact 等）：入口 `hook-bridge.ts#ClaudeHookBridge`，改变回合状态的 hook 在会话未就绪时要等其运行时拉起。录制与转写同在 `fixtures/transcript-hooks/<版本>`，重录方式同上。
+- hook（UserPromptSubmit、Stop、StopFailure、PermissionRequest、PreToolUse、PreCompact 等）：入口 `hook-bridge.ts#ClaudeHookBridge`，再由 `hook-routes.ts#ClaudeHookRoutes` 按事件名分发。改变回合状态的 hook 在会话未就绪时要等其运行时拉起。录制与转写同在 `fixtures/transcript-hooks/<版本>`，重录方式同上。
 - 权限对话框先在屏幕上读出（`claude-screen:` 卡），PermissionRequest hook 随后到达并取代它；此时回答屏幕卡返回 `NATIVE_INTERACTION_STALE`，客户端等协议卡到达后再答，自动化脚本要等 `transport === 'protocol'`。
 - `PermissionRequest` 缺少 `tool_use_id` 时，提问先追平转写，再处理 hook 的回合信号。缺少对应的 `PreToolUse` 时，只接回当前主回合中输入完全相同且唯一未闭合的 `AskUserQuestion`。启动时在转写服务就绪后、等待插件和任务恢复前注册 hook 的会话唤醒回调。 描述文件的重连规则见共享后端模块。
 - 流在输出中途断开时（`isApiErrorMessage`、`truncatedAfterOutput: true`，2.1.322 的 `API Error: Connection lost mid-response`），CLI 只写这条错误行，已经画到屏幕上的正文不进转写。错误在屏幕上是回答下面单独的一个 `⏺` 块（`fixtures/transcript-hooks/2.1.322/stop-failure.jsonl`），会接替草稿的 id，所以要记住它接替的那一块；StopFailure hook 先于错误行到达。草稿若按普通的回合结束收回，这段回答会从时间线上消失，阅读中的视图也会落在空白处。
@@ -69,7 +67,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - `AskUserQuestion` 的结果正文只是一句 `The user answered: "问题"="回答", …`；作答在同一行的 `toolUseResult.answers` 里，按问题原文作键，多选用 `, ` 连成一个字符串，没答的问题不出现。`row-mapper.ts#questionAnswers` 从这里生成 `question_answer`，标题取第一个问题的 `header`，和 Codex、Cursor 的提问行一致；只读正文会让提问行既看不出问了什么，也看不出答了什么。
 - 转写里的 `api-request-shape` / `api-request` / `api-request-blob` 是 Claude Code 的私有记录（2.1.322 起见到），没有文档承诺；`api-request` 的消息是上一请求的前 `keep` 条加 `tail` 哈希，`tail` 里只有非对话消息有 blob。格式变了追踪显示 `unrecognized`，改 `request-records.ts` 并补 `../shared/trace-requests.test.ts`。
 - 原生分叉按实际复制的 JSONL 记录检查磁盘预算。历史与阅读分享逐行读取当前及前序会话，跳过 API 请求载荷，按保留内容检查上限。超长单行先取回合、消息与工具状态等所需字段，原始工具输入输出和内联媒体留在转写。日志以校验过文件身份的批次前进。子 Agent 发现、用量回填和图片引用补录也按段读取。
-- CLI 发生拒绝回落写下 `system/model_refusal_fallback`（含 `originalModel`、`fallbackModel`、`scope`、`trigger` 与原因说明）或状态栏与请求模型偏离时，`row-mapper.ts` 发出 `model_fallback` 活动并在后续降级 `assistant` 回答上保留实际 `model`，`runtime.ts` 在保留 `session.model` 不变的前提下按当前配置、status line 与已发射运行对账出 `NativeStatus.modelFallback`（经 `control.ts` 同步到前端），在模型恢复或用户切到其他模型时自动清除。
+- CLI 发生拒绝回落写下 `system/model_refusal_fallback`（含 `originalModel`、`fallbackModel`、`scope`、`trigger` 与原因说明）或状态栏与请求模型偏离时，`row-mapper.ts` 发出 `model_fallback` 活动并在后续降级 `assistant` 回答上保留实际 `model`，`runtime.ts` 在保留 `session.model` 不变的前提下按当前配置、status line 与已发射运行对账出 `NativeStatus.modelFallback`，在模型恢复或用户切到其他模型时自动清除。
 
 ## 排障
 
@@ -77,7 +75,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，回合状态来自 hook �
 - 回合一直忙、模型或服务商切换被拒：看 `session-state.ts` 的 `cliQueue` 是否残留，`riffet logs --scope claude` 中有 `cli queue converged from screen` 或 `background converged from screen` 说明靠屏幕才收敛。清空 CLI 队列时也会通知调度器，即使对外阶段一直是 `idle`。
 - 切换模型或服务商后消息一直排队、会话却空闲：切换要重启 CLI 才生效（`configPending`），重启等主回合和后台任务都结束，期间排队消息被 `apps/server/src/native/lane.ts#admission` 以 `turn_running` 挡住。后台跑着开发服务这类不会自己结束的任务时，`runtime.ts#relaunchControl` 发布「新设置在后台任务结束后生效」和「结束后台任务并应用」（`runtimeControl`），由使用者决定是否结束它们。
 - 流式草稿与最终答案不一致或出现两份：日志 `live draft differs from its transcript text` 是版面漂移信号，按 `live/screen.ts` 顶部的步骤补录新版本屏幕。
-- 发送长期显示等待确认：`riffet logs --scope claude` 中的 `paste not shown within the window` 与 `first prompt after dispatch does not read as the message sent`（附 `sentLength`、`hookLength`、`firstDiffOffset`），对应 `composer.ts`、`sends.ts#awaitReceipt` 的粘贴回执等待。
+- 发送长期显示等待确认：主车道确认的 CLI 入队回执由 `lane-read.ts#flush` 同时交给 `sends.ts#settleReceipt`。`absorbed_mid_turn` 给原回执补上活跃回合 ID，等这一回合结束才结算。运行时读盘失败会记录 `runtime transcript read failed` 与偏移。`riffet logs --scope claude` 中的 `paste not shown within the window` 与 `first prompt after dispatch does not read as the message sent`（附 `sentLength`、`hookLength`、`firstDiffOffset`），对应 `composer.ts`、`sends.ts#awaitReceipt` 的粘贴回执等待。
 - hook 全部没有反应：`riffet logs --scope claude` 中的 `hook descriptor could not be written` 或 `hook bridge could not start`。
 - 回合进行中重启服务后看不到引导按钮：冷回放打开的回合不发布 `activeTurn`（没收到 hook 的忙碌终端不能当引导目标），要等这一回合的主线程工具 hook 到达，由 `runtime.ts#adoptPublishedTurn` 补发；补发它的 `PreToolUse` 本身就是引导的落点。之后仍没有，查这一回合的 hook 是否带 `prompt_id`、是否到了本服务。
 - 服务重启后引导一直补充不进当前回合、每次都变成下一条消息：引导只看 `runtime.ts#steerTarget`，没有 `started`（本服务没启动这个 CLI）时要求这一回合的工具 hook 已到达本服务（`outputPromptId`）；状态里有 `activeTurn` 而这里不认，就会在 `enqueue` 抛 `STEER_TARGET_CHANGED` 并由 `requeueSteer` 转成排队消息。

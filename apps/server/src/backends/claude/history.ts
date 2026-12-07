@@ -3,8 +3,8 @@ import type { NativeActivity, NativeHistoryState, NativeModelFallback, NativeWor
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { captureTranscriptFile, inheritedBytes, transcriptChunks, transcriptLines as readTranscriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
-import { projectTranscript, type Projection } from '../shared/context-transcript.js';
-import { claudeContextProjection, projectOversizedClaudeRow } from './context-transcript.js';
+import { projectTranscript } from '../shared/context-transcript.js';
+import { claudeReadingProjection, projectOversizedClaudeRow, trimClaudeReadingRow, trimClaudeRuntimeResult } from './context-transcript.js';
 import type { NativeShareReadOptions } from '../types.js';
 import { activeTurnOf, initialState, reduce, type BackgroundAgent, type ClaudeSessionState, type ClaudeSignal } from './session-state.js';
 import { ClaudeActivities, outputPreview, readTaskOutputTail, stoppable, type ClaudeTaskKind } from './activity.js';
@@ -12,7 +12,7 @@ import { ActivityLedger, activityEvent, activityId, activityOfEvent, isLiveActiv
 import { firstHumanMessage } from '../../session-title.js';
 import { claudeGoalChange } from './goal.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
-import { record, string, CLAUDE_TURN_FAILED, isTerminalType, isTranscriptOnly, leadingRowType, MAPPED_TYPES, promptIdOf, type ClaudeRow, subagentWake, subagentSettles, claudeRowOwesStep, claudeRowSignals, parseRow, readableThinking } from './rows.js';
+import { record, string, CLAUDE_TURN_FAILED, isTerminalType, isTranscriptOnly, leadingRowType, MAPPED_TYPES, promptIdOf, type ClaudeRow, subagentWake, subagentSettles, claudeRowOwesStep, claudeRowSignals, parseRow } from './rows.js';
 import { type MapperState, type ClaudeTranscriptHooks, mapRow, EDIT_LIMIT } from './row-mapper.js';
 import { type ClaudeStepMeasurement, ClaudeStepMeter } from './step-meter.js';
 import { findClaudeTranscript } from './transcript-files.js';
@@ -30,17 +30,6 @@ const SUBAGENT_SNAPSHOT_BYTES = 96 * 1024;
 const SUBAGENT_SCAN_MS = 1_000;
 const HISTORY_TYPES = new Set([...MAPPED_TYPES, 'ai-title', 'custom-title', 'api-request']);
 type IndexedRow = { index: number; value: ClaudeRow };
-const readingProjection = {
-  ...claudeContextProjection, parentUuid: true, subtype: true,
-  message: {
-    ...claudeContextProjection.message,
-    content: {
-      '': true,
-      '*': { ...claudeContextProjection.message.content['*'], signature: true, source: { media_type: true } },
-    },
-  },
-} as const satisfies Record<string, Projection>;
-
 /**
  * A child transcript followed so its spawning tool row can open it.
  *
@@ -144,7 +133,12 @@ function readHistoryCursor(cursor: string): { generation: string; start: number 
  * The state-relevant rows read by one refresh. `replay` means they are the whole file (first read, or the
  * file was replaced): the consumer starts its state over from them instead of continuing it.
  */
-export interface ClaudeTranscriptLifecycle { replay: boolean; signals: ClaudeSignal[] }
+export interface ClaudeTranscriptLifecycle {
+  replay: boolean;
+  signals: ClaudeSignal[];
+  /** Live appends read after setFile captured a replay still go through the runtime's callbacks. */
+  replayCount?: number;
+}
 export interface ClaudeTranscriptRefresh {
   reset: boolean;
   events: NativeWorkbenchEvent[];
@@ -235,6 +229,7 @@ export class ClaudeTranscript {
   private subagentScannedAt = 0;
   private readonly discovery = new ClaudeSubagentDiscovery();
   private transcriptState: 'ok' | 'unavailable' | 'unparsed' = 'unavailable';
+  private parentReadFailure?: string;
   /** The latest state of every system activity: what the last mapping found, with what the runtime added since. */
   private activityCache?: { version: number; list: NativeActivity[] };
   /** Folds `mapped` as it grows; dropped whenever an event already folded is replaced. */
@@ -318,7 +313,7 @@ export class ClaudeTranscript {
         row = claudeRequestRow(line.prefix ?? '');
         if (!row && this.readOptions.messagesOnly) {
           const chunks = transcriptChunks(file, { stamp, start: line.start, end: line.end, signal: this.readOptions.signal });
-          for await (const result of projectTranscript(chunks, readingProjection, { maxRowBytes: SERVER_BUDGET.transcriptLineBytes })) {
+          for await (const result of projectTranscript(chunks, claudeReadingProjection, { maxRowBytes: SERVER_BUDGET.transcriptLineBytes })) {
             if (result.overflow) throw tooLarge();
             row = result.row as ClaudeRow;
           }
@@ -338,7 +333,7 @@ export class ClaudeTranscript {
       count += 1;
       if (!row) continue;
       if (this.readOptions.messagesOnly) trimClaudeReadingRow(row);
-      else if (!this.hooks.unbounded) trimClaudeRuntimeResult(row);
+      else if (!this.hooks.unbounded) trimClaudeRuntimeResult(row, EDIT_LIMIT);
       bytes += Buffer.byteLength(JSON.stringify(row));
       if (bytes > SERVER_BUDGET.parsedTranscriptBytes) throw tooLarge();
       rows.push({ index: count, value: row });
@@ -354,15 +349,18 @@ export class ClaudeTranscript {
    * (the whole conversation, on a first read) must still reach whoever replays it.
    */
   private backlog: ClaudeTranscriptLifecycle = { replay: false, signals: [] };
+  private opening?: Promise<void>;
 
   private drain(read: ClaudeTranscriptLifecycle): ClaudeTranscriptLifecycle {
-    const merged = read.replay ? read : { replay: this.backlog.replay, signals: [...this.backlog.signals, ...read.signals] };
+    const merged = read.replay || !this.backlog.replay ? read : {
+      replay: true, replayCount: this.backlog.signals.length, signals: [...this.backlog.signals, ...read.signals],
+    };
     this.backlog = { replay: false, signals: [] };
     return merged;
   }
 
   async setFile(file: string | undefined): Promise<void> {
-    if (this.file === file) return;
+    if (this.file === file) return await this.opening;
     this.file = file;
     this.fileGeneration += 1;
     this.loaded = false;
@@ -389,13 +387,26 @@ export class ClaudeTranscript {
     this.subagentScannedAt = 0;
     this.transcriptState = file ? 'unparsed' : 'unavailable';
     this.backlog = { replay: false, signals: [] };
-    if (file) this.backlog = (await this.load()).lifecycle;
+    const generation = this.fileGeneration;
+    const opening = this.load().then(read => {
+      if (generation === this.fileGeneration) this.backlog = read.lifecycle;
+    });
+    this.opening = opening;
+    try { await opening; } finally { if (this.opening === opening) this.opening = undefined; }
   }
 
   async refresh(): Promise<ClaudeTranscriptRefresh> {
+    const generation = this.fileGeneration;
+    await this.opening;
+    if (generation !== this.fileGeneration) return { ...EMPTY_REFRESH };
     const read = await this.load();
     // What the files say about tasks that ended, which the rows do not carry (a task's output, a child's own metadata).
-    const settled = await this.settleActivities();
+    const settled = await this.settleActivities().catch(error => {
+      this.readOptions.signal?.throwIfAborted();
+      if (this.hooks.unbounded) throw error;
+      return [];
+    });
+    if (generation !== this.fileGeneration) return { ...EMPTY_REFRESH };
     return { ...read, ...(settled.length && !read.reset ? { events: [...read.events, ...settled] } : {}), lifecycle: this.drain(read.lifecycle) };
   }
 
@@ -403,7 +414,12 @@ export class ClaudeTranscript {
     const generation = this.fileGeneration;
     const parent = await this.refreshParent();
     if (generation !== this.fileGeneration) return { ...EMPTY_REFRESH };
-    const subagents = this.hooks.skipSubagents ? [] : await this.refreshSubagents();
+    const subagents = this.hooks.skipSubagents ? [] : await this.refreshSubagents().catch(error => {
+      this.readOptions.signal?.throwIfAborted();
+      if (this.hooks.unbounded) throw error;
+      // A child read failing must not discard the parent's signals after its offset moved.
+      return [];
+    });
     if (generation !== this.fileGeneration) return { ...EMPTY_REFRESH };
     return { ...parent, subagents };
   }
@@ -430,6 +446,7 @@ export class ClaudeTranscript {
       if (!changed && tail.offset === from && !preceding?.rows.length) {
         this.loaded = true;
         this.fileStamp = stamp;
+        this.parentReadFailure = undefined;
         return { ...EMPTY_PARENT, steps: this.steps };
       }
       const newRows = preceding ? [...preceding.rows, ...tail.rows] : tail.rows;
@@ -505,7 +522,7 @@ export class ClaudeTranscript {
             fileEvents += 1;
           }
         }
-      } catch {
+      } catch (error) {
         // A row the mapper could not take leaves the mapping half advanced: undo what reached
         // `mapped`, and read the whole file again next time.
         if (!full) {
@@ -513,8 +530,7 @@ export class ClaudeTranscript {
           this.progress = undefined;
           this.fileStamp = undefined;
         }
-        this.transcriptState = 'unparsed';
-        return { ...EMPTY_PARENT };
+        throw error;
       }
       placeInjected(true);
       // Only a full mapping can disagree with what was sent: an append leaves every earlier event as it was.
@@ -537,12 +553,21 @@ export class ClaudeTranscript {
       this.titleRenamedValue = progress.customTitle !== undefined;
       this.goalValue = progress.goal;
       this.transcriptState = 'ok';
+      this.parentReadFailure = undefined;
       this.loaded = true;
       return { reset: eventReset, events: append, steps: this.steps, lifecycle: { replay: !liveAppend, signals } };
     } catch (error) {
       if (generation !== this.fileGeneration) return { ...EMPTY_PARENT };
-      this.transcriptState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'unavailable' : 'unparsed';
+      const code = (error as NodeJS.ErrnoException).code;
+      this.transcriptState = code === 'ENOENT' ? 'unavailable' : 'unparsed';
       this.readOptions.signal?.throwIfAborted();
+      if (this.transcriptState === 'unparsed' && this.hooks.onModel) {
+        const failure = code ?? (error instanceof Error ? error.name : 'unknown');
+        if (this.parentReadFailure !== failure) {
+          this.parentReadFailure = failure;
+          console.warn('[claude] runtime transcript read failed', { sessionId: this.session.id, offset: this.offset, failure });
+        }
+      }
       if (this.hooks.unbounded && error instanceof AppError
         && ['SHARE_HISTORY_TOO_LARGE', 'NATIVE_HISTORY_CHANGED'].includes(error.code)) throw error;
       return { ...EMPTY_PARENT };
@@ -943,47 +968,6 @@ function claudeRequestRow(prefix: string): ClaudeRow | undefined {
   if (type !== 'api-request') return undefined;
   const timestamp = /"timestamp"\s*:\s*"([^"]{1,64})"/.exec(prefix.slice(0, TRANSCRIPT_PROBE_BYTES))?.[1];
   return { type, ...(timestamp ? { timestamp } : {}) } as ClaudeRow;
-}
-
-/** Keep the message and the process markers the reading share uses to find the final answer. */
-function trimClaudeReadingRow(row: ClaudeRow): void {
-  if (row.type !== 'assistant' && row.type !== 'user') return;
-  const message = record(row.message);
-  if (!message || !Array.isArray(message.content)) return;
-  message.content = message.content.map(value => {
-    const block = record(value);
-    if (block?.type === 'text') return { type: 'text', text: block.text };
-    if (block?.type === 'image') return { type: 'image', source: { media_type: record(block.source)?.media_type } };
-    if (block?.type === 'thinking' || block?.type === 'reasoning') {
-      const text = string(block.thinking) ?? string(block.text);
-      return { type: block.type, thinking: text !== undefined && readableThinking(text).trim() ? '…' : undefined, signature: string(block.signature)?.slice(0, 64) };
-    }
-    if (block?.type === 'tool_use') return { type: 'tool_use', id: block.id, name: block.name,
-      ...(block.name === 'SubagentHandback' ? { input: { message: record(block.input)?.message } } : {}) };
-    if (block?.type === 'tool_result') return { type: 'tool_result', tool_use_id: block.tool_use_id, is_error: block.is_error };
-    return null;
-  });
-  delete row.toolUseResult;
-}
-
-/** Legacy runtime mapping displays a preview; duplicated native stdout and stderr stay on disk. */
-function trimClaudeRuntimeResult(row: ClaudeRow): void {
-  const result = record(row.toolUseResult);
-  if (result) {
-    delete result.stdout;
-    delete result.stderr;
-  }
-  const content = row.message?.content;
-  if (!Array.isArray(content)) return;
-  for (const item of content) {
-    const block = record(item);
-    if (block?.type !== 'tool_result') continue;
-    if (typeof block.content === 'string' && block.content.length > EDIT_LIMIT) {
-      const half = EDIT_LIMIT / 2;
-      // The first part feeds the preview. Launch reports may put the saved-output path at the end.
-      block.content = `${block.content.slice(0, half)}\n…\n${block.content.slice(-half)}`;
-    }
-  }
 }
 
 async function tailOffset(

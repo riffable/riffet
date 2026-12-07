@@ -19,6 +19,7 @@ import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
 /** A pull reads about this much, so a long import goes in steps that leave the event loop free. */
+// perf-rules: allow same byte step for main and child pulls and the start of the first tail window
 export const PULL_BYTES = 4 * 1024 * 1024;
 /** A tail window holds at least what the largest snapshot a client may ask for needs (G4). */
 const TAIL_ROWS = SYNC_BUDGET.snapshot.maxRows;
@@ -519,7 +520,10 @@ export class LaneRead {
       if (row.operation === 'remove' && index < 0) index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && input.key === undefined);
       if (row.operation === 'dequeue') index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued);
       const receipt = index >= 0 ? this.queuedInputs[index]!.receipt : undefined;
-      const events = (this.source.hooks.queuedInput?.(row, { offset: start, ...(this.ino !== undefined ? { inode: this.ino } : {}), ...(receipt ? { receipt } : {}) }) ?? [])
+      const events = (this.source.hooks.queuedInput?.(row, {
+        offset: start, ...(this.ino !== undefined ? { inode: this.ino } : {}), ...(receipt ? { receipt } : {}),
+        ...(this.turn?.open ? { turnId: this.turn.k } : {}),
+      }) ?? [])
         .filter(event => event.type !== 'native_input_receipt' || !this.queuedInputs.some(input => input.receipt?.commandId === event.data.commandId && input.receipt?.nativeId !== event.nativeId));
       this.events.push(...events);
       if (row.operation === 'enqueue') {
@@ -620,7 +624,14 @@ export class LaneRead {
     // A text block the screen drafted is taken back in the commit that writes it, so the two never show together.
     const retire = this.main && this.events.length ? this.source.live?.committed(this.events) : undefined;
     if (this.events.length || cursor !== this.w.cursor) this.w.commit({ events: this.events, cursor, ...(retire?.length ? { retire } : {}) });
+    const committed = this.events;
     this.events = [];
+    if (this.main && this.source.hooks.queueReceipt) {
+      const prefix = `claude:${this.source.session().nativeSessionId}:queue:`;
+      for (const event of committed) {
+        if (event.type === 'native_input_receipt' && event.nativeId.startsWith(prefix)) this.source.hooks.queueReceipt(event);
+      }
+    }
   }
 
   /** Makes the writes the last commit listed. */

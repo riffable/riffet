@@ -63,6 +63,8 @@ export interface ClaudeSessionState {
   process: ClaudeProcess;
   /** Prompt ids whose turn has started, oldest first. */
   seen: string[];
+  /** Explicit ends, distinct from historical starts or a process observation clearing the turn. */
+  endedPrompts: string[];
   /** Background agents known to be over, so an older metadata snapshot cannot bring them back. */
   gone: string[];
 }
@@ -70,6 +72,7 @@ export interface ClaudeSessionState {
 export type TurnEndReason = 'stop' | 'stop_failure' | 'duration' | 'interrupted' | 'compact' | 'command' | 'superseded' | 'session_end' | 'exit';
 
 export type ClaudeSignal =
+  | { type: 'tool_activity'; promptId: string }
   | { type: 'prompt'; source: 'hook' | 'transcript'; promptId?: string; origin: ClaudeTurnOrigin; compact?: boolean; slash?: boolean; uuid?: string }
   /** `error`: what the CLI said when a turn failed (`stop_failure`), for the run's end. */
   | { type: 'turn_end'; source: 'hook' | 'transcript'; reason: Extract<TurnEndReason, 'stop' | 'stop_failure' | 'duration' | 'interrupted' | 'session_end'>; promptId?: string; error?: string }
@@ -105,7 +108,7 @@ const MAX_SEEN = 256;
 const MAX_GONE = 256;
 
 export function initialState(process: ClaudeProcess = 'exited'): ClaudeSessionState {
-  return { mainTurn: { kind: 'idle' }, cliQueue: [], background: [], process, seen: [], gone: [] };
+  return { mainTurn: { kind: 'idle' }, cliQueue: [], background: [], process, seen: [], endedPrompts: [], gone: [] };
 }
 
 /** The turn in progress, whether or not a request is currently waiting on a person. */
@@ -169,7 +172,7 @@ function prompt(state: ClaudeSessionState, signal: Extract<ClaudeSignal, { type:
 
 function end(state: ClaudeSessionState, turn: ActiveTurn, reason: TurnEndReason, error?: string): Transition {
   return {
-    state: { ...state, mainTurn: { kind: 'idle' } },
+    state: { ...state, mainTurn: { kind: 'idle' }, endedPrompts: remember(state.endedPrompts, turn.promptId, MAX_SEEN) },
     ended: { ...(turn.promptId ? { promptId: turn.promptId } : {}), reason, compact: turn.kind === 'compacting', ...(error ? { error } : {}) },
   };
 }
@@ -183,8 +186,10 @@ function turnEnd(state: ClaudeSessionState, signal: Extract<ClaudeSignal, { type
   // A compaction has its own end record (`compact_boundary`); no Stop follows it and no turn_duration is written for it.
   // One that fails writes none: the interruption, a StopFailure and the command's error output are how it ends then.
   if (turn.kind === 'compacting' && signal.reason !== 'interrupted' && signal.reason !== 'stop_failure') return { state };
-  // The rows that close a turn (its Stop summary, its duration, the API error it failed on) can be read after a hook opened the next one.
-  if (signal.source === 'transcript' && signal.reason !== 'interrupted' && !turn.transcriptSeen) return { state };
+  // An unscoped end can belong to the previous turn until the reader has seen this one's prompt.
+  // A named end can also close a turn that a live tool hook recovered after its prompt was read.
+  if (signal.source === 'transcript' && signal.reason !== 'interrupted' && !turn.transcriptSeen
+    && (signal.promptId === undefined || turn.promptId === undefined)) return { state };
   if (signal.source === 'transcript' && signal.reason === 'stop' && turn.stopBlocked) return { state: withTurn(state, { ...turn, stopBlocked: false }) };
   return end(state, turn, signal.reason, signal.error);
 }
@@ -221,6 +226,13 @@ const withoutGone = (agents: BackgroundAgent[], gone: string[]) => agents.filter
 export function reduce(state: ClaudeSessionState, signal: ClaudeSignal): Transition {
   switch (signal.type) {
     case 'prompt': return prompt(state, signal);
+    case 'tool_activity': {
+      const { promptId } = signal;
+      if (state.process !== 'alive' || activeTurnOf(state.mainTurn) || state.endedPrompts.includes(promptId)) return { state };
+      if (state.seen.includes(promptId) && state.seen.at(-1) !== promptId) return { state };
+      const seen = state.seen.filter(id => id !== promptId);
+      return prompt({ ...state, seen }, { type: 'prompt', source: 'hook', promptId, origin: 'other' });
+    }
     case 'turn_end': return turnEnd(state, signal);
     case 'stop_blocked': {
       const turn = activeTurnOf(state.mainTurn);
@@ -294,5 +306,8 @@ export function replay(previous: ClaudeSessionState, signals: readonly ClaudeSig
   if (opened && !opened.transcriptSeen && state.mainTurn.kind === 'idle' && opened.promptId && !state.seen.includes(opened.promptId)) {
     state = { ...state, mainTurn: previous.mainTurn };
   }
-  return { ...state, seen: [...new Set([...previous.seen, ...state.seen])].slice(-MAX_SEEN) };
+  return {
+    ...state, seen: [...new Set([...previous.seen, ...state.seen])].slice(-MAX_SEEN),
+    endedPrompts: [...new Set([...previous.endedPrompts, ...state.endedPrompts])].slice(-MAX_SEEN),
+  };
 }

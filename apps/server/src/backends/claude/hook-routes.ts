@@ -273,8 +273,9 @@ export class ClaudeHookRoutes {
    * is already one guidance waits on (`onPreToolUse` reads the target after this).
    */
   private noteToolHook({ event, mainThread, promptId: hookPromptId }: HookCall): void {
-    if (mainThread && hookPromptId && !activeTurnOf(this.deps.state().mainTurn) && ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure'].includes(event)) {
-      this.deps.dispatchSignal({ type: 'prompt', source: 'hook', promptId: hookPromptId, origin: 'other' });
+    if (mainThread && hookPromptId && !activeTurnOf(this.deps.state().mainTurn)
+      && (event === 'PreToolUse' || event === 'PermissionRequest')) {
+      this.deps.dispatchSignal({ type: 'tool_activity', promptId: hookPromptId });
     }
     if (mainThread && hookPromptId && hookPromptId === activeTurnOf(this.deps.state().mainTurn)?.promptId
       && ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure'].includes(event)) {

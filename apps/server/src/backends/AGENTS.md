@@ -53,7 +53,7 @@ verify:
 
 ## 排障
 
-- 发送或新建会话时会话在「进行中」和「今天」之间来回跳，页面在后台时误报「已完成」：冷启动的 CLI 先报 `starting`，启动完报 `idle`，几秒后才收下消息。消息在投递（run 处于 `preparing`、`dispatching`、`input_sent`）期间，`service.ts#deriveSessionState` 凭 `delivering`（`Store.isDeliveringNativeRun`）保持 `starting`；核心观察的后端，状态写入者都要传这条事实（自己管状态的 Cursor 不传，否则投递结束后没人把它推回 `idle`），投递阶段变化时由 `watch-hub.ts#noteRun` 重新推导。
+- 发送或新建会话时会话在「进行中」和「今天」之间来回跳，页面在后台时误报「已完成」：冷启动的 CLI 先报 `starting`，启动完报 `idle`，几秒后才收下消息。消息在投递（run 处于 `preparing`、`dispatching`、`input_sent`）期间，`service.ts#deriveSessionState` 凭 `delivering`（`Store.isDeliveringNativeRun`）保持 `starting`；核心观察的后端，状态写入者都要传这条事实（自己管状态的 Cursor 不传，否则投递结束后没人把它推回 `idle`），投递阶段变化时由 `watch-hub.ts#noteRun` 重新推导。Claude 主车道的回合标记到达时由 `watch-hub.ts#readJournal` 重读驱动状态，回合身份与进程存活由 Claude 驱动核对。
 - Antigravity 1.5.18 的输入框边框从第 1 列开始，正文续行缩进两格。首轮刚提交时模型可能已经在输出，status hook 还没绑定 cascade ID；此时停止要等本次启动的绑定，再调用取消 RPC。
 
 - 定向停止期间，驱动在每次写入停止按键前调用 `beforeWrite`（插件用 `host.checkStopTarget`）。该检查用写入时的状态核对调用轮次和当前终端租约；重试按键时也要重新核对。

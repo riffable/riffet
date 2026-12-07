@@ -13,7 +13,7 @@ import { ClaudeTranscript, findClaudeTranscript, type ClaudeTranscriptLifecycle 
 import { claudeModelBase, isClaudeModelAlias, sameConcreteClaudeModel } from './models.js';
 import { CLAUDE_TURN_FAILED } from './rows.js';
 import type { ClaudeAutoModeChecks } from './auto-mode.js';
-import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
+import { ClaudeTranscriptChanges } from './transcript-source.js';
 import { activeTurnOf, initialState, phaseOf, reduce, replay, type ClaudeProcess, type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
 import { executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, configDirOf } from './launch.js';
 import { ComposerDriver, type PendingSend } from './composer.js';
@@ -58,7 +58,14 @@ export class ClaudeSessionRuntime {
   private state: ClaudeSessionState = initialState();
   private current: NativeStatus = { phase: 'offline', transcript: 'unavailable' };
   // A journal feed notification can reach WatchHub between runtime polls.
-  get status(): NativeStatus { return this.host.transcript ? this.withActivities(this.current) : this.current; }
+  get status(): NativeStatus {
+    const status = this.host.transcript ? this.withActivities(this.current) : this.current;
+    const phase = this.phase();
+    const activeTurnId = this.activeTurnId(phase);
+    if (status.phase === phase && status.activeTurnId === activeTurnId) return status;
+    const { activeTurnId: _previous, ...rest } = status;
+    return { ...rest, phase, ...(activeTurnId ? { activeTurnId } : {}) };
+  }
 
   private withActivities(status: NativeStatus): NativeStatus {
     // WatchHub fills an absent summary from the journal. Exit is already conclusive while the
@@ -74,6 +81,7 @@ export class ClaudeSessionRuntime {
     return journal.compacting ? { ...result, activity: { ...journal, compacting: false } } : result;
   }
   private monitorStarted = false;
+  private journalTurnAtLaunch?: string;
   /** A dialog the CLI drew itself is on screen. It blocks the CLI, so the phase says so; it is not turn state. */
   private screenAttention = false;
   private readonly readyGate = new ReadyGate({
@@ -199,7 +207,7 @@ export class ClaudeSessionRuntime {
       session: () => this.session,
       started: () => this.binding.started,
       state: () => this.state,
-      status: () => this.current,
+      status: () => this.status,
       terminalId: () => this.binding.terminalId,
       assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
       blocksSend: (...args) => this.watch.blocksSend(...args),
@@ -227,7 +235,7 @@ export class ClaudeSessionRuntime {
       screenAttention: () => this.screenAttention,
       session: () => this.session,
       state: () => this.state,
-      status: () => this.current,
+      status: () => this.status,
       terminalExited: () => this.binding.terminalExited,
       terminalId: () => this.binding.terminalId,
       turnSeq: () => this.turnSeq,
@@ -380,7 +388,7 @@ export class ClaudeSessionRuntime {
 
   /** Nothing is running, waiting or queued: relaunching the CLI would end nothing. `endingBackground`: but for background work. */
   private quiet(endingBackground = false): boolean {
-    return this.state.mainTurn.kind === 'idle' && (endingBackground || this.state.background.length === 0) && this.state.cliQueue.length === 0;
+    return this.state.mainTurn.kind === 'idle' && !this.openJournalTurn() && (endingBackground || this.state.background.length === 0) && this.state.cliQueue.length === 0;
   }
 
   private idleForRelaunch(endingBackground = false): boolean {
@@ -440,7 +448,19 @@ export class ClaudeSessionRuntime {
   /** `NativeStatus.phase`: the process and the main turn, plus a dialog that blocks the CLI itself. */
   private phase(): NativeStatus['phase'] {
     const phase = phaseOf(this.state);
-    return this.screenAttention && phase !== 'offline' ? 'attention' : phase;
+    if (this.screenAttention && phase !== 'offline') return 'attention';
+    return phase === 'idle' && this.openJournalTurn() ? 'busy' : phase;
+  }
+
+  private openJournalTurn(): { turnId: string; promptId?: string } | undefined {
+    if (this.state.process !== 'alive') return undefined;
+    let currentNativeId: string | undefined;
+    try { currentNativeId = this.host.getSession(this.session.id).nativeSessionId; } catch { return undefined; }
+    if (currentNativeId !== this.nativeSessionId) return undefined;
+    const turn = this.reads.journalTurn;
+    // A live Stop may precede its journal write. Continued output opened as a new journal turn
+    // has a different identity even when Claude still uses the same prompt id.
+    return turn && turn.turnId !== this.journalTurnAtLaunch && !this.state.endedPrompts.includes(turn.turnId) ? turn : undefined;
   }
 
   /**
@@ -453,7 +473,7 @@ export class ClaudeSessionRuntime {
   private activeTurnId(phase: NativeStatus['phase']): string | undefined {
     if (phase !== 'busy' && phase !== 'attention') return undefined;
     const promptId = activeTurnOf(this.state.mainTurn)?.promptId;
-    if (!promptId) return undefined;
+    if (!promptId) return this.openJournalTurn()?.turnId;
     const journalOwner = this.journalOwnerOf(promptId);
     if (journalOwner) return journalOwner;
     if (this.nativeTurn?.turnId === promptId && this.nativeTurn.ownerRunId) return this.nativeTurn.ownerRunId;
@@ -531,8 +551,9 @@ export class ClaudeSessionRuntime {
    * to publish alongside; the phase in it is always the state's.
    */
   private dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition {
-    if (signal.type === 'prompt' && signal.source === 'hook' && !signal.slash) this.conversationSubmitted = true;
     const transition = reduce(this.state, signal);
+    if (signal.type === 'prompt' && signal.source === 'hook' && !signal.slash
+      || signal.type === 'tool_activity' && transition.started) this.conversationSubmitted = true;
     // The CLI queue can drain while the reported phase stays idle, including after screen convergence.
     const queueDrained = this.state.cliQueue.length > 0 && transition.state.cliQueue.length === 0;
     this.state = transition.state;
@@ -563,18 +584,19 @@ export class ClaudeSessionRuntime {
    */
   private async applyLifecycle(lifecycle: ClaudeTranscriptLifecycle): Promise<void> {
     if (lifecycle.replay) {
+      const history = lifecycle.signals.slice(0, lifecycle.replayCount);
       const previous = this.state;
-      let state = replay(this.state, lifecycle.signals);
+      let state = replay(this.state, history);
       const turn = activeTurnOf(state.mainTurn);
       if (turn?.promptId && this.binding.terminalId && this.host.transcript) {
         const promptId = turn.promptId;
-        const closed = await this.host.transcript.withSource(this.session.id, (source, w) => source instanceof ClaudeTranscriptSource && source.closedPrompt(w, promptId));
+        const closed = await this.reads.closedPrompt(promptId);
         // A stop before the first answer need not write anything to JSONL. Its journal cursor is durable;
         // old versions could, however, confirm without inspecting the terminal, so verify its native idle
         // surface too. A busy CLI or another prompt is never hidden by an old cancellation.
         const idle = closed && await this.stops.stopIdleScreen(this.binding.terminalId);
         // Hooks may have advanced the state while the journal/terminal was read.
-        if (this.state !== previous) state = replay(this.state, lifecycle.signals);
+        if (this.state !== previous) state = replay(this.state, history);
         if (idle && activeTurnOf(state.mainTurn)?.promptId === promptId) state = reduce(state, { type: 'turn_end', source: 'hook', reason: 'interrupted', promptId }).state;
       }
       const liveBefore = activeTurnOf(this.state.mainTurn);
@@ -582,15 +604,16 @@ export class ClaudeSessionRuntime {
       const replayed = activeTurnOf(state.mainTurn);
       const wasLive = !this.replayedTurn && liveBefore !== undefined && liveBefore.promptId === replayed?.promptId;
       this.replayedTurn = replayed !== undefined && !wasLive;
-      if (this.nativeTurn && this.nativeTurn.turnId !== activeTurnOf(state.mainTurn)?.promptId) {
+      if (liveBefore && replayed?.promptId !== liveBefore.promptId) this.sends.finishAbsorbed();
+      if (this.nativeTurn && this.nativeTurn.turnId !== replayed?.promptId) {
         this.nativeTurn = undefined;
         this.steerTools.clear();
       }
       this.setStatus(this.current);
       for (const wake of [...this.statusWaiters]) wake();
-      return;
     }
-    for (const signal of lifecycle.signals) this.dispatchSignal(signal);
+    const live = lifecycle.replay ? lifecycle.signals.slice(lifecycle.replayCount ?? lifecycle.signals.length) : lifecycle.signals;
+    for (const signal of live) this.dispatchSignal(signal);
   }
 
   /** The record as the running CLI was last launched or last reported itself. */
@@ -674,6 +697,7 @@ export class ClaudeSessionRuntime {
     this.steering.reject(ended.reason === 'exit' ? 'Claude hook connection was lost.' : 'Claude finished before receiving further guidance.', target);
     const error = ended.reason === 'stop_failure' ? ended.error ?? CLAUDE_TURN_FAILED : undefined;
     if (target) this.steering.finish(target, { type: outcome, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
+    this.sends.finishAbsorbed(ended.reason === 'exit' || ended.reason === 'superseded' ? undefined : outcome, error, reason);
     const web = this.sends.takeWebTurn();
     // A turn a later prompt displaced never had its Stop seen: that is an inference, not an end (T8). The Run is left to
     // the core's idle reconcile, and a real end the transcript records later still corrects it.
@@ -697,7 +721,10 @@ export class ClaudeSessionRuntime {
         this.host.transcript?.wake(this.session.id);
       }
     } else this.exitSeen = undefined;
-    if (process === 'starting') this.screenAttention = false;
+    if (process === 'starting') {
+      this.journalTurnAtLaunch = this.reads.journalTurn?.turnId;
+      this.screenAttention = false;
+    }
   }
 
   /**
@@ -795,9 +822,13 @@ export class ClaudeSessionRuntime {
   refreshTranscript(follow?: boolean): Promise<void> { return this.reads.refreshTranscript(follow); }
   send(request: NativeBackendSendRequest, options: { deliverText?: string; command?: boolean } = {}): Promise<void> { return this.sends.send(request, options); }
   requestInterrupt(): void { this.sends.requestInterrupt(); }
-  interrupt(options: { clearPrompt?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void> { return this.stops.interrupt(options); }
+  interrupt(options: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void> { return this.stops.interrupt(options); }
   stopActivity(activityId: string): Promise<NativeActivity> { return this.stops.stopActivity(activityId); }
   releaseQueuedInput(commandId: string): void { this.sends.releaseQueuedInput(commandId); }
+
+  settleQueueReceipt(event: Parameters<ClaudeSends['settleReceipt']>[1]): void {
+    if (typeof event.data.commandId === 'string') this.sends.settleReceipt(event.data.commandId, event);
+  }
   commandForUserMessage(message: { uuid: string; promptId?: string; text: string }): string | undefined { return this.sends.commandForUserMessage(message); }
   get rewrites(): Map<string, string> { return this.sends.rewrites; }
   /** The send in flight, as the tests read it. */

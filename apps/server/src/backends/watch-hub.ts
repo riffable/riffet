@@ -442,12 +442,12 @@ export class WatchHub {
   readJournal(feed: JournalFeed): () => void {
     return feed.subscribe(() => true, batch => {
       const events = batch.items.flatMap(item => 'event' in item ? [item.event] : []);
-      const turnStarted = batch.lane === 'main' && batch.items.some(item => 'mark' in item && (item.mark.edge === 'started' || item.mark.edge === 'reopened'));
-      if (!events.length && !turnStarted) return;
       const watch = batch.lane === 'main' ? this.watches.get(batch.sessionId) : undefined;
-      if (watch && listened(watch) && (events.some(event => activityOfEvent(event))
+      const statusChanged = watch?.driver.traits?.statusFromJournalTurns && batch.items.some(item => 'mark' in item);
+      const turnStarted = batch.items.some(item => 'mark' in item && (item.mark.edge === 'started' || item.mark.edge === 'reopened'));
+      if (watch && (statusChanged || listened(watch) && (events.some(event => activityOfEvent(event))
         || ((turnStarted || events.some(event => event.type === 'agent_message_chunk' || event.type === 'agent_thought_chunk' || event.type === 'tool_call'))
-          && watch.status?.phase !== 'busy' && watch.status?.phase !== 'attention'))) {
+          && watch.status?.phase !== 'busy' && watch.status?.phase !== 'attention')))) {
         try { this.publishStatus(batch.sessionId, watch.driver, watch.profile); } catch { /* a status that cannot be read is the driver's own */ }
       }
       const calls = events.filter(event => event.type === 'tool_call' || event.type === 'tool_call_update');

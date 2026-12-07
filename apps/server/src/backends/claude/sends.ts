@@ -7,7 +7,7 @@ import { claudeComposer, claudeComposerHoldsPrompt, claudeComposerVisible, claud
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { ClaudeTranscript } from './history.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
-import { type ClaudeSessionState, type Transition } from './session-state.js';
+import { activeTurnOf, type ClaudeSessionState, type Transition } from './session-state.js';
 import { string, backendId, asRecord, pause } from './launch.js';
 import { ComposerDriver, FOOTER_KEY_MS, checkSendInterrupt, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
@@ -140,6 +140,8 @@ export class ClaudeSends {
   private lateSend?: PendingSend;
   /** Sends the CLI holds in its own input queue: not a turn yet, but no longer in the composer. */
   readonly queuedSends: PendingSend[] = [];
+  /** Inputs absorbed into the current turn when running without a journal host. */
+  private absorbedSends: PendingSend[] = [];
   /**
    * The last few messages this process typed. When the CLI is interrupted before it has answered, it puts
    * the message back into its input box; seeing one of these there is how a stale message is told from a draft.
@@ -192,8 +194,9 @@ export class ClaudeSends {
       const send = this.queuedSends.find(item => text === undefined || promptConsistent(text, item));
       if (!send) return;
       this.unqueue(send);
-      // Taken into the running turn, or handed to an agent: delivered. Anything else took it back.
-      if (change.reason === 'absorbed_mid_turn' || change.reason === 'delivered_to_agent') {
+      if (change.reason === 'absorbed_mid_turn') {
+        if (activeTurnOf(this.deps.state().mainTurn)) this.absorbedSends.push(send);
+      } else if (change.reason === 'delivered_to_agent') {
         this.emitRunTerminal('run_completed', { commandId: send.commandId, runId: send.runId });
       } else {
         this.emitRunTerminal('run_cancelled', { commandId: send.commandId, runId: send.runId }, undefined, `Claude Code removed the message from its input queue${change.reason ? ` (${change.reason})` : ''}.`);
@@ -295,7 +298,7 @@ export class ClaudeSends {
       }
     }
     if (this.deps.status().phase === 'attention') throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
-    if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+    if (this.deps.state().mainTurn.kind !== 'idle' || this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
     const { deliverText } = options;
     const { text } = await materializeNativeInput(this.deps.host, deliverText === undefined ? request.input : { ...request.input, text: deliverText });
     // `/compact` is a turn: it runs for a while, ends with its own record, and is the Run's to wait for.
@@ -331,7 +334,8 @@ export class ClaudeSends {
         if (screen !== undefined && this.deps.blocksSend(screen, info)) {
           throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
         }
-        // The box has to be there to type into; whether a turn runs is not read from it.
+        // Recheck after taking the terminal lease: a hook or the journal can name a turn meanwhile.
+        if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
         if (!claudeComposerVisible(screen)) throw new AppError('CLI_BUSY', 'Claude Code is not at its input prompt', 409);
         // A reader who opened a background agent's view leaves the composer talking to that agent; the
         // message is the main agent's, so the composer is taken back first.
@@ -365,6 +369,7 @@ export class ClaudeSends {
           catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
         }
         const terminal = await this.deps.host.terminal.get(terminalId);
+        if (this.deps.status().phase === 'busy') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
         request.commitDispatchFence({
           backendId, nativeSessionId: this.deps.nativeSessionId, terminalId, terminalEpoch: terminal.epoch,
           baselineSequence, renderedText: text, slashCommand: isSlashCommand,
@@ -619,6 +624,12 @@ export class ClaudeSends {
     const web = this.activeWebTurn;
     this.activeWebTurn = undefined;
     return web;
+  }
+
+  finishAbsorbed(outcome?: 'run_completed' | 'run_failed' | 'run_cancelled', error?: string, reason?: string): void {
+    const sends = this.absorbedSends;
+    this.absorbedSends = [];
+    if (outcome) for (const send of sends) this.emitRunTerminal(outcome, send, error, reason);
   }
 
   /** The CLI is gone, and its input queue with it. */

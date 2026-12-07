@@ -53,7 +53,7 @@ const PROFILE_ID = 'local';
 const TRANSCRIPT_QUIET_MS = 60_000;
 
 /** Queue rows are native receipt evidence only beyond the exact input fence in this same file. */
-function queuedInputEvents(host: NativeBackendHost, session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string } }): NativeWorkbenchEvent[] {
+function queuedInputEvents(host: NativeBackendHost, session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string }; turnId?: string }): NativeWorkbenchEvent[] {
   const nativeSessionId = session.nativeSessionId;
   const text = string(row.content);
   const at = string(row.timestamp);
@@ -63,11 +63,18 @@ function queuedInputEvents(host: NativeBackendHost, session: Session, row: Claud
   const created = Date.parse(at);
   if (!Number.isFinite(created)) return [];
   if (row.operation === 'remove') {
-    // The queue cursor remembers which exact enqueue was removed, even if the process restarted,
-    // or a later input repeats its text. This ends only that input, never the active execution.
+    // The queue cursor identifies the exact enqueue even across restart and repeated text.
     const receipt = position.receipt;
     if (!receipt?.nativeId.startsWith(`claude:${nativeSessionId}:queue:`)) return [];
-    const consumed = row.reason === 'absorbed_mid_turn' || row.reason === 'delivered_to_agent';
+    if (row.reason === 'absorbed_mid_turn') {
+      // Update the same receipt with its execution identity. DispatchFeed will deliver that
+      // turn's actual outcome to every Run that joined it.
+      if (!position.turnId) return [];
+      return [{ sequence: 0, sessionId: session.id, runId: receipt.runId, nativeId: receipt.nativeId,
+        nativeTurnId: position.turnId, createdAt: at, type: 'native_input_receipt',
+        data: { commandId: receipt.commandId, nativeSessionId, content: { type: 'text', text } } }];
+    }
+    const consumed = row.reason === 'delivered_to_agent';
     return [{ sequence: 0, sessionId: session.id, runId: receipt.runId,
       nativeId: `claude:${nativeSessionId}:queue:${position.offset}:remove`, createdAt: at,
       type: consumed ? 'run_completed' : 'run_cancelled',
@@ -144,6 +151,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   settlesSlashOnSubmit: true,
   startsNewTopic: true,
   survivesRestart: true,
+  statusFromJournalTurns: true,
   offlineMayBeRunning: true,
   stopKeepsPendingInput: true,
   // Escape ends a running or approval-waiting turn and does nothing at an idle prompt (stops.ts#STOP_KEY).
@@ -474,7 +482,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     return await host.withSessionLock(request.session.id, () => runtime.steer(request, rendered.text));
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest }): Promise<void> {
     await host.withSessionLock(session.id, async () => {
       const runtime = this.runtimes.get(session.id)
         ?? await this.ensureRuntime(host, session, host.getProject(session.projectId), profile, false);
@@ -659,9 +667,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       hooks: {
         inputRuns: host.listRuns ? () => host.listRuns!(session.id) : undefined,
         inputReceipt: event => host.emitEvent(session.id, event),
+        queueReceipt: event => runtime()?.settleQueueReceipt(event),
         queuedInput: (row, position) => {
           const events = queuedInputEvents(host, current(), row, position);
-          if (position.receipt && (row.operation === 'remove' && events.length
+          if (position.receipt && (row.operation === 'remove' && (events.length || row.reason === 'absorbed_mid_turn')
             || row.operation === 'dequeue' && position.receipt.nativeId.startsWith(`claude:${current().nativeSessionId}:queue:`))) runtime()?.releaseQueuedInput(position.receipt.commandId);
           return events;
         },

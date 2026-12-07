@@ -61,6 +61,17 @@ describe('Claude session state', () => {
     expect(phase(state)).toBe('idle');
   });
 
+  it('recovers a seen prompt from live tool activity after losing the runtime turn', () => {
+    const active = fold(alive(), hook.prompt('p1'));
+    let state = reduce(active, { type: 'process', process: 'exited' }).state;
+    state = reduce(state, { type: 'process', process: 'alive' }).state;
+    const tool = { type: 'tool_activity', promptId: 'p1' } as const;
+    state = reduce(state, tool).state;
+    expect(activeTurnOf(state.mainTurn)?.promptId).toBe('p1');
+    state = reduce(state, { type: 'turn_end', source: 'transcript', reason: 'stop', promptId: 'p1' }).state;
+    expect(phase(reduce(state, tool).state)).toBe('idle');
+  });
+
   it('does not let the previous turn’s end close the turn that follows it', () => {
     let state = fold(alive(), hook.prompt('p2'));
     // A late Stop of p1, and p1's turn_duration read before p2's own row, belong to p1.

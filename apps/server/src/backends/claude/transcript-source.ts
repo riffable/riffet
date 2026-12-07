@@ -56,7 +56,8 @@ export interface ClaudeTranscriptSourceOptions {
     inputRuns?: () => readonly Run[];
     inputReceipt?: (event: NativeWorkbenchEvent) => void;
     /** Native input queue receipts use this file's durable byte boundary, never the model's response text. */
-    queuedInput?: (row: ClaudeRow, position: { offset: number; inode?: number; receipt?: QueueReceipt }) => NativeWorkbenchEvent[];
+    queuedInput?: (row: ClaudeRow, position: { offset: number; inode?: number; receipt?: QueueReceipt; turnId?: string }) => NativeWorkbenchEvent[];
+    queueReceipt?: (event: NativeWorkbenchEvent) => void;
   };
 }
 

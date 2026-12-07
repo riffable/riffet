@@ -381,7 +381,7 @@ export class ExecutionAdapter {
     if (!session.terminalId && hasTargets && !driver) {
       throw new AppError('TERMINAL_NOT_RUNNING', 'Could not confirm whether the current turn stopped', 409);
     }
-    await this.native.interrupt(driver ? session.id : session, options);
+    await this.native.interrupt(driver ? session.id : session, driver && hasTargets ? { ...options, hasTargets } : options);
   }
 
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */

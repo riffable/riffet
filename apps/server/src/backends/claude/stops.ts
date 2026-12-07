@@ -132,7 +132,7 @@ export class ClaudeStops {
    * box is cleared of any message of ours still in it, which also covers `clearPrompt` (a stop that a
    * replacement message follows): the replacement must not be submitted together with the old text.
    */
-  async interrupt(options: { clearPrompt?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void> {
+  async interrupt(options: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void> {
     await this.deps.refreshTerminalStatus(true);
     await this.deps.refreshTranscript();
     const terminalId = this.deps.terminalId();
@@ -153,7 +153,7 @@ export class ClaudeStops {
     if (terminal.state === 'exited') return;
     const expectedStop = options.expectedStop ? { ...options.expectedStop, terminalId: options.expectedStop.terminalId ?? terminalId,
       terminalEpoch: options.expectedStop.terminalEpoch ?? terminal.epoch } : undefined;
-    if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId);
+    if (expectedStop && activeTurnOf(this.deps.state().mainTurn)) await this.assertExpectedStop(expectedStop, terminalId);
     // A message pasted a moment ago may not have shown its outcome yet (submitted, queued or still in the
     // box). Give that a short while to appear before deciding what there is to stop.
     // Only a send whose Enter was pressed can still turn into a prompt; one a stop preempted before that never will.
@@ -163,11 +163,21 @@ export class ClaudeStops {
     // Still no outcome: the prompt may yet start, after this stop has returned. The intent stays with the send, and
     // `bindWebTurn` stops the turn it becomes.
     for (const send of unsettled()) send.stopRequested = true;
-    if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId);
     if (activeTurnOf(this.deps.state().mainTurn)) {
       await this.stopMainTurn(terminalId, expectedStop);
-    } else if (this.deps.state().background.length > 0) {
-      await this.stopBackground(terminalId, expectedStop);
+    } else {
+      const screen = await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined);
+      if (activeTurnOf(this.deps.state().mainTurn)) {
+        await this.stopMainTurn(terminalId, expectedStop);
+      } else {
+        const idle = !expectedStop || await this.stopIdleScreen(terminalId);
+        const status = this.deps.status();
+        if (expectedStop?.turnId || options.hasTargets || !idle || status.phase === 'busy'
+          || status.activeTurnId !== undefined || (screen !== undefined && claudeScreenBusy(screen))) {
+          throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
+        }
+        if (this.deps.state().background.length > 0) await this.stopBackground(terminalId, expectedStop);
+      }
     }
     // Whatever of ours the stop left in the input box is cancelled with it, and taken out.
     if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true);

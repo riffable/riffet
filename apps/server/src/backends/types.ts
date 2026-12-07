@@ -27,6 +27,7 @@ export interface NativeBackendProfileConfig extends NativeBackendProfile {
 /** Internal options for stopping through the dispatcher. */
 export interface NativeInterruptOptions {
   clearPrompt?: boolean;
+  hasTargets?: boolean;
   expectedStop?: NativeStopRequest;
   /** Check additional evidence from the driver's live status before it writes. */
   checkTarget?: (status: NativeStatus, allowEnded: boolean) => void;
@@ -354,6 +355,8 @@ export interface NativeBackendTraits {
    * idle then as well. Every backend's queued messages wait while it runs.
    */
   acceptsInputWhileBusy?: boolean;
+  /** Its status reads main-lane turn state, so a journal turn mark prompts a fresh status. */
+  statusFromJournalTurns?: boolean;
   /** A slash command is answered in the CLI's own pane: its successful submission completes the run. */
   settlesSlashOnSubmit?: boolean;
   /** A standing conversation's new topic (`NativeStandingHost.newTopic`) is carried out: the model's context starts over. */
@@ -730,7 +733,7 @@ export interface NativeBackendDriver {
   canReleaseInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
   /** Stronger proof for automatic release: a different, later native turn completed and the input cannot still run. */
   canReleaseAfterLaterTurn?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
-  interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: (allowEnded?: boolean) => void }): Promise<void>;
+  interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; hasTargets?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: (allowEnded?: boolean) => void }): Promise<void>;
   /** Runs an action from the session's `runtimeControl`. */
   runtimeAction?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, request: NativeRuntimeActionRequest): Promise<void>;
   respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult>;
