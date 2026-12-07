@@ -20,15 +20,51 @@ describe('without integrations', () => {
     const usage = vi.fn(async () => ({ models: {}, fetchedAt: '2026-11-12T00:00:00Z' }));
     let provider: ModelSourceProvider = { id: 'fixture-source', label: 'Fixture', resolve: () => ({}), catalog: async () => [] };
     const activate = vi.fn(async () => { provider = { ...provider, usage }; });
+    const profile = { id: 'fixture', backendId: 'codex' as const, config: { apiEndpoint: ' https://gateway.example/prefix/v1 ', apiKey: ' selected-key ', ignored: 'private' } };
     provideModelSources(() => [provider], activate);
-    expect(await sourceUsage('fixture-source', { apiEndpoint: ' https://gateway.example/prefix/v1 ', apiKey: ' selected-key ', ignored: 'private' }))
+    expect(await sourceUsage('fixture-source', profile))
       .toEqual({ models: {}, fetchedAt: '2026-11-12T00:00:00Z' });
     expect(activate).toHaveBeenCalledWith('fixture-source');
     expect(usage).toHaveBeenCalledExactlyOnceWith({ apiEndpoint: 'https://gateway.example/prefix/v1', apiKey: 'selected-key' });
     provideModelSources(() => [{ ...provider, usage: undefined }]);
-    expect(await sourceUsage('fixture-source', {})).toBeUndefined();
+    expect(await sourceUsage('fixture-source', profile)).toBeUndefined();
     provideModelSources(() => []);
-    await expect(sourceUsage('fixture-source', {})).rejects.toThrow('当前不可用');
+    await expect(sourceUsage('fixture-source', profile)).rejects.toThrow('当前不可用');
+  });
+
+  it('uses the current saved key for reads of the saved endpoint and rejects a mismatched endpoint', async () => {
+    const saved = { modelSource: 'fixture-source', apiEndpoint: 'https://gateway.example/prefix', apiKey: 'current-test-key' };
+    const profile = { id: 'fixture', backendId: 'codex' as const, config: { ...saved, apiKey: 'stale-test-key' } };
+    const usage = vi.fn(async () => { throw new Error(`A fixture failure for ${saved.apiKey}`); });
+    const catalog = vi.fn(async () => []);
+    provideModelSources(() => [{
+      id: saved.modelSource, label: 'Fixture', protocols: ['openai-responses'], resolve: () => ({}), usage, catalog,
+    }], undefined, undefined, {
+      declaration: () => undefined,
+      savedConfig: () => saved,
+      currentEndpoint: () => 'https://driver-default.example',
+      backendProtocols: () => ['openai-responses'],
+      serverPorts: () => [],
+    });
+    const overrides = { apiEndpoint: saved.apiEndpoint, apiKey: saved.apiKey };
+    await expect(sourceCatalog(saved.modelSource, ['openai-responses'], profile)).resolves.toEqual([]);
+    expect(catalog).toHaveBeenCalledExactlyOnceWith('codex', overrides, 'openai-responses');
+    await expect(sourceUsage(saved.modelSource, profile)).rejects.toThrow('A fixture failure for [REDACTED]');
+    expect(usage).toHaveBeenCalledExactlyOnceWith(overrides);
+
+    profile.config.apiEndpoint = 'https://mismatched-gateway.example/prefix';
+    await expect(sourceCatalog(saved.modelSource, ['openai-responses'], profile)).rejects.toThrow(/catalog address rejected/i);
+    await expect(sourceUsage(saved.modelSource, profile)).rejects.toThrow(/usage address rejected/i);
+    expect(catalog).toHaveBeenCalledTimes(1);
+    expect(usage).toHaveBeenCalledTimes(1);
+
+    // A driver default may still supply an address, but the adapter's saved profile has none.
+    saved.apiEndpoint = '';
+    saved.apiKey = '';
+    await expect(sourceCatalog(saved.modelSource, ['openai-responses'], profile)).rejects.toThrow(/catalog address rejected/i);
+    profile.config.apiEndpoint = 'https://driver-default.example';
+    await expect(sourceCatalog(saved.modelSource, ['openai-responses'], profile)).resolves.toEqual([]);
+    expect(catalog).toHaveBeenLastCalledWith('codex', {}, 'openai-responses');
   });
 
   it('uses a side chat source endpoint, fresh command credential and headers on the model request', async () => {

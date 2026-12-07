@@ -10,7 +10,9 @@ import { type GatewayProtocol, type ModelSourceBackend, type ModelSourceProvider
 import { protocolBackend, sourceEndpoint, sourceProtocols } from '@riffet/plugin-api/kit';
 import type { ModelInfo, NativeBackendId, NativeBackendUsage, NativeModelSource, PluginDeclarations } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../types.js';
-import { fetchLocalGatewayModels, localGatewayUrl } from './local-gateway-catalog.js';
+import { configuredGatewayUrl, loopbackHosts } from './configured-gateway.js';
+import { gatewayRootUrl } from './gateway-models.js';
+import { fetchConfiguredGatewayModels } from './local-gateway-catalog.js';
 
 export { sourceEndpoint };
 export type { ModelSourceBackend, ResolvedSource };
@@ -20,22 +22,24 @@ let activate: (source: string) => Promise<void> = async () => undefined;
 let declaredRole: (source: string) => ModelSourceProvider['role'] = () => undefined;
 
 type CatalogProfile = Pick<NativeBackendProfileConfig, 'id' | 'backendId' | 'config'>;
+type CatalogInput = CatalogProfile | { form: Record<string, unknown> };
 
-interface LocalCatalogSettings {
+interface CatalogSettings {
   declaration(source: string): NonNullable<PluginDeclarations['modelSources']>[number] | undefined;
   savedConfig(backendId: NativeBackendId, profileId: string): Record<string, unknown> | undefined;
+  currentEndpoint(backendId: NativeBackendId, profileId: string): unknown;
   backendProtocols(backendId: NativeBackendId): readonly GatewayProtocol[];
   serverPorts(): readonly number[];
 }
 
-let localCatalog: LocalCatalogSettings | undefined;
+let catalogSettings: CatalogSettings | undefined;
 
 /**
  * Where sources come from: the app's plugin registry, consulted on every lookup so a source
  * follows its plugin being turned on or off. Until this is called no source resolves.
  */
-export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role'], catalog?: LocalCatalogSettings): void {
-  localCatalog = catalog;
+export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role'], catalog?: CatalogSettings): void {
+  catalogSettings = catalog;
   providers = lookup;
   activate = ensure ?? (async () => undefined);
   declaredRole = role ?? (() => undefined);
@@ -118,64 +122,107 @@ export function launchSource(config: Record<string, unknown>): { resolved?: Reso
   return apiKey ? { credential: { kind: 'static', key: apiKey } } : {};
 }
 
-export function localCatalogDeclaration(source: string, config: Record<string, unknown>) {
-  const declaration = localCatalog?.declaration(source);
-  if (declaration?.role !== 'adapter' || !declaration.standardCatalog || typeof config.apiEndpoint !== 'string') return;
-  const endpoint = localGatewayUrl(config.apiEndpoint);
-  if (endpoint) return { endpoint, protocols: declaration.protocols ?? [], reasoningLevels: declaration.standardCatalog.reasoningLevels };
+export function configuredCatalogDeclaration(source: string, apiEndpoint: unknown) {
+  const declaration = catalogSettings?.declaration(source);
+  if (declaration?.role !== 'adapter' || !declaration.standardCatalog || typeof apiEndpoint !== 'string') return;
+  const endpoint = configuredGatewayUrl(apiEndpoint);
+  if (endpoint) return {
+    endpoint,
+    loopback: loopbackHosts(endpoint).length > 0,
+    protocols: declaration.protocols ?? [],
+    reasoningLevels: declaration.standardCatalog.reasoningLevels,
+  };
+}
+
+function matchingSavedOverrides(source: string, config: Record<string, unknown> | undefined, endpoint: string | undefined): SourceOverrides | undefined {
+  if (config?.modelSource !== source) return;
+  const saved = overridesOf(config);
+  if (saved.apiEndpoint === endpoint) return saved;
+}
+
+function readOverrides(source: string, input: CatalogInput, operation: 'catalog' | 'usage'): SourceOverrides {
+  const overrides = overridesOf('form' in input ? input.form : input.config);
+  if (!catalogSettings) return overrides;
+  if ('form' in input) {
+    if (!overrides.apiEndpoint || input.form.modelSource === source) return overrides;
+  } else {
+    const saved = catalogSettings.savedConfig(input.backendId, input.id);
+    const matched = matchingSavedOverrides(source, saved, overrides.apiEndpoint);
+    if (matched) return matched;
+    // A live driver default is not a profile override. A session may instead hold an address
+    // that has since been removed; never switch that session's catalog to a different gateway.
+    if (saved?.modelSource === source && !saved.apiEndpoint &&
+        catalogSettings.currentEndpoint(input.backendId, input.id) === overrides.apiEndpoint) {
+      return overridesOf(saved);
+    }
+    // Driver-provided sources can supply their own connection when the profile has no override.
+    if (!overrides.apiEndpoint && !saved?.modelSource) return {};
+  }
+  throw new Error(`Model ${operation} address rejected. Enter the gateway address in the profile.`);
+}
+
+async function readSource<T>(source: string, overrides: SourceOverrides, read: (provider: ModelSourceProvider) => Promise<T>): Promise<T> {
+  try {
+    await prepareSource({ ...overrides, modelSource: source });
+    const provider = modelSourceProvider(source);
+    if (!provider) throw new Error(unavailable(source));
+    return await read(provider);
+  } catch (error) {
+    // The saved key may be newer than the key in a session's profile snapshot.
+    if (error instanceof Error && overrides.apiKey && error.message.includes(overrides.apiKey)) {
+      throw new Error(error.message.replaceAll(overrides.apiKey, '[REDACTED]'));
+    }
+    throw error;
+  }
 }
 
 /** The CLI's availability probe can check this API connection without preparing or resolving its catalog adapter. */
 export function catalogCheckProfile<T extends CatalogProfile>(profile: T): T {
   const source = savedModelSourceOf(profile.config);
-  if (!source || !modelSourceProvider(source) || !localCatalogDeclaration(source, profile.config)) return profile;
-  const { modelSource: _source, ...config } = profile.config;
-  return { ...profile, config };
+  if (!source || !modelSourceProvider(source) || !configuredCatalogDeclaration(source, profile.config.apiEndpoint)) return profile;
+  const saved = catalogSettings?.savedConfig(profile.backendId, profile.id);
+  const entered = matchingSavedOverrides(source, saved, overridesOf(profile.config).apiEndpoint);
+  if (!entered?.apiEndpoint) return profile;
+  const { modelSource: _source, apiKey: _oldKey, ...config } = profile.config;
+  return { ...profile, config: { ...config, ...entered } };
 }
 
-/** Read the first directory that the backend and source share. The form and the settings store own local connections. */
-export async function sourceCatalog(source: NativeModelSource, consumes: readonly GatewayProtocol[], input: CatalogProfile | { form: Record<string, unknown> }, signal?: AbortSignal): Promise<ModelInfo[]> {
-  const config = 'form' in input ? input.form : input.config;
-  const local = localCatalogDeclaration(source, config);
-  if (local && localCatalog) {
+/** Read the first directory that the backend and source share. The form and settings store supply the connection. */
+export async function sourceCatalog(source: NativeModelSource, consumes: readonly GatewayProtocol[], input: CatalogInput, signal?: AbortSignal): Promise<ModelInfo[]> {
+  const overrides = readOverrides(source, input, 'catalog');
+  const configured = configuredCatalogDeclaration(source, overrides.apiEndpoint);
+  if (configured && catalogSettings) {
     if (!modelSourceProvider(source)) throw new Error(unavailable(source));
-    // Driver defaults and old session snapshots can also populate config. Only the explicit form or
-    // the current saved profile authorizes a local request and supplies the credential for it.
-    const entered = 'form' in input ? input.form : localCatalog.savedConfig(input.backendId, input.id);
-    if (entered?.modelSource !== source || entered.apiEndpoint !== config.apiEndpoint) {
-      throw new Error('Local model catalog address rejected. Enter the gateway address in the profile.');
-    }
     const standard = ['openai-responses', 'openai-chat', 'anthropic-messages', 'google-generative-ai'];
-    const supported = 'form' in input ? consumes : localCatalog.backendProtocols(input.backendId);
-    const protocol = consumes.find(item => supported.includes(item) && local.protocols.includes(item) && standard.includes(item));
+    const supported = 'form' in input ? consumes : catalogSettings.backendProtocols(input.backendId);
+    const protocol = consumes.find(item => supported.includes(item) && configured.protocols.includes(item) && standard.includes(item));
     if (!protocol) throw new Error('The adapter and backend do not share a standard catalog protocol.');
-    return await fetchLocalGatewayModels(local.endpoint, { apiKey: overridesOf(entered).apiKey, protocol, reasoningLevels: local.reasoningLevels, signal }, localCatalog.serverPorts);
+    const clearedKey = 'form' in input && input.form.apiKey === null;
+    const loadDefaultKey = clearedKey ? undefined : () => readSource(source, {}, async provider => {
+      const resolved = provider.resolve({});
+      if (resolved.reason || resolved.credential?.kind !== 'static') return undefined;
+      const address = sourceEndpoint(resolved, protocol)?.baseUrl;
+      const endpoint = address && configuredGatewayUrl(address);
+      // Defaults belong to one gateway, including its path prefix.
+      if (endpoint && gatewayRootUrl(endpoint.href) === gatewayRootUrl(configured.endpoint.href)) {
+        return resolved.credential.key;
+      }
+    });
+    return await fetchConfiguredGatewayModels(configured.endpoint, {
+      apiKey: overrides.apiKey, loadDefaultKey, protocol, reasoningLevels: configured.reasoningLevels, signal,
+    }, catalogSettings.serverPorts);
   }
-  await prepareSource({ ...config, modelSource: source });
-  const provider = modelSourceProvider(source);
-  if (!provider) throw new Error(unavailable(source));
-  const served = sourceProtocols(provider);
-  const protocol = consumes.find(item => served.includes(item));
-  if (!protocol) throw new Error(`${provider.label} 不支持这个 CLI`);
-  // The older per-CLI name goes along for sources written before `catalog` took the protocol.
-  return await provider.catalog(protocolBackend(protocol), overridesOf(config), protocol);
+  return await readSource(source, overrides, async provider => {
+    const served = sourceProtocols(provider);
+    const protocol = consumes.find(item => served.includes(item));
+    if (!protocol) throw new Error(`${provider.label} 不支持这个 CLI`);
+    // The older per-CLI name goes along for sources written before `catalog` took the protocol.
+    return await provider.catalog(protocolBackend(protocol), overrides, protocol);
+  });
 }
 
 /** Quota belongs to the selected source's credentials, independently of the CLI's own login. */
-export async function sourceUsage(source: NativeModelSource, input: CatalogProfile | Record<string, unknown>): Promise<NativeBackendUsage | undefined> {
-  const isProfile = 'backendId' in input && 'id' in input && 'config' in input
-    && typeof input.backendId === 'string' && typeof input.id === 'string'
-    && input.config !== null && typeof input.config === 'object' && !Array.isArray(input.config);
-  const config = isProfile ? (input as CatalogProfile).config : (input as Record<string, unknown>);
-  if (typeof config.apiEndpoint === 'string' && localGatewayUrl(config.apiEndpoint)) {
-    const profile = isProfile ? input as CatalogProfile : undefined;
-    const entered = profile && localCatalog ? localCatalog.savedConfig(profile.backendId, profile.id) : undefined;
-    if (localCatalog && (!entered || entered.modelSource !== source || entered.apiEndpoint !== config.apiEndpoint)) {
-      throw new Error('Local model usage address rejected. Enter the gateway address in the profile.');
-    }
-  }
-  await prepareSource({ ...config, modelSource: source });
-  const provider = modelSourceProvider(source);
-  if (!provider) throw new Error(unavailable(source));
-  return await provider.usage?.(overridesOf(config));
+export async function sourceUsage(source: NativeModelSource, input: CatalogProfile): Promise<NativeBackendUsage | undefined> {
+  const overrides = readOverrides(source, input, 'usage');
+  return await readSource(source, overrides, async provider => await provider.usage?.(overrides));
 }

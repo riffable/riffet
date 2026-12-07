@@ -30,7 +30,7 @@ verify:
 - 会话绑定的原生会话 id 只因能对应到本次启动的证据改变：Riffet 指定的 id、协议返回的 id、带本次启动归属的 hook 或进程信号。按工作区、目录或修改时间推断的候选不算，问不到就保持原绑定，也不把「无法确认」报给用户（[NATIVE-BINDING.md](../../../../docs/NATIVE-BINDING.md) §3；`plugins/riffet/cursor/native/service.ts#scan` 曾按修改时间猜，成员的 `/new` 会认回刚归档的 chat）。
 - 核心不带 Cursor 插件也必须能启动：它留下的会话、历史与存储的配置保留，需要 CLI 的操作被拒并写明后端（`no-cursor.test.ts`）。
 - 停服不是会话的结束：`service.ts#NativeBackendService.closeAll` 只调用各驱动的 `close`，插件驱动的 `close` 先对每个会话 `detach`（`plugin-backend.ts`）；`dispose` 和插件的 `stop` 结束原生进程，只留给归档、删除、关闭终端。停服时逐个 `dispose` 曾让插件的 `stop` 关掉 tmux 里的 Antigravity 等插件 Agent，每次重启都中断它们的回合。
-- 用户显式配置的本机标准目录适配器按档案的 API 连接探测可用性。其他模型源在探测后端可用性之前先完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
+- 用户显式配置的标准目录适配器按档案的 API 连接探测可用性。其他模型源在探测后端可用性之前先完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
 
 ## 外部行为
 

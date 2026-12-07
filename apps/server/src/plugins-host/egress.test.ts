@@ -49,15 +49,24 @@ describe('isolated plugin egress', () => {
   it('rejects undeclared hosts, local addresses and a DNS answer containing a nonpublic address before dialing', async () => {
     const addresses = new SourceAddresses({
       contributes: { modelSources: [{ id: 'test.plugin.models', title: {}, hosts: ['allowed.example', '*.gateway.example'] }] },
-    }, () => ({}), () => [7443]);
+      settings: [
+        { kind: 'text', key: 'metadata', label: 'Metadata' },
+        { kind: 'text', key: 'local', label: 'Local service' },
+      ],
+    }, () => ({ metadata: 'http://metadata.example/health', local: 'http://local.example:7443/health' }), () => [7443]);
     const proxy = await startPluginEgress(addresses, 'tcp', vi.fn());
     cleanups.push(proxy.close);
-    network.lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }, { address: '::ffff:127.0.0.2', family: 6 }]);
+    network.lookup.mockImplementation(async name => {
+      if (name === 'metadata.example') return [{ address: '169.254.169.254', family: 4 }];
+      if (name === 'local.example') return [{ address: '127.0.0.1', family: 4 }];
+      return [{ address: '93.184.216.34', family: 4 }, { address: '::ffff:127.0.0.2', family: 6 }];
+    });
 
     for (const endpoint of [
       'http://localhost./', 'http://127.9.8.7/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/',
       'http://[fe80::1]/', 'http://169.254.169.254/', 'http://10.20.30.40/', 'http://[fc00::1]/',
       'http://allowed.example:7443/', 'http://outside.example/', 'http://eu.gateway.example/',
+      'http://metadata.example/health', 'http://local.example:7443/health',
     ]) {
       expect((await through(proxy, endpoint)).status, endpoint).toBe(403);
     }
@@ -70,7 +79,7 @@ describe('isolated plugin egress', () => {
       socket.destroy();
       expect(reply.statusCode).toBe(403);
     });
-    expect(network.lookup.mock.calls).toEqual([['eu.gateway.example', { all: true }]]);
+    expect(network.lookup.mock.calls).toEqual(['eu.gateway.example', 'metadata.example', 'local.example'].map(name => [name, { all: true }]));
     expect(network.dial).not.toHaveBeenCalled();
   });
 
@@ -99,27 +108,46 @@ describe('isolated plugin egress', () => {
     }
     const originPort = (origin.address() as AddressInfo).port;
     const echoPort = (echo.address() as AddressInfo).port;
-    const addresses = new SourceAddresses({ settings: [{ kind: 'text', key: 'endpoint', label: 'Endpoint' }] },
-      () => ({ endpoint: `http://api.example:${originPort}/v1` }));
+    const webhook = `http://api.example:${originPort}/webhook?token=fixture`;
+    const addresses = new SourceAddresses({
+      settings: [
+        { kind: 'text', key: 'endpoint', label: 'Endpoint' },
+        { kind: 'text', key: 'tunnel', label: 'Tunnel' },
+      ],
+    }, () => ({ endpoint: webhook, tunnel: `https://tunnel.example:${echoPort}/service` }));
     const proxy = await startPluginEgress(addresses, 'unix', vi.fn());
     cleanups.push(proxy.close);
     expect((await stat(dirname(proxy.socketPath!))).mode & 0o777).toBe(0o700);
-    network.lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+    network.lookup.mockImplementation(async name => [{ address: name === 'profile.example' ? '93.184.216.34' : '10.20.30.40', family: 4 }]);
 
     expect((await through(proxy, 'http://outside.example/')).status).toBe(403);
-    const result = await through(proxy, `http://api.example:${originPort}/models?q=a`, {
+    expect((await through(proxy, `http://api.example:${echoPort}/webhook`)).status).toBe(403);
+    const result = await through(proxy, webhook, {
       method: 'POST',
       headers: { connection: 'x-private-hop', 'x-private-hop': 'remove', 'proxy-authorization': 'remove', host: 'ignored.example' },
     }, 'body');
     expect(result.status).toBe(200);
     expect(result.body).toBe('ok');
     expect(captured).toEqual({
-      path: '/models?q=a',
+      path: '/webhook?token=fixture',
       host: `api.example:${originPort}`,
       proxyAuth: undefined,
       privateHop: undefined,
       body: 'body',
     });
+
+    const tunnelRequest = request({ socketPath: proxy.socketPath!, method: 'CONNECT', path: `tunnel.example:${echoPort}`, agent: false });
+    const connected = once(tunnelRequest, 'connect');
+    tunnelRequest.end();
+    const [tunnelReply, tunnelSocket] = await connected;
+    try {
+      expect(tunnelReply.statusCode).toBe(200);
+      const echoed = once(tunnelSocket, 'data');
+      tunnelSocket.write('configured tunnel');
+      expect((await echoed)[0].toString()).toBe('configured tunnel');
+    } finally {
+      tunnelSocket.destroy();
+    }
 
     const client = new Socket();
     cleanups.push(async () => { client.destroy(); });
@@ -144,7 +172,11 @@ describe('isolated plugin egress', () => {
       client.write('still granted');
       expect((await echo)[0].toString()).toBe('still granted');
     });
-    expect(network.dial.mock.calls).toEqual([[{ host: '93.184.216.34', port: originPort }], [{ host: '93.184.216.34', port: echoPort }]]);
+    expect(network.dial.mock.calls).toEqual([
+      [{ host: '10.20.30.40', port: originPort }],
+      [{ host: '10.20.30.40', port: echoPort }],
+      [{ host: '93.184.216.34', port: echoPort }],
+    ]);
     await closed;
     expect((await through(proxy, `http://profile.example:${echoPort}/`)).status).toBe(403);
     await proxy.close();

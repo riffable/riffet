@@ -788,7 +788,8 @@ export class BackendCatalog {
       if (!modelSourceProvider(source)) throw new AppError('INVALID_BACKEND_PROFILE', 'This model source is not available on this server');
       const consumes = driver.traits?.consumesProtocols ?? [];
       if (!consumes.length) throw new AppError('INVALID_BACKEND_PROFILE', 'This backend does not support a model source');
-      const config: Record<string, unknown> = { modelSource: source, ...(apiKey ? { apiKey } : {}), ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
+      const config: Record<string, unknown> = { modelSource: source, ...(input.apiEndpoint ? { apiEndpoint: validateNativeProfileEndpoint(input.apiEndpoint, 'apiEndpoint') } : {}) };
+      if (apiKey || input.apiKey !== undefined) config.apiKey = apiKey ?? null;
       try {
         const models = await sourceCatalog(source, consumes, { form: config });
         return models.map(model => ({ ...model, value: normalize(model.value) }));

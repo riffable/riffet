@@ -2,7 +2,7 @@ import type { AppSettings, AuxiliaryModelOption, AuxiliaryModelPurpose, Auxiliar
 import { driverGatewayOf, type NativeBackendProfileConfig } from '../backends/types.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint, localCatalogDeclaration } from '../backends/shared/model-source.js';
+import { configuredCatalogDeclaration, launchSource, modelSourceOf, prepareSource, sourceCatalog, sourceEndpoint } from '../backends/shared/model-source.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { AUXILIARY_MODEL_BACKENDS, complete, gatewayEfforts, GatewayHttpError, gatewayModelId, gatewayProtocol, isNativeModelAlias, streamComplete, type CompletionMetrics, type GatewayEndpoint, type GatewayProtocol } from './gateway.js';
 import type { AuxiliaryCallRecorder } from './telemetry.js';
@@ -167,13 +167,13 @@ async function readAuxiliaryCatalog(profile: NativeBackendProfileConfig, backend
   const source = modelSourceOf(profile.config);
   const protocol = gatewayProtocol(backendId);
   const timeoutMs = 5_000;
-  if (source && protocol && localCatalogDeclaration(source, profile.config)) {
+  if (source && protocol && configuredCatalogDeclaration(source, profile.config.apiEndpoint)) {
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     return await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile, signal);
   }
   const endpoint = await profileModelEndpoint({ backendId, profileId: profile.id, model: '' }, profile, options.signal, { bypassAuthCache: true });
-  if (source && localCatalogDeclaration(source, { apiEndpoint: endpoint.baseUrl })) {
+  if (source && configuredCatalogDeclaration(source, endpoint.baseUrl)?.loopback) {
     // A resolved/default address is not the user's authorization to contact a local service.
     throw new Error('Local model catalog address rejected. Enter the gateway address in the profile.');
   }

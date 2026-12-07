@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
 import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
-import type { PluginHost, ProjectContext } from '@riffet/plugin-api';
+import type { PluginHost, ProjectContext, SourceOverrides } from '@riffet/plugin-api';
 import { AppError } from '../errors.js';
+import { configuredGatewayUrl, matchesConfiguredGateway } from '../backends/shared/configured-gateway.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
 import { readBoundedResponseText } from '../backends/shared/local-gateway-catalog.js';
@@ -84,13 +85,10 @@ function gatewayTextRequest(value: unknown): { url: URL; headers: Record<string,
   return { url, headers: sent, timeoutMs: boundedTimeout, maxBytes: boundedBytes };
 }
 
-async function fetchCatalog(addresses: SourceAddresses, url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
-  if (url.username || url.password) throw new AddressRefused('a gateway URL cannot contain credentials');
-  const grant = addresses.temporaryGrant(url);
-  const requestSignal = grant ? AbortSignal.any([signal, grant]) : signal;
-  const connectSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(budget.connectMs)]);
-  const hosts = await addresses.resolveEgress(url, connectSignal);
-  return getPinnedCatalog(url, hosts, headers, requestSignal, connectSignal);
+interface GatewayCall {
+  endpoint?: URL;
+  settings: readonly URL[];
+  signal: AbortSignal;
 }
 
 /**
@@ -101,6 +99,7 @@ async function fetchCatalog(addresses: SourceAddresses, url: URL, headers: Recor
  */
 export class HostService {
   private readonly handles = new Map<string, ProjectContext>();
+  private readonly gatewayCalls = new Map<string, GatewayCall>();
   private readonly closed = new AbortController();
   private fetching = 0;
 
@@ -193,6 +192,36 @@ export class HostService {
     finally { this.handles.delete(handle); }
   }
 
+  /** The child runtime forwards this handle only from the associated model-source call. */
+  async withGateway<T>(overrides: SourceOverrides, run: (gatewayCall: string) => Promise<T>): Promise<T> {
+    const endpoint = overrides.apiEndpoint === undefined ? undefined : configuredGatewayUrl(overrides.apiEndpoint);
+    if (overrides.apiEndpoint !== undefined && !endpoint) {
+      throw new AppError('PLUGIN_ADDRESS_REFUSED', 'The provider address must be an HTTP or HTTPS URL without credentials, query or fragment', 403);
+    }
+    const handle = randomBytes(16).toString('hex');
+    const controller = new AbortController();
+    this.gatewayCalls.set(handle, { endpoint, settings: endpoint ? [] : this.addresses.configuredSettings(), signal: controller.signal });
+    try { return await run(handle); }
+    finally {
+      this.gatewayCalls.delete(handle);
+      controller.abort();
+    }
+  }
+
+  private async fetchGateway(url: URL, headers: Record<string, string>, signal: AbortSignal, handle: unknown, initialUrl = url): Promise<Response> {
+    if (url.username || url.password || url.hash) throw new AddressRefused('a gateway URL cannot contain credentials or fragment');
+    const call = typeof handle === 'string' ? this.gatewayCalls.get(handle) : undefined;
+    if (handle !== undefined && !call) throw new AddressRefused('the model provider call has ended');
+    const endpoint = call?.endpoint ?? call?.settings.find(setting => matchesConfiguredGateway(setting, initialUrl));
+    const requestSignal = call ? AbortSignal.any([signal, call.signal]) : signal;
+    if (endpoint) return this.addresses.fetchConfigured(endpoint, url, headers, requestSignal);
+    const grant = this.addresses.temporaryGrant(url);
+    const effectiveSignal = grant ? AbortSignal.any([requestSignal, grant]) : requestSignal;
+    const connectSignal = AbortSignal.any([effectiveSignal, AbortSignal.timeout(budget.connectMs)]);
+    const hosts = await this.addresses.resolveEgress(url, connectSignal);
+    return getPinnedCatalog(url, hosts, headers, effectiveSignal, connectSignal);
+  }
+
   private project(params: Record<string, unknown>): { project: ProjectContext; path: string } {
     const project = typeof params.handle === 'string' ? this.handles.get(params.handle) : undefined;
     if (!project) throw new AppError('PLUGIN_HANDLE_INVALID', 'That project handle is not valid', 403);
@@ -226,8 +255,12 @@ export class HostService {
         if (this.fetching >= MAX_FETCHES) throw new AppError('PLUGIN_HOST_BUSY', 'Too many model catalog requests at once', 429);
         this.fetching++;
         try {
-          return await fetchGatewayModels({ ...request, signal: this.closed.signal },
-            (url, { headers, signal }) => fetchCatalog(this.addresses, url, headers, signal));
+          let initialUrl: URL | undefined;
+          return await fetchGatewayModels({ ...request, signal: this.closed.signal }, (url, { headers, signal }) => {
+            // Redirects stay within the gateway authorized for this catalog request, even when the plugin has several settings.
+            initialUrl ??= url;
+            return this.fetchGateway(url, headers, signal, params.gatewayCall, initialUrl);
+          });
         } catch (error) {
           if (error instanceof AddressRefused) throw new AppError('PLUGIN_ADDRESS_REFUSED', error.message, 403);
           if (error instanceof AddressLookupBusy) throw new AppError('PLUGIN_HOST_BUSY', error.message, 429);
@@ -241,12 +274,7 @@ export class HostService {
         this.fetching++;
         try {
           const requestSignal = AbortSignal.any([this.closed.signal, AbortSignal.timeout(request.timeoutMs)]);
-          const connectSignal = AbortSignal.any([requestSignal, AbortSignal.timeout(budget.connectMs)]);
-          const localHosts = this.addresses.resolveLocalFetch(request.url);
-          const grant = localHosts ? undefined : this.addresses.temporaryGrant(request.url);
-          const effectiveSignal = grant ? AbortSignal.any([requestSignal, grant]) : requestSignal;
-          const hosts = localHosts ?? await this.addresses.resolveEgress(request.url, connectSignal);
-          const response = await getPinnedCatalog(request.url, hosts, request.headers, effectiveSignal, connectSignal);
+          const response = await this.fetchGateway(request.url, request.headers, requestSignal, params.gatewayCall);
           if (response.status >= 300 && response.status < 400) {
             await response.body?.cancel().catch(() => undefined);
             throw new AddressRefused('Gateway redirects are not allowed');

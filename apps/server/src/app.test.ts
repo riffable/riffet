@@ -22,6 +22,7 @@ import { NativeEventLog } from './journal/native-log.js';
 import { JournalSessionDeleted, laneKey } from './journal/journal.js';
 import { SessionReferenceService } from './context-references/service.js';
 import * as imageOcr from './previews/image-ocr.js';
+import * as networkDial from './backends/shared/network-dial.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -1579,27 +1580,38 @@ describe('app route surface after ACP removal', () => {
     expect((await call('GET', '/api/backends/codex/profiles')).statusCode).toBe(200);
   });
 
-  it('reads an explicitly configured loopback catalog from the form and saved profile without calling the adapter', async () => {
+  it('reads the configured gateway catalog from the form and saved profile using the matching key', async () => {
     const requests: Array<[string | undefined, string | undefined, string | undefined]> = [];
     const gateway = createServer((request, response) => {
       requests.push([request.method, request.url, request.headers.authorization]);
+      if (request.url === '/same-root/v1/models') return response.writeHead(302, { location: 'models/' }).end();
       if (request.url === '/redirect/v1/models') return response.writeHead(302, { location: '/other' }).end();
-      if (request.url === '/private/v1/models') return response.writeHead(403).end('private server details');
+      if (request.url === '/private/v1/models' && request.headers.authorization !== 'Bearer fixture-default-key') {
+        return response.writeHead(403).end('private server details');
+      }
+      if (request.url === '/other-private/v1/models') return response.writeHead(401).end('private server details');
       response.end(JSON.stringify({ data: [{ id: 'fixture-model', context_length: 4096, supported_reasoning_levels: ['low', 'high'] }] }));
     });
     await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
     cleanups.push(() => new Promise<void>(resolve => gateway.close(() => resolve())));
     const address = gateway.address();
     if (!address || typeof address === 'string') throw new Error('Missing fixture port');
-    const root = `http://127.0.0.1:${address.port}`;
+    const root = `http://gateway.test:${address.port}`;
+    const lookup = vi.spyOn(networkDial, 'lookupHost').mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+    cleanups.push(async () => { lookup.mockRestore(); });
     const modelSource = 'fixture.gateway.models';
-    const pluginCall = vi.fn(() => { throw new Error('Unexpected adapter call'); });
+    const prepare = vi.fn();
+    const resolve = vi.fn(() => ({
+      endpoints: { 'openai-responses': { baseUrl: root + '/private/v1' } },
+      credential: { kind: 'static' as const, key: 'fixture-default-key' },
+    }));
+    const catalog = vi.fn(() => { throw new Error('Unexpected adapter catalog call'); });
     const plugin: Plugin = {
       manifest: { id: 'fixture.gateway', vendor: 'Fixture', name: 'Gateway', apiVersion: 1, defaultEnabled: true,
         contributes: { modelSources: [{ id: modelSource, title: { en: 'Gateway' }, role: 'adapter',
           protocols: ['openai-responses'], standardCatalog: { reasoningLevels: true } }] } },
       activate: () => ({ modelSources: [{ id: modelSource, role: 'adapter', label: 'Gateway', protocols: ['openai-responses'],
-        prepare: pluginCall, resolve: pluginCall, catalog: pluginCall }] }),
+        prepare, resolve, catalog }] }),
     };
     const { app, call, nativeBackends, projectDir, store } = await boot(undefined, undefined, [plugin]);
     const project = store.createProject(projectDir, 'Local catalog');
@@ -1615,16 +1627,41 @@ describe('app route surface after ACP removal', () => {
     expect(await listAuxiliaryModels(id => id === 'codex' ? [saved] : [])).toMatchObject([{ model: 'fixture-model' }]);
     await expect(nativeBackends.catalog.listModels(driver, project, { ...saved, id: 'driver-default' })).rejects.toThrow(/address rejected/i);
     expect((await probe({ profileId: 'fixture', apiEndpoint: root + '/changed' })).json().models).toMatchObject(models);
-    expect((await probe({ ...profile, apiEndpoint: root + '/redirect' })).json().error.message).toMatch(/redirect/i);
-    expect((await probe({ ...profile, apiEndpoint: root + '/private' })).json().error.message).toBe('Local model catalog authentication failed. Check the API key.');
+    expect((await probe({ ...profile, apiEndpoint: root + '/same-root' })).json().models).toMatchObject(models);
+    expect((await probe({ ...profile, apiEndpoint: root + '/redirect' })).json().error.message).toMatch(/outside the configured provider address/i);
+    expect((await probe({ ...profile, apiEndpoint: root + '/private' })).json().error.message).toBe('Model catalog authentication failed. Check the API key.');
     expect((await probe({ profileId: 'fixture', apiEndpoint: profile.apiEndpoint, apiKey: null })).json().models).toMatchObject(models);
     const ownAddress = await app.listen({ host: '127.0.0.1', port: 0 });
     expect((await probe({ ...profile, apiEndpoint: ownAddress })).json().error.message).toMatch(/port belongs to Riffet/);
-    expect(pluginCall).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
     expect(requests).toEqual([
       ...Array(3).fill(['GET', '/prefix/v1/models', 'Bearer fixture-key']),
-      ['GET', '/changed/v1/models', undefined], ['GET', '/redirect/v1/models', 'Bearer fixture-key'],
+      ['GET', '/changed/v1/models', undefined],
+      ['GET', '/same-root/v1/models', 'Bearer fixture-key'], ['GET', '/same-root/v1/models/', 'Bearer fixture-key'],
+      ['GET', '/redirect/v1/models', 'Bearer fixture-key'],
       ['GET', '/private/v1/models', 'Bearer fixture-key'], ['GET', '/prefix/v1/models', undefined],
+    ]);
+
+    requests.length = 0;
+    const privateEndpoint = root + '/private';
+    const authFailure = 'Model catalog authentication failed. Check the API key.';
+    expect((await probe({ apiEndpoint: privateEndpoint, apiKey: null })).json().error.message).toBe(authFailure);
+    expect(resolve).not.toHaveBeenCalled();
+    expect((await probe({ apiEndpoint: root + '/other-private' })).json().error.message).toBe(authFailure);
+    expect((await probe({ apiEndpoint: privateEndpoint })).json().models).toMatchObject(models);
+    expect((await call('POST', '/api/backends/codex/profiles', {
+      modelSource, apiEndpoint: privateEndpoint, executable: '/nonexistent/fixture-codex', id: 'default-key', name: 'Default key',
+    })).statusCode).toBe(200);
+    expect((await call('GET', `/api/backends/codex/catalog?projectId=${project.id}&profileId=default-key&allModels=1`)).json().models).toMatchObject(models);
+    expect(prepare.mock.calls).toEqual([[{}], [{}], [{}]]);
+    expect(resolve.mock.calls).toEqual([[{}], [{}], [{}]]);
+    expect(catalog).not.toHaveBeenCalled();
+    expect(requests).toEqual([
+      ['GET', '/private/v1/models', undefined],
+      ['GET', '/other-private/v1/models', undefined],
+      ['GET', '/private/v1/models', undefined], ['GET', '/private/v1/models', 'Bearer fixture-default-key'],
+      ['GET', '/private/v1/models', undefined], ['GET', '/private/v1/models', 'Bearer fixture-default-key'],
     ]);
   });
 

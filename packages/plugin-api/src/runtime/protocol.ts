@@ -19,8 +19,8 @@ export type RpcMessage = RpcRequest | RpcResponse;
 export type ChildToHost = {
   'host.secrets.set': { params: { name: string; value: string | null }; result: null };
   'host.invalidateModelCatalogs': { params: Record<string, never>; result: null };
-  'host.gateway.fetchModels': { params: { request: Omit<GatewayModelsRequest, 'signal' | 'select'> }; result: ModelInfo[] };
-  'host.gateway.fetchText': { params: { request: Omit<GatewayTextRequest, 'signal'> }; result: GatewayTextResponse };
+  'host.gateway.fetchModels': { params: { request: Omit<GatewayModelsRequest, 'signal' | 'select'>; gatewayCall?: string }; result: ModelInfo[] };
+  'host.gateway.fetchText': { params: { request: Omit<GatewayTextRequest, 'signal'>; gatewayCall?: string }; result: GatewayTextResponse };
   /** `handle` names the project the call being served was made for; it is valid until that call ends. */
   'project.exists': { params: { handle: string; path: string }; result: boolean };
   'project.readText': { params: { handle: string; path: string; maxBytes: number }; result: string | null };
@@ -79,10 +79,10 @@ export type HostToChild = {
   'page.read': { params: { locale: string; path?: string }; result: unknown };
   'page.run': { params: { locale: string; path?: string; action: string; item?: string }; result: { message?: string } };
   'page.set': { params: { locale: string; path?: string; key: string; value: string | null }; result: { message?: string } };
-  /** `protocol` is absent from a host older than it; `backend` from one asking for a protocol without an older name. */
-  'modelSource.catalog': { params: { id: string; backend?: ModelSourceBackend; overrides: SourceOverrides; protocol?: GatewayProtocol }; result: ModelInfo[] };
+  /** `gatewayCall` identifies the active call authorizing the configured gateway. Older hosts omit it. */
+  'modelSource.catalog': { params: { id: string; backend?: ModelSourceBackend; overrides: SourceOverrides; protocol?: GatewayProtocol; gatewayCall?: string }; result: ModelInfo[] };
   'modelSource.prepare': { params: { id: string; overrides: SourceOverrides }; result: ResolvedSource };
-  'modelSource.usage': { params: { id: string; overrides: SourceOverrides }; result: NativeBackendUsage };
+  'modelSource.usage': { params: { id: string; overrides: SourceOverrides; gatewayCall?: string }; result: NativeBackendUsage };
   'task.detect': { params: { provider: string; project: ProjectCall }; result: boolean };
   'task.actions': { params: { provider: string; project: ProjectCall }; result: TaskActionSpec[] };
   'task.plan': { params: { provider: string; action: string; taskParams: TaskParams; project: ProjectCall }; result: TaskPlan };

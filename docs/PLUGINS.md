@@ -317,7 +317,7 @@ Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 c
 | 范围 | 隔离安装的服务端代码 |
 | --- | --- |
 | 文件、进程 | Node 只读运行时、包与自己的状态目录，只写状态目录。子进程、Worker、原生扩展、WASI 与 Inspector 均无授权。macOS 限制进程只能给自己发信号，Linux 使用独立 PID 命名空间。 |
-| 网络 | 持有 `network` 才有宿主 HTTP(S) 代理。可用 Node 内置 `fetch` 或遵循代理环境变量的客户端。代理与 `gateway.fetchModels` 只连接公网地址，拒绝 Riffet 服务端口。声明的模型源 hosts 和用户端点限制可达主机。 |
+| 网络 | 持有 `network` 才有宿主 HTTP(S) 代理。可用 Node 内置 `fetch` 或遵循代理环境变量的客户端。在该插件的文本设置中保存 HTTP(S) 服务地址后，代理可连接这个主机和端口，包括内网和本机服务。其他目标继续按公网规则检查。读取提供商目录或额度时，宿主可代为连接用户配置的公网、内网或本机网关。授权只在这次调用期间生效。 |
 | 资源 | V8 老生代堆上限 256 MiB。Linux 用户级 systemd scope 可用时另限 512 MiB 内存和一个 CPU 的时间。 |
 | 沙箱不可用 | 激活返回 `PLUGIN_ISOLATION_UNAVAILABLE`。管理员显式设置 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 可只用 Node 权限模型运行，插件状态和 doctor 持续显示警告。此模式允许原生网络连接绕开代理。 |
 

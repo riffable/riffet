@@ -10,6 +10,7 @@
 // the server's on stdin, this process's on stdout (packages/plugin-api/src/runtime/protocol.ts). The package's
 // own writes to stdout (`console.log`) go to stderr, which the server keeps only as the last lines of a failure.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { pathToFileURL } from 'node:url';
 import { connect, createServer } from 'node:net';
 
@@ -53,6 +54,7 @@ const flows = new Map();
 const running = new Set();
 /** Query cancellation addresses the request on this pipe, not the manifest's query id. */
 const runningQueries = new Map();
+const gatewayCalls = new AsyncLocalStorage();
 
 const describe = error => (error instanceof Error && error.message ? error.message : String(error));
 const failure = error => ({
@@ -121,12 +123,12 @@ const host = {
     fetchModels(request) {
       if (typeof request?.select === 'function') return Promise.reject(unsupported('gateway.fetchModels with select'));
       const { signal: _signal, select: _select, ...plain } = request ?? {};
-      return call('host.gateway.fetchModels', { request: plain });
+      return call('host.gateway.fetchModels', { request: plain, gatewayCall: gatewayCalls.getStore() });
     },
     fetchText(request) {
       if (request?.signal?.aborted) return Promise.reject(request.signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
       const { signal: _signal, ...plain } = request ?? {};
-      return call('host.gateway.fetchText', { request: plain });
+      return call('host.gateway.fetchText', { request: plain, gatewayCall: gatewayCalls.getStore() });
     },
     baseUrl: gatewayBaseUrl,
     rootUrl: gatewayRootUrl,
@@ -289,10 +291,10 @@ const handlers = {
     return (await page.set(pageContext(locale, path), key, value)) ?? {};
   },
 
-  'modelSource.catalog'({ id, backend, overrides, protocol }) {
+  'modelSource.catalog'({ id, backend, overrides, protocol, gatewayCall }) {
     const source = sourceOf(id);
     if (!source) throw new Error(`no model source ${id}`);
-    return source.catalog(backend, overrides, protocol);
+    return gatewayCalls.run(gatewayCall, () => source.catalog(backend, overrides, protocol));
   },
   async 'modelSource.prepare'({ id, overrides }) {
     const source = sourceOf(id);
@@ -300,10 +302,10 @@ const handlers = {
     await source.prepare?.(overrides);
     return JSON.parse(JSON.stringify(source.resolve(overrides) ?? {}));
   },
-  'modelSource.usage'({ id, overrides }) {
+  'modelSource.usage'({ id, overrides, gatewayCall }) {
     const source = sourceOf(id);
     if (!source || typeof source.usage !== 'function') throw new Error(`no usage provider for model source ${id}`);
-    return source.usage(overrides);
+    return gatewayCalls.run(gatewayCall, () => source.usage(overrides));
   },
 
   'avatar.generate'({ id, request }) { return avatarStyleOf(id).generate(request); },

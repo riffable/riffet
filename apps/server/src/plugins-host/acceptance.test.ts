@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type AppearanceCatalog, type PluginDescriptor, type PluginsResponse } from '../../../../packages/contracts/src/index.js';
 import { packPlugin, tarball } from '../../../../scripts/pack-plugin.js';
 import { readDirectory } from './archive.js';
-import { SourceAddresses } from './addresses.js';
 import { createApp } from '../app.js';
 
 // Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
@@ -66,7 +65,7 @@ async function variant(sample: string, version: string, files: Record<string, st
 const sample = async (name: string) => (await packPlugin(join(examples, name))).archive;
 const palettesOf = (catalog: AppearanceCatalog) => catalog.palettes.filter(item => item.plugin === 'example.graphite-theme');
 
-/** A model server bound to loopback. The test resolver supplies its IP for the configured gateway name. */
+/** A model server the installed sample can reach through its configured gateway address. */
 async function gateway(): Promise<{ url: string; asked: string[] }> {
   const asked: string[] = [];
   const server: Server = createServer((request, response) => {
@@ -75,14 +74,7 @@ async function gateway(): Promise<{ url: string; asked: string[] }> {
   }).listen(0, '127.0.0.1');
   await new Promise(done => server.once('listening', done));
   cleanups.push(() => new Promise(done => server.close(done)));
-  const origin = `http://gateway.example:${(server.address() as { port: number }).port}`;
-  const resolveEgress = SourceAddresses.prototype.resolveEgress;
-  vi.spyOn(SourceAddresses.prototype, 'resolveEgress').mockImplementation(async function (this: SourceAddresses, target: URL, signal: AbortSignal) {
-    if (target.origin !== origin) return resolveEgress.call(this, target, signal);
-    this.checkFetch(target);
-    return ['127.0.0.1'];
-  });
-  return { url: origin, asked };
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, asked };
 }
 
 describe('the sample packages, installed through the HTTP API', () => {
