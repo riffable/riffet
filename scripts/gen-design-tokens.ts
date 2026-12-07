@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, MOTION_EASING, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_CORNER_STYLES, type CornerStyleRadii } from '../packages/contracts/src/interface-styles.js';
-import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_NEW_SESSION_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SKY, MOBILE_SKY_LAYOUT, MOBILE_PLACE, MOBILE_PLACE_LAYOUT, MOBILE_SHARED_MOTION, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type PlaceGlowLayer, type MobileTextStyle, type Oklch, type SkyKeyframe } from '../packages/contracts/src/mobile-styles.js';
+import { IOS_NATIVE_OVERRIDES, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_NEW_SESSION_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SKY, MOBILE_SKY_LAYOUT, MOBILE_PLACE, MOBILE_PLACE_LAYOUT, MOBILE_SHARED_MOTION, MOBILE_TAB_BAR, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type PlaceGlowLayer, type MobileTextStyle, type Oklch, type SkyKeyframe } from '../packages/contracts/src/mobile-styles.js';
 import { THEME_DIMENSION_BOUNDS, THEME_MOTION_BOUNDS } from '../packages/contracts/src/theme-design.js';
 
 /**
@@ -153,6 +153,7 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     ...kPlace('PlaceLightGlow', MOBILE_PLACE.light.lights), ...kPlace('PlaceDarkGlow', MOBILE_PLACE.dark.lights),
     ...kPlace('PlaceLightMini', MOBILE_PLACE.light.mini), ...kPlace('PlaceDarkMini', MOBILE_PLACE.dark.mini),
     ...kNumbers('Place', MOBILE_PLACE_LAYOUT),
+    ...kNumbers('TabBar', MOBILE_TAB_BAR),
     '',
   ].join('\n'),
   'apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift': (text, file) => {

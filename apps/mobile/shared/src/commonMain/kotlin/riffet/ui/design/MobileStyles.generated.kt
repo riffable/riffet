@@ -311,3 +311,4 @@ internal const val PlaceCardColumns = 3f
 internal const val PlaceCardRing = 1.5f
 internal const val PlaceCardRingGap = 2f
 internal const val PlaceMaxMarks = 5f
+internal const val TabBarFaceInset = 4f

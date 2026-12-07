@@ -185,7 +185,14 @@ internal val LocalTabDockInset = compositionLocalOf { 0.dp }
  * [hang] is how far, in px, read while laying out: the bar's height, less what the keyboard has risen past.
  */
 @Stable
-internal class TabDockMerge(val hang: androidx.compose.ui.unit.Density.() -> Int)
+internal class TabDockMerge(
+    val hang: androidx.compose.ui.unit.Density.() -> Int,
+    /** The card's lower corners: concentric with the selected tab's face, which sits `TabBarFaceInset` inside them. */
+    val lowerRadius: androidx.compose.ui.unit.Dp,
+) {
+    /** The merged card's outline: the composer's corners on top, [lowerRadius] below. */
+    fun shape(radius: androidx.compose.ui.unit.Dp) = RoundedCornerShape(topStart = radius, topEnd = radius, bottomStart = lowerRadius, bottomEnd = lowerRadius)
+}
 
 internal val LocalTabDockMerge = compositionLocalOf<TabDockMerge?> { null }
 
@@ -217,16 +224,21 @@ internal fun TabComposerDock(enabled: Boolean, merged: Boolean = false, content:
     if (merged) {
         // The composer stands on the bar's line, the bar under it: the page's room is the bar's, as on any tab.
         val ime = WindowInsets.ime
-        // The card runs a little past the bar's lower edge, so the selected tab's face has as much room under it as over it.
-        val panel = metrics.tabBarPanelHeight + metrics.controlInset * 2 / 3
-        val gap = (metrics.tabBarGap - metrics.controlInset * 2 / 3).coerceAtLeast(0.dp)
+        // The card ends with the bar's panel, so the selected tab's face is as far from its lower edge as from its sides,
+        // and the card stands as far above the gesture bar as the floating bar does.
+        val panel = metrics.tabBarPanelHeight
+        val gap = metrics.tabBarGap
         val merge = remember(ime, panel, gap) {
-            TabDockMerge {
-                // The bar stands on the window's bottom edge, gesture area included, as the keyboard does.
-                val rise = ime.getBottom(this)
-                // The card's lower edge stays put until the keyboard reaches it, then rides the keyboard's top.
-                (panel.roundToPx() + gap.roundToPx() - rise).coerceIn(0, panel.roundToPx())
-            }
+            TabDockMerge(
+                hang = {
+                    // The bar stands on the window's bottom edge, gesture area included, as the keyboard does.
+                    val rise = ime.getBottom(this)
+                    // The card's lower edge stays put until the keyboard reaches it, then rides the keyboard's top.
+                    (panel.roundToPx() + gap.roundToPx() - rise).coerceIn(0, panel.roundToPx())
+                },
+                // The face's radius (half its height) plus its inset: half the panel.
+                lowerRadius = panel / 2,
+            )
         }
         CompositionLocalProvider(LocalTabDockMerge provides if (enabled) merge else null, LocalTabDockInset provides 0.dp, content = content)
         return

@@ -615,7 +615,9 @@ internal fun ComposerCard(
     rememberResourceEnvironment()
     val stoppable = stopping || running || background > 0
     val stopDescription = if (stopping) L10n.uiText("activity.state.stopping") else if (running) stringResource(Res.string.composer_stop) else stringResource(Res.string.composer_stop_background)
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
+    // In a merged dock the lower corners follow the tab bar's face (`TabDockMerge.shape`).
+    val shape = riffet.ui.app.LocalTabDockMerge.current?.shape(LocalInterfaceStyle.current.composerRadius)
+        ?: RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
     var focused by remember { mutableStateOf(false) }

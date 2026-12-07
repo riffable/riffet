@@ -1,5 +1,6 @@
 package riffet.ui.design
 
+import androidx.compose.ui.graphics.CompositingStrategy
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.border
@@ -138,8 +139,13 @@ internal fun RiffetTabBar(
     Layout(
         content = {
             Box(Modifier
-                // The island's own surface, given up to the card it merges into.
-                .graphicsLayer { alpha = 1f - merge() }
+                // The island's own surface, given up to the card it merges into. The alpha goes on each draw rather than
+                // on an offscreen buffer: a buffer is only as big as the island, and while the merge is partial it cut the
+                // island's shadow into a rectangle.
+                .graphicsLayer {
+                    alpha = 1f - merge()
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 // The shared floating shadow and edge, as every floating surface has.
                 .floatingShadow(panelShape)
                 .clip(panelShape)
@@ -156,7 +162,7 @@ internal fun RiffetTabBar(
                     val full = geometry.full.toFloat()
                     if (full <= 0f || items.isEmpty()) return@drawBehind
                     val slot = full / items.size
-                    val inset = 4.dp.toPx()
+                    val inset = TabBarFaceInset.dp.toPx()
                     val leading = slot * pill() + slot / 2f
                     val centre = if (layoutDirection == LayoutDirection.Rtl) full - leading else leading
                     val shift = (centre - size.width / 2f) * fold()
@@ -201,7 +207,7 @@ internal fun RiffetTabBar(
                                 .selectable(on, enabled = on || !folded, role = Role.Tab, interactionSource = source, indication = null,
                                     onClick = { if (folded) onUnfold() else if (on) onReselect() else onSelect(index) }), contentAlignment = Alignment.Center) {
                                 // Equal slot insets keep each end face concentric with the outer capsule.
-                                Box(Modifier.fillMaxSize().padding(4.dp)
+                                Box(Modifier.fillMaxSize().padding(TabBarFaceInset.dp)
                                     .clip(faceShape)
                                     .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, faceShape) else Modifier)
                                     .indication(source, androidx.compose.foundation.LocalIndication.current), contentAlignment = Alignment.Center) {
@@ -240,10 +246,11 @@ internal fun RiffetTabBar(
                 )
                 val rectTopLeft = Offset(0f, top)
                 val rectSize = Size(size.width, bottom - top)
-                // The composer's card ends a little under the panel (`TabComposerDock`); the fade starts there.
-                val below = (size.height - metrics.tabBarGap.toPx() + (metrics.controlInset * 2 / 3).toPx()).coerceAtMost(size.height)
+                // The composer's card ends with the panel (`TabComposerDock`); the fade starts there from nothing, so its
+                // top edge shows no step beside the card across the screen's width.
+                val below = size.height - metrics.tabBarGap.toPx()
                 val belowBrush = Brush.verticalGradient(
-                    0f to s.page.copy(alpha = 0.68f),
+                    0f to s.page.copy(alpha = 0f),
                     1f to s.page.copy(alpha = 0.96f),
                     startY = below,
                     endY = bottom,

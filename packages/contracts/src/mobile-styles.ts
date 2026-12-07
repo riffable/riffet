@@ -330,6 +330,14 @@ export const MOBILE_PLACE = {
 };
 
 /**
+ * The Android tab bar (mobile.md §1.1): the selected tab's face sits [faceInset] inside the panel on every side. Merged
+ * into a composer's card (团队 and 新会话 roots), the card's lower edge is the panel's, so the face is [faceInset] from
+ * the card's left, right and lower edges, and the card's lower corners are concentric with it: the face's radius plus
+ * [faceInset], half the panel's height.
+ */
+export const MOBILE_TAB_BAR = { faceInset: 4 } as const;
+
+/**
  * 画面's layout in dp on the 347 × 754 design frame. The hero block (server, name, branch, count, page dots) is
  * [heroHeight] tall and stands [heroGap] under the top bar on a [frameHeight] dp tall screen, as on the design frame; a taller
  * screen gives half its extra height to that gap and half to the gap above the dial (a shorter one takes it from both);

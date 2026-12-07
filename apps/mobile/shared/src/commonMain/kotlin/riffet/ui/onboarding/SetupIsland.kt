@@ -204,9 +204,9 @@ private fun ProjectBody(onPick: () -> Unit) {
 private fun SetupIsland(steps: List<Pair<String, StepState>>, body: @Composable () -> Unit) {
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
-    val shape = RoundedCornerShape(style.composerRadius)
     // In the merged dock the card runs on down behind the tab bar, as the composer it stands in for does.
     val dockMerge = riffet.ui.app.LocalTabDockMerge.current
+    val shape = dockMerge?.shape(style.composerRadius) ?: RoundedCornerShape(style.composerRadius)
     Column(
         Modifier.fillMaxWidth()
             .dockHangRoom(dockMerge)
