@@ -288,7 +288,7 @@ internal fun PickerSheetFrame(
     // Starts once the height is known, so the first frame is already off-screen and the slide
     // covers the sheet's whole height rather than a nudge.
     LaunchedEffect(sheetHeight > 0) {
-        if (sheetHeight > 0 && !closing) shown.animateTo(1f, motion.settle())
+        if (sheetHeight > 0 && !closing) shown.animateTo(1f, motion.settleFraction())
     }
     // Swipe-down to close. The sheet follows the finger from its header and any non-scrolling area
     // (`draggable`), and from a scrolled list once that list is back at its top (the nested-scroll

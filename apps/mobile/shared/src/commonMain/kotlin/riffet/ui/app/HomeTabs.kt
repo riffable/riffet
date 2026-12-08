@@ -525,7 +525,7 @@ internal fun HomeShell(
     // bar in the same pass as the page, so nothing waits a frame for it.
     // A page pushed inside a tab takes the bar's room at once (it is laid out full height from its
     // first frame), while the bar itself slides down out of the way over it, and back up on return.
-    val hidden = animateFloatAsState(if (barShown) 0f else 1f, motion.spatial(), label = "bar")
+    val hidden = animateFloatAsState(if (barShown) 0f else 1f, motion.spatialFraction(), label = "bar")
     val barComposed by remember { derivedStateOf { hidden.value < 1f } }
     // Beside a docked composer the bar is a disc until it is tapped; any touch elsewhere folds it again.
     var navOpen by remember { mutableStateOf(false) }
@@ -533,7 +533,7 @@ internal fun HomeShell(
     val folded = dock && !navOpen
     // The fold follows the pages: the docked tab's page coming into view folds the bar, leaving it
     // unfolds it, at the finger's pace. Opening the disc unfolds it on its own spring.
-    val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatial(), label = "dock")
+    val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatialFraction(), label = "dock")
     val latestPosition by rememberUpdatedState(position)
     val fold = remember(dockTab) {
         derivedStateOf {

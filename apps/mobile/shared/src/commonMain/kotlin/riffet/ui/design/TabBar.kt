@@ -123,7 +123,7 @@ internal fun RiffetTabBar(
     // The island's geometry is the same under every material; SOLID only swaps blur for a plain fill.
     val panelShape = RoundedCornerShape(50)
     val geometry = remember { BarGeometry() }
-    val spring = animateFloatAsState(selected.toFloat(), motion.spatial(), label = "tabPill")
+    val spring = animateFloatAsState(selected.toFloat(), motion.spatialFraction(), label = "tabPill")
     val pill: () -> Float = position ?: { spring.value }
     // Keep the selection pill translucent over live backdrop materials so blur and refraction show through.
     val faceBase = when {

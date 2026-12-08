@@ -222,7 +222,7 @@ internal fun SegmentedControl(
     // so it lines up with the fields above and below it.
     val inset = (trackHeight - thumbHeight) / 2
     val segmentShape = RoundedCornerShape(metrics.selectionRadius)
-    val position by animateFloatAsState(selected.toFloat(), motion.spatial(), label = "segment")
+    val position by animateFloatAsState(selected.toFloat(), motion.spatialFraction(), label = "segment")
     BoxWithConstraints(
         modifier
             .fillMaxWidth()

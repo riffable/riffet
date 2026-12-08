@@ -72,7 +72,7 @@ internal class SearchRevealState(open: Boolean, private val decay: DecayAnimatio
 
     // Critically damped at least: a spring that may ring would cross an end and stick there.
     private val stiffness = settle.stiffness
-    private val spring = spring<Float>(dampingRatio = maxOf(1f, settle.dampingRatio), stiffness = stiffness)
+    private val spring = spring(dampingRatio = maxOf(1f, settle.dampingRatio), stiffness = stiffness, visibilityThreshold = settle.visibilityThreshold)
 
     /** How much of the field shows on screen, 0–1. */
     fun visible(): Float = if (height <= 0f) fraction else ((height * fraction - scrolledInto()) / height).coerceIn(0f, 1f)
@@ -166,7 +166,7 @@ private const val E = 2.7182817f
 
 @Composable
 private fun rememberSearchRevealState(pinned: Boolean): SearchRevealState {
-    val settle = LocalRiffetMotion.current.settle<Float>()
+    val settle = LocalRiffetMotion.current.settleFraction()
     val decay = rememberSplineBasedDecay<Float>()
     val state = remember(decay) { SearchRevealState(open = pinned, decay = decay, settle = settle) }
     SideEffect { state.pinned = pinned }

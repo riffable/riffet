@@ -211,7 +211,9 @@ internal class PageBackState(private val scope: CoroutineScope, enterFromRight: 
                 if (!reduced) {
                     val value = Animatable(amount)
                     if (velocity == null) value.animateTo(target, tween(style.pageExitMillis, easing = motion.Standard)) { amount = this.value }
-                    else value.animateTo(target, motion.settle(), initialVelocity = velocity) { amount = this.value }
+                    // Back in place it lands on a fraction's threshold; leaving, the last percent is off the edge, and
+                    // the longer tail would only hold the pop and the page under it.
+                    else value.animateTo(target, if (target == 0f) motion.settleFraction() else motion.settle(), initialVelocity = velocity) { amount = this.value }
                 }
                 amount = target
                 after()

@@ -61,17 +61,17 @@ internal fun rememberDockUnfold(foldable: Boolean, focused: Boolean): () -> Floa
     LaunchedEffect(foldable, focused) {
         val up = ime.getBottom(density) > 0
         when {
-            !foldable -> own.animateTo(1f, motion.spatial())
+            !foldable -> own.animateTo(1f, motion.spatialFraction())
             !focused -> {
                 // Left with the keyboard still up, the fold goes down with it; with none, on the spring.
                 if (!up) following = false
-                own.animateTo(0f, motion.spatial())
+                own.animateTo(0f, motion.spatialFraction())
             }
             // Emptied while typing: the keyboard holds the tools open from here.
             up && following -> own.snapTo(0f)
             // Focus came from another field with the keyboard already up: nothing to ride.
             up -> {
-                own.animateTo(1f, motion.spatial())
+                own.animateTo(1f, motion.spatialFraction())
                 following = true
                 own.snapTo(0f)
             }
@@ -80,7 +80,7 @@ internal fun rememberDockUnfold(foldable: Boolean, focused: Boolean): () -> Floa
                 val wait = if (softKeyboardSeen) KNOWN_KEYBOARD_WAIT_MS else KEYBOARD_WAIT_MS
                 val arrived = withTimeoutOrNull(wait) { snapshotFlow { ime.getBottom(density) }.first { it > 0 } }
                 if (arrived == null) {
-                    own.animateTo(1f, motion.spatial())
+                    own.animateTo(1f, motion.spatialFraction())
                     // A keyboard that turns up after all takes the dock over once it holds the tools open by itself.
                     snapshotFlow { ime.getBottom(density) - bars.getBottom(density) >= span }.first { it }
                     own.snapTo(0f)

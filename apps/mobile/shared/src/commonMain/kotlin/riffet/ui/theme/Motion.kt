@@ -92,6 +92,20 @@ internal class RiffetMotion(
     /** Size and position changes the app starts. A hint of give, no visible bounce. */
     fun <T> spatial(): SpringSpec<T> = spring(dampingRatio = number("spatialDamping", 0.5f, 2f), stiffness = number("spatialStiffness", 50f, 5000f))
 
+    /**
+     * [settle] and [spatial] for a 0–1 fraction of a long distance: a sheet's height, a page's width, the tab bar's
+     * travel, the tab pill's index. A spring ends once it is within its visibility threshold of the target and jumps
+     * the rest. Compose's default threshold, 0.01, is meant for pixels: on a fraction it left 1 % of the distance to
+     * the last frame, so a sheet that had slowed to 4 px a frame landed with a 12 px jump. [FRACTION_THRESHOLD]
+     * leaves about a pixel across a phone's height.
+     */
+    fun settleFraction(): SpringSpec<Float> =
+        spring(number("settleDamping", 0.5f, 2f), number("settleStiffness", 50f, 5000f), visibilityThreshold = FRACTION_THRESHOLD)
+
+    /** See [settleFraction]. */
+    fun spatialFraction(): SpringSpec<Float> =
+        spring(number("spatialDamping", 0.5f, 2f), number("spatialStiffness", 50f, 5000f), visibilityThreshold = FRACTION_THRESHOLD)
+
     /** Alpha and colour. */
     fun <T> effects(): SpringSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = number("effectsStiffness", 50f, 5000f))
 
@@ -198,3 +212,6 @@ private val PremultipliedColor: TwoWayConverter<Color, AnimationVector4D> = TwoW
         )
     },
 )
+
+/** Where a spring over a 0–1 fraction counts as arrived ([RiffetMotion.settleFraction]): 1.2 px across 2400. */
+private const val FRACTION_THRESHOLD = 0.0005f

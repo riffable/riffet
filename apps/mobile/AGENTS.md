@@ -35,6 +35,7 @@ iPhone 的在 [iPhone 流畅度规范](../../docs/guide/ios-performance.md)，�
 - 跟着键盘动的尺寸在布局阶段读 `WindowInsets.ime`（见 `rememberDockUnfold`），不另起动画；聚焦时才出现的内容提前组合好，用 `Modifier.unfolded` 露出。
 - 随内容变大的工作（解析、diff、高亮、转义、解码）不在组合里做；行数可能过百的内容用 `LazyColumn` 并给有界高度，按最宽行对齐时量最长的几行定宽，不用 `IntrinsicSize.Max`。
 - 列表里的 WebView 等重量级视图等列表停下（`LocalListSettled`）再创建，先占住尺寸。
+- 0 到 1 的比例（面板高度、页宽、标签序号）上的弹簧用 `settleFraction()` / `spatialFraction()`：默认的可见阈值 0.01 是按像素定的，用在比例上会把最后 1% 的距离留到末帧一次跳完，面板落地时像卡了一下。
 - 按一份会整体换新的列表做 `remember` 键去算每一行，流式更新时每帧全部重算：按行键和对象身份记忆。
 - 横向手势只经窗口的横滑仲裁（`ui/gesture/HorizontalSwipes.kt`，规则见 [MOBILE.md](../../docs/MOBILE.md)「手势调度」）：要接横滑的表面加 `swipeSurface`，能横向滚动的子控件用 `riffetHorizontalScroll` / `horizontalSwipeChild`，暂时不接触摸的层用 `swallowTouches`。不自写横向拖动检测，也不从返回目标的类型推断谁能接横滑；新开一个弹窗窗口且里面有滑动返回时，在弹窗根上加 `horizontalSwipeArbiter()`。
 

@@ -147,7 +147,7 @@ internal fun TeamPanel(
             }
         }
     }
-    LaunchedEffect(Unit) { shown.animateTo(1f, motion.settle()) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, motion.settleFraction()) }
     LaunchedEffect(pageActive) { if (!pageActive) latestDismiss() }
     PageBackHandler(onBack = dismiss)
     // Choosing a member applies at once and then lets the panel leave.
