@@ -190,6 +190,13 @@ struct AgentSettings: View {
                 .buttonStyle(.plain)
                 .disabled(saving || loading || loadError != nil)
             }
+        } else if WebHandoff.isAvailable(workbench) {
+            // A plugin's Agent has no native provider editor: that page is frozen (docs/guide/mac-scope.md), the Web's takes any Agent.
+            SettingsBlock("提供商") {
+                SettingsNavigationRow(title: String(localized: "在 Web 中打开"), symbol: "arrow.up.right.square") {
+                    WebHandoff.open(.provider(agent: backend, profile: settings?.defaultsFor(agent: backend)?.profileId ?? "default"), in: workbench)
+                }
+            }
         }
     }
 
@@ -723,6 +730,8 @@ struct AgentProviderRow: View {
 /// A row that opens another page or sheet.
 struct SettingsNavigationRow: View {
     let title: String
+    /// `arrow.up.right.square` for a row that leaves the app.
+    var symbol = "chevron.right"
     let action: () -> Void
     @Environment(\.palette) private var palette
 
@@ -733,7 +742,7 @@ struct SettingsNavigationRow: View {
                     .font(.riffet(size: S(13)))
                     .foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
-                Image(icon: "chevron.right")
+                Image(icon: symbol)
                     .font(.riffet(size: S(10), weight: .semibold))
                     .foregroundStyle(palette.fg4)
             }

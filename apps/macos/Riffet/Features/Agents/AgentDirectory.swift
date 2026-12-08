@@ -134,22 +134,72 @@ func agentMarkColor(_ id: String, _ palette: Palette) -> Color? {
 
 func agentMarkColor(_ id: NativeBackendId, _ palette: Palette) -> Color? { agentMarkColor(backendWire(id), palette) }
 
-/// An Agent's mark: the built-in one when there is one, else the plugin's declared SF Symbol or a
-/// neutral glyph.
+/// An Agent's mark: the built-in one when there is one, else the plugin's declared icon drawn from its
+/// normalised paths (docs/design/plugin-clients.md §4.3), else its SF Symbol hint or a neutral glyph.
 struct AgentIcon: View {
     let id: String
     var size: CGFloat = 14
     var color: Color? = nil
 
     var body: some View {
-        if AgentMarkGlyphs.paths(for: id).isEmpty {
+        if !AgentMarkGlyphs.paths(for: id).isEmpty {
+            AgentMarkView(backend: id, size: size, color: color)
+        } else if let icon = PluginsStore.shared.agentIcons[id] {
+            PluginAgentMark(icon: icon, size: size, color: color ?? Color.primary)
+        } else {
             Image(icon: AgentDirectory.shared.symbol(id))
                 .font(.riffet(size: size * 0.85, weight: .medium))
                 .foregroundStyle(color ?? Color.primary)
                 .frame(width: size, height: size)
                 .accessibilityHidden(true)
-        } else {
-            AgentMarkView(backend: id, size: size, color: color)
+                .task(id: id) { await PluginsStore.shared.loadAgentIcon(id) }
         }
+    }
+}
+
+/// A plugin Agent's icon from `?format=paths`, fitted to its view box: fills as drawn, strokes at the constant icon width.
+private struct PluginAgentMark: View {
+    let icon: IconPaths
+    let size: CGFloat
+    let color: Color
+
+    /// foundations.md §8: icons keep a 1.25 stroke at every size.
+    private static let stroke: CGFloat = 1.25 // design-rules: allow the icon stroke of foundations.md §8
+
+    var body: some View {
+        Canvas { context, canvas in
+            let box = Self.viewBox(icon.viewBox)
+            let scale = min(canvas.width / box.width, canvas.height / box.height)
+            context.translateBy(x: (canvas.width - box.width * scale) / 2, y: (canvas.height - box.height * scale) / 2)
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: -box.minX, y: -box.minY)
+            let stroke = StrokeStyle(lineWidth: Self.stroke / scale, lineCap: .round, lineJoin: .round)
+            for part in icon.paths {
+                let path = Self.path(part)
+                if part.isFill { context.fill(path, with: .color(color)) } else { context.stroke(path, with: .color(color), style: stroke) }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private static func viewBox(_ raw: String) -> CGRect {
+        let values = raw.split(whereSeparator: { $0 == " " || $0 == "," }).compactMap { Double($0) }
+        guard values.count == 4, values[2] > 0, values[3] > 0 else { return CGRect(x: 0, y: 0, width: 24, height: 24) }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+
+    private static func path(_ part: IconPath_) -> Path {
+        var path = Path()
+        for segment in part.segments() {
+            switch onEnum(of: segment) {
+            case let .moveTo(p): path.move(to: CGPoint(x: p.x, y: p.y))
+            case let .lineTo(p): path.addLine(to: CGPoint(x: p.x, y: p.y))
+            case let .cubicTo(c): path.addCurve(to: CGPoint(x: c.x, y: c.y), control1: CGPoint(x: c.x1, y: c.y1), control2: CGPoint(x: c.x2, y: c.y2))
+            case let .quadTo(q): path.addQuadCurve(to: CGPoint(x: q.x, y: q.y), control: CGPoint(x: q.x1, y: q.y1))
+            case .close: path.closeSubpath()
+            }
+        }
+        return path
     }
 }
