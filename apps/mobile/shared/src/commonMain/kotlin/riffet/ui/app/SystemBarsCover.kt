@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -40,7 +41,13 @@ internal fun Modifier.coverSystemBars(bars: PaddingValues = systemBarsPadding(in
     val bottom = with(density) { bars.calculateBottomPadding().roundToPx() }
     val left = with(density) { bars.calculateLeftPadding(direction).roundToPx() }
     val right = with(density) { bars.calculateRightPadding(direction).roundToPx() }
-    return layout { measurable, constraints ->
+    // The same instance while the bars keep their size: a fresh `layout {}` never equals the last one, so every
+    // composable handed this modifier (the tab pager, each page) recomposed whenever its caller did.
+    return this then remember(top, bottom, left, right) { Modifier.coverSystemBars(top, bottom, left, right) }
+}
+
+private fun Modifier.coverSystemBars(top: Int, bottom: Int, left: Int, right: Int): Modifier =
+    layout { measurable, constraints ->
         // During a parent size transition an axis may be unbounded (Int.MAX_VALUE). Adding bar
         // insets to that sentinel overflows to a negative size, which crashes Constraints.fixed.
         if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
@@ -53,7 +60,6 @@ internal fun Modifier.coverSystemBars(bars: PaddingValues = systemBarsPadding(in
             layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(-left, -top) }
         }
     }
-}
 
 /**
  * What content laid out inside [coverSystemBars] keeps clear of: the status bar above, the

@@ -62,16 +62,25 @@ fun pixelEdge(value: Long?): Long? = value?.takeIf { it > 0 }
 private class Scanner(private val text: String) {
     var index = 0
 
-    /** Between [min] and [max] ASCII digits, or null. Consumes what it reads only on success. */
+    /**
+     * Between [min] and [max] ASCII digits, or null. Consumes what it reads only on success. Read in place: the
+     * session list parses every conversation's stamps on each update, so no substring per field.
+     */
     fun digits(min: Int, max: Int): Long? {
         val start = index
-        while (index < text.length && text[index] in '0'..'9') index += 1
+        var value = 0L
+        while (index < text.length) {
+            val char = text[index]
+            if (char !in '0'..'9') break
+            if (index - start < max) value = value * 10 + (char - '0')
+            index += 1
+        }
         val count = index - start
         if (count < min || count > max) {
             index = start
             return null
         }
-        return text.substring(start, index).toLongOrNull()
+        return value
     }
 
     fun take(char: Char): Boolean {
@@ -115,8 +124,8 @@ fun instantMillis(value: String?): Long? {
         val start = scanner.index
         while (scanner.index < value.length && value[scanner.index] in '0'..'9') scanner.index += 1
         if (scanner.index == start) return null
-        val fraction = value.substring(start, minOf(start + 3, scanner.index)).padEnd(3, '0')
-        millis = fraction.toLongOrNull() ?: return null
+        // The first three digits are the milliseconds, padded on the right: ".5" is 500.
+        for (k in 0 until 3) millis = millis * 10 + if (start + k < scanner.index) (value[start + k] - '0') else 0
     }
 
     var offsetMinutes = 0L

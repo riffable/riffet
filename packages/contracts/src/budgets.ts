@@ -138,6 +138,20 @@ export const LIST_POLL_MS = { pushed: 30_000, fallback: 5_000, background: 30_00
 export const IOS_SCROLL_REFRESH_MAX_MS = 750;
 
 /**
+ * Oldest the session list may be on an Android page that is off screen (a tab beside the shown one, the tabs under an
+ * open conversation). Running conversations update the list several times a second; each covered reader recomposed
+ * for every one. Back on screen the page takes the latest list at once.
+ */
+export const ANDROID_HIDDEN_LIST_REFRESH_MS = 2_000;
+
+/**
+ * Shortest step of an Android running indicator (a status ring or avatar arc that turns while a conversation works).
+ * Each step redraws the whole window, glass included; turning every vsync kept a 120 Hz screen redrawing for as long
+ * as anything ran. Every indicator steps on the same boundaries, so several running rows share one frame.
+ */
+export const ANDROID_INDICATOR_STEP_MS = 33;
+
+/**
  * Phone clients' server reachability (docs/MOBILE.md「连接状态」), milliseconds: how long after a start, a return to
  * the front, a new network or a first failure a client keeps trying before it says offline; the wait between
  * probes inside that window; how long a fresh proof makes a stream's failure that stream's own; and, once offline,

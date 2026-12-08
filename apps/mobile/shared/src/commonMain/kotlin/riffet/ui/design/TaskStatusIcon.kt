@@ -1,11 +1,7 @@
 package riffet.ui.design
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -18,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -72,48 +69,49 @@ internal fun TaskStatusIcon(
     val label = if (running) "$word · $runningWord" else word
     val visibility = rememberVisualWorkVisibility()
     val animated = visualWorkActive(visibility.visible, decorative = true) && motion.LONG > 0
-    // motion-loop: the running ring is the row's activity spinner; animated is false under reduced motion
-    val turn = if (running && animated) rememberInfiniteTransition(label = "task-ring").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(motion.LONG * 3, easing = LinearEasing)),
-        label = "task-ring-turn",
-    ) else null
-    Canvas(modifier.visualWorkVisibility(visibility).size(size).semantics { contentDescription = label }) {
-        val unit = this.size.minDimension / 14f
-        fun at(x: Float, y: Float) = Offset(x * unit, y * unit)
-        val ringStroke = 1.25f * unit
-        val ringRadius = 5.5f * unit
-        when {
-            running -> {
-                // The web's dash 24 / 10.6 on r 5.5: an open arc of about 250 degrees, round at both ends.
-                val sweep = 24f / (24f + 10.6f) * 360f
-                val inset = 7f - 5.5f
-                drawArc(tone, startAngle = (turn?.value ?: 0f) - 90f, sweepAngle = sweep, useCenter = false,
-                    topLeft = at(inset, inset), size = Size(11f * unit, 11f * unit),
-                    style = Stroke(ringStroke, cap = StrokeCap.Round))
-            }
-            status == "done" -> {}
-            status !in SolidRings ->
-                drawCircle(tone, ringRadius, center, style = Stroke(ringStroke,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.4f * unit, 2f * unit))))
-            else -> drawCircle(tone, ringRadius, center, style = Stroke(ringStroke))
+    // motion-loop: the running ring is the row's activity spinner, in steps; animated is false under reduced motion
+    val turn = rememberSteppedTurn(running && animated)
+    Box(modifier.visualWorkVisibility(visibility).size(size).semantics { contentDescription = label }) {
+        // The running arc turns as a layer: each step changes the layer's rotation only, so neither this icon nor the
+        // row and page around it record their drawing again.
+        if (running) Canvas(Modifier.matchParentSize().graphicsLayer { rotationZ = (turn?.floatValue ?: 0f) * 360f }) {
+            val unit = this.size.minDimension / 14f
+            // The web's dash 24 / 10.6 on r 5.5: an open arc of about 250 degrees, round at both ends.
+            val sweep = 24f / (24f + 10.6f) * 360f
+            val inset = (7f - 5.5f) * unit
+            drawArc(tone, startAngle = -90f, sweepAngle = sweep, useCenter = false,
+                topLeft = Offset(inset, inset), size = Size(11f * unit, 11f * unit),
+                style = Stroke(1.25f * unit, cap = StrokeCap.Round))
         }
-        when (status) {
-            "doing" -> fill(tone, unit, startAngle = -90f, sweep = 180f)
-            "watching" -> drawCircle(tone, 2f * unit, center)
-            "review" -> fill(tone, unit, startAngle = -90f, sweep = 270f)
-            "done" -> {
-                if (!running) drawCircle(tone, 6.1f * unit, center)
-                val check = Path().apply {
-                    moveTo(4.5f * unit, 7.2f * unit)
-                    lineTo(6.2f * unit, 8.9f * unit)
-                    lineTo(9.6f * unit, 5.4f * unit)
-                }
-                drawPath(check, if (running) tone else background,
-                    style = Stroke(1.3f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        Canvas(Modifier.matchParentSize()) {
+            val unit = this.size.minDimension / 14f
+            fun at(x: Float, y: Float) = Offset(x * unit, y * unit)
+            val ringStroke = 1.25f * unit
+            val ringRadius = 5.5f * unit
+            when {
+                running -> {}
+                status == "done" -> {}
+                status !in SolidRings ->
+                    drawCircle(tone, ringRadius, center, style = Stroke(ringStroke,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.4f * unit, 2f * unit))))
+                else -> drawCircle(tone, ringRadius, center, style = Stroke(ringStroke))
             }
-            "cancelled" -> drawLine(tone, at(4.6f, 9.4f), at(9.4f, 4.6f), ringStroke, cap = StrokeCap.Round)
+            when (status) {
+                "doing" -> fill(tone, unit, startAngle = -90f, sweep = 180f)
+                "watching" -> drawCircle(tone, 2f * unit, center)
+                "review" -> fill(tone, unit, startAngle = -90f, sweep = 270f)
+                "done" -> {
+                    if (!running) drawCircle(tone, 6.1f * unit, center)
+                    val check = Path().apply {
+                        moveTo(4.5f * unit, 7.2f * unit)
+                        lineTo(6.2f * unit, 8.9f * unit)
+                        lineTo(9.6f * unit, 5.4f * unit)
+                    }
+                    drawPath(check, if (running) tone else background,
+                        style = Stroke(1.3f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+                "cancelled" -> drawLine(tone, at(4.6f, 9.4f), at(9.4f, 4.6f), ringStroke, cap = StrokeCap.Round)
+            }
         }
     }
 }

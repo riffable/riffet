@@ -2,12 +2,7 @@ package riffet.ui.design
 
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -18,13 +13,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -75,30 +70,26 @@ internal fun AgentAvatar(
     val arc = colors.accent
     val visibility = rememberVisualWorkVisibility()
     val animate = visualWorkActive(visibility.visible, decorative = true)
-    val turn = if (status == AvatarStatus.RUNNING && animate && motion.LONG > 0) {
-        // motion-loop: running arc; visualWorkActive(decorative = true) is false under reduced motion
-        rememberInfiniteTransition(label = "avatar").animateFloat(0f, 360f, infiniteRepeatable(tween(motion.LONG * 3, easing = LinearEasing), RepeatMode.Restart), label = "turn")
-    } else null
+    // motion-loop: running arc; visualWorkActive(decorative = true) is false under reduced motion
+    val turn = rememberSteppedTurn(status == AvatarStatus.RUNNING && animate && motion.LONG > 0)
     Box(
-        modifier.visualWorkVisibility(visibility)
-            .size(size)
-            .drawBehind {
-                if (status == AvatarStatus.RUNNING) {
-                    val stroke = metrics.hairlineWidth.toPx() * 2
-                    val inset = stroke / 2
-                    drawArc(
-                        arc,
-                        startAngle = (turn?.value ?: 0f) - 90f,
-                        sweepAngle = 80f,
-                        useCenter = false,
-                        topLeft = Offset(inset, inset),
-                        size = Size(this.size.width - stroke, this.size.height - stroke),
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
-                }
-            },
+        modifier.visualWorkVisibility(visibility).size(size),
         contentAlignment = Alignment.Center,
     ) {
+        // The arc turns as a layer: each step changes its rotation only, so nothing around it records its drawing again.
+        if (status == AvatarStatus.RUNNING) Canvas(Modifier.matchParentSize().graphicsLayer { rotationZ = (turn?.floatValue ?: 0f) * 360f }) {
+            val stroke = metrics.hairlineWidth.toPx() * 2
+            val inset = stroke / 2
+            drawArc(
+                arc,
+                startAngle = -90f,
+                sweepAngle = 80f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(this.size.width - stroke, this.size.height - stroke),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
         val inner = if (status == AvatarStatus.RUNNING) size - minOf(metrics.controlInset / 2, size * 0.25f) else size
         Box(Modifier.size(inner).background(disc, CircleShape), contentAlignment = Alignment.Center) {
             AgentMark(backendId, size = size * 0.48f, tint = tint)

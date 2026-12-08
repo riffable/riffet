@@ -122,10 +122,18 @@ internal fun Modifier.keyboardPadding(keyboardLeaving: Boolean = false): Modifie
             }
         }
     }
+    // A covered page out of view (the tabs under an open conversation) keeps the room it last gave the keyboard and
+    // stops reading the inset: following it re-measured every covered page on each frame of the keyboard's motion.
+    // It reads the keyboard again as soon as it shows, a back swipe included.
+    val active = riffet.ui.app.LocalPageActive.current
+    val inView = riffet.ui.app.LocalPageInView.current
+    val following = active || inView
+    val held = remember { IntArray(1) }
     onConsumedWindowInsetsChanged { consumed = it }
         .onFocusChanged { if (it.hasFocus) leaving = false }
         .layout { measurable, constraints ->
-            val bottom = if (leaving) 0 else maxOf(ime.exclude(consumed).getBottom(this), floor.value.roundToInt())
+            val bottom = if (!following) held[0]
+                else (if (leaving) 0 else maxOf(ime.exclude(consumed).getBottom(this), floor.value.roundToInt())).also { held[0] = it }
             val placeable = measurable.measure(constraints.offset(vertical = -bottom))
             layout(placeable.width, constraints.constrainHeight(placeable.height + bottom)) {
                 placeable.place(0, 0)

@@ -1,6 +1,7 @@
 package riffet.ui.home
 
 import riffet.ui.theme.appearancePageBackground
+import riffet.ui.theme.collectAsStateWhileShown
 
 import riffet.ui.app.LocalTabContentBottomPadding
 
@@ -243,7 +244,7 @@ fun ProjectHome(
     modifier: Modifier = Modifier,
 ) {
     val pageMotion = LocalRiffetPageMotion.current
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsStateWhileShown()
     val scope = rememberCoroutineScope()
 
     // The picker is owned here rather than inside `HomeContent`, because the empty state needs the
@@ -590,7 +591,7 @@ private fun HomeContent(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val dictation = rememberComposerDictation(store)
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsStateWhileShown()
     val scope = rememberCoroutineScope()
     val pageActive = LocalPageActive.current
     val docked = assistant?.docked
@@ -1089,7 +1090,7 @@ internal fun AssistantHome(
     onOpenSession: (Session) -> Unit,
     onStarted: (NativeBackendId, String?, String) -> Unit,
 ) {
-    val list by store.list.collectAsState()
+    val list by store.list.collectAsStateWhileShown()
     val config = configs.assistant
     val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
     val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }

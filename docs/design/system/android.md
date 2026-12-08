@@ -154,7 +154,7 @@ riffet 的字阶见 §10。
 ### 4.4 反馈
 
 - **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/app/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
-- **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度；确定进度画数据比例。
+- **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度：不定进度是四分之三的开口弧，按 `ANDROID_INDICATOR_STEP_MS` 步进转动，不用 Material 每帧伸缩的不定进度圈（[流畅度规范](../../guide/android-performance.md) §2.9）；确定进度画数据比例。
 - **下拉刷新**：会话列表，以及传了 `onRefresh` 的 `ScrollablePage` / `SettingsPage`。
 
 **现状**：

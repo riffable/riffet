@@ -6,19 +6,21 @@
 
 规则来自 2026-11-21 的一次排查：在模拟器上造了 48 个会话（一个 260 轮、带图表与表格的长会话，700 行的编辑，6000 行的命令输出，成组的截图），走遍列表、转录、终端、文件、Git、图片、设置与断网恢复。找到的问题和改法记在每条规则下面。
 
+2026-12-07 在 120 Hz 真机（1522 个会话，开着无障碍服务）上全场景复测，输入、键盘、进入会话、切页、流式消息都超出预算，而按旧量法这些场景是通过的。原因在量法和数据，不在场景：只看「输入到提交渲染」和 `Flags = 0` 的帧，看不到帧外的主线程阻塞和渲染线程；只在 48 个会话、60 Hz、没有无障碍服务的模拟器上量；§2.9 只管「画」，不管隐藏页的重组。§1、§2.4、§2.9、§2.11 和 §3 按这次的结论改过。
+
 ## 1. 预算
 
-主线程时间按「输入到提交渲染」计（`SyncQueued − HandleInputStart`，见 §3.2），在 benchmark 构建上量。
+帧时按整帧计：从该帧的 vsync 到 GPU 画完（`FrameCompleted − IntendedVsync`，见 §3.2），帧前的主线程阻塞和渲染线程都算在里面，`Flags ≠ 0` 的帧也算。主线程的份额另列，用来定位。在 benchmark 构建上量。
 
-| 场景 | 每帧主线程 | 说明 |
+| 场景 | 整帧 | 说明 |
 |---|---|---|
-| 滑动与拖动（列表、转录、面板、图片平移） | p99 ≤ 8 ms，单帧不超过 16 ms | 滑动途中不建 WebView、不解析、不解码 |
+| 滑动、拖动、输入、键盘起落 | 不超过一个刷新周期（120 Hz 为 8.3 ms），掉帧不超过 5% | 滑动途中不建 WebView、不解析、不解码 |
 | 一次点击引起的变化（展开、切页、打开面板） | 单帧不超过 32 ms | 超过的部分拆到后台或分帧 |
 | 打开会话、冷启动后首屏 | 单帧不超过 50 ms；冷启动 `TotalTime` ≤ 400 ms | 模拟器数值，真机应更低 |
-| 静止页面 | 0 帧 | 只有可见的动效（品牌标志、运行中的计时）可以出帧，看不见时停 |
+| 静止页面 | 0 帧 | 只有可见的动效（品牌标志、运行中的指示）可以出帧，看不见时停；循环的指示按 `ANDROID_INDICATOR_STEP_MS` 步进（§2.9） |
 | 后台与断线 | 不出帧；断线 30 秒 CPU 不超过 0.5 秒 | 重连按 `RetryPolicy` 退避，不轮询界面 |
 
-模拟器（`readme_pixel`，SwiftShader）的渲染线程很慢，总帧时没有参考价值，只看主线程时间。真机结论以真机为准；模拟器上主线程时间翻倍的改动，在真机上同样是退步。
+模拟器用 `-gpu host` 启动；SwiftShader 的渲染线程很慢，整帧没有参考价值，只能看主线程。真机结论以真机为准；模拟器上主线程时间翻倍的改动，在真机上同样是退步。
 
 ## 2. 规则
 
@@ -49,6 +51,8 @@ WebView、视频、地图这类视图的创建和加载都在主线程上有固�
 
 流式更新时，每帧都有一份新的行列表；只要某一行的对象没变，它的派生值就不重算。按行键加对象身份做记忆（`ToolRun.kt` 的展示缓存），不要用整份列表做 `remember` 的键去算每一行。
 
+- 会话列表任一会话更新就把上千个会话重新分组三遍，排序比较器里反复解析 ISO 时间：一次列表更新主线程约 30 ms。改为一遍过滤排序后直接分段（`SidebarModel.kt` 的 `timelineSessions`、`timeBandsInOrder`），归属一遍算出（`sidebarOwners`），时间解析不分配字符串（`TimelineFormat.kt`）。
+
 ### 2.5 每次按键、每帧只算用得到的东西
 
 输入框的每次按键、流的每一帧，只算当前会显示的结果。正则写成顶层常量，不在函数里每次编译。
@@ -78,9 +82,19 @@ Binder 调用（`LocaleManager`、`PackageManager`、`ConnectivityManager`）和
 
 隐藏的页面、标签页和后台不出帧（`visualWorkActive`、`rememberVisualWorkVisibility`）。无限动效只在可见时运行。
 
+一直在转的指示（运行中的角标、头像的弧、进度、工作中的脉冲）用 `rememberSteppedTurn`（`Progress.kt`）按 `ANDROID_INDICATOR_STEP_MS` 步进，画在自己的图层上，所有指示落在同一组时刻上。每一步都要重画整窗（含磨砂），跟着屏幕刷新转，运行期间窗口就一直按 120 Hz 重画。不用 Material 的不定进度圈：它每帧伸缩弧长，没法降频。
+
+- 列表里两个会话在运行时，静置 10 秒出 688 帧、渲染线程 1.6 秒；步进后 362 帧、1.0 秒（模拟器 60 Hz；120 Hz 真机上减得更多）。
+
 ### 2.10 只在 benchmark 构建上下结论
 
 debug 构建可调试，代码大多解释执行，帧时是 release 的数倍，热点分布也不同。量、比、写进文档的数字都来自 benchmark 构建（§3.1）。
+
+### 2.11 隐藏的页面不跟着变
+
+标签页和压在下面的页面一直组合着（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
+
+- 会话里每 0.25 秒一次列表更新：隐藏的会话列表和新会话页每次都重组，主线程 377 ms / 8 秒；改后 150 ms。列表可见时 1088 ms、32 帧超过 8 ms，改后 538 ms、1 帧。
 
 ## 3. 测量
 
@@ -99,7 +113,7 @@ benchmark 是 release 的代码（R8 收缩、不可调试），用仓库的 deb
 ### 3.2 数据、帧与采样
 
 ```bash
-pnpm perf:android seed /tmp/riffet-perf --server http://127.0.0.1:4399   # 造会话、项目、图片并导入
+pnpm perf:android seed /tmp/riffet-perf --server http://127.0.0.1:4399   # 造会话（默认 1500 个）、项目、图片并导入
 pnpm perf:android frames reset
 # 操作 App
 pnpm perf:android frames report 转录快滑
@@ -107,7 +121,9 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 ```
 
 - `seed` 写的是 Claude Code 的转录文件，服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 启动，`--no-auth`，不碰正式服务。不调用任何 Agent。往某个转录文件追加行，服务端会实时读到，可以模拟进行中的会话。
-- `frames` 读 `dumpsys gfxinfo` 最后 120 帧。帧数超过 120 的场景拆开量。
+- 数据用真实规模：会话列表上千条（`--sessions`），至少两个会话在运行。
+- 每个场景量两遍：没有无障碍服务，和开着一个无障碍服务（如系统的「无障碍菜单」，用户手机上常见的是 GKD 这类自动化工具）。开着时 Compose 每次变化都重算语义树，输入时约占主线程四分之一。
+- `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。帧数超过 120 的场景拆开量，或用 `pnpm trace:android` 看 Perfetto 的 FrameTimeline。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。
 - 需要完整时间线时用 `pnpm trace:android`（Perfetto），把包名作为第二个参数传 benchmark 包。
 
@@ -117,6 +133,9 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 | 场景 | 操作 | 通过 |
 |---|---|---|
+| 切页 | 底栏四个标签各切一次；设置里进出子页 3 次 | 单帧 ≤ 32 ms；隐藏的标签不出现在采样里 |
+| 隐藏页 | 会话页打开时，每 0.25 秒更新一次列表，持续 8 秒 | 隐藏的列表和新会话页不随每次更新重组 |
+| 运行中静置 | 列表里两个会话在运行，静置 10 秒 | 出帧不超过 `1000 / ANDROID_INDICATOR_STEP_MS` 每秒 |
 | 任务列表 | 慢滑、快滑各 4 次，上下各半；滑动中更新普通会话并将一条可见会话改为等待 | §1 滑动预算；普通更新在停下时出现，等待状态从客户端收到到可见小于 1 秒 |
 | 长转录 | 打开 260 轮的会话；连续上滑 12 次（加载更早的页）；慢滑 | 打开 ≤ 50 ms；滑动预算；不跳到中间再跳回底部 |
 | 图表与表格 | 快滑经过含 mermaid、公式、表格的回答 | 滑动中不建 WebView；停下后出图 |
@@ -146,3 +165,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。
 - §2.5：统计页的图表动画每帧在组合里重采样所有曲线（`StatsCharts.kt` 的 `rememberMorphedTracks`）。
 - 冷启动没有应用自己的 Baseline Profile，只有依赖库自带的。
+- §1：键盘起落时会话页每帧随 `WindowInsets.ime` 重新测量整页（`forceMeasure`、输入框的 `notifyFocusedRect`），模拟器上键盘起落 4 次主线程约 420 ms。改成平移而不是改尺寸是结构改动，未做。
+- §2.1：会话列表的增量合并（`SessionLists.readSessionDelta`、`mergeDelta`）和 `SessionListState.equals` 在主线程上，列表更新时约占一成。要移到后台得先定 store 的线程归属。
+- §2.1：打开会话的首帧主要是可见行的首次组合（`TimelineEntryView`、`MarkdownDocument`），模拟器上约 150 ms 主线程，真机上 94–105 ms 一帧。
+- §3.2：开着无障碍服务时，语义树的比对和边界更新（`checkForSemanticsChanges`、`boundsUpdatesEventLoop`）占主线程 12–27%；减少隐藏页语义节点的尝试没有可测的收益。

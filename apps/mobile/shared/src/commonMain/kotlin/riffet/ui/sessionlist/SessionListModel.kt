@@ -73,10 +73,8 @@ fun sessionListContent(
     openSessionId: String? = null,
 ): SessionListContent {
     val archived = filter == SessionFilter.ARCHIVED
-    val live = visibleGroups(projects, sessions, "", false).flatMapTo(mutableSetOf()) { group -> group.sessions.map { it.id } }
-    val owner = buildMap {
-        visibleGroups(projects, sessions, "", true).forEach { group -> group.sessions.forEach { put(it.id, group.project.id) } }
-    }
+    val live = sidebarOwners(projects, sessions, showArchived = false).keys
+    val owner = sidebarOwners(projects, sessions, showArchived = true)
     fun keep(session: Session): Boolean =
         (session.id in live) != archived &&
             (scope == null || owner[session.id] == scope) &&
@@ -87,10 +85,12 @@ fun sessionListContent(
                 SessionFilter.UNREAD -> session.id == openSessionId || isDoneUnseen(session)
                 SessionFilter.ALL, SessionFilter.ARCHIVED -> true
             }
-    fun lifted(matched: List<Session>): Pair<List<Session>, List<Session>> {
-        val waiting = matched.filter { it.state == SessionState.WAITING }.sortedWith(::compareSessions)
-        val running = matched.filter { isActiveSession(it) && it.state != SessionState.WAITING }.sortedWith(::compareSessions)
-        val pinned = matched.filter { it.pinnedAt != null && !isActiveSession(it) }.sortedWith(::compareSessions)
+    // [ordered]: [matched] is already in [compareSessions] order, which filtering keeps.
+    fun lifted(matched: List<Session>, ordered: Boolean): Pair<List<Session>, List<Session>> {
+        fun inOrder(part: List<Session>) = if (ordered) part else sortSessions(part)
+        val waiting = inOrder(matched.filter { it.state == SessionState.WAITING })
+        val running = inOrder(matched.filter { isActiveSession(it) && it.state != SessionState.WAITING })
+        val pinned = inOrder(matched.filter { it.pinnedAt != null && !isActiveSession(it) })
         return (waiting + running) to pinned
     }
 
@@ -98,7 +98,7 @@ fun sessionListContent(
         SidebarLayout.PROJECT -> {
             val groups = visibleGroups(projects, sessions, query, archived)
                 .filter { scope == null || it.project.id == scope }
-            val (live, pinned) = lifted(groups.flatMap { group -> group.sessions.filter(::keep) })
+            val (live, pinned) = lifted(groups.flatMap { group -> group.sessions.filter(::keep) }, ordered = false)
             val moved = (live + pinned).mapTo(mutableSetOf()) { it.id }
             val rest = groups.mapNotNull { group ->
                 val remaining = group.sessions.filter { keep(it) && it.id !in moved }
@@ -108,11 +108,10 @@ fun sessionListContent(
             SessionListContent(live, pinned, rest, emptyList())
         }
         SidebarLayout.TIME -> {
-            val matched = timeBuckets(projects, sessions, query, archived, dayStartMillis).flatMap { it.sessions }.filter(::keep)
-                .sortedWith(::compareSessions)
-            val (live, pinned) = lifted(matched)
+            val matched = timelineSessions(projects, sessions, query, archived).filter(::keep)
+            val (live, pinned) = lifted(matched, ordered = true)
             val moved = (live + pinned).mapTo(mutableSetOf()) { it.id }
-            SessionListContent(live, pinned, emptyList(), timeBands(matched.filter { it.id !in moved }, dayStartMillis))
+            SessionListContent(live, pinned, emptyList(), timeBandsInOrder(matched.filter { it.id !in moved }, dayStartMillis))
         }
     }
 }

@@ -108,6 +108,7 @@ import riffet.cache.IndexHit
 import riffet.cache.IndexRole
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
+import riffet.ui.theme.collectAsStateWhileShown
 import riffet.contracts.Session
 import riffet.contracts.SessionState
 import riffet.shared.AppPreferences
@@ -271,7 +272,8 @@ fun SessionList(
     var serverScopePeerId by rememberSaveable { mutableStateOf<String?>(null) }
     var serverScopeSheet by remember { mutableStateOf(false) }
     val reselected = LocalTabChrome.current?.reselected ?: 0
-    val updates = key(store) { store.listPresentation.collectAsState() }
+    // Under an open conversation or beside the shown tab the list takes updates at a bounded rate (VisualWork.kt).
+    val updates = key(store) { store.listPresentation.collectAsStateWhileShown() }
     val list = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(store, query, filterName, layoutName, scope, serverScope, serverScopePeerId, selectedSessionId,
@@ -376,13 +378,14 @@ fun SessionList(
     }
     val sessionsById = remember(list.sessions) { list.sessions.associateBy { it.id } }
     val workItemsById = remember(list.workItems) { list.workItems?.associateBy { it.id }.orEmpty() }
-    // The scope picks one sidebar group; only live ones are offered.
-    val scopeGroups = remember(list.projects, scopedSessions, environment) {
-        visibleGroups(list.projects, scopedSessions, "", false)
+    var scopeSheet by remember { mutableStateOf(false) }
+    // The scope picks one sidebar group; only live ones are offered. Ordering every group is a full sort of the
+    // list, so it is built only while a scope is shown or picked, not on every list update.
+    val scopeGroups = remember(list.projects, scopedSessions, environment, scopeSheet, scope != null) {
+        if (scopeSheet || scope != null) visibleGroups(list.projects, scopedSessions, "", false) else emptyList()
     }
     val scopes = remember(scopeGroups) { scopeGroups.map { it.project } }
     val scopeName = scope?.let { id -> scopes.firstOrNull { it.id == id }?.name }
-    var scopeSheet by remember { mutableStateOf(false) }
     val serverScopeLabel = when (effectiveServerScope) {
         ServerScopeKind.RELEVANT -> null
         ServerScopeKind.ALL -> L10n.uiText("servers.scope.all")

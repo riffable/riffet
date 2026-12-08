@@ -182,7 +182,15 @@ fun timeBuckets(
     query: String,
     showArchived: Boolean,
     dayStartMillis: Long,
-): List<TimeBucket> {
+): List<TimeBucket> = timeBandsInOrder(timelineSessions(projects, sessions, query, showArchived), dayStartMillis)
+
+/** [timeBuckets]' conversations in [compareSessions] order, before they are cut into bands. */
+fun timelineSessions(
+    projects: List<Project>,
+    sessions: List<Session>,
+    query: String,
+    showArchived: Boolean,
+): List<Session> {
     val needle = query.trim().lowercase()
     val visible = sidebarProjectMap(projects, showArchived)
     val matches = sessions
@@ -193,9 +201,24 @@ fun timeBuckets(
             needle.isEmpty() ||
                 "${session.shownTitle} ${session.tags.joinToString(" ")} ${project.name}".lowercase().contains(needle)
         }
+    return sortSessions(matches)
+}
 
-    // `timeBands` orders them; sorting here as well sorted the list twice.
-    return timeBands(matches, dayStartMillis)
+/**
+ * The sidebar group each listed conversation belongs to, keyed by session id: the membership [visibleGroups] gives
+ * with no query, without ordering anything. The session list asks this on every list update to tell listed from
+ * archived and to scope to one project; sorting every group for it parsed each timestamp again.
+ */
+fun sidebarOwners(projects: List<Project>, sessions: List<Session>, showArchived: Boolean): Map<String, String> {
+    val projectMap = sidebarProjectMap(projects, showArchived)
+    val owners = HashMap<String, String>(sessions.size)
+    for (session in sessions) {
+        if (!showArchived && session.archivedAt != null) continue
+        if (session.agentMemberId != null) continue
+        val project = projectMap[session.projectId] ?: continue
+        owners[session.id] = project.id
+    }
+    return owners
 }
 
 /**
@@ -203,18 +226,21 @@ fun timeBuckets(
  * [compareSessions] orders them. Used by the drawer's time layout and by the quick chat home's own
  * list, so both name their bands the same way.
  */
-fun timeBands(sessions: List<Session>, dayStartMillis: Long): List<TimeBucket> {
-    val labels = mutableListOf<String>()
+fun timeBands(sessions: List<Session>, dayStartMillis: Long): List<TimeBucket> = timeBandsInOrder(sortSessions(sessions), dayStartMillis)
+
+/** [timeBands] for conversations already in [compareSessions] order. Each band's title is looked up once. */
+fun timeBandsInOrder(sessions: List<Session>, dayStartMillis: Long): List<TimeBucket> {
+    val keys = mutableListOf<String>()
     val bands = mutableListOf<MutableList<Session>>()
-    for (session in sortSessions(sessions)) {
-        val label = timeBucketLabel(session, dayStartMillis)
-        if (labels.lastOrNull() != label) {
-            labels.add(label)
+    for (session in sessions) {
+        val key = timeBucketKey(session, dayStartMillis)
+        if (keys.lastOrNull() != key) {
+            keys.add(key)
             bands.add(mutableListOf())
         }
         bands.last().add(session)
     }
-    return labels.indices.map { TimeBucket(labels[it], bands[it]) }
+    return keys.indices.map { TimeBucket(L10n.uiText(keys[it]), bands[it]) }
 }
 
 /**
