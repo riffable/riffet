@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Plugin } from '@riffet/plugin-api';
 import { createApp } from '../app.js';
+import { shellQuote } from '../cli/source-update.js';
 import { builtinPluginsChanging } from '../plugins/registry.js';
 import { assertUnchanged, checkSession, runIngestContract, snapshot } from '../journal/ingest-contract.js';
 import { laneKey } from '../journal/journal.js';
@@ -23,9 +24,8 @@ const tmux = (() => {
   } catch { return false; }
 })();
 
-/** A cursor-agent that answers the probes the server makes and then shows the prompt and footer the terminal host waits for. It notes its argv in its working directory. */
-const SCRIPT = `#!/usr/bin/env node
-const { appendFileSync } = require('node:fs'), { randomUUID } = require('node:crypto');
+/** The fixture answers CLI probes and paints a focused composer that echoes pasted text until Enter. */
+const SCRIPT = `const { appendFileSync } = require('node:fs'), { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
 if (args[0] === 'create-chat') { console.log(randomUUID()); process.exit(0); }
 if (args.includes('--version')) { console.log('2026.10.01-abcdef0'); process.exit(0); }
@@ -33,25 +33,60 @@ if (args.includes('--help')) { console.log('--plugin-dir <dir>'); process.exit(0
 if (args[0] === 'status') { console.log('{"authenticated":true}'); process.exit(0); }
 if (args.includes('--list-models')) { console.log('auto - Auto'); process.exit(0); }
 appendFileSync('argv.log', JSON.stringify(args) + '\\n');
-process.stdout.write('\\n  → Plan, search, build anything\\n\\n  Auto · 0% context\\n  ' + process.cwd() + ' · main\\n');
-process.stdin.resume(); setInterval(() => {}, 1000);
+let draft = '', input = '';
+const pasteStart = '\\x1b[200~', pasteEnd = '\\x1b[201~';
+function paint(error) {
+  const placeholder = error ? 'Add a follow-up' : 'Plan, search, build anything';
+  process.stdout.write('\\x1b[2J\\x1b[H  → ' + (draft || '\\x1b[2m' + placeholder + '\\x1b[0m')
+    + '\\r\\n\\r\\n  Auto · 0% context\\r\\n  ' + process.cwd() + ' · main'
+    + (error ? '\\r\\n  Error: ' + error : '') + '\\x1b[1;5H');
+}
+process.stdin.setRawMode(true);
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => {
+  input += chunk;
+  while (input) {
+    if (input.startsWith(pasteStart)) {
+      const end = input.indexOf(pasteEnd, pasteStart.length);
+      if (end < 0) return;
+      draft = input.slice(pasteStart.length, end);
+      input = input.slice(end + pasteEnd.length);
+      paint();
+      continue;
+    }
+    if (pasteStart.startsWith(input)) return;
+    const key = input[0];
+    input = input.slice(1);
+    if (key === '\\r' && draft) appendFileSync('submitted.log', JSON.stringify(draft) + '\\n');
+    if (key === '\\r' || key === '\\x15' || key === '\\x0b') {
+      draft = '';
+      paint();
+    }
+  }
+});
+process.stdout.write('\\x1b[?2004h');
+paint();
 `;
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-/** `directory` reuses a state of an earlier boot (a second server); `chats` points the plugin at a config directory of its own, where the chat stores are written. */
+/** `directory` reuses an earlier boot's state; `chats` keeps the isolated chat stores when rebooting without a CLI. */
 async function boot(cli?: string, options: { directory?: string; chats?: boolean; plugins?: Plugin[]; enableCursor?: boolean } = {}) {
   const directory = options.directory ?? realpathSync(mkdtempSync(join(tmpdir(), 'riffet-cursor-plugin-')));
   const projectDir = join(directory, 'project');
   if (!existsSync(projectDir)) await mkdir(projectDir);
   const executable = cli ?? join(directory, 'cursor-agent');
-  if (!cli && !existsSync(executable)) writeFileSync(executable, SCRIPT, { mode: 0o700 });
+  const script = join(directory, 'cursor-agent.cjs');
+  if (!cli && !existsSync(executable)) {
+    writeFileSync(script, SCRIPT);
+    writeFileSync(executable, `#!/bin/sh\nexec ${shellQuote(process.execPath)} "$0.cjs" "$@"\n`, { mode: 0o700 });
+  }
   const stateDir = join(directory, 'state');
   const configDir = join(directory, 'cursor-home');
-  if (options.chats) { await mkdir(stateDir, { recursive: true }); writeFileSync(join(stateDir, 'cursor-cli.json'), JSON.stringify({ configDir }), { mode: 0o600 }); }
   // These conversations start on the default Agent; the test's own Cursor is the one to use, not whichever CLI this machine has.
   await mkdir(stateDir, { recursive: true });
+  if (!cli || options.chats) writeFileSync(join(stateDir, 'cursor-cli.json'), JSON.stringify({ configDir }), { mode: 0o600 });
   if (!existsSync(join(stateDir, 'settings.json'))) writeFileSync(join(stateDir, 'settings.json'), JSON.stringify({ defaultBackendId: 'cursor' }), { mode: 0o600 });
   if (options.enableCursor && !existsSync(join(stateDir, 'plugins.json'))) {
     writeFileSync(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
@@ -64,12 +99,12 @@ async function boot(cli?: string, options: { directory?: string; chats?: boolean
     await services.app.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  const origin = { host: '127.0.0.1:4337', origin: 'http://127.0.0.1:4337' };
+  const origin = { host: '127.0.0.1:4317', origin: 'http://127.0.0.1:4317' };
   const auth = await services.app.inject({ url: '/api/auth/status', headers: origin });
   const headers = { ...origin, cookie: String(auth.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': auth.json().csrfToken as string };
   const call = (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: Record<string, unknown>) => services.app.inject({ url, method, headers, ...(payload ? { payload } : {}) });
   const project = services.store.listProjects().find(item => item.cwd === projectDir) ?? services.store.createProject(projectDir, 'cursor plugin');
-  return { ...services, call, directory, projectDir, configDir, executable, project };
+  return { ...services, call, directory, projectDir, configDir, executable, script, project };
 }
 
 describe('Cursor as the official plugin', () => {
@@ -153,7 +188,7 @@ describe('Cursor as the official plugin', () => {
     const created = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '33333333-3333-4333-8333-333333333333', initialMessage: { commandId: 'first', text: 'hello warm', attachmentIds: [], context: [] } });
     expect(created.statusCode).toBe(202);
     const sessionId = '33333333-3333-4333-8333-333333333333';
-    await vi.waitFor(() => expect(store.findRunByCommand(sessionId, 'first')?.native?.delivery).not.toMatch(/^(queued|preparing)$/), { timeout: 30_000, interval: 100 });
+    await vi.waitFor(() => expect(store.findRunByCommand(sessionId, 'first')?.native?.delivery).toBe('input_sent'), { timeout: 30_000, interval: 100 });
     expect((await call('GET', '/api/native/runtime/stats')).json()).toMatchObject({ warmHits: 1 });
     // One CLI, the warm one, and the prompt was not on its command line.
     const launches = readFileSync(join(projectDir, 'argv.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
@@ -163,6 +198,7 @@ describe('Cursor as the official plugin', () => {
     const chatId = store.getSession(sessionId).nativeSessionId;
     expect(launches[0]).toEqual(expect.arrayContaining(['--resume', chatId]));
     expect(store.findRunByCommand(sessionId, 'first')?.native).toMatchObject({ renderedText: 'hello warm', nativeSessionId: chatId });
+    expect(readFileSync(join(projectDir, 'submitted.log'), 'utf8')).toBe(`${JSON.stringify('hello warm')}\n`);
   }, 60_000);
 
   it.skipIf(!tmux)('warms a CLI on any profile and hands it only to a conversation on that profile', async () => {
@@ -179,9 +215,11 @@ describe('Cursor as the official plugin', () => {
     const own = await call('POST', '/api/sessions', { ...config, backendProfileId: 'other', kind: 'native', clientSessionId: '66666666-6666-4666-8666-666666666666' });
     expect((await call('POST', `/api/sessions/${own.json().id}/start`)).statusCode).toBe(200);
     expect((await call('GET', '/api/native/runtime/stats')).json()).toMatchObject({ warmHits: 1 });
-    const launches = readFileSync(join(projectDir, 'argv.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
-    expect(launches).toHaveLength(2);
-    expect(launches[0]).toEqual(expect.arrayContaining(['--resume', store.getSession(own.json().id).nativeSessionId]));
+    await vi.waitFor(() => {
+      const launches = readFileSync(join(projectDir, 'argv.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
+      expect(launches).toHaveLength(2);
+      expect(launches[0]).toEqual(expect.arrayContaining(['--resume', store.getSession(own.json().id).nativeSessionId]));
+    });
   }, 60_000);
 
   it.skipIf(!tmux)('stops a released warm CLI, and keeps one a conversation has claimed', async () => {
@@ -279,9 +317,9 @@ describe('Cursor chat stores through the core journal', () => {
     const first = await boot(undefined, { chats: true });
     const error = 'Network Error connecting to the model provider';
     // The test CLI displays its error only after the host has observed the completed tool.
-    appendFileSync(first.executable, `
+    appendFileSync(first.script, `
 require('node:fs').watch(process.cwd(), (_, name) => {
-  if (name === 'failed') process.stdout.write('\\x1b[2J\\x1b[H  → Add a follow-up\\n\\n  Auto · 0% context\\n  ' + process.cwd() + ' · main\\n  Error: ' + ${JSON.stringify(error)} + '\\n');
+  if (name === 'failed') paint(${JSON.stringify(error)});
 });
 `);
     const id = '55555555-5555-4555-8555-555555555555';

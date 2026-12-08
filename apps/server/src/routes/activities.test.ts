@@ -55,8 +55,9 @@ describe('session blobs', () => {
 
 describe('stopping an activity', () => {
   it('is refused with a clear error by a backend that cannot stop anything', async () => {
-    const { app, headers, mine } = await boot();
-    const response = await app.inject({ method: 'POST', url: `/api/sessions/${mine.id}/native/activities/cursor%3Ajob-1/stop`, headers });
+    const { app, store, headers, mine } = await boot();
+    const session = store.createSession({ projectId: mine.projectId, kind: 'native', backendId: 'chat' });
+    const response = await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/native/activities/job-1/stop`, headers });
     expect(response.statusCode).toBe(409);
     expect(response.json().error.code).toBe('ACTIVITY_STOP_UNSUPPORTED');
   });
