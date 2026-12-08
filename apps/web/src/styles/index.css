@@ -1301,12 +1301,18 @@ html:root {
   outline-offset: 1px;
   border-radius: var(--corner-piece);
 }
-.md table {
+.md .md-table {
   display: block;
-  width: max-content;
   max-width: 100%;
   margin: 0 0 14px;
   overflow-x: auto;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+}
+.md table {
+  display: table;
+  width: auto;
+  margin: 0;
   overflow-wrap: normal;
   border-collapse: separate;
   border-spacing: 0;
@@ -1319,13 +1325,15 @@ html:root {
  * out in columns, not a sheet. The outer columns drop their side padding so the text lines up with
  * the paragraphs around it.
  *
- * `.md`'s `overflow-wrap: anywhere` lets a cell's minimum width collapse to one character, which
- * squeezed a short first column to 「诊/断」. Cells break between words; code inside them not at all,
- * and a label-length cell (`data-short`, see `Markdown.tsx`) not at all.
+ * Wrapping cells use `overflow-wrap: anywhere` so one long unbroken ASCII token cannot inflate a
+ * column's `min-content` and starve its neighbours. Column floors come from `--col-min` (computed
+ * from each column's text length in `MarkdownTable.tsx`), while label-length cells (`data-short`)
+ * stay on one line.
  */
 .md th,
 .md td {
-  overflow-wrap: break-word;
+  min-width: var(--col-min, 0);
+  overflow-wrap: anywhere;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
@@ -1356,15 +1364,6 @@ html:root {
 .md td[align='right'] {
   text-align: right;
 }
-.md td code,
-.md th code {
-  overflow-wrap: normal;
-  word-break: keep-all;
-}
-.md th:first-child,
-.md td:first-child {
-  min-width: 4em;
-}
 .md th {
   padding-top: 0;
   border-bottom-color: var(--line-strong);
@@ -1375,18 +1374,26 @@ html:root {
   border-bottom: 0;
 }
 /*
- * A wide table keeps its natural width and scrolls horizontally. The scrollbar is revealed on
- * hover or focus rather than always occupying a row: at rest a table in the middle of a paragraph
- * should not look like a control. `tabIndex` on the element (see `Markdown.tsx`) is what keeps the
- * hidden overflow reachable from the keyboard.
+ * A wide table keeps readable column floors and scrolls horizontally inside `.md-table`. Edge
+ * fades mark hidden columns; the scrollbar is revealed on hover or keyboard focus so a table in
+ * the middle of a paragraph does not look like a control at rest.
  */
-.md table:not(:hover):not(:focus-visible) {
+.md .md-table[data-fade='left'] {
+  mask-image: linear-gradient(90deg, transparent, #000 28px, #000);
+}
+.md .md-table[data-fade='right'] {
+  mask-image: linear-gradient(90deg, #000, #000 calc(100% - 28px), transparent);
+}
+.md .md-table[data-fade='both'] {
+  mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.md .md-table:not(:hover):not(:focus-visible) {
   scrollbar-width: none;
 }
-.md table:not(:hover):not(:focus-visible)::-webkit-scrollbar {
+.md .md-table:not(:hover):not(:focus-visible)::-webkit-scrollbar {
   display: none;
 }
-.md table:focus-visible {
+.md .md-table:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -3093,7 +3100,10 @@ html[data-corner-style='soft'] {
 .md.share-md .md-code-head { display: none; }
 .md.share-md .md-code pre { overflow: visible; padding: 14px 16px; color: var(--fg-2); font-size: 13px; line-height: 1.65; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .share-wide .md.share-md .md-code pre { padding: 16px 20px; }
+.md.share-md .md-table { margin: 0 0 1.1em; overflow: visible; mask-image: none; }
 .md.share-md table { display: table; width: 100%; margin: 0 0 1.1em; overflow: visible; border: 0; border-collapse: collapse; border-radius: 0; font-family: var(--share-sans); font-size: 14px; line-height: 1.6; }
+.md.share-md .md-table table { margin: 0; }
+.md.share-md :is(th, td) { min-width: 0; }
 .md.share-md th { padding: 0 16px 8px 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--fg-2); font-weight: 600; }
 .md.share-md td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); color: var(--fg); font-variant-numeric: tabular-nums; }
 .md.share-md tr:last-child td { border-bottom: 0; }

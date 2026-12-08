@@ -26,6 +26,7 @@ import { localImagePath, useImageSource } from './imageSource';
 import { useTranscriptResources } from './transcriptResources';
 import { PrintRenderingContext } from './printRendering';
 import { markdownBlocks } from './markdownBlocks';
+import { MarkdownTable, MarkdownTableCell } from './MarkdownTable';
 import { mayContainMath, useMath, type MathModules } from './mathRenderer';
 import { useRemembered } from './rememberedState';
 import { VisualizationPreview } from './VisualizationPreview';
@@ -337,49 +338,13 @@ const components: Components = {
     const kind = node?.properties['data-alert'];
     return <blockquote data-alert={typeof kind === 'string' ? kind : undefined}>{typeof kind === 'string' && <strong className="mb-1 block text-xs font-semibold uppercase tracking-wide">{kind}</strong>}{children}</blockquote>;
   },
-  // The table scrolls horizontally when its columns need the room, and a hidden overflow is not
-  // keyboard-reachable in Chromium unless the element itself takes focus (the reveal-on-hover rule
-  // in `styles/index.css` follows the same idea).
-  table({ children }) {
-    return <table tabIndex={0}>{children}</table>;
-  },
-  th: ({ node, ...props }) => <th {...props} data-short={isShortCell(node) || undefined} />,
-  td: ({ node, ...props }) => <td {...props} data-short={isShortCell(node) || undefined} />,
+  table: ({ node, children }) => <MarkdownTable node={node}>{children}</MarkdownTable>,
+  th: (props) => <MarkdownTableCell tag="th" {...props} />,
+  td: (props) => <MarkdownTableCell tag="td" {...props} />,
   kbd({ children }) {
     return <Kbd className="mx-0.5 align-baseline">{children}</Kbd>;
   },
 } as Components;
-
-interface HastNodeLike {
-  type: string;
-  tagName?: string;
-  value?: string;
-  properties?: Record<string, unknown>;
-  children?: HastNodeLike[];
-}
-
-/**
- * A cell short enough to read as a label (about eight CJK characters) keeps to one line. Auto table
- * layout otherwise hands a column of labels only its narrowest word while a neighbour holding one
- * long path takes the rest, and 「判定标准」 breaks over two lines. Long cells still wrap.
- */
-const SHORT_CELL_WIDTH = 16;
-
-function isShortCell(node: HastNodeLike | ExtraProps['node'] | undefined): boolean {
-  let width = 0;
-  const visit = (current: HastNodeLike): boolean => {
-    if (current.type === 'text') {
-      for (const char of current.value ?? '') {
-        width += char.charCodeAt(0) > 0x2e7f ? 2 : 1;
-        if (width > SHORT_CELL_WIDTH) return false;
-      }
-      return true;
-    }
-    if (current.type === 'element' && current.tagName === 'br') return false;
-    return (current.children ?? []).every(visit);
-  };
-  return node ? visit(node as unknown as HastNodeLike) : false;
-}
 
 /**
  * A link to a local file opens it in the side preview. The href is the file itself, so a modified

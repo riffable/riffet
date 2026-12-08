@@ -112,6 +112,11 @@ html[data-riffet-print] #root {
   display: none;
 }
 
+.share-print .md .md-table {
+  overflow: visible;
+  mask-image: none;
+}
+
 .share-print .md table {
   display: table;
   width: 100%;

@@ -146,7 +146,7 @@ interface ProseRow { name: string; size: string; line: string; weight: string; t
 
 const PROSE_PARTS: Array<[string, string]> = [
   ['h1', 'h1'], ['h2', 'h2'], ['h3', 'h3'], ['h4', 'h4'], ['p', 'p'], ['li', 'li'], ['code', 'p > code'],
-  ['table', 'table'], ['blockquote', 'blockquote'], ['pre', '.md-code pre'], ['hr', 'hr'],
+  ['table', '.md-table'], ['blockquote', 'blockquote'], ['pre', '.md-code pre'], ['hr', 'hr'],
 ];
 
 const round = (value: string) => String(Math.round(parseFloat(value) * 10) / 10);
