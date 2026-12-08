@@ -1,0 +1,86 @@
+import { mkdtemp, readFile, readlink, rm, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GROK_HOOK_EVENTS, GROK_KEY_ENV, grokConfigToml, modelKeys, parseGrokProfile, prepareGrokHome, grokBaseUrl } from './config.js';
+import { tomlString } from './toml.js';
+import { readGrokScreen, idleScreen } from './screen.js';
+
+const dirs: string[] = [];
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+const KEY = 'sk-test-secret-value';
+const profile = (extra: Record<string, unknown> = {}) => parseGrokProfile({ executable: '/bin/echo', apiEndpoint: 'https://gateway.example', apiKey: KEY, ...extra });
+const hook = { command: '/usr/bin/node', script: '/state/bridge/hook.cjs' };
+
+describe('grok config.toml', () => {
+  it('reads the key from the environment, never writes it, and registers hooks', () => {
+    const { text, keys } = grokConfigToml({ profile: profile(), models: ['claude-opus-5-5'], hook });
+    expect(text).not.toContain(KEY);
+    expect(text).toContain(`env_key = "${GROK_KEY_ENV}"`);
+    expect(text).toContain('base_url = "https://gateway.example/v1"');
+    expect(text).toContain('api_backend = "messages"');
+    expect(text).toContain('[compat.claude]\nhooks = false');
+    for (const event of GROK_HOOK_EVENTS) expect(text).toContain(`[[hooks.${event}]]`);
+    expect(text).toContain('args = ["/state/bridge/hook.cjs"]');
+    expect(keys.get('claude-opus-5-5')).toBe('claude-opus-5-5');
+  });
+
+  it('uses the responses backend without Anthropic headers', () => {
+    const { text } = grokConfigToml({ profile: profile({ apiProtocol: 'openai-responses' }), models: ['gpt-x'], hook });
+    expect(text).toContain('api_backend = "responses"');
+    expect(text).not.toContain('anthropic-version');
+  });
+
+  it('keeps model keys bare-safe and never a prefix of another', () => {
+    const keys = modelKeys(['gpt-6', 'gpt-6.1-sol', 'a b/c', 'gpt-6']);
+    const values = [...keys.values()];
+    expect(values.every(key => /^[A-Za-z0-9_-]+$/.test(key))).toBe(true);
+    for (const a of values) for (const b of values) if (a !== b) expect(b.startsWith(a)).toBe(false);
+    expect(new Set(values).size).toBe(3);
+  });
+
+  it('escapes strings', () => {
+    expect(tomlString('a"b\\c\nd')).toBe('"a\\"b\\\\c\\nd"');
+  });
+
+  it('normalises endpoints to carry /v1', () => {
+    expect(grokBaseUrl('http://h:1')).toBe('http://h:1/v1');
+    expect(grokBaseUrl('http://h:1/v1/')).toBe('http://h:1/v1');
+  });
+
+  it('accepts the default profile and refuses chat completions', () => {
+    expect(() => parseGrokProfile({})).not.toThrow();
+    expect(() => parseGrokProfile({ apiEndpoint: 'https://g.example', apiKey: KEY, apiProtocol: 'openai-completions' })).toThrow();
+  });
+
+  it('links the shared session data and writes the config atomically', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'grok-home-'));
+    dirs.push(root);
+    vi.stubEnv('HOME', join(root, 'user'));
+    const prepared = await prepareGrokHome(join(root, 'state'), 'p1', { profile: profile(), models: ['m1'], hook });
+    expect(prepared.unshared).toEqual([]);
+    expect(await readlink(join(prepared.home, 'agent-host', 'sessions'))).toBe(join(root, 'user', '.grok', 'agent-host', 'sessions'));
+    expect(await readFile(join(prepared.home, 'config.toml'), 'utf8')).toContain('[model.m1]');
+    // A directory Grok already filled is reported, not replaced.
+    const other = join(root, 'state', 'homes', 'p2', 'agent-host', 'sessions');
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, 'x'), '1');
+    expect((await prepareGrokHome(join(root, 'state'), 'p2', { profile: profile(), models: ['m1'], hook })).unshared).toEqual(['sessions']);
+  });
+});
+
+describe('grok screen', () => {
+  const idle = '  ╭──╮\n  │ ❯                      │\n  ╰── claude-opus-5-5 ─╯\n\n  Shift+Tab:mode  │  Ctrl+x:shortcuts      [unified]';
+  it('reads ready, busy and approval screens', () => {
+    expect(idleScreen(readGrokScreen(idle))).toBe(true);
+    const busy = '   ⠹ Waiting for response… 1.4s   1.4s [stop]\n  │ ❯          │\n  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts';
+    expect(readGrokScreen(busy)).toMatchObject({ ready: true, busy: true });
+    expect(idleScreen(readGrokScreen(busy))).toBe(false);
+    expect(readGrokScreen(`┃  ›  Allow Edit to a.txt?\n${idle}`).approval).toBe(true);
+    expect(readGrokScreen(idle.replace('❯  ', '❯ hello')).draft).toBe('hello');
+  });
+});

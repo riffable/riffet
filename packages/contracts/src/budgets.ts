@@ -480,6 +480,22 @@ export const CURSOR_CHAT_CACHE_BUDGET = {
   busyTimeoutMs: 50,
 } as const;
 
+/** The Grok Build session store (`session.sqlite`): decoded-message cache, idle handle lifetime and the change poll. */
+export const GROK_SESSION_BUDGET = {
+  maxEntries: 512,
+  maxBytes: 16 * MIB,
+  /** Close a shared read-only handle after this long without reads; a fresh open recovers the WAL index again. */
+  idleDbCloseMs: 60_000,
+  /** Handles kept open with no reader attached; least recently used closes first. */
+  maxIdleDbs: 16,
+  /** SQLite busy timeout on the server's main thread; a read that times out is retried on the next poll. */
+  busyTimeoutMs: 50,
+  /** How often `watch` compares the size and mtime of `session.sqlite` and its `-wal` (the main file does not move mid-turn). */
+  watchPollMs: 500,
+  /** How long one read holds the event loop before it commits what it read and lets it turn. */
+  sliceMs: 40,
+} as const;
+
 /** Extra tmux rows read only when a visible Cursor approval needs its preview or batch header. */
 export const CURSOR_APPROVAL_SCROLLBACK_ROWS = 128;
 
@@ -535,6 +551,28 @@ export const AGENT_PROCESS_BUDGET = {
   tempInstanceIdleMinutes: 240,
   /** An unreachable tmux server or session is at least this old before it is ended: creating one saves its record after. */
   orphanGraceMinutes: 10,
+} as const;
+
+/** The Grok Build plugin's runtime (`plugins/riffet/grok`): how often it reads a session's hook drops and pane, and how long a stop or a send waits for the CLI. */
+export const GROK_RUNTIME_BUDGET = {
+  /** While a turn runs or the CLI starts. */
+  activePollMs: 500,
+  /** An idle session: hook drops are still read, the pane only to notice a dialog. */
+  idlePollMs: 3_000,
+  /** Hook drops handled per read; the rest wait for the next one. */
+  dropsPerRead: 200,
+  /** A send waits this long for a starting CLI before it hands the message back to the queue. */
+  readyWaitMs: 45_000,
+  /** After Enter, how long a send counts as in flight while the CLI has not reported the prompt. */
+  pendingInputMs: 20_000,
+  /** A permission notification stands for the approval card this long after the card leaves the screen. */
+  permissionHintMs: 3_000,
+  /** After Ctrl+C, how long the turn's end hook is waited for. */
+  interruptConfirmMs: 6_000,
+  /** Two Ctrl+C within this quit the CLI, so a second stop waits it out. */
+  interruptGapMs: 1_500,
+  /** Turn outcomes kept per session, in memory and in its log file; older ones are dropped. */
+  outcomesInMemory: 2_048,
 } as const;
 
 /** Per installed plugin process, including its optional Linux user scope. */

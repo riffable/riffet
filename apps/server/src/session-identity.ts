@@ -134,6 +134,7 @@ const STORE_BACKEND_FACTS: ReadonlyMap<string, { restartObservation?: 'hook' | '
   ['traex', { restartObservation: 'daemon' }],
   ['antigravity', { restartObservation: 'daemon' }],
   ['pi', { restartObservation: 'daemon' }],
+  ['riffet.grok', { restartObservation: 'hook' }],
 ]);
 
 /**

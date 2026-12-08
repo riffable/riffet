@@ -44,7 +44,7 @@ import type { NativeBackendDriver, NativeBackendProfileConfig, NativeControlMess
  */
 
 const CORE_BACKEND_IDS: readonly NativeBackendId[] = ['claude', 'codex', 'traex', 'dsh', 'droid', 'pi', 'chat'];
-const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity'];
+const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity', 'riffet.grok'];
 const ALL_EXPECTED_BACKEND_IDS: readonly NativeBackendId[] = [...CORE_BACKEND_IDS, ...EXPECTED_PLUGIN_BACKEND_IDS];
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
@@ -62,6 +62,8 @@ const safeExecutableConfig = (backendId: NativeBackendId): Record<string, unknow
       return { executable: '/nonexistent/cursor-agent' };
     case 'antigravity':
       return { executable: '/nonexistent/agy' };
+    case 'riffet.grok':
+      return { executable: '/nonexistent/grok' };
     default:
       return {};
   }

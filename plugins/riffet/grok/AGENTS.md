@@ -1,0 +1,44 @@
+---
+module: plugins.grok
+verify:
+  - pnpm check:plugins
+  - npx vitest run plugins/riffet/grok
+---
+
+## 职责
+
+Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运行 Grok Build TUI，经 hooks 判定回合边界，读它的会话库显示对话。方案与实测事实见 [docs/GROK.md](../../../docs/GROK.md)。P1 只支持自定义提供商（兼容中转、网关）。
+
+## 入口
+
+- `index.ts#grok`：清单、`detect`、`activate`（写 hook 脚本）、doctor 检查。
+- `backend.ts#GrokBackend`：后端成员；`launch.ts#open` 启动与续聊；`send.ts#send` 发送；`control.ts#interrupt` 停止。
+- `config.ts`：提供商目录 `<state>/homes/<profileId>/` 与生成的 `config.toml`（`toml.ts` 是序列化）。
+- `bridge.ts`：hook 脚本 `HOOK_SCRIPT`、投递目录读取、`TurnLog`（回合开始与结局的持久记录，实现 `GrokTurnOutcomes`）。
+- `runtime.ts`：每会话的轮询、状态推导、回执；`screen.ts`：读屏。
+- `turns.ts`、`transcript.ts`、`store/`：回合契约与会话库读取，由转录侧维护。
+
+## 不变量
+
+- 密钥只经 `secretEnv` 的 `RIFFET_GROK_API_KEY` 进 pane，`config.toml` 里只有 `env_key`；不写文件、不进命令行、不进日志（`config.test.ts`）。
+- 每次启动整份重写 `config.toml`，用户手改不保留；`~/.grok` 不写配置，只共享 `agent-host/sessions` 与 `projects`（链接）。目录里已有 Grok 自己的内容时不替换，启动报 `GROK_SHARED_DIR_CONFLICT`。
+- `[model.*]` 的键互不为前缀（`config.ts#modelKeys`）：Grok 的 `/model` 对前缀键解析错。
+- hook 脚本不带环境变量 `RIFFET_GROK_BRIDGE` 时立即退出，用户自己用 grok 不受影响；有变量时只写投递文件、不输出（`Stop` hook 的输出会阻塞回合）。投递文件带启动 nonce，nonce 不符或 `sessionId` 不是绑定的会话（子 Agent）的丢弃。
+- `Stop(reason:"shutdown")` 不带 `promptId`，不是回合结局。回合结局按 `promptId` 记入 `turns.jsonl`，转录侧据此判定。
+- 停止只按一次 `C-c`：Esc 不中断，1 秒内第二次 `C-c` 会退出 CLI（`control.ts`、`GROK_RUNTIME_BUDGET.interruptGapMs`）。退出 CLI 用 `/exit`，Ctrl+D 无效。
+- 状态在提交输入后、`UserPromptSubmit` 到达前按忙碌处理，不报空闲。
+- `close` 不结束 tmux 里的 Grok；`stop` 才结束。
+
+## 外部行为
+
+- 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。
+- 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录有 `auth.json`。
+- 发送：空闲且输入栏为空时括号粘贴 + Enter；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。
+- 不支持（P2 起）：审批作答、回合中改模型、流式文本、子 Agent、`/clear` 换绑（只记警告）、预热、图片与媒体附件。
+
+## 排障
+
+- 回合一直显示进行中：看 `<state>/sessions/<id>/turns.jsonl` 是否有该 `promptId` 的 `end`，再看 `<state>/sessions/<id>/hooks/` 是否堆积文件（nonce 不符或 hook 脚本未执行）；`Stop` 未触发时只能在终端 Ctrl+C。
+- 启动后 hook 无反应：确认 `homes/<profileId>/config.toml` 有 `[[hooks.*]]`，且用 `--trust` 启动（未信任的文件夹不执行 hook）。
+- 端点不通时 Grok 无限重试且不触发 `StopFailure`，状态保持忙碌，用停止。
+- 换提供商后续聊失败：核对 `~/.grok/agent-host/sessions` 与各提供商目录下 `agent-host/sessions` 是否为同一链接。

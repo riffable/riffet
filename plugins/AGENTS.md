@@ -7,7 +7,7 @@ verify:
 
 ## 职责
 
-内置插件的注册清单与未单独成模块的内置插件：avatars、canvas、trace、translate、channel-feishu；browser 在 `plugins.browser`，cursor、antigravity、code-studio 各有模块文档。
+内置插件的注册清单与未单独成模块的内置插件：avatars、canvas、trace、translate、channel-feishu；browser 在 `plugins.browser`，cursor、antigravity、grok、code-studio 各有模块文档。
 
 ## 入口
 

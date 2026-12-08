@@ -1,0 +1,35 @@
+{
+ "prompt": {
+  "role": "user",
+  "content": [
+   {
+    "type": "text",
+    "text": "<user_query>\nRun the shell command 'sleep 40' and then say done.\n</user_query>"
+   }
+  ],
+  "providerOptions": {
+   "cursor": {
+    "requestId": "d4cab198-36e2-426e-b1f3-bd07de087c13"
+   }
+  }
+ },
+ "pending": {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_SKmFYs3WufiL1Q00bGYg9R7C",
+    "toolName": "Shell",
+    "args": {
+     "command": "sleep 40",
+     "block_until_ms": 45000,
+     "description": "sleep 40"
+    }
+   }
+  ],
+  "id": "msg-br3OedR8hLcHb3KifmTIRVOJ",
+  "providerOptions": {
+   "cursor": {}
+  }
+ }
+}

@@ -1,0 +1,334 @@
+[
+ {
+  "role": "user",
+  "content": [
+   {
+    "type": "text",
+    "text": "<user_query>\nCreate a file hello.py containing print('hi'), then run it with the shell, then read a file named missing.txt. Reply briefly.\n</user_query>"
+   }
+  ],
+  "providerOptions": {
+   "cursor": {
+    "requestId": "32d60396-2643-4325-944b-bc6df957c0dc"
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "I’ll create `hello.py`, run it, then try reading `missing.txt`.\n"
+   },
+   {
+    "type": "tool-call",
+    "toolCallId": "call_3LjtrieyhZ5jLtaXAn78eMT7",
+    "toolName": "Read",
+    "args": {
+     "path": "/repo/hello.py"
+    }
+   }
+  ],
+  "id": "msg-1405i7jLPHlWcspfca1OCqMf"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_3LjtrieyhZ5jLtaXAn78eMT7",
+    "toolName": "Read",
+    "result": "Error: /repo/hello.py does not exist."
+   }
+  ],
+  "id": "call_3LjtrieyhZ5jLtaXAn78eMT7",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "output": {
+      "error": {
+       "errorMessage": "File not found"
+      }
+     },
+     "isError": true,
+     "rawErrorMessages": [
+      "File not found"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_CaAykMNupzXSwvtLiBFEHUV3",
+    "toolName": "Write",
+    "args": {
+     "path": "/repo/hello.py",
+     "contents": "print('hi')\n"
+    }
+   }
+  ],
+  "id": "msg-H3CsrDRjQXNEh6CbocV9GEY5"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_CaAykMNupzXSwvtLiBFEHUV3",
+    "toolName": "Write",
+    "result": "The file /repo/hello.py has been created."
+   }
+  ],
+  "id": "call_CaAykMNupzXSwvtLiBFEHUV3",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "outputDigest": {
+      "success": {
+       "path": "/repo/hello.py",
+       "linesAdded": 1,
+       "linesRemoved": 0,
+       "diffString": "--- /dev/null\n+++ b//repo/hello.py\n@@ -1,0 +1 @@\n+print('hi')",
+       "afterFullFileContent": "print('hi')\n",
+       "message": "The file /repo/hello.py has been created."
+      }
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "`hello.py` is created. I’ll run it now, then read `missing.txt`.\n"
+   },
+   {
+    "type": "tool-call",
+    "toolCallId": "call_RIallpAq83Z6lNd0XHyS18v3",
+    "toolName": "Shell",
+    "args": {
+     "command": "python3 hello.py",
+     "working_directory": "/repo",
+     "description": "Run hello.py"
+    }
+   }
+  ],
+  "id": "msg-6PuBzaWjd1dPR79oqlkqCyyB"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_RIallpAq83Z6lNd0XHyS18v3",
+    "toolName": "Shell",
+    "result": "exit: 0\nhi\n"
+   }
+  ],
+  "id": "call_RIallpAq83Z6lNd0XHyS18v3",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "outputDigest": {
+      "success": {
+       "command": "python3 hello.py",
+       "workingDirectory": "/repo",
+       "stdout": "hi\n",
+       "executionTime": 4298,
+       "interleavedOutput": "hi\n",
+       "localExecutionTimeMs": 4293,
+       "outputTruncated": false,
+       "outputTotalBytes": "3"
+      },
+      "sandboxPolicy": {
+       "type": "TYPE_INSECURE_NONE"
+      },
+      "isBackground": false,
+      "terminalsFolder": "/repo/.terminals",
+      "description": "Run hello.py"
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_dijzZ79424ALVPiRGmuVYtCq",
+    "toolName": "Read",
+    "args": {
+     "path": "/repo/missing.txt"
+    }
+   }
+  ],
+  "id": "msg-UUMCBWaXGROtOZBGSK8eSe2W"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_dijzZ79424ALVPiRGmuVYtCq",
+    "toolName": "Read",
+    "result": "Error: /repo/missing.txt does not exist."
+   }
+  ],
+  "id": "call_dijzZ79424ALVPiRGmuVYtCq",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "output": {
+      "error": {
+       "errorMessage": "File not found"
+      }
+     },
+     "isError": true,
+     "rawErrorMessages": [
+      "File not found"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "Created `hello.py` and ran it successfully; output: `hi`. Reading `missing.txt` failed because the file does not exist."
+   }
+  ],
+  "id": "msg-L6VjjTS1cditOeIFxGlnPnmw",
+  "providerOptions": {}
+ },
+ {
+  "role": "user",
+  "content": [
+   {
+    "type": "text",
+    "text": "<system_reminder>\nThis session was reopened, so its shell's working directory and environment variables were reset to how they were when the session started. Redo any setup from earlier turns, such as a `cd`, an `export` or an activated virtual environment, before you rely on it.\n</system_reminder>"
+   },
+   {
+    "type": "text",
+    "text": "<user_query>\nNow edit hello.py to print('hello') instead using an edit tool, and answer in one short sentence.\n</user_query>"
+   }
+  ],
+  "providerOptions": {
+   "cursor": {
+    "requestId": "44e7d6ea-5f0a-4fd8-ae18-e0e58e5b0442"
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_mvW05t3vtITPiSLjhzgmSAoZ",
+    "toolName": "Read",
+    "args": {
+     "path": "/repo/hello.py"
+    }
+   }
+  ],
+  "id": "msg-OHofNnNj3Zq4NPAMj4xpyzlr"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_mvW05t3vtITPiSLjhzgmSAoZ",
+    "toolName": "Read",
+    "result": "1→print('hi')\n"
+   }
+  ],
+  "id": "call_mvW05t3vtITPiSLjhzgmSAoZ",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "output": {
+      "success": {
+       "content": "print('hi')\n",
+       "totalLines": 2,
+       "fileSize": 12,
+       "path": "/repo/hello.py",
+       "readRange": {
+        "startLine": 1,
+        "endLine": 2
+       }
+      }
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "tool-call",
+    "toolCallId": "call_weeLois6biSGoZgLAt0T5WFp",
+    "toolName": "StrReplace",
+    "args": {
+     "path": "/repo/hello.py",
+     "old_string": "print('hi')",
+     "new_string": "print('hello')"
+    }
+   }
+  ],
+  "id": "msg-iuUvgcojTxqs5Mro9TulfZ7a"
+ },
+ {
+  "role": "tool",
+  "content": [
+   {
+    "type": "tool-result",
+    "toolCallId": "call_weeLois6biSGoZgLAt0T5WFp",
+    "toolName": "StrReplace",
+    "result": "The file /repo/hello.py has been updated successfully."
+   }
+  ],
+  "id": "call_weeLois6biSGoZgLAt0T5WFp",
+  "providerOptions": {
+   "cursor": {
+    "highLevelToolCallResult": {
+     "outputDigest": {
+      "success": {
+       "path": "/repo/hello.py",
+       "linesAdded": 1,
+       "linesRemoved": 1,
+       "diffString": "--- a//repo/hello.py\n+++ b//repo/hello.py\n@@ -1 +1 @@\n-print('hi')\n+print('hello')",
+       "beforeFullFileContent": "print('hi')\n",
+       "afterFullFileContent": "print('hello')\n",
+       "message": "The file /repo/hello.py has been updated successfully."
+      }
+     },
+     "isError": false
+    }
+   }
+  }
+ },
+ {
+  "role": "assistant",
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated `hello.py` to print `'hello'`."
+   }
+  ],
+  "id": "msg-nlGdP1hXjQYeF4cEMItYjxRT",
+  "providerOptions": {}
+ }
+]
