@@ -29,8 +29,6 @@ export interface AgentCall {
   title: string;
   /** The state of its latest turn. */
   state: AgentCallState;
-  /** The owner has spoken in the called conversation: the caller can no longer continue it (§4.2). */
-  takenOver?: boolean;
   /** The worktree branch a `work` call runs on. */
   branch?: string;
   /** The newest line of work while the call is running or waiting for input. */

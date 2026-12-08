@@ -54,8 +54,6 @@ export interface AgentCallDeps {
   notify(input: { sessionId: string; title?: string; body: string }): void;
   /** The name an Agent is shown by. */
   label(backendId: NativeBackendId): string;
-  /** A run Riffet started on a conversation's behalf (a wake-up, a follow-up), not a message its owner sent. */
-  systemCommand?(commandId: string): boolean;
   log?(message: string, fields: Record<string, unknown>): void;
 }
 
@@ -149,7 +147,7 @@ export class AgentCallService {
       agent: call.memberId ? memberValue(call.memberId) : agentValue(call.backendId, call.backendProfileId),
       ...(call.memberName ? { memberName: call.memberName } : {}),
       title: call.title, mode: call.mode, state: call.state, turns: call.turns.length,
-      ...(call.model ? { model: call.model } : {}), ...(call.takenOver ? { takenOver: true } : {}),
+      ...(call.model ? { model: call.model } : {}),
     }));
   }
 
@@ -358,7 +356,6 @@ export class AgentCallService {
   private follow(caller: Session, callId: string, prompt: string, callerRunId: string | undefined): CallTurnRow {
     const session = this.owned(caller, callId);
     const turns = this.calls.turns(session.id);
-    if (this.takenOver(session.id, turns)) throw new AppError('CALL_TAKEN_OVER', 'The user is now talking to this Agent directly; start another call instead', 409);
     const unfinished = this.unfinishedRuns(session.id);
     if (ACTIVE.has(session.state) || unfinished.length > 0) {
       const last = turns.at(-1);
@@ -435,15 +432,6 @@ export class AgentCallService {
     if (session.origin?.kind !== 'call' || session.origin.sessionId !== caller.id || this.byServer(session.id)) throw new AppError('CALL_NOT_FOUND', `No call ${callId} from this conversation`, 404);
     if (session.archivedAt) throw new AppError('CALL_NOT_FOUND', 'That call\'s conversation is archived', 404);
     return session;
-  }
-
-  /** The owner sent a message of their own into the called conversation after its last call (§4.2). */
-  private takenOver(callId: string, turns: CallTurnRow[]): boolean {
-    const asked = new Set(turns.map(turn => turn.runId));
-    const last = turns.at(-1);
-    if (!last) return false;
-    // Runs Riffet starts on the conversation's behalf (a wake-up it scheduled, a follow-up) are not the owner speaking.
-    return this.deps.store.listRuns(callId).some(run => !asked.has(run.id) && !this.deps.systemCommand?.(run.commandId) && run.createdAt >= last.createdAt);
   }
 
   private requireCallSlot(callerSessionId: string): void {

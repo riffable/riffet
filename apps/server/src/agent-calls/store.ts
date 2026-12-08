@@ -28,7 +28,6 @@ export interface CallListEntry {
   session: IdentifiedSession;
   turns: CallTurnRow[];
   runs: Map<string, Run>;
-  directCommands: string[];
   branch?: string;
 }
 
@@ -66,7 +65,7 @@ export class AgentCallStore {
     return (this.sql('SELECT * FROM agent_call_turns WHERE call_id=? ORDER BY created_at, rowid').all(callId) as unknown as Raw[]).map(row);
   }
 
-  /** Reads the call list in bulk, with just the requested runs and commands that could have taken it over. */
+  /** Reads the call list in bulk, with its requested runs and worktree branches. */
   forCaller(callerSessionId: string): CallListEntry[] {
     const entries = new Map<string, CallListEntry>();
     const rows = this.sql(`WITH calls AS (
@@ -84,7 +83,7 @@ export class AgentCallStore {
       if (!entry) {
         entry = {
           session: normalizeSessionIdentity(JSON.parse(raw.session_json) as Session),
-          turns: [], runs: new Map(), directCommands: [],
+          turns: [], runs: new Map(),
           ...(raw.branch !== null ? { branch: raw.branch } : {}),
         };
         entries.set(raw.call_id, entry);
@@ -94,16 +93,6 @@ export class AgentCallStore {
         const { backendId } = entry.session;
         entry.runs.set(raw.run_id, normalizeRunIdentity(JSON.parse(raw.run_json) as Run, () => backendId));
       }
-    }
-    if (entries.size) {
-      const commands = this.sql(`WITH calls AS (
-        SELECT call_id FROM agent_call_turns WHERE caller_session_id=? GROUP BY call_id
-      )
-      SELECT c.call_id, r.command_id FROM calls c JOIN runs r ON r.session_id=c.call_id
-      WHERE NOT EXISTS (SELECT 1 FROM agent_call_turns t WHERE t.run_id=r.id AND t.call_id=c.call_id)
-        AND json_extract(r.json,'$.createdAt') >= (SELECT MAX(t.created_at) FROM agent_call_turns t WHERE t.call_id=c.call_id)`)
-        .all(callerSessionId) as Array<{ call_id: string; command_id: string }>;
-      for (const command of commands) entries.get(command.call_id)?.directCommands.push(command.command_id);
     }
     return [...entries.values()];
   }

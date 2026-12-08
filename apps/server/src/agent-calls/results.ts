@@ -10,7 +10,7 @@ import type { CallListEntry, CallTurnRow } from './store.js';
  * timeline, as a tool result, as the message that hands it back, and as a call card. Holds no state.
  */
 
-export type CallResultsDeps = Pick<AgentCallDeps, 'store' | 'timeline' | 'team' | 'label' | 'systemCommand'>;
+export type CallResultsDeps = Pick<AgentCallDeps, 'store' | 'timeline' | 'team' | 'label'>;
 
 /** What a tool call hands back about one turn. */
 export interface TurnResult extends Record<string, unknown> {
@@ -104,7 +104,7 @@ export class CallResults {
   }
 
   /** A call as its card shows it; `includeLatest` adds the newest line of a turn still working. */
-  view({ session, turns, runs, directCommands, branch }: CallListEntry, includeLatest: boolean, memberName?: string): AgentCall {
+  view({ session, turns, runs, branch }: CallListEntry, includeLatest: boolean, memberName?: string): AgentCall {
     const first = turns[0]!;
     const views = turns.map(turn => {
       const run = runs.get(turn.runId);
@@ -117,7 +117,7 @@ export class CallResults {
       ...(session.backendProfileId ? { backendProfileId: session.backendProfileId } : {}), ...(session.model ? { model: session.model } : {}),
       ...(session.agentMemberId ? { memberId: session.agentMemberId, ...(memberName ? { memberName } : {}) } : {}),
       mode: first.mode, title: session.displayTitle ?? session.title, state: last.state,
-      ...(directCommands.some(command => !this.deps.systemCommand?.(command)) ? { takenOver: true } : {}), ...(branch !== undefined ? { branch } : {}),
+      ...(branch !== undefined ? { branch } : {}),
       ...(latest ? { latest } : {}), turns: views, createdAt: first.createdAt, updatedAt: session.lastActivityAt ?? last.createdAt,
     };
   }

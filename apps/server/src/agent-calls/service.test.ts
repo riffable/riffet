@@ -83,7 +83,6 @@ function harness(members: AgentMember[] = [], options: {
     },
     cancel,
     interruptRun,
-    systemCommand: commandId => commandId.startsWith('wakeup-'),
     notify: () => {},
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
   });
@@ -106,7 +105,7 @@ let open: ReturnType<typeof harness> | undefined;
 afterEach(() => { open?.service.close(); open = undefined; vi.useRealTimers(); });
 
 describe('AgentCallService', () => {
-  it('revalidates the call list when progress, completion, or takeover changes its representation', async () => {
+  it('revalidates the call list when progress or completion changes its representation', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);
     const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
@@ -137,13 +136,6 @@ describe('AgentCallService', () => {
       expect(complete.statusCode).toBe(200);
       expect(complete.json().calls).toMatchObject([{ id: call, state: 'completed' }]);
       expect(complete.json().calls[0]).not.toHaveProperty('latest');
-
-      h.store.acceptNativeRun(call, 'wakeup-test', text('background'), { mode: 'default' });
-      expect((await read()).json().calls[0]).not.toHaveProperty('takenOver');
-      h.store.acceptNativeRun(call, 'direct-test', text('follow up from the owner'), { mode: 'default' });
-      const takeover = await read(complete.headers.etag);
-      expect(takeover.statusCode).toBe(200);
-      expect(takeover.json().calls).toMatchObject([{ id: call, takenOver: true }]);
     } finally {
       await app.close();
     }
@@ -605,7 +597,7 @@ describe('AgentCallService', () => {
     ]));
   });
 
-  it('answers agent_stop for an ended call while leaving the user’s next turn running', async () => {
+  it('answers agent_stop for an ended call while leaving the user’s next turn running, and allows follow-up once idle', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);
     const result = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 0 });
@@ -617,9 +609,16 @@ describe('AgentCallService', () => {
     expect(h.cancel).not.toHaveBeenCalled();
     expect(h.interruptRun).not.toHaveBeenCalled();
     expect(h.store.getRun(userRun.id).state).toBe('running');
+    await expect(h.service.agentCall(caller, { call: result.call, prompt: 'continue', wait: 0 })).rejects.toMatchObject({ code: 'CALL_BUSY' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
+
+    // Once the user's interjected turn finishes, the caller can continue the same call.
+    h.finish(userRun, 'Handled user note.');
+    h.store.updateSession(result.call, { state: 'idle' });
+    await expect(h.service.agentCall(caller, { call: result.call, prompt: 'continue', wait: 0 })).resolves.toMatchObject({ call: result.call, state: 'working' });
+    expect(h.store.listRuns(result.call)).toHaveLength(3);
   });
 
   it('calls team members with explicit @mention even without memberCalls, routes project scope, blocks self-call and enforces autonomous memberCalls', async () => {

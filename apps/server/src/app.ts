@@ -82,7 +82,7 @@ import { registerTeamRoutes } from './routes/team.js';
 import { registerPluginApprovalRoutes } from './routes/plugin-approvals.js';
 import { taskPart } from './prompts/index.js';
 import { PluginApprovals } from './plugins/approvals.js';
-import { AssistantBoard, Supervision, Verification, WorkItemService, assistantInstructionsFile, assistantProject, isSystemCommand, type AssistantWork } from './work-items/index.js';
+import { AssistantBoard, Supervision, Verification, WorkItemService, assistantInstructionsFile, assistantProject, type AssistantWork } from './work-items/index.js';
 import { ensureAssistantHome, globalUserProfilePath, type AssistantHome } from './assistant/home.js';
 import { AssistantStanding } from './assistant/standing.js';
 import { AgentTeamService } from './assistant/team.js';
@@ -661,7 +661,6 @@ export async function createApp(options: AppOptions = {}) {
     interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
     notify:input=>{notices.add({...input,source:'agent'});},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
-    systemCommand:isSystemCommand,
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
   app.addHook('onClose',async()=>agentCalls.close());
