@@ -146,8 +146,7 @@ private fun StylePreview(style: InterfaceStyle, shape: RoundedCornerShape, modif
         val barShape = if (floating) CircleShape else RoundedCornerShape(0.dp)
         Box(Modifier.fillMaxWidth().padding(horizontal = if (floating) inset * 2 else 0.dp).padding(bottom = if (floating) inset else 0.dp)) {
             Row(
-                Modifier.fillMaxWidth().height(metrics.controlHeight * 0.5f).clip(barShape).background(look.card)
-                    .then(if (recipe.navigation.divider || !floating) Modifier.border(metrics.hairlineWidth, look.hairline, barShape) else Modifier),
+                Modifier.fillMaxWidth().height(metrics.controlHeight * 0.5f).clip(barShape).background(look.card),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

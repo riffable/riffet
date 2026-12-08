@@ -694,7 +694,7 @@ struct SessionHomeView: View {
                     ProjectSheet(workbench: workbench, selection: scope, allLabel: String(localized: "全部项目", bundle: .riffet), serverNames: projectServerNames) { scope = $0?.id }
                 }
             sessionList.listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden)
-                .riffetSoftEdges().scrollDismissesKeyboard(.interactively)
+                .riffetHideTopScrollEdge().scrollDismissesKeyboard(.interactively)
         }
         .onChange(of: padScene?.searchRequest, initial: true) { old, request in
             guard let request, request > 0, old != request || !sidebarSearching else { return }
@@ -715,8 +715,7 @@ struct SessionHomeView: View {
             .listRowSpacing(0)
             .scrollContentBackground(.hidden)
             .background(palette.bg)
-            .riffetSoftEdges()
-            .overlay(alignment: .top) { RiffetBarScrim() }
+            .riffetNavigationBarMaterial()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(String(localized: "任务", bundle: .riffet))
             .navigationBarTitleDisplayMode(.inline)

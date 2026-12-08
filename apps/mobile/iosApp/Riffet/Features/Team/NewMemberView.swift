@@ -68,7 +68,7 @@ struct NewMemberView: View {
                 if scope == "project" {
                     Button { projects = true } label: {
                         SettingsRowLabel(title: String(localized: "项目", bundle: .riffet), value: workbench.project(projectID)?.name).contentShape(Rectangle())
-                    }.buttonStyle(RiffetRowPressStyle())
+                    }.riffetGroupedPress(first: false, last: false)
                 }
                 RiffetPickerRow(title: String(localized: "会话", bundle: .riffet), options: [
                     .init(id: "continuous", title: String(localized: "连续对话", bundle: .riffet)),
@@ -76,7 +76,7 @@ struct NewMemberView: View {
                 ], selection: Binding(get: { sessionMode }, set: { sessionMode = $0; modeChosen = true }))
                 Button { modelPanel = true } label: {
                     SettingsRowLabel(title: "Agent", value: NativeConfigurationSummary.shortModel(catalog: catalog, selection: draft.model)).contentShape(Rectangle())
-                }.buttonStyle(RiffetRowPressStyle())
+                }.riffetGroupedPress(first: false, last: true)
             } footer: { Text(String(localized: "能力和每日运行上限在 Web 上改", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3) }
             if let error { RiffetNotice.section(.error, error) }
         }

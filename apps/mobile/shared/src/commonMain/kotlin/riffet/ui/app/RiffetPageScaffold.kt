@@ -37,9 +37,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import riffet.ui.design.ChromeEdgeFade
 import riffet.ui.design.MaterialRole
-import riffet.ui.design.fadeReadingEdge
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetMaterialRecordedContent
@@ -179,7 +177,7 @@ internal fun RiffetPageScaffold(
         val body = subcompose("body") {
             TraceLifecycle("page-body")
             // Inactive pages do not publish captured pixels into a visible page's chrome.
-            Box(Modifier.then(if (hinge != null) Modifier.clipToBounds().fadeReadingEdge() else Modifier).then(bodyModifier)) {
+            Box(Modifier.then(if (hinge != null) Modifier.clipToBounds() else Modifier).then(bodyModifier)) {
                 CompositionLocalProvider(LocalPageChromeInsets provides insets) {
                     RiffetMaterialRecordedContent(capture) {
                         if (deferBody) PageBody(Modifier.fillMaxSize()) { content(insets) } else content(insets)
@@ -207,16 +205,9 @@ internal fun RiffetPageScaffold(
 
 internal val LocalTightTabletopDock = compositionLocalOf { false }
 
-/**
- * The tinted bar's veil over its material: enough of the bar's own colour that what scrolls under it is colour, not
- * words. At the bar's lower edge it fades out with the material's blur ([ChromeEdgeFade]), so the bar dissolves
- * into the conversation instead of ending on a cut; the bar keeps that band clear of its own controls.
- */
+/** Tint the blur without obscuring the shapes beneath it. */
 private fun Modifier.tintedBarVeil(color: Color): Modifier = drawBehind {
-    val height = size.height.coerceAtLeast(1f)
-    val start = ((height - ChromeEdgeFade.toPx()) / height).coerceIn(0f, 1f)
-    val veil = color.copy(alpha = color.alpha * TintedBarVeil)
-    drawRect(Brush.verticalGradient(0f to veil, start to veil, 1f to veil.copy(alpha = 0f)))
+    drawRect(color.copy(alpha = color.alpha * TintedBarVeil))
 }
 
 /** How far down the page [RiffetPageScaffold]'s glow reaches. */

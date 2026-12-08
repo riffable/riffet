@@ -76,15 +76,12 @@ internal data class NavigationRecipe(
     val badges: ComponentBackend = ComponentBackend.MATERIAL,
     val backChevron: Boolean = false,
     val centeredTitle: Boolean = false,
-    val divider: Boolean = false,
     val capsulePanel: Boolean = false,
     val capsuleIndicator: Boolean = false,
     val indicator: NavigationIndicator = NavigationIndicator.FILL,
     val accentSelection: Boolean = false,
     val cardSurface: Boolean = false,
     val indicatorHeightExtra: Float = 0f,
-    /** A line under a page's own top bar (the session page's): off where tone, not lines, separates the bar. */
-    val pageBarLine: Boolean = true,
     /**
      * A tab root's large title in the content that shrinks into the bar on scroll. Off, the root's bar carries its
      * title from the start at the page-title size (`pageTitle`), like the session list's.

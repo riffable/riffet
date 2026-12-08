@@ -100,7 +100,7 @@ private val RiffetPreset = ThemePreset(
             sectionBackground = false, focusBorder = true, compactChevron = true,
             valueBelowLabel = false, groupSeparatorLine = false, selectionAtEnd = true, plainObjectMarks = true),
         navigation = NavigationRecipe(topBar = ComponentBackend.SHARED, largeTitle = ComponentBackend.SHARED,
-            capsulePanel = true, capsuleIndicator = true, pageBarLine = false, accentSelection = true, collapsingTitle = false,
+            capsulePanel = true, capsuleIndicator = true, accentSelection = true, collapsingTitle = false,
             rail = ComponentBackend.SHARED, tabs = ComponentBackend.SHARED, badges = ComponentBackend.SHARED),
         sheets = SheetRecipe(insetFloating = false, nativeDragHandle = false, dragHandle = false, flatRows = true, headerLine = false, compactHeader = true),
         dialogs = DialogRecipe(backend = ComponentBackend.SHARED),

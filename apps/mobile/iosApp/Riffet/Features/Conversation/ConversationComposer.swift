@@ -66,8 +66,12 @@ struct ConversationComposer: View {
         }
         return supportsInterrupt && (workbench.sendState.interrupting || (workbench.working || workbench.backgroundSubagents > 0) && !draft.canSend)
     }
-    private var placeholder: LocalizedStringKey {
-        draft.text.isEmpty && !draft.attachments.isEmpty ? "为附件补充说明…" : defaultSendSteers ? "补充当前任务…" : workbench.working ? "输入下一条消息…" : session.agentID == AgentID.chat ? "发送消息…" : "给 Agent 发送消息"
+    private var placeholder: String {
+        if draft.text.isEmpty && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
+        if defaultSendSteers { return String(localized: "补充当前任务…", bundle: .riffet) }
+        if workbench.working { return String(localized: "输入下一条消息…", bundle: .riffet) }
+        if session.agentID == AgentID.chat { return String(localized: "发送消息…", bundle: .riffet) }
+        return String(localized: "给 Agent 发送消息", bundle: .riffet)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -153,7 +157,8 @@ struct ConversationComposer: View {
                         .padding(.top, expanded ? RiffetMetrics.groupInset : 0).padding(.bottom, expanded ? RiffetMetrics.groupInset - Self.sendInset : 0)
                 } else {
                 ComposerFieldLayout(key: focused ? nil : [AnyHashable(draft.text), AnyHashable(textSize)]) {
-                    TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft), axis: .vertical)
+                    TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft),
+                              prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
                         .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
                 }
                     .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)

@@ -445,8 +445,7 @@ struct NewTaskView: View {
                 }
             }.padding(.leading, Self.toolsLeading).padding(.trailing, Self.toolsTrailing).padding(.bottom, 6)
         }
-        .background(padLayout.isTablet ? palette.groupedRow : palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
-        .riffetFloatingShadow(visible: padLayout.isTablet)
+        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
     /// The text field's room (`minHeight` plus its 16 above and 6 below) less the bar's insets.

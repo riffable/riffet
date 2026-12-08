@@ -1,7 +1,6 @@
 package riffet.ui.session
 
 import riffet.ui.app.RiffetPageScaffold
-import riffet.ui.design.materialBackdropEnabled
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -39,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import riffet.ui.icons.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
@@ -826,7 +824,6 @@ fun SessionScreen(
                             serverBadge = serverBadge,
                             projectLine = projectLine,
                         )
-                        if (!tablet && LocalInterfaceStyle.current.components.navigation.pageBarLine && !materialBackdropEnabled) HorizontalDivider(color = colors.line)
 
                         WaitingStrip(session = current, roster = roster, status = status, scope = store to current.id, visible = feedbackVisible,
                             cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)

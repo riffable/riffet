@@ -356,7 +356,7 @@ struct RiffetPaneActionBar: View {
                     .frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight * 3 / 2)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(RiffetRowPressStyle())
+                .buttonStyle(RiffetDimPressStyle())
                 .disabled(!item.enabled)
                 .opacity(item.enabled ? 1 : 0.4)
             }

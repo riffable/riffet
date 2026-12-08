@@ -30,7 +30,7 @@
 | 表面 | `palette.bg`（页面）、`bgSubtle`（分组卡片）、`groupedRow`、`selected`、`press` | 列表与表单的底色由 `RiffetList` / `RiffetForm` 设好，页面不再单独设 `listRowBackground` |
 | 文字 | `.riffetFont(_:)`（§2.1） | 业务代码不写 `.font(.caption)` 这类系统文字样式，也不写 `.font(.system(size:))`；系统控件（导航栏、Tab 栏、菜单、弹窗、`Picker`）的文字由系统画 |
 | 尺寸、间距、圆角 | `RiffetMetrics`（§2.2） | `check:design` 按文件记 iPhone 的数字内边距、圆角、字号，只降不升 |
-| 材质与阴影 | `riffetGlass(in:)`、`riffetComposerSurface()`、`RiffetBarScrim`、`riffetSoftEdges()` | §2.3；阴影只来自生成的 `floatingShadow*`，`check:design` 拦截手写阴影 |
+| 材质与阴影 | `riffetGlass(in:)`、`riffetComposerSurface()`、`RiffetBarScrim`、`riffetNavigationBarMaterial()` | §2.3；阴影只来自生成的 `floatingShadow*`，`check:design` 拦截手写阴影 |
 | 动效 | `RiffetMotion` 的 `spatial`、`effects`、`release`、`chevron`（弹簧由 Compose 的刚度换算，[基础](foundations.md) §7.2） | 不写 `.easeInOut(duration:)` 之类的数值曲线；减弱动效见 §7 |
 | 按压 | `RiffetRowPressStyle`（自绘的行）、`RiffetDimPressStyle`（图标按钮、胶囊） | 系统 `List` 的行用系统高亮 |
 | 图标 | SF Symbols；尺寸跟所在文字的角色，装饰性图标 `accessibilityHidden(true)`；Agent 用 `AgentMarkView` | 颜色跟随所在行的文字；实心只表示状态（[决定](../DECISIONS.md) 2026-11-12） |
@@ -104,12 +104,16 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 层 | 写法 |
 |---|---|
-| 导航栏、Tab 栏、工具栏按钮 | 系统（iOS 26 自带 Liquid Glass），不设背景 |
-| 顶层滚动页（会话、任务、设置）的顶边 | `RiffetBarScrim` 加 `riffetSoftEdges()` |
-| 浮在内容上的控件：会话页输入框、回到最新、查找条 | `riffetGlass(in:)`；会话页输入框是 `riffetComposerSurface()`，框内磨砂加玻璃（[决定](../DECISIONS.md) 2026-11-11、2026-11-14） |
+| Tab 栏、工具栏按钮 | 系统控件，iOS 26 使用系统的 Liquid Glass |
+| 会话、任务、团队、设置的顶栏 | 系统导航栏用 `toolbarBackground` 设置 `ultraThinMaterial`，自绘顶栏用同材质的 `RiffetBarScrim`。正文滚过顶栏下方，磨砂到下沿截止，不渐隐、不画线 |
+| 浮在内容上的控件：会话页输入框、回到最新、查找条 | `riffetGlass(in:)`。会话输入框在手机和平板都用 `riffetComposerSurface()`，iOS 26 在输入框形状内叠加 material 和 glass。正文延伸到底边，输入框四周和下方可见 |
 | 新会话页的输入框 | 实底卡片（`bgSubtle`），后面没有滚动的内容（[移动端页面](mobile.md) §1.1） |
 | 短暂反馈（`RiffetToastCenter`） | `toast` 实底胶囊，与 Web 相同：玻璃上的一句话在花哨的背景上读不清 |
 | 内容：消息、代码块、卡片、列表行 | 实底，不加玻璃 |
+
+顶栏已经设置材质的滚动区，隐藏系统的顶边滚动效果。会话转录也隐藏底边的系统效果。设置封面延伸到分类栏顶端，静止时分类页标题与内容共用底色。两列标题只在内容滚到下方时显示磨砂。
+
+侧栏和选择行的按下底色沿用选中态的圆角与内缩。分组列表的按下底色裁在卡片内，自绘卡片用同一个圆角裁切内容。图标按钮用变暗反馈。满宽列表可以使用矩形底色。
 
 - 不画仿 Liquid Glass。iOS 18 回退到 `regularMaterial` 加生成的悬浮阴影（`riffetFloatingShadow()`，唯一的投影）。
 - 降低透明度时系统材质自己变实；自绘的遮罩同样用系统材质，不用手调的半透明色。

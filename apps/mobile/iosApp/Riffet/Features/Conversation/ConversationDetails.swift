@@ -180,7 +180,7 @@ struct ConversationDetails: View {
                 Button(role: .destructive) { let target = current; close { Task { await workbench.requestDeletion(target) } } } label: {
                     SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
                 }
-                .buttonStyle(RiffetRowPressStyle()).disabled(workbench.deletionLoading != nil)
+                .riffetGroupedPress(first: true, last: true).disabled(workbench.deletionLoading != nil)
             }
         }
     }
@@ -208,7 +208,7 @@ struct ConversationDetails: View {
                     .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
             }
         }
-        .buttonStyle(RiffetRowPressStyle())
+        .buttonStyle(RiffetDimPressStyle())
         .foregroundStyle(palette.fg)
         .padding(.horizontal, RiffetMetrics.floatingGap)
         .frame(minHeight: RiffetMetrics.hitTarget)
@@ -295,7 +295,9 @@ struct ConversationDetails: View {
     @ViewBuilder private func progress(_ items: [Item]) -> some View {
         let running = items.filter(\.running).count
         Section {
-            ForEach(items.prefix(3)) { row($0) }
+            ForEach(items.prefix(3)) { item in
+                row(item, first: item.id == items.first?.id, last: items.count <= 3 && item.id == items.last?.id)
+            }
             if items.count > 3 {
                 Button { destination = .all } label: {
                     HStack(spacing: 8) {
@@ -303,7 +305,7 @@ struct ConversationDetails: View {
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
                     }.contentShape(Rectangle())
-                }.buttonStyle(RiffetRowPressStyle())
+                }.riffetGroupedPress(first: false, last: true)
             }
         } header: {
             RiffetSectionTitle(String(localized: "正在进行", bundle: .riffet), figure: running > 0 ? String(localized: "运行中 \(Int32(running)) / 共 \(Int32(items.count))", bundle: .riffet) : nil)
@@ -311,7 +313,7 @@ struct ConversationDetails: View {
         .accessibilityIdentifier("conversationSubagents")
     }
 
-    @ViewBuilder private func row(_ item: Item) -> some View {
+    @ViewBuilder private func row(_ item: Item, first: Bool, last: Bool) -> some View {
         let label = HStack(spacing: 10) {
             RiffetStatusDot(state: item.state)
             Text(item.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
@@ -325,7 +327,7 @@ struct ConversationDetails: View {
                                                                  toolCallID: entry.toolCallId, title: entry.name)
                     } else { fullScreenSubagent = item }
                 } label: { label }
-                .buttonStyle(RiffetRowPressStyle())
+                .riffetGroupedPress(first: first, last: last)
             } else if item.subagent != nil {
                 NavigationLink { subagentPage(item, goBack: dismissDetails) } label: { label }
             } else { label }
@@ -335,8 +337,14 @@ struct ConversationDetails: View {
     }
 
     private var allItems: some View {
-        RiffetList { Section { ForEach(items) { row($0) } } }
-            .navigationTitle(String(localized: "正在进行", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        RiffetList {
+            Section {
+                ForEach(items) { item in
+                    row(item, first: item.id == items.first?.id, last: item.id == items.last?.id)
+                }
+            }
+        }
+        .navigationTitle(String(localized: "正在进行", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
     }
 
     private func stop(_ item: Item) {

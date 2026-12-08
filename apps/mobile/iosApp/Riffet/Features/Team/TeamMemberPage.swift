@@ -105,7 +105,7 @@ struct MemberSessionsContent: View {
             ForEach(groups, id: \.title) { group in
                 RiffetSectionHeader(title: group.title).listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 ForEach(group.sessions, id: \.id) { session in
-                    MemberSessionRow(workbench: workbench, member: member, session: session, current: false, compact: false) { open(session.id) }
+                    MemberSessionRow(workbench: workbench, member: member, session: session, current: false, compact: false, groupEdges: nil) { open(session.id) }
                         .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.pageInset, bottom: 0, trailing: RiffetMetrics.pageInset))
                         .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }

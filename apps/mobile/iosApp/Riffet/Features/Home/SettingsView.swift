@@ -40,6 +40,9 @@ struct SettingsView: View {
     @FocusState private var searchFocused: Bool
     @State private var searching = false
     @State private var categoryIndex: Int?
+    @State private var categoryBarHeight = RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
+    @State private var categoryScrolled = false
+    @State private var detailScrolled = false
     @Environment(AppModel.self) private var model
     @Environment(ThemeStore.self) private var themeStore
     @Environment(\.palette) private var palette
@@ -85,8 +88,7 @@ struct SettingsView: View {
         .overlay {
             if groups.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
         }
-        .riffetSoftEdges()
-        .overlay(alignment: .top) { RiffetBarScrim() }
+        .riffetNavigationBarMaterial()
         .riffetSearchable(text: $query, prompt: String(localized: "搜索设置", bundle: .riffet))
         .navigationTitle(String(localized: "设置", bundle: .riffet)).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .bottomBar)
         .background(TabBarVisibility(hidden: false))
@@ -98,79 +100,88 @@ struct SettingsView: View {
         let current = categoryIndex ?? entries.firstIndex(where: { $0.identifier == "agentSettings" }) ?? 0
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack {
-                    tabletTool(String(localized: "关闭", bundle: .riffet), "xmark") { dismiss() }
-                    Spacer()
-                    tabletTool(String(localized: "搜索设置", bundle: .riffet), "magnifyingglass") {
-                        searching.toggle()
-                        searchFocused = searching
-                        if !searching { query = "" }
-                    }
-                }
-                .padding(RiffetMetrics.floatingGap)
-                if searching {
-                    TextField(String(localized: "搜索设置", bundle: .riffet), text: $query)
-                        .textFieldStyle(.roundedBorder).focused($searchFocused)
-                        .padding(.horizontal, RiffetMetrics.groupInset)
-                }
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if needle.isEmpty, let workbench { tabletCover(workbench) }
-                        ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                            let start = groups.prefix(index).reduce(0) { $0 + $1.entries.count }
-                            let visible = Array(group.entries.enumerated()).filter { needle.isEmpty || $0.element.title.localizedCaseInsensitiveContains(needle) }
-                            if !visible.isEmpty {
-                                Text(group.title.isEmpty ? String(localized: "这台 iPad", bundle: .riffet) : group.title)
-                                    .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg3)
-                                    .padding(.horizontal, RiffetMetrics.groupInset)
-                                    .padding(.top, RiffetMetrics.groupGap)
-                                ForEach(visible, id: \.offset) { offset, entry in
-                                    let selected = current == start + offset
-                                    Button { categoryIndex = start + offset } label: {
-                                        HStack(spacing: RiffetMetrics.floatingGap) {
-                                            Image(systemName: entry.icon).foregroundStyle(palette.fg2).frame(width: RiffetMetrics.iconSlot)
-                                            Text(entry.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                            Spacer(minLength: 0)
+            GeometryReader { pane in
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if needle.isEmpty, let workbench { tabletCover(workbench, topInset: pane.safeAreaInsets.top) }
+                            else { Color.clear.frame(height: categoryBarHeight + pane.safeAreaInsets.top).accessibilityHidden(true) }
+                            ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                                let start = groups.prefix(index).reduce(0) { $0 + $1.entries.count }
+                                let visible = Array(group.entries.enumerated()).filter { needle.isEmpty || $0.element.title.localizedCaseInsensitiveContains(needle) }
+                                if !visible.isEmpty {
+                                    Text(group.title.isEmpty ? String(localized: "这台 iPad", bundle: .riffet) : group.title)
+                                        .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg3)
+                                        .padding(.horizontal, RiffetMetrics.groupInset)
+                                        .padding(.top, RiffetMetrics.groupGap)
+                                    ForEach(visible, id: \.offset) { offset, entry in
+                                        let selected = current == start + offset
+                                        Button {
+                                            categoryIndex = start + offset
+                                            detailScrolled = false
+                                        } label: {
+                                            HStack(spacing: RiffetMetrics.floatingGap) {
+                                                Image(systemName: entry.icon).foregroundStyle(palette.fg2).frame(width: RiffetMetrics.iconSlot)
+                                                Text(entry.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                                                Spacer(minLength: 0)
+                                            }
+                                            .padding(.horizontal, RiffetMetrics.floatingGap)
+                                            .frame(minHeight: RiffetMetrics.hitTarget)
+                                            .background(selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+                                            .contentShape(Rectangle())
                                         }
+                                        .buttonStyle(RiffetRowPressStyle.rounded)
+                                        .accessibilityAddTraits(selected ? .isSelected : [])
                                         .padding(.horizontal, RiffetMetrics.floatingGap)
-                                        .frame(minHeight: RiffetMetrics.hitTarget)
-                                        .background(selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
-                                        .contentShape(Rectangle())
+                                        .id(start + offset)
                                     }
-                                    .buttonStyle(RiffetRowPressStyle())
-                                    .accessibilityAddTraits(selected ? .isSelected : [])
-                                    .padding(.horizontal, RiffetMetrics.floatingGap)
-                                    .id(start + offset)
                                 }
                             }
                         }
+                        .padding(.bottom, RiffetMetrics.floatingGap)
                     }
-                    .padding(.bottom, RiffetMetrics.floatingGap)
+                    .clipped()
+                    .ignoresSafeArea(.container, edges: .top)
+                    .riffetHideTopScrollEdge()
+                    .onScrollGeometryChange(for: Bool.self) { scroll in
+                        scroll.contentOffset.y + scroll.contentInsets.top > 0
+                    } action: { _, scrolled in
+                        categoryScrolled = scrolled
+                    }
+                    VStack(spacing: 0) {
+                        HStack {
+                            tabletTool(String(localized: "关闭", bundle: .riffet), "xmark") { dismiss() }
+                            Spacer()
+                            tabletTool(String(localized: "搜索设置", bundle: .riffet), "magnifyingglass") {
+                                searching.toggle()
+                                searchFocused = searching
+                                if !searching { query = "" }
+                            }
+                        }
+                        .padding(RiffetMetrics.floatingGap)
+                        if searching {
+                            TextField(String(localized: "搜索设置", bundle: .riffet), text: $query)
+                                .textFieldStyle(.roundedBorder).focused($searchFocused)
+                                .padding(.horizontal, RiffetMetrics.groupInset)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { categoryBarHeight = $0 }
+                    .background {
+                        if categoryScrolled { RiffetBarScrim() }
+                    }
                 }
-                .riffetSoftEdges()
-                .clipped()
-                .overlay(alignment: .top) { RiffetBarScrim(extendsIntoTopSafeArea: false) }
             }
             .frame(width: RiffetMetrics.settingsCategoryWidth)
             .background(palette.groupedRow)
             if entries.indices.contains(current) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(entries[current].title).riffetFont(.barTitle, weight: .medium).foregroundStyle(palette.fg)
-                        .lineLimit(1).padding(.horizontal, RiffetMetrics.pageInset)
-                        .frame(minHeight: RiffetMetrics.hitTarget)
-                        .padding(.vertical, RiffetMetrics.floatingGap)
-                    tabletCategory(entries[current]).id(current).riffetTypeBoundary()
-                        .clipped()
-                        .overlay(alignment: .top) { RiffetBarScrim(extendsIntoTopSafeArea: false) }
-                }
+                tabletCategory(entries[current]).id(current).riffetTypeBoundary()
             }
         }
-        .background(palette.bgSubtle)
+        .background(palette.bg)
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func tabletCover(_ workbench: Workbench) -> some View {
+    private func tabletCover(_ workbench: Workbench, topInset: CGFloat) -> some View {
         NavigationLink { OwnerProfileView(workbench: workbench).toolbar(.visible, for: .navigationBar) } label: {
             VStack(spacing: RiffetMetrics.floatingGap) {
                 OwnerAvatarView(workbench: workbench, owner: workbench.owner, size: RiffetMetrics.settingsCoverAvatar)
@@ -183,6 +194,7 @@ struct SettingsView: View {
                 }
             }
             .padding(.vertical, RiffetMetrics.pageInset)
+            .padding(.top, categoryBarHeight + topInset)
             .frame(maxWidth: .infinity)
             .background { LinearGradient(colors: [palette.accentSoft, palette.accentSoft.opacity(0)], startPoint: .top, endPoint: .bottom) }
         }.buttonStyle(.plain)
@@ -194,13 +206,26 @@ struct SettingsView: View {
                 if case let .link(destination) = entry.kind {
                     destination()
                 } else {
-                    RiffetList(sidebar: true) {
+                    RiffetList {
                         Section { row(entry) }
                         if let exportError { RiffetNotice.section(.error, exportError) }
                     }
                 }
             }
-            .navigationTitle(entry.title)
+            .riffetHideTopScrollEdge()
+            .onScrollGeometryChange(for: Bool.self) { scroll in
+                scroll.contentOffset.y + scroll.contentInsets.top > 0
+            } action: { _, scrolled in detailScrolled = scrolled }
+            .background(palette.bg)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Text(entry.title).riffetFont(.barTitle, weight: .medium).foregroundStyle(palette.fg)
+                    .lineLimit(1).padding(.horizontal, RiffetMetrics.pageInset)
+                    .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading)
+                    .padding(.vertical, RiffetMetrics.floatingGap)
+                    .background {
+                        if detailScrolled { RiffetBarScrim(extendsIntoSafeArea: false) }
+                    }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -212,7 +237,7 @@ struct SettingsView: View {
             Image(systemName: symbol).foregroundStyle(palette.fg2)
                 .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
                 .contentShape(Rectangle())
-        }.buttonStyle(RiffetRowPressStyle()).accessibilityLabel(title)
+        }.buttonStyle(RiffetDimPressStyle()).accessibilityLabel(title)
     }
 
     /// A phone's settings page covers the tab bar; a wide window keeps its tabs in reach, as 任务 does.

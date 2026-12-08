@@ -144,8 +144,7 @@ internal fun RiffetTabBar(
                     alpha = 1f - merge()
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
-                // The shared floating shadow and edge, as every floating surface has.
-                .floatingShadow(panelShape)
+                .floatingShadow(panelShape, outlined = false)
                 .clip(panelShape)
                 // Without a backdrop material the island is solid: a translucent fill would only grey what is under it.
                 .riffetMaterial(MaterialRole.NAVIGATION, panelShape, when {

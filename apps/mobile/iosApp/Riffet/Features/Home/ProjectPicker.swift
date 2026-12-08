@@ -91,7 +91,7 @@ struct ProjectSheet: View {
                 .background(padLayout.isTablet && selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .buttonStyle(RiffetRowPressStyle(radius: 10))
+        .buttonStyle(RiffetRowPressStyle.rounded)
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
@@ -446,7 +446,7 @@ struct ServerPickerSheet: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
-                    .buttonStyle(RiffetRowPressStyle(radius: 10))
+                    .buttonStyle(RiffetRowPressStyle.rounded)
                     .disabled(!item.usable)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                     .listRowSeparator(.hidden)
@@ -513,7 +513,7 @@ struct ServerScopeSheet: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
-        .buttonStyle(RiffetRowPressStyle(radius: 10))
+        .buttonStyle(RiffetRowPressStyle.rounded)
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)

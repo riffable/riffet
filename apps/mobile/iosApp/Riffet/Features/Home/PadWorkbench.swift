@@ -183,7 +183,7 @@ struct PadSidebar: View {
             .frame(minHeight: RiffetMetrics.hitTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RiffetRowPressStyle())
+        .buttonStyle(RiffetRowPressStyle.sidebar)
         .accessibilityIdentifier("ipadServerSwitcher")
         .onChange(of: switcher) { _, open in scene?.sidebarPicker = open }
         .riffetAdaptivePicker(isPresented: $switcher, onDismiss: { panel = pendingPanel; pendingPanel = nil }) {
@@ -213,14 +213,14 @@ struct PadSidebar: View {
             .padding(.horizontal, RiffetMetrics.floatingGap)
             .frame(minHeight: RiffetMetrics.hitTarget)
             .contentShape(Rectangle())
-        }.buttonStyle(RiffetRowPressStyle())
+        }.buttonStyle(RiffetRowPressStyle.sidebar)
     }
 
     private func icon(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).riffetFont(.body).foregroundStyle(palette.fg2)
                 .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
-        }.buttonStyle(RiffetRowPressStyle()).accessibilityLabel(title)
+        }.buttonStyle(RiffetDimPressStyle()).accessibilityLabel(title)
     }
 }
 
@@ -236,7 +236,7 @@ private struct PadServerSwitcher: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             sections.fixedSize(horizontal: false, vertical: true)
-            ScrollView { sections }.riffetSoftEdges()
+            ScrollView { sections }.riffetHideTopScrollEdge()
         }
         .task(id: workbench.backends.filter(\.available).map(\.agent)) {
             usage = [:]
@@ -261,9 +261,9 @@ private struct PadServerSwitcher: View {
                 } label: {
                     item(server.displayName, symbol: "server.rack", value: model.serverFailures[server.origin])
                         .background(current ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
-                }.buttonStyle(RiffetRowPressStyle()).accessibilityAddTraits(current ? .isSelected : [])
+                }.buttonStyle(RiffetRowPressStyle.rounded).accessibilityAddTraits(current ? .isSelected : [])
             }
-            Button(action: pair) { item(String(localized: "添加服务器", bundle: .riffet), symbol: "plus") }.buttonStyle(RiffetRowPressStyle())
+            Button(action: pair) { item(String(localized: "添加服务器", bundle: .riffet), symbol: "plus") }.buttonStyle(RiffetRowPressStyle.rounded)
             if !usage.isEmpty {
                 RiffetSectionTitle(String(localized: "用量", bundle: .riffet))
                 ForEach(workbench.backends.filter(\.available), id: \.agent) { backend in
@@ -276,7 +276,7 @@ private struct PadServerSwitcher: View {
                         }.padding(.horizontal, RiffetMetrics.floatingGap).frame(minHeight: RiffetMetrics.hitTarget)
                     }
                 }
-                Button(action: stats) { item(String(localized: "使用统计", bundle: .riffet), symbol: "chart.bar") }.buttonStyle(RiffetRowPressStyle())
+                Button(action: stats) { item(String(localized: "使用统计", bundle: .riffet), symbol: "chart.bar") }.buttonStyle(RiffetRowPressStyle.rounded)
             }
         }.padding(RiffetMetrics.pageInset)
     }

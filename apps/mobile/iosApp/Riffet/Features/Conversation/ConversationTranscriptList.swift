@@ -249,12 +249,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             collection.addGestureRecognizer(dismissTap)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-            // The list runs under the bars and the composer; the safe area becomes its inset, so rows
-            // scroll beneath them and the system's soft edge fades them out.
+            // The safe area reserves room for the bars and composer. The list scrolls under them.
             collection.contentInsetAdjustmentBehavior = .automatic
             if #available(iOS 26.0, *) {
-                collection.topEdgeEffect.style = .soft
-                collection.bottomEdgeEffect.style = .soft
+                collection.topEdgeEffect.isHidden = true
+                collection.bottomEdgeEffect.isHidden = true
             }
             // Hosted content that grows later (images, math, code viewports, disclosures) resizes its own cell.
             collection.selfSizingInvalidation = .enabledIncludingConstraints

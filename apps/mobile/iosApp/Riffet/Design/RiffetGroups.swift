@@ -23,10 +23,12 @@ struct RiffetGroupCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.palette) private var palette
     var body: some View {
+        let card = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 12) { content() }
             .padding(RiffetMetrics.groupInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
+            .background(palette.bgSubtle, in: card)
+            .clipShape(card)
             .padding(.horizontal, RiffetMetrics.pageInset)
     }
 }
@@ -62,6 +64,39 @@ struct RiffetList: View {
             .environment(\.defaultMinListRowHeight, rowHeight)
     }
     private var glassSheets: Bool { if #available(iOS 26.0, *) { true } else { false } }
+}
+
+private struct RiffetGroupedPressStyle: ButtonStyle {
+    let first: Bool
+    let last: Bool
+    @Environment(\.palette) private var palette
+    @Environment(\.defaultMinListRowHeight) private var rowHeight
+
+    func makeBody(configuration: Configuration) -> some View {
+        let radius = if #available(iOS 26.0, *) { RiffetMetrics.settingsRowHeight / 2 } else { RiffetMetrics.groupRadius }
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
+            bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0
+        )
+        return configuration.label
+            .padding(.horizontal, RiffetMetrics.groupInset)
+            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay {
+                shape.fill(palette.press)
+                    .opacity(configuration.isPressed ? 1 : 0)
+                    .animation(configuration.isPressed ? nil : RiffetMotion.release, value: configuration.isPressed)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    /// Sets the pressed fill at the card's edges. The style supplies the label insets.
+    func riffetGroupedPress(first: Bool, last: Bool) -> some View {
+        buttonStyle(RiffetGroupedPressStyle(first: first, last: last))
+            .listRowInsets(EdgeInsets())
+    }
 }
 
 private struct RiffetPanelSheetKey: EnvironmentKey { static let defaultValue = false }

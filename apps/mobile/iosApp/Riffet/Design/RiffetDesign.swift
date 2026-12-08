@@ -118,6 +118,7 @@ enum RiffetMetrics {
     static let groupInset: CGFloat = 16
     static let controlRadius: CGFloat = 10
     static let rowRadius: CGFloat = 8
+    static let memberBarTint: Double = 0.35
     static let selectionRadius: CGFloat = 6
     static let menuRadius: CGFloat = 10
     /// A row's symbol tile: its square and corner.
@@ -228,10 +229,14 @@ extension View {
         shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity : 0), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
     }
 
-    /// The soft scroll edge under a bar (iOS 26); earlier systems keep their default edge.
-    @ViewBuilder func riffetSoftEdges() -> some View {
+    /// Keep the system navigation bar and bound the material to its frame.
+    func riffetNavigationBarMaterial() -> ModifiedContent<Self, RiffetNavigationBarMaterial> {
+        modifier(RiffetNavigationBarMaterial())
+    }
+
+    @ViewBuilder func riffetHideTopScrollEdge() -> some View {
         if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .all)
+            scrollEdgeEffectHidden(true, for: .top)
         } else {
             self
         }
@@ -240,24 +245,24 @@ extension View {
 
 // MARK: - Edges of a reading page
 
-/// Behind a transparent navigation bar over a scrolling page: content passing under the bar is
-/// blurred, strongest at the screen edge and gone just below the bar, so the title stays legible while
-/// the page still shows through. The system's soft scroll edge alone is too faint for that, so every
-/// top-level scrolling page (conversation, tasks, settings) adds this one.
+struct RiffetNavigationBarMaterial: ViewModifier {
+    func body(content: Content) -> some View {
+        content.toolbarBackground(RiffetBarScrim.material, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            .riffetHideTopScrollEdge()
+    }
+}
+
+/// One material through the top safe area, ending at the bar's lower edge.
 struct RiffetBarScrim: View {
     static let material = Material.ultraThin
-    var extendsIntoTopSafeArea = true
+    var tint: Color = .clear
+    var extendsIntoSafeArea = true
 
     var body: some View {
-        // Zero high at the safe area's top edge; the blur below it extends up through the bars.
-        Color.clear.frame(height: 20)
-            .background {
-                Rectangle().fill(Self.material)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: extendsIntoTopSafeArea ? .top : [])
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
+        Rectangle().fill(Self.material)
+            .overlay(tint)
+            .ignoresSafeArea(edges: extendsIntoSafeArea ? .top : [])
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -266,15 +271,22 @@ struct RiffetBarScrim: View {
 
 /// Rows and plain tappable areas: the press fill lands at once and fades out on release.
 struct RiffetRowPressStyle: ButtonStyle {
-    var radius: CGFloat = 0
+    let radius: CGFloat
+    var inset: CGFloat = 0
     @Environment(\.palette) private var palette
+
+    static var rounded: Self { Self(radius: RiffetMetrics.rowRadius) }
+    static var sidebar: Self { Self(radius: RiffetMetrics.rowRadius, inset: RiffetMetrics.floatingGap) }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .background(
+            .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(palette.press)
+                    .padding(.horizontal, inset)
                     .opacity(configuration.isPressed ? 1 : 0)
+                    .allowsHitTesting(false)
                     .animation(configuration.isPressed ? nil : RiffetMotion.release, value: configuration.isPressed)
             )
     }
@@ -652,6 +664,7 @@ private struct RiffetComposerSurface: ViewModifier {
         if #available(iOS 26.0, *) {
             content.background(.ultraThinMaterial, in: shape)
                 .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated : nil)
+                .clipShape(shape)
         } else {
             content.riffetGlass(in: shape)
         }

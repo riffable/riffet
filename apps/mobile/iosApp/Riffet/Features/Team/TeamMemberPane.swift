@@ -108,7 +108,8 @@ struct MemberSessionsSection: View {
             let figure = running > 0 ? String(localized: "\(Int32(running)) 个运行中 · 共 \(Int32(all.count))", bundle: .riffet) : String(localized: "共 \(Int32(all.count))", bundle: .riffet)
             Section {
                 ForEach(all.prefix(3), id: \.id) { session in
-                    MemberSessionRow(workbench: workbench, member: member, session: session, current: session.id == currentID, compact: true) { open(session.id) }
+                    MemberSessionRow(workbench: workbench, member: member, session: session, current: session.id == currentID, compact: true,
+                                     groupEdges: (session.id == all.first?.id, all.count <= 3 && session.id == all.last?.id)) { open(session.id) }
                 }
                 if all.count > 3 {
                     Button { go(.sessions) } label: {
@@ -117,7 +118,7 @@ struct MemberSessionsSection: View {
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
                         }.contentShape(Rectangle())
-                    }.buttonStyle(RiffetRowPressStyle())
+                    }.riffetGroupedPress(first: false, last: true)
                 }
             } header: { RiffetSectionTitle(String(localized: "会话", bundle: .riffet), figure: figure) }
         }
@@ -141,6 +142,7 @@ struct MemberSessionRow: View {
     let current: Bool
     /// In the panel: the main conversation is named 主对话 and the time goes with the initiator.
     let compact: Bool
+    let groupEdges: (first: Bool, last: Bool)?
     let action: () -> Void
     @Environment(\.palette) private var palette
 
@@ -149,7 +151,7 @@ struct MemberSessionRow: View {
         let isMain = member.continuous && memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id == session.id
         let title = isMain && compact ? String(localized: "主对话", bundle: .riffet) : session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         let mark = memberSessionMark(session)
-        Button(action: action) {
+        let button = Button(action: action) {
             HStack(spacing: 10) {
                 if compact { InitiatorAvatar(workbench: workbench, initiator: initiator, size: 22) }
                 VStack(alignment: .leading, spacing: 2) {
@@ -173,7 +175,11 @@ struct MemberSessionRow: View {
             .padding(.vertical, compact ? 0 : 8)
             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .buttonStyle(RiffetRowPressStyle())
+        if let groupEdges {
+            button.riffetGroupedPress(first: groupEdges.first, last: groupEdges.last)
+        } else {
+            button.buttonStyle(RiffetRowPressStyle(radius: 0))
+        }
     }
 }
 
@@ -189,7 +195,8 @@ struct MemberSessionsPage: View {
             ForEach(groups, id: \.title) { group in
                 Section {
                     ForEach(group.sessions, id: \.id) { session in
-                        MemberSessionRow(workbench: workbench, member: member, session: session, current: session.id == currentID, compact: false) { open(session.id) }
+                        MemberSessionRow(workbench: workbench, member: member, session: session, current: session.id == currentID, compact: false,
+                                         groupEdges: (session.id == group.sessions.first?.id, session.id == group.sessions.last?.id)) { open(session.id) }
                     }
                 } header: { RiffetSectionTitle(group.title) }
             }
@@ -228,7 +235,7 @@ struct MemberFactRows: View {
             RiffetValueRow(label: String(localized: "范围", bundle: .riffet), value: scopeLine)
             if active > 0 {
                 Button { go(.delegations) } label: { SettingsRowLabel(title: String(localized: "委托", bundle: .riffet), value: "\(active)").contentShape(Rectangle()) }
-                    .buttonStyle(RiffetRowPressStyle())
+                    .riffetGroupedPress(first: false, last: true)
             }
         }
     }
@@ -282,7 +289,7 @@ struct MemberFooterSections: View {
                 Button(role: .destructive) { confirming = true } label: {
                     SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
                 }
-                .buttonStyle(RiffetRowPressStyle())
+                .riffetGroupedPress(first: true, last: true)
                 .confirmationDialog(String(localized: "删除成员「\(member.name)」？", bundle: .riffet), isPresented: $confirming, titleVisibility: .visible) {
                     Button(String(localized: "删除", bundle: .riffet), role: .destructive) { Task { if await workbench.delete(member) { onDeleted() } } }
                 } message: { Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
@@ -351,7 +358,7 @@ struct MemberFilesView: View {
                         Spacer(minLength: 8)
                         if loading == file.path { ProgressView() }
                     }.contentShape(Rectangle())
-                }.buttonStyle(RiffetRowPressStyle())
+                }.riffetGroupedPress(first: file.path == setup.files.first?.path, last: file.path == setup.files.last?.path)
             }
         }
         .navigationTitle(String(localized: "文件", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)

@@ -870,7 +870,7 @@ internal fun ComposerCard(
             // strongest surface is the raised paper with its shadow; elsewhere it is the card. In a
             // session it floats over the transcript as glass.
             .onGloballyPositioned { cardBounds.coordinates = it }
-            .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused))
+            .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused, outlined = dockMerge == null))
             .clip(shape)
             .then(if (hero) Modifier.background(materialContentBackground(
                     if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card), shape)

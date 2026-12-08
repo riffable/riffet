@@ -153,14 +153,13 @@ internal fun GroupedSurfaces(
 internal fun Modifier.cardEdge(shape: Shape): Modifier = this
 
 /**
- * Floating chrome (menus, sheets, dialogs, the tab bar, the composer): one wide soft shadow cast
- * downward, and a hairline edge ([RiffetSurfaces.floatingEdge]) drawn over the surface, so it reads as
- * resting above the page rather than printed on it. Put it before the surface's clip and fill. No
+ * Floating chrome uses one wide soft shadow cast downward. [outlined] adds a hairline edge to the
+ * surfaces that use one. Put it before the surface's clip and fill. No
  * Material elevation under it: that drew a grey rim round the edge. [lifted] deepens the shadow, e.g.
  * while the composer has focus.
  */
 @Composable
-internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Modifier {
+internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false, outlined: Boolean = true): Modifier {
     val s = surfaces
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -170,5 +169,5 @@ internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false): Mod
         spread = metrics.floatingShadowSpread,
         offset = DpOffset(0.dp, metrics.floatingShadowOffset),
         alpha = if (s.dark) motion.floatingShadowDarkOpacity else motion.floatingShadowOpacity,
-    )).border(metrics.hairlineWidth, s.floatingEdge, shape)
+    )).then(if (outlined) Modifier.border(metrics.hairlineWidth, s.floatingEdge, shape) else Modifier)
 }

@@ -20,8 +20,7 @@ struct TeamRootView: View {
         .listRowSpacing(0)
         .scrollContentBackground(.hidden)
         .background(palette.bg)
-        .riffetSoftEdges()
-        .overlay(alignment: .top) { RiffetBarScrim() }
+        .riffetNavigationBarMaterial()
         .refreshable { await workbench.refreshAndWait() }
         .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -157,7 +156,7 @@ struct TeamMemberSwitcher: View {
                     TeamMemberRowLabel(workbench: workbench, member: member, picker: true)
                         .background(member.id == selectedID ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
                 }
-                .buttonStyle(RiffetRowPressStyle())
+                .buttonStyle(RiffetRowPressStyle.rounded)
                 .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.floatingGap, bottom: 0, trailing: RiffetMetrics.floatingGap))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -165,12 +164,15 @@ struct TeamMemberSwitcher: View {
             }
             Button { creating = true } label: {
                 Label(String(localized: "新建成员", bundle: .riffet), systemImage: "plus")
-                    .riffetFont(.body).frame(minHeight: RiffetMetrics.hitTarget)
+                    .riffetFont(.body)
+                    .padding(.horizontal, RiffetMetrics.floatingGap)
+                    .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading)
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.pageInset, bottom: 0, trailing: RiffetMetrics.pageInset))
+            .buttonStyle(RiffetRowPressStyle.rounded)
+            .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.floatingGap, bottom: 0, trailing: RiffetMetrics.floatingGap))
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-        .listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden).riffetSoftEdges()
+        .listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden).riffetHideTopScrollEdge()
         .contentMargins(.vertical, RiffetMetrics.floatingGap, for: .scrollContent)
         .sheet(isPresented: $creating) { NewMemberView(workbench: workbench, onCreated: choose) }
     }

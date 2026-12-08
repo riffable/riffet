@@ -144,7 +144,7 @@ struct SetupServerRow: View {
             }
             .frame(minHeight: RiffetMetrics.settingsRowHeight)
         }
-        .buttonStyle(RiffetRowPressStyle())
+        .buttonStyle(RiffetRowPressStyle.rounded)
         .accessibilityElement(children: .combine)
     }
 }

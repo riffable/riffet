@@ -390,8 +390,8 @@ struct ConversationView: View {
                     origin: workbench.baseURL,
                     codeTheme: themeStore.codeTheme
                 )
-                // Under the bars: the system's soft edge fades what scrolls beneath them.
-                .ignoresSafeArea(.container, edges: padLayout.isTablet ? .bottom : [.top, .bottom])
+                // Transcript rows scroll under the bar and the composer.
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
                 .environment(\.conversationReadAction, { followsTail = false; userScrolled = true })
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
@@ -405,8 +405,6 @@ struct ConversationView: View {
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(palette.bg)
-        // Rows passing under the bar are blurred, fading out just below it, so the title never sits on bare prose.
-        .overlay(alignment: .top) { RiffetBarScrim(extendsIntoTopSafeArea: !padLayout.isTablet) }
         .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop, height: $noticeHeight))
         .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: session.projectId))
         .modifier(ConversationFindLayer(find: workbench.store.find, state: $findState, land: landFind, topRowKey: { probe.topRowKey() }, window: findWindow, retry: resolveFind, reach: $findReach))
@@ -499,6 +497,7 @@ struct ConversationView: View {
         }
         .toolbar(.hidden, for: .bottomBar)
         .toolbar { if !padLayout.isTablet { conversationToolbar(session) } }
+        .riffetNavigationBarMaterial()
         .toolbar(padLayout.isTablet ? .hidden : .automatic, for: .navigationBar)
         .navigationBarBackButtonHidden(padLayout.isTablet)
         .focusedSceneValue(\.workbenchInspector, toggleDetails)
@@ -572,11 +571,7 @@ struct ConversationView: View {
         .padding(.leading, padLayout.sidebarDocked ? 0 : padLayout.controlInset)
         .frame(minHeight: RiffetMetrics.hitTarget)
         .background {
-            ZStack {
-                palette.bg
-                Rectangle().fill(RiffetBarScrim.material)
-                if shownMember != nil { palette.accentSoft }
-            }.ignoresSafeArea(edges: .top)
+            RiffetBarScrim(tint: shownMember == nil ? .clear : palette.accentSoft.opacity(RiffetMetrics.memberBarTint))
         }
         .task(id: project?.id) {
             guard let project, project.worktree == nil, !inAssistant(session),
@@ -591,7 +586,7 @@ struct ConversationView: View {
             Image(systemName: symbol).riffetFont(.barTitle)
                 .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
                 .contentShape(Rectangle())
-        }.buttonStyle(RiffetRowPressStyle()).foregroundStyle(palette.fg).accessibilityLabel(title)
+        }.buttonStyle(RiffetDimPressStyle()).foregroundStyle(palette.fg).accessibilityLabel(title)
     }
 
     private func transcriptRows(_ session: Session, draft: MessageDraft) -> [ConversationTranscriptList.Row] {

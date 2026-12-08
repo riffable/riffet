@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -49,13 +48,11 @@ import riffet.contracts.AgentMember
 import riffet.shared.MemberRowMark
 import riffet.shared.MemberRowState
 import riffet.ui.app.PageBarAction
-import riffet.ui.design.ChromeEdgeFade
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.app.LocalTabletPanes
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
-import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetMotion
@@ -174,7 +171,6 @@ internal fun TeamHeader(
     val pull = remember { floatArrayOf(0f) }
     val dragState = rememberDraggableState { delta -> pull[0] += delta }
     val threshold = with(density) { (metrics.barHeight / 3).toPx() }
-    val glass = materialBackdropEnabled
     val togglePanel = { onToggle(!open) }
     val opensSheet = topic?.sheet == true
     Column(Modifier.fillMaxWidth()) {
@@ -232,9 +228,6 @@ internal fun TeamHeader(
             status()
             PageBarAction(RiffetIcons.Info, stringResource(Res.string.session_info_actions), onOpenDetails)
         }
-        // In glass, a band clear of controls where the bar's blur and colour dissolve into the conversation
-        // ([ChromeEdgeFade]): nothing is cut under the row. Solid, the bar ends with its row.
-        Spacer(Modifier.height(if (glass) ChromeEdgeFade else 0.dp))
     }
 }
 

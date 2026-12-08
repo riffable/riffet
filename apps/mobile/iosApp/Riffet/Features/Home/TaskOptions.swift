@@ -556,8 +556,8 @@ struct ConfigurationChoiceRow: View {
             else if !padLayout.isTablet && trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
         }
         .padding(.vertical, compact ? 0 : 4)
-        .padding(.horizontal, compact && padLayout.isTablet ? RiffetMetrics.floatingGap : 0)
-        .frame(minHeight: compact ? (padLayout.isTablet ? RiffetMetrics.hitTarget : 0) : 36)
+        .padding(.horizontal, compact ? RiffetMetrics.floatingGap : 0)
+        .frame(minHeight: compact ? RiffetMetrics.hitTarget : 36)
         .background(padLayout.isTablet && selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
         .contentShape(Rectangle())
     }
