@@ -3124,6 +3124,34 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
   });
 
+  it('stops a turn the CLI opened for a task notification, whose Journal key is not its prompt id', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    h.listen();
+    await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
+    const session = h.getSession();
+    const notice = '<task-notification><task-id>t</task-id><status>completed</status><summary>done</summary></task-notification>';
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt: notice, prompt_id: 'prompt-notice', permission_mode: 'default' });
+    await appendRows(h, { type: 'user', uuid: 'notice-row', promptId: 'prompt-notice', origin: { kind: 'task-notification' }, message: { role: 'user', content: notice } },
+      { type: 'api-request', timestamp: new Date().toISOString() });
+    h.terminals.screens.set(session.terminalId!, [
+      '⏺ Reading the build log', '', '✽ Noodling… (2s · ↓ 0 tokens)', '',
+      '─'.repeat(60), '❯ ', '─'.repeat(60), '    Fable 5.2 · /tmp/project', '  ⏵⏵ auto mode on',
+    ].join('\n'));
+    const target = await waitFor(() => h.adapter.status(h.host, h.getSession()).activeTurn);
+    expect(target.turnId).toBe('prompt-notice');
+    const keys: string[][] = [];
+    h.host.terminal.sendKeys = async (_id, pressed) => { keys.push(pressed); };
+    const stopping = h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-notice', ...target } });
+    stopping.catch(() => undefined);
+    await waitFor(() => keys.length ? true : undefined);
+    expect(keys).toEqual([['Escape']]);
+    await appendRows(h, { type: 'user', promptId: 'prompt-notice', message: { role: 'user', content: '[Request interrupted by user]' } });
+    await stopping;
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
+  });
+
   // Stopped before the model produced anything, the CLI writes no end record: it drops the turn and takes the
   // message back. Nothing answered and nothing recorded, so the stop is complete once the message is out of
   // the box (confirmed against it) — it must not stay there to be submitted later.

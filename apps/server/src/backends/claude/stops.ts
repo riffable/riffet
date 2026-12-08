@@ -223,7 +223,9 @@ export class ClaudeStops {
     const turn = activeTurnOf(this.deps.state().mainTurn);
     // The client names the turn the status published (`activeTurn`, none for a cold-attached or hook-without-prompt turn), not
     // the internal prompt id. A stop under way took it down already and passes it as `stopping`, valid while that prompt runs.
-    const turnId = turn ? (this.deps.nativeTurn() ?? (stopping && turn.promptId === stopping.turnId ? stopping : undefined))?.turnId : undefined;
+    // It is read first: with the published turn withdrawn, `nativeTurn` falls back to the Journal's key, which is not the
+    // prompt id for a turn the CLI opened itself (a task notification), and would refuse the stop that withdrew it.
+    const turnId = turn ? ((stopping && turn.promptId === stopping.turnId ? stopping : undefined) ?? this.deps.nativeTurn())?.turnId : undefined;
     if (!terminal || terminal.state !== 'running' || terminal.kind !== 'native' || terminal.sessionId !== current.id
       || terminal.projectId !== current.projectId || current.terminalId !== terminalId || this.deps.terminalId() !== terminalId
       || current.nativeSessionId !== stop.nativeSessionId || this.deps.nativeSessionId !== stop.nativeSessionId

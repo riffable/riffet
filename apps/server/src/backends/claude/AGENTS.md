@@ -82,3 +82,4 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 - 消息在回合结束后还转圈约一分钟，然后显示「结果未确认」：画面空闲不结算消息，结局要么来自转写的结束行（`turn_duration`、Stop 汇总，经日志的回合结束），要么来自 hook 按 `commandId` 报的结束。直接 Hook 结局只用于转写读不到、且没有具名停止在途的回合。先看那段时间的 `transcript` 状态和日志里这一回合有没有 `meta.turn_ended`。
 - 停止后会话顶部一直挂着「Claude was interrupted before the web interaction completed.」：审批卡上点了允许、回执还没到时又点了停止。停止由读者发起，`stops.ts#stopMainTurn` 以 `quiet` 取消待确认的回答，不再发提示；结果看工具行。其余「Claude 没确认回答」的提示经 `runtime.ts` 的 `turnNotice` 只属于那一回合，下一回合开始时收回。之前状态里的 `notice` 会一直带到 CLI 重启。
 - 排查压缩状态时，按 PreCompact 的活动 ID 核对当前服务车道。尾窗收到的 hook 和中断按文件及字节位置在主车道重放。异步 hook 等待读盘期间若已出现匹配的压缩边界，沿用完成结果。运行时已确认的失败或中断先撤下压缩提示，journal 写入失败由转写轮询重试。后台任务的停止仍核对终端回执。
+- 点「停止」或「停止并发送」没有反应，日志里每次都是 `op: interrupt, reason: native_stop_target_changed`，而回合其实没变：正在跑的是 CLI 自己开的回合（后台任务通知唤醒），它的日志回合键是 `claude-turn:<uuid>`，不等于客户端点名的 prompt id。停止开始时已撤下发布的回合，`stops.ts#assertExpectedStop` 要先认这次停止自己撤下的目标（`stopping`），再回落到 `nativeTurn`；顺序反了就会拿日志键去比 prompt id。

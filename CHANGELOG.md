@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Stop and stop-and-send now work on a Claude Code turn that a finished background task started; they were refused before, so the turn kept running and the queued message waited.
 - After the Cursor CLI installer switches `cursor-agent` to Grok Build, Cursor conversations keep running on the Cursor CLI still installed beside it, which no longer updates itself. Without one, Cursor reports that Grok Build replaced it instead of launching Grok Build.
 - Web can stop a message as soon as it is sent, including the first message in a new conversation. Stop acts without a preliminary status request, and the conversation shows the result on the original message.
 - Idle Claude Code conversations do less background work. Repairing old turn records leaves new messages and responses free to come through.

@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- Claude Code 被后台任务完成通知唤醒的回合现在可以停止，也可以「停止并发送」；此前会被拒绝，回合继续运行，排队消息一直等着。
 - Cursor 安装器把 `cursor-agent` 换成 Grok Build 后，Cursor 会话改用本机仍保留的 Cursor CLI，且不再让它自动更新；本机已没有 Cursor CLI 时，提示已被 Grok Build 取代，不会误启动 Grok Build。
 - Web 发出消息后即可停止，新会话的首条消息也一样。点击停止会直接发出请求，原消息显示停止结果。
 - Claude Code 会话空闲时减少后台读取，修复旧回合记录期间仍可发送新消息和接收回复。
