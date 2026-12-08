@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
-import { IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
+import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
@@ -830,7 +830,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
         <Collapse open={drawer && terminalLive} className="shrink-0">
           <ContentColumn outside className="flex h-[min(50dvh,720px)] flex-col pb-2">
             {terminalPane('min-h-0 flex-1 overflow-hidden rounded-card border border-line', (
-              <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconMessagesSquare /></Button></Tip>
+              <Tip label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })}><Button size="icon-xs" variant="quiet" aria-label={t({ message: '收起终端', context: 'terminal-collapse-terminal' })} onClick={closeDrawer}><IconChevronDown /></Button></Tip>
             ))}
           </ContentColumn>
         </Collapse>

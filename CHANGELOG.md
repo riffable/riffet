@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The inline Agent terminal on desktop Web now uses a down chevron for its collapse button.
 - Android side panels are square and no longer draw a line or a glass edge against the page.
 - Sheets and panels on Android no longer jump the last few pixels as they finish opening; neither do a page sliding back after a cancelled swipe, the tab bar, the tab and segment highlights, or the pull-down search.
 - Android stays smoother with many conversations: tabs and pages under an open conversation no longer redraw on every list update, the conversation list updates faster with thousands of conversations, and running indicators turn in steps, so the screen is no longer redrawn at its full refresh rate while a conversation runs. The Material loading spinner is now a turning open arc.
