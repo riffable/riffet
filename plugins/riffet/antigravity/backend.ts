@@ -16,7 +16,7 @@ import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentDispatchHold, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost,
   type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
-import { choiceOpen, emptyComposer, sameInput } from './composer.js';
+import { readyComposer, sameInput } from './composer.js';
 import { agyAppearanceTone, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
 import { AntigravityExternalSessions } from './external.js';
@@ -458,8 +458,8 @@ export class AntigravityBackend implements AgentBackend {
         return false;
       }
       await owned(runtime);
-      const screen = await host.terminals.screen(session.terminalId, { fresh: true });
-      if (!screen || !emptyComposer(screen) || choiceOpen(screen)) return false;
+      const { reading } = await runtime.surface.read({ expectedEpoch: terminal.epoch });
+      if (!readyComposer(reading)) return false;
       if (host.dialogs.isResponding?.(session.terminalId)) return false;
       if (await host.dialogs.current?.(sessionId)) return false;
 

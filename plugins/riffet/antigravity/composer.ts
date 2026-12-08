@@ -1,111 +1,185 @@
 import { createHash } from 'node:crypto';
 import { samePromptText } from '@contracts';
+import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
+import {
+  SurfaceTracker, surfaceFrameFromString,
+  type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+} from '@riffet/plugin-api/kit';
 
 export const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-const opensPrompt = (block: string[] | undefined) => /^\s*>/.test(block?.[0] ?? '');
-const indentedRows = (block: string[]) => block.some(line => line.trim()) && block.every(line => !line.trim() || /^\s/.test(line));
-const checkboxPrompt = (block: string[] | undefined) => /^\s*>\s*(?:\[[ xX]\]|\d+\.\s)/.test(block?.[0] ?? '');
+const RULE = /^[─━]{8,}[ \t]*$/;
+const PROMPT = /^ *> ?/;
+const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
+const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
+const SURVEY = /^\s*How's the CLI experience so far\?/i;
+const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b|\besc to cancel\b/i;
+const band = (grid: CellGrid, top: number, bottom: number): SurfaceZone => ({ left: 0, right: grid.cols, top, bottom });
 
-function composerBounds(screen: string | undefined): { lines: string[]; start: number; end: number; block: string[] } | undefined {
-  const lines = (screen ?? '').split(/\r?\n/);
-  // agy draws borders at column zero and indents every continuation of pasted text.
-  const borders = lines.flatMap((line, index) => (/^[─━]{8,}[ \t]*$/.test(line) ? [index] : []));
-  if (borders.length < 2) return undefined;
-  const blocks = borders.slice(1).map((end, index) => ({
-    start: borders[index]! + 1,
-    end,
-    lines: lines.slice(borders[index]! + 1, end),
-  }));
-  const [above, last] = [blocks.at(-2), blocks.at(-1)!];
-  const chosen = !opensPrompt(last.lines) && above && opensPrompt(above.lines) && indentedRows(last.lines) ? above : last;
-  return { lines, start: chosen.start, end: chosen.end, block: chosen.lines };
+function rules(grid: CellGrid): number[] {
+  const rows: number[] = [];
+  for (let y = 0; y < grid.rows; y++) if (RULE.test(grid.rowText(y) ?? '')) rows.push(y);
+  return rows;
 }
 
-function composerBlock(screen: string | undefined): string[] | undefined {
-  return composerBounds(screen)?.block;
+function taskBlock(grid: CellGrid, top: number, bottom: number): boolean {
+  let task = false;
+  for (let y = top; y < bottom; y++) {
+    const line = grid.rowText(y) ?? '';
+    if (!line.trim()) continue;
+    if (!/^ /.test(line)) return false;
+    if (/^ +● \[\d{2}:\d{2}:\d{2}\]/.test(line)) task = true;
+  }
+  return task;
 }
 
-/**
- * The text between the composer's borders. While background tasks run, agy draws them as indented rows in another
- * bordered block under the composer (1.5.18). Only that block is skipped: a dialog in its place must not send us
- * up into the transcript, whose blocks can open with an earlier `>` prompt.
- */
-export const composerText = (screen: string | undefined): string => {
-  const block = composerBlock(screen);
-  return block ? block.join('\n').replace(/^\s*>\s?/, '') : '';
+/** agy draws its rule pairs at column zero. Only the background task block may follow the composer. */
+function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const borders = rules(grid);
+  let top = borders.at(-2);
+  let bottom = borders.at(-1);
+  if (top === undefined || bottom === undefined) return;
+  if (!PROMPT.test(grid.rowText(top + 1) ?? '') && taskBlock(grid, top + 1, bottom)) {
+    bottom = top;
+    top = borders.at(-3);
+  }
+  if (top === undefined || top + 1 >= bottom) return;
+  const row = top + 1;
+  const match = PROMPT.exec(grid.rowText(row) ?? '');
+  if (!match || match[0].length >= grid.cols) return;
+  const continuationLeft = match[0].indexOf('>') + 2;
+  for (let y = row + 1; y < bottom; y++) {
+    const line = grid.rowText(y) ?? '';
+    if (line.trim() && !line.startsWith(' '.repeat(continuationLeft))) return;
+  }
+  return {
+    ...band(grid, top, bottom + 1),
+    input: { ...band(grid, row, bottom), left: match[0].length },
+    continuationLeft,
+    hint: { x: match[0].length, y: row },
+    legacyFocus: true,
+  };
+}
+
+function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
+  const onboarding = onboardingScreen(grid.plainText());
+  const lastRule = rules(grid).at(-1) ?? -1;
+  for (let y = 0; y < grid.rows; y++) {
+    const line = grid.rowText(y) ?? '';
+    const input = composer && y >= composer.input.top && y < composer.input.bottom;
+    if ((onboarding && /^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/.test(line))
+      || (input && y === composer.input.top && CHOICE.test(line))
+      || (y >= (composer?.bottom ?? lastRule + 1) && (CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)))) {
+      return band(grid, y, y + 1);
+    }
+  }
+}
+
+export const ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile = {
+  supportedBuffers: ['normal', 'alternate'],
+  locateComposer,
+  locateOverlay,
+  foreground: () => 'ready', // The local protocol and live trajectory also have to confirm foreground idle.
+  background: (grid, { composer }) => {
+    if (!composer) return 'unknown';
+    const lastRule = rules(grid).at(-1);
+    return lastRule !== undefined && taskBlock(grid, composer.bottom, lastRule) ? 'present' : 'none';
+  },
+  allowSoftwareCursor: true,
+  placeholderStyles: ['dim', 'inverse_then_dim'],
+  plainPlaceholder: text => MODE_HINT.test(text),
+  isOpaqueDraft: text => PASTE_CHIP.test(text) || hasImageMark(text),
 };
 
-// An empty composer may still show the current mode's grey hint, e.g. "Plan mode: research & plan only (shift+tab to cycle)".
-const EMPTY_COMPOSER = /^[─━]{8,}\r?\n[ \t]*>[ \t]*(?:[A-Z][A-Za-z-]* mode: [^\n]* \(shift\+tab to cycle\)[ \t]*)?\r?\n[─━]{8,}[ \t]*$/m;
-export const emptyComposer = (screen: string | undefined) => Boolean(screen && EMPTY_COMPOSER.test(screen));
-
-/**
- * Whether a numbered choice sits under the last border. agy (1.5.23) draws a confirmation (`Run this command?`,
- * `> 1. Yes, run command`) below the echo of the message it just took, and that echo, between the two borders above,
- * reads as our prompt in the composer: an Enter there picks option 1.
- */
-export function choiceOpen(screen: string): boolean {
-  const lines = screen.split(/\r?\n/);
-  let last = -1;
-  lines.forEach((line, index) => { if (/^[─━]{8,}[ \t]*$/.test(line)) last = index; });
-  return last >= 0 && lines.slice(last + 1).some(line => /^\s*>\s*\d+\.\s+\S/.test(line));
+export function choiceOpen(frame: TerminalSurfaceFrame, { zones }: SurfaceReading): boolean {
+  return Boolean(zones.overlay && CHOICE.test(frame.grid.rowText(zones.overlay.top) ?? ''));
 }
 
-/** Whether `screen` shows agy's editable prompt box (not onboarding, menu selection, or a numbered confirmation). */
-export function editableComposer(screen: string | undefined): boolean {
-  if (!screen || onboardingScreen(screen) || choiceOpen(screen)) return false;
-  const bounds = composerBounds(screen);
-  if (!bounds || !opensPrompt(bounds.block) || checkboxPrompt(bounds.block)) return false;
-  const outside = [...bounds.lines.slice(0, bounds.start), ...bounds.lines.slice(bounds.end)].join('\n');
-  return !/↑\/↓|\benter Confirm\b|\benter Toggle\b/i.test(outside);
+export function escapeClosesOverlay(frame: TerminalSurfaceFrame | undefined, { zones }: SurfaceReading): boolean {
+  return Boolean(zones.overlay && /\besc to cancel\b/i.test(frame?.grid.rowText(zones.overlay.top) ?? ''));
 }
 
-export interface WipeComposerControl {
-  screen(): Promise<string | undefined>;
-  keys(keys: string[]): Promise<void>;
+export const editableComposer = (reading: SurfaceReading) => reading.keyboard === 'main_composer';
+export const emptyComposer = (reading: SurfaceReading) =>
+  editableComposer(reading) && (reading.draft === 'empty' || reading.draft === 'placeholder');
+
+export const readyComposer = (reading: SurfaceReading) => reading.foreground === 'ready' && emptyComposer(reading);
+
+export class AgySurfaceReader {
+  private readonly tracker = new SurfaceTracker(ANTIGRAVITY_SURFACE_PROFILE);
+  private fallbackFrameId = 0;
+
+  constructor(private readonly terminals: AgentTerminals, private readonly terminalId: string) {}
+
+  async read(
+    options: {
+      control?: AgentTerminalControl;
+      observe?: boolean;
+      expectedEpoch?: number;
+      expectedOwnedText?: string;
+      expectedPane?: Pick<TerminalSurfaceFrame, 'paneId' | 'streamId'>;
+    } = {},
+  ): Promise<{ frame?: TerminalSurfaceFrame; reading: SurfaceReading }> {
+    const { terminals, terminalId } = this;
+    const { control, observe, expectedEpoch, expectedOwnedText, expectedPane } = options;
+    const terminal = await terminals.get(terminalId).catch(() => undefined);
+    let frame: TerminalSurfaceFrame | undefined;
+    if (terminal && terminal.id === terminalId && (expectedEpoch === undefined || terminal.epoch === expectedEpoch)) {
+      const atomic = control ? control.surfaceFrame?.() : terminals.surfaceFrame?.(terminalId, { fresh: true });
+      if (atomic) frame = await atomic.catch(() => undefined);
+      else {
+        const capture = { fresh: true, styled: true };
+        const raw = await (control ? control.screen(capture) : terminals.screen?.(terminalId, capture))?.catch(() => undefined);
+        if (raw !== undefined) frame = surfaceFrameFromString(raw, {
+          styleAvailable: /\x1b\[[0-9;:]*m/.test(raw), terminalId, paneId: terminalId, epoch: terminal.epoch,
+          frameId: ++this.fallbackFrameId, capturedAt: Date.now(),
+        });
+      }
+      if (frame?.terminalId !== terminalId || frame?.epoch !== terminal.epoch
+        || (expectedPane && (expectedPane.paneId !== frame.paneId || expectedPane.streamId !== frame.streamId))) frame = undefined;
+    }
+    const context = { nativeTurnOpen: false, expectedOwnedText, allowPlainPlaceholder: true };
+    if (frame) return { frame, reading: observe ? this.tracker.observe(frame, context) : this.tracker.readCurrent(frame, context) };
+    return {
+      reading: observe && terminal
+        ? this.tracker.observeMissing(terminalId, terminal.epoch, Date.now())
+        : { zones: {}, keyboard: 'unknown', foreground: 'unknown', background: 'unknown', draft: 'unknown',
+            reason: 'missing_composer', escalationReady: false },
+    };
+  }
+
+  reset(): void { this.tracker.reset(); }
 }
 
+type WipeControl = Pick<AgentTerminalControl, 'keys'>;
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const MAX_WIPE_ROUNDS = 20;
 const WIPE_KEY_PAUSE_MS = 40;
 
-/**
- * Clears unsubmitted input from agy's composer under an existing interaction lock. Never sends Ctrl-C (twice quits
- * agy 1.5.18); uses separate `C-u` -> `C-k` -> `BSpace` rounds and stops if `emptyComposer(screen)` is reached,
- * a modal replaces the composer, or `abortCheck` reports activity.
- */
+/** Under an existing interaction lock, clear the prompt without Ctrl-C (twice quits agy 1.5.18). */
 export async function wipeComposer(
-  control: WipeComposerControl,
+  control: WipeControl,
+  read: () => Promise<SurfaceReading>,
   abortCheck?: () => Promise<boolean> | boolean,
-): Promise<{ cleared: boolean; aborted: boolean; screen: string | undefined }> {
-  let screen = await control.screen().catch(() => undefined);
+  mayErase: (reading: SurfaceReading) => boolean = editableComposer,
+): Promise<{ cleared: boolean; aborted: boolean }> {
+  let reading = await read();
   let stalled = 0;
   for (let round = 0; round < MAX_WIPE_ROUNDS; round++) {
-    if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true, screen };
-    if (emptyComposer(screen)) return { cleared: true, aborted: false, screen };
-    if (!editableComposer(screen)) return { cleared: false, aborted: false, screen };
-    const before = screen;
-    await control.keys(['C-u']);
-    await pause(WIPE_KEY_PAUSE_MS);
-    await control.keys(['C-k']);
-    await pause(WIPE_KEY_PAUSE_MS);
-    screen = await control.screen().catch(() => undefined);
-    if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true, screen };
-    if (emptyComposer(screen)) return { cleared: true, aborted: false, screen };
-    if (!editableComposer(screen)) return { cleared: false, aborted: false, screen };
-    await control.keys(['BSpace']);
-    await pause(WIPE_KEY_PAUSE_MS);
-    screen = await control.screen().catch(() => undefined);
-    if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true, screen };
-    if (emptyComposer(screen)) return { cleared: true, aborted: false, screen };
-    if (screen === before) {
-      if (++stalled >= 2) return { cleared: false, aborted: false, screen };
-    } else {
-      stalled = 0;
+    const before = reading.draftText;
+    for (const key of ['C-u', 'C-k', 'BSpace']) {
+      if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true };
+      if (emptyComposer(reading)) return { cleared: true, aborted: false };
+      if (!mayErase(reading)) return { cleared: false, aborted: false };
+      await control.keys([key]);
+      await pause(WIPE_KEY_PAUSE_MS);
+      reading = await read();
     }
+    if (reading.draftText !== before) stalled = 0;
+    else if (++stalled >= 2) break;
   }
-  return { cleared: emptyComposer(screen), aborted: false, screen };
+  if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true };
+  return { cleared: emptyComposer(reading), aborted: false };
 }
 
 /** agy 1.5.18 shows these before starting its local protocol. The footer can be below a short viewport. */
@@ -119,19 +193,40 @@ export function onboardingScreen(screen: string | undefined): boolean {
 }
 
 const compact = (value: string) => value.replace(/\s/g, '');
+const IMAGE_MARK = /\[Image[^\]\n]*\]|\d+\s*media attached/gi;
+const PASTE_CHIP = /^\[Pasted text #\d+ (?:\+(\d+) lines?|(\d+) chars?)\]$/;
+const withoutImageMarks = (value: string) => value.replace(IMAGE_MARK, '').trim();
+const hasImageMark = (value: string) => withoutImageMarks(value) !== value.trim();
+export const imageOnlyDraft = (reading: SurfaceReading) => editableComposer(reading)
+  && reading.draftText !== undefined && !withoutImageMarks(reading.draftText);
+
+/** Accept a partial paste, then only the remainder after a wipe key has shortened it. */
+export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading: SurfaceReading) => boolean {
+  const expected = compact(attempted);
+  let previous: string | undefined;
+  return reading => {
+    if (!editableComposer(reading) || !reading.draftText) return false;
+    const current = compact(reading.draftText);
+    if (!current || (!imagePath && current === expected)) return false;
+    if (!(previous === undefined ? expected.startsWith(current) : previous.includes(current))) return false;
+    previous = current;
+    return true;
+  };
+}
 
 /**
  * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
  * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
  * still carries the full text, which `receipts` matches afterwards.
  */
-export const composerHolds = (composer: string, text: string): boolean => {
-  if (compact(composer).includes(compact(text))) return true;
+export const composerHolds = (composer: string, text: string, hasImages = false): boolean => {
+  if (compact(composer) === compact(text)) return true;
+  const rendered = (hasImages ? withoutImageMarks(composer) : composer).trim();
+  if (hasImages && compact(rendered) === compact(text)) return true;
+  const match = PASTE_CHIP.exec(rendered);
+  if (!match) return false;
   const lines = text.split(/\r?\n/).length;
-  const sizes = [text.length, [...text].length];
-  return [...composer.matchAll(/\[Pasted text #\d+ (?:\+(\d+) lines?|(\d+) chars?)\]/g)].some(match =>
-    match[1] ? [lines, lines - 1].includes(Number(match[1])) : sizes.includes(Number(match[2])),
-  );
+  return match[1] ? [lines, lines - 1].includes(Number(match[1])) : [text.length, [...text].length].includes(Number(match[2]));
 };
 
 /**

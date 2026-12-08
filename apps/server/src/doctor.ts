@@ -21,6 +21,7 @@ import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
 import { readCompatSignals, type CompatSignalKind } from './compat-signals.js';
+import { readSurfaceDriftSamples } from './surface-drift.js';
 
 export type { DoctorCheck, DoctorStatus };
 
@@ -253,7 +254,7 @@ export function compatSignalChecks(stateDir: string): DoctorCheck[] {
     versions.set(row.cliVersion, counts);
     byBackend.set(row.backendId, versions);
   }
-  return [...byBackend].map(([backendId, versions]) => {
+  const checks: DoctorCheck[] = [...byBackend].map(([backendId, versions]) => {
     const parts = [...versions].map(([version, counts]) => {
       const summary = [...counts].map(([kind, count]) => `${count} ${SIGNAL_NOUNS[kind]![count === 1 ? 0 : 1]}`).join(', ');
       return `${summary} on ${version ?? 'an unknown CLI version'}`;
@@ -266,6 +267,15 @@ export function compatSignalChecks(stateDir: string): DoctorCheck[] {
       fix: 'Update Riffet, or install the CLI version it was verified on (shown in the row above).',
     };
   });
+  const ids = readSurfaceDriftSamples(stateDir).map(({ sample }) => sample.id.slice(0, 12));
+  const noun = ids.length === 1 ? 'sample' : 'samples';
+  checks.push({
+    id: 'surface-drift',
+    label: 'Terminal surface drift',
+    status: ids.length ? 'warn' : 'ok',
+    detail: `${ids.length} local structural ${noun} in the last ${SERVER_BUDGET.compatSignalDays} days${ids.length ? ` (${ids.join(', ')})` : ''}`,
+  });
+  return checks;
 }
 
 /** Recent uncaught server crashes (`diagnostics/crash-*.json`) so silent exits show up in `riffet doctor`. */

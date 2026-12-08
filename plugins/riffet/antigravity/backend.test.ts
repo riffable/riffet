@@ -6,6 +6,7 @@ import type { AgentContext, AgentHost, AgentInteractionReceipt, AgentRunRef, Age
 import * as kit from '@riffet/plugin-api/kit';
 import { AntigravityBackend } from './backend.js';
 import { writeJson } from './bridge.js';
+import { AgySurfaceReader } from './composer.js';
 import { interactionOf } from './interactions.js';
 import type { AgyRecord, AgySnapshot } from './protocol.js';
 import { required } from './lifecycle.js';
@@ -85,6 +86,64 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
   expect(f.runtime.status.phase).toBe('idle');
   expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(f.runtime.status.requiredAction).toBeUndefined();
+});
+
+it('escalates an unknown startup pane across connection retries and recovers when native status arrives', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const readyRpc = f.runtime.rpc;
+  f.runtime.rpc = undefined;
+  f.runtime.status = { phase: 'starting' };
+  await rm(join(f.root, 'bridge', 'status.json'));
+  const connect = vi.spyOn(kit, 'runProcess').mockRejectedValue(new Error('No local listener yet'));
+  const drift = vi.fn();
+  f.host.reportSurfaceDrift = drift;
+
+  let screen = 'startup redraw';
+  let frameId = 0;
+  let capturedAt = Date.now();
+  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId, capturedAt,
+  }));
+  const sampleAfter = async (ms: number) => {
+    capturedAt += ms;
+    await poll(h, f.runtime);
+  };
+  await sampleAfter(0);
+  await sampleAfter(7_999);
+  expect(f.runtime.status.phase).toBe('starting');
+  expect(drift).not.toHaveBeenCalled();
+  await sampleAfter(1);
+  expect(f.runtime.status).toMatchObject({
+    phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' }, connection: { state: 'reconnecting' },
+  });
+  expect(drift).toHaveBeenCalledTimes(1);
+  await sampleAfter(1);
+  expect(connect).toHaveBeenCalledTimes(4);
+  expect(drift).toHaveBeenCalledTimes(1);
+
+  f.runtime.rpc = readyRpc;
+  await sampleAfter(1);
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', connection: { state: 'connected' } });
+  expect(drift).toHaveBeenCalledTimes(1);
+  screen = " How's the CLI experience so far? Help us improve:\n [0] Skip";
+  await sampleAfter(60_000);
+  expect(drift).toHaveBeenCalledTimes(1);
+  screen = 'another startup redraw';
+  await sampleAfter(1);
+  await sampleAfter(7_999);
+  expect(drift).toHaveBeenCalledTimes(1);
+  await sampleAfter(1);
+  expect(drift).toHaveBeenCalledTimes(2);
+
+  screen = '────────\n>\n────────';
+  await sampleAfter(1);
+  expect(f.runtime.status.phase).toBe('starting');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await sampleAfter(1);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
 });
 
 it('binds synchronous hooks to the right execution when the next prompt repeats the previous text', () => {
@@ -217,7 +276,12 @@ async function fixture() {
   const host = {
     error: (code: string, message: string) => Object.assign(new Error(message), { code }),
     view: { session: () => session, sessions: () => [session], terminal: () => ({ state: 'running' }) },
-    terminals: { inspect, get: vi.fn(async () => ({ id: 'terminal', epoch: 1 })), interact: vi.fn() },
+    terminals: {
+      inspect,
+      get: vi.fn(async () => ({ id: 'terminal', epoch: 1 })),
+      screen: vi.fn(async () => '────────\n>\n────────'),
+      interact: vi.fn(),
+    },
     transcript: { wake: vi.fn() },
     emitEvent,
     emit,
@@ -235,6 +299,7 @@ async function fixture() {
   const runtime = {
     host,
     context,
+    surface: new AgySurfaceReader(host.terminals, 'terminal'),
     launch: {
       root,
       geminiDir,
@@ -613,6 +678,32 @@ it('re-presses Enter if Antigravity keeps the pasted prompt in the composer afte
   await f.backend.send(f.host, request);
   expect(paste).toHaveBeenCalledTimes(1);
   expect(keys.mock.calls).toEqual([[['Enter']], [['Enter']]]);
+});
+
+it('never presses the second Enter when a numbered tool choice appears after 180 ms', async () => {
+  const f = await fixture();
+  const rule = '─'.repeat(24);
+  let screen = `${rule}\n> \n${rule}`;
+  let frameId = 0;
+  const surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString(screen, {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1, frameId: ++frameId,
+    capturedAt: Date.now(), cols: 24, cursorX: 2, cursorY: 1, cursorVisible: true,
+  }));
+  const paste = vi.fn(async (text: string) => { screen = `${rule}\n> ${text}\n${rule}`; });
+  const keys = vi.fn(async () => {
+    setTimeout(() => { screen += '\nRun this command?\n> 1. Yes, run command'; }, 180);
+  });
+  const legacyScreen = vi.fn(async () => `${rule}\n> hello\n${rule}`);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ surfaceFrame, screen: legacyScreen, paste, keys }),
+  );
+
+  await expect(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'hello', context: [], attachmentIds: [] },
+  })).resolves.toEqual({ state: 'submitted' });
+  expect(keys.mock.calls).toEqual([[['Enter']]]);
+  expect(legacyScreen).not.toHaveBeenCalled();
 });
 
 it('rejects diverged input branches and duplicate candidates while confirming large inputs by native identity', async () => {
@@ -1067,7 +1158,7 @@ it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes vi
     vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
       body({
         screen: async () => screen,
-        paste: vi.fn(async () => { screen = '────────\n> partial clip\n────────'; }),
+        paste: vi.fn(async () => { screen = '────────\n> Full prompt\n────────'; }),
         keys: vi.fn(async (keys: string[]) => {
           pressed.push(keys);
           if (keys.includes('C-u')) screen = '────────\n>\n────────';
@@ -1127,6 +1218,27 @@ it('waits past brief paste redraws and withdraws pre-Enter unconfirmed pastes vi
   }
 });
 
+it.each(['after the fence', 'during paste'])('preserves a foreign draft %s without sending keys', async timing => {
+  const f = await fixture();
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  let draft = '';
+  const changeDraft = async () => { draft = 'operator draft'; };
+  const paste = vi.fn(async () => { if (timing === 'during paste') await changeDraft(); });
+  const keys = vi.fn();
+  if (timing === 'after the fence') vi.mocked(f.host.commitDispatchFence).mockImplementation(changeDraft);
+  vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
+    body({ screen: async () => `────────\n> ${draft}\n────────`, paste, keys }),
+  );
+
+  await expect(runFake(f.backend.send(f.host, {
+    context: f.context, runId: 'run', commandId: 'command', config: { mode: 'agent' },
+    input: { text: 'Riffet prompt', context: [], attachmentIds: [] },
+  }))).rejects.toMatchObject({ code: 'AGY_INPUT_UNCONFIRMED' });
+  expect(paste).toHaveBeenCalledTimes(timing === 'after the fence' ? 0 : 1);
+  expect(keys).not.toHaveBeenCalled();
+  expect(draft).toBe('operator draft');
+});
+
 it('surfaces terminal attention when an idle composer is blocked by a feedback survey or dialog and clears once empty', async () => {
   const f = await fixture();
   const h = hub(f.backend);
@@ -1170,4 +1282,43 @@ it('surfaces terminal attention when an idle composer is blocked by a feedback s
   expect(f.runtime.status.phase).toBe('idle');
   expect(f.runtime.status.requiredAction).toBeUndefined();
   clearTimeout(f.runtime.timer);
+});
+
+it('holds a pane in tmux copy mode, escalates unknown once at eight seconds and wakes the queue on clear', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const drift = vi.fn();
+  f.host.reportSurfaceDrift = drift;
+  let paneInMode = true;
+  let capturedAt = Date.now();
+  let frameId = 0;
+  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString('────────\n> \n────────', {
+    styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1,
+    frameId: ++frameId, capturedAt, cols: 8, cursorX: 2, cursorY: 1, cursorVisible: true, paneInMode,
+  }));
+  await poll(h, f.runtime);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
+  capturedAt += 7_999;
+  await poll(h, f.runtime);
+  expect(drift).not.toHaveBeenCalled();
+  capturedAt += 1;
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
+  expect(drift).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ paneInMode: true, terminalId: 'terminal', epoch: 1 }),
+    expect.objectContaining({ reason: 'terminal_blocker', escalationReady: true }),
+  );
+  await poll(h, f.runtime);
+  expect(drift).toHaveBeenCalledTimes(1);
+
+  const wake = vi.fn();
+  h.watchers.set(f.session.id, new Set([wake]));
+  paneInMode = false;
+  await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
+  expect(wake).toHaveBeenCalled();
 });

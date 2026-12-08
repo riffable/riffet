@@ -1,5 +1,9 @@
 import type { NativeStatus } from '@contracts';
-import { CURSOR_AGENT_BUSY_PATTERN } from '../cli-adapter.js';
+import {
+  AppError, readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceReading,
+  type SurfaceTracker, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+} from '@riffet/plugin-api/kit';
+import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 
 export interface ScreenState extends Omit<NativeStatus, 'phase'> {
   phase: 'busy' | 'idle' | 'attention';
@@ -82,11 +86,7 @@ const PROMPT_BAR = /^\s*→(\s|$)/;
  * or more after the spinner. That earlier moment is a turn too: the CLI takes no prompt in it.
  */
 const SPINNER_LINE = /^\s*[\u2800-\u28ff]{1,3}\s+\S/;
-
-/** Whether the lines just above the prompt bar at [bar] carry the CLI's spinner. */
-function spinnerAbove(tail: readonly string[], bar: number): boolean {
-  return bar >= 0 && tail.slice(Math.max(0, bar - 3), bar).some(line => SPINNER_LINE.test(line));
-}
+const BUSY_STATUS = /^\s*(?:Working|Running|Thinking)\b.*\s+ctrl\+c\s+to\s+stop\s*$/i;
 
 /**
  * For about two seconds after a Ctrl+C the CLI prints this in place of the model and workspace
@@ -98,14 +98,6 @@ function spinnerAbove(tail: readonly string[], bar: number): boolean {
  * Another Ctrl+C while it shows quits the CLI.
  */
 const EXIT_HINT = /^\s*Press Ctrl\+C again to exit\s*$/i;
-
-function exitHintPhase(tail: readonly string[]): ScreenState['phase'] | undefined {
-  if (!EXIT_HINT.test(tail.at(-1) ?? '')) return undefined;
-  const above = tail.slice(Math.max(0, tail.length - 7), -1);
-  const bar = above.findLastIndex(line => PROMPT_BAR.test(line));
-  if (bar < 0) return undefined;
-  return above.some(line => CURSOR_AGENT_BUSY_PATTERN.test(line)) || spinnerAbove(above, bar) ? 'busy' : 'idle';
-}
 
 /**
  * The status line's index in [tail]: the line above the workspace line. A failed turn's error sits
@@ -123,58 +115,11 @@ function statusLine(tail: readonly string[]): number {
 }
 
 /**
- * Reads the Cursor CLI's footer from a plain `capture-pane`. Only the bottom of the screen is
- * considered so transcript text that happens to contain the same words cannot flip the state:
- *
- *     → Add a follow-up                      ctrl+c to stop   ← prompt bar (+ hint while working)
- *     Claude Opus 5.5 300K High · 7.4%       Run Everything   ← model · context   permission
- *     /path/to/project · main                                 ← workspace line
- *
- * When a dialog (question, approval, picker) takes over, the prompt bar disappears; that is
- * the "attention" phase in which the user has to answer in the terminal itself. Pickers mark
- * their current row with the same `→`, so the prompt bar only counts right above the footer.
- */
-export function parseScreen(text: string): ScreenState {
-  const lines = text.split('\n').map((line) => line.replace(/\s+$/, '')).filter((line) => line.trim());
-  const tail = lines.slice(-14);
-  const status = statusLine(tail);
-  if (status < 0) {
-    // No footer to read the model or approval from, so those keep their last known values.
-    const hinted = exitHintPhase(tail);
-    if (hinted) return { phase: hinted, footer: false };
-    const subview = parseSubview(tail);
-    return { phase: 'attention', footer: false, ...(subview ? { subview } : {}) };
-  }
-  const [left, right] = tail[status]!.trim().split(/\s{3,}/);
-  const model = left?.replace(/\s·\s\d+(?:\.\d+)?%(?:\s·.*)?$/, '').trim();
-  const permission = right?.trim();
-  const floor = Math.max(0, status - 6);
-  const bar = tail.slice(floor, status).findLastIndex((line) => PROMPT_BAR.test(line));
-  const barIndex = bar < 0 ? -1 : floor + bar;
-  const busy = barIndex >= 0 && (
-    tail.slice(Math.max(0, barIndex - 3), status).some((line) => CURSOR_AGENT_BUSY_PATTERN.test(line))
-    || spinnerAbove(tail, barIndex)
-  );
-  const error = cliError(tail.slice(status + 2));
-  return { phase: busy ? 'busy' : bar >= 0 ? 'idle' : 'attention', footer: true, ...(model ? { model } : {}), ...(permission ? { permission } : {}), ...(error ? { error } : {}) };
-}
-
-/**
  * The splash a cursor-agent without credentials stops at, under its name and version:
  *
  *     Press any key to log in...
  */
 const LOGIN_PROMPT = /^\s*Press any key to log in/im;
-
-export function cursorLoginPrompt(text: string): boolean {
-  return LOGIN_PROMPT.test(text);
-}
-
-/** The CLI is back at its own prompt (or busy at it): the footer is on screen. What `NativeInteractions` takes as an answer completed. */
-export function promptSettled(text: string): boolean {
-  const screen = parseScreen(text);
-  return screen.footer && (screen.phase === 'idle' || screen.phase === 'busy');
-}
 
 /**
  * The CLI's own follow-up queue, drawn above the spinner while a turn runs:
@@ -197,17 +142,17 @@ export interface FollowUps {
 
 const FOLLOW_UPS_TOP = /^\s*┌─ follow-ups\b/;
 const FOLLOW_UPS_BOTTOM = /^\s*└/;
-const FOLLOW_UPS_HINT = /\benter (steer|interrupt and send|send now)\b|↑ to edit|editing · enter done/;
+const FOLLOW_UPS_HINT = /^(?:enter (steer|interrupt and send|send now)\b|↑ to edit|editing · enter done)/;
 
 function followUps(lines: readonly string[]): FollowUps | undefined {
   const top = lines.findLastIndex(line => FOLLOW_UPS_TOP.test(line));
   if (top < 0) return undefined;
   const bottom = lines.findIndex((line, index) => index > top && FOLLOW_UPS_BOTTOM.test(line));
-  // Only a box still standing over the prompt bar is the live queue, not one scrolled into history.
-  if (bottom < 0 || !lines.slice(bottom + 1).some(line => PROMPT_BAR.test(line))) return undefined;
+  // The live queue sits directly above the spinner and prompt.
+  if (bottom < 0 || lines.length - bottom > 5) return undefined;
   const inner = lines.slice(top + 1, bottom).map(line => line.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
   const hint = inner.find(line => FOLLOW_UPS_HINT.test(line));
-  const action = hint?.match(/\benter (steer|interrupt and send|send now)\b/)?.[1];
+  const action = hint?.match(FOLLOW_UPS_HINT)?.[1];
   const text = inner.filter(line => line !== hint).join(' ').replace(/^[○›]\s*/, '').trim();
   return { text, ...(action ? { next: action === 'steer' ? 'steer' : action === 'send now' ? 'send' : 'interrupt' } : {}) };
 }
@@ -224,15 +169,6 @@ export interface TurnControls {
   followUps?: FollowUps;
 }
 
-export function turnControls(text: string): TurnControls {
-  const lines = text.split('\n').map((line) => line.replace(/\s+$/, '')).filter((line) => line.trim());
-  const tail = lines.slice(-14);
-  const exitArmed = EXIT_HINT.test(tail.at(-1) ?? '');
-  const bar = tail.findLastIndex(line => PROMPT_BAR.test(line));
-  const queue = followUps(lines.slice(-40));
-  return { stoppable: !exitArmed && bar >= 0 && CURSOR_AGENT_BUSY_PATTERN.test(tail[bar]!), exitArmed, ...(queue ? { followUps: queue } : {}) };
-}
-
 /**
  * Skipping a shell approval (the option "Skip & tell the agent what to do instead", or Esc on the
  * approval) swaps the dialog for a one-line feedback box in the prompt bar's place, with no footer:
@@ -244,7 +180,211 @@ export function turnControls(text: string): TurnControls {
  */
 const FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/;
 
+const EMPTY_PROMPT = /^(?:Add a follow-up(?:\s+—\s+\/plan to review and build)?|Plan, search, build anything)$/;
+const BELOW_COMPOSER = /^\s*(?:ctrl\+r to review changed files|\d+ tasks?(?: · Enter to view jobs)?)\s*$/i;
+const STOP_HINT = /\s{2,}ctrl\+c\s+to\s+stop\s*$/i;
+const APPROVAL_CHOICE = /^\s*→\s+(?:Proceed \(y\)|Reject & propose changes\b|Add .+ to allowlist\?|Run Everything \(shift\+tab\))/;
+const OVERLAY = /^\s*(?:│\s*)?(?:Question \d+ of \d+\b|Run this command(?: outside the sandbox)?\?|Write to this file\?|Do you want to run\b|Allow (?:this |command\b)|Type to filter\s+•\s+Enter to select|Tasks \(\d+ tasks?\))|[↑↓]\/[^\s]*[↑↓] options? · Esc to skip\b/i;
+
+interface PaneRow { y: number; text: string }
+
+function tailRows(grid: CellGrid, end = grid.rows, count = 14): PaneRow[] {
+  const tail: PaneRow[] = [];
+  for (let y = end - 1; y >= 0 && tail.length < count; y--) {
+    const text = grid.rowText(y)?.trimEnd();
+    if (text?.trim()) tail.push({ y, text });
+  }
+  return tail.reverse();
+}
+
+function layout(grid: CellGrid) {
+  const tail = tailRows(grid);
+  const lines = tail.map(row => row.text);
+  const status = statusLine(lines);
+  const exitArmed = EXIT_HINT.test(lines.at(-1) ?? '');
+  const afterComposer = exitArmed ? tail.length - 1 : status;
+  const floor = Math.max(0, afterComposer - 6);
+  const bar = afterComposer < 0 ? -1 : tail.slice(floor, afterComposer).findLastIndex(row => PROMPT_BAR.test(row.text));
+  const prompt = bar < 0 ? undefined : tail[floor + bar];
+  const subview = status < 0 && !exitArmed ? parseSubview(lines) : undefined;
+  return { tail, lines, status, afterComposer, prompt, exitArmed, subview };
+}
+
+function zone(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
+  return top < bottom ? { left: 0, right: grid.cols, top, bottom } : undefined;
+}
+
+function hintOffset(text: string): number | undefined {
+  const suffix = STOP_HINT.exec(text);
+  if (suffix && EMPTY_PROMPT.test(text.slice(0, suffix.index).replace(PROMPT_BAR, '').trim())) return suffix.index;
+}
+
+function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const { tail, afterComposer, prompt } = layout(grid);
+  if (!prompt) return undefined;
+  const left = PROMPT_BAR.exec(prompt.text)![0].length;
+  const top = prompt.y;
+  const reviewHint = tail.findIndex((row, index) => row.y > top && index < afterComposer && BELOW_COMPOSER.test(row.text));
+  const bottom = tail[(reviewHint < 0 ? afterComposer : reviewHint) - 1]!.y + 1;
+  const right = bottom === top + 1 ? hintOffset(prompt.text) ?? grid.cols : grid.cols;
+  const bounds = zone(grid, top, bottom)!;
+  return {
+    ...bounds, input: { left, right, top, bottom },
+    continuationLeft: 0, hint: { x: left, y: top }, legacyFocus: true,
+  };
+}
+
+export const CURSOR_SURFACE_PROFILE: TuiSurfaceProfile = {
+  supportedBuffers: ['normal'],
+  locateComposer,
+  locateStatus(grid, composer) {
+    const status = tailRows(grid, composer.top, 3)
+      .findLast(row => SPINNER_LINE.test(row.text) || BUSY_STATUS.test(row.text));
+    return status && zone(grid, status.y, status.y + 1);
+  },
+  locateOverlay(grid, composer) {
+    const { tail, subview } = layout(grid);
+    if (subview) return zone(grid, tail.at(-1)!.y, grid.rows);
+    const candidates = tail.slice(-10);
+    const selection = composer && APPROVAL_CHOICE.test(grid.rowText(composer.top) ?? '');
+    const overlay = candidates.find(row => {
+      if (composer && row.y <= composer.top && !selection) return false;
+      return OVERLAY.test(row.text) || FEEDBACK_PROMPT.test(row.text) || LOGIN_PROMPT.test(row.text);
+    });
+    // Feedback replaces the composer, so a stale footer must not confer focus.
+    if (composer && FEEDBACK_PROMPT.test(grid.rowText(composer.top) ?? '')) return composer;
+    if (overlay) return zone(grid, overlay.y, grid.rows);
+  },
+  foreground(grid, { composer }) {
+    if (!composer) return 'unknown';
+    const prompt = grid.rowText(composer.top) ?? '';
+    const above = tailRows(grid, composer.top, 3);
+    return hintOffset(prompt) !== undefined || above.some(row => SPINNER_LINE.test(row.text) || BUSY_STATUS.test(row.text)) ? 'busy' : 'ready';
+  },
+  background(grid, { footer }) {
+    if (!footer) return 'unknown';
+    return tailRows(grid).some(row => row.y >= footer.top && /^\s*\d+ tasks?\b/.test(row.text)) ? 'present' : 'none';
+  },
+  allowSoftwareCursor: true,
+  placeholderStyles: ['dim', 'inverse_then_dim'],
+  plainPlaceholder: text => EMPTY_PROMPT.test(text),
+  isOpaqueDraft: text => /\[(?:Pasted text|Image) #\d+\b/i.test(text),
+};
+
+export interface CursorSurface {
+  readonly reading: SurfaceReading;
+  readonly state: ScreenState;
+  readonly controls: TurnControls;
+  readonly login: boolean;
+  readonly feedback: boolean;
+  /** Physical composer rows, used by Cursor's paste and attachment receipt checks. */
+  readonly barLines?: string[];
+}
+
+const legacyContext = { nativeTurnOpen: false, allowPlainPlaceholder: true };
+
+export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: SurfaceTracker, observe = false, nativeTurnOpen = false): CursorSurface {
+  const context = { ...legacyContext, nativeTurnOpen };
+  const reading = tracker
+    ? observe ? tracker.observe(frame, context) : tracker.readCurrent(frame, context)
+    : readSurface(frame, CURSOR_SURFACE_PROFILE, context);
+  const phase = reading.foreground === 'ready' ? 'idle' : reading.foreground === 'busy' ? 'busy' : 'attention';
+  const { grid } = frame;
+  if (frame.truncated || grid.truncated || frame.paneInMode || frame.paneDead || frame.alternateScreen
+    || reading.reason === 'geometry_unknown' || reading.reason === 'stale_frame') {
+    return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false };
+  }
+  const { lines, status, exitArmed, subview } = layout(grid);
+  const { composer } = reading.zones;
+  const feedback = lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
+  const login = status < 0 && lines.some(line => LOGIN_PROMPT.test(line));
+  const atComposer = reading.keyboard === 'main_composer' && composer !== undefined;
+  const barLines = atComposer ? Array.from({ length: composer.bottom - composer.top },
+    (_, index) => (grid.rowText(composer.top + index) ?? '').trimEnd()) : undefined;
+  const queue = atComposer ? followUps(tailRows(grid, composer.top, 40).map(row => row.text)) : undefined;
+  const controls: TurnControls = {
+    exitArmed,
+    stoppable: !exitArmed && barLines !== undefined && hintOffset(barLines[0]!) !== undefined,
+    ...(queue ? { followUps: queue } : {}),
+  };
+  const state: ScreenState = { phase, footer: status >= 0 && !exitArmed, ...(subview ? { subview } : {}) };
+  if (state.footer) {
+    const [left, right] = lines[status]!.trim().split(/\s{3,}/);
+    const model = left?.replace(/\s·\s\d+(?:\.\d+)?%(?:\s·.*)?$/, '').trim();
+    const permission = right?.trim();
+    const error = cliError(lines.slice(status + 2));
+    if (model) state.model = model;
+    if (permission) state.permission = permission;
+    if (error) state.error = error;
+  }
+  return { reading, state, controls, login, feedback, ...(barLines ? { barLines } : {}) };
+}
+
+export function cursorComposerEmpty(surface: CursorSurface): boolean {
+  return surface.reading.keyboard === 'main_composer'
+    && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
+}
+
+type Binding = { id: string; epoch: number };
+
+let legacyFrameId = 0;
+
+function legacyFrame(text: string, binding?: Binding): TerminalSurfaceFrame {
+  return surfaceFrameFromString(text, {
+    styleAvailable: text.includes('\x1b['),
+    terminalId: binding?.id, epoch: binding?.epoch, capturedAt: Date.now(), frameId: ++legacyFrameId,
+  });
+}
+
+/** Legacy hosts may omit atomic capture. A failed atomic capture carries no usable input evidence. */
+export async function captureCursorPane(terminals: AgentTerminals, binding: Binding, fresh = false): Promise<TerminalSurfaceFrame | undefined> {
+  if (terminals.surfaceFrame) {
+    const frame = await terminals.surfaceFrame(binding.id, { fresh });
+    return frame?.terminalId === binding.id && frame.epoch === binding.epoch ? frame : undefined;
+  }
+  const text = await terminals.screen(binding.id, { fresh, styled: true });
+  return text === undefined ? undefined : legacyFrame(text, binding);
+}
+
+export async function captureCursorControl(control: AgentTerminalControl, binding: Binding): Promise<TerminalSurfaceFrame | undefined> {
+  if (control.surfaceFrame) {
+    const frame = await control.surfaceFrame();
+    if (frame && (frame.terminalId !== binding.id || frame.epoch !== binding.epoch)) {
+      throw new AppError('TERMINAL_INTERACTION_STALE', 'The terminal changed during the interaction', 409);
+    }
+    return frame;
+  }
+  const text = await control.screen({ styled: true });
+  return text === undefined ? undefined : legacyFrame(text, binding);
+}
+
+export async function readCursorControl(control: AgentTerminalControl, binding: Binding, tracker?: SurfaceTracker): Promise<CursorSurface | undefined> {
+  const frame = await captureCursorControl(control, binding);
+  return frame && inspectCursorSurface(frame, tracker);
+}
+
+/** String-only entry points used by warmup and the host's dialog settle check. */
+export function readLegacyCursorSurface(text: string): CursorSurface {
+  return inspectCursorSurface(legacyFrame(text));
+}
+
+export function parseScreen(text: string): ScreenState {
+  return readLegacyCursorSurface(text).state;
+}
+
+export function promptSettled(text: string): boolean {
+  const { footer, phase } = parseScreen(text);
+  return footer && (phase === 'idle' || phase === 'busy');
+}
+
+export function cursorLoginPrompt(text: string): boolean {
+  return LOGIN_PROMPT.test(text);
+}
+
 export function cursorFeedbackPrompt(text: string): boolean {
-  const lines = text.split('\n').map((line) => line.replace(/\s+$/, '')).filter((line) => line.trim());
-  return lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
+  return text.split('\n').filter(line => line.trim()).slice(-3).some(line => FEEDBACK_PROMPT.test(line));
+}
+
+export function turnControls(text: string): TurnControls {
+  return readLegacyCursorSurface(text).controls;
 }

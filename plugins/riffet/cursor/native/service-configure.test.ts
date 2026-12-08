@@ -1,6 +1,7 @@
+import { surfaceFrameFromString, UNKNOWN_ESCALATION_MS } from '@riffet/plugin-api/kit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalMode, NativeStatus } from '@contracts';
-import type { AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
+import type { AgentHost, AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { resolveCursorLaunchProfile } from '../cli-driver.js';
 import { cursorPort } from '../host-port.js';
 import { FakeHost } from '../testing/fake-host.js';
@@ -134,15 +135,19 @@ const sentRun = { id: 'run-1', sessionId: 'session-1', commandId: 'command-1', s
  * A host with one mutable session record and a screen the test can repaint, so a subscription can
  * watch the conversation the way the browser does and a switch can land between two ticks.
  */
-function watchHarness(initialScreen: string | undefined) {
-  const screens: { value: string | undefined } = { value: initialScreen };
+function watchHarness(initialScreen: string | undefined, report?: NonNullable<AgentHost['reportSurfaceDrift']>) {
+  const screens: { value: string | undefined; afterLaunch?: string } = { value: initialScreen };
   const host = new FakeHost({ sessions: [fakeSession({ nativeSessionId: undefined })], projects: [project], terminals: [terminalRecord('terminal-1')] });
+  if (report) Object.assign(host, { reportSurfaceDrift: report });
   host.screen = () => screens.value;
-  host.onLaunch = () => ({ id: 'terminal-2', epoch: 2 });
+  host.onLaunch = () => {
+    if (screens.afterLaunch !== undefined) screens.value = screens.afterLaunch;
+    return { id: 'terminal-2', epoch: 2 };
+  };
   const lockGate = { get hold() { return host.lockGate; }, set hold(value: Promise<void> | undefined) { host.lockGate = value; } };
   const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', pollMs: 25 });
   services.push(service);
-  return { service, session: () => host.sessions.get('session-1')!, screens, stopped: host.stopped, created: host.launched, inFlight: host.unfinished, locks: host.locked, lockGate };
+  return { host, service, session: () => host.sessions.get('session-1')!, screens, stopped: host.stopped, created: host.launched, inFlight: host.unfinished, locks: host.locked, lockGate };
 }
 
 /**
@@ -493,7 +498,7 @@ describe('NativeService.configure with a watch', () => {
     await settle(service, session().id, (phase) => phase === 'idle');
 
     // Switch 1: relaunches into a terminal that is still rendering historical scrollback (including a past busy footer).
-    screens.value = busyScreen;
+    screens.afterLaunch = busyScreen;
     const first = await service.configure(session(), { approval: 'unrestricted' });
     expect(first.configPending).toBe(false);
     expect(first.approval).toBe('unrestricted');
@@ -571,19 +576,61 @@ describe('NativeService unrecognised panes', () => {
     warn.mockRestore();
   });
 
-  it('reports a pane that stays unrecognised, and logs its bottom lines once', async () => {
+  it.each(['unrecognized layout', 'tmux copy mode'])('holds writes through %s, escalates once and recovers', async reason => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { service, session, screens } = watchHarness(idleScreen);
-    service.subscribe(session().id, () => undefined);
-    await settle(service, session().id, (phase) => phase === 'idle');
-    screens.value = unknownScreen;
-    const changedAt = Date.now();
-    await settle(service, session().id, (phase) => phase === 'attention');
-    expect(Date.now() - changedAt).toBeGreaterThanOrEqual(50);
-    await sample(service, session().id, 80);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]![0])).toContain('Something the CLI has never asked before');
-    warn.mockRestore();
+    try {
+      const report = vi.fn();
+      const { service, session, host } = watchHarness(idleScreen, report);
+      const watch = new Watch(session().id);
+      // The real watcher uses the physical frame when both host methods exist.
+      host.terminals.screen = vi.fn(async () => { throw new Error('Unexpected legacy capture'); });
+      let raw = idleScreen;
+      let paneInMode = false;
+      let frameId = 0;
+      host.terminals.surfaceFrame = async () => surfaceFrameFromString(raw, {
+        styleAvailable: false, terminalId: session().terminalId, paneId: '%1', epoch: 1,
+        capturedAt: Date.now(), frameId: ++frameId, paneInMode,
+      });
+      const read = async (clock: number) => {
+        vi.setSystemTime(new Date(clock));
+        await (service as unknown as {
+          updateStatus(watch: Watch, session: AgentSessionView): Promise<void>;
+        }).updateStatus(watch, session());
+      };
+      try {
+        await read(1_000);
+        expect(watch.paneDispatch?.hold).toBeNull();
+        raw = reason === 'unrecognized layout' ? unknownScreen : `sk-secret https://private.invalid/token\n${idleScreen}`;
+        paneInMode = reason === 'tmux copy mode';
+        await read(2_000);
+        await read(2_000 + UNKNOWN_ESCALATION_MS - 1);
+        expect(watch.status.requiredAction).toBeUndefined();
+        expect(watch.paneDispatch?.hold).toBe('turn_running');
+        await read(2_000 + UNKNOWN_ESCALATION_MS);
+        expect(watch.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+        expect(watch.paneDispatch?.hold).toBe('attention');
+        await read(2_001 + UNKNOWN_ESCALATION_MS);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(report).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0]![0])).toMatch(/Cursor surface unknown: (?:missing_composer|terminal_blocker) \d+x\d+/);
+        for (const privateText of ['Something the CLI has never asked before', 'sk-secret', 'https://private.invalid/token', '/srv/home/alice/project']) {
+          expect(String(warn.mock.calls[0]![0])).not.toContain(privateText);
+        }
+        raw = idleScreen;
+        paneInMode = false;
+        await read(2_100 + UNKNOWN_ESCALATION_MS);
+        expect(watch.status.phase).toBe('idle');
+        expect(watch.status.requiredAction).toBeUndefined();
+        expect(watch.paneDispatch?.hold).toBeNull();
+        expect(host.terminals.screen).not.toHaveBeenCalled();
+      } finally {
+        watch.close();
+      }
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { SurfaceReading, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { AppError } from '../../errors.js';
-import { recordCompatSignal } from '../../compat-signals.js';
+import { recordCompatSignal, recordSurfaceUnknown } from '../../compat-signals.js';
 import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
@@ -78,6 +79,7 @@ export class ClaudeSessionRuntime {
   }
   private surface?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'escalationReady'>;
   private readonly surfaceReader: ClaudeSurfaceReader;
+  private sampledUnknown?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'unknownSince'>;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
 
   private monitorStarted = false;
@@ -283,6 +285,7 @@ export class ClaudeSessionRuntime {
       setStatus: (...args) => this.setStatus(...args),
     }, profile, session, launchNotice);
     this.watch = new ClaudeScreenWatch({
+      recordUnknown: (frame, reading) => this.recordUnknown(frame, reading),
       binding: this.binding,
       composer: this.composer,
       host: this.host,
@@ -388,7 +391,20 @@ export class ClaudeSessionRuntime {
     return this.host.listRuns?.(this.session.id).some(run => run.native?.delivery === 'queued') ?? false;
   }
 
+  private recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void {
+    if (this.disposed || frame.terminalId !== this.binding.terminalId || this.nativeTurnOpen()) return;
+    const { terminalId, epoch } = frame;
+    const { unknownSince } = reading;
+    const reported = this.sampledUnknown;
+    if (reported?.terminalId === terminalId && reported.epoch === epoch && reported.unknownSince === unknownSince) return;
+    if (!this.hasQueuedRun() && !this.host.getSession(this.session.id).configPending) return;
+    this.sampledUnknown = { terminalId, epoch, unknownSince };
+    recordSurfaceUnknown(frame, reading, { backendId, profileId: backendId, cliVersion: this.binding.cliVersion },
+      this.surfaceDecisions.get('reconfigure') === 'surface_unknown');
+  }
+
   private observeSurface(surface: ClaudeScreenState): void {
+    if (!surface.escalationReady) this.sampledUnknown = undefined;
     const previous = this.surface;
     const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady } = surface;
     this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady };
@@ -408,8 +424,8 @@ export class ClaudeSessionRuntime {
   private logSurface(op: SurfaceOperation, reason: string, surface = this.boundSurface()): void {
     if (this.surfaceDecisions.get(op) === reason) return;
     this.surfaceDecisions.set(op, reason);
-    // One decision can describe both an unknown surface and its effect on a config change.
-    if (reason === 'surface_unknown' || reason === 'background_unknown') {
+    // A configuration hold is reported immediately. Sampling the same hold at its deadline does not count it twice.
+    if (op === 'reconfigure' && (reason === 'background_unknown' || reason === 'surface_unknown' && !this.sampledUnknown)) {
       recordCompatSignal(backendId, 'surface-unknown', this.binding.cliVersion);
     }
     if (op === 'reconfigure') recordCompatSignal(backendId, 'reconfigure-blocked', this.binding.cliVersion);

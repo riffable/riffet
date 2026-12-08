@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { NativeRuntimeNotice, NativeStatus } from '@contracts';
 import type { AgentConfigurePatch, AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { readJson } from './bridge.js';
-import { sha } from './composer.js';
+import { sha, type AgySurfaceReader } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord, type AgySnapshot } from './protocol.js';
 import type { DeferredSteerInputs } from '@riffet/plugin-api/kit';
@@ -32,6 +32,8 @@ export interface Launch extends PreparedAgySession {
 export interface Runtime {
   configBlocked?: 'draft';
   terminalBlocked?: boolean;
+  surface: AgySurfaceReader;
+  surfaceEscalationSince?: number;
   failure?: string;
   ownershipMisses?: number;
   cancelling?: boolean;

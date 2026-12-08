@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Plugin } from '@riffet/plugin-api';
 import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentDispatchHold, type AgentEvent, type AgentHost, type AgentInterruptOutcome, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
-import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { decodeSurfaceGrid, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeWorkbenchEvent, Run } from '../../../../packages/contracts/src/index.js';
+import * as compat from '../compat-signals.js';
 import { SessionLock } from '../agent-host/session-lock.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { laneKey } from '../journal/journal.js';
@@ -328,6 +329,8 @@ describe('an Agent backend from a plugin', () => {
   it('gives a plugin its own records only, and the session run state only when it keeps it', async () => {
     const plugin = memoryPlugin();
     const { store, plugins, service, session } = await build(plugin.plugin);
+    const capture = vi.fn<NonNullable<NativeBackendHost['terminal']['surfaceFrame']>>(async () => undefined);
+    service.host.terminal.surfaceFrame = capture;
     await plugins.update('test.agent', { enablement: 'on' });
     await service.ensure(session);
     const host = plugin.hosts[0]!;
@@ -350,7 +353,7 @@ describe('an Agent backend from a plugin', () => {
     expect(() => host.terminals.observe('foreign-terminal', () => undefined)).toThrow(expect.objectContaining({ code: 'AGENT_SESSION_FOREIGN' }));
     await expect(host.terminals.interact('foreign-reservation', async () => undefined)).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
 
-    // The existing plugin can still read strings through a host without frame support.
+    // A failed atomic capture stays unavailable, even when a string capture succeeds.
     service.host.terminal.screen = vi.fn(async () => 'hello');
     await expect(host.terminals.screen('own-terminal', { fresh: true })).resolves.toBe('hello');
     await expect(host.terminals.surfaceFrame!('own-terminal')).resolves.toBeUndefined();
@@ -360,8 +363,7 @@ describe('an Agent backend from a plugin', () => {
       alternateScreen: false, paneInMode: false, paneDead: false,
       grid: decodeSurfaceGrid(['hello'], { cols: 80, rows: 24, styled: true, maxCells: 1920 }),
     };
-    const surfaceFrame = vi.fn(async () => frame);
-    service.host.terminal.surfaceFrame = surfaceFrame;
+    capture.mockClear().mockResolvedValue(frame);
     service.host.terminal.withInteraction = async (_id, task) => task({
       screen: async () => '\u001b[1mhello',
       surfaceFrame: async () => frame,
@@ -370,9 +372,22 @@ describe('an Agent backend from a plugin', () => {
     });
     await expect(host.terminals.surfaceFrame!('own-terminal', { fresh: true })).resolves.toBe(frame);
     await expect(host.terminals.surfaceFrame!('foreign-terminal')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN', statusCode: 403 });
-    expect(surfaceFrame).toHaveBeenCalledExactlyOnceWith('own-terminal', { fresh: true });
+    expect(capture).toHaveBeenCalledExactlyOnceWith('own-terminal', { fresh: true });
     await expect(host.terminals.interact('own-terminal', control => control.surfaceFrame!())).resolves.toBe(frame);
     await expect(host.terminals.interact('own-terminal', control => control.screen({ styled: true }))).resolves.toBe('\u001b[1mhello');
+
+    const report = vi.spyOn(compat, 'recordSurfaceUnknown').mockImplementation(() => {});
+    try {
+      const reading: SurfaceReading = { keyboard: 'unknown', draft: 'unknown', foreground: 'unknown', background: 'unknown',
+        zones: {}, reason: 'missing_composer', escalationReady: true };
+      host.reportSurfaceDrift!(frame, { ...reading, escalationReady: false });
+      host.reportSurfaceDrift!({ ...frame, epoch: frame.epoch + 1 }, reading);
+      expect(() => host.reportSurfaceDrift!({ ...frame, terminalId: 'foreign-terminal' }, reading)).toThrow(expect.objectContaining({ code: 'AGENT_SESSION_FOREIGN' }));
+      host.reportSurfaceDrift!(frame, reading);
+      expect(report).toHaveBeenCalledExactlyOnceWith(frame, reading, { backendId: 'test.agent', profileId: 'test.agent' });
+    } finally {
+      report.mockRestore();
+    }
 
     // A reservation is reachable by its own agent only; the list is narrowed the same way.
     await expect(host.terminals.releaseReservation('foreign-reservation', 'owner')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });

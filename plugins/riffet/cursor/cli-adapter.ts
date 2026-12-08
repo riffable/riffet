@@ -1,3 +1,4 @@
+import { readLegacyCursorSurface } from './native/screen.js';
 import { homedir } from 'os';
 import { join } from 'path';
 import type { ApprovalMode } from '@contracts';
@@ -86,27 +87,6 @@ export function cursorAgentStartupError(output: string): string | undefined {
 const PROMPT_BAR_PROMPT_CHARS = 16;
 
 /**
- * The prompt bar lines: the `→` line and any continuation lines above the model/permission footer.
- *
- * Only the bar counts, and it is found the way `native/screen.ts` finds it: the last `→` line above
- * the footer, because pickers mark their current row with the same character further up the frame.
- */
-function cursorPromptBarLines(screen: string): string[] | undefined {
-  const lines = screen.split('\n').map(line => line.replace(/\s+$/, '')).filter(line => line.trim());
-  const tail = lines.slice(-14);
-  let footer = -1;
-  for (let index = tail.length - 2; index >= 0; index -= 1) {
-    if (/^\s{1,4}(?:~(?=$|\s|\/)|\/(?![/*])\S)/.test(tail[index + 1]!) && !/^\s*→/.test(tail[index]!)) { footer = index; break; }
-  }
-  if (footer < 0) return undefined;
-  const floor = Math.max(0, footer - 8);
-  for (let index = footer - 1; index >= floor; index -= 1) {
-    if (/^\s*→/.test(tail[index]!)) return tail.slice(index, footer);
-  }
-  return undefined;
-}
-
-/**
  * The prompt bar: the `→` line the CLI keeps just above its model/permission footer.
  *
  * It carries the placeholder while empty and the reader's own draft while one is pending. A prompt
@@ -114,7 +94,7 @@ function cursorPromptBarLines(screen: string): string[] | undefined {
  * honest answer to "did that write land?", the same question Claude Code's composer answers.
  */
 export function cursorPromptBar(screen: string): string | undefined {
-  return cursorPromptBarLines(screen)?.[0];
+  return readLegacyCursorSurface(screen).barLines?.[0];
 }
 
 /** Whether the prompt bar itself currently shows cursor-agent's empty placeholder. */
@@ -132,14 +112,15 @@ export function cursorPromptBarEmpty(screen: string): boolean {
  * below the `→` row. A draft taller than the bar's few rows is scrolled to its end, so the visible
  * rows then show a later stretch of the prompt rather than its opening.
  */
-export function cursorComposerHoldsPrompt(screen: string, text: string): boolean {
-  const barLines = cursorPromptBarLines(screen);
+export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
+  const barLines = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
   const prompt = text.replace(/\s+/g, '');
   if (!barLines || !prompt) return false;
   if (composerWriteBroken(barLines, text)) return false;
   const firstShown = barLines[0]!.replace(/^\s*→/, '').replace(/\s+/g, '');
   const fullShown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
-  if (fullShown.includes(prompt.slice(0, PROMPT_BAR_PROMPT_CHARS))) return true;
+  if (fullShown === prompt) return true;
+  if (prompt.length >= PROMPT_BAR_PROMPT_CHARS && fullShown.includes(prompt.slice(0, PROMPT_BAR_PROMPT_CHARS))) return true;
   if (firstShown.length >= PROMPT_BAR_PROMPT_CHARS && prompt.includes(firstShown)) return true;
   if (barLines.slice(1).some(line => {
     const compact = line.replace(/\s+/g, '');
@@ -168,15 +149,15 @@ export function cursorComposerHoldsPrompt(screen: string, text: string): boolean
  * that away: a placeholder whose line count is not the prompt's, and a long prompt shown as plain text
  * without its own ending (the bar keeps the end of a draft in view, so a whole one always shows it).
  */
-export function cursorComposerWriteBroken(screen: string, text: string): boolean {
-  const barLines = cursorPromptBarLines(screen);
+export function cursorComposerWriteBroken(screen: string | readonly string[], text: string): boolean {
+  const barLines = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
   return Boolean(barLines && text.trim()) && composerWriteBroken(barLines!, text);
 }
 
 /** cursor-agent's fold threshold, after it widens tabs to two spaces. */
 const CURSOR_PASTE_FOLD_CHARS = 800;
 
-function composerWriteBroken(barLines: string[], text: string): boolean {
+function composerWriteBroken(barLines: readonly string[], text: string): boolean {
   const bar = barLines.join('\n');
   if (CURSOR_PROMPT_EMPTY_LINE.test(barLines[0]!)) return false;
   const folded = /\[Pasted text #\d+\s+\+(\d+)\s+lines?\]/i.exec(bar);

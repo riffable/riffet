@@ -28,6 +28,7 @@ import type {
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
 } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
+import type { SurfaceReading } from './kit/surface.js';
 import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 
@@ -830,7 +831,8 @@ export interface AgentReservationRequest {
 export interface AgentTerminals {
   launch(sessionId: string, spec: AgentLaunchSpec): Promise<AgentTerminalHandle>;
   get(terminalId: string): Promise<AgentTerminalHandle>;
-  screen(terminalId: string, options?: { fresh?: boolean }): Promise<string | undefined>;
+  /** Requests SGR when the host supports styled string captures. */
+  screen(terminalId: string, options?: { fresh?: boolean; styled?: boolean }): Promise<string | undefined>;
   /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
   surfaceFrame?(terminalId: string, options?: { fresh?: boolean }): Promise<TerminalSurfaceFrame | undefined>;
   paste(terminalId: string, text: string, submit: boolean): Promise<void>;
@@ -1081,6 +1083,8 @@ export interface AgentHost {
   };
 
   terminals: AgentTerminals;
+  /** Report a sustained unknown observation on this agent's terminal. The host stores only its redacted layout. */
+  reportSurfaceDrift?(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   /** Runs `operation` under the session's lock, the one start, configure, send and stop share. `detached` for work started from timers and events. */
   withSessionLock<T>(sessionId: string, operation: () => Promise<T> | T, options?: { detached?: boolean }): Promise<T>;
 

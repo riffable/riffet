@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentContext, AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { readJson } from './bridge.js';
+import { AgySurfaceReader } from './composer.js';
 import { agySessionGeminiDir } from './config.js';
 import { validateMcp } from './mcp-scope.js';
 import { endOpenTurns, refresh, schedule } from './poll.js';
@@ -76,6 +77,7 @@ async function attachOnce(hub: Hub, host: AgentHost, context: AgentContext): Pro
     host,
     context,
     launch,
+    surface: new AgySurfaceReader(host.terminals, launch.terminalId),
     status: { phase: 'starting', connection: { state: 'reconnecting' } },
     stopped: false,
   };

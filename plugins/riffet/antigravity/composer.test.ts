@@ -1,5 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { composerHolds, composerText, editableComposer, emptyComposer, wipeComposer } from './composer.js';
+import { readSurface, surfaceFrameFromString, type SurfaceStringOptions } from '@riffet/plugin-api/kit';
+import { ANTIGRAVITY_SURFACE_PROFILE, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
+
+const read = (screen: string, options: Partial<SurfaceStringOptions> = {}, expectedOwnedText?: string) =>
+  readSurface(surfaceFrameFromString(screen, { styleAvailable: false, ...options }), ANTIGRAVITY_SURFACE_PROFILE, {
+    nativeTurnOpen: false, allowPlainPlaceholder: true, expectedOwnedText,
+  });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -19,44 +25,54 @@ const withTasks = (prompt: string) =>
   ].join('\n');
 
 it('reads the composer above the background task list', () => {
-  expect(composerHolds(composerText(withTasks('> hello there')), 'hello there')).toBe(true);
-  expect(composerText(withTasks('>'))).toBe('');
-  expect(emptyComposer(withTasks('>'))).toBe(true);
-  expect(emptyComposer(withTasks('> hello there'))).toBe(false);
+  expect(composerHolds(read(withTasks('> hello there')).draftText ?? '', 'hello there')).toBe(true);
+  expect(read(withTasks('>'))).toMatchObject({ background: 'present', draft: 'empty' });
+  expect(emptyComposer(read(withTasks('>')))).toBe(true);
+  expect(emptyComposer(read(withTasks('> hello there')))).toBe(false);
 });
 
 it('does not take an earlier prompt in the transcript for the composer when a dialog sits at the bottom', () => {
   const screen = [rule, '> hello there', '▸ Thought for 2s', rule, 'Allow this command?', '> Yes', '  No', rule].join('\n');
-  expect(composerHolds(composerText(screen), 'hello there')).toBe(false);
+  expect(composerHolds(read(screen).draftText ?? '', 'hello there')).toBe(false);
 });
 
 it('keeps indented horizontal rules inside multiline input', () => {
   const body = ['section one', '─'.repeat(40), 'section two', 'TAIL_SENTINEL_99'];
   const prompt = '> ' + body.join('\n  ');
-  expect(composerHolds(composerText(withTasks(prompt)), body.join('\n'))).toBe(true);
+  expect(composerHolds(read(withTasks(prompt)).draftText ?? '', body.join('\n'))).toBe(true);
 });
 
 it('rejects non-editable menus/dialogs and aborts wiping mid-sequence on activity without sending C-c', async () => {
-  expect(editableComposer(`${rule}\n> [x] Yes\n${rule}`)).toBe(false);
-  expect(editableComposer(`${rule}\n> draft\n${rule}\n> 1. Yes`)).toBe(false);
-  expect(editableComposer(`${rule}\n> draft\n${rule}\n↑/↓ to navigate`)).toBe(false);
-  expect(editableComposer(`${rule}\n> check ↑/↓ and enter Confirm\n${rule}`)).toBe(true);
-  expect(editableComposer(`${rule}\n> draft\n${rule}`)).toBe(true);
+  expect(editableComposer(read(`${rule}\n> [x] Yes\n${rule}`))).toBe(false);
+  expect(editableComposer(read(`${rule}\n> draft\n${rule}\n> 1. Yes`))).toBe(false);
+  expect(editableComposer(read(`${rule}\n> draft\n${rule}\n↑/↓ to navigate`))).toBe(false);
+  expect(editableComposer(read(`${rule}\n> check ↑/↓ and enter Confirm\n${rule}`))).toBe(true);
+  expect(editableComposer(read(`${rule}\n> draft\n${rule}`))).toBe(true);
 
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   let aborted = false;
   const pressed: string[][] = [];
   const task = wipeComposer(
     {
-      screen: async () => `${rule}\n> partial\n${rule}`,
       keys: async keys => {
         pressed.push(keys);
         if (keys.includes('C-u')) aborted = true;
       },
     },
+    async () => read(`${rule}\n> partial\n${rule}`),
     () => aborted,
   );
   await vi.advanceTimersByTimeAsync(200);
   await expect(task).resolves.toMatchObject({ cleared: false, aborted: true });
   expect(pressed.flat()).not.toContain('C-c');
+});
+
+it('uses the physical insertion point and preserves a user draft even when it resembles the expected paste', () => {
+  const geometry = { cursorVisible: true, cursorY: 1, cursorX: 10 };
+  const screen = `${rule}\n> my draft\n${rule}`;
+  expect(read(screen, geometry, 'draft')).toMatchObject({ keyboard: 'main_composer', draft: 'foreignDraft' });
+  expect(read(screen, geometry, 'my draft')).toMatchObject({ keyboard: 'main_composer', draft: 'ownedDraft' });
+  expect(read(screen, { ...geometry, paneInMode: true })).toMatchObject({ keyboard: 'terminal_blocker', foreground: 'unknown' });
+  expect(read(screen, { ...geometry, cursorY: 2 })).toMatchObject({ keyboard: 'unknown', reason: 'focus_unknown' });
+  expect(read(`${rule}\n> Plan mode: research & plan only (shift+tab to cycle)\n${rule}`)).toMatchObject({ draft: 'placeholder' });
 });

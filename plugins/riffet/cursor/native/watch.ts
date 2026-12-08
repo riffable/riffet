@@ -2,8 +2,9 @@ import type {
   NativeContext, NativeJob, NativeStatus, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, Session, SessionState,
 } from '@contracts';
 import type { AgentDispatchHold } from '@riffet/plugin-api/experimental/agent';
-import type { StatsSink } from '@riffet/plugin-api/kit';
+import { SurfaceTracker, type StatsSink } from '@riffet/plugin-api/kit';
 import { CursorTranscriptMeter } from './cursor-metrics.js';
+import { CURSOR_SURFACE_PROFILE } from './screen.js';
 import type { ChatMeta } from './chat-store.js';
 import type { Transcript } from './transcript.js';
 
@@ -100,11 +101,10 @@ export class Watch {
   /** Terminal whose CLI has drawn its footer at least once; before that it is still booting. */
   booted: string | undefined;
   booting: { terminalId: string; epoch: number; since: number; login?: boolean } | undefined;
-  /**
-   * Since when the booted pane has shown neither its prompt bar nor a dialog we know, and whether
-   * that pane was logged. A redraw passes through such frames, so only a lasting one is attention.
-   */
-  unrecognized: { since: number; logged: boolean } | undefined;
+  readonly surface = new SurfaceTracker(CURSOR_SURFACE_PROFILE);
+  /** The deadline and diagnostic edge of the current unresolved surface. */
+  surfaceUnknownSince: number | undefined;
+  surfaceDriftReported = false;
   /** Whether the followed chat store decoded. */
   transcript: 'ok' | 'unavailable' | 'unparsed' | undefined;
   readonly subagents = new Map<string, SubagentWatch>();

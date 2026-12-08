@@ -8,6 +8,7 @@ import type { NativeBackendId, NativeInteractionResult, NativeStatus, NativeWork
 import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { LaneWriter, TranscriptSource } from '../journal/ingest.js';
+import { recordSurfaceUnknown } from '../compat-signals.js';
 import { backendIdOf } from '../session-identity.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
 import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, sourceEndpoint } from './shared/model-source.js';
@@ -643,11 +644,12 @@ export class PluginBackendDriver implements NativeBackendDriver {
     };
     const readOwnSurface = async (terminalId: string, capture: () => Promise<TerminalSurfaceFrame | undefined> | undefined) => {
       if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
-      ownTerminal(terminalId);
+      const before = ownTerminal(terminalId);
       const frame = await capture();
       if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
-      ownTerminal(terminalId);
-      return frame;
+      const after = ownTerminal(terminalId);
+      return frame?.terminalId === terminalId && frame.epoch === before.epoch && frame.epoch === after.epoch
+        && before.sessionId === after.sessionId ? frame : undefined;
     };
     /** Another agent's reservation is refused; a terminal that is not a reservation (any more) is left to the terminal service, which says the reservation is stale. */
     const ownReservation = (terminalId: string): void => {
@@ -835,7 +837,9 @@ export class PluginBackendDriver implements NativeBackendDriver {
         },
         get: async terminalId => { ownTerminal(terminalId); return handle(await native.terminal.get(terminalId)); },
         screen: async (terminalId, options) => { ownTerminal(terminalId); return native.terminal.screen(terminalId, options); },
-        surfaceFrame: async (terminalId, options) => readOwnSurface(terminalId, () => native.terminal.surfaceFrame?.(terminalId, options)),
+        ...(native.terminal.surfaceFrame && {
+          surfaceFrame: (terminalId, options) => readOwnSurface(terminalId, () => native.terminal.surfaceFrame?.(terminalId, options)),
+        }),
         paste: async (terminalId, text, submit) => { ownTerminal(terminalId); await native.terminal.paste(terminalId, text, submit); },
         sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); await native.terminal.sendKeys(terminalId, keys); },
         stop: async terminalId => { ownTerminal(terminalId); await native.terminal.stop(terminalId); },
@@ -888,6 +892,11 @@ export class PluginBackendDriver implements NativeBackendDriver {
         extendReservation: async (terminalId, extension) => { ownReservation(terminalId); return reservation(await native.terminal.extendWarmup(terminalId, extension)); },
         reservations: async ownerToken => (await native.terminal.listWarmups(ownerToken)).filter(info => warmupOf(info).backendId === this.id).map(reservation),
         releaseReservation: async (terminalId, ownerToken) => { ownReservation(terminalId); return native.terminal.stopWarmup(terminalId, ownerToken); },
+      },
+      reportSurfaceDrift: (frame, reading) => {
+        const terminal = ownTerminal(frame.terminalId);
+        if (terminal.epoch !== frame.epoch || terminal.state === 'exited' || !reading.escalationReady) return;
+        recordSurfaceUnknown(frame, reading, { backendId: this.id, profileId: this.id });
       },
       withSessionLock: lock,
       stats: {

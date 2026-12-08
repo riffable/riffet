@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { waitFor } from '@riffet/plugin-api/kit';
 import type { AgentContext, AgentHost, AgentInterruptOutcome, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
-import { editableComposer, emptyComposer, wipeComposer } from './composer.js';
+import { editableComposer, escapeClosesOverlay, readyComposer, wipeComposer } from './composer.js';
 import { required } from './lifecycle.js';
 import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
 import { refresh } from './poll.js';
@@ -102,11 +102,12 @@ export async function interrupt(
         const nativeSessionId = host.view.session(sessionId)?.nativeSessionId;
         if (nativeSessionId) return nativeSessionId;
         const status = await nativeStatus(runtime);
-        const screen = await control.screen().catch(() => undefined);
-        if (!status?.conversation_id && foregroundIdle(runtime, status) && !runtime.snapshot) {
-          if (emptyComposer(screen)) return confirm(alreadyEnded());
-          if (editableComposer(screen)) {
-            const wiped = await wipeComposer(control, async () => {
+        const { frame, reading } = await runtime.surface.read({ control });
+        if (frame && !status?.conversation_id && foregroundIdle(runtime, status) && !runtime.snapshot) {
+          if (readyComposer(reading)) return confirm(alreadyEnded());
+          if (editableComposer(reading)) {
+            const read = async () => (await runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame })).reading;
+            const wiped = await wipeComposer(control, read, async () => {
               const current = await nativeStatus(runtime).catch(() => undefined);
               return Boolean(
                 runtime.stopped ||
@@ -166,8 +167,8 @@ export async function interrupt(
         if (stopped) {
           const confirmedTurn = before?.status || latest?.id !== before?.id ? before : latest;
           const outcome = confirm(outcomeFor(confirmedTurn));
-          const screen = await control.screen();
-          if (/esc to cancel/i.test(screen ?? '')) await control.keys(['Escape']);
+          const { frame, reading } = await runtime.surface.read({ control });
+          if (escapeClosesOverlay(frame, reading)) await control.keys(['Escape']);
           return outcome;
         }
         await delay(200);

@@ -10,7 +10,7 @@ import {
   type AgentPrewarmResult, type AgentProfile, type AgentProjectConfigs, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
-import { CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, CURSOR_CLI_VERSIONS, cursorAgentStartupError, cursorPromptBarEmpty } from './cli-adapter.js';
+import { CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, CURSOR_CLI_VERSIONS, cursorAgentStartupError } from './cli-adapter.js';
 import { CURSOR_LAUNCH_ENV, cursorCanReuseAccountLogin, cursorConfigDirectory, cursorLaunchProfileOf, cursorLaunchSpec, cursorUsesAccountLogin, redactCursorOutput, runCursor, withCursorConfigDir, type CursorLaunchProfile } from './cli-driver.js';
 import { cursorCapabilityReport, cursorNeedsLogin, describeCursorProfile, runCursorOperation } from './config.js';
 import { cursorPort, type CursorPort } from './host-port.js';
@@ -33,7 +33,7 @@ import { ChatReader, chatStorePath, userQuery, workspaceChatsDir } from './nativ
 import { CursorLive, cursorPromptAlias } from './native/live.js';
 import { flatNativeModelVariant, nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './native/model-catalog.js';
 import { emptyRuntimeStats, NativeRuntimeManager, type NativeLaunchExtras } from './native/runtime.js';
-import { parseScreen, promptSettled, turnControls } from './native/screen.js';
+import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface, promptSettled } from './native/screen.js';
 import { NativeService } from './native/service.js';
 import type { WatchMessage } from './native/watch.js';
 import { ResumeTitleWatcher } from './title-watcher.js';
@@ -975,13 +975,13 @@ export class CursorBackend implements AgentBackend {
         || terminalView.projectId !== session.projectId || terminalView.state === 'exited') return false;
       const terminal = await host.terminals.get(terminalId);
       if (!terminal || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
-      const screen = await host.terminals.screen(terminalId, { fresh: true });
-      if (!screen) return false;
-      const parsed = parseScreen(screen);
-      const controls = turnControls(screen);
+      const frame = await captureCursorPane(host.terminals, terminal, true);
+      if (!frame) return false;
+      const surface = inspectCursorSurface(frame);
+      const { state: parsed, controls } = surface;
       if (!parsed.footer || parsed.phase !== 'idle' || parsed.subview) return false;
       if (controls.stoppable || controls.exitArmed || controls.followUps) return false;
-      if (!cursorPromptBarEmpty(screen)) return false;
+      if (!cursorComposerEmpty(surface)) return false;
       if (await port.dialogs.current(sessionId)) return false;
       // Re-verify terminal epoch, ownership, session binding, and idle state after screen capture.
       const checked = await host.terminals.get(terminalId);

@@ -1,18 +1,19 @@
-import { materializeAttachment, waitFor } from '@riffet/plugin-api/kit';
+import { materializeAttachment, waitFor, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { type AgentDelivery, type AgentHost, type AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import {
   choiceOpen,
   composerHolds,
-  composerText,
   editableComposer,
   emptyComposer,
+  eraseOwnedPaste,
+  imageOnlyDraft,
+  readyComposer,
   wipeComposer,
 } from './composer.js';
 import { required } from './lifecycle.js';
 import { COMMANDS } from './metadata.js';
-import { blockOnTerminal, resync } from './poll.js';
+import { blockOnTerminal, resync, schedule } from './poll.js';
 import { mcpReady } from './mcp-scope.js';
-import type { AgyRecord } from './protocol.js';
 import { cascadeIdle, changed, detach, foregroundIdle, nativeStatus, owned, userBoundary, type Hub, type Runtime } from './runtime.js';
 
 const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
@@ -35,13 +36,24 @@ async function resolveAttachments(host: AgentHost, request: AgentSendRequest) {
 }
 
 type Control = Parameters<Parameters<AgentHost['terminals']['interact']>[1]>[0];
+type ReadComposer = (expectedOwnedText?: string) => ReturnType<Runtime['surface']['read']>;
+type CapturedComposer = Awaited<ReturnType<ReadComposer>>;
+type PreparedComposer = { draft?: string; marks: string };
+
+function preparedComposer({ frame, reading }: CapturedComposer): PreparedComposer {
+  return { draft: reading.draftText, marks: imageMarks(frame) };
+}
+
+function stillPrepared({ frame, reading }: CapturedComposer, prepared: PreparedComposer): boolean {
+  return editableComposer(reading) && reading.draftText === prepared.draft && imageMarks(frame) === prepared.marks;
+}
 
 /**
  * The image markers on screen, with their counts ("2 media attached"). Earlier ones can sit in the history above
  * the composer, so a paste is confirmed by a change in them, not by their presence.
  */
-const imageMarks = (screen: string | undefined) =>
-  ((screen ?? '').match(/\d*\s*media attached|image\/(?:png|jpeg|jpg|webp|gif)|\[Image[^\]\n]*\]?/gi) ?? []).join('|');
+const imageMarks = (frame: TerminalSurfaceFrame | undefined) =>
+  (frame?.grid.plainText().match(/\d*\s*media attached|image\/(?:png|jpeg|jpg|webp|gif)|\[Image[^\]\n]*\]?/gi) ?? []).join('|');
 
 const PASTE_IMAGE_WAIT_MS = 4_000;
 const PASTE_TEXT_WAIT_MS = 4_000;
@@ -54,75 +66,66 @@ const SUBMIT_RESEND_LIMIT = 3;
 
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-const sendDiagnostic = (screen: string | undefined, status: AgyRecord | undefined, extra?: string) =>
-  `agent=${String(status?.agent_state ?? 'unknown')}, composerEmpty=${emptyComposer(screen)}, composerChars=${composerText(screen).length}${extra ? `, ${extra}` : ''}`;
+const sendDiagnostic = (reading: SurfaceReading, extra?: string) =>
+  `keyboard=${reading.keyboard}, draft=${reading.draft}, composerChars=${reading.draftText?.length ?? 0}${extra ? `, ${extra}` : ''}`;
+
+const holdsText = (reading: SurfaceReading, text: string, hasImages: boolean) =>
+  editableComposer(reading) && (reading.draft === 'ownedDraft'
+    || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages)));
 
 async function withdrawBeforeSubmit(
   host: AgentHost,
   control: Control,
+  read: ReadComposer,
   runtime: Runtime,
   users: number,
   expectedId: string,
   beforeImages: string,
-  reason: string,
-  forText?: string,
+  attempted: string,
+  imagePath: boolean,
+  hasImages = false,
 ): Promise<'confirmed'> {
-  const statusNow = () => nativeStatus(runtime).catch(() => undefined);
+  const forText = imagePath ? undefined : attempted;
+  const reason = imagePath ? 'Antigravity has not confirmed the image attachment' : 'Antigravity has not confirmed the pasted input';
   const abortCheck = async (): Promise<boolean> => {
     if (runtime.stopped || runtime.conflict) return true;
     if (await inputTaken(runtime, users, expectedId)) return true;
-    const status = await statusNow();
+    const status = await nativeStatus(runtime).catch(() => undefined);
     return !foregroundIdle(runtime, status) || (status?.conversation_id ?? '') !== expectedId;
   };
-  const unconfirmed = (screen: string | undefined, status: AgyRecord | undefined, stage: string): never => {
-    throw host.error('AGY_INPUT_UNCONFIRMED', `${reason} (${sendDiagnostic(screen, status, stage)})`, 409);
+  const unconfirmed = (reading: SurfaceReading, stage: string): never => {
+    throw host.error('AGY_INPUT_UNCONFIRMED', `${reason} (${sendDiagnostic(reading, stage)})`, 409);
   };
 
-  let status = await statusNow();
-  let screen = await control.screen().catch(() => undefined);
-  if (
-    forText &&
-    editableComposer(screen) &&
-    composerHolds(composerText(screen), forText) &&
-    !(await abortCheck())
-  ) {
-    return 'confirmed';
-  }
-  if (await abortCheck()) unconfirmed(screen, status, 'taken');
-  if (imageMarks(screen) !== beforeImages) unconfirmed(screen, status, 'image-leftover');
+  let surface = await read(forText);
+  if (forText && holdsText(surface.reading, forText, hasImages) && !(await abortCheck())) return 'confirmed';
+  if (await abortCheck()) unconfirmed(surface.reading, 'taken');
+  if (imageMarks(surface.frame) !== beforeImages) unconfirmed(surface.reading, 'image-leftover');
 
-  if (!emptyComposer(screen)) {
-    if (!editableComposer(screen)) unconfirmed(screen, status, 'non-editable');
-    const wiped = await wipeComposer(control, abortCheck);
-    screen = wiped.screen;
+  const readComposer = async () => {
+    const current = await read();
+    if (imageMarks(current.frame) !== beforeImages) unconfirmed(current.reading, 'image-leftover');
+    return current.reading;
+  };
+  if (!emptyComposer(surface.reading)) {
+    const wiped = await wipeComposer(control, readComposer, abortCheck, eraseOwnedPaste(attempted, imagePath));
     if (wiped.aborted || !wiped.cleared) {
-      unconfirmed(screen, await statusNow(), wiped.aborted ? 'taken-during-wipe' : 'wipe-incomplete');
+      unconfirmed((await read()).reading, wiped.aborted ? 'taken-during-wipe' : 'wipe-incomplete');
     }
   }
 
   // Wait briefly so a delayed PTY paste does not appear right after we release the send back to the user.
   await pause(WITHDRAW_SETTLE_MS);
-  status = await statusNow();
-  screen = await control.screen().catch(() => undefined);
-  if (
-    forText &&
-    editableComposer(screen) &&
-    composerHolds(composerText(screen), forText) &&
-    !(await abortCheck())
-  ) {
-    return 'confirmed';
+  surface = await read(forText);
+  if (forText && holdsText(surface.reading, forText, hasImages) && !(await abortCheck())) return 'confirmed';
+  if ((await abortCheck()) || imageMarks(surface.frame) !== beforeImages) {
+    unconfirmed(surface.reading, 'post-settle-changed');
   }
-  if ((await abortCheck()) || imageMarks(screen) !== beforeImages) {
-    unconfirmed(screen, status, 'post-settle-changed');
-  }
-  if (!emptyComposer(screen)) {
-    if (editableComposer(screen)) await wipeComposer(control, abortCheck);
-    unconfirmed(await control.screen().catch(() => undefined), await statusNow(), 'post-settle-nonempty');
-  }
+  if (!emptyComposer(surface.reading)) unconfirmed(surface.reading, 'post-settle-nonempty');
   await owned(runtime);
   throw host.error(
     'NATIVE_INPUT_NOT_TAKEN',
-    `The CLI did not take the message and the input box is clean (${sendDiagnostic(screen, status)})`,
+    `The CLI did not take the message and the input box is clean (${sendDiagnostic(surface.reading)})`,
     409,
   );
 }
@@ -130,58 +133,59 @@ async function withdrawBeforeSubmit(
 async function pasteImages(
   host: AgentHost,
   control: Control,
+  read: ReadComposer,
   runtime: Runtime,
   users: number,
   expectedId: string,
-  beforeAll: string,
+  initial: PreparedComposer,
   images: string[],
-): Promise<void> {
+): Promise<PreparedComposer> {
+  let prepared = initial;
   for (const path of images) {
-    const before = imageMarks(await control.screen());
+    if (!stillPrepared(await read(), prepared)) {
+      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the composer before pasting the image', 409);
+    }
     await control.paste(path, false);
     const attached = await waitFor(async () => {
-      const screen = await control.screen();
-      return Boolean(!composerText(screen).includes(path) && imageMarks(screen) && imageMarks(screen) !== before);
+      const { frame, reading } = await read();
+      const marks = imageMarks(frame);
+      return marks && marks !== prepared.marks && (emptyComposer(reading) || imageOnlyDraft(reading))
+        ? { marks, draft: reading.draftText } : false;
     }, { timeoutMs: PASTE_IMAGE_WAIT_MS, intervalMs: PASTE_POLL_MS });
     if (!attached) {
-      await withdrawBeforeSubmit(
-        host,
-        control,
-        runtime,
-        users,
-        expectedId,
-        beforeAll,
-        'Antigravity has not confirmed the image attachment',
-      );
+      await withdrawBeforeSubmit(host, control, read, runtime, users, expectedId, initial.marks, path, true);
+      throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared image', 409);
     }
+    prepared = attached;
   }
+  return prepared;
 }
 
 async function pasteText(
   host: AgentHost,
   control: Control,
+  read: ReadComposer,
   runtime: Runtime,
   users: number,
   expectedId: string,
   beforeAll: string,
+  prepared: PreparedComposer,
   text: string,
+  hasImages: boolean,
 ): Promise<void> {
   if (!text) return;
+  if (!stillPrepared(await read(), prepared)) {
+    throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the composer before pasting the input', 409);
+  }
   await control.paste(text, false);
   const observed = await waitFor(
-    async () => composerHolds(composerText(await control.screen()), text),
+    async () => holdsText((await read(text)).reading, text, hasImages),
     { timeoutMs: PASTE_TEXT_WAIT_MS, intervalMs: PASTE_POLL_MS },
   );
   if (!observed) {
     await withdrawBeforeSubmit(
-      host,
-      control,
-      runtime,
-      users,
-      expectedId,
-      beforeAll,
-      'Antigravity has not confirmed the pasted input',
-      text,
+      host, control, read, runtime, users, expectedId, beforeAll,
+      text, false, hasImages,
     );
   }
 }
@@ -192,12 +196,13 @@ async function pasteText(
  * screen by more than the 200 ms recheck, so `choiceOpen` guards the re-press as well. With a fast model agy 1.5.22
  * and 1.5.23 surfaced a tool confirmation 180 ms after the first Enter, and the re-press approved the tool.
  */
-async function inputTaken(runtime: Runtime, users: number, expectedId?: string): Promise<boolean> {
+async function inputTaken(runtime: Runtime, users: number, expectedId: string): Promise<boolean | undefined> {
   const snapshot = runtime.snapshot;
   if (snapshot && (userBoundary(snapshot).length > users || !cascadeIdle(snapshot))) return true;
   const status = await nativeStatus(runtime).catch(() => undefined);
-  if (!status) return false;
-  if (expectedId !== undefined && status.conversation_id && status.conversation_id !== expectedId) return true;
+  if (!status) return undefined;
+  if (status.conversation_id && status.conversation_id !== expectedId) return true;
+  if ((status.conversation_id ?? '') !== expectedId) return undefined;
   return Boolean(status.agent_state !== 'idle' || status.tool_confirmation_pending || Number(status.pending_input_count ?? 0) > 0);
 }
 
@@ -205,41 +210,62 @@ async function inputTaken(runtime: Runtime, users: number, expectedId?: string):
  * Press Enter and re-press within a bounded window if the composer still holds our unsubmitted prompt and agy shows
  * no sign of having taken it. Once Enter has been pressed, never withdraw via `NATIVE_INPUT_NOT_TAKEN` (S1).
  */
-async function submitComposer(host: AgentHost, control: Control, runtime: Runtime, text: string, hasImages: boolean): Promise<void> {
-  const users = userBoundary(runtime.snapshot).length;
-  const expectedId = host.view.session(runtime.context.session.id)?.nativeSessionId ?? '';
+async function submitComposer(
+  host: AgentHost,
+  control: Control,
+  read: ReadComposer,
+  runtime: Runtime,
+  users: number,
+  expectedId: string,
+  text: string,
+  hasImages: boolean,
+  prepared: PreparedComposer,
+): Promise<void> {
+  if (await inputTaken(runtime, users, expectedId) !== false || runtime.stopped || runtime.conflict) {
+    throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity changed the conversation before submitting', 409);
+  }
+  const binding = await read(text);
+  const draft = binding.reading.draftText;
+  const media = prepared.marks;
+  if (!binding.frame || !editableComposer(binding.reading)
+    || (text ? !holdsText(binding.reading, text, hasImages) : draft !== prepared.draft)
+    || (hasImages && imageMarks(binding.frame) !== media)) {
+    throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared input before submitting', 409);
+  }
+
   await control.keys(['Enter']);
-  const stillHeld = (screen: string): boolean => {
-    if (text) return !emptyComposer(screen) && composerHolds(composerText(screen), text);
-    return hasImages && /\d+\s*media attached/i.test(screen);
-  };
+  let lastFrameId = binding.frame.frameId;
   await pause(SUBMIT_RECHECK_MS);
   let presses = 0;
   const settled = await waitFor<'confirmed' | 'unconfirmed'>(async () => {
-    if (await inputTaken(runtime, users, expectedId)) return 'confirmed';
-    const screen = await control.screen().catch(() => undefined);
-    if (screen === undefined) return false;
-    if (choiceOpen(screen) || !stillHeld(screen)) return 'confirmed';
+    const taken = await inputTaken(runtime, users, expectedId);
+    if (taken === true) return 'confirmed';
+    const { frame, reading } = await read();
+    if (!frame || frame.frameId <= lastFrameId) return false;
+    lastFrameId = frame.frameId;
+    if (choiceOpen(frame, reading) || (emptyComposer(reading) && (!hasImages || imageMarks(frame) !== media))) return 'confirmed';
+    if (taken !== false || !editableComposer(reading) || reading.draftText !== draft
+      || (hasImages && imageMarks(frame) !== media)) return false;
     if (presses >= SUBMIT_RESEND_LIMIT) return 'unconfirmed';
     presses += 1;
-    await control.keys(['Enter']);
+    try {
+      await control.keys(['Enter']);
+    } catch {
+      return 'unconfirmed'; // The pane may have received the key before the write failed.
+    }
     await pause(SUBMIT_RECHECK_MS);
-    if (await inputTaken(runtime, users, expectedId)) return 'confirmed';
-    const after = await control.screen().catch(() => undefined);
-    if (after !== undefined && (choiceOpen(after) || !stillHeld(after))) return 'confirmed';
     return false;
   }, {
     timeoutMs: SUBMIT_RESEND_WINDOW_MS,
     intervalMs: SUBMIT_RESEND_POLL_MS,
   });
-  if (settled === 'confirmed') return;
-  if (await inputTaken(runtime, users, expectedId)) return;
-  const finalScreen = await control.screen().catch(() => undefined);
-  if (finalScreen === undefined || choiceOpen(finalScreen) || !stillHeld(finalScreen)) return;
-  const status = await nativeStatus(runtime).catch(() => undefined);
+  if (settled === 'confirmed' || await inputTaken(runtime, users, expectedId) === true) return;
+  const final = await read();
+  if (final.frame && final.frame.frameId > lastFrameId && (choiceOpen(final.frame, final.reading)
+    || (emptyComposer(final.reading) && (!hasImages || imageMarks(final.frame) !== media)))) return;
   throw host.error(
     'AGY_INPUT_UNCONFIRMED',
-    `Antigravity kept the prompt in the composer after submitting (${sendDiagnostic(finalScreen, status, `enters=${presses + 1}`)})`,
+    `Antigravity could not confirm the input after submitting (${sendDiagnostic(final.reading, `enters=${presses + 1}`)})`,
     409,
   );
 }
@@ -378,18 +404,38 @@ async function dispatch(
   if (!foregroundIdle(runtime, status) || (status?.conversation_id ?? '') !== (id ?? '')) {
     throw host.error('CLI_BUSY', 'Antigravity is waiting for the current operation', 409);
   }
-  const screen = await control.screen();
-  if (!emptyComposer(screen)) {
-    blockOnTerminal(hub, runtime);
-    throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
-  }
+  const terminal = await host.terminals.get(runtime.launch.terminalId);
+  const expectedId = id ?? '';
+  let boundFrame: TerminalSurfaceFrame | undefined;
+  const read: ReadComposer = async expectedOwnedText => {
+    const surface = await runtime.surface.read({ control, expectedEpoch: terminal.epoch, expectedPane: boundFrame, expectedOwnedText });
+    const current = host.view.session(request.context.session.id);
+    if (runtime.stopped || runtime.conflict || current?.terminalId !== terminal.id || (current.nativeSessionId ?? '') !== expectedId) {
+      throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
+    }
+    return surface;
+  };
+  const requireEmpty = async () => {
+    const { frame, reading } = await read();
+    if (frame && readyComposer(reading)) return { frame, reading };
+    if (reading.keyboard === 'dialog' || (editableComposer(reading) && reading.draft === 'foreignDraft') || runtime.terminalBlocked) {
+      blockOnTerminal(hub, runtime);
+      throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+    }
+    runtime.status = { ...runtime.status, phase: 'starting' };
+    changed(hub, runtime);
+    schedule(hub, runtime);
+    throw host.error('CLI_BUSY', 'Antigravity is waiting for its input area to become ready', 409);
+  };
+  boundFrame = (await requireEmpty()).frame;
   try {
     await mcpReady(runtime, control);
   } catch (error) {
     if ((error as { code?: unknown }).code === 'CLI_INTERACTION_REQUIRED') blockOnTerminal(hub, runtime);
     throw error;
   }
-  const terminal = await host.terminals.get(runtime.launch.terminalId);
+  const initial = preparedComposer(await requireEmpty());
+  const users = userBoundary(runtime.snapshot).length;
   await host.commitDispatchFence(request.runId, {
     nativeSessionId: id,
     terminal: { id: terminal.id, epoch: terminal.epoch },
@@ -409,10 +455,7 @@ async function dispatch(
     },
   });
   // No fallback send: any error after the fence is reconciled from native USER_INPUT records.
-  const users = userBoundary(runtime.snapshot).length;
-  const expectedId = id ?? '';
-  const beforeImages = imageMarks(await control.screen().catch(() => undefined));
-  await pasteImages(host, control, runtime, users, expectedId, beforeImages, images);
-  await pasteText(host, control, runtime, users, expectedId, beforeImages, text);
-  await submitComposer(host, control, runtime, text, images.length > 0);
+  const prepared = await pasteImages(host, control, read, runtime, users, expectedId, initial, images);
+  await pasteText(host, control, read, runtime, users, expectedId, initial.marks, prepared, text, images.length > 0);
+  await submitComposer(host, control, read, runtime, users, expectedId, text, images.length > 0, prepared);
 }

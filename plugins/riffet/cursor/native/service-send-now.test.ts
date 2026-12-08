@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppError } from '@riffet/plugin-api/kit';
+import { AppError, surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import { type AgentSessionView, type AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { CursorBackend } from '../backend.js';
 import { CursorSteerBridge } from '../backend/steer.js';
@@ -236,6 +236,21 @@ describe('NativeService.deliver', () => {
     expect(cli.sent).toEqual([folded]);
   }, 15_000);
 
+  it('refuses locked input from a foreign epoch even if the legacy screen looks idle', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    host.control!.screen = vi.fn(host.control!.screen);
+    host.control!.surfaceFrame = async () => surfaceFrameFromString(cli.screen(), {
+      terminalId: session.terminalId, epoch: 2, styleAvailable: false,
+    });
+    const fence = vi.fn();
+    await expect(service.deliver(session, 'new task', fence)).rejects.toMatchObject({ code: 'TERMINAL_INTERACTION_STALE' });
+    expect(host.control!.screen).not.toHaveBeenCalled();
+    expect(fence).not.toHaveBeenCalled();
+    expect(cli.keys).toEqual([]);
+    expect(cli.bar).toBe('');
+  });
+
   it('writes nothing until an asynchronous fence has committed', async () => {
     const cli = new FakeCursorCli();
     const { service, session } = harness(cli);
@@ -294,7 +309,7 @@ describe('CursorBackend.dispatchHold', () => {
     expect(hold()).toBeNull();
     host.screen = () => 'redrawing';
     await service.refreshStatus(session.id);
-    expect(hold()).toBeUndefined();
+    expect(hold()).toBe('turn_running');
     host.screen = () => cli.screen();
     cli.turn = 'processing';
     await service.refreshStatus(session.id);

@@ -1,14 +1,13 @@
 import { join } from 'node:path';
 import type { ApprovalMode, NativeInteractionResponse, NativeStatus, NativeStopRequest, NativeTurnTarget, NativeWorkbenchEvent } from '@contracts';
-import { AppError, firstMessageTitlePatch, nativeTitlePatch, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
+import { AppError, firstMessageTitlePatch, nativeTitlePatch, UNKNOWN_ESCALATION_MS, type AwakeClock, type StatsSink } from '@riffet/plugin-api/kit';
 import { type AgentDispatchHold, type AgentInterruptOutcome, type AgentProjectView, type AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import { cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorLaunchProfile } from '../cli-driver.js';
 import type { CursorPort } from '../host-port.js';
 import { strictInputHandle } from './strict-input-handle.js';
 import { workspaceChatsDir } from './chat-store.js';
 import { readJobLog } from './job-log.js';
-import { parseScreen, turnControls } from './screen.js';
+import { captureCursorPane, cursorComposerEmpty, readCursorControl } from './screen.js';
 import { normalizeNativeModelSelection } from './model-catalog.js';
 import type { CursorParameterizedModel } from './model-parameters.js';
 import { MODEL_ID } from './model-list.js';
@@ -99,6 +98,7 @@ export class NativeService {
     });
     this.configs = new CursorConfigSwitch({
       port, options,
+      surface: sessionId => this.watches.get(sessionId)?.surface,
       phase: sessionId => {
         const session = port.getSession(sessionId);
         const phase = this.status(sessionId).phase;
@@ -116,7 +116,7 @@ export class NativeService {
       watched: sessionId => this.watches.has(sessionId),
       watchPassively: sessionId => { this.ensureWatch(sessionId, true); },
     };
-    this.pane = { pollMs: this.pollMs, port, live: options.live, observer: () => this.turnObserver, turns: this.turns, configs: this.configs };
+    this.pane = { port, live: options.live, observer: () => this.turnObserver, turns: this.turns, configs: this.configs };
     this.sweepTimer = setInterval(() => { void this.sweep(); }, STATE_SWEEP_MS);
     this.sweepTimer.unref();
     this.stopLiveMetrics = options.live?.watch?.(chatId => this.observeLiveMetrics(chatId));
@@ -295,6 +295,10 @@ export class NativeService {
   }
 
   private nextWatchPollMs(watch: Watch, now = Date.now()): number {
+    if (watch.surfaceUnknownSince !== undefined) {
+      const remaining = watch.surfaceUnknownSince + UNKNOWN_ESCALATION_MS - now;
+      return remaining > 0 ? Math.min(this.pollMs, remaining) : this.pollMs;
+    }
     if (!watch.listeners.size && watch.passiveUntil > 0) return PASSIVE_POLL_MS;
     const busy = (watch.status.phase !== 'idle' && watch.status.phase !== 'offline')
       || Boolean(watch.status.interaction)
@@ -452,29 +456,31 @@ export class NativeService {
   /** Recheck and write under the existing terminal transaction; the callback commits the write fence, and is awaited before the write (`host.commitDispatchFence` is asynchronous). */
   async deliver(session: AgentSessionView, text: string, beforeWrite: (info: DeliveryTarget) => void | Promise<void>): Promise<void> {
     if (!session.terminalId) throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI has not started', 409);
-    await waitForPrompt(this.port, session.id, session.terminalId, () => this.watches.get(session.id)?.booting);
+    const tracker = this.watches.get(session.id)?.surface;
+    await waitForPrompt(this.port, session.id, session.terminalId, () => this.watches.get(session.id)?.booting, tracker);
     await this.port.terminals.interact(session.terminalId, async (raw) => {
       // Submit path: writes that are silently rejected must throw, never resolve as success.
       const control = strictInputHandle(raw);
       const info = await this.port.terminals.get(session.terminalId!);
-      const initialScreen = await control.screen();
-      if (info.ownerId && initialScreen && (parseScreen(initialScreen).subview || !cursorPromptBarEmpty(initialScreen))) {
+      const read = () => readCursorControl(control, info, tracker);
+      const initialSurface = await read();
+      if (info.ownerId && initialSurface && !cursorComposerEmpty(initialSurface)) {
         throw new AppError('CLI_BUSY', 'The terminal is currently controlled in the browser; release control or clear the draft first', 409);
       }
-      const screen = await leaveSubview(control, initialScreen);
+      const surface = await leaveSubview(control, read, initialSurface);
       const interaction = await this.port.dialogs.current(session.id);
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
-      if (!screen || parseScreen(screen).phase !== 'idle') {
-        assertNotWaitingForLogin(this.watches.get(session.id)?.booting, info, screen);
+      if (surface?.state.phase !== 'idle') {
+        assertNotWaitingForLogin(this.watches.get(session.id)?.booting, info, surface);
         throw new AppError('CLI_BUSY', 'The CLI is not idle yet; the message stays queued', 409);
       }
-      if (turnControls(screen).followUps) throw new AppError('CLI_BUSY', 'The CLI still has a queued follow-up; the message stays queued', 409);
+      if (surface.controls.followUps) throw new AppError('CLI_BUSY', 'The CLI still has a queued follow-up; the message stays queued', 409);
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
       if (this.turns.hasOpenTurn(current, this.turns.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
-      await clearComposerInput(control, screen);
+      if (!await clearComposerInput(control, read, surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
       await beforeWrite(await this.deliveryTarget(session.id, info));
-      await writePrompt(control, text);
+      await writePrompt(control, read, text);
       const watch = this.watches.get(session.id);
       if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
     });
@@ -505,7 +511,7 @@ export class NativeService {
         // A late store write from the stopped turn must not look like a new turn.
         if (watch) watch.paneBusyAt = Date.now();
       },
-    });
+    }, watch?.surface);
     if (watch && !watch.closed) await this.updateStatus(watch, this.port.getSession(session.id));
     return outcome;
   }
@@ -589,7 +595,9 @@ export class NativeService {
     watch.subagents.clear();
     watch.jobs.clear();
     watch.booted = undefined;
-    watch.unrecognized = undefined;
+    watch.surface.reset();
+    watch.surfaceUnknownSince = undefined;
+    watch.surfaceDriftReported = false;
     watch.lastBusyAt = Date.now();
     this.scheduleWatchTick(watch);
   }
@@ -726,15 +734,19 @@ export class NativeService {
     const info = session.terminalId && !session.archivedAt ? this.port.findTerminal(session.terminalId) : undefined;
     if (info && info.state !== 'exited') {
       if (watch.booting?.terminalId !== info.id || watch.booting.epoch !== info.epoch) {
-        watch.booted = undefined;
+        if (watch.booting?.terminalId !== info.id) watch.booted = undefined;
+        watch.surface.reset();
+        watch.surfaceUnknownSince = undefined;
+        watch.surfaceDriftReported = false;
         watch.booting = { terminalId: info.id, epoch: info.epoch, since: Date.now() };
       }
       const booting = watch.booting;
       const chat = watch.chat;
       const root = chat?.rootId;
       const screenTurn = chat?.turnId() ?? root;
-      const screen = await this.port.terminals.screen(info.id);
-      const shown = screen === undefined ? undefined : await this.port.dialogs.current(session.id);
+      const frame = await captureCursorPane(this.port.terminals, info).catch(() => undefined);
+      const shown = frame && !frame.paneInMode && !frame.paneDead && !frame.truncated && !frame.grid.truncated
+        ? await this.port.dialogs.current(session.id) : undefined;
       if (watch.closed || this.configs.restarting(session.id)) return;
       const current = this.port.getSession(session.id);
       if (current.archivedAt || current.terminalId !== info.id || current.nativeSessionId !== session.nativeSessionId) {
@@ -753,26 +765,21 @@ export class NativeService {
       } else {
         const stalled = Date.now() - booting.since >= CURSOR_BOOT_STALL_MS;
         paneDispatch = { terminalId: info.id, epoch: info.epoch, nativeSessionId: session.nativeSessionId, hold: undefined };
-        if (screen !== undefined) {
-          const reading = readPane(watch as Watch & { booting: typeof booting }, session,
-            { terminal: info, screen, shown, chat, root, screenTurn, stalled }, this.pane);
-          ({ status, idlePane, observedApproval } = reading);
-          paneDispatch.hold = reading.dispatchHold;
-          startupNotice = reading.notice;
-          startupNoticeLevel = reading.noticeLevel;
-        } else if (watch.booting.login || (this.port.dialogs.isResponding(info.id) && watch.status.interaction)) {
-          status = { ...watch.status, phase: cursorTurns.report(watch, 'attention', 'screen') };
-        } else {
-          if (stalled) this.configs.endBoot(session.id);
-          status = { phase: cursorTurns.report(watch, stalled ? 'attention' : 'starting', 'screen') };
-          if (stalled) startupNotice = '暂时无法读取 CLI 终端画面，请打开终端检查连接状态。';
-        }
+        const reading = readPane(watch as Watch & { booting: typeof booting }, session,
+          { terminal: info, frame, shown, chat, root, screenTurn, stalled }, this.pane);
+        ({ status, idlePane, observedApproval } = reading);
+        paneDispatch.hold = reading.dispatchHold;
+        startupNotice = reading.notice;
+        startupNoticeLevel = reading.noticeLevel;
       }
     } else {
       watch.booting = undefined;
       this.configs.endBoot(session.id);
     }
     if (status.phase === 'offline') {
+      watch.surface.reset();
+      watch.surfaceUnknownSince = undefined;
+      watch.surfaceDriftReported = false;
       startupNotice = this.port.getSession(session.id).error;
       startupNoticeLevel = 'error';
       this.turnObserver?.offline(session);

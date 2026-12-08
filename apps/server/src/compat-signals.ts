@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { redactSurfaceDriftSample, type SurfaceDriftMeta, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
+import { compactSurfaceDrift, saveSurfaceDriftSample } from './surface-drift.js';
 
 /**
  * Signs that an Agent CLI and Riffet's reading of it disagree, counted per day, backend and CLI version
@@ -61,10 +63,27 @@ export function readCompatSignals(dir: string, now = Date.now()): CompatSignalRo
   }
 }
 
+/** Called once per sustained episode. Only the redacted sample crosses the diagnostics boundary. */
+export function recordSurfaceUnknown(
+  frame: TerminalSurfaceFrame, reading: SurfaceReading, meta: SurfaceDriftMeta, signalAlreadyCounted = false,
+): void {
+  if (!stateDir) return;
+  try {
+    const sample = redactSurfaceDriftSample(frame, reading, { ...meta, cliVersion: meta.cliVersion ?? versions.get(meta.backendId) });
+    if (!sample) return;
+    // An empty version suppresses the generic recorder's fallback to the original version string.
+    if (!signalAlreadyCounted) recordCompatSignal(sample.backendId, 'surface-unknown', sample.cliVersion ?? '');
+    saveSurfaceDriftSample(stateDir, sample);
+  } catch {
+    console.warn('[surface-drift] could not record local diagnostic');
+  }
+}
+
 /** Called once by the server; before that, and in tests, recording is a no-op. */
 export function configureCompatSignals(dir: string | undefined): void {
   stateDir = dir;
   rows = new Map(dir ? readCompatSignals(dir).map(row => [keyOf(row), row]) : []);
+  if (dir) compactSurfaceDrift(dir);
 }
 
 export function recordCompatSignal(backendId: string, kind: CompatSignalKind, cliVersion = versions.get(backendId)): void {
@@ -92,6 +111,7 @@ export function flushCompatSignals(): void {
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = undefined;
   if (!stateDir) return;
+  compactSurfaceDrift(stateDir);
   try {
     const target = join(stateDir, FILE);
     mkdirSync(join(stateDir, 'diagnostics'), { recursive: true, mode: 0o700 });

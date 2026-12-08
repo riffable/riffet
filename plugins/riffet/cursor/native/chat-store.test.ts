@@ -1,3 +1,4 @@
+import { readSurface, surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveSteerToolCall } from '../backend/shell-observation.js';
 import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage, type ChatPart } from './chat-store.js';
-import { cursorFeedbackPrompt, parseScreen, turnControls } from './screen.js';
+import { CURSOR_SURFACE_PROFILE, cursorFeedbackPrompt, inspectCursorSurface, parseScreen, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
 function varint(value: number): number[] {
@@ -766,6 +767,27 @@ describe('screen status', () => {
     expect(cursorFeedbackPrompt(picker)).toBe(false);
     expect(parseScreen(footer('  → Add a follow-up                           ctrl+c to stop')).phase).toBe('busy');
     expect(parseScreen(' ┌──────┐\n │ Question 1 of 1 │\n │ ↑/↓ option · Esc to skip │\n └──────┘\n').phase).toBe('attention');
+  });
+
+  it('uses physical focus and style, and treats incomplete approval geometry as unavailable', () => {
+    const frame = surfaceFrameFromString(footer('  → \x1b[2mAdd a follow-up\x1b[0m\n    ctrl+r to review changed files'), {
+      styleAvailable: true, cursorVisible: true, cursorX: 4, cursorY: 2,
+    });
+    expect(readSurface(frame, CURSOR_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', draft: 'placeholder',
+      zones: { composer: { input: { left: 4, top: 2, bottom: 3 } } },
+    });
+    expect(readSurface({ ...frame, cursorY: 3 }, CURSOR_SURFACE_PROFILE)).toMatchObject({ reason: 'focus_unknown' });
+
+    const approval = surfaceFrameFromString(footer('  Write to this file?\n  → Proceed (y)'), {
+      styleAvailable: false, cursorVisible: true, cursorX: 4, cursorY: 3,
+    });
+    // The arrow marked the approval selection. A clipped capture never grants composer keys.
+    expect(inspectCursorSurface(approval).reading.keyboard).toBe('dialog');
+    expect(inspectCursorSurface({ ...approval, truncated: true })).toMatchObject({
+      reading: { reason: 'geometry_unknown', keyboard: 'unknown' },
+      controls: { stoppable: false }, state: { phase: 'attention' },
+    });
   });
 
   it('reads the prompt bar while the exit hint covers the footer after a Ctrl+C', () => {

@@ -1,8 +1,6 @@
 import { AppError } from '@riffet/plugin-api/kit';
-import type { AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
-import { cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
-import { parseScreen, turnControls } from './screen.js';
+import { captureCursorControl, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
 import { strictInputHandle } from './strict-input-handle.js';
 
 /**
@@ -103,12 +101,15 @@ export function rowOf(rows: readonly PagerRow[], target: TaskTarget): number | u
   return place >= 0 && peers.length === same.length ? same[place] : undefined;
 }
 
-async function until<T>(control: AgentTerminalControl, read: (screen: string) => T | undefined, timeoutMs: number): Promise<{ value?: T; screen?: string }> {
+async function until<T>(capture: () => ReturnType<typeof captureCursorControl>, read: (screen: string) => T | undefined, timeoutMs: number): Promise<{ value?: T; screen?: string }> {
   const deadline = Date.now() + timeoutMs;
-  let screen: string | undefined;
   for (;;) {
-    screen = await control.screen();
-    const value = screen === undefined ? undefined : read(screen);
+    const frame = await capture();
+    if (!frame || frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated || frame.alternateScreen) {
+      throw new AppError('CLI_BUSY', 'The CLI screen could not be verified', 409);
+    }
+    const screen = frame.grid.plainText();
+    const value = read(screen);
     if (value !== undefined) return { value, screen };
     if (Date.now() >= deadline) return { screen };
     await new Promise<void>(resolve => setTimeout(resolve, POLL_MS));
@@ -124,26 +125,29 @@ export async function stopTask(port: CursorPort, sessionId: string, terminalId: 
   await port.terminals.interact(terminalId, async raw => {
     const control = strictInputHandle(raw);
     const info = await port.terminals.get(terminalId);
-    const screen = await control.screen();
+    const capture = () => captureCursorControl(control, info);
+    const frame = await capture();
     if (info.ownerId) throw new AppError('CLI_BUSY', 'The terminal is controlled in the browser; release control to stop a background task', 409);
-    if (!screen) throw new AppError('CLI_BUSY', 'The CLI screen could not be read', 409);
-    const parsed = parseScreen(screen);
-    const controls = turnControls(screen);
+    if (!frame) throw new AppError('CLI_BUSY', 'The CLI screen could not be read', 409);
+    const surface = inspectCursorSurface(frame);
+    const { state: parsed, controls, reading } = surface;
     if (!parsed.footer || parsed.phase === 'attention' || parsed.subview || controls.followUps || controls.exitArmed || await port.dialogs.current(sessionId)) {
       throw new AppError('CLI_BUSY', 'The CLI cannot take this now; try again shortly', 409);
     }
-    if (!cursorPromptBarEmpty(screen)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; clear it to stop a background task', 409);
-    if (!lines(screen).some(line => PILL.test(line))) throw new AppError('ACTIVITY_ENDED', 'The CLI lists no running background task', 409);
+    if (!cursorComposerEmpty(surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; clear it to stop a background task', 409);
+    const footer = reading.zones.footer;
+    const screen = frame.grid.plainText();
+    if (!footer || !lines(screen).slice(footer.top, footer.bottom).some(line => PILL.test(line))) throw new AppError('ACTIVITY_ENDED', 'The CLI lists no running background task', 409);
     let listOpen = false;
     try {
       await control.keys(['Down']);
-      if ((await until(control, shown => lines(shown).some(line => PILL_FOCUSED.test(line)) || undefined, STEP_TIMEOUT_MS)).value === undefined) {
+      if ((await until(capture, shown => lines(shown).some(line => PILL_FOCUSED.test(line)) || undefined, STEP_TIMEOUT_MS)).value === undefined) {
         throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not open its task list', 502);
       }
       await control.keys(['Enter']);
       listOpen = true;
       // The list opens empty and fills on its next poll (every 500 ms); an empty list only counts once that has passed.
-      const opened = await until(control, shown => { const next = parsePager(shown); return next?.rows.length ? next : undefined; }, STEP_TIMEOUT_MS);
+      const opened = await until(capture, shown => { const next = parsePager(shown); return next?.rows.length ? next : undefined; }, STEP_TIMEOUT_MS);
       if (!opened.value) {
         throw opened.screen && parsePager(opened.screen) ? new AppError('ACTIVITY_ENDED', 'The CLI lists no running background task', 409) : new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not open its task list', 502);
       }
@@ -154,7 +158,7 @@ export async function stopTask(port: CursorPort, sessionId: string, terminalId: 
       if (selected < 0) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list shows no selection', 502);
       if (place !== selected) {
         await control.keys(Array.from({ length: Math.abs(place - selected) }, () => place > selected ? 'Down' : 'Up'));
-        const moved = await until(control, shown => {
+        const moved = await until(capture, shown => {
           const next = parsePager(shown);
           return next && next.rows.findIndex(row => row.selected) === place ? next : undefined;
         }, STEP_TIMEOUT_MS);
@@ -167,18 +171,18 @@ export async function stopTask(port: CursorPort, sessionId: string, terminalId: 
       }
       const before = pager.count;
       await control.keys(['k']);
-      const gone = await until(control, shown => {
+      const gone = await until(capture, shown => {
         const next = parsePager(shown);
         return next && next.count < before ? true : undefined;
       }, SETTLE_TIMEOUT_MS);
       if (!gone.value) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not end this task', 502);
-    } catch (error) {
-      console.error('TSDBG', error instanceof Error ? error.message : error, '\n', await control.screen().catch(() => undefined));
-      throw error;
     } finally {
       if (listOpen) {
-        await control.keys(['Escape']).catch(() => undefined);
-        await until(control, shown => parsePager(shown) ? undefined : true, STEP_TIMEOUT_MS).catch(() => undefined);
+        const current = await until(capture, shown => Boolean(parsePager(shown)), 0).catch(() => undefined);
+        if (current?.value) {
+          await control.keys(['Escape']).catch(() => undefined);
+          await until(capture, shown => parsePager(shown) ? undefined : true, STEP_TIMEOUT_MS).catch(() => undefined);
+        }
       }
     }
   });

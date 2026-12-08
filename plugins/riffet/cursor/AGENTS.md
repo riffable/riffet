@@ -32,12 +32,13 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 ## 外部行为
 
 - 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
-- 发消息前用当前聊天与终端租约的画面观测判断能否发送。已确认的空输入栏返回 `null`，待生效的配置可先重启 CLI 再发。画面未知或终端离线返回 `undefined`，由核心按状态判断。
+- 发消息前用当前聊天和终端租约的 `TerminalSurfaceFrame` 判断能否发送。已确认的空输入栏返回 `null`。已连接的终端画面未知时暂缓投递，持续 8 秒后提示打开终端。识别恢复后自动唤醒队列。
 - 停止区分实际中断、回合已经结束、撤回输入栏草稿。确认中断后立即调用 `onConfirmed`，再清理输入栏。回合已结束时只报告有证据的结局。
 
 ## 排障
 
 - `Missed: external` 或转录漏行/乱序：先核对 `native/chat-store.ts` 解码与 `backend/transcript-source.ts` 增量位点，跑 `npx vitest run plugins/riffet/cursor`。
+- 终端长期显示需要处理时，`riffet doctor` 可查看结构样本编号。日志只记录判定原因、屏幕尺寸和区域坐标。
 - 插件加载或边界报错：运行 `pnpm check:plugins` 检查导出与清单声明。
 - 标题旁一直转圈、侧栏却不转、排队消息发不出：看 hook 桥的当前回合（`backend/steer.ts#activeTurn`）是不是 CLI 自己发起的回合（时间线上是 `task_notification`）。它在 store 里没有 request id，只能靠协议流结束（`native/turn-evidence.ts#protocolTurn`）；会话状态按「画面阶段 + 当前回合」写（`native/service.ts#followState`），与头部和发送队列同源。
 - 会话提示里的 CLI 报错末尾带着 `hideIcon: true` 之类的字样：CLI 在原因下面打出了对话框选项（v2026.12.02 的套餐外模型报错），`native/screen.ts#cliError` 在第一条 `camelCase: 值` 行前截断；新出现的同类行补进 `native/chat-store.test.ts`「reads the error a failed turn leaves under the footer」的夹具。

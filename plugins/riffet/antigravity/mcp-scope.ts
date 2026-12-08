@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { waitFor } from '@riffet/plugin-api/kit';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { BRIDGE_PLUGIN, bridgePluginDir, readJson } from './bridge.js';
-import { composerText, editableComposer, emptyComposer, sha, wipeComposer } from './composer.js';
+import { editableComposer, eraseOwnedPaste, readyComposer, sha, wipeComposer } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { AGY_ID, type AgyRecord } from './protocol.js';
 import { matchesLaunchWorkspace, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
@@ -36,17 +36,28 @@ const until = async (check: () => Promise<boolean>, timeoutMs: number): Promise<
  * arrives, and that message runs without them. Opening the view and closing it again starts them first.
  */
 async function startPluginServers(runtime: Runtime, control: Control): Promise<void> {
+  const { frame, reading } = await runtime.surface.read({ control });
+  if (!frame || !readyComposer(reading)) {
+    throw runtime.host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+  }
+  const capture = () => runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame, expectedOwnedText: '/mcp' });
+  const read = async () => (await capture()).reading;
   await control.paste('/mcp', false);
-  if (!(await until(async () => composerText(await control.screen()).trim() === '/mcp', MCP_VIEW_WAIT_MS))) {
-    await wipeComposer(control);
+  if (!(await until(async () => {
+    const current = await read();
+    return editableComposer(current) && current.draft === 'ownedDraft';
+  }, MCP_VIEW_WAIT_MS))) {
+    await wipeComposer(control, read, undefined, eraseOwnedPaste('/mcp', false));
     throw runtime.host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
   }
   await control.keys(['Enter']);
-  await until(async () => /MCP Servers/.test((await control.screen()) ?? ''), MCP_VIEW_WAIT_MS);
-  await control.keys(['Escape']);
-  if (!(await until(async () => emptyComposer(await control.screen()), MCP_VIEW_WAIT_MS))) {
-    await control.keys(['Escape']).catch(() => undefined);
-    if (editableComposer(await control.screen().catch(() => undefined))) await wipeComposer(control);
+  const panelOpen = async () => {
+    const { frame: current, reading } = await capture();
+    return Boolean(current && !editableComposer(reading) && !current.paneInMode && !current.paneDead && !current.truncated
+      && /\bMCP Servers\b/.test(current.grid.plainText()));
+  };
+  if (await until(panelOpen, MCP_VIEW_WAIT_MS)) await control.keys(['Escape']);
+  if (!(await until(async () => readyComposer(await read()), MCP_VIEW_WAIT_MS))) {
     throw runtime.host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
   }
 }

@@ -3,7 +3,7 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { SurfaceReading, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
@@ -80,6 +80,7 @@ export interface ClaudeScreenWatchDeps {
   checkSilence(): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   observeSurface(surface: ClaudeScreenState): void;
+  recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   screenConvergenceSupported(): Promise<boolean>;
   setScreenAttention(shown: boolean): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
@@ -159,7 +160,12 @@ export class ClaudeScreenWatch {
     observe = false, expectedOwnedText, endorsed = (dialog: NativeInteraction) => this.endorsesDialog(dialog),
   }: { observe?: boolean; expectedOwnedText?: string; endorsed?: (dialog: NativeInteraction) => boolean } = {}): ClaudeScreenState {
     const current = this.deps.surfaceReader.resolve(frame, terminal, observe, expectedOwnedText);
-    return inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
+    const screen = inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
+    if (observe && frame && screen.escalationReady
+      && (screen.kind === 'unknown' || screen.kind === 'composer' && screen.foreground === 'unknown')) {
+      this.deps.recordUnknown(frame, current.reading);
+    }
+    return screen;
   }
 
   /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */

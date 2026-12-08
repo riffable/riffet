@@ -3,7 +3,7 @@ import { SERVER_BUDGET, type NativeStatus } from '@contracts';
 import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
-import { emptyComposer, onboardingScreen } from './composer.js';
+import { editableComposer, onboardingScreen, readyComposer } from './composer.js';
 import { queueConfiguration } from './config-queue.js';
 import { launchProfile, nativeModels } from './models.js';
 import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord } from './protocol.js';
@@ -30,6 +30,51 @@ import {
 import { mapLiveSnapshot } from './transcript.js';
 
 type Session = NonNullable<ReturnType<AgentHost['view']['session']>>;
+type Surface = Awaited<ReturnType<Runtime['surface']['read']>>;
+
+const TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } as const;
+
+function resetTerminalSurface(runtime: Runtime): void {
+  runtime.terminalBlocked = false;
+  runtime.surfaceEscalationSince = undefined;
+  runtime.surface.reset();
+}
+
+/** Only a continuing unknown reading can produce a structural drift report. */
+function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<NativeStatus, 'phase' | 'requiredAction'> {
+  const knownBlocker = reading.keyboard === 'dialog' || (editableComposer(reading) && reading.draft === 'foreignDraft');
+  const ready = readyComposer(reading);
+  if (ready) runtime.terminalBlocked = false;
+  else if (knownBlocker || reading.escalationReady) runtime.terminalBlocked = true;
+
+  if (knownBlocker) runtime.surface.reset();
+  if (!reading.escalationReady || knownBlocker) runtime.surfaceEscalationSince = undefined;
+  else if (frame && runtime.surfaceEscalationSince !== reading.unknownSince) {
+    runtime.surfaceEscalationSince = reading.unknownSince;
+    runtime.host.reportSurfaceDrift?.(frame, reading);
+  }
+
+  if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
+  return { phase: ready ? 'idle' : 'starting' };
+}
+
+function awaitingSetup(hub: Hub, runtime: Runtime, { frame, reading }: Surface): boolean {
+  const waiting = runtime.status.requiredAction?.reason === 'setup';
+  if (!readyComposer(reading) && (waiting || onboardingScreen(frame?.grid.plainText()))) {
+    // A blank redraw or another wizard page does not change what the queue is waiting for.
+    resetTerminalSurface(runtime);
+    if (!waiting) {
+      runtime.status = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
+      changed(hub, runtime);
+    }
+    return true;
+  }
+  if (waiting) {
+    runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
+    changed(hub, runtime);
+  }
+  return false;
+}
 
 async function connect(runtime: Runtime, pid: number): Promise<AgyRpc> {
   const result = await runProcess('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], {
@@ -77,29 +122,36 @@ export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
   runtime.status = {
     ...runtime.status,
     phase: 'attention',
-    requiredAction: { reason: 'terminal', target: 'terminal' },
+    requiredAction: TERMINAL_ACTION,
   };
   changed(hub, runtime);
   schedule(hub, runtime);
 }
 
 /** The poll failed: record why the pane is unreachable, and end the turns of a terminal that has exited. */
-async function pollFailed(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.stopped) return;
-  runtime.terminalBlocked = false;
+async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promise<void> {
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   runtime.rpc = undefined;
   runtime.stream?.abort();
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+  if (runtime.stopped || hub.closed || runtime.cancelling) return;
   const exited = terminal?.state === 'exited';
   if (exited) await endOpenTurns(runtime);
   if (!exited && (runtime.ownershipMisses ?? 0) >= OWNERSHIP_MISSES) runtime.failure = OWNERSHIP_FAILED;
   if (!exited && !runtime.failure && runtime.status.requiredAction?.reason === 'setup') return;
+  if (exited || runtime.failure) resetTerminalSurface(runtime);
+  const { requiredAction: previousAction, ...previousStatus } = runtime.status;
+  const currentSurface = surface && (!surface.frame || surface.frame.epoch === terminal?.epoch) ? surface : undefined;
+  const requiredAction = !exited && !runtime.failure
+    ? (currentSurface ? terminalWait(runtime, currentSurface).requiredAction : previousAction)
+    : undefined;
   runtime.status = runtime.failure
     ? { phase: 'offline', notice: runtime.failure, noticeLevel: 'error', connection: { state: 'failed', message: runtime.failure } }
     : {
-        ...(exited ? {} : runtime.status),
-        phase: exited ? 'offline' : 'starting',
+        ...(exited ? {} : previousStatus),
+        phase: exited ? 'offline' : requiredAction?.reason === 'terminal' ? 'attention' : 'starting',
+        ...(requiredAction ? { requiredAction } : {}),
         connection: { state: exited ? 'disconnected' : 'reconnecting', message: 'Antigravity connection is unavailable' },
       };
   changed(hub, runtime);
@@ -300,34 +352,49 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
 }
 
 export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.stopped || runtime.cancelling) return;
+  if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed) return;
   const waitingForSetup = runtime.status.requiredAction?.reason === 'setup';
   const pid = !runtime.rpc || !runtime.verifiedAt || Date.now() - runtime.verifiedAt > 5000 ? await owned(runtime) : undefined;
+  let surface: Surface | undefined;
   if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
-    const screen = await runtime.host.terminals.screen(runtime.launch.terminalId).catch(() => undefined);
+    surface = await runtime.surface.read({ observe: true });
     if (runtime.stopped || hub.closed || runtime.cancelling) return;
-    if (!emptyComposer(screen) && (waitingForSetup || onboardingScreen(screen))) {
-      // A blank redraw or another wizard page does not change what the queue is waiting for.
-      if (!waitingForSetup) {
-        runtime.status = { phase: 'attention', requiredAction: { reason: 'setup', target: 'terminal' } };
-        changed(hub, runtime);
-      }
+    if (awaitingSetup(hub, runtime, surface)) return;
+  }
+  if (!runtime.rpc) {
+    try {
+      runtime.rpc = await connect(runtime, pid ?? await owned(runtime));
+    } catch {
+      await pollFailed(hub, runtime, surface);
       return;
     }
-    if (waitingForSetup) {
-      runtime.status = { phase: 'starting', connection: { state: 'reconnecting' } };
-      changed(hub, runtime);
-    }
   }
-  if (!runtime.rpc) runtime.rpc = await connect(runtime, pid ?? await owned(runtime));
   const status = await nativeStatus(runtime);
   if (runtime.stopped || hub.closed || runtime.cancelling) return;
   if (!status) {
+    if (runtime.failure || runtime.conflict) return;
     const interaction = await runtime.host.dialogs.current?.(runtime.context.session.id).catch(() => null);
+    if (runtime.stopped || hub.closed || runtime.cancelling) return;
     if (interaction) {
+      resetTerminalSurface(runtime);
       runtime.status = { phase: 'attention', interaction, connection: { state: 'connected' } };
-      changed(hub, runtime);
+    } else {
+      const current = surface ?? await runtime.surface.read({ observe: true });
+      if (runtime.stopped || hub.closed || runtime.cancelling) return;
+      if (awaitingSetup(hub, runtime, current)) return;
+      const { requiredAction } = terminalWait(runtime, current);
+      const previous = runtime.status;
+      if (requiredAction || previous.requiredAction?.reason === 'terminal' || previous.phase === 'starting' || previous.phase === 'idle') {
+        runtime.status = {
+          ...previous,
+          phase: requiredAction ? 'attention' : 'starting',
+          requiredAction,
+          interaction: undefined,
+          connection: { state: 'connected' },
+        };
+      }
     }
+    changed(hub, runtime);
     return;
   }
   // Once per launch: a failed list is not cached by `nativeModels`, and this runs on every tick.
@@ -372,17 +439,12 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   let phase: NativeStatus['phase'] = derivePhase(runtime, status);
   let requiredAction: NativeStatus['requiredAction'];
-  if (phase === 'idle' && runtime.terminalBlocked) {
-    const screen = await runtime.host.terminals.screen(runtime.launch.terminalId, { fresh: true }).catch(() => undefined);
+  if (phase === 'idle') {
+    const current = surface ?? await runtime.surface.read({ observe: true });
     if (runtime.stopped || hub.closed || runtime.cancelling) return;
-    if (emptyComposer(screen)) {
-      runtime.terminalBlocked = false;
-    } else {
-      phase = 'attention';
-      requiredAction = { reason: 'terminal', target: 'terminal' };
-    }
-  } else if (phase !== 'idle') {
-    runtime.terminalBlocked = false;
+    ({ phase, requiredAction } = terminalWait(runtime, current));
+  } else {
+    resetTerminalSurface(runtime);
   }
   const latest = latestTurn(runtime.snapshot, session.id);
   const turn = latest?.status || cascadeIdle(runtime.snapshot) ? undefined : latest;

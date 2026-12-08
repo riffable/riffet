@@ -1,10 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
+import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
 import { compatSignalChecks, satisfiesMinimum } from './doctor.js';
-import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal } from './compat-signals.js';
+import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
+import { readSurfaceDriftSamples } from './surface-drift.js';
 
 describe('doctor', () => {
   it('reports persisted Glasspane drift counts against the CLI version that recorded them', () => {
@@ -29,6 +32,82 @@ describe('doctor', () => {
       expect(versionDetails.find(detail => detail.endsWith('on 2.1.332'))).toContain('2 operations blocked by an unknown terminal surface');
       expect(versionDetails.find(detail => detail.endsWith('on 2.1.332'))).toContain('1 blocked settings change');
       expect(versionDetails).toContain('1 unmatched input receipt on 2.1.333');
+    } finally {
+      closeCompatSignals(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const reading: SurfaceReading = {
+    zones: {}, keyboard: 'unknown', foreground: 'unknown', background: 'unknown',
+    draft: 'unknown', reason: 'missing_composer', escalationReady: true,
+  };
+  const meta = { backendId: 'cursor', profileId: 'cursor' };
+
+  it('retains one private structural sample for repeated layouts and reports only its ID', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-doctor-'));
+    const diagnostics = join(dir, 'diagnostics');
+    const file = join(diagnostics, 'surface-drift.json');
+    configureCompatSignals(dir);
+    try {
+      noteCliVersion('cursor', '2026.12.02-5c6ebdc', false);
+      const privateText = ['secret-token-X190', '/home/local/private.txt', 'Draft please fix this', 'https://private.example/session'];
+      const frame = surfaceFrameFromString(
+        `${privateText.slice(0, 3).join('\n')}\n\x1b]8;;${privateText[3]}\x07text\x1b]8;;\x07`,
+        { styleAvailable: true },
+      );
+      recordCompatSignal('cursor', 'surface-unknown');
+      recordSurfaceUnknown(frame, { ...reading, draftText: privateText[2] }, meta, true);
+      recordSurfaceUnknown({ ...frame, quietMs: 14_000, outputRevision: 8 }, reading, meta);
+      closeCompatSignals(dir);
+
+      const samples = readSurfaceDriftSamples(dir);
+      expect(samples).toHaveLength(1);
+      const sample = samples[0]!.sample;
+      expect(sample).toMatchObject({ cliVersion: '2026.12.02-5c6ebdc', reason: 'missing_composer' });
+      expect(readCompatSignals(dir)).toEqual([expect.objectContaining({ kind: 'surface-unknown', count: 2, cliVersion: sample.cliVersion })]);
+      const checks = compatSignalChecks(dir);
+      expect(checks.find(check => check.id === 'surface-drift')?.detail).toContain(`1 local structural sample in the last ${SERVER_BUDGET.compatSignalDays} days (${sample.id.slice(0, 12)})`);
+      for (const output of [readFileSync(file, 'utf8'), JSON.stringify(checks)]) {
+        for (const text of privateText) expect(output).not.toContain(text);
+      }
+      expect(statSync(diagnostics).mode & 0o777).toBe(0o700);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      const expired = Date.now() + (SERVER_BUDGET.compatSignalDays + 1) * 24 * 60 * 60 * 1000;
+      expect(readSurfaceDriftSamples(dir, expired)).toEqual([]);
+      chmodSync(file, 0o644);
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(expired);
+      try {
+        configureCompatSignals(dir);
+        expect(JSON.parse(readFileSync(file, 'utf8')).samples).toEqual([]);
+        expect(statSync(file).mode & 0o777).toBe(0o600);
+      } finally { clock.mockRestore(); }
+    } finally {
+      closeCompatSignals(dir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('caps the private structural sample store by count and bytes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-doctor-'));
+    configureCompatSignals(dir);
+    try {
+      const frame = surfaceFrameFromString('─', { cols: 120, styleAvailable: true });
+      for (let cursorX = 0; cursorX < 17; cursorX++) recordSurfaceUnknown({ ...frame, cursorX }, reading, meta);
+      const small = readSurfaceDriftSamples(dir);
+      expect(small).toHaveLength(16);
+      expect(small[0]?.sample.cursorX).toBe(16);
+      expect(small.at(-1)?.sample.cursorX).toBe(1);
+
+      const largeFrame = surfaceFrameFromString(Array(100).fill('─'.repeat(300)).join('\n'), { styleAvailable: true });
+      for (let cursorX = 0; cursorX < 17; cursorX++) recordSurfaceUnknown({ ...largeFrame, cursorX }, reading, meta);
+      const large = readSurfaceDriftSamples(dir);
+      expect(large.length).toBeGreaterThan(0);
+      expect(large.length).toBeLessThan(16);
+      expect(large[0]?.sample.skeleton).toHaveLength(20);
+      expect(large[0]?.sample.skeleton[0]?.cells).toHaveLength(120);
+      expect(large.every(sample => Buffer.byteLength(JSON.stringify(sample)) <= 12 * 1024)).toBe(true);
+      expect(statSync(join(dir, 'diagnostics', 'surface-drift.json')).size).toBeLessThanOrEqual(64 * 1024);
     } finally {
       closeCompatSignals(dir);
       rmSync(dir, { recursive: true, force: true });

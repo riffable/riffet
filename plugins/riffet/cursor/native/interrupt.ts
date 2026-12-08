@@ -1,11 +1,10 @@
 import type { NativeStopRequest, NativeTurnTarget } from '@contracts';
-import { AppError } from '@riffet/plugin-api/kit';
+import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
 import type { AgentInterruptOutcome, AgentSessionView, AgentStopOptions, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
-import { cursorPromptBar, cursorPromptBarEmpty } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import { clearComposerInput, leaveSubview } from './input-delivery.js';
 import type { CursorLiveStep } from './live.js';
-import { cursorFeedbackPrompt, parseScreen, turnControls } from './screen.js';
+import { readCursorControl } from './screen.js';
 
 /**
  * How long a stop may take to confirm. It covers the moment after a submit in which Ctrl+C cannot
@@ -43,7 +42,7 @@ export interface InterruptEvidence {
  * Ctrl+C again to exit", during which a second one quits the CLI. So the stop waits for the hint,
  * and a press that did not take is repeated once, after the exit window has closed.
  */
-export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvidence, session: AgentSessionView, id: string, options: InterruptOptions): Promise<AgentInterruptOutcome> {
+export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvidence, session: AgentSessionView, id: string, options: InterruptOptions, tracker?: SurfaceTracker): Promise<AgentInterruptOutcome> {
   const nativeSessionId = options.expectedStop?.nativeSessionId || session.nativeSessionId;
   let turnId = options.expectedStop?.turnId;
   let sawTurn = Boolean(turnId);
@@ -97,19 +96,21 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
     if (Date.now() >= deadline) break;
     try {
       return await port.terminals.interact(id, async control => {
+        const binding = await port.terminals.get(id);
+        const read = () => readCursorControl(control, binding, tracker);
         for (;;) {
           // The read after a sleep that crossed the deadline is the final probe: it can confirm
           // idle, and it does not press another key.
           const overdue = Date.now() >= deadline;
-          const screen = await control.screen();
-          const parsed = screen ? parseScreen(screen) : undefined;
+          const surface = await read();
+          const parsed = surface?.state;
           if (parsed?.subview && !overdue) {
             await checkBeforeWrite();
-            await leaveSubview(control, screen);
+            await leaveSubview(control, read, surface);
             continue;
           }
           if (parsed?.phase === 'idle') {
-            const controls = turnControls(screen!);
+            const controls = surface!.controls;
             if (controls.followUps) {
               idleSamples = 0;
               idleOpenSince = undefined;
@@ -126,7 +127,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
               // After input, require two observations so an intermediate paint is not a stop receipt.
               if (!waitingForOpenTurn && ((!sentInterrupt && !dismissed) || ++idleSamples >= 2)) {
                 const retractingDraft = options.clearPrompt && !sawTurn && !sentInterrupt && !dismissed
-                  && Boolean(cursorPromptBar(screen!)) && !cursorPromptBarEmpty(screen!);
+                  && surface?.reading.draft === 'foreignDraft';
                 if (!outcome && options.expectedStop) await checkBeforeWrite(true);
                 const turnOutcome = retractingDraft ? undefined : confirmTurn();
                 if (options.clearPrompt) {
@@ -134,7 +135,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                   // leave it for a deliberate retry instead of risking new browser text.
                   clearingPrompt = true;
                   await checkBeforeWrite(true);
-                  const empty = await clearComposerInput(control, screen!, () => checkBeforeWrite(true));
+                  const empty = await clearComposerInput(control, read, surface!, () => checkBeforeWrite(true));
                   if (retractingDraft) {
                     if (!empty) throw new AppError('CLI_INTERRUPT_TIMEOUT', 'Could not confirm that the draft was cleared; try again shortly', 409);
                     return confirm('input_retracted');
@@ -146,7 +147,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
           } else if (!overdue) {
             idleSamples = 0;
             idleOpenSince = undefined;
-            const controls = parsed?.phase === 'busy' ? turnControls(screen!) : undefined;
+            const controls = parsed?.phase === 'busy' ? surface?.controls : undefined;
             sawTurn ||= Boolean(controls);
             if (controls?.stoppable && (presses === 0 || (presses < 2 && Date.now() - pressedAt >= CURSOR_EXIT_WINDOW_MS))) {
               // Count the press before awaiting the key: a stale post-write lease error must not
@@ -157,7 +158,7 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
               presses += 1;
               pressedAt = Date.now();
               await control.keys(['C-c']);
-            } else if (screen && parsed?.phase === 'attention' && cursorFeedbackPrompt(screen)) {
+            } else if (surface?.feedback && parsed?.phase === 'attention') {
               // Esc on an approval opens the CLI's feedback box, and a second Esc backs out into
               // the approval again. Enter with nothing typed skips the command and frees the CLI.
               if (!feedbackSent) {
@@ -167,7 +168,9 @@ export async function confirmInterrupt(port: CursorPort, evidence: InterruptEvid
                 dismissed = true;
                 await control.keys(['Enter']);
               }
-            } else if (screen && parsed?.phase === 'attention' && !dismissed && await port.dialogs.current(session.id)) {
+            } else if (surface && parsed?.phase === 'attention' && !dismissed
+              && (surface.reading.keyboard === 'dialog' || surface.reading.reason === 'missing_composer')
+              && await port.dialogs.current(session.id)) {
               await checkBeforeWrite();
               if (!sentInterrupt) rememberTurn(port.getSession(session.id));
               dismissed = true;

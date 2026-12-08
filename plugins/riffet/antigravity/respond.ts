@@ -8,6 +8,7 @@ import { sha } from './composer.js';
 import { rememberPermission } from './config.js';
 import { answerOf, answered, fingerprint, interactionOf } from './interactions.js';
 import { attach, required } from './lifecycle.js';
+import { refresh } from './poll.js';
 import type { AgyRecord } from './protocol.js';
 import { changed, owned, sessionRoot, type Hub } from './runtime.js';
 
@@ -108,6 +109,8 @@ export async function respond(
         outcome === 'same' ? { status: 'completed' } : { status: 'uncertain', message: 'Antigravity accepted a different response' };
       await host.interactionReceipts.save(context.session.id, response.requestId, { ...receipt, result });
       changed(hub, runtime);
+      // The structured response can clear the terminal overlay before the next periodic poll.
+      void refresh(hub, runtime).catch(() => undefined);
       return result;
     }
     await delay(150);
