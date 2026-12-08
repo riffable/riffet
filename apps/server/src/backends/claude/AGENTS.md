@@ -72,6 +72,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 
 - 新会话菜单里找不到 Claude Code：`launch.ts#claudeAvailability` 会在启动探测收到 `ENOENT` 后核对可执行文件是否存在。安装后探测会重新读取可执行文件。
 - 回合一直忙或切换模型被拒时，查看最新 `[claude-surface]` 和当前 pane。已验证版本上，`screen-watch.ts#convergeMainTurn` 看到同一绑定持续 10 秒且至少 3 帧明确空闲、期间主转写和 Hook 无活动时，经 `stops.ts#endJournalTurn` 写 `interrupted`，日志记 `op: converge`。停止一个已空闲且有输出的回合也走这个窗口。
+- Esc 在首个输出前可能把提示放回输入框，转写没有中断行，状态尾部也可能未知。仅在发键前输入框为空、发键后完整显示同一回合的原提示且没有忙碌证据时，`stops.ts` 才把它作为停止证据。`composer.ts#ownsDraft` 按终端软折行核对全文，清空前复核回合和租约。
 - 消息被终端画面挡住时，排队期间保持主动轮询。换行的 API 错误旁有空输入框就可发送；普通续行在同一终端和 epoch 内稳定至少两秒、且 hook 和 Journal 均无打开的回合时才判为就绪。`runtime.ts#setStatus` 给空主输入框的尾行判定 2.75 秒后再显示排队提示。轮询经共享 tracker 的 `observe` 积累证据，发送和未确认输入的释放经 `readCurrent` 复核新帧。未识别的画面阻塞队列达 8 秒，或页脚的后台任务无法核实而配置正在等待时，状态提示打开终端。输入框恢复后收回提示并唤醒投递。
 - 切换模型或服务商后消息一直排队、会话却空闲：切换要重启 CLI 才生效（`configPending`），重启等主回合和后台任务都结束，期间排队消息被 `apps/server/src/native/lane.ts#admission` 以 `turn_running` 挡住。后台跑着开发服务这类不会自己结束的任务时，`runtime.ts#relaunchControl` 发布「新设置在后台任务结束后生效」和「结束后台任务并应用」（`runtimeControl`），由使用者决定是否结束它们。配置落库后，`index.ts#afterConfigure` 按新 revision 刷新这项动作。
 - 发送长期显示等待确认：主车道确认的 CLI 入队回执由 `lane-read.ts#flush` 同时交给 `sends.ts#settleReceipt`。`absorbed_mid_turn` 给原回执补上活跃回合 ID，等这一回合结束才结算。运行时读盘失败会记录 `runtime transcript read failed` 与偏移。粘贴后未提交查 `composer.ts#submitPaste`。日志 `first prompt after dispatch does not read as the message sent` 来自 `sends.ts#claimingSend`，附 `sentLength`、`hookLength`、`firstDiffOffset`。

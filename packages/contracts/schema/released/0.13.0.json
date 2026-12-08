@@ -3148,6 +3148,29 @@
         ]
       }
     },
+    "NativeRunStopRequest": {
+      "direction": "request",
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "commandId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "requestId",
+          "commandId"
+        ]
+      }
+    },
     "NativeRuntimeActionRequest": {
       "direction": "request",
       "schema": {
@@ -5460,6 +5483,60 @@
                       {
                         "type": "null"
                       }
+                    ]
+                  },
+                  "stops": {
+                    "readOnly": true,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "stopped",
+                            "input_retracted",
+                            "already_ended",
+                            "unconfirmed",
+                            "rejected"
+                          ]
+                        },
+                        "commandId": {
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        },
+                        "turnId": {
+                          "type": "string"
+                        },
+                        "replacementRunId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "requestId",
+                        "state"
+                      ]
+                    }
+                  },
+                  "terminalBinding": {
+                    "type": "object",
+                    "properties": {
+                      "terminalId": {
+                        "type": "string"
+                      },
+                      "terminalEpoch": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "terminalId",
+                      "terminalEpoch"
                     ]
                   },
                   "inbox": {
@@ -12797,6 +12874,60 @@
                       {
                         "type": "null"
                       }
+                    ]
+                  },
+                  "stops": {
+                    "readOnly": true,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "stopped",
+                            "input_retracted",
+                            "already_ended",
+                            "unconfirmed",
+                            "rejected"
+                          ]
+                        },
+                        "commandId": {
+                          "type": "string"
+                        },
+                        "runId": {
+                          "type": "string"
+                        },
+                        "turnId": {
+                          "type": "string"
+                        },
+                        "replacementRunId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "requestId",
+                        "state"
+                      ]
+                    }
+                  },
+                  "terminalBinding": {
+                    "type": "object",
+                    "properties": {
+                      "terminalId": {
+                        "type": "string"
+                      },
+                      "terminalEpoch": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "terminalId",
+                      "terminalEpoch"
                     ]
                   },
                   "inbox": {

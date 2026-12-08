@@ -1,6 +1,6 @@
 import { resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
-import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
@@ -8,6 +8,8 @@ import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
 import { runNeedsDispatchWatch, SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
+import type { StopAccepted } from './actor-interrupt.js';
+import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
 
 const now = () => Date.now();
 /** How long a drain holds deliveries without being renewed; whoever waits for a restart renews it as it polls. */
@@ -132,7 +134,15 @@ export class NativeDispatcher {
       for (const actor of this.actors.values()) actor.resumed();
     });
     // Recovered work is dispatched once routes are registered, not on a standing poll.
-    queueMicrotask(() => { if (!this.closed) this.kick(); });
+    queueMicrotask(() => {
+      if (this.closed) return;
+      for (const id of sessionsWithStreamedStops(this.store)) {
+        if (!this.store.findSession(id)) continue;
+        const receipt = recoverableStreamedStops(this.store, id).find(item => !item.result);
+        if (receipt) void this.actor(id).resumeStop(receipt).catch(() => undefined);
+      }
+      this.kick();
+    });
   }
 
   /**
@@ -249,7 +259,7 @@ export class NativeDispatcher {
     const session = this.store.getSession(sessionId);
     return queueOf(admission({
       runs: this.store.listUnfinishedNativeRuns(sessionId), status,
-      sending: false, stopping: false, recovering: false,
+      sending: false, stopping: false, recovering: pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
       providerHold: this.native.dispatchHold?.(session),
@@ -353,6 +363,11 @@ export class NativeDispatcher {
     finally { this.settleActor(sessionId, actor); }
   }
 
+  acceptCancel(sessionId: string, runId: string, requestId: string, onAccepted: StopAccepted): Promise<Run | undefined> {
+    const actor = this.actor(sessionId);
+    return actor.acceptCancel(sessionId, runId, requestId, onAccepted).finally(() => this.settleActor(sessionId, actor));
+  }
+
   /** Checks only the persisted request and existing provider evidence; never submits input. */
   check(sessionId: string, runId: string): Promise<NativeRunRecovery> {
     const actor = this.actor(sessionId);
@@ -370,9 +385,9 @@ export class NativeDispatcher {
    * fence is released. This makes the stop receipt and follow-up acceptance one ordered action:
    * no queued prompt can slip between the two HTTP calls.
    */
-  interrupt(sessionId: string, stop?: NativeStopRequest): Promise<Run | undefined> {
+  interrupt(sessionId: string, stop?: NativeStopRequest | NativeRunStopRequest, onAccepted?: StopAccepted): Promise<Run | undefined> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.interrupt(sessionId, stop)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.interrupt(sessionId, stop, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   interruptRun(sessionId: string, runId: string): Promise<void> {
@@ -380,15 +395,15 @@ export class NativeDispatcher {
     return actor.interruptRun(sessionId, runId).finally(() => this.settleActor(sessionId, actor));
   }
 
-  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run> {
+  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string, onAccepted?: StopAccepted): Promise<Run> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.interruptAndSend(sessionId, commandId, submit, stop, replacementFingerprint)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.interruptAndSend(sessionId, commandId, submit, stop, replacementFingerprint, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   /** Stop the current turn and promote an existing queued run ahead of the rest of its queue. */
-  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest): Promise<Run> {
+  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest, onAccepted?: StopAccepted): Promise<Run> {
     const actor = this.actor(sessionId);
-    return Promise.resolve(actor.sendQueuedNow(sessionId, runId, stop)).finally(() => this.settleActor(sessionId, actor));
+    return Promise.resolve(actor.sendQueuedNow(sessionId, runId, stop, onAccepted)).finally(() => this.settleActor(sessionId, actor));
   }
 
   async close(): Promise<void> {

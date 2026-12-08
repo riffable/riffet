@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from '../../errors.js';
 import { Journal } from '../../journal/journal.js';
 import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
 import { rowsOf } from '../../journal/ingest-contract.js';
@@ -3825,6 +3826,34 @@ describe('Codex native commands', () => {
       await h.adapter.interrupt(h.host, h.session, h.profile, { expectedStop: { requestId: 'stop-visible', nativeSessionId: 'native-thread', turnId: 'visible-turn' } });
       expect(transport.lastParams('turn/interrupt')).toEqual({ threadId: 'native-thread', turnId: 'visible-turn' });
       expect(h.host.listRuns(h.session.id)[0]!.native!.delivery).toBe('uncertain');
+    } finally { await h.adapter.close(h.host); }
+  });
+
+  it.each([false, true])('retries a named interrupt only while the original write guard holds (changed: %s)', async changed => {
+    const { h, transport, startTurn } = await start();
+    startTurn('visible-turn');
+    const request = transport.request.bind(transport);
+    const writes: unknown[] = [];
+    vi.spyOn(transport, 'request').mockImplementation(async (method, params) => {
+      if (method === 'turn/interrupt') {
+        writes.push(params);
+        if (writes.length === 1) throw Object.assign(new Error('no active turn to interrupt'), { rpcError: true, rpcCode: -32600 });
+        queueMicrotask(() => transport.finishTurn('visible-turn', 'interrupted'));
+      }
+      return request(method, params);
+    });
+    const beforeWrite = vi.fn(() => {
+      if (changed && writes.length) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
+    });
+    try {
+      const operation = h.adapter.interrupt(h.host, h.session, h.profile, {
+        expectedStop: { requestId: 'stop-visible', nativeSessionId: 'native-thread', turnId: 'visible-turn' }, beforeWrite,
+      });
+      if (changed) await expect(operation).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
+      else await operation;
+      const target = { threadId: 'native-thread', turnId: 'visible-turn' };
+      expect(writes).toEqual(changed ? [target] : [target, target]);
+      expect(beforeWrite).toHaveBeenCalledTimes(2);
     } finally { await h.adapter.close(h.host); }
   });
 

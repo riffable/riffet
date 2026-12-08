@@ -49,12 +49,25 @@ export interface ActiveTurnState {
   canSteer: boolean;
 }
 
+/** The outcome of a stop accepted for delivery over the conversation stream. */
+export interface NativeStopState {
+  requestId: string;
+  state: 'pending' | 'stopped' | 'input_retracted' | 'already_ended' | 'unconfirmed' | 'rejected';
+  commandId?: string;
+  runId?: string;
+  turnId?: string;
+  replacementRunId?: string;
+}
+
 export interface SessionControlSnapshot {
   /** Monotonic per stream. Clients drop a frame whose revision went backwards. */
   revision: number;
   runtime: 'offline' | 'starting' | 'ready' | 'conflict' | 'failed';
   /** `null` is an idle foreground. A value is the turn that owns it. */
   activeTurn: ActiveTurnState | null;
+  stops?: readonly NativeStopState[];
+  /** Lease of the terminal associated with this session at the time of the snapshot. */
+  terminalBinding?: { terminalId: string; terminalEpoch: number };
   /** Unfinished inputs in dispatch order: the one sending now, then what is waiting. */
   inbox: readonly InboxEntry[];
   /** Why the queue is held. The same value `NativeDispatcher.queue` reports. */

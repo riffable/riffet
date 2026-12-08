@@ -2032,6 +2032,56 @@ describe('Claude sending into the composer', () => {
     expect(status().phase).toBe('idle');
   });
 
+  it('stops a named prompt restored as a wrapped draft before its first output', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const firstLine = 'x'.repeat(28);
+    const prompt = `${firstLine} remaining text`;
+    const send = request(h, prompt);
+    await h.adapter.send(h.host, send);
+    const session = h.getSession();
+    const terminalId = session.terminalId!;
+    const turnId = 'restored-prompt';
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: session.nativeSessionId, prompt_id: turnId, prompt });
+    await appendRows(h, humanRow(turnId, prompt));
+    await h.read();
+
+    let screen = IDLE_SCREEN.replace(IDLE_STATUS, '✽ Computing…');
+    let frameId = 0;
+    const capture = async () => surfaceFrameFromString(screen, { terminalId, paneId: '%7', epoch: 1,
+      frameId: ++frameId, capturedAt: Date.now(), cursorVisible: true, cursorX: 2,
+      cursorY: screen.includes('\n  remaining text') ? 4 : 3, styleAvailable: true });
+    h.host.terminal.surfaceFrame = capture;
+    h.terminals.screens.set(terminalId, screen);
+    const interaction = h.host.terminal.withInteraction.bind(h.host.terminal);
+    let clears = 0;
+    h.host.terminal.withInteraction = (id, operation) => interaction(id, control => operation({ ...control,
+      surfaceFrame: capture,
+      keys: async keys => {
+        if (keys.includes('Escape')) {
+          screen = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ Previous response without an idle marker')
+            .replaceAll('─'.repeat(60), '─'.repeat(32))
+            .replace('❯ ', `❯ ${firstLine}\n  remaining text`);
+        }
+        if (keys.includes('C-u')) {
+          clears += 1;
+          screen = clears === 1 ? screen.replace('\n  remaining text', '') : IDLE_SCREEN;
+        }
+        h.terminals.screens.set(terminalId, screen);
+        await control.keys(keys);
+      },
+    }));
+
+    const target = h.adapter.status(h.host, session).activeTurn!;
+    await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: { requestId: 'stop-restored', ...target } }))
+      .resolves.toMatchObject({ kind: 'interrupted', turnId, journaled: true });
+    expect(h.control.keys.filter(keys => keys.includes('Escape'))).toHaveLength(1);
+    expect(clears).toBe(2);
+    expect(rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload))
+      .toContainEqual({ turnId, status: 'cancelled' });
+  });
+
   it.each([
     ['a terminal draft', IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'), /queued.*draft/],
     ['an unrecognized screen', BARE_SCREEN, /queued.*input prompt/],
@@ -3110,7 +3160,7 @@ describe('Claude sending while background work is tracked', () => {
     await h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'stop-slow', ...target } });
 
     expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
-    expect(h.control.keys.slice(typed)).toEqual([['C-u'], ['C-k'], ['BSpace']]);
+    expect(h.control.keys.slice(typed)).toEqual([['C-u']]);
     await feed.delivered();
     expect(outcomes).toMatchObject([{ turnId: 'p-slow', status: 'cancelled' }]);
     expect(messages.flatMap(message => message.type === 'append' ? message.events : [])

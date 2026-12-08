@@ -578,7 +578,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const usage = shows('composerContext') ? props.usage : undefined;
   const toolbar = isMobile || shows('composerPermission') ? props.toolbar : undefined;
   const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
-  const showStop = Boolean(props.onStop && (props.stopping || (running || props.backgroundCount) && !text.trim()));
+  const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !text.trim()));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
   const inlineReferenceMask = visibleReferences.map((item) => (isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
   const chipReferenceCount = visibleReferences.filter((_item, index) => inlineReferenceMask[index] !== '1').length;

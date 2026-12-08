@@ -263,10 +263,11 @@ export class ClaudeStops {
     let succeeded = false;
     try {
       let pressed = false;
+      let emptyBeforePress = false;
       let pressedAt = Date.now();
       const press = async () => {
         sameTurn();
-        await this.pressMainStop(terminalId, binding, target, sameTurn);
+        emptyBeforePress = await this.pressMainStop(terminalId, binding, target, sameTurn);
         pressed = true;
         pressedAt = Date.now();
         this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
@@ -307,7 +308,9 @@ export class ClaudeStops {
           return false;
         }
         if (pressed && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
-        if (!await this.stopIdleScreen(terminalId)) {
+        // A fast Escape may restore the submitted prompt without writing an interruption row or an idle banner.
+        const restoredPromptId = pressed && emptyBeforePress && !hasOutput() ? promptId : undefined;
+        if (!await this.stopIdleScreen(terminalId, restoredPromptId)) {
           idleSince = undefined;
           if (alreadyIdle) { alreadyIdle = false; await press(); }
           return false;
@@ -318,7 +321,7 @@ export class ClaudeStops {
           return false;
         }
         if (Date.now() - idleSince < 200 || Date.now() - this.deps.lastActivityAt() < INTERRUPT_RESTORE_AFTER_MS) return false;
-        await this.deps.sends.clearOwnInput(terminalId, true, binding, target);
+        await this.deps.sends.clearOwnInput(terminalId, true, binding, target, restoredPromptId);
         await this.assertExpectedStop(binding, terminalId, true, target);
         sameTurn();
         if (idleActivity !== this.deps.lastActivityAt()) { idleSince = undefined; return false; }
@@ -356,14 +359,14 @@ export class ClaudeStops {
     }
   }
 
-  private async pressMainStop(terminalId: string, expectedStop: NativeStopRequest, target: NativeTurnTarget | undefined, verify: () => void): Promise<void> {
-    await this.sendStopKey(terminalId, STOP_KEY, true, async () => {
+  private async pressMainStop(terminalId: string, expectedStop: NativeStopRequest, target: NativeTurnTarget | undefined, verify: () => void): Promise<boolean> {
+    return this.sendStopKey(terminalId, STOP_KEY, true, async () => {
       await this.assertExpectedStop(expectedStop, terminalId, false, target);
       verify();
     });
   }
 
-  private async sendStopKey(terminalId: string, key: string, allowMainDialog: boolean, verify: () => Promise<void>): Promise<void> {
+  private async sendStopKey(terminalId: string, key: string, allowMainDialog: boolean, verify: () => Promise<void>): Promise<boolean> {
     const terminalService = this.deps.host.terminal;
     const press = async (control?: TerminalInteractionControl) => {
       const info = await terminalService.get(terminalId).catch(() => undefined);
@@ -384,17 +387,15 @@ export class ClaudeStops {
       await verify();
       if (control) await control.keys([key]);
       else await terminalService.sendKeys(terminalId, [key]);
+      return surface?.kind === 'composer' && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder');
     };
-    const handled = await this.deps.composer.interact(terminalId, async control => {
-      if (!control.surfaceFrame && !terminalService.surfaceFrame) return false;
-      await press(control);
-      return true;
-    });
-    if (!handled) await press();
+    const empty = await this.deps.composer.interact(terminalId, control =>
+      control.surfaceFrame || terminalService.surfaceFrame ? press(control) : Promise.resolve(undefined));
+    return empty ?? await press();
   }
 
   /** Used only for an explicitly stopped/persistently ended turn, never to infer ordinary live turn state. */
-  async stopIdleScreen(terminalId: string): Promise<boolean> {
+  async stopIdleScreen(terminalId: string, restoredPromptId?: string): Promise<boolean> {
     if (!admit({ op: 'interrupt_idle', stage: 'preflight', interactionPending: this.deps.interactions.hasPending(),
       screenAttention: this.deps.screenAttention() }).allow) return false;
     const session = this.deps.host.getSession(this.deps.session().id);
@@ -404,7 +405,10 @@ export class ClaudeStops {
     const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
     if (!frame) return false;
     const surface = this.deps.inspect(frame, terminal, { endorsed: () => true });
-    return admit({ op: 'interrupt_idle', stage: 'screen', surface }).allow;
+    const idle = admit({ op: 'interrupt_idle', stage: 'screen', surface }).allow;
+    const restored = restoredPromptId && surface.kind === 'composer' && surface.foreground !== 'busy'
+      && this.deps.sends.restoredInput(frame, terminal, restoredPromptId);
+    return idle || Boolean(restored);
   }
 
   /**

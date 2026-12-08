@@ -64,6 +64,7 @@ interface Checked {
   RunState: Drift<'RunState', contracts.Run['state'], typeof run.RunStateSchema>;
   NativeRunRecovery: Drift<'NativeRunRecovery', contracts.NativeRunRecovery, typeof run.NativeRunRecoverySchema>;
   NativeStopRequest: Drift<'NativeStopRequest', contracts.NativeStopRequest, typeof run.NativeStopRequestSchema>;
+  NativeRunStopRequest: Drift<'NativeRunStopRequest', contracts.NativeRunStopRequest, typeof run.NativeRunStopRequestSchema>;
   NativeRuntimeActionRequest: Drift<'NativeRuntimeActionRequest', contracts.NativeRuntimeActionRequest, typeof sync.NativeRuntimeActionRequestSchema>;
   SyncFrame: Drift<'SyncFrame', contracts.SyncFrame, typeof sync.SyncFrameSchema>;
   SessionControlSnapshot: Drift<'SessionControlSnapshot', contracts.SessionControlSnapshot, typeof sync.SessionControlSnapshotSchema>;

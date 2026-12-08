@@ -41,6 +41,7 @@ import { codexGeneratedImageHomes, migratePluginStorage } from './compat.js';
 import { SessionLock } from './agent-host/session-lock.js';
 import { NativeDispatcher } from './native/dispatch.js';
 import { buildSessionControlSnapshot } from './native/control.js';
+import { streamedStops } from './native/stop-receipt.js';
 import { defaultBackendForClient, effectiveSettingsForClient, registerProjectVisibilityHook, registerSessionVisibilityHook } from './native/client-features.js';
 import { ClientLogs } from './clientLogs.js';
 import { ServiceMonitor } from './monitor.js';
@@ -576,7 +577,9 @@ export async function createApp(options: AppOptions = {}) {
   const sync=new SyncService({timeline,ingest,getSession:id=>store.getSession(id),getRun:id=>store.getRun(id),runs:nativeRuns,subscribe:(id,listener)=>store.subscribe(id,listener),control:(id,listener)=>nativeBackends.watchControl(id,listener),queue:(id,status)=>dispatch.queue(id,status),metrics:id=>stats.sessionMetrics(id),controlSnapshot:(sessionId,status,revision)=>{
     try{
       const session=store.getSession(sessionId);
-      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:store.listUnfinishedNativeRuns(sessionId),capabilities:controlCapabilities(session)});
+      const binding=session.terminalId?store.findTerminal(session.terminalId):undefined;
+      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:store.listUnfinishedNativeRuns(sessionId),capabilities:controlCapabilities(session),
+        stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
     }catch{return undefined;}
   },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.

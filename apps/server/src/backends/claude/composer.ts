@@ -51,13 +51,12 @@ const PASTE_CHIP = new RegExp(`^${CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.source}$
 const IMAGE_CHIP = /\[Image #\d+\]/g;
 const ATTACHMENT_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 
-function wrappedDraftMatches(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): boolean {
+function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): string | undefined {
   const lines = shown.split('\n');
-  if (lines.length < 2) return false;
   const { input, continuationLeft = input.left } = composer;
   let offset = 0;
   for (const [index, line] of lines.entries()) {
-    if (!expected.startsWith(line, offset)) return false;
+    if (!expected.startsWith(line, offset)) return undefined;
     offset += line.length;
     if (index === lines.length - 1) break;
     if (expected[offset] === '\n') {
@@ -80,11 +79,11 @@ function wrappedDraftMatches(grid: CellGrid, composer: SurfaceComposer, shown: s
         if (!cell?.continuation && !cell?.char.trim()) break;
         wordEnd++;
       }
-      if (wordEnd === continuationLeft || wordEnd - continuationLeft + 1 <= input.right - end) return false;
+      if (wordEnd === continuationLeft || wordEnd - continuationLeft + 1 <= input.right - end) return undefined;
       offset++;
-    } else if (end !== input.right) return false;
+    } else if (end !== input.right) return undefined;
   }
-  return offset === expected.length;
+  return expected.slice(0, offset);
 }
 
 function imageDraftMatches(shown: string, text: string): boolean {
@@ -190,7 +189,23 @@ export class ComposerDriver {
       const chipLines = / \+(\d+) lines?/.exec(shown);
       return chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
     }
-    return wrappedDraftMatches(frame.grid, composer, shown, expected) || imageDraftMatches(shown, expected);
+    return wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected || imageDraftMatches(shown, expected);
+  }
+
+  ownsDraft(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): boolean {
+    const expected = text.replace(/\r\n/g, '\n');
+    return this.draftPrefix(frame, terminal, expected) === expected;
+  }
+
+  private draftPrefix(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): string | undefined {
+    const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
+    const { draft, draftText, keyboard, zones: { composer } } = reading;
+    if (keyboard !== 'main_composer') return undefined;
+    if (draft === 'ownedDraft') return text;
+    if (draft === 'foreignDraft' && draftText && composer && !PASTE_CHIP.test(draftText) && draftText.search(IMAGE_CHIP) === -1) {
+      return wrappedDraftPrefix(frame.grid, composer, draftText, text);
+    }
+    return undefined;
   }
 
   /** Stop each uniquely focused running task and leave the empty Background panel. */
@@ -252,15 +267,19 @@ export class ComposerDriver {
     beforeWrite?: () => Promise<void>): Promise<TerminalSurfaceFrame | undefined> {
     const read = () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
     let frame = await read();
+    let owned = text.replace(/\r\n/g, '\n');
+    if (!frame || this.draftPrefix(frame, terminal, owned) !== owned) return frame;
     for (let round = 0; round < MAX_WIPE_ROUNDS && frame; round += 1) {
-      const initial = this.deps.surfaceReader.resolve(frame, terminal, false, text).reading;
-      if (initial.draft !== 'ownedDraft' || initial.keyboard !== 'main_composer') return frame;
       for (const [key, wait] of [['C-u', 50], ['C-k', 50], ['BSpace', 80]] as const) {
-        if (!frame || this.deps.surfaceReader.resolve(frame, terminal).reading.keyboard !== 'main_composer') return frame;
         await beforeWrite?.();
         await control.keys([key]);
         await pause(wait);
         frame = await read();
+        // Claude clears a wrapped draft one screen line at a time. Continue only while the fresh
+        // frame shows an exact, possibly reflowed prefix of what this same lease just edited.
+        const remaining = frame && this.draftPrefix(frame, terminal, owned);
+        if (!remaining) return frame;
+        owned = remaining;
       }
     }
     return frame;

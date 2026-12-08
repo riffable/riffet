@@ -40,6 +40,8 @@ verify:
 
 ## 外部行为
 
+- Web 停止请求用 `delivery=stream`。会话 actor 先存 `requestId` 回执，再在 `control.stops` 发布进行中的请求和近期结局。重连可重放原请求，超过流窗口的结局仍能从 SQLite 回执取回。提前停止只等该 `commandId` 自己的 Run 和回合绑定，写入栅栏前可撤回，终端 epoch 或目标回合变化就作废。已尝试停止的具名回合可先收到 Journal 的中断结局，驱动随后再确认。受理的替换消息只在停止确认后放行。
+
 - 主会话的无参 `/new` 可以由驱动在启动 CLI 前结算。驱动确认话题为空后先提交发送栅栏，调度器再完成 Run；已有对话的请求继续走原有启动和投递流程。
 
 - 驱动用 `phase: attention` 和 `requiredAction` 报告已经识别的启动设置、登录或信任提示。队列等到驱动重新报告就绪，期间可编辑或取消原消息。启动设置本身没有可中断的前台回合；完成设置后按原发送记录恢复投递。
@@ -65,6 +67,7 @@ verify:
 - 自动放行首次核对失败后，actor 用同一个定时器在 `SERVER_BUDGET` 的次数和间隔内重查。次数用尽后等待新证据或人工检查。Claude 的 CLI 队列清空，或用于放行的终端读屏恢复后，都会触发核对。
 - 普通的 `uncertain` 消息（回执超时、CLI 退出或重启恢复）在之后已有更晚回合正常完成且 CLI 回到空闲时，不会再永久阻塞队列：调度器通过后端的 `canReleaseAfterLaterTurn`（如 Cursor 校验存在严格晚于该发送时刻的独立已完成回合、store root 一致、提示符空闲且无浏览器草稿/未决排队）自动写入 `queueReleasedAt` 释放队列，同时浏览器释放终端控制权或终端重连时也会唤醒派发器；已释放记录的迟到带标回执仍经全局事件通道纠正历史，但不再参与无标签文本回显匹配。
 - `execution-adapter.ts#stopTurn` 将具名停止结果交给 actor。确认的中断先写 Journal，再由 `DispatchFeed` 结算。写入失败时回执保持 `pending`，保留队列栅栏；同一个 `requestId` 重试只核对或补写原回合。只有尚无具名确认的纯停止，才允许在支持 `repeatableStop` 的后端复核当前目标后重发。
+- 恢复等待绑定的停止回执时，如果旧 Run 的终端租约已换，原回执结算为未确认。旧 Run 仍可从转写补齐，新的租约不收到停止键。
 - 停止早已完成，界面却一直显示「停止中」：停止的 Run 结算时推出去的控制帧还带着 `held: stopping`，随后 `interrupting` 清掉时既没有 Run 变化也没有后端状态变化。现在 `SessionActor` 每次阶段（`trace.ts#SessionPhase`）变化都经 `dispatch.ts#NativeDispatcher.watchPhase` 让同步流重推状态与控制帧。
 - 消息在 `queued/waiting` 与 `preparing/runtime` 之间反复（每 1.5 s 一次）：后端每次退回的原因记在 Run 的 `native.diagnostic`（`stage: 'waiting'`），重新 arm 时清掉；超过 `CLI_BUSY_LIMIT_MS` 失败时保留最后一次原因。
 - `agent_stop` 用调用轮次的 `runId` 撤销排队或发起停止，停止重试沿用该轮次的回执。已发送的调用在会话锁里核对当前执行身份，驱动写入前通过 `beforeWrite` 再核对一次。只有旧格式 `activeTurnId` 时，同一终端需空出控制权，ID 需匹配当前调用。后端缺少当前回合 ID 时，须是同一终端租约内唯一已收到回执的运行中主消息。后端不支持指明目标时，在被调用会话里停止当前任务。

@@ -1,6 +1,6 @@
 import { isAssistantBackend } from '../../../../packages/contracts/src/assistant-choice.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import type { NativeQueue, NativeRunRecovery, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
 import { AppError, isNativeOperationDeferred, errorRefOf, runFailure } from '../errors.js';
@@ -12,14 +12,14 @@ import { Mailbox } from './mailbox.js';
 import { wallClock, type AwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { DispatchTrace, phaseOf, type DispatchTraceEntry, type SessionPhase, type TraceSource } from './trace.js';
 import {
-  applyObservation, IDLE_RECONCILE_MS, isSlashCommand, isTurnOutcome,
+  applyObservation, IDLE_RECONCILE_MS, INPUT_CONFIRMATION_MS, isSlashCommand, isTurnOutcome,
   releaseEndedSteers, watchDeliveries, type ActorObservationDeps,
 } from './actor-observations.js';
 import {
-  awaitingLaterTurn, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn,
-  type ActorControlDeps,
+  awaitingLaterTurn, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn, retractRun,
+  type ActorControlDeps, type StopAccepted,
 } from './actor-interrupt.js';
-import { pendingStopWrite } from './stop-receipt.js';
+import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
 
 export { IDLE_RECONCILE_MS };
 
@@ -127,6 +127,8 @@ export class SessionActor {
   private releaseCheck: Promise<void> | undefined;
   private lastReleaseProbe: { key: string; checkedAt: number; attempts: number } | undefined;
   private lastStatusIdle = false;
+  private checkRunStop?: () => void;
+  private shuttingDown = false;
   private readonly traced: DispatchTrace | undefined;
   /** The phase last announced through `host.phaseChanged`. */
   private announcedPhase: SessionPhase = 'idle';
@@ -154,7 +156,7 @@ export class SessionActor {
       turnOutcomeRevisions: this.turnOutcomeRevisions,
       heardEnds: this.heardEnds,
       continuedTurns: this.continuedTurns,
-      isClosed: () => this.host.closed,
+      isClosed: () => this.host.closed || this.shuttingDown,
       isInterrupting: () => this.interrupting,
       traits: backendId => this.traits(backendId),
       requeueSteer: runId => this.requeueSteer(runId),
@@ -171,7 +173,7 @@ export class SessionActor {
       pendingTurnOutcomes: this.pendingTurnOutcomes,
       turnOutcomeRevisions: this.turnOutcomeRevisions,
       sessionId,
-      isClosed: () => this.host.closed,
+      isClosed: () => this.host.closed || this.shuttingDown,
       draining: () => this.host.draining(),
       workspaceReserved: session => this.host.workspaceReserved(session),
       workspaceBusy: () => this.host.workspaceBusy(),
@@ -190,6 +192,13 @@ export class SessionActor {
       openDelivery: (run, armed) => this.openDelivery(run, armed),
       recoverDelivery: (runId, initial, options, error) => this.recoverDelivery(runId, initial, options, error),
       observeSnapshot: (id, result) => this.observeSnapshot(id, result),
+      confirmationMs: this.options.confirmationMs ?? INPUT_CONFIRMATION_MS,
+      watchRunStopProgress: check => {
+        const unsubscribe = this.store.subscribe(sessionId, check);
+        this.checkRunStop = check;
+        return () => { this.checkRunStop = undefined; unsubscribe(); };
+      },
+      notifyStopChanged: () => this.host.phaseChanged?.(sessionId),
     };
   }
 
@@ -245,7 +254,7 @@ export class SessionActor {
     }
     if (this.host.closed) return;
     try { this.apply(message.sessionId, message.observation); }
-    finally { this.finish(false, sourceOf(message.observation)); }
+    finally { this.checkRunStop?.(); this.finish(false, sourceOf(message.observation)); }
   }
 
   private wake(): void {
@@ -287,6 +296,8 @@ export class SessionActor {
   }
 
   shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    this.checkRunStop?.();
     this.dropObserver();
     this.clearTimer();
     const pending: Array<Promise<unknown>> = [];
@@ -453,7 +464,7 @@ export class SessionActor {
   private scheduleTimer(runs: readonly Run[], checkedAt?: number, releaseAt?: number): void {
     if (this.host.closed || !this.attached()) { this.clearTimer(); return; }
     const idleWindow = () => this.options.idleReconcileMs ?? IDLE_RECONCILE_MS;
-    let at = nextLook({ runs, now: checkedAt ?? now(), intervalMs: this.options.intervalMs ?? 500, confirmationMs: this.options.confirmationMs ?? 30_000,
+    let at = nextLook({ runs, now: checkedAt ?? now(), intervalMs: this.options.intervalMs ?? 500, confirmationMs: this.options.confirmationMs ?? INPUT_CONFIRMATION_MS,
       elapsedSince: (since, at) => this.clock.elapsedSince(since, at),
       retryAt: id => this.nextAttempt.get(id) ?? 0, idleSince: id => this.idleSince.get(id), idleWindow, held: () => this.providerHold(runs) });
     if (releaseAt !== undefined && (at === undefined || releaseAt < at)) at = releaseAt;
@@ -494,7 +505,8 @@ export class SessionActor {
     const session = this.store.getSession(sessionId);
     return admission({
       runs, status,
-      sending: this.worker !== undefined, stopping: this.interrupting, recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId),
+      sending: this.worker !== undefined, stopping: this.interrupting,
+      recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId) || pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.host.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
       providerHold: this.native.dispatchHold?.(session),
@@ -723,6 +735,13 @@ export class SessionActor {
   private apply(sessionId: string, message: DispatchObservation): void {
     if (message.type === 'events' && message.events.some(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
       this.lastReleaseProbe = undefined;
+      if (!this.interruptionTask) {
+        const stopped = recoverableStreamedStops(this.store, sessionId).find(receipt => receipt.result === 'unconfirmed'
+          && receipt.request.turnId && message.events.some(event => isTurnOutcome(event) && event.nativeTurnId === receipt.request.turnId));
+        if (stopped) queueMicrotask(() => {
+          if (!this.interruptionTask && this.attached() && !this.host.closed) void this.resumeStop(stopped).catch(() => undefined);
+        });
+      }
     } else if (message.type === 'status') {
       if (pendingStopWrite(this.store, sessionId)) return;
       const idle = idleForRecovery(message.status);
@@ -744,13 +763,22 @@ export class SessionActor {
   cancel(sessionId: string, runId: string): Run {
     const run = this.store.getRun(runId);
     if (run.sessionId !== sessionId || !run.native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
-    const changed = this.store.transitionNativeRun(runId, ['queued', 'preparing'], { delivery: 'cancelled', stage: 'cancelled' }, { state: 'cancelled' });
+    const changed = retractRun(this.store, runId);
     if (!changed && !['cancelled', 'completed', 'failed'].includes(run.state)) throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
     this.pendingSteerOutcomes.delete(runId);
     return changed ?? run;
   }
 
+  acceptCancel(sessionId: string, runId: string, requestId: string, onAccepted: StopAccepted): Promise<Run | undefined> {
+    const run = this.store.getRun(runId);
+    if (run.sessionId !== sessionId || !run.native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
+    return beginInterrupt(this.ctrlDeps, sessionId, { runStop: { requestId, commandId: run.commandId }, onAccepted, queueOnly: true });
+  }
+
   async check(sessionId: string, runId: string): Promise<NativeRunRecovery> {
+    const stop = recoverableStreamedStops(this.store, sessionId).find(item =>
+      item.targets?.some(([id]) => id === runId) || item.runCommandId && this.store.getRun(runId).commandId === item.runCommandId);
+    if (stop && !this.interruptionTask) await this.resumeStop(stop).catch(() => undefined);
     const result = await checkRecovery(this.ctrlDeps, sessionId, runId);
     if (this.native.canReleaseAfterLaterTurn && awaitingLaterTurn(result.run)
       && !this.worker && !this.interrupting && !this.recoveryActive) {
@@ -772,24 +800,33 @@ export class SessionActor {
     return continueRecovery(this.ctrlDeps, sessionId, runId, queuedRunIds, () => this.worker !== undefined);
   }
 
-  interrupt(sessionId: string, stop?: NativeStopRequest): Promise<Run | undefined> {
-    return beginInterrupt(this.ctrlDeps, sessionId, { stop });
+  interrupt(sessionId: string, stop?: NativeStopRequest | NativeRunStopRequest, onAccepted?: StopAccepted): Promise<Run | undefined> {
+    return beginInterrupt(this.ctrlDeps, sessionId, stop && 'commandId' in stop ? { runStop: stop, onAccepted } : { stop, onAccepted });
+  }
+
+  resumeStop(receipt: StopReceipt): Promise<Run | undefined> {
+    const { operation, request, replacementRunId, replacementFingerprint, promotedRunId, runCommandId } = receipt;
+    return beginInterrupt(this.ctrlDeps, this.sessionId, {
+      ...(runCommandId ? { runStop: { commandId: runCommandId, requestId: request.requestId } } : { stop: request }),
+      ...(replacementRunId ? { commandId: operation, submit: () => this.store.getRun(replacementRunId) } : {}),
+      replacementFingerprint, promotedRunId, queueOnly: receipt.queueOnly,
+    });
   }
 
   interruptRun(sessionId: string, runId: string): Promise<void> {
     return beginRunInterrupt(this.ctrlDeps, sessionId, runId);
   }
 
-  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string): Promise<Run> {
+  interruptAndSend(sessionId: string, commandId: string, submit: () => Run, stop?: NativeStopRequest, replacementFingerprint?: string, onAccepted?: StopAccepted): Promise<Run> {
     if (!commandId || commandId.length > 200) return Promise.reject(new AppError('INVALID_COMMAND_ID', 'commandId must be a non-empty string up to 200 characters'));
     if (stop && !replacementFingerprint) return Promise.reject(new AppError('NATIVE_STOP_CONFLICT', 'The replacement message must keep its original identity', 409));
-    return beginInterrupt(this.ctrlDeps, sessionId, { commandId, submit, stop, replacementFingerprint }).then(run => {
+    return beginInterrupt(this.ctrlDeps, sessionId, { commandId, submit, stop, replacementFingerprint, onAccepted }).then(run => {
       if (!run) throw new AppError('NATIVE_INTERRUPT_SUBMISSION_FAILED', 'The turn stopped, but the follow-up message could not be queued', 500);
       return run;
     });
   }
 
-  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest): Promise<Run> {
+  sendQueuedNow(sessionId: string, runId: string, stop?: NativeStopRequest, onAccepted?: StopAccepted): Promise<Run> {
     const operationKey = `queued:${runId}`;
     const inFlight = this.interruptionTask;
     if (!stop && inFlight?.commandId === operationKey) {
@@ -804,8 +841,13 @@ export class SessionActor {
     catch (error) { return Promise.reject(error); }
     if (run.sessionId !== sessionId || !run.native) return Promise.reject(new AppError('RUN_NOT_FOUND', 'The message does not exist', 404));
     if (run.native.intent === 'steer') return Promise.reject(new AppError('STEER_ACTION_UNSUPPORTED', 'A steer message cannot interrupt and be sent as a new turn', 409));
-    if (run.native.stage === 'interrupt_followup' || Number.isFinite(run.native.timings?.promotedAt)) return Promise.resolve(run);
-    if (run.native.delivery !== 'queued' || run.state !== 'queued') {
+    if (onAccepted && stop && readStopReceipt(this.store, sessionId, stop)) {
+      return beginInterrupt(this.ctrlDeps, sessionId, { commandId: operationKey, submit: () => run, promotedRunId: runId, stop, onAccepted })
+        .then(result => result ?? run);
+    }
+    const promoted = run.native.stage === 'interrupt_followup' || Number.isFinite(run.native.timings?.promotedAt);
+    if (promoted && !onAccepted) return Promise.resolve(run);
+    if (promoted || run.native.delivery !== 'queued' || run.state !== 'queued') {
       return Promise.reject(new AppError('NATIVE_RUN_NOT_QUEUED', 'Only a message that is still queued can run now', 409));
     }
 
@@ -819,7 +861,7 @@ export class SessionActor {
       this.nextAttempt.delete(runId);
       return current;
     };
-    return beginInterrupt(this.ctrlDeps, sessionId, { commandId: operationKey, submit, promotedRunId: runId, stop }).then(promoted => {
+    return beginInterrupt(this.ctrlDeps, sessionId, { commandId: operationKey, submit, promotedRunId: runId, stop, onAccepted }).then(promoted => {
       if (!promoted) throw new AppError('NATIVE_INTERRUPT_SUBMISSION_FAILED', 'The turn stopped, but the queued message could not be promoted', 500);
       return promoted;
     });

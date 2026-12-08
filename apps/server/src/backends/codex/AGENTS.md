@@ -80,3 +80,4 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - 线程归属冲突、启动或恢复失败：`riffet logs --scope codex-recovery`。
 - 已结束回合的 token 数在下一条消息发出时变成带 `~` 的小数字、耗时长达数小时：`thread/resume` 之后 App Server 会重发上一回合的 `thread/tokenUsage/updated`（见 `fixtures/app-server/*/resume.jsonl`）。`metering.ts#noteTurnUsage` 只计入正在计量的回合，不为它新建计量。
 - 协议层的问题：`pnpm record codex <场景>` 在临时项目里复现，录制数据包含运行时与 CLI 之间的每一条消息。
+- 刚收到 `turn/start` 应答时，`turn/interrupt` 可能返回 `-32600 no active turn to interrupt`。有具名目标的停止会在原确认窗口内重试这一条明确拒绝，每次写入前重新核对目标回合和终端租约。

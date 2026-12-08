@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web can stop a message as soon as it is sent, including the first message in a new conversation. Stop acts without a preliminary status request, and the conversation shows the result on the original message.
 - Idle Claude Code conversations do less background work. Repairing old turn records leaves new messages and responses free to come through.
 - Claude Code queued messages and settings can proceed after the terminal has been idle for a while and the previous request has no recorded outcome. Queued messages also get a brief grace period while the prompt settles.
 - Claude Code messages queued behind background task notifications keep the correct delivery receipt. When a new prompt takes over before Claude records the previous turn’s outcome, that request shows as Unconfirmed.

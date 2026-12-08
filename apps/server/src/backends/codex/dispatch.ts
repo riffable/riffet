@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { realpath } from 'node:fs/promises';
 import type { NativeInteraction, NativeRunConfig, NativeStatus, NativeTurnTarget, Project, Run } from '../../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection } from '../shared/model-selection.js';
 import { AppError } from '../../errors.js';
@@ -536,7 +537,7 @@ export class CodexDispatch {
     pending.reject(new Error('The native command receipt is unconfirmed.'));
   }
 
-  async interrupt(targetTurnId?: string, targetThreadId = this.ctx.threadId()): Promise<void> {
+  async interrupt(targetTurnId?: string, targetThreadId = this.ctx.threadId(), beforeWrite?: () => void): Promise<void> {
     this.ctx.connection.assertWritable();
     const runs = this.ctx.host.listRuns?.(this.ctx.sessionId);
     const unresolved = (run: Run) => run.native && !run.native.nativeTurnId
@@ -569,6 +570,7 @@ export class CodexDispatch {
     if (!turnId || !targetThreadId) return;
     const waiterId = this.ctx.scopedRequestId(targetThreadId, turnId);
     const { completed, release } = this.ctx.turns.waitForCompletion(waiterId);
+    let ended = false;
     let rejectTimeout!: (error: Error) => void;
     const timeoutReached = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
     const timeout = setTimeout(() => {
@@ -576,12 +578,25 @@ export class CodexDispatch {
       rejectTimeout(new Error(`${this.ctx.flavor.label} acknowledged interruption but did not confirm the turn stopped.`));
     }, 15_000);
     timeout.unref();
+    const sendInterrupt = async () => {
+      while (!ended) {
+        beforeWrite?.();
+        try {
+          await this.ctx.connection.requireTransport().request('turn/interrupt', { threadId: targetThreadId, turnId });
+          return await completed;
+        } catch (error) {
+          // turn/start can acknowledge a turn before App Server makes it interruptible.
+          // Retry only the explicit pre-write refusal, with the original target guard.
+          if (!beforeWrite || !(error instanceof Error) || error.message !== 'no active turn to interrupt'
+            || !('rpcCode' in error) || error.rpcCode !== -32600) throw error;
+          await new Promise(resolve => setTimeout(resolve, SERVER_BUDGET.backgroundBusyRetryMs));
+        }
+      }
+    };
     try {
-      await Promise.race([
-        this.ctx.connection.requireTransport().request('turn/interrupt', { threadId: targetThreadId, turnId }).then(() => completed),
-        timeoutReached,
-      ]);
+      await Promise.race([sendInterrupt(), completed, timeoutReached]);
     } finally {
+      ended = true;
       clearTimeout(timeout);
       release();
     }

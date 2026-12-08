@@ -390,6 +390,11 @@ export const SessionControlSnapshotSchema = z.object({
   revision: z.number(),
   runtime: ControlRuntimeSchema,
   activeTurn: ActiveTurnStateSchema.nullable(),
+  stops: z.array(z.object({
+    requestId: z.string(), state: z.enum(['pending', 'stopped', 'input_retracted', 'already_ended', 'unconfirmed', 'rejected']),
+    commandId: z.string().optional(), runId: z.string().optional(), turnId: z.string().optional(), replacementRunId: z.string().optional(),
+  })).readonly().optional(),
+  terminalBinding: z.object({ terminalId: z.string(), terminalEpoch: z.number() }).optional(),
   inbox: z.array(InboxEntrySchema),
   held: QueueHeldSchema.optional(),
   capabilities: z.object({ canStop: z.boolean(), canSteer: z.boolean(), canSendNow: z.boolean() }),

@@ -173,6 +173,9 @@ class ContractFixtureTest {
         ".native.slashCommand",
         ".native.previousTurnIds",
         ".native.inputEntry",
+        // Web opts into streamed stops. The phone still uses the synchronous stop API.
+        ".control.stops",
+        ".control.terminalBinding",
     )
 
     /**
@@ -191,6 +194,7 @@ class ContractFixtureTest {
     private val UNMODELLED_CONTRACTS = mapOf(
         "NativeRunRecovery" to "Modelled in :client (`Dtos.kt`), not in :contracts, so this module cannot decode it; no fixture test in :client covers it.",
         "NativeStopRequest" to "Request body; the phone builds it from `:client`'s own `NativeStopRequest` (`Dtos.kt`), which :contracts does not see.",
+        "NativeRunStopRequest" to "Request body for Web's streamed stop API. The phone keeps sending NativeStopRequest.",
         "NativeRuntimeActionRequest" to "Request body; the phone sends it as an ad-hoc JSON object in `RiffetApi.nativeRuntimeAction` and has no DTO.",
         "DeviceInfo" to "`GET /api/devices` entries; the phone reads them as `PublicDevice` in :client (`Dtos.kt`), which :contracts does not see.",
         "DeviceCallReceipt" to "Response to the result POST of a device call; the phone discards the body (`RiffetApiDevices.kt`).",

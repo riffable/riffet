@@ -15,7 +15,7 @@ import type {
   ChannelAccessDecision, ChannelChat, ChannelChatInput, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
   ExtensionContext, ExtensionInventory, ExtensionDetail, ExtensionDocument, ExtensionManagementCapabilities, ExtensionActionRequest,
   ExtensionActionResult, ExtensionRuntimeReport, NativeBackendUsage, OwnerAvatarGenerateRequest, OwnerAvatarStyle, OwnerAvatarUpload,
-  OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunRecovery, AgentCall,
+  OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunStopRequest, NativeRunRecovery, AgentCall,
   NativeSlashCatalog, ApprovalMode, AppSettings, AppSettingsUpdate, AuxiliaryModelOption, AuxiliaryModelPurpose, AuxiliaryModelRef,
   HandoffDraft, DiscussionCreateRequest, Attachment, AttemptComparison, AttemptGroup, BranchInfo, Checkpoint, CheckpointChange, ConfigFile,
   FileEntry, FilePreview, FileVersion, FileDeletion, FolderFavorite, FolderFavoritesResponse, PluginDefaultsUpdate, PluginDescriptor,
@@ -185,13 +185,13 @@ export interface ForkSessionResult { session: Session; run?: Run; project?: Proj
 let sessionReferencesSupported: boolean | undefined;
 
 /** Replays the persisted action exactly, including after a reload or a lost HTTP response. */
-export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string): Promise<Run> {
+export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string, streamedStop = false): Promise<Run> {
   if (entry.invalidReason) return Promise.reject(new Error(entry.invalidReason));
   if (isSteerEntry(entry)) {
     const input = nativeSteerInput(entry);
     return entry.sourceRunId ? api.steerQueuedNativeRun(entry.sessionId, entry.sourceRunId, { commandId: input.commandId, target: input.target }) : api.nativeSteer(entry.sessionId, input);
   }
-  return entry.mode === 'interrupt' ? api.nativeInterruptAndSend(entry.sessionId, entry.body) : api.nativeSend(entry.sessionId, entry.body, workbenchConnectionId);
+  return entry.mode === 'interrupt' ? api.nativeInterruptAndSend(entry.sessionId, entry.body, streamedStop) : api.nativeSend(entry.sessionId, entry.body, workbenchConnectionId);
 }
 
 export interface MergeOptions { strategy?: 'merge' | 'squash'; message?: string; commitPending?: string; removeWorktree?: boolean; cleanup?: 'keep' | 'archive' | 'remove' }
@@ -340,12 +340,12 @@ export const api = {
   nativeSteer: (id: string, body: NativeSteerInput) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/steer`, json('POST', body))),
   nativeSend: (id: string, body: NativeMessageInput, workbenchConnectionId?: string) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/send`, workbenchPost(body, workbenchConnectionId))),
   /** Confirms a live CLI interrupt and accepts this follow-up before releasing the dispatch queue. */
-  nativeInterruptAndSend: (id: string, body: NativeMessageInput) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/interrupt-and-send`, json('POST', body))),
-  sendQueuedNativeRunNow: (id: string, runId: string, stop: NativeStopRequest) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/send-now`, json('POST', { stop })),
+  nativeInterruptAndSend: (id: string, body: NativeMessageInput, streamed = false) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/interrupt-and-send${streamed ? '?delivery=stream' : ''}`, json('POST', body))),
+  sendQueuedNativeRunNow: (id: string, runId: string, stop: NativeStopRequest, streamed = false) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/send-now${streamed ? '?delivery=stream' : ''}`, json('POST', { stop })),
   nativePrewarm: (body: { projectId: string; backendId?: NativeBackendId; backendProfileId?: string; model?: string; mode?: string; approval?: string; claimId?: string }) => request<{ state: string; reason?: string; claimId?: string }>(serverPath('/api/native/prewarm', serverOfObject(body.projectId)), json('POST', body)).then((answer) => { if (answer.claimId) locate([answer.claimId], serverOfObject(body.projectId)); return answer; }),
   // `keepalive` lets it leave with a closing page.
   nativePrewarmRelease: (body: { backendId?: NativeBackendId; claimId: string }) => request<void>(serverPath('/api/native/prewarm/release', serverOfObject(body.claimId)), { ...json('POST', body), keepalive: true }),
-  cancelNativeRun: (id: string, runId: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/cancel`, json('POST')),
+  cancelNativeRun: (id: string, runId: string, requestId?: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/cancel${requestId ? '?delivery=stream' : ''}`, json('POST', requestId ? { requestId } : undefined)),
   checkNativeRun: (id: string, runId: string) => request<NativeRunRecovery>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/check`, json('POST')),
   resolveNativeRun: (id: string, runId: string, queuedRunIds: string[]) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/resolve`, json('POST', { outcome: 'continue', queuedRunIds })),
   /** Conversation search: questions from the stored runs, answers from the server's message index. */
@@ -369,7 +369,7 @@ export const api = {
   nativeSetModel: (id: string, model: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/model`, json('POST', { model })),
   /** Continues the conversation on another provider that shares its native session (`continuations`), with one of its models. */
   nativeSwitchProfile: (id: string, backendProfileId: string, model: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/configure`, json('POST', { backendProfileId, model })),
-  cancelSession: (id: string, body?: NativeStopRequest) => request<{ interrupted: boolean; run?: Run }>(`/api/sessions/${encodeURIComponent(id)}/cancel`, json('POST', body)),
+  cancelSession: (id: string, body?: NativeStopRequest | NativeRunStopRequest, streamed = false) => request<{ interrupted?: boolean; accepted?: boolean; run?: Run }>(`/api/sessions/${encodeURIComponent(id)}/cancel${streamed ? '?delivery=stream' : ''}`, json('POST', body)),
   deleteRun: (id: string, runId: string) => request<void>(`/api/sessions/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
   events: (id: string, after = 0) => request<WorkbenchEvent[]>(`/api/sessions/${encodeURIComponent(id)}/events?after=${after}`),
   runs: (id: string, commandId?: string) => request<Run[]>(`/api/sessions/${encodeURIComponent(id)}/runs${commandId ? `?commandId=${encodeURIComponent(commandId)}` : ''}`),

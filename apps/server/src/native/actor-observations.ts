@@ -167,13 +167,15 @@ export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: 
   return released;
 }
 
+export const INPUT_CONFIRMATION_MS = 30_000;
+
 export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[], at = now()): void {
   for (const run of runs) {
     if (run.native?.queueReleasedAt) continue;
     if (run.native?.delivery === 'observed' && typeof deps.native.status === 'function') {
       applyObservation(deps, run.sessionId, { type: 'status', status: deps.native.status(run.sessionId) });
     }
-    if (run.native?.delivery === 'input_sent' && (deps.options.clock ?? wallClock).elapsedSince(run.native.timings?.inputSentAt ?? at, at) > (deps.options.confirmationMs ?? 30_000)) {
+    if (run.native?.delivery === 'input_sent' && (deps.options.clock ?? wallClock).elapsedSince(run.native.timings?.inputSentAt ?? at, at) > (deps.options.confirmationMs ?? INPUT_CONFIRMATION_MS)) {
       const terminal = matchingTerminal(deps.store, run);
       const session = deps.store.getSession(run.sessionId);
       const linkedProtocol = deps.adapter.hasDriverSend() && run.native.nativeSessionId
@@ -291,7 +293,8 @@ export const turnChain = (run: Run): string[] =>
 /** The user stopped one of these turns: its end is the user's, and no later evidence reopens it. */
 function stoppedTurn(deps: ActorObservationDeps, sessionId: string, nativeSessionId: string, turnIds: readonly string[]): boolean {
   return Object.values(deps.store.getSetting<Record<string, StopReceipt>>(`native-stops:${sessionId}`, {}))
-    .some(receipt => receipt.request.nativeSessionId === nativeSessionId && receipt.request.turnId !== undefined && turnIds.includes(receipt.request.turnId));
+    .some(receipt => (!receipt.streamed || receipt.attempted && receipt.result !== 'rejected')
+      && receipt.request.nativeSessionId === nativeSessionId && receipt.request.turnId !== undefined && turnIds.includes(receipt.request.turnId));
 }
 
 /**
@@ -378,8 +381,9 @@ function reopenNamedTurn(deps: ActorObservationDeps, sessionId: string, status: 
   if (deps.store.getSession(sessionId).nativeSessionId !== target.nativeSessionId) return;
   for (const run of deps.store.findRunsByNativeTurn(sessionId, target.nativeSessionId, target.turnId)) {
     if (target.ownerRunId && target.ownerRunId !== run.id) continue;
+    if (!reopenable(run, ['turn_outcome_unknown'])) continue;
     if (stoppedTurn(deps, sessionId, target.nativeSessionId, turnChain(run))) continue;
-    if (reopenable(run, ['turn_outcome_unknown']) && !overtaken(deps, run)) reopen(deps, run);
+    if (!overtaken(deps, run)) reopen(deps, run);
   }
 }
 

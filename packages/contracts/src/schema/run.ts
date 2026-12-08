@@ -146,3 +146,6 @@ export const NativeStopRequestSchema = z.object({
   turnId: z.string().min(1).max(500).optional(), terminalId: z.string().min(1).max(200).optional(),
   terminalEpoch: z.number().int().nonnegative().optional(),
 });
+export const NativeRunStopRequestSchema = z.object({
+  requestId: z.string().min(1).max(200), commandId: z.string().min(1).max(100),
+});

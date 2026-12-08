@@ -16,6 +16,8 @@ export interface ControlSnapshotInput {
   capabilities?: { supportsInterrupt?: boolean; supportsTargetedStop?: boolean; supportsSteer?: boolean };
   /** `NativeDispatcher.taken`: the queued run a worker has taken up and not moved on yet. */
   taken?: string;
+  stops?: SessionControlSnapshot['stops'];
+  terminalBinding?: SessionControlSnapshot['terminalBinding'];
 }
 
 const OPEN_DELIVERY = new Set<NativeRunDetails['delivery']>(['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain']);
@@ -216,6 +218,8 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     revision,
     runtime: runtimeOf(status),
     activeTurn,
+    ...(input.stops ? { stops: input.stops } : {}),
+    ...(input.terminalBinding ? { terminalBinding: input.terminalBinding } : {}),
     inbox,
     ...(queue.held ? { held: queue.held } : {}),
     capabilities: {

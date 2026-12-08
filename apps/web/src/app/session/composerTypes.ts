@@ -148,6 +148,7 @@ export interface ComposerProps {
   running?: boolean;
   onStop?: () => void;
   stopping?: boolean;
+  stopWhileSubmitting?: boolean;
   stopDisabled?: boolean;
   /** Background agents still working while the main turn is idle. */
   backgroundCount?: number;

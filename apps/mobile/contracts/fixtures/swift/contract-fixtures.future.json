@@ -5546,6 +5546,11 @@
     "terminalEpoch": 1,
     "futureField": 4
   },
+  "NativeRunStopRequest": {
+    "requestId": "text",
+    "commandId": "text",
+    "futureField": 4
+  },
   "NativeRuntimeActionRequest": {
     "action": "text",
     "revision": "text",
@@ -6165,6 +6170,22 @@
         "startedAt": "text",
         "canStop": true,
         "canSteer": true,
+        "futureField": 4
+      },
+      "stops": [
+        {
+          "requestId": "text",
+          "state": "pending",
+          "commandId": "text",
+          "runId": "text",
+          "turnId": "text",
+          "replacementRunId": "text",
+          "futureField": 4
+        }
+      ],
+      "terminalBinding": {
+        "terminalId": "text",
+        "terminalEpoch": 1,
         "futureField": 4
       },
       "inbox": [
@@ -7403,6 +7424,22 @@
         "startedAt": "text",
         "canStop": true,
         "canSteer": true,
+        "futureField": 4
+      },
+      "stops": [
+        {
+          "requestId": "text",
+          "state": "pending",
+          "commandId": "text",
+          "runId": "text",
+          "turnId": "text",
+          "replacementRunId": "text",
+          "futureField": 4
+        }
+      ],
+      "terminalBinding": {
+        "terminalId": "text",
+        "terminalEpoch": 1,
         "futureField": 4
       },
       "inbox": [
@@ -10527,6 +10564,20 @@
         "startedAt": "text",
         "canStop": true,
         "canSteer": true
+      },
+      "stops": [
+        {
+          "requestId": "text",
+          "state": "pending",
+          "commandId": "text",
+          "runId": "text",
+          "turnId": "text",
+          "replacementRunId": "text"
+        }
+      ],
+      "terminalBinding": {
+        "terminalId": "text",
+        "terminalEpoch": 1
       },
       "inbox": [
         {

@@ -201,7 +201,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const offered = useSessionViews({ hasProject: Boolean(session.projectId), hasSession: true, projectSystem, capabilities: NO_CAPABILITIES });
   const hostView = chosenView === 'chat' || chosenView === 'terminal';
   const view = !hostView && (mobileViewport || !offered.some((entry) => entry.id === chosenView)) || !mobileViewport && prefs.hidden.includes(chosenView) ? 'chat' : chosenView;
-  const native = useSessionSync(session, { onSessionChanged, onError, notificationsEnabled, initialRun }, view === 'chat');
+  const native = useSessionSync(session, { onSessionChanged, onError, notificationsEnabled, initialRun, capabilities: backendCapabilities }, view === 'chat');
   const marks = useSessionMarks(session.id, native.history?.generation);
   const discuss = useCallback((source: DiscussionSource) => {
     setDiscussionRequest(undefined);
@@ -590,6 +590,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     </div>
   );
 
+  const canStopStartingRun = native.mayStopStartingRun && backendCapabilities?.supportsInterrupt !== false
+    && backendCapabilities?.supportsTargetedStop !== false;
+  const canStopLive = native.control
+    ? native.control.activeTurn?.canStop || backgroundCount > 0 && backendCapabilities?.supportsInterrupt
+    : backendCapabilities?.supportsInterrupt;
+
   /** What the chat view's composer and the one a session view draws in place both take: one draft, one way of sending. */
   const composerProps: ComposerProps = {
     feedback: steerUnavailable ? <>
@@ -631,9 +637,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     onReferencesChange: onReferencesChange,
     running: working,
     backgroundCount: backgroundCount,
-    onStop: (native.control ? native.control.activeTurn?.canStop || (backgroundCount > 0 && Boolean(backendCapabilities?.supportsInterrupt)) : backendCapabilities?.supportsInterrupt) ? stop : undefined,
+    onStop: canStopStartingRun || canStopLive || native.interrupting ? stop : undefined,
+    stopWhileSubmitting: canStopStartingRun,
     stopping: native.interrupting,
-    stopDisabled: archived || !live || (native.control ? !(native.control.activeTurn?.canStop || (backgroundCount > 0 && Boolean(backendCapabilities?.supportsInterrupt))) : !backendCapabilities?.supportsInterrupt) || starting || native.sending || native.interrupting,
+    stopDisabled: archived || held || native.interrupting || (!canStopStartingRun && (!canStopLive || !live && !native.status.activeTurn)),
     submitIntent: submitIntent,
     onSubmit: submit,
     ...(sendLaterEnabled && !archived ? { onSendLater: sendLater } : {}),

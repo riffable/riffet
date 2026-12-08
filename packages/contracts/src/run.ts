@@ -31,6 +31,8 @@ export interface NativeStopRequest {
   requestId: string; nativeSessionId: string; turnId?: string;
   terminalId?: string; terminalEpoch?: number;
 }
+/** A Stop for a submitted main message whose provider turn may not yet be known. */
+export interface NativeRunStopRequest { requestId: string; commandId: string; }
 export interface NativeRunRecovery { run: Run; canContinue: boolean; queuedRunIds: string[]; }
 /** Config values keep the selected backend's own vocabulary and semantics. */
 export interface NativeRunConfig { model?: string; mode: string; approval?: string; }

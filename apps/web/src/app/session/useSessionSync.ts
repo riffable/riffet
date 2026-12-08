@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@lingui/core/macro';
-import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
+import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
 import { api, listNativeSendRequests, removeNativeSendRequest } from '@/lib/api';
 import { createStore, useStore } from '@/lib/store';
 import { confirmSessionGone } from '@/lib/session-deletion';
@@ -13,7 +13,7 @@ import { SessionSync, type SessionSyncState } from '@/sync/session';
 import type { TimelineItem } from './model';
 import type { Turn } from './TurnRail';
 import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCopies, snapshotWithLocalOutbox } from './nativeOutbox';
-import { useNativeRunCommands } from './nativeRunCommands';
+import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
 import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { NativeJobStore, SubagentStore } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
@@ -25,6 +25,7 @@ interface Options {
   onError: (message: string) => void;
   notificationsEnabled: boolean;
   initialRun?: Run;
+  capabilities?: NativeBackendCapabilities;
   /** Where the frames come from and where the window is kept; the transcript replay passes its own, the page the browser's. */
   source?: { transport: SyncTransport; cache?: SyncCache };
 }
@@ -205,7 +206,7 @@ const syncedSeeds = new WeakSet<Run>();
  * items; status, runs, context and metrics come only from control frames. Sending, steering and
  * interactions are the same requests as before (`nativeRunCommands.ts`).
  */
-export function useSessionSync(session: Session, { onSessionChanged, onError, notificationsEnabled, initialRun, source }: Options, chatActive = true) {
+export function useSessionSync(session: Session, { onSessionChanged, onError, notificationsEnabled, initialRun, capabilities, source }: Options, chatActive = true) {
   const firstInitialRun = useRef(initialRun);
   const seedFor = (sessionId: string) => (firstInitialRun.current?.sessionId === sessionId ? firstInitialRun.current : undefined);
   const [store] = useState(() => createNativeSessionStore(snapshotWithLocalOutbox(session, [], seedFor(session.id))));
@@ -639,7 +640,9 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   const loadPlace = useCallback(async (pos: number, signal?: AbortSignal) => (await engine.current?.jump(pos, signal)) === 'progress', []);
   const controlNow = useRef(synced.control);
   controlNow.current = synced.control;
-  const commands = useNativeRunCommands({ session, store, tracking, latest, control: controlNow });
+  const commands = useNativeRunCommands({ session, store, tracking, latest, control: controlNow, connected: state.connected, capabilities });
+  const mayStopStartingRun = useMemo(() => Boolean(startingStopRun(runs, state.status, synced.control, seed)),
+    [runs, state.status, synced.control, seed]);
 
   const respondInteraction = useCallback(async (_interaction: NativeInteraction, response: NativeInteractionResponse): Promise<NativeInteractionResult> => {
     const sync = engine.current;
@@ -685,6 +688,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   return {
     ...state, control: synced.control, loaded, timelineVersion, resetVersion: synced.resetVersion, store, timeline, turns, turnsVersion, turnStatusByTurn,
     inlineRun, hasUnknownSubmission, hasUncertainSubmission, subagents, jobs, retryConnection,
+    mayStopStartingRun, interrupting: state.interrupting || synced.control?.stops?.some(item => item.state === 'pending') === true,
     loadOlder, ...commands, respondInteraction, syncInteraction, ...extras,
   };
 }

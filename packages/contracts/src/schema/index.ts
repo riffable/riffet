@@ -53,6 +53,7 @@ export const CONTRACTS = {
   RunState: frame(run.RunStateSchema),
   NativeRunRecovery: frame(run.NativeRunRecoverySchema),
   NativeStopRequest: request(run.NativeStopRequestSchema),
+  NativeRunStopRequest: request(run.NativeRunStopRequestSchema),
   NativeRuntimeActionRequest: request(sync.NativeRuntimeActionRequestSchema),
   SyncFrame: frame(sync.SyncFrameSchema),
   TimelineRow: frame(sync.TimelineRowSchema),

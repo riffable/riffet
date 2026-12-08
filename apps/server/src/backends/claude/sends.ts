@@ -339,21 +339,22 @@ export class ClaudeSends {
    * `boxRequired`: the caller takes an empty box as proof that the CLI dropped a message, so a box that
    * cannot be read is no proof of anything.
    */
-  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest, stopping?: NativeTurnTarget): Promise<string | undefined> {
+  async clearOwnInput(terminalId: string, boxRequired = false, expectedStop?: NativeStopRequest, stopping?: NativeTurnTarget,
+    restoredPromptId?: string): Promise<string | undefined> {
     if (!this.recentSends.length && !boxRequired) return;
-    const cleared = await this.deps.composer.interact(terminalId, async control => {
+    const send = await this.deps.composer.interact(terminalId, async control => {
       const terminal = await this.deps.host.terminal.get(terminalId);
       const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
       const surface = this.deps.inspect(frame, terminal);
-      if (!frame || !admit({ op: 'clear_input', surface }).allow) {
+      const restored = frame && restoredPromptId ? this.restoredInput(frame, terminal, restoredPromptId) : undefined;
+      if (!frame || !admit({ op: 'clear_input', surface }).allow && !(restored && surface.kind === 'composer' && surface.foreground !== 'busy')) {
         if (boxRequired) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code input box could not be read', 409);
-        return [];
+        return undefined;
       }
-      const held = this.recentSends.filter(send => this.deps.inspect(frame, terminal, { expectedOwnedText: send.text }).draftKind === 'ownedDraft');
-      const earlier = held.at(-1);
+      const earlier = restoredPromptId ? restored : this.recentSends.findLast(send => this.deps.composer.ownsDraft(frame, terminal, send.text));
       if (!earlier) {
         if (boxRequired && surface.draft) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code still shows a draft in its input box', 409);
-        return [];
+        return undefined;
       }
       const after = await this.deps.composer.wipeComposer(control, terminal, earlier.text,
         expectedStop ? () => this.deps.assertExpectedStop(expectedStop, terminalId, true, stopping) : undefined);
@@ -361,12 +362,17 @@ export class ClaudeSends {
       if (!after || cleared.keyboard !== 'main_composer' || cleared.draftKind !== 'empty' && cleared.draftKind !== 'placeholder') {
         throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not clear its input box', 409);
       }
-      return held;
+      return earlier;
     });
-    const send = cleared.at(-1);
-    if (!send || send.promptSeen || this.closedCommands.has(send.commandId)) return undefined;
+    if (!send || restoredPromptId || send.promptSeen || this.closedCommands.has(send.commandId)) return undefined;
     this.emitRunTerminal('run_cancelled', { commandId: send.commandId, runId: send.runId }, undefined, 'The message was cleared from the Claude Code input box before it was submitted.');
     return send.commandId;
+  }
+
+  restoredInput(frame: TerminalSurfaceFrame, terminal: TerminalInfo, promptId: string): PendingSend | undefined {
+    const commandId = this.activeWebTurn?.promptId === promptId ? this.activeWebTurn.commandId : undefined;
+    const send = this.recentSends.findLast(item => item.promptId === promptId || item.commandId === commandId);
+    return send && this.deps.composer.ownsDraft(frame, terminal, send.text) ? send : undefined;
   }
 
   /**

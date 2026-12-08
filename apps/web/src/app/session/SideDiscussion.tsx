@@ -456,6 +456,8 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
         onExpandRow={native.expandRow}
         onRetryNativeRun={native.retryNativeRun}
         onCheckNativeRun={native.checkNativeRun}
+        onContinueNativeRun={native.continueNativeRun}
+        nativeRecoveries={native.recoveries}
         onCancelNativeRun={native.cancelNativeRun}
         onRestoreNativeRun={async run => {
           const restoredRun = await native.recoverNativeRun(run);
@@ -495,8 +497,10 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
         mobileSettingsLabel={parseSelection(session.model).model.split(':').slice(2).join(':')}
         running={working}
         onStop={() => void native.cancel()}
+        stopWhileSubmitting={native.mayStopStartingRun}
         stopping={stopping}
-        stopDisabled={stopping || native.sending || !native.connected}
+        stopDisabled={stopping || Boolean(session.archivedAt) || native.statusKnown && !native.connected
+          || !native.mayStopStartingRun && (native.control ? activeTurn?.canStop !== true : native.status.phase !== 'busy' && native.status.phase !== 'attention')}
         submitDisabled={working || switchingModel || !native.connected || native.hasUnknownSubmission || Boolean(session.archivedAt)}
         restoreDraft={restoreDraft}
         onSubmit={async (prompt, attachments, references, onStored) => { setError(''); return native.send(prompt, attachments, references, onStored); }}

@@ -13,6 +13,7 @@ export function nativeDeliveryStatus(run: Run, stopShown = true, hasTurnOutput =
   const native = run.native;
   const isSteer = native.intent === 'steer';
   const received = (!isSteer && (hasTurnOutput || run.state === 'running')) || hasNativeInputReceipt(run);
+  if (native.stage === 'stop_unconfirmed') return received ? 'outcome_unknown' : 'unconfirmed';
   switch (native.delivery) {
     case 'queued': return received ? '' : 'sending';
     case 'preparing': return received ? '' : native.stage === 'resuming' ? 'resuming' : 'sending';
