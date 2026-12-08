@@ -126,7 +126,7 @@ Web 在 `/cancel`、`runs/:runId/cancel`、`interrupt-and-send` 和 `send-now` �
 
 a「未被 CLI 记录」的判定由后端驱动给出（Cursor：store 和 live tap 都没有 a 的 request id，而下一个回合已开始）。
 
-现状（P3 核对）：仓库内没有后端声明 `sendsNow`，「直接发送」都走 `actor-interrupt.ts#performInterrupt` 的先停后发：停止确认后结算 a（`settleInterrupted`）并写 `meta.turn_ended(interrupted)`（`endInterruptedTurns`），b 回到队列再按普通发送写入，与上表一致。声明 `sendsNow` 的插件走原子替换，旧回合要等到 b 带新回合 ID 的回执才结算，否则报 `NATIVE_STOP_UNCONFIRMED`。b 的证据从它自己的写入开始收集（§4.4）。
+现状（P3 核对）：仓库内没有后端声明 `sendsNow`，「直接发送」都走 `actor-interrupt-execution.ts#performInterrupt` 的先停后发：停止确认后结算 a（`settleInterrupted`）并写 `meta.turn_ended(interrupted)`（`endInterruptedTurns`），b 回到队列再按普通发送写入，与上表一致。声明 `sendsNow` 的插件走原子替换，旧回合要等到 b 带新回合 ID 的回执才结算，否则报 `NATIVE_STOP_UNCONFIRMED`。b 的证据从它自己的写入开始收集（§4.4）。
 
 ### 4.6 Cursor 的回合信号
 
