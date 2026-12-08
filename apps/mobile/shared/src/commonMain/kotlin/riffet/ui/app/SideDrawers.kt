@@ -9,6 +9,7 @@ import riffet.ui.design.MaterialRole
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.riffetMaterial
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,7 +86,7 @@ private val DrawerEaseOut = CubicBezierEasing(0.18f, 0.72f, 0.32f, 1f)
 /**
  * The workbench's two side panels: navigation on the left and session details on the right. The
  * phone page moves beside the panel; expanded and physically split windows keep their panes still.
- * Each style supplies its own sheet surface; the right sheet mirrors the left sheet's corners.
+ * Each style supplies its own sheet surface; both sheets are square and meet the page without a drawn edge.
  *
  * The drawers are the outermost of the workbench's swipe surfaces (`riffet.ui.gesture`): they get a
  * swipe only when nothing inside took it. So a rightward swipe opens the left drawer where no tab lies
@@ -335,7 +335,6 @@ private fun FollowFlag(progress: DrawerProgress, open: Boolean, motion: riffet.u
 @Composable
 private fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: () -> Unit, navigation: Boolean = false, content: @Composable () -> Unit) {
     val colors = LocalRiffetColors.current
-    val style = LocalInterfaceStyle.current
     val surface = LocalRiffetSurfaces.current
     // The navigation drawer sits at the left edge, the details at the right: each keeps clear of
     // a landscape navigation bar or cutout on its own side only.
@@ -357,10 +356,9 @@ private fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: () -> Unit, na
         paneTitle = title
         dismiss { onDismiss(); true }
     }
+    // Square, and no edge drawn between panel and page: the two meet where their colours change.
+    val shape = RectangleShape
     if (LocalInterfaceStyle.current.components.lists.grouped) {
-        val radius = style.groupRadius
-        val shape = if (navigation) RoundedCornerShape(topEnd = radius, bottomEnd = radius)
-            else RoundedCornerShape(topStart = radius, bottomStart = radius)
         Box(
             modifier.width(width).fillMaxHeight().then(described)
                 .clip(shape)
@@ -378,8 +376,7 @@ private fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: () -> Unit, na
         return
     }
     ModalDrawerSheet(
-        drawerShape = if (navigation) RoundedCornerShape(topEnd = style.metrics.groupRadius, bottomEnd = style.metrics.groupRadius)
-            else RoundedCornerShape(topStart = style.metrics.groupRadius, bottomStart = style.metrics.groupRadius),
+        drawerShape = shape,
         drawerContainerColor = Color.Transparent,
         drawerTonalElevation = 0.dp,
         drawerContentColor = colors.fg,
@@ -388,9 +385,7 @@ private fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: () -> Unit, na
     ) {
         Box(Modifier.fillMaxSize()) {
             // Keep the effect on an empty sibling: cards and controls draw above its output.
-            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR,
-                if (navigation) RoundedCornerShape(topEnd = style.metrics.groupRadius, bottomEnd = style.metrics.groupRadius)
-                else RoundedCornerShape(topStart = style.metrics.groupRadius, bottomStart = style.metrics.groupRadius), base))
+            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR, shape, base))
             RiffetMaterialContent(baseBackground = base) {
                 Box(Modifier.fillMaxSize().padding(padding)) { riffet.ui.design.GroupedSurfaces(inset) }
             }

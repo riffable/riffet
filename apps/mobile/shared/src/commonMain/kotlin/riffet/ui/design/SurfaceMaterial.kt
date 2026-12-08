@@ -422,8 +422,9 @@ internal fun Modifier.riffetMaterial(
     val base = clip(shape).then(if (continuous) Modifier else Modifier.background(
         if (role == MaterialRole.COMPOSER) tintBase else background, shape))
     // Edge-to-edge chrome is one continuous backdrop, not a glass object with a rectangular rim.
-    // Optical edges belong to bounded objects such as the navigation island and picker shells.
-    if (environment.material == SurfaceMaterial.FROSTED || continuous) {
+    // Optical edges belong to bounded objects such as the navigation island and picker shells. The side panels run
+    // the screen's height beside the page, so they take no rim either: its outline read as a line between the two.
+    if (environment.material == SurfaceMaterial.FROSTED || continuous || role == MaterialRole.SIDEBAR) {
         val fadeHeight = with(LocalDensity.current) { ChromeEdgeFade.toPx() }
         val edgeFade = remember(role, fadeHeight) {
             if (continuous) object : ShaderBrush() {

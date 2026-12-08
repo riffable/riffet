@@ -1714,3 +1714,9 @@
   - `session/SessionDetailsPane.kt`、`team/MemberPane.kt`；
   - `design/Groups.kt`（`GroupRow` 的长按）。
 - **范围**：Android。iPhone 没有左栏；右栏待跟进（[移动端页面](system/mobile.md) §7.4）。
+
+## 2026-12-08 · 手机侧栏直角、不画分隔线
+
+- **决定**：Android 左右侧栏改为直角，和页面之间不画线；通透玻璃、液态玻璃下也不画玻璃光边，面板与页面靠底色区分。
+- **原因**：侧栏贴着屏幕边、占满高度，不是浮在页面上的对象。玻璃光边在页面一侧读成一条分隔线，圆角让面板看起来像浮起的卡片。
+- **范围**：Android。
