@@ -46,7 +46,8 @@ export const grok: Plugin = {
     version: '0.1.0',
     title: { en: 'Grok Build', 'zh-Hans': 'Grok Build' },
     description: { 'zh-Hans': '运行 Grok Build Agent 会话，管理模型提供商与 CLI。', en: 'Run Grok Build Agent sessions and manage model providers and the CLI.' },
-    contributes: { agentBackends: [{ id: 'riffet.grok', title: { en: 'Grok Build', 'zh-Hans': 'Grok Build' } }] },
+    // The mark is xAI's Grok logo, used only to identify the Agent (provenance in AGENTS.md).
+    contributes: { agentBackends: [{ id: 'riffet.grok', title: { en: 'Grok Build', 'zh-Hans': 'Grok Build' }, icon: { svg: 'assets/grok.svg' } }] },
   },
   detect,
   async activate(host) {

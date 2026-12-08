@@ -396,7 +396,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         name,
         ...(choice !== 'login' && adding.apiEndpoint.trim() ? { apiEndpoint: adding.apiEndpoint.trim() } : {}),
         ...(choice !== 'login' && adding.apiKey ? { apiKey: adding.apiKey } : {}),
-        ...(backendId === 'pi' && custom ? { apiProtocol: adding.apiProtocol ?? 'openai-completions' } : {}),
+        ...(choosesApi && custom && defaultApi ? { apiProtocol: adding.apiProtocol ?? defaultApi } : {}),
         ...(backendId === 'antigravity' && custom ? { apiProtocol: 'google-generative-ai' as const } : {}),
         ...(choice !== 'login' && !custom ? { modelSource: choice } : {}),
       });
@@ -464,6 +464,10 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   };
 
   const hint = endpointHints[backendId];
+  // pi speaks every listed API. An Agent that consumes several protocols (Grok Build) offers those, the first it lists being its default.
+  const apiChoices = backendId === 'pi' ? modelApis : modelApis.filter((protocol) => consumes?.includes(protocol.value));
+  const choosesApi = backendId === 'pi' || apiChoices.length > 1;
+  const defaultApi = backendId === 'pi' ? 'openai-completions' : apiChoices.find((protocol) => protocol.value === consumes?.[0])?.value ?? apiChoices[0]?.value;
   const extra = extras[backendId] ?? {};
   const allowsCustomApi = extra.endpoint !== false;
   const sources = plugins ? modelSourcesFor(plugins, backendId, consumes) : undefined;
@@ -591,11 +595,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                             : <p role="alert" className="py-3 text-xs text-danger"><Trans>提供此类型的插件不可用</Trans></p>)}
                         </>
                       )}
-                      {backendId === 'pi' && source === 'custom' && (
+                      {choosesApi && source === 'custom' && (
                         <SettingsRow title="API">
-                          <Select<string> label="API" className="w-64 max-md:w-full" value={draft.apiProtocol ?? 'openai-completions'} disabled={busy}
+                          <Select<string> label="API" className="w-64 max-md:w-full" value={draft.apiProtocol ?? defaultApi ?? ''} disabled={busy}
                             onChange={(next) => setDraft((current) => ({ ...current, apiProtocol: next as NativeModelApiProtocol }))}
-                            options={modelApis.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
+                            options={apiChoices.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                         </SettingsRow>
                       )}
                       {canConfigureSource && loginRow(namedEntry)}
@@ -634,7 +638,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                         {!cursorBuiltin(provider) && <ProviderModelList
                           backendId={backendId}
                           profileId={provider.id}
-                          apiProtocol={backendId === 'antigravity' ? 'google-generative-ai' : backendId === 'pi' ? draft.apiProtocol ?? 'openai-completions' : undefined}
+                          apiProtocol={backendId === 'antigravity' ? 'google-generative-ai' : choosesApi ? draft.apiProtocol ?? defaultApi : undefined}
                           // Cursor's catalog comes from its CLI once the provider is saved; its gateways do not answer a model listing.
                           probe={backendId !== 'cursor'}
                           apiEndpoint={draft.apiEndpoint ?? ''}
@@ -701,11 +705,11 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                 <SettingsRow title={t`名称`}>
                   <Input autoFocus aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={adding.name} disabled={busy} placeholder={isApi(adding.source) ? t`例如 公司网关` : shortLabel(backendId)} onChange={(event) => setAdding((current) => current && { ...current, name: event.target.value })} />
                 </SettingsRow>
-                {backendId === 'pi' && adding.source === 'custom' && (
+                {choosesApi && adding.source === 'custom' && (
                   <SettingsRow title="API">
-                    <Select<string> label="API" className="w-64 max-md:w-full" value={adding.apiProtocol ?? 'openai-completions'} disabled={busy}
+                    <Select<string> label="API" className="w-64 max-md:w-full" value={adding.apiProtocol ?? defaultApi ?? ''} disabled={busy}
                       onChange={(next) => setAdding((current) => current && { ...current, apiProtocol: next as NativeModelApiProtocol })}
-                      options={modelApis.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
+                      options={apiChoices.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                   </SettingsRow>
                 )}
                 {addingOverridable.includes('apiEndpoint') && (

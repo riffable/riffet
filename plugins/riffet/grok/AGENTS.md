@@ -17,6 +17,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 - `bridge.ts`：hook 脚本 `HOOK_SCRIPT`、投递目录读取、`TurnLog`（回合开始与结局的持久记录，实现 `GrokTurnOutcomes`）。
 - `runtime.ts`：每会话的轮询、状态推导、回执；`screen.ts`：读屏。
 - `turns.ts`、`transcript.ts`、`store/`：回合契约与会话库读取，由转录侧维护。
+- `assets/grok.svg`：Agent 图标。xAI 的 Grok 标志，取自 npm 包 @lobehub/icons-static-svg 1.107.0 里的 grok 图标（2026-12-08），去掉了尺寸、样式和标题，只用来标明是哪个 Agent，规则同 `scripts/agent-marks/README.md`。
 
 ## 不变量
 
@@ -32,7 +33,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 ## 外部行为
 
 - 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。
-- 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录有 `auth.json`。
+- 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录里有 Grok 的登录文件 auth.json。
 - 发送：空闲且输入栏为空时括号粘贴 + Enter；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。
 - 不支持（P2 起）：审批作答、回合中改模型、流式文本、子 Agent、`/clear` 换绑（只记警告）、预热、图片与媒体附件。
 
