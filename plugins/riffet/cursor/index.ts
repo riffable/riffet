@@ -6,7 +6,7 @@ import { PLUGIN_API_VERSION, type DoctorCheck, type Plugin, type PluginHost } fr
 import { awakeClock } from '@riffet/plugin-api/kit';
 import { CursorBackend } from './backend.js';
 import { cursorDoctorChecks } from './backend/doctor.js';
-import { cursorLaunchProfileOf } from './cli-driver.js';
+import { cursorLaunchProfileOf, resolveCursorExecutable } from './cli-driver.js';
 import { cursorCapabilityReport } from './config.js';
 
 /** `riffet doctor`'s Cursor row, for the profile the user configured: the host hands over the profiles it keeps. */
@@ -38,7 +38,9 @@ async function detect(host: PluginHost): Promise<boolean> {
   const cliPath = typeof defaultConfig.cliPath === 'string' && defaultConfig.cliPath.trim()
     ? defaultConfig.cliPath.trim()
     : (process.env.RIFFET_CLI?.trim() || 'cursor-agent');
-  return Boolean(host.resolveCli(cliPath));
+  const resolved = host.resolveCli(cliPath);
+  // A launcher that now runs Grok Build counts only while the Cursor CLI it replaced is still installed.
+  return resolved ? !resolveCursorExecutable(resolved).replacedByGrok : false;
 }
 
 export const cursor: Plugin = {

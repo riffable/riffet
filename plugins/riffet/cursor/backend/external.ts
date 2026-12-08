@@ -17,7 +17,7 @@ import type {
   AgentSessionView,
 } from '@riffet/plugin-api/experimental/agent';
 import { AppError, isPlaceholderTitle } from '@riffet/plugin-api/kit';
-import { cursorLaunchSpec, type CursorLaunchProfile } from '../cli-driver.js';
+import { cursorLaunchSpec, resolveCursorExecutable, type CursorLaunchProfile } from '../cli-driver.js';
 import { chatStorePath, decodeRoot, protoFields, userQuery, type ChatMessage, type ChatMeta } from '../native/chat-store.js';
 
 const execFileAsync = promisify(execFile);
@@ -382,14 +382,17 @@ function defaultCursorConfigDir(): string {
   return resolve(join(homedir(), '.cursor'));
 }
 
-function resolveResumeExecutable(launch: CursorLaunchProfile, profile: AgentProfile): string {
-  if (launch.executable.startsWith('shell:')) return launch.executable.slice('shell:'.length);
+function resolveResumeExecutable(launch: CursorLaunchProfile, profile: AgentProfile): { command: string; legacy?: true } {
+  if (launch.executable.startsWith('shell:')) return { command: launch.executable.slice('shell:'.length) };
   const configured = typeof profile.config.executable === 'string' && profile.config.executable.trim()
     ? profile.config.executable.trim()
     : typeof profile.config.cliPath === 'string' && profile.config.cliPath.trim()
       ? profile.config.cliPath.trim()
       : undefined;
-  return configured || 'cursor-agent';
+  const command = configured || 'cursor-agent';
+  // A launcher that now runs Grok Build hands the chat to the Cursor CLI it replaced.
+  const target = resolveCursorExecutable(command);
+  return target.legacy ? { command: target.executable, legacy: true } : { command };
 }
 
 export class CursorExternalSessions {
@@ -506,9 +509,10 @@ export class CursorExternalSessions {
 
   resumeCommand(launch: CursorLaunchProfile, session: AgentSessionView, profile: AgentProfile): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
     if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
-    const command = resolveResumeExecutable(launch, profile);
+    const { command, legacy } = resolveResumeExecutable(launch, profile);
     const argv = [
       command,
+      ...(legacy ? ['--disable-auto-update'] : []),
       ...(launch.apiEndpoint ? ['--endpoint', launch.apiEndpoint] : []),
       ...(launch.agentEndpoint ? ['--agent-endpoint', launch.agentEndpoint] : []),
       '--resume',

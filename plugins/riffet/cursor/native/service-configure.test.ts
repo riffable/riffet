@@ -1,5 +1,7 @@
 import { surfaceFrameFromString, UNKNOWN_ESCALATION_MS } from '@riffet/plugin-api/kit';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalMode, NativeStatus } from '@contracts';
 import type { AgentHost, AgentLaunchSpec, AgentSessionView, AgentTerminalView } from '@riffet/plugin-api/experimental/agent';
 import { resolveCursorLaunchProfile } from '../cli-driver.js';
@@ -186,6 +188,10 @@ function harness(screen: string | undefined) {
 
 const services: NativeService[] = [];
 afterEach(() => { while (services.length) services.pop()!.closeAll(); });
+
+// The launcher resolves against the machine's PATH, where cursor-agent may run Grok Build and swap in other flags.
+beforeEach(() => { vi.stubEnv('PATH', ''); vi.stubEnv('HOME', join(tmpdir(), 'riffet-test-no-home')); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 it('waits for a continuously idle Cursor prompt before settling the same turn', async () => {
   const { service, session, host } = harness(busyScreen);

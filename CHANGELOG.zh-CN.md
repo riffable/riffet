@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- Cursor 安装器把 `cursor-agent` 换成 Grok Build 后，Cursor 会话改用本机仍保留的 Cursor CLI，且不再让它自动更新；本机已没有 Cursor CLI 时，提示已被 Grok Build 取代，不会误启动 Grok Build。
 - Web 发出消息后即可停止，新会话的首条消息也一样。点击停止会直接发出请求，原消息显示停止结果。
 - Claude Code 会话空闲时减少后台读取，修复旧回合记录期间仍可发送新消息和接收回复。
 - Claude Code 终端持续空闲且上一请求缺少结局时，排队消息和设置变更可以继续。输入框在短暂判定期间也不再闪现排队警告。

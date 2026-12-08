@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- After the Cursor CLI installer switches `cursor-agent` to Grok Build, Cursor conversations keep running on the Cursor CLI still installed beside it, which no longer updates itself. Without one, Cursor reports that Grok Build replaced it instead of launching Grok Build.
 - Web can stop a message as soon as it is sent, including the first message in a new conversation. Stop acts without a preliminary status request, and the conversation shows the result on the original message.
 - Idle Claude Code conversations do less background work. Repairing old turn records leaves new messages and responses free to come through.
 - Claude Code queued messages and settings can proceed after the terminal has been idle for a while and the previous request has no recorded outcome. Queued messages also get a brief grace period while the prompt settles.
