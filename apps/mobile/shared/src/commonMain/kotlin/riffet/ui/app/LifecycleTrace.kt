@@ -3,6 +3,9 @@ package riffet.ui.app
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.currentCompositeKeyHash
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import riffet.ui.state.lifecycleTrace
 import riffet.ui.state.lifecycleTraceEnabled
 
@@ -18,5 +21,19 @@ internal fun TraceLifecycle(tag: String) {
     DisposableEffect(Unit) {
         lifecycleTrace("+ $tag #$id")
         onDispose { lifecycleTrace("- $tag #$id") }
+    }
+}
+
+/** Distinguish a newly composed layout from the first draw recorded for that layout. */
+@Composable
+internal fun Modifier.traceFirstDraw(label: String): Modifier {
+    if (!lifecycleTraceEnabled()) return this
+    val seen = remember(label) { booleanArrayOf(false) }
+    return drawWithContent {
+        drawContent()
+        if (!seen[0]) {
+            seen[0] = true
+            lifecycleTrace("draw $label")
+        }
     }
 }

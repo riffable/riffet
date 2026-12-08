@@ -19,6 +19,7 @@ export type ShortcutScope = 'workbench' | 'tabs' | 'session' | 'files' | 'global
 export interface ShortcutDefaults {
   web?: { apple: readonly string[]; other: readonly string[] };
   mac?: readonly string[];
+  android?: readonly string[];
 }
 
 export interface ShortcutDefinition {
@@ -38,17 +39,17 @@ const both = (...chords: string[]) => ({ apple: chords, other: chords });
 
 export const SHORTCUTS = [
   // Workbench
-  { id: 'search', scope: 'workbench', customizable: true, defaults: { web: both('Mod+K'), mac: ['Cmd+K'] } },
+  { id: 'search', scope: 'workbench', customizable: true, defaults: { web: both('Mod+K'), mac: ['Cmd+K'], android: ['Mod+K'] } },
   { id: 'commandPalette', scope: 'workbench', customizable: true, defaults: { web: both('Mod+Shift+P'), mac: ['Cmd+Shift+P'] } },
   { id: 'toggleSidebar', scope: 'workbench', customizable: true, defaults: { web: both('Mod+B'), mac: ['Cmd+B'] } },
   { id: 'toggleTerminal', scope: 'workbench', customizable: true, defaults: { web: both('Ctrl+`'), mac: ['Ctrl+`'] } },
-  { id: 'newSession', scope: 'workbench', customizable: true, defaults: { web: both('Alt+T'), mac: ['Cmd+N'] } },
+  { id: 'newSession', scope: 'workbench', customizable: true, defaults: { web: both('Alt+T'), mac: ['Cmd+N'], android: ['Mod+N'] } },
   { id: 'searchContent', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Shift+F'] } },
   { id: 'refresh', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+R'] } },
   { id: 'textBigger', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+='] } },
   { id: 'textSmaller', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+-'] } },
   { id: 'textReset', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+0'] } },
-  { id: 'toggleInspector', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+I'] } },
+  { id: 'toggleInspector', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+I'], android: ['Mod+I'] } },
   { id: 'showChanges', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+1'] } },
   { id: 'showFiles', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+2'] } },
   { id: 'inspectorFullscreen', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+F'] } },
@@ -76,7 +77,8 @@ export const SHORTCUTS = [
   { id: 'find', scope: 'session', customizable: true, defaults: { web: both('Mod+F'), mac: ['Cmd+F'] } },
   { id: 'findNext', scope: 'session', customizable: true, defaults: { mac: ['Cmd+G'] } },
   { id: 'findPrevious', scope: 'session', customizable: true, defaults: { mac: ['Cmd+Shift+G'] } },
-  { id: 'interrupt', scope: 'session', customizable: true, defaults: { mac: ['Cmd+.'] } },
+  { id: 'interrupt', scope: 'session', customizable: true, defaults: { mac: ['Cmd+.'], android: ['Escape'] } },
+  { id: 'send', scope: 'session', customizable: false, defaults: { android: ['Mod+Enter'] } },
   { id: 'openInNewWindow', scope: 'session', customizable: true, defaults: { mac: ['Cmd+Alt+O'] } },
   // Files
   { id: 'quickOpen', scope: 'files', customizable: true, defaults: { web: both('Mod+P'), mac: ['Cmd+P'] } },

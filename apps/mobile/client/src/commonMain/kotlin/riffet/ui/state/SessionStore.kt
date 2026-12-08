@@ -558,6 +558,10 @@ class SessionStore(
         selectedIds: List<String>? = null,
     ): NativeInteractionResult = interactions.respondFor(sessionId, interactionId, revision, action, selectedIds)
 
+    /** Replies from a list row while preserving the interaction card's retry request id. */
+    suspend fun respondToInteraction(sessionId: String, response: NativeInteractionResponse): NativeInteractionResult =
+        interactions.respondToInteraction(sessionId, response)
+
     /**
      * Sends [text] to [sessionId] from outside its screen, e.g. a notification's reply field. The
      * outbox rule still holds: an unknown result is kept, and opening the conversation offers the

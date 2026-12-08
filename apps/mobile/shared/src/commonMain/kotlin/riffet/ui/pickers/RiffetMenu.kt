@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -78,8 +79,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
@@ -89,6 +93,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -103,6 +108,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import riffet.ui.app.LocalRiffetWindowInfo
 import riffet.ui.app.PageBackHandler
+import riffet.ui.app.traceFirstDraw
 import riffet.ui.focus.rememberKeyboardUpWhen
 import riffet.ui.app.RiffetWindowInfo
 import androidx.compose.ui.text.TextStyle
@@ -151,17 +157,18 @@ internal fun RiffetDropdownMenu(
     anchor: PickerAnchor? = null,
     panelWidth: Dp? = null,
     scrollContent: Boolean = true,
+    embedded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Opened over a page whose keyboard is up, the menu leaves it up: its window does not take focus,
     // so back reaches the page, and closes the menu once the keyboard has gone.
     val keepKeyboard = rememberKeyboardUpWhen(expanded)
-    PageBackHandler(enabled = expanded && keepKeyboard, onBack = onDismissRequest)
+    PageBackHandler(enabled = expanded && (keepKeyboard || embedded), onBack = onDismissRequest)
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = expanded
     val window = LocalRiffetWindowInfo.current
     if (visible.currentState || visible.targetState) RiffetMaterialWindow {
-        MenuPopup(visible, onDismissRequest, modifier, offset, scrollState, window, keepKeyboard, anchor, panelWidth, scrollContent, content)
+        MenuPopup(visible, onDismissRequest, modifier, offset, scrollState, window, keepKeyboard, anchor, panelWidth, scrollContent, embedded, content)
     }
 }
 
@@ -177,6 +184,7 @@ private fun MenuPopup(
     anchor: PickerAnchor?,
     panelWidth: Dp?,
     scrollContent: Boolean,
+    embedded: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalInterfaceStyle.current
@@ -208,7 +216,7 @@ private fun MenuPopup(
                 val trigger = anchor?.bounds() ?: anchorBounds
                 var safe = IntRect(0, insetTop, windowSize.width, windowSize.height - insetBottom)
                 for (fold in window.folds) {
-                    if (!fold.separating && !fold.occluding) continue
+                    if (!fold.halfOpened || (!fold.separating && !fold.occluding)) continue
                     val b = fold.bounds
                     if (fold.vertical && b.left > safe.left && b.right < safe.right && b.bottom > safe.top && b.top < safe.bottom) {
                         safe = if (trigger.center.x <= b.left) IntRect(safe.left, safe.top, b.left.toInt(), safe.bottom)
@@ -248,8 +256,7 @@ private fun MenuPopup(
             }
         }
     }
-    Popup(popupPositionProvider = position, onDismissRequest = onDismissRequest,
-        properties = PopupProperties(focusable = !keepKeyboard, dismissOnBackPress = true, dismissOnClickOutside = true)) {
+    val panelContent: @Composable () -> Unit = {
         RiffetMaterialWindow {
             val transition = rememberTransition(visible, label = "menu")
             val shown by transition.animateFloat(
@@ -284,7 +291,7 @@ private fun MenuPopup(
             Box(
                 Modifier
                     .graphicsLayer {
-                        alpha = if (viewport == null) 0f else shown.coerceIn(0f, 1f)
+                        alpha = if (viewport == null && !embedded) 0f else shown.coerceIn(0f, 1f)
                         val scale = motion.popScale + (1f - motion.popScale) * shown
                         scaleX = scale
                         scaleY = scale
@@ -306,6 +313,33 @@ private fun MenuPopup(
             }
         }
     }
+    if (embedded) {
+        val windowInfo = LocalWindowInfo.current
+        val origin = remember { mutableStateOf(Offset.Zero) }
+        Box(Modifier.fillMaxSize().traceFirstDraw("picker anchored")) {
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest,
+            ))
+            Layout(
+                modifier = Modifier.matchParentSize().onPlaced { origin.value = it.positionInWindow() },
+                content = panelContent,
+            ) { children, constraints ->
+                val item = children.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val size = IntSize(item.width, item.height)
+                val start = position.calculatePosition(IntRect.Zero, windowInfo.containerSize, layoutDirection, size)
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val parent = origin.value
+                    item.place(
+                        (start.x - parent.x.toInt()).coerceIn(0, (constraints.maxWidth - item.width).coerceAtLeast(0)),
+                        (start.y - parent.y.toInt()).coerceIn(0, (constraints.maxHeight - item.height).coerceAtLeast(0)),
+                    )
+                }
+            }
+        }
+    } else Popup(popupPositionProvider = position, onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = !keepKeyboard, dismissOnBackPress = true, dismissOnClickOutside = true),
+        content = panelContent,
+    )
 }
 
 @Composable

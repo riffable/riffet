@@ -141,7 +141,7 @@
         -->
         <activity
             android:name=".RiffetActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <!--

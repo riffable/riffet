@@ -366,6 +366,9 @@ internal fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: (() -> Unit)?
     }
     // Square, and no edge drawn between panel and page: the two meet where their colours change.
     val shape = RectangleShape
+    // Sampling the covered transcript would bring the shapes of its rows into the floating navigation panel.
+    val paper = if (tablet && navigation && onDismiss != null) Modifier.background(base)
+        else Modifier.riffetMaterial(MaterialRole.SIDEBAR, shape, base)
     if (LocalInterfaceStyle.current.components.lists.grouped) {
         Box(
             modifier.width(width).fillMaxHeight().then(described)
@@ -374,7 +377,7 @@ internal fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: (() -> Unit)?
                 // Do not consume: child actions and the ancestor's drawer drag still receive input.
                 .pointerInput(Unit) {},
         ) {
-            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR, shape, base))
+            Box(Modifier.matchParentSize().then(paper))
             Column(Modifier.fillMaxSize().padding(padding)) {
                 RiffetMaterialContent(baseBackground = base) {
                     Box(Modifier.fillMaxWidth().weight(1f)) { inset() }
@@ -393,7 +396,7 @@ internal fun DrawerSheet(width: Dp, modifier: Modifier, onDismiss: (() -> Unit)?
     ) {
         Box(Modifier.fillMaxSize()) {
             // Keep the effect on an empty sibling: cards and controls draw above its output.
-            Box(Modifier.matchParentSize().riffetMaterial(MaterialRole.SIDEBAR, shape, base))
+            Box(Modifier.matchParentSize().then(paper))
             RiffetMaterialContent(baseBackground = base) {
                 Box(Modifier.fillMaxSize().padding(padding)) { inset() }
             }

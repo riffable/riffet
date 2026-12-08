@@ -5,6 +5,11 @@ import riffet.ui.design.materialBackdropEnabled
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.app.LocalAdaptiveWorkbenchLayout
+import riffet.ui.app.LocalTightTabletopDock
+import riffet.ui.app.TabletopInputModal
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.layout.layout
 import androidx.compose.material3.MaterialTheme
 import riffet.ui.app.PageBarAction
 import riffet.ui.app.snackbarBottomBar
@@ -288,9 +293,13 @@ fun SessionScreen(
     header: SessionHeader? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
-    val tablet = LocalTabletPanes.current != null
+    val panes = LocalTabletPanes.current
+    val tablet = panes != null
+    val adaptive = LocalAdaptiveWorkbenchLayout.current
+    val smallWindow = adaptive?.small == true
+    val tabletop = adaptive?.tabletop != null
     val readingWidth = if (tablet) AdaptiveReadingWidth else designMetrics.contentMaxWidth
-    val modelAnchor = if (tablet) remember { PickerAnchor() } else null
+    val modelAnchor = remember { PickerAnchor() }.takeIf { tablet && adaptive?.fold == null }
     val projectLine = if (tablet && project != null) {
         val serverId = store.list.value.objectServers[project.id].orEmpty()
         val branch by androidx.compose.runtime.key(api, project.id, serverId, project.worktree?.branch) {
@@ -433,6 +442,8 @@ fun SessionScreen(
             traced("riffet.timeline.layout") { layoutTimeline(rows, previous.layout, folds::isOpen) }.also { previous.layout = it }
         }
     }
+    val viewportKey = Triple(adaptive?.windowWidth, adaptive?.windowHeight, adaptive?.fold?.vertical)
+    val priorViewport = remember(current.id) { arrayOf(viewportKey) }
     // The `pos` of the row at the reader's place, where find begins; read only when find asks.
     val layoutNow by rememberUpdatedState(layout)
     val readingPos: () -> String? = remember(listState) {
@@ -758,15 +769,39 @@ fun SessionScreen(
                 .blurOnTap(),
         ) {
             RiffetPageScaffold(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
+                    if (priorViewport[0] != viewportKey) {
+                        priorViewport[0] = viewportKey
+                        Snapshot.withoutReadObservation {
+                            if (!follow.following || sheet != null) {
+                                val index = listState.firstVisibleItemIndex
+                                val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+                                val anchor = layout.entries.indexOfFirst { it.key == key }
+                                if (anchor >= 0) listState.requestScrollToItem(anchor)
+                            }
+                        }
+                    }
+                    val viewport = measurable.measure(constraints)
+                    layout(viewport.width, viewport.height) { viewport.place(0, 0) }
+                },
                 floatingBottomBar = true,
+                splitConversation = tabletop,
                 topBarTint = header?.tint,
                 glow = header?.glow,
                 // A solid bar closes on a hairline once the transcript runs under it.
                 // The transcript defers its rows itself, and the composer and its overlays stay in place.
                 deferBody = false,
                 topBar = {
-                    Column {
+                    if (smallWindow && !findOpen) {
+                        Row(
+                            Modifier.fillMaxWidth().height(designMetrics.barHeight).padding(horizontal = designMetrics.controlInset / 2),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PageBarAction(RiffetIcons.ArrowLeft, stringResource(Res.string.app_back), onBack)
+                            Text(current.shownTitle, style = LocalRiffetTypography.current.barTitle, color = colors.fg,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                    } else Column {
                         val serverBadge by remember(store, current.id) {
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
@@ -806,11 +841,12 @@ fun SessionScreen(
                     }
                 },
                 bottomBar = {
+                    val tightDock = LocalTightTabletopDock.current
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
                     Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).snackbarBottomBar()
                         // Inside a tab the bar sits under the composer.
                         .padding(bottom = riffet.ui.app.LocalTabContentBottomPadding.current)) {
-                        Reveal(Unit.takeIf { status?.profilePending == true && current.archivedAt == null }) {
+                        Reveal(Unit.takeIf { !tightDock && !smallWindow && status?.profilePending == true && current.archivedAt == null }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(Res.string.session_profile_pending), color = colors.fg3, modifier = Modifier.weight(1f))
                                 TextButton(enabled = api != null && current.nativeRuntime != null && !restartingProfile && !resuming, onClick = { profileRestartTarget = current.nativeRuntime }) {
@@ -820,7 +856,7 @@ fun SessionScreen(
                         }
                         Reveal(
                             status?.runtimeControl?.takeIf {
-                                selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live &&
+                                !tightDock && !smallWindow && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live &&
                                     (it.notice?.label != null || it.notice?.detail != null || it.notice?.action != null)
                             },
                         ) { control ->
@@ -856,6 +892,7 @@ fun SessionScreen(
                                     store.respondInteraction(response)
                                 },
                                 onSync = { store.syncInteraction() },
+                                compactDock = tightDock || smallWindow,
                             )
                         }
 
@@ -889,8 +926,8 @@ fun SessionScreen(
                                 anchorModifier = Modifier.pickerAnchor(modelAnchor),
                             ),
                             // The dock above the input card owns the plan rows the transcript hides.
-                            todos = presentation?.todos.orEmpty(),
-                            goal = presentation?.goal,
+                            todos = if (tightDock || smallWindow) emptyList() else presentation?.todos.orEmpty(),
+                            goal = presentation?.goal.takeUnless { tightDock || smallWindow },
                             quote = quote,
                             restoreRun = restoreRun,
                             onRestoreHandled = { run -> if (restoreRun?.id == run.id) restoreRun = null },
@@ -1051,6 +1088,7 @@ fun SessionScreen(
                                 focus = focus,
                                 find = findLanding,
                                 follow = follow,
+                                viewportHeld = sheet != null,
                             )
                             }
                         }
@@ -1067,15 +1105,11 @@ fun SessionScreen(
                     }
                 }
             }
-        }
-    }
-
-    // Sheets sit outside the Column so their scrim covers the composer too. One sheet, several
-    // pages: settings is the root and mode, permission and model are one step deeper. A pick applies
-    // its choice and the sheet then leaves on its own, so nothing below closes it by hand.
+    // The model picker overlays the scaffold in the same frame as the new viewport.
     sheet?.let { page ->
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor) { shown ->
+        TabletopInputModal {
+        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor, embedAnchored = true) { shown ->
             when (shown) {
                 SessionSheet.Settings -> {
                     // One notice, the most actionable first: a failed restore, why writes are blocked, then a
@@ -1214,6 +1248,9 @@ fun SessionScreen(
                     )
                 }
             }
+        }
+        }
+    }
         }
     }
     if (contextOpen && context != null) {

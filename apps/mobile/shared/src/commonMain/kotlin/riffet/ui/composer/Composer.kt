@@ -1,5 +1,9 @@
 package riffet.ui.composer
 
+import riffet.ui.app.LocalAdaptiveWorkbenchLayout
+import riffet.ui.app.LocalTightTabletopDock
+import riffet.ui.app.AndroidShortcut
+import riffet.ui.app.AndroidShortcutAction
 import riffet.ui.app.dockHangRoom
 import riffet.ui.app.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
@@ -52,6 +56,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,6 +84,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -611,6 +619,9 @@ internal fun ComposerCard(
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
+    val adaptive = LocalAdaptiveWorkbenchLayout.current
+    val smallWindow = adaptive?.small == true && !hero
+    val singleLineDock = smallWindow || LocalTightTabletopDock.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     rememberResourceEnvironment()
@@ -622,14 +633,16 @@ internal fun ComposerCard(
     val interactionSource = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
     var focused by remember { mutableStateOf(false) }
+    var smallTyping by remember { mutableStateOf(false) }
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
     val dictating = dictationState.active
     // Voice mode (docs/design/system/surfaces.md「语音输入（触屏）」): hold to talk in place of the keyboard, kept on this device.
     val preferences = remember { createAppPreferences() }
     var voiceMode by remember { mutableStateOf(ComposerVoiceMode.isOn(preferences)) }
-    val voice = dictation != null && voiceMode
+    val voice = dictation != null && voiceMode && !smallWindow
     var hold by remember { mutableStateOf<HoldSession?>(null) }
+    val smallVoiceBar = smallWindow && !smallTyping && !focused && (!dictating || hold != null)
     val cardBounds = remember { CardBounds() }
     val haptics = rememberAppHaptics()
     // The draft as the press found it: sentences landing mid-hold must not move the bar from under the finger.
@@ -668,6 +681,69 @@ internal fun ComposerCard(
     }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val ime = WindowInsets.ime
+    val imeDensity = LocalDensity.current
+    val windowInfo = LocalWindowInfo.current
+    var restoringIme by remember { mutableStateOf(false) }
+    var wantsIme by remember { mutableStateOf(false) }
+    LaunchedEffect(smallTyping) {
+        if (smallTyping) {
+            androidx.compose.runtime.withFrameNanos { }
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    val previousWindow = remember { arrayOf(adaptive) }
+    val latestWindow by rememberUpdatedState(adaptive)
+    val holdWindow = remember { arrayOf(adaptive) }
+    val holdSize = remember { arrayOf(windowInfo.containerSize) }
+    val holdScope = rememberCoroutineScope()
+    if (riffet.ui.state.lifecycleTraceEnabled() && dictation != null) LaunchedEffect(adaptive, dictationState.phase) {
+        riffet.ui.state.lifecycleTrace("dictation ${dictation.hashCode()} ${dictationState.phase} ${adaptive?.width} x ${adaptive?.height}")
+    }
+    LaunchedEffect(adaptive) {
+        if (previousWindow[0] != adaptive) {
+            previousWindow[0] = adaptive
+            if ((focused || wantsIme || restoringIme) && !voice && !dictating) {
+                restoringIme = wantsIme || restoringIme || ime.getBottom(imeDensity) > 0
+                if (smallWindow) smallTyping = true
+                androidx.compose.runtime.withFrameNanos { }
+                focusRequester.requestFocus()
+                if (restoringIme) {
+                    // On an inner/outer display switch Android can finish hiding the old IME
+                    // after laying out the new window. Let that handoff finish before opening it.
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS * 2) {
+                        snapshotFlow { ime.getBottom(imeDensity) }.first { it == 0 }
+                    }
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
+                        snapshotFlow { windowInfo.isWindowFocused }.first { it }
+                    }
+                    androidx.compose.runtime.withFrameNanos { }
+                    focusRequester.requestFocus()
+                    keyboard?.show()
+                    withTimeoutOrNull(riffet.ui.focus.KEYBOARD_HANDOFF_MS) {
+                        snapshotFlow { ime.getBottom(imeDensity) }.first { it > 0 }
+                    }
+                }
+            }
+            restoringIme = false
+        }
+    }
+    val sendText = {
+        onSend()
+        if (smallWindow) {
+            smallTyping = false
+            wantsIme = false
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+    }
+    AndroidShortcutAction(AndroidShortcut.send, sendDescription ?: stringResource(Res.string.composer_send)) {
+        if (!sendEnabled || dictating) false else { sendText(); true }
+    }
+    AndroidShortcutAction(AndroidShortcut.interrupt, stopDescription) {
+        if (!stoppable || !stopEnabled || stopping || dictating || onStop == null) false else { onStop(); true }
+    }
     fun setVoice(on: Boolean) {
         voiceMode = on
         ComposerVoiceMode.set(preferences, on)
@@ -678,6 +754,8 @@ internal fun ComposerCard(
     val holdEnabled = !dictating || hold?.released == false
     val holdPress: () -> Unit = {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        holdWindow[0] = adaptive
+        holdSize[0] = windowInfo.containerSize
         hold = cardBounds.rect.let { HoldSession(it, emptyDraft = text.isEmpty(), docked = holdDocked(it, windowHeight)) }
         dictation?.start(value.text, value.selection.min, value.selection.max, dictationTarget)
     }
@@ -691,7 +769,21 @@ internal fun ComposerCard(
             HoldEnd.Tap -> hold = null
             HoldEnd.Cancel -> { dictation?.cancel(); hold = null }
             HoldEnd.Finish -> { hold = hold?.copy(cancelling = false, released = true); dictation?.finish() }
+            HoldEnd.Interrupted -> holdScope.launch {
+                val interrupted = hold
+                androidx.compose.runtime.withFrameNanos { }
+                if (hold !== interrupted) return@launch
+                when {
+                    holdWindow[0] != latestWindow || holdSize[0] != windowInfo.containerSize -> hold = null
+                    interrupted?.cancelling == true -> { dictation?.cancel(); hold = null }
+                    else -> {
+                        hold = interrupted?.copy(released = true)
+                        dictation?.finish()
+                    }
+                }
+            }
         }
+        Unit
     }
     // The hold is over once the text has landed; a failure keeps it until retry or discard.
     LaunchedEffect(dictationState.phase) {
@@ -735,19 +827,26 @@ internal fun ComposerCard(
     // composer: focus goes, and so does a draft of nothing but blank lines (a return the keyboard
     // commits around a send), so the dock folds back to its resting state. A hardware keyboard never
     // shows the soft one and is left alone.
-    if (allowCompact) {
-        val ime = WindowInsets.ime
-        val density = LocalDensity.current
-        val focusManager = LocalFocusManager.current
+    if (allowCompact || smallWindow) {
         val currentText by rememberUpdatedState(text)
         val textChange by rememberUpdatedState(onTextChange)
         val hasFocus by rememberUpdatedState(focused)
-        LaunchedEffect(ime, density) {
+        LaunchedEffect(ime, imeDensity) {
             var shown = false
-            snapshotFlow { ime.getBottom(density) > 0 }.collect { open ->
-                if (shown && !open && hasFocus) {
-                    focusManager.clearFocus()
-                    if (currentText.isNotEmpty() && currentText.isBlank()) textChange("")
+            snapshotFlow { ime.getBottom(imeDensity) > 0 }.collect { open ->
+                if (open && hasFocus) wantsIme = true
+                if (shown && !open && !restoringIme && windowInfo.isWindowFocused) {
+                    // A display switch can clear editor focus before its new viewport is laid out.
+                    // Ordinary keyboard dismissals settle without changing the window.
+                    val beforeHide = previousWindow[0]
+                    androidx.compose.runtime.withFrameNanos { }
+                    if (!restoringIme && previousWindow[0] == beforeHide) {
+                        wantsIme = false
+                        if (hasFocus && !smallWindow) {
+                            focusManager.clearFocus()
+                            if (currentText.isNotEmpty() && currentText.isBlank()) textChange("")
+                        }
+                    }
                 }
                 shown = open
             }
@@ -785,6 +884,31 @@ internal fun ComposerCard(
             onRetry = { dictation?.retry() },
             onDiscard = { dictation?.cancel(); hold = null })
         RiffetMaterialContent {
+        if (singleLineDock && dictating && dictation != null && hold == null) {
+            DictationBar(
+                state = dictationState,
+                onFinish = dictation::finish,
+                onCancel = dictation::cancel,
+                onRetry = dictation::retry,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset),
+            )
+        } else if (smallVoiceBar) {
+            Row(
+                Modifier.fillMaxWidth().height(metrics.buttonHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+            ) {
+                IconButton(onClick = { smallTyping = true }, modifier = Modifier.size(metrics.buttonHeight)) {
+                    Icon(RiffetIcons.Keyboard, stringResource(Res.string.composer_keyboard), tint = colors.fg,
+                        modifier = Modifier.size(metrics.iconSize))
+                }
+                HoldToTalkBar(
+                    pressed = hold?.released == false, finishing = holdFinishing, enabled = dictation != null && holdEnabled,
+                    tall = true, onPress = holdPress, onZone = holdZone, onEnd = holdEnd,
+                    modifier = Modifier.weight(1f).fillMaxHeight(), prominent = true,
+                )
+            }
+        } else {
         // A draft growing or shrinking by a line (dictated text landing, a sent message clearing it) eases the card's
         // edge rather than jumping it; the surface and its shadow follow. Only the draft: the tools below keep the
         // keyboard's pace (`rememberDockUnfold`), which a spring of the card's own would trail. The width is the
@@ -909,12 +1033,13 @@ internal fun ComposerCard(
                 interactionSource = interactionSource,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = inputMinHeight, max = inputMaxHeight)
+                    .heightIn(min = inputMinHeight, max = if (singleLineDock) inputMinHeight else inputMaxHeight)
                     .focusRequester(focusRequester)
                     // `hasFocus`: the scroll container below is its own focus group, so the text field
                     // inside it is never the node this observer reports as `isFocused`.
                     .onFocusChanged {
                         focused = it.hasFocus
+                        if (it.hasFocus && ime.getBottom(imeDensity) > 0) wantsIme = true
                         if (it.hasFocus && voice && !dictating) setVoice(false)
                     }
                     .verticalScroll(scrollState)
@@ -940,7 +1065,7 @@ internal fun ComposerCard(
                             field = TextFieldValue(next, TextRange(start)); onTextChange(next)
                             true
                         } else if (plainEnter && sendEnabled && !dictating) {
-                            onSend()
+                            sendText()
                             true
                         } else {
                             false
@@ -972,7 +1097,16 @@ internal fun ComposerCard(
                     top = holdBarGap, bottom = (holdBarGap - footerTop - sendRing).coerceAtLeast(0.dp)),
             )
             }
-            AnimatedVisibility(visible = compact && stoppable && onStop != null, enter = motion.popIn(), exit = motion.popOut()) {
+            if (singleLineDock) {
+                RoundAction(
+                    icon = RiffetIcons.Send, description = stringResource(Res.string.composer_send),
+                    enabled = sendEnabled, busy = sendBusy,
+                    background = LocalRiffetSurfaces.current.primaryAction,
+                    tint = LocalRiffetSurfaces.current.primaryActionContent,
+                    onClick = sendText,
+                )
+            }
+            AnimatedVisibility(visible = !singleLineDock && compact && stoppable && onStop != null, enter = motion.popIn(), exit = motion.popOut()) {
                 Box(Modifier.padding(end = 4.dp)) {
                     RoundAction(
                         icon = RiffetIcons.Stop,
@@ -989,7 +1123,7 @@ internal fun ComposerCard(
         }
 
         // The footer opens with the keyboard's own motion instead of appearing in the middle of it.
-        Box(Modifier.unfolded(unfold)) {
+        if (!singleLineDock) Box(Modifier.unfolded(unfold)) {
             // The first tool's glyph starts where the text does, and the send button ends as far from the edge.
             val footer = Modifier.fillMaxWidth().padding(start = (metrics.inputInset - (toolWidth - metrics.iconSize) / 2).coerceAtLeast(0.dp),
                 end = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), bottom = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), top = footerTop)
@@ -1071,6 +1205,7 @@ internal fun ComposerCard(
                 }
             }
         }
+    }
     }
     }
 }

@@ -82,7 +82,7 @@ import riffet_mobile.shared.generated.resources.*
 // overlay a hold raises over the page.
 
 /** How a hold on 按住说话 ended. */
-internal enum class HoldEnd { Tap, Finish, Cancel }
+internal enum class HoldEnd { Tap, Finish, Cancel, Interrupted }
 
 /**
  * One hold, under way or waiting for its text. [anchor] is the composer card in window coordinates when it began; [emptyDraft] is
@@ -116,7 +116,7 @@ private const val BUBBLE_BARS = 16
 
 /**
  * Recording starts on press; a release within [DictationGesture.TAP_MS] is a tap, one past [DictationGesture.CANCEL_DISTANCE_DP]
- * above the press point cancels. A gesture the system takes away (a parent scroll, the window losing focus) finishes.
+ * above the press point cancels. The composer handles a gesture interrupted by the system.
  */
 internal fun Modifier.holdToTalk(enabled: Boolean, onPress: () -> Unit, onZone: (cancelling: Boolean) -> Unit, onEnd: (HoldEnd) -> Unit): Modifier =
     // Recording runs from the press: a sideways wobble while holding is not a tab or page swipe.
@@ -147,7 +147,7 @@ internal fun Modifier.holdToTalk(enabled: Boolean, onPress: () -> Unit, onZone: 
                     change.consume()
                 }
             } finally {
-                if (!ended) onEnd(if (cancelling) HoldEnd.Cancel else HoldEnd.Finish)
+                if (!ended) onEnd(HoldEnd.Interrupted)
             }
         }
     }
@@ -161,10 +161,12 @@ internal fun HoldToTalkBar(
     pressed: Boolean, finishing: Boolean, enabled: Boolean, tall: Boolean,
     onPress: () -> Unit, onZone: (Boolean) -> Unit, onEnd: (HoldEnd) -> Unit,
     modifier: Modifier = Modifier,
+    prominent: Boolean = false,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    val surfaces = LocalRiffetSurfaces.current
     val label = stringResource(Res.string.composer_hold_to_talk)
     // The gesture outlives recompositions; it calls whatever the composer passed last.
     val press by rememberUpdatedState(onPress)
@@ -177,13 +179,14 @@ internal fun HoldToTalkBar(
             .holdToTalk(enabled, onPress = { press() }, onZone = { zone(it) }, onEnd = { end(it) })
             .then(if (tall) Modifier else Modifier.height(metrics.sendButtonSize))
             .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-            .background(if (pressed) LocalRiffetSurfaces.current.press else colors.bgSubtle)
+            .background(if (pressed) surfaces.press else if (prominent) surfaces.primaryAction else colors.bgSubtle)
             // A screen reader cannot hold: activating the bar records hands-free, as a tap does.
             .semantics { onClick(label) { if (enabled) onTap(); enabled } },
         contentAlignment = Alignment.Center,
     ) {
         if (finishing) RiffetProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = colors.fg3)
-        else Text(label, style = typography.body, color = if (enabled) colors.fg2 else LocalRiffetSurfaces.current.disabledContent)
+        else Text(label, style = typography.body, color = if (prominent) surfaces.primaryActionContent
+            else if (enabled) colors.fg2 else surfaces.disabledContent)
     }
 }
 

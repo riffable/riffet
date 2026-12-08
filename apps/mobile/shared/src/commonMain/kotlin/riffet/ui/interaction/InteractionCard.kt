@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +79,10 @@ import riffet.ui.pickers.PickerOverlay
 import riffet.ui.timeline.MarkdownBody
 import riffet.contracts.NativeInteractionAction
 import riffet.contracts.NativeInteractionKind
+import riffet.ui.design.AdaptiveSmallWindowApprovalButtonHeight
+import riffet.ui.design.AdaptiveSmallWindowApprovalButtonMinWidth
+import riffet.ui.design.RiffetButton
+
 import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.NativeInteractionResult
 import riffet.shared.RiffetHttpException
@@ -87,6 +92,14 @@ import riffet.ui.platform.ApprovalVerification
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
+
+/** Only a one-time permission and its refusal fit the list. The full card shows any grant scope. */
+internal fun NativeInteraction.inlineApprovalActions(): Pair<NativeInteractionAction, NativeInteractionAction>? {
+    if (kind != NativeInteractionKind.PERMISSION || interactionSelectsOptions(this)) return null
+    val decline = actions.firstOrNull { it.id == "deny" && it.detail.isNullOrBlank() } ?: return null
+    val approve = actions.firstOrNull { it.id in setOf("allow", "approve") && it.detail.isNullOrBlank() } ?: return null
+    return decline to approve
+}
 
 /*
  * A port of `apps/web/src/app/session/NativeInteractionCard.tsx`, adapted to a phone.
@@ -113,6 +126,8 @@ fun InteractionCard(
     onRespond: suspend (NativeInteractionResponse) -> NativeInteractionResult,
     onSync: suspend () -> NativeInteraction?,
     modifier: Modifier = Modifier,
+    inlineApproval: Boolean = false,
+    compactDock: Boolean = false,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -270,6 +285,50 @@ fun InteractionCard(
     var showingApproval by remember(interaction.id) { mutableStateOf(false) }
     val approval = shown.kind == NativeInteractionKind.PERMISSION || shown.kind == NativeInteractionKind.PLAN ||
         shown.kind == NativeInteractionKind.CONFIRMATION || shown.kind == NativeInteractionKind.CHOICE
+    if (inlineApproval) {
+        shown.inlineApprovalActions()?.let { (decline, approve) ->
+            Column(modifier) {
+                Row(horizontalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3)) {
+                    listOf(decline, approve).forEach { action ->
+                        val primary = action.id == approve.id
+                        RiffetButton(
+                            text = stringResource(if (primary) Res.string.team_approve else Res.string.team_reject),
+                            onClick = { submit(action.id) }, enabled = connected && !busy && state.error == null, primary = primary,
+                            modifier = Modifier.widthIn(min = AdaptiveSmallWindowApprovalButtonMinWidth)
+                                .height(AdaptiveSmallWindowApprovalButtonHeight)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .then(if (primary) Modifier else Modifier.background(LocalRiffetSurfaces.current.secondaryAction)),
+                        )
+                    }
+                }
+                val notice = verifyNotice ?: state.error?.message
+                if (notice != null) Text(notice, style = typography.caption, color = colors.danger)
+                if (state.error != null) RiffetButton(
+                    text = stringResource(Res.string.pickers_retry), onClick = { if (state.submission == null) sync() else retry() },
+                    enabled = connected && !busy,
+                )
+            }
+        }
+        return
+    }
+    if (compactDock) {
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset),
+            horizontalArrangement = Arrangement.spacedBy(designMetrics.controlInset),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(shown.title, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            RiffetButton(
+                text = stringResource(if (approval) Res.string.team_approve else Res.string.timeline_interaction_need_answer),
+                onClick = { showingApproval = true }, primary = true,
+            )
+        }
+        if (showingApproval) PickerOverlay(title = shown.title, onDismiss = { showingApproval = false }) {
+            InteractionCard(interaction, connected, onRespond, onSync)
+        }
+        return
+    }
     if (approval) {
         ApprovalCard(
             shown = shown,

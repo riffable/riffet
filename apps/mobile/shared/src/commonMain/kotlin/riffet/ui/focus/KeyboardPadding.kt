@@ -34,7 +34,7 @@ import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.rememberReducedMotion
 
 private const val KEYBOARD_REPORT_MS = 300L
-private const val KEYBOARD_HANDOFF_MS = 1000L
+internal const val KEYBOARD_HANDOFF_MS = 1000L
 private val NoInsets = WindowInsets(0, 0, 0, 0)
 
 /**
@@ -51,11 +51,11 @@ private val NoInsets = WindowInsets(0, 0, 0, 0)
  * keyboard is up.
  */
 @Composable
-internal fun rememberKeyboardHandoff(): State<Boolean> {
+internal fun rememberKeyboardHandoff(enabled: Boolean = true): State<Boolean> {
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val handingOff = remember { mutableStateOf(Snapshot.withoutReadObservation { ime.getBottom(density) > 0 }) }
+    val handingOff = remember { mutableStateOf(enabled && Snapshot.withoutReadObservation { ime.getBottom(density) > 0 }) }
     LaunchedEffect(Unit) {
         if (handingOff.value) {
             keyboard?.hide()

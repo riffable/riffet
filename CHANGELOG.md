@@ -102,6 +102,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Menus, sheets, dialogs and the tab bar float on one soft shadow with a fine edge instead of a grey rim, and with the solid material the tab bar no longer fades the content around it (Android).
 - The project filter on the Sessions tab lists recent projects first, with what is running or how long ago each was active, then every project by name with its conversation count; rows are one line (Android).
 - Android tablets now put conversations and navigation in a sidebar, dock session details when there is room, and open settings and model choices over the workspace.
+- On Android foldables, the half-open hinge keeps conversations and controls on their own screens, and folding, unfolding or resizing keeps the reading position, draft, attachments and recording. Small windows show conversations that are running or need attention. A connected keyboard can open, search, send and stop from the workbench.
 
 ### Fixes
 

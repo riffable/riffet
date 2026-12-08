@@ -1,5 +1,9 @@
 package riffet.ui.app
 
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.draw.clipToBounds
+import kotlin.math.roundToInt
+import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import riffet.ui.design.ChromeEdgeFade
 import riffet.ui.design.MaterialRole
+import riffet.ui.design.fadeReadingEdge
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetMaterialRecordedContent
@@ -85,6 +91,7 @@ internal fun RiffetPageScaffold(
     modifier: Modifier = Modifier,
     extendSystemBars: Boolean = true,
     floatingBottomBar: Boolean = false,
+    splitConversation: Boolean = false,
     /** Hold the body back during the page's slide (see [PageBody]). Off for a body that defers its own parts. */
     deferBody: Boolean = true,
     /**
@@ -106,9 +113,12 @@ internal fun RiffetPageScaffold(
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val density = LocalDensity.current
+    val hinge = LocalAdaptiveWorkbenchLayout.current?.tabletop?.bounds.takeIf { splitConversation }
+    val metrics = LocalInterfaceStyle.current.metrics
     val bars = if (extendSystemBars) systemBarsPadding() else PaddingValues()
     val topInset = if (extendSystemBars) WindowInsets.statusBars.getTop(density) else 0
     val bottomInset = if (extendSystemBars) WindowInsets.navigationBars.getBottom(density) else 0
+    val ime = WindowInsets.ime
     // Placement never depends on the material: SOLID only swaps the blur for a plain fill.
     val barColor = topBarTint?.invoke() ?: pageColor()
     val topSurface = Modifier.extendChromeInset(topInset, above = true)
@@ -137,36 +147,46 @@ internal fun RiffetPageScaffold(
         .blurOnTap()
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
         val chromeConstraints = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)
+        val upperLimit = hinge?.top?.roundToInt()?.coerceIn(0, constraints.maxHeight) ?: constraints.maxHeight
+        val dockSpace = (constraints.maxHeight - (hinge?.bottom?.roundToInt() ?: 0)).coerceAtLeast(0)
+        val tightDock = hinge != null && dockSpace.toDp() < metrics.composerMinHeight + metrics.barHeight * 2
+        val keyboardInDock = hinge != null && ime.getBottom(this) > bottomInset
         val top = subcompose("top") {
             Column(Modifier.fillMaxWidth().then(topSurface)) {
                 RiffetMaterialContent(content = topBar)
             }
         }.single().measure(chromeConstraints)
         val bottom = subcompose("bottom") {
-            if (bottomBar != null) Column(Modifier.fillMaxWidth().then(bottomSurface)) {
+            if (bottomBar != null) Column(Modifier.fillMaxWidth().then(if (keyboardInDock) Modifier else bottomSurface)) {
                 // A floating island owns its material pass; continuous chrome already owns it.
                 // Branch on placement, so switching material never remounts the input subtree.
-                if (floatingBottomBar) RiffetMaterialWindow(bottomBar)
-                else RiffetMaterialContent(content = bottomBar)
+                CompositionLocalProvider(LocalTightTabletopDock provides tightDock) {
+                    TabletopInputModal {
+                        if (floatingBottomBar) RiffetMaterialWindow(bottomBar)
+                        else RiffetMaterialContent(content = bottomBar)
+                    }
+                }
             } else Box(Modifier)
-        }.single().measure(chromeConstraints)
+        }.single().measure(chromeConstraints.copy(maxHeight = if (tightDock) constraints.maxHeight else dockSpace))
+        val dockTop = constraints.maxHeight - bottom.height
+        val readingHeight = if (hinge == null) upperLimit else minOf(upperLimit, dockTop)
         // Before the body is measured: its layout reads the new values in this same pass.
         insets.value = PaddingValues(
             start = bars.calculateLeftPadding(layoutDirection), end = bars.calculateRightPadding(layoutDirection),
             top = top.height.toDp() + bars.calculateTopPadding(),
-            bottom = bottom.height.toDp() + bars.calculateBottomPadding(),
+            bottom = if (hinge == null) bottom.height.toDp() + bars.calculateBottomPadding() else 0.dp,
         )
         val body = subcompose("body") {
             TraceLifecycle("page-body")
             // Inactive pages do not publish captured pixels into a visible page's chrome.
-            Box(bodyModifier) {
+            Box(Modifier.then(if (hinge != null) Modifier.clipToBounds().fadeReadingEdge() else Modifier).then(bodyModifier)) {
                 CompositionLocalProvider(LocalPageChromeInsets provides insets) {
                     RiffetMaterialRecordedContent(capture) {
                         if (deferBody) PageBody(Modifier.fillMaxSize()) { content(insets) } else content(insets)
                     }
                 }
             }
-        }.single().measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight))
+        }.single().measure(Constraints.fixed(constraints.maxWidth, readingHeight))
         val floating = overlay?.let { slot ->
             subcompose("overlay") {
                 // The body's frame, so the same insets place controls where they sat inside it.
@@ -174,16 +194,18 @@ internal fun RiffetPageScaffold(
                     val box = this
                     RiffetMaterialWindow { box.slot(insets) }
                 }
-            }.single().measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight))
+            }.single().measure(Constraints.fixed(constraints.maxWidth, readingHeight))
         }
         layout(constraints.maxWidth, constraints.maxHeight) {
             body.place(0, 0)
             floating?.place(0, 0)
             top.place(0, 0)
-            bottom.place(0, constraints.maxHeight - bottom.height)
+            bottom.place(0, dockTop)
         }
     }
 }
+
+internal val LocalTightTabletopDock = compositionLocalOf { false }
 
 /**
  * The tinted bar's veil over its material: enough of the bar's own colour that what scrolls under it is colour, not

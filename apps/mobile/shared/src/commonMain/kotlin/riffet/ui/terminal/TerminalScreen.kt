@@ -328,7 +328,7 @@ internal fun TerminalScreen(
             Column(Modifier.fillMaxWidth().snackbarBottomBar()) {
                 if (!materialBackdropEnabled) HorizontalDivider(color = colors.line)
                 if (lineInput) LineInput(onSend = { text, submit -> input.paste(text, submit) })
-                TerminalKeyBar(
+                if (!riffet.ui.app.LocalRiffetWindowInfo.current.physicalKeyboard) TerminalKeyBar(
                     controller = input,
                     onToggleKeyboard = { if (keyboardOpen) closeKeyboard() else openKeyboard() },
                     moreOpen = moreOpen,

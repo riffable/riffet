@@ -3,12 +3,8 @@ package riffet.ui.app
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
@@ -17,13 +13,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
@@ -37,12 +31,12 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.DialogProperties
-import riffet.ui.design.AdaptiveDetailsWidth
-import riffet.ui.design.AdaptiveSidebarWidth
 import riffet.ui.design.AdaptiveSmallWindowHeightThreshold
 import riffet.ui.design.AdaptiveTabletMinWidth
 
@@ -60,9 +54,10 @@ data class RiffetWindowFold(
 data class RiffetWindowInfo(
     val folds: List<RiffetWindowFold> = emptyList(),
     val inMultiWindow: Boolean = false,
+    val physicalKeyboard: Boolean = false,
 )
 
-val LocalRiffetWindowInfo = staticCompositionLocalOf { RiffetWindowInfo() }
+val LocalRiffetWindowInfo = compositionLocalOf { RiffetWindowInfo() }
 
 internal expect fun adaptiveDialogProperties(properties: DialogProperties): DialogProperties
 
@@ -70,93 +65,77 @@ internal expect fun adaptiveDialogProperties(properties: DialogProperties): Dial
 private val LocalAdaptiveModalTarget = compositionLocalOf<Rect?> { null }
 
 @Immutable
-internal data class AdaptiveWorkbenchLayout(val rail: Boolean, val twoPane: Boolean, val tablet: Boolean)
-
-/**
- * Width belongs to the current window, not the physical display. A resized Pad therefore follows
- * the same rules as a phone. Only an actual separating/occluding feature creates physical panes.
- * [tasks] is read through a derived state: a tab change recomposes this only when the split changes.
- */
-@Composable
-internal fun AdaptiveWorkbench(tasks: () -> Boolean, content: @Composable (AdaptiveWorkbenchLayout) -> Unit) {
-    val latestTasks by rememberUpdatedState(tasks)
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
-    val window = LocalRiffetWindowInfo.current
-    BoxWithConstraints(Modifier.fillMaxSize().trackForFolds(window) { origin = it.positionInWindow() }) {
-        val fold = separatingFold(window, origin, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val canSplit = fold?.let {
-            if (it.vertical) with(density) {
-                maxHeight >= AdaptiveSmallWindowHeightThreshold &&
-                    it.bounds.left.toDp() >= AdaptiveSidebarWidth + 96.dp &&
-                    (constraints.maxWidth - it.bounds.right).toDp() >= AdaptiveDetailsWidth
-            } else with(density) {
-                maxWidth >= AdaptiveTabletMinWidth && it.bounds.top.toDp() >= AdaptiveSidebarWidth &&
-                    (constraints.maxHeight - it.bounds.bottom).toDp() >= AdaptiveSidebarWidth
-            }
-        } ?: false
-        val twoPane by remember(canSplit) { derivedStateOf { canSplit && latestTasks() } }
-        // A single page uses one physical screen segment. Centering it across the hinge would put
-        // titles, fields and floating windows in an inaccessible area. Prefer the larger segment.
-        val safe = if (fold == null || twoPane) Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-            else largestSegment(fold, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val width = with(density) { safe.width.toDp() }
-        val height = with(density) { safe.height.toDp() }
-        val rail = fold != null && width >= AdaptiveTabletMinWidth && height >= 400.dp
-        val tablet = fold == null && width >= AdaptiveTabletMinWidth
-        Box(Modifier.offset(with(density) { safe.left.toDp() }, with(density) { safe.top.toDp() })
-            .width(width).height(height)) {
-            CompositionLocalProvider(LocalAdaptiveModalTarget provides safe.translate(origin)) {
-                content(AdaptiveWorkbenchLayout(rail, twoPane, tablet))
-            }
-        }
-    }
+internal data class AdaptiveWorkbenchLayout(
+    val width: Dp,
+    val height: Dp,
+    val fold: RiffetWindowFold?,
+    val windowWidth: Dp = width,
+    val windowHeight: Dp = height,
+) {
+    val book get() = fold?.takeIf { it.vertical }
+    val tabletop get() = fold?.takeUnless { it.vertical }
+    val small get() = fold == null && windowWidth < AdaptiveTabletMinWidth && windowHeight < AdaptiveSmallWindowHeightThreshold
+    val tablet get() = book != null || windowWidth >= AdaptiveTabletMinWidth
 }
 
-/** The legacy fold split uses a physical hinge. */
+internal val LocalAdaptiveWorkbenchLayout = compositionLocalOf<AdaptiveWorkbenchLayout?> { null }
+internal val LocalWorkbenchInsets = compositionLocalOf { PaddingValues() }
+
+/** Keep a full window viewport. Its panes clip their own contents at the half-open hinge. */
 @Composable
-internal fun AdaptiveSessionPanes(list: @Composable () -> Unit, detail: @Composable () -> Unit) {
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
+internal fun AdaptiveWorkbench(content: @Composable (AdaptiveWorkbenchLayout) -> Unit) {
     val window = LocalRiffetWindowInfo.current
-    BoxWithConstraints(Modifier.fillMaxSize().trackForFolds(window) { origin = it.positionInWindow() }) {
-        val fold = separatingFold(window, origin, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        if (fold != null && !fold.vertical) {
-            val topHeight = with(density) { fold.bounds.top.toDp() }.coerceIn(0.dp, maxHeight)
-            val gap = with(density) { fold.bounds.height.toDp() }.coerceAtLeast(0.dp)
-            if (maxHeight - topHeight - gap < 240.dp) {
-                // IME can consume the bottom half after the outer window selected tabletop mode.
-                // Keep the active conversation in a usable segment rather than a tiny lower pane.
-                val safe = largestSegment(fold, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                AdaptivePaneContent(Modifier.offset(y = with(density) { safe.top.toDp() })
-                    .fillMaxWidth().height(with(density) { safe.height.toDp() }), detail)
-            } else {
-                Column(Modifier.fillMaxSize()) {
-                    AdaptivePaneContent(Modifier.fillMaxWidth().height(topHeight), list)
-                    Spacer(Modifier.height(gap))
-                    AdaptivePaneContent(Modifier.weight(1f).fillMaxSize(), detail)
-                }
-            }
-        } else if (fold == null) {
-            AdaptivePaneContent(Modifier.fillMaxSize(), detail)
-        } else {
-            val listWidth = with(density) { fold.bounds.left.toDp() }.coerceIn(0.dp, maxWidth)
-            Row(Modifier.fillMaxSize()) {
-                AdaptivePaneContent(Modifier.width(listWidth).fillMaxHeight(), list)
-                Spacer(Modifier.width(with(density) { fold.bounds.width.toDp() }.coerceAtLeast(0.dp)))
-                AdaptivePaneContent(Modifier.weight(1f).fillMaxHeight(), detail)
-            }
+    val insets = LocalWorkbenchInsets.current
+    val direction = LocalLayoutDirection.current
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The workbench is the scaffold's body. Use the same insets as its parent padding
+        // before measuring either screen segment.
+        val left = insets.calculateLeftPadding(direction)
+        val top = insets.calculateTopPadding()
+        val origin = with(density) { Offset(left.toPx(), top.toPx()) }
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+        val fold = separatingFold(window, origin, width, height)
+        val layout = AdaptiveWorkbenchLayout(
+            maxWidth, maxHeight, fold,
+            maxWidth + left + insets.calculateRightPadding(direction),
+            maxHeight + top + insets.calculateBottomPadding(),
+        )
+        if (riffet.ui.state.lifecycleTraceEnabled()) LaunchedEffect(layout) {
+            riffet.ui.state.lifecycleTrace("workbench ${layout.width} x ${layout.height}; tablet=${layout.tablet}; fold=${layout.fold?.bounds}")
         }
+        val main = when {
+            fold == null -> Rect(0f, 0f, width, height)
+            fold.vertical -> Rect(fold.bounds.right, 0f, width, height)
+            else -> Rect(0f, 0f, width, fold.bounds.top)
+        }
+        CompositionLocalProvider(
+            LocalAdaptiveWorkbenchLayout provides layout,
+            LocalAdaptiveModalTarget provides main.translate(origin),
+        ) { content(layout) }
     }
 }
 
 @Composable
-private fun AdaptivePaneContent(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun AdaptivePaneContent(modifier: Modifier, content: @Composable () -> Unit) {
     var bounds by remember { mutableStateOf<Rect?>(null) }
     val window = LocalRiffetWindowInfo.current
-    Box(modifier.trackForFolds(window) { bounds = it.boundsInWindow() }) {
+    Box(modifier.trackForFolds(window) { bounds = it.boundsInWindow() }.clipToBounds()) {
         CompositionLocalProvider(LocalAdaptiveModalTarget provides (bounds ?: LocalAdaptiveModalTarget.current), content = content)
     }
+}
+
+/** The tabletop composer's sheets open on its own half of the screen. */
+@Composable
+internal fun TabletopInputModal(content: @Composable () -> Unit) {
+    val layout = LocalAdaptiveWorkbenchLayout.current
+    val hinge = layout?.tabletop
+    val main = LocalAdaptiveModalTarget.current
+    val target = if (layout != null && hinge != null && main != null) with(LocalDensity.current) {
+        Rect(main.left, main.top + hinge.bounds.bottom, main.right, main.top + layout.height.toPx())
+    } else main
+    CompositionLocalProvider(LocalAdaptiveModalTarget provides target, content = content)
 }
 
 /** Full-window Popup/Dialog uses zero origin; an embedded viewport measures its page origin. */
@@ -186,7 +165,7 @@ internal fun Modifier.adaptiveModalViewport(): Modifier {
     val window = LocalRiffetWindowInfo.current
     // Preserve the native sheet's wrap height and anchor measurement on ordinary phones/Pad.
     // A full-window outer layout is only needed to place a physically separated viewport.
-    if (window.folds.none { it.separating || it.occluding }) return this
+    if (window.folds.none { it.halfOpened && (it.separating || it.occluding) }) return this
     val target = LocalAdaptiveModalTarget.current
     val clipping = remember(window, target) { arrayOfNulls<Rect>(1) }
     return this.drawWithContent {
@@ -219,7 +198,7 @@ private fun modalSafeBounds(window: RiffetWindowInfo, origin: Offset, width: Flo
         else largestSegment(fold, width, height)
 }
 
-internal val RiffetWindowInfo.hasSeparatingFold: Boolean get() = folds.any { it.separating || it.occluding }
+internal val RiffetWindowInfo.hasSeparatingFold: Boolean get() = folds.any { it.halfOpened && (it.separating || it.occluding) }
 
 /**
  * A layout's window position only matters against a separating fold, so it is tracked only then,
@@ -238,7 +217,7 @@ internal fun Modifier.trackForFolds(window: RiffetWindowInfo, onPositioned: (Lay
 
 internal fun separatingFold(window: RiffetWindowInfo, origin: Offset, width: Float, height: Float): RiffetWindowFold? =
     window.folds.firstNotNullOfOrNull { fold ->
-        if (!fold.separating && !fold.occluding) return@firstNotNullOfOrNull null
+        if (!fold.halfOpened || (!fold.separating && !fold.occluding)) return@firstNotNullOfOrNull null
         val bounds = fold.bounds.translate(-origin)
         // A feature outside this child/window, or lying on its edge, must not create an empty pane.
         val intersects = if (fold.vertical) bounds.left > 0f && bounds.right < width && bounds.bottom > 0f && bounds.top < height

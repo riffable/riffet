@@ -128,6 +128,7 @@ internal fun Timeline(
     find: FindLanding? = null,
     /** Whether the list follows the tail; hoisted so the host can offer 回到最新 and resume on send. */
     follow: TimelineFollow = remember { TimelineFollow() },
+    viewportHeld: Boolean = false,
 ) {
     riffet.ui.app.TraceLifecycle("timeline")
     val motion = LocalRiffetMotion.current
@@ -331,7 +332,7 @@ internal fun Timeline(
     // A selection holds the list still: following the tail would scroll the selected row away, and a
     // row that leaves the lazy list takes its selection and Copy menu with it. The end of the
     // selection re-runs this and catches up with whatever streamed in meanwhile.
-    val selecting = LocalFocusCoordinator.current.selecting || !riffet.ui.app.LocalPageActive.current
+    val selecting = viewportHeld || LocalFocusCoordinator.current.selecting || !riffet.ui.app.LocalPageActive.current
     // Something new arrived while the reader is elsewhere: 回到最新 carries a dot until they return.
     var seenTail by remember { mutableStateOf(tail) }
     LaunchedEffect(tail) {

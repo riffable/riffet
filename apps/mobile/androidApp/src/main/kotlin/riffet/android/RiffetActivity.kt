@@ -1,5 +1,11 @@
 package riffet.android
 
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
+import riffet.ui.app.AndroidShortcut
+import riffet.ui.app.AndroidShortcutHost
 import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
@@ -74,6 +80,14 @@ import riffet.ui.theme.RiffetTheme
  * [RiffetHost] at process scope, so a recreated Activity reattaches to the same open stream.
  */
 class RiffetActivity : RiffetLocalizedActivity() {
+    private val shortcuts = AndroidShortcutHost()
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        if (riffet.ui.state.lifecycleTraceEnabled()) {
+            riffet.ui.state.lifecycleTrace("configuration ${System.nanoTime()} ${newConfig.screenWidthDp}x${newConfig.screenHeightDp}dp")
+        }
+        super.onConfigurationChanged(newConfig)
+    }
 
     /** Set by the onboarding's notification page; called once the system answered. */
     private var notificationAnswered: (() -> Unit)? = null
@@ -99,7 +113,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
         // A recreated Activity gets its launch intent again; only a fresh launch is a request.
         if (savedInstanceState == null) openRequested(intent)
         setContent {
-            RiffetAdaptiveWindow(this) {
+            RiffetAdaptiveWindow(this, shortcuts) {
                 val store by RiffetHost.store.collectAsState()
                 val restoring by RiffetHost.restoring.collectAsState()
                 val navigation = RiffetHost.navigation
@@ -159,6 +173,32 @@ class RiffetActivity : RiffetLocalizedActivity() {
             }
         }
     }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        val items = AndroidShortcut.entries.flatMap { shortcut ->
+            val label = shortcuts.label(shortcut) ?: return@flatMap emptyList()
+            shortcut.chords.map { chord ->
+                KeyboardShortcutInfo(label, shortcutKey(chord), if (chord.startsWith("Mod+")) KeyEvent.META_CTRL_ON else 0)
+            }
+        }
+        if (items.isNotEmpty()) data.add(KeyboardShortcutGroup("Riffet", items))
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || event.isShiftPressed || event.isAltPressed) {
+            return super.dispatchKeyEvent(event)
+        }
+        val modified = event.isCtrlPressed || event.isMetaPressed
+        val shortcut = AndroidShortcut.entries.firstOrNull { action ->
+            action.chords.any { chord -> chord.startsWith("Mod+") == modified && shortcutKey(chord) == event.keyCode }
+        } ?: return super.dispatchKeyEvent(event)
+        // A focused modal or dictation field gets its own Escape before it can stop a session.
+        return if (shortcut == AndroidShortcut.interrupt) super.dispatchKeyEvent(event) || shortcuts.dispatch(shortcut)
+        else shortcuts.dispatch(shortcut) || super.dispatchKeyEvent(event)
+    }
+
+    private fun shortcutKey(chord: String): Int = KeyEvent.keyCodeFromString("KEYCODE_" + chord.substringAfterLast('+').uppercase())
 
     /** A notification tapped while the app is already running. */
     override fun onNewIntent(intent: Intent) {

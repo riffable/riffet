@@ -1,5 +1,6 @@
 package riffet.ui.pickers
 
+import riffet.ui.app.LocalAdaptiveWorkbenchLayout
 import riffet.ui.theme.EmphasisWeight
 
 import androidx.compose.animation.EnterExitState
@@ -112,6 +113,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import riffet.ui.app.traceFirstDraw
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -233,9 +235,19 @@ internal fun PickerSheetFrame(
     onDismiss: () -> Unit,
     navigationPanel: Boolean = true,
     anchor: PickerAnchor? = null,
+    embedAnchored: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (anchor != null) {
+    val beganAnchored = remember { anchor != null }
+    val embedded = embedAnchored && beganAnchored
+    var anchored by remember { mutableStateOf(beganAnchored) }
+    SideEffect { if (anchor == null) anchored = false }
+    if (riffet.ui.state.lifecycleTraceEnabled()) LaunchedEffect(anchored && anchor != null) {
+        riffet.ui.state.lifecycleTrace("picker anchored=${anchored && anchor != null}; embedded=$embedded")
+    }
+    val latestContent = rememberUpdatedState(content)
+    val pageContent = remember { androidx.compose.runtime.movableContentOf<ColumnScope> { scope -> latestContent.value(scope) } }
+    if (anchored && anchor != null) {
         val host = rememberPickerHost(onDismiss)
         val active = LocalPageActive.current
         LaunchedEffect(active) { if (!active) host.dismiss() }
@@ -246,11 +258,13 @@ internal fun PickerSheetFrame(
                 anchor = anchor,
                 panelWidth = AdaptivePickerWidth,
                 scrollContent = false,
-            ) { content() }
+                embedded = embedded,
+            ) { pageContent(this) }
         }
         return
     }
     val metrics = LocalInterfaceStyle.current.metrics
+    val smallWindow = LocalAdaptiveWorkbenchLayout.current?.small == true
     val motion = LocalRiffetMotion.current
     val latestDismiss by rememberUpdatedState(onDismiss)
     // Outlives the early return below: a page that goes inactive mid-exit drops the sheet and its
@@ -266,6 +280,7 @@ internal fun PickerSheetFrame(
     val surfaces = LocalRiffetSurfaces.current
     val floatingPanel = recipe.insetFloating && LocalInterfaceStyle.current.variants.navigation == riffet.ui.design.NavigationPresentation.FLOATING
     val sheetShape: androidx.compose.ui.graphics.Shape = when {
+        smallWindow -> RectangleShape
         actionSheet -> RectangleShape
         floatingPanel -> RoundedCornerShape(metrics.groupRadius)
         // Docked: edge to edge and flush with the bottom, only the top corners rounded, at the composer's radius.
@@ -275,10 +290,10 @@ internal fun PickerSheetFrame(
     val density = LocalDensity.current
     // Read in the page's window: the panel's own has not heard of the keyboard yet. While the page's
     // keyboard leaves, the panel's window stays unfocusable so the keyboard leaves from the page.
-    val handoff = rememberKeyboardHandoff()
+    val handoff = rememberKeyboardHandoff(enabled = !embedded)
     val keyboardUp = remember { handoff.value }
     // 0 is below the screen, 1 is in place; the scrim follows the same value.
-    val shown = remember { Animatable(0f) }
+    val shown = remember { Animatable(if (beganAnchored) 1f else 0f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var sheetHeight by remember { mutableIntStateOf(0) }
     var closing by remember { mutableStateOf(false) }
@@ -306,7 +321,7 @@ internal fun PickerSheetFrame(
     // Starts once the height is known, so the first frame is already off-screen and the slide
     // covers the sheet's whole height rather than a nudge.
     LaunchedEffect(sheetHeight > 0) {
-        if (sheetHeight > 0 && !closing) shown.animateTo(1f, motion.settleFraction())
+        if (!beganAnchored && sheetHeight > 0 && !closing) shown.animateTo(1f, motion.settleFraction())
     }
     // Swipe-down to close. The sheet follows the finger from its header and any non-scrolling area
     // (`draggable`), and from a scrolled list once that list is back at its top (the nested-scroll
@@ -365,18 +380,13 @@ internal fun PickerSheetFrame(
     val scrim = surfaces.scrim
 
     // A modal belongs to the window, not the page's clipped viewport below its header/tab bar.
-    Popup(
-        popupPositionProvider = remember { object : PopupPositionProvider {
-            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
-        } },
-        onDismissRequest = back,
-        properties = PopupProperties(focusable = !handoff.value, dismissOnClickOutside = false, clippingEnabled = false),
-    ) {
+    val sheetContent: @Composable () -> Unit = {
         RiffetMaterialWindow {
             SheetKeyboardProbe(sheetKeyboard)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .traceFirstDraw("picker bottom")
                     // The popup is its own window: its sub-pages' swipe back and its scrollers enlist here.
                     .horizontalSwipeArbiter()
                     // While the sheet leaves, nothing under it may react: consumed in the initial pass, the
@@ -402,21 +412,21 @@ internal fun PickerSheetFrame(
                         ),
                 )
                 // The content viewport excludes keyboard space; the window scrim stays full-height.
-                riffet.ui.app.AdaptiveModalViewport(Modifier.keyboardPadding(keyboardLeaving = keyboardUp), fullWindowCoordinates = true, alignment = Alignment.BottomCenter) {
+                riffet.ui.app.AdaptiveModalViewport(Modifier.keyboardPadding(keyboardLeaving = keyboardUp), fullWindowCoordinates = !embedded, alignment = Alignment.BottomCenter) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val maxSheet = pickerSheetMaxHeight(maxHeight, recipe)
+                    val maxSheet = if (smallWindow) maxHeight else pickerSheetMaxHeight(maxHeight, recipe)
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .heightIn(max = maxSheet)
+                            .then(if (smallWindow) Modifier.fillMaxHeight() else Modifier.heightIn(max = maxSheet))
                             .widthIn(max = metrics.sheetMaxWidth)
-                            .then(if (actionSheet || floatingPanel)
+                            .then(if (!smallWindow && (actionSheet || floatingPanel))
                                 Modifier.padding(horizontal = metrics.controlInset / 2, vertical = metrics.controlInset / 2) else Modifier)
                             .fillMaxWidth()
                             .onSizeChanged { sheetHeight = it.height }
                             .graphicsLayer {
                                 // Hidden until measured: translationY is relative to a height not yet known.
-                                alpha = if (sheetHeight > 0) 1f else 0f
+                                alpha = if (beganAnchored || sheetHeight > 0) 1f else 0f
                                 translationY = (1f - shown.value) * sheetHeight + dragOffset
                             }
                             // A floating sheet has the shared shadow and edge, no Material elevation. A docked one meets the
@@ -443,7 +453,7 @@ internal fun PickerSheetFrame(
                             if (actionSheet) {
                                 Column(Modifier.weight(1f, fill = false).fillMaxWidth().clip(RoundedCornerShape(metrics.menuRadius))
                                     .riffetMaterial(MaterialRole.SHEET, RoundedCornerShape(metrics.menuRadius), surfaces.card)) {
-                                    RiffetMaterialContent { content() }
+                                    RiffetMaterialContent { pageContent(this) }
                                 }
                                 Spacer(Modifier.height((metrics.controlInset / 2)))
                                 RiffetTextButton(
@@ -461,7 +471,7 @@ internal fun PickerSheetFrame(
                                         Box(Modifier.size(width = metrics.smallIconSize * 2, height = metrics.hairlineWidth * 8)
                                             .clip(CircleShape).background(surfaces.hairline))
                                     }
-                                    content()
+                                    pageContent(this)
                                 }
                             }
                         }
@@ -471,6 +481,14 @@ internal fun PickerSheetFrame(
             }
         }
     }
+    if (embedded) sheetContent() else Popup(
+        popupPositionProvider = remember { object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
+        } },
+        onDismissRequest = back,
+        properties = PopupProperties(focusable = !handoff.value, dismissOnClickOutside = false, clippingEnabled = false),
+        content = sheetContent,
+    )
 }
 
 /** Shared content cap, also used by page previews; available height already excludes the IME. */
@@ -582,9 +600,10 @@ internal fun <P : Any> PickerSheet(
     onDismiss: () -> Unit,
     depth: (P) -> Int,
     anchor: PickerAnchor? = null,
+    embedAnchored: Boolean = false,
     content: @Composable (P) -> Unit,
 ) {
-    PickerSheetFrame(onDismiss = onDismiss, anchor = anchor) {
+    PickerSheetFrame(onDismiss = onDismiss, anchor = anchor, embedAnchored = embedAnchored) {
         PickerPages(page = page, depth = depth, modifier = Modifier.weight(1f, fill = false), content = content)
     }
 }

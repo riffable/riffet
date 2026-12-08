@@ -31,6 +31,7 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.app.AdaptiveModalViewport
 import riffet.ui.app.LocalRiffetWindowInfo
 import riffet.ui.app.adaptiveDialogProperties
+import riffet.ui.app.hasSeparatingFold
 import riffet.ui.focus.rememberKeyboardHandoff
 import riffet_mobile.shared.generated.resources.*
 
@@ -91,7 +92,7 @@ internal fun AlertDialog(
     val handoff = rememberKeyboardHandoff()
     if (handoff.value) return
     val type = LocalRiffetTypography.current
-    val splitWindow = LocalRiffetWindowInfo.current.folds.any { it.separating || it.occluding }
+    val splitWindow = LocalRiffetWindowInfo.current.hasSeparatingFold
     if (!splitWindow && !materialBackdropEnabled && LocalInterfaceStyle.current.components.dialogs.backend == ComponentBackend.MATERIAL) {
         val heading: (@Composable () -> Unit)? = title?.let { slot -> { CompositionLocalProvider(LocalTextStyle provides type.dialogTitle) { slot() } } }
         val body: (@Composable () -> Unit)? = text?.let { slot -> { CompositionLocalProvider(LocalTextStyle provides type.dialogBody) { slot() } } }

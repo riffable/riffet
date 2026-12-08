@@ -4,7 +4,10 @@ import riffet.ui.gesture.swallowTouches
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -12,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +30,7 @@ import riffet_mobile.shared.generated.resources.assistant_tab
 import riffet_mobile.shared.generated.resources.session_tab_sessions
 
 /**
- * The tabs while no server is connected. The same shell as [Workbench] (bar or rail, drawer, page
+ * The tabs while no server is connected. The same shell as [Workbench] (bar, drawer, page
  * motion), with the pages that need a server replaced by the empty state, 新会话 showing the setup
  * island, and 设置 working on its local sections. It lands on 新会话 once, and keeps the tab it is on
  * when a pairing finishes.
@@ -54,7 +58,16 @@ internal fun UnconnectedWorkbench(
     val tabBackTarget = remember { TabBackTarget { tabBack.value() } }
     RegisterPageBackTarget(tabBackTarget, enabled = navigation.tab != HomeTab.NEW_SESSION)
 
-    AdaptiveWorkbench(tasks = { false }) { layout ->
+    AdaptiveWorkbench { layout ->
+        val viewport = with(LocalDensity.current) {
+            layout.tabletop?.let { Modifier.height(it.bounds.top.toDp()) }
+                ?: layout.book?.let {
+                    val left = it.bounds.right.toDp()
+                    Modifier.offset(x = left).width(layout.width - left)
+                }
+                ?: Modifier
+        }
+        AdaptivePaneContent(viewport) {
         SideDrawers(
             startOpen = navigation.drawerOpen,
             onStartOpenChange = { open -> navigation.drawerOpen = open },
@@ -90,7 +103,7 @@ internal fun UnconnectedWorkbench(
             endDrawer = {},
         ) {
             val tabs = rememberSaveableStateHolder()
-            HomeShell(tab = navigation.tab, onTab = { navigation.tab = it }, waiting = 0, rail = layout.rail) {
+            HomeShell(tab = navigation.tab, onTab = { navigation.tab = it }, waiting = 0, rail = false) {
                 val tabInsets = systemBarsPadding(includeDisplayCutout = false)
                 AnimatedContent(
                     targetState = navigation.tab,
@@ -116,6 +129,7 @@ internal fun UnconnectedWorkbench(
                     }
                 }
             }
+        }
         }
     }
 }

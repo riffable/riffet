@@ -32,14 +32,16 @@ internal class SessionInteractions(
         revision: String,
         action: String,
         selectedIds: List<String>?,
-    ): NativeInteractionResult {
-        val response = NativeInteractionResponse(interactionId, revision, newClientId(), action, selectedIds)
-        return if (core.value.sessionId == sessionId && core.value.selected?.id == sessionId) {
+    ): NativeInteractionResult = respondToInteraction(
+        sessionId, NativeInteractionResponse(interactionId, revision, newClientId(), action, selectedIds),
+    )
+
+    suspend fun respondToInteraction(sessionId: String, response: NativeInteractionResponse): NativeInteractionResult =
+        if (core.value.sessionId == sessionId && core.value.selected?.id == sessionId) {
             respondInteraction(response)
         } else {
             api.nativeInteraction(sessionId, response)
         }
-    }
 
     suspend fun respondInteraction(response: NativeInteractionResponse): NativeInteractionResult {
         val opened = core.value

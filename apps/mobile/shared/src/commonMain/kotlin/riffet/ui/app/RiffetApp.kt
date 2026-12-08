@@ -6,6 +6,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.delay
 
+import riffet.ui.design.AdaptiveConversationMinWidth
+import riffet.ui.design.AdaptiveDetailsWidth
+import riffet.ui.design.AdaptiveDockedSidebarMinWidth
 import riffet.ui.design.riffetMaterialSource
 
 import androidx.compose.foundation.background
@@ -15,6 +18,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
@@ -37,10 +42,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -592,7 +599,7 @@ fun RiffetApp(
                     // page, not here: the tabs let the keyboard cover their bottom bar (`HomeShell`).
                     // The window's one horizontal swipe arbiter: pages, tabs, drawers and scrollers enlist under it.
                     Box(modifier = Modifier.fillMaxSize().horizontalSwipeArbiter().padding(insets).consumeWindowInsets(insets)) {
-                      CompositionLocalProvider(LocalPageCoversBars provides true) {
+                      CompositionLocalProvider(LocalPageCoversBars provides true, LocalWorkbenchInsets provides insets) {
                         // Keep a stable backdrop under the system bars while page alpha layers clip
                         // their overflow during transitions. This source is a sibling of all surfaces.
                         Box(Modifier.matchParentSize().coverSystemBars().riffetMaterialSource(key = origin)) {
@@ -1170,7 +1177,7 @@ internal fun Workbench(
             onOpenApproval = { entry -> navigation.openApproval(entry.serverId, entry.approval.pluginId, entry.approval.id) },
             onApprovalsShown = { navigation.approvalsListed = it },
             sidebar = sidebar,
-            startSearch = sidebar && tabletSearch,
+            startSearch = tabletSearch,
             onSearchStarted = { tabletSearch = false },
             projectExtras = projectExtras,
         )
@@ -1286,22 +1293,52 @@ internal fun Workbench(
         LocalDeliveryWorktree provides deliveryRoot,
         LocalHasTeam provides (team != null),
     ) {
-    AdaptiveWorkbench(tasks = { navigation.tab == HomeTab.TASKS }) { layout ->
+    AdaptiveWorkbench { layout ->
+        AndroidShortcutAction(AndroidShortcut.newSession, stringResource(Res.string.session_new_session)) {
+            if (layout.small) false else { navigation.openStart(null); true }
+        }
+        AndroidShortcutAction(AndroidShortcut.search, stringResource(Res.string.session_search_placeholder)) {
+            if (layout.small) false else {
+                if (layout.tablet) navigation.drawerOpen = true
+                else { navigation.close(); navigation.tab = HomeTab.TASKS }
+                tabletSearch = true
+                true
+            }
+        }
+        AndroidShortcutAction(AndroidShortcut.toggleInspector, stringResource(Res.string.session_info_actions)) {
+            if (layout.small || layout.tabletop != null && !layout.tablet || active == null && memberEntries == null) false
+            else { onTabletDetails(); true }
+        }
         // Where the pages are heading: a right swipe while sliding back to 新会话 already opens the drawer.
         val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }
-        val rail = layout.rail
-        val paned = layout.twoPane
-        // On a phone the session is a page over the tabs: the bar goes with them.
-        val covering = session != null && !paned
+        val previous = remember { arrayOf(layout) }
+        val prior = previous[0]
+        val shrinking = layout.width < prior.width || layout.height < prior.height
+        val detailsMin = AdaptiveDockedSidebarMinWidth.coerceAtLeast(AdaptiveDetailsWidth + AdaptiveConversationMinWidth)
+        val closeLeft = layout.small || shrinking && navigation.drawerOpen
+        val closeRight = layout.small || layout.tabletop != null && !layout.tablet ||
+            shrinking && prior.tablet && prior.book == null && prior.width >= detailsMin &&
+            (!layout.tablet || layout.book != null || layout.width < detailsMin)
+        SideEffect {
+            previous[0] = layout
+            if (closeLeft && navigation.drawerOpen) navigation.drawerOpen = false
+            if (closeRight && navigation.detailsOpen) {
+                navigation.detailsOpen = false
+                inlineSubagent = null
+            }
+        }
+        val topHalf = with(LocalDensity.current) { layout.tabletop?.bounds?.top?.toDp() }
+        // The conversation occupies one slot across all window sizes.
+        val covering = session != null
         // The new-member form is a page over the tabs too.
-        val teamCovering = teamPage != null && team != null && !paned
+        val teamCovering = teamPage != null && team != null
         val overTabs = covering || teamCovering
         // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
         // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
-        SideEffect { tabSwipe.enabled = !layout.tablet && !rail && !overTabs }
+        SideEffect { tabSwipe.enabled = !layout.tablet && !layout.small && !overTabs }
         // Hoisted so the tabs under a phone's session can follow its slide (see [coveredBy]).
-        val sessionPage = session?.let { open -> key(open.id, paned) { rememberPageBackState(animateEntrance = !paned && !layout.tablet) } }
-        val teamPageState = teamPage?.takeIf { team != null && !paned }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
+        val sessionPage = session?.let { open -> key(open.id) { rememberPageBackState(animateEntrance = !layout.tablet && !layout.small && layout.tabletop == null) } }
+        val teamPageState = teamPage?.takeIf { team != null }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
         val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
             navigation.drawerOpen = false
             scope.launch {
@@ -1431,19 +1468,23 @@ internal fun Workbench(
         val body: @Composable () -> Unit = {
             val panes = LocalTabletPanes.current
             val tabletSubagent: (SubagentTarget) -> Unit = { target -> openSubagent(target, panes) }
-            Box(Modifier.fillMaxSize()) {
-                // Retain the tabs under a session; covered controls leave the accessibility tree.
-                CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
-                    Box(Modifier.fillMaxSize().then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier).coveredBy((sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs })
+            Box(Modifier.fillMaxSize().traceFirstDraw("workbench ${layout.windowWidth} x ${layout.windowHeight}; tablet=${layout.tablet}")) {
+                if (layout.small) {
+                    if (!covering) SmallWindowHome(store, list.sessions, onOpenSession = openSession)
+                } else CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
+                    // Retain the tabs under a session; covered controls leave the accessibility tree.
+                    val tabBounds = if (topHalf != null && active == null) Modifier.fillMaxWidth().height(topHalf).clipToBounds()
+                        else Modifier.fillMaxSize()
+                    Box(tabBounds.then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier).coveredBy((sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs })
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
-                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks + approvalCount, teamWaiting = waiting.team, rail = rail,
+                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks + approvalCount, teamWaiting = waiting.team, rail = false,
                             // Without a team the assistant's composer folds the bar beside it.
-                            dockTab = HomeTab.ASSISTANT.takeIf { !layout.tablet && !rail && team == null && assistantMain != null },
+                            dockTab = HomeTab.ASSISTANT.takeIf { !layout.tablet && team == null && assistantMain != null },
                             // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
                             // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
-                            mergedTabs = if (rail) emptySet() else buildSet {
+                            mergedTabs = buildSet {
                                 if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
                                 if (team != null && (teamMain != null || teamCurrent?.continuous == false)) add(HomeTab.ASSISTANT)
                             },
@@ -1481,7 +1522,7 @@ internal fun Workbench(
                                     CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {
                                         tabs.SaveableStateProvider(shown.name) {
                                             when (shown) {
-                                                HomeTab.NEW_SESSION -> TabComposerDock(enabled = !layout.tablet && !rail, merged = true) { ProjectHome(
+                                                HomeTab.NEW_SESSION -> TabComposerDock(enabled = !layout.tablet, merged = true) { ProjectHome(
                                                     store = store,
                                                     api = api,
                                                     project = homeProject,
@@ -1508,7 +1549,7 @@ internal fun Workbench(
                                                     onOpenMenu = if (layout.tablet) openTabletMenu else null,
                                                     conversation = { main, header ->
                                                         // A conversation opened over the tabs owns the transcript, so this page waits behind it.
-                                                        if (session == null) TabComposerDock(enabled = !layout.tablet && !rail, merged = true) { SessionScreen(
+                                                        if (session == null) TabComposerDock(enabled = !layout.tablet, merged = true) { SessionScreen(
                                                             store = store,
                                                             session = main,
                                                             writeScope = scope,
@@ -1543,7 +1584,7 @@ internal fun Workbench(
                                                         ) }
                                                     },
                                                     page = { member, header ->
-                                                        TabComposerDock(enabled = !rail && !member.continuous, merged = true) { MemberPage(
+                                                        TabComposerDock(enabled = !member.continuous, merged = true) { MemberPage(
                                                             store = store,
                                                             api = api,
                                                             member = member,
@@ -1568,7 +1609,7 @@ internal fun Workbench(
                                                 ) else when {
                                                     // A conversation opened over the tabs owns the transcript, so this page waits behind it.
                                                     assistantMain != null -> if (session == null) key(assistantMain.id) {
-                                                        TabComposerDock(enabled = !rail) { SessionScreen(
+                                                        TabComposerDock(enabled = true) { SessionScreen(
                                                             store = store,
                                                             session = assistantMain,
                                                             writeScope = scope,
@@ -1624,11 +1665,6 @@ internal fun Workbench(
                                                             RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), openTabletMenu,
                                                         )
                                                     }
-                                                } else if (paned) {
-                                                    AdaptiveSessionPanes(
-                                                        list = { sessionList(true, false, null) },
-                                                        detail = { if (session != null) sessionPane(session, true, null) else EmptyPane() },
-                                                    )
                                                 } else {
                                                     sessionList(false, false, null)
                                                 }
@@ -1664,9 +1700,13 @@ internal fun Workbench(
                         }
                     }
                 }
-                if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) { sessionPane(session, layout.tablet, sessionPage) }
+                if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) {
+                    sessionPane(session, layout.tablet || layout.small || layout.tabletop != null, sessionPage)
+                }
             }
         }
+        val currentBody = rememberUpdatedState(body)
+        val stableBody = remember { movableContentOf { currentBody.value() } }
         if (layout.tablet) {
             LaunchedEffect(navigation.tab) {
                 if (navigation.tab == HomeTab.SETTINGS) {
@@ -1675,33 +1715,33 @@ internal fun Workbench(
                 }
             }
             TabletWorkbenchPanes(
-                startOpen = navigation.drawerOpen,
+                startOpen = navigation.drawerOpen && !closeLeft,
                 onStartOpenChange = { navigation.drawerOpen = it },
-                endOpen = navigation.detailsOpen,
+                endOpen = navigation.detailsOpen && !closeRight,
                 onEndOpenChange = { navigation.detailsOpen = it; if (!it) inlineSubagent = null },
                 endEnabled = active != null || memberEntries != null && onTeamRoot,
                 startDrawer = startDrawer,
                 endDrawer = endDrawer,
-                content = body,
+                content = stableBody,
             )
             if (tabletSettings) TabletSettingsSheet(onDismiss = { tabletSettings = false }, content = settings)
-        } else SideDrawers(
-            startOpen = navigation.drawerOpen,
+        } else if (layout.small || layout.tabletop != null) stableBody() else SideDrawers(
+            startOpen = navigation.drawerOpen && !closeLeft,
             onStartOpenChange = { open ->
                 if (open) navigation.detailsOpen = false
                 navigation.drawerOpen = open
             },
-            endOpen = navigation.detailsOpen,
+            endOpen = navigation.detailsOpen && !closeRight,
             onEndOpenChange = { open ->
                 if (open) navigation.drawerOpen = false
                 navigation.detailsOpen = open
             },
             endEnabled = active != null || memberEntries != null && onTeamRoot,
-            startEnabled = !overTabs && (rail || onFirstTab),
+            startEnabled = !overTabs && onFirstTab,
             backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
             startDrawer = startDrawer,
             endDrawer = endDrawer,
-            content = body,
+            content = stableBody,
         )
     }
     }

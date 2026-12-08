@@ -19,9 +19,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ColorFilter
@@ -55,6 +59,29 @@ import riffet.ui.theme.LocalRiffetColors
 /** Material placement, independent of component backend and interface-style identity. */
 /** How far the blur of edge-to-edge chrome fades out at its inner edge, into the content it floats over. */
 internal val ChromeEdgeFade = 16.dp
+
+private fun chromeEdgeMask(bottom: Boolean, fadeHeight: Float) = object : ShaderBrush() {
+    override fun createShader(size: Size): Shader {
+        val height = size.height.coerceAtLeast(1f)
+        return LinearGradientShader(
+            from = Offset(0f, if (bottom) (height - fadeHeight).coerceAtLeast(0f) else 0f),
+            to = Offset(0f, if (bottom) height else fadeHeight.coerceAtMost(height)),
+            colors = if (bottom) listOf(Color.Black, Color.Transparent) else listOf(Color.Transparent, Color.Black),
+            tileMode = TileMode.Clamp,
+        )
+    }
+}
+
+/** Use the top bar's inner-edge mask where a transcript meets a physical hinge. */
+internal fun Modifier.fadeReadingEdge() = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val mask = chromeEdgeMask(bottom = true, ChromeEdgeFade.toPx())
+    onDrawWithContent {
+        drawContent()
+        drawRect(mask, blendMode = BlendMode.DstIn)
+    }
+}
 
 internal enum class MaterialRole { NAVIGATION, TOP_BAR, BOTTOM_BAR, COMPOSER, MENU, SHEET, DIALOG, SIDEBAR, CONTROL }
 
@@ -427,17 +454,7 @@ internal fun Modifier.riffetMaterial(
     if (environment.material == SurfaceMaterial.FROSTED || continuous || role == MaterialRole.SIDEBAR) {
         val fadeHeight = with(LocalDensity.current) { ChromeEdgeFade.toPx() }
         val edgeFade = remember(role, fadeHeight) {
-            if (continuous) object : ShaderBrush() {
-                override fun createShader(size: Size): Shader {
-                    val height = size.height.coerceAtLeast(1f)
-                    return LinearGradientShader(
-                        from = Offset(0f, if (role == MaterialRole.TOP_BAR) (height - fadeHeight).coerceAtLeast(0f) else 0f),
-                        to = Offset(0f, if (role == MaterialRole.TOP_BAR) height else fadeHeight.coerceAtMost(height)),
-                        colors = if (role == MaterialRole.TOP_BAR) listOf(Color.Black, Color.Transparent) else listOf(Color.Transparent, Color.Black),
-                        tileMode = TileMode.Clamp,
-                    )
-                }
-            } else null
+            if (continuous) chromeEdgeMask(bottom = role == MaterialRole.TOP_BAR, fadeHeight) else null
         }
         val blur = remember(spec, tintBase, progressive, edgeFade) {
             HazeBlurStyle {

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -21,7 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -55,15 +59,24 @@ internal fun TabletWorkbenchPanes(
     content: @Composable () -> Unit,
 ) {
     val scrim = LocalRiffetSurfaces.current.scrim
+    val adaptive = LocalAdaptiveWorkbenchLayout.current
+    val book = adaptive?.book
+    val density = LocalDensity.current
+    val tabletopHeight = with(density) { adaptive?.tabletop?.bounds?.top?.toDp() }
+    val paneHeight = if (tabletopHeight == null) Modifier.fillMaxHeight()
+        else Modifier.heightIn(max = tabletopHeight).fillMaxHeight().clipToBounds()
     val safe = systemBarsPadding()
     val verticalBars = PaddingValues(top = safe.calculateTopPadding(), bottom = safe.calculateBottomPadding())
     LaunchedEffect(endEnabled, endOpen) {
         if (!endEnabled && endOpen) onEndOpenChange(false)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val canDockSidebar = maxWidth >= AdaptiveDockedSidebarMinWidth
+        val bookStart = with(density) { book?.bounds?.right?.toDp() ?: 0.dp }
+        val sidebarWidth = with(density) { book?.bounds?.left?.toDp() ?: AdaptiveSidebarWidth }
+        val detailsWidth = AdaptiveDetailsWidth.coerceAtMost((maxWidth - bookStart).coerceAtLeast(0.dp))
+        val canDockSidebar = book != null || maxWidth >= AdaptiveDockedSidebarMinWidth
         val widthBesideDetails = maxWidth - AdaptiveDetailsWidth
-        val canDockDetails = canDockSidebar && widthBesideDetails >= AdaptiveConversationMinWidth
+        val canDockDetails = book == null && canDockSidebar && widthBesideDetails >= AdaptiveConversationMinWidth
         val detailsDocked = endOpen && endEnabled && canDockDetails
         val sidebarDocked = canDockSidebar && (!detailsDocked || widthBesideDetails - AdaptiveSidebarWidth >= AdaptiveConversationMinWidth)
         val panes = TabletPanes(sidebarDocked, detailsDocked, canDockDetails)
@@ -73,29 +86,33 @@ internal fun TabletWorkbenchPanes(
         CompositionLocalProvider(LocalTabletPanes provides panes) {
             Box(
                 Modifier.fillMaxSize()
-                    .padding(start = if (sidebarDocked) AdaptiveSidebarWidth else 0.dp, end = if (detailsDocked) AdaptiveDetailsWidth else 0.dp)
+                    .padding(start = if (book != null) bookStart else if (sidebarDocked) sidebarWidth else 0.dp,
+                        end = if (detailsDocked) detailsWidth else 0.dp)
                     .then(if (floating) Modifier.clearAndSetSemantics {} else Modifier),
                 propagateMinConstraints = true,
             ) { content() }
             if (floating) Box(
-                Modifier.matchParentSize().zIndex(1f).coverSystemBars().background(scrim)
+                Modifier.align(Alignment.TopStart).fillMaxWidth().then(paneHeight)
+                    .zIndex(1f).padding(start = bookStart).coverSystemBars().background(scrim)
                     .clickable(remember { MutableInteractionSource() }, indication = null) {
                         if (floatingStart) onStartOpenChange(false) else onEndOpenChange(false)
                     },
             )
             if (sidebarDocked || floatingStart) {
-                Box(Modifier.align(Alignment.CenterStart).zIndex(if (floatingStart) 2f else 0f)
-                    .width(AdaptiveSidebarWidth).fillMaxHeight().coverSystemBars(verticalBars)
+                Box(Modifier.align(Alignment.TopStart).zIndex(if (floatingStart) 2f else 0f)
+                    .width(sidebarWidth).then(paneHeight).coverSystemBars(verticalBars)
                     .then(if (floating && !floatingStart) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    DrawerSheet(AdaptiveSidebarWidth, Modifier, if (floatingStart) ({ onStartOpenChange(false) }) else null,
+                    if (book != null) AdaptivePaneContent(Modifier.fillMaxSize()) {
+                        DrawerSheet(sidebarWidth, Modifier, null, navigation = true, content = startDrawer)
+                    } else DrawerSheet(sidebarWidth, Modifier, if (floatingStart) ({ onStartOpenChange(false) }) else null,
                         navigation = true, content = startDrawer)
                 }
             }
             if (detailsDocked || floatingEnd) {
-                Box(Modifier.align(Alignment.CenterEnd).zIndex(if (floatingEnd) 2f else 0f)
-                    .width(AdaptiveDetailsWidth).fillMaxHeight().coverSystemBars(verticalBars)
+                Box(Modifier.align(Alignment.TopEnd).zIndex(if (floatingEnd) 2f else 0f)
+                    .width(detailsWidth).then(paneHeight).coverSystemBars(verticalBars)
                     .then(if (floating && !floatingEnd) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    DrawerSheet(AdaptiveDetailsWidth, Modifier, if (floatingEnd) ({ onEndOpenChange(false) }) else null,
+                    DrawerSheet(detailsWidth, Modifier, if (floatingEnd) ({ onEndOpenChange(false) }) else null,
                         content = endDrawer)
                 }
             }
