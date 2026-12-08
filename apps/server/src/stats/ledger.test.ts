@@ -64,6 +64,29 @@ describe('StatsLedger', () => {
     } finally { ledger?.close(); store?.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 
+  it('records the profile that ran each observation and backfills legacy observations from usage_steps', async () => {
+    const store = new Store(':memory:');
+    stores.push(store);
+    const project = store.createProject('/tmp/profile-usage', 'profile-usage');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', backendProfileId: 'gateway-a' });
+    const ledger = new StatsLedger(store);
+    expect(ledger.recordObservation(session.id, undefined, observation({ nativeTurnId: 'turn-1' }))).toBe(true);
+    const recorded = (await ledger.readObservations('cursor'))[0]!;
+    expect(recorded.profileId).toBe('gateway-a');
+
+    // Simulate a legacy row recorded before profileId was written to observation_json.
+    const legacy = { ...recorded };
+    delete legacy.profileId;
+    store.db.prepare('UPDATE usage_observations SET observation_json=? WHERE id=?').run(JSON.stringify(legacy), recorded.id);
+    expect((await ledger.readObservations('cursor'))[0]?.profileId).toBe('gateway-a');
+
+    // Changing the session profile later does not rewrite previously recorded observations.
+    store.updateSession(session.id, { backendProfileId: 'gateway-b' });
+    expect(ledger.recordObservation(session.id, undefined, observation({ nativeTurnId: 'turn-2' }))).toBe(true);
+    const all = await ledger.readObservations('cursor');
+    expect(all.map(item => [item.nativeTurnId, item.profileId])).toEqual([['turn-1', 'gateway-a'], ['turn-2', 'gateway-b']]);
+  });
+
   it('keeps partial counters out of totals, enriches missing values, and retracts conflicting facts', async () => {
     const { store, session, run } = setup('cursor');
     const ledger = new StatsLedger(store);

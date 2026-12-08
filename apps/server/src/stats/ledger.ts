@@ -96,8 +96,10 @@ export class StatsLedger implements StatsSink {
         const value = merged ?? observationValue(recorded!)!;
         const ownerSession = recorded?.sessionId ?? sessionId;
         const owner = recorded?.runId ?? this.observationOwner(ownerSession, ownerSession === sessionId ? runId : undefined, observation)?.id;
+        const profileId = recorded?.profileId ?? text(session.backendProfileId);
         const result: RecordedUsageObservation = {
           ...value, id, coverage: conflict ? 'conflict' : observationComplete(value) ? 'complete' : 'partial', backendId,
+          ...(profileId ? { profileId } : {}),
           sessionId: recorded?.sessionId ?? sessionId,
           ...(owner ? { runId: owner } : {}), projectId: recorded?.projectId ?? session.projectId,
           cwd: recorded?.cwd ?? this.store.getProject(session.projectId).cwd,
@@ -149,9 +151,18 @@ export class StatsLedger implements StatsSink {
   }
 
   async readObservations(backendId: string): Promise<RecordedUsageObservation[]> {
-    const rows = this.store.db.prepare('SELECT observation_json FROM usage_observations WHERE backend_id=? ORDER BY rowid')
-      .all(backendId) as Array<{ observation_json: string }>;
-    return rows.map(row => JSON.parse(row.observation_json) as RecordedUsageObservation);
+    const rows = this.store.db.prepare(`
+      SELECT o.observation_json, u.profile_id AS step_profile_id
+      FROM usage_observations o
+      LEFT JOIN usage_steps u ON u.step_key = o.backend_id || ':' || o.session_id || ':' || o.id
+      WHERE o.backend_id=?
+      ORDER BY o.rowid
+    `).all(backendId) as Array<{ observation_json: string; step_profile_id: string | null }>;
+    return rows.map(row => {
+      const parsed = JSON.parse(row.observation_json) as RecordedUsageObservation;
+      if (!parsed.profileId && row.step_profile_id) parsed.profileId = row.step_profile_id;
+      return parsed;
+    });
   }
 
   subscribeObservations(listener: (observation: RecordedUsageObservation) => void, backendId?: string): () => void {
