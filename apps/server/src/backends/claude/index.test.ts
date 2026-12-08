@@ -1942,7 +1942,7 @@ describe('Claude sending into the composer', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  const mainTurnWithMissingEnd = async (cold = false) => {
+  const mainTurnWithMissingEnd = async (cold = false, withOutput = true) => {
     const clock = vi.spyOn(awakeClock(), 'elapsedSince').mockImplementation((at, now = Date.now()) => now - at);
     cleaning.push(async () => { clock.mockRestore(); });
     const h = await makeHarness();
@@ -1952,8 +1952,8 @@ describe('Claude sending into the composer', () => {
       await h.adapter.send(h.host, { ...request(h, 'old task'), commandId: 'old-command', runId: 'old-run' });
       await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt_id: 'missing-end', prompt: 'old task' });
     }
-    await appendRows(h, humanRow('missing-end', 'old task'), { type: 'assistant', message: { role: 'assistant',
-      content: [{ type: 'text', text: 'The turn wrote output.' }] } });
+    await appendRows(h, humanRow('missing-end', 'old task'), ...(withOutput ? [{ type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: 'The turn wrote output.' }] } }] : []));
     await h.read();
     const session = h.getSession();
     const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenConvergenceSupported(): Promise<boolean> }> }).runtimes.get(session.id)!;
@@ -1964,8 +1964,8 @@ describe('Claude sending into the composer', () => {
     return { h, runtime, status, turnEnds, clock };
   };
 
-  it('ends an open turn with output as interrupted after sustained idle evidence, and admits the next send', async () => {
-    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd();
+  it.each([false, true])('ends an open turn from sustained idle evidence and admits the next send (cold attachment: %s)', async cold => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(cold);
     const heard = h.listen();
     const send = request(h, 'next task');
     queue(h, send);
@@ -1988,7 +1988,7 @@ describe('Claude sending into the composer', () => {
         .some(event => event.type === 'run_completed')).toBe(false);
     } finally { vi.useRealTimers(); }
     await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
-    expect(h.control.pastes).toEqual(['old task', 'next task']);
+    expect(h.control.pastes).toEqual(cold ? ['next task'] : ['old task', 'next task']);
   });
 
   it.each(['new transcript row', 'busy frame', 'ambiguous frame'])('resets main-turn idle evidence on a %s', async interruption => {
@@ -2030,6 +2030,56 @@ describe('Claude sending into the composer', () => {
     expect(keys).not.toHaveBeenCalled();
     expect(h.control.keys).toEqual([]);
     expect(status().phase).toBe('idle');
+  });
+
+  it('uses the idle window already observed for a stop after cold attachment', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true);
+    const session = h.getSession();
+    const terminal = await h.host.terminal.get(session.terminalId!);
+    expect(status().activeTurnId).toBe('missing-end');
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const since = Date.now();
+      for (const elapsed of [0, 4000, 9000]) {
+        vi.setSystemTime(since + elapsed);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(since + 10_100);
+      await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: {
+        requestId: 'cold-idle-stop', nativeSessionId: session.nativeSessionId!, terminalId: terminal.id, terminalEpoch: terminal.epoch,
+        turnId: status().activeTurn?.turnId,
+      } })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(keys).not.toHaveBeenCalled();
+      expect(h.control.keys).toEqual([]);
+      expect(status().phase).toBe('idle');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('recognizes the original observed prompt restored before its first output after cold attachment', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const session = h.getSession();
+    const original = {
+      id: 'old-run', commandId: 'old-command', sessionId: session.id, state: 'running',
+      native: { delivery: 'observed', nativeSessionId: session.nativeSessionId, terminalId: session.terminalId,
+        nativeTurnId: 'missing-end', renderedText: 'old task' },
+    } as Run;
+    h.host.listRuns = () => [original, { ...original, id: 'steer-run', commandId: 'steer-command',
+      native: { ...original.native!, intent: 'steer', renderedText: 'a different message' } }];
+    h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN.replace('❯ ', '❯ old task'));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const since = Date.now();
+      for (const elapsed of [0, 5000, 10_100]) {
+        vi.setSystemTime(since + elapsed);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(status().phase).toBe('idle');
+      expect(h.control.keys).toEqual([]);
+    } finally { vi.useRealTimers(); }
   });
 
   it('stops a named prompt restored as a wrapped draft before its first output', async () => {

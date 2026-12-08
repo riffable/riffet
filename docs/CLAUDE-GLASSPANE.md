@@ -27,7 +27,7 @@
 | 终端还活着吗？下一键落到哪？主前台忙不忙？重启会杀哪些后台？ | **绑定的原生终端 + 新鲜前景观测**决定键盘归属和眼下画面。**Journal 与 Hook**持有具名回合。 | 发送和重启需要画面与记录都放行。任一侧的旧否决都可以经复读收敛：具名结束使读屏重新判定不确定的尾行，持续的空闲正证据可关闭记录中仍打开的回合。 |
 | 审批或提问由谁答？引导发给谁？ | **实际持有请求的 transport**（待答 Hook 优先，纯 TUI 弹层归当前表面） | 须按 session、主/子线程、`promptId`、`toolUseId`、revision 唯一匹配；严禁同一审批同时走 Hook 与终端 Enter。 |
 | Riffet 消息写没写、是否被收下、归属哪一轮？ | **`SessionActor` 写入栅栏（`meta.input`）+ 具名回执** | 空输入框和未具名 `enqueue` 均不能证明执行完成。 |
-| Run 最终是成功、失败、取消还是未知？ | **具名结束事实经 Journal → `DispatchFeed` 统一投影** | 读屏收敛写入具名 `interrupted`，含义是 CLI 已丢弃回合、结果未确认。当前核心仍把这类标记结算为 `provider_cancelled`。 |
+| Run 最终是成功、失败、取消还是未知？ | **具名结束事实经 Journal → `DispatchFeed` 统一投影** | 读屏收敛写入具名 `interrupted`。没有具名停止请求时，Run 结算为结果未确认。具名停止请求沿用停止回执和取消投影。 |
 
 ## 3. 五条硬不变量（GP-1 – GP-5）
 
@@ -49,7 +49,9 @@
    - 其余尾行先返回 `unknown`。没有结束汇总的 `⏺` 回答也走这条路径。`SurfaceTracker` 在同一绑定中观测到至少 2 秒稳定画面、静默时间充足且原生回合已关闭后，才返回 `ready`。发送锁内重读时核对静默、绑定、输出修订号及画面是否仍与已确认的观测一致。
 3. **`background`（可见后台工作）**：`present`（附识别到的 shell / agent 摘要）| `none` | `unknown`（如当前在弹层或子视图无法看到页脚）
 
-已验证版本上，同一终端和 epoch 的主输入框连续至少 10 秒、至少 3 个新帧明确就绪，期间主转写游标与 Hook 活动未变化，且无待答交互、终端提示或在途写入和停止，才开始收敛打开的具名回合。落盘前追平主转写并重读画面，保留已有的具名结局。对已空闲且有输出的回合点停止时，停止探测也用这段窗口；回合落盘后返回带回合 ID 的 `already_ended`。普通尾行等稳定期间，空的主输入框有 2.75 秒的排队提示宽限。
+全屏画面右侧有分栏时，状态区以输入框上方连续的暗色竖线为右边界。只读竖线左边的回复、工具运行提示和回合摘要。分栏内容和只有竖线的空行不参与前景判定。分栏打开时，左侧的 `/diff` 回显与 `Diff panel shown` 组合也是就绪证据。
+
+已验证版本上，同一终端和 epoch 的主输入框连续至少 10 秒、至少 3 个新帧明确就绪，期间主转写游标与 Hook 活动未变化，且无待答交互、终端提示或在途写入，才收敛打开的具名回合。服务重启后，当前终端的开放 Journal 回合仍可参与这段检查。输入框可以为空，也可以显示首个输出前撤回的完整提示，后者按当前回合对应的已确认 Run 核对。落盘前追平主转写并重读画面，保留已有的具名结局。满足条件时写入 `interrupted`，保留输入框中的草稿。停止请求复用这段检查，证据已满足时返回具名的 `already_ended`。普通尾行等稳定期间，空的主输入框有 2.75 秒的排队提示宽限。
 
 `admission.ts#admit` 根据各操作收集的事实返回准入结果。锁和绑定校验由调用处执行。
 
@@ -58,6 +60,8 @@
 | `send` | 当前配置满足本条消息。粘贴前要求原生回合已关闭、无冲突写入、键盘归属主输入框、前台就绪、草稿可确认且空白、没有阻塞弹层。后台工作可与发送并行。按 Enter 前再核对路由、回合和粘贴内容，前台 `unknown` 可继续，`busy` 则等待。 |
 | `reconfigure` | 先保存配置意图。实际重启前复核绑定与 `configRevision`，要求启动完成、原生回合已关闭、无在途写入或交互、主输入框就绪且无草稿。可见后台任务或后台台账中的活跃任务返回 `live_background_work`，页脚无法识别返回 `background_unknown`。明确选择结束后台时跳过这两项后台准入检查。 |
 | `interrupt` | 先确定主回合、指定后台任务或未提交输入，再复核绑定、epoch 与目标。主回合 Esc 可在主输入框或受认可的主回合对话框发送，后台 Ctrl+C 要求主输入框。按键后释放写租约并等待具名结果（GP-5）。清除未提交输入还要求输入框可读、前台就绪，并核对该输入的归属。 |
+
+Claude Code 2.1.332 的原子帧显示，编辑区右侧留两列。遇到折行时，用下一行首个字符的单元格宽度核对它是否放得进上一行，并逐行核对完整文本，包含附件路径。粘贴后等 2 秒仍未提交时，释放写租约，记录首次阻塞和脱敏帧，再每 500 ms 复查，最长再等 3 秒。到期后沿用投递未确认的恢复入口。迟到回执仍可认领原 Run，队列放行仍要求终端输入框已清空并满足投递放行条件。
 
 ## 5. 分阶段重构计划（每阶段做减法）
 
@@ -120,7 +124,7 @@
 |---|---|---|
 | **内容在刷，状态显示空闲 / 已处理** | 查 `journal_heads.ingest_cursor`（`turn.open`）+ `riffet logs --scope claude` 最新 `[claude-surface]` | `openTurn != null` 但前端闲 → `WatchHub` / `deriveSessionState` 或前端投影；`openTurn == null` 但 JSONL 在涨 → `LaneRead` 回合开闭或伪 `meta.turn_ended`。 |
 | **一直“正在发送” / 切配置失败** | 查 `[claude-surface]` 的 `decision` + `reason`，对照 `tmux capture-pane -p` | `surface.foreground == busy` 但人眼看闲 → `claude-code.ts` 读屏误判（立即保存该帧进夹具）；`surface.background == present` → 核对前端是否正常展示“结束后台并应用”；`decision == allowed` 但未发出 → `SessionActor` / `lane.ts`。 |
-| **点停止没停住 / 假停止** | 查 `workbench.db` 的 `native-stops:<id>` + `journal_events` 尾部 `meta.turn_ended` + `[claude-surface]` | 未发 Esc 却写入 `meta.turn_ended` → 违反 GP-5（查 `stops.ts` / `actor-interrupt.ts`）；已按 Esc 未停 → 查 `surface.keyboard`（弹层/子视图占焦）；返回 `unconfirmed` → 看实时 pane 确认 CLI 状态。 |
+| **点停止没停住 / 假停止** | 查 `workbench.db` 的 `native-stops:<id>`、`journal_events` 尾部 `meta.turn_ended` 和 `[claude-surface]` | 屏幕收敛记录 `op: converge` 和具名的 `interrupted`。发键后的停止按具名回执结算。返回 `unconfirmed` 时查实时 pane 的键盘归属、分栏状态和忙碌提示。 |
 | **已发出但久等回执 / 提前标完成** | 查 `runs` 的 `nativeInputBoundary` + `journal_events` 对应 seq 附近行 | JSONL 有 `enqueue` 但日志无 → Journal ingest 卡顿或被子车道阻塞；`absorbed_mid_turn` 提前变 `completed` → 查 `index.ts#queuedInputEvents` 与 `DispatchFeed` 归属。 |
 
 ### 7.3 现场固化三步

@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Claude Code messages with an attachment or a long line of full-width text no longer sit in the terminal input box while the conversation shows Sending. A message that still cannot be submitted is marked unconfirmed after a few seconds instead of waiting a minute and a half.
+- Pressing Esc in the Claude Code terminal now ends the turn in the conversation, including after a server restart and with the diff panel open. Stop on such a turn returns at once.
 - With Cursor's experimental native steer enabled, a follow-up that can be withdrawn after Stop is sent as the next message, after any replacement.
 - On Web, messages added to the current task show when they’re waiting for a step to finish or for delivery confirmation. The message is labeled if it moves to the next turn.
 - Stop and stop-and-send now work on a Claude Code turn that a finished background task started; they were refused before, so the turn kept running and the queued message waited.

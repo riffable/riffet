@@ -51,6 +51,9 @@ const PASTE_CHIP = new RegExp(`^${CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.source}$
 const IMAGE_CHIP = /\[Image #\d+\]/g;
 const ATTACHMENT_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 
+export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
+  | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
+
 function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): string | undefined {
   const lines = shown.split('\n');
   const { input, continuationLeft = input.left } = composer;
@@ -71,6 +74,10 @@ function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: st
       if (cell?.continuation || cell?.char.trim()) break;
       end--;
     }
+    // Ink leaves two columns beside editable text on 2.1.332. Retain the full-width
+    // layout when the row actually extends into that margin.
+    const wrapRight = end <= input.right - 2 ? input.right - 2 : input.right;
+    const room = wrapRight - end;
     // A word can wrap before the edge only when a space separates it and it cannot fit in the room left.
     if (expected[offset] === ' ') {
       let wordEnd = continuationLeft;
@@ -79,9 +86,13 @@ function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: st
         if (!cell?.continuation && !cell?.char.trim()) break;
         wordEnd++;
       }
-      if (wordEnd === continuationLeft || wordEnd - continuationLeft + 1 <= input.right - end) return undefined;
+      if (wordEnd === continuationLeft || wordEnd - continuationLeft + 1 <= room) return undefined;
       offset++;
-    } else if (end !== input.right) return undefined;
+    } else {
+      const next = grid.cell(continuationLeft, y + 1);
+      // A wide character moves to the next row when only one column remains.
+      if (end === left || !next?.char.trim() || next.width <= room) return undefined;
+    }
   }
   return expected.slice(0, offset);
 }
@@ -156,19 +167,20 @@ export class ComposerDriver {
    * So the paste is written without submitting, the screen is polled until the box holds it, and the
    * Enter is pressed here after the lease confirms the paste and the composer keyboard owner.
    */
-  async submitPaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend, before: string | undefined,
-    canSubmit: (frame: TerminalSurfaceFrame) => boolean): Promise<boolean> {
-    return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, before, canSubmit) || undefined,
-      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS })) === true;
+  async submitPaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
+    return (await waitFor(async () => await this.submitVisiblePaste(control, terminal, pending, canSubmit)
+      || pending.received || pending.promptSeen || undefined,
+      { timeoutMs: SUBMIT_VISIBLE_TIMEOUT_MS, intervalMs: SUBMIT_POLL_MS, maxStallAllowanceMs: 0 })) === true;
   }
 
   /** Each Enter requires a fresh, changed main composer containing the complete prompt. */
-  async submitVisiblePaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend, before: string | undefined,
-    canSubmit: (frame: TerminalSurfaceFrame) => boolean): Promise<boolean> {
+  async submitVisiblePaste(control: TerminalInteractionControl, terminal: TerminalInfo, pending: PendingSend,
+    canSubmit: (frame: TerminalSurfaceFrame | undefined) => boolean): Promise<boolean> {
     checkSendInterrupt(pending);
     if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
-    if (!frame || !this.matchesPaste(frame, terminal, pending.text, before) || !canSubmit(frame)) return false;
+    if (!canSubmit(frame)) return false;
     checkSendInterrupt(pending);
     if (pending.submittedAt !== undefined || pending.received || pending.promptSeen) return false;
     pending.submittedAt = Date.now();
@@ -176,20 +188,28 @@ export class ComposerDriver {
     return true;
   }
 
-  matchesPaste(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string, before?: string): boolean {
+  /** The first reason the frame cannot prove that this paste holds the complete prompt. */
+  pasteBlock(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string, before?: string): PasteBlock | undefined {
     const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
     const shown = reading.draftText;
     const composer = reading.zones.composer;
-    if (!composer || !shown || shown === before || reading.keyboard !== 'main_composer') return false;
-    if (reading.draft === 'ownedDraft') return true;
-    if (reading.draft !== 'foreignDraft') return false;
+    if (!composer) return 'composer_missing';
+    if (reading.keyboard !== 'main_composer') return 'composer_keyboard';
+    if (reading.draft === 'ownedDraft' && shown !== before) return;
+    if (reading.draft === 'unknown') return 'draft_unreadable';
+    if (!shown) return 'draft_empty';
+    if (shown === before) return 'draft_unchanged';
+    if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
     const expected = text.replace(/\r\n/g, '\n');
     if (PASTE_CHIP.test(shown)) {
       const breaks = expected.split('\n').length - 1;
       const chipLines = / \+(\d+) lines?/.exec(shown);
-      return chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
+      const matches = chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
+      return matches ? undefined : 'paste_chip_mismatch';
     }
-    return wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected || imageDraftMatches(shown, expected);
+    if (wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected) return;
+    if (shown.search(IMAGE_CHIP) === -1) return 'wrapped_draft_mismatch';
+    return imageDraftMatches(shown, expected) ? undefined : 'image_draft_mismatch';
   }
 
   ownsDraft(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): boolean {

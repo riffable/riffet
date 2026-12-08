@@ -72,6 +72,8 @@ Antigravity 每个运行时共用一个 tracker。profile 用第 0 列起始的�
 
 Claude、Cursor 和 Antigravity 在持续未知的等待达到期限时，按本次等待记录 `surface-unknown`。Claude 的采样去重在 [ClaudeSurfaceObservation](../apps/server/src/backends/claude/surface-observation.ts)。有实际帧时，宿主将其转换成结构样本。插件宿主核对终端归属与 epoch。旧宿主只有 `screen()` 时使用带样式的分离采集；原子采集失败时保留未知状态。
 
+Claude 粘贴后等 2 秒仍未提交时，`[claude-surface]` 的 `op: enter` 会记录草稿核对或 Enter 准入的阻塞原因，并保存这次核对最近一张可用帧的脱敏样本。同一次粘贴后续只在阻塞原因变化时再记录。
+
 `<stateDir>/diagnostics/surface-drift.json` 保存后端、已识别的 CLI 版本、profile、终端尺寸和光标标志、覆盖情况、静默时长、原因和区域坐标。行骨架最多取末尾 20 行的前 120 列。边框和少数控件符号按白名单保留，其余内容逐格写为字符类别，样式只保留暗淡、反显和粗体。屏幕正文、草稿、文件路径、命令和 OSC 链接均不写入样本。
 
 样本按结构的 SHA-256 指纹去重。目录权限为 `0700`，文件权限为 `0600`。单个样本上限 12 KiB，整个文件上限 64 KiB，最多 16 个样本，保留期与 `compatSignalDays` 相同。`riffet doctor` 在兼容性计数旁显示本机样本数和指纹前 12 位。

@@ -5,6 +5,8 @@ import { readSurface, SurfaceTracker, type SurfaceReading } from '../../../../..
 import { CLAUDE_SURFACE_PROFILE } from '../../adapters/cli/claude-code.js';
 import { readSurfaceRecording, replaySurfaceFrame } from './fixtures/surface-recording.js';
 import { inspectClaudeScreen } from './launch.js';
+import { ComposerDriver } from './composer.js';
+import { ClaudeSurfaceReader } from './surface.js';
 
 type Axes = Pick<SurfaceReading, 'keyboard' | 'foreground' | 'background' | 'draft'>;
 type Foreground = Axes['foreground'];
@@ -14,6 +16,7 @@ interface ExpectedFrame {
   tracked?: Pick<SurfaceReading, 'foreground' | 'reason'>;
   /** What `inspectClaudeScreen` adds for a panel the profile only reads as a dialog. */
   routeBackground?: Axes['background'];
+  expectedPaste?: string;
 }
 
 const main = (foreground: Foreground, draft: Axes['draft'] = 'empty', background: Axes['background'] = 'none'): Axes =>
@@ -23,16 +26,25 @@ const ambiguous = { axes: main('unknown') };
 const settled = { ...ambiguous, tracked: { foreground: 'ready' } } satisfies ExpectedFrame;
 const dialog = (background: Axes['background'] = 'unknown'): Axes =>
   ({ keyboard: 'dialog', foreground: 'unknown', background, draft: 'unknown' });
+const fixtureAttachment = `/tmp/${'x'.repeat(43)}/riffet-attachments/${'a'.repeat(36)}/red-square.png`;
+const fixtureWideText = '这个会话的示例消息，包含一行中文和一张图片，请回复一个字就结束。'.repeat(4).slice(0, 99);
 
 // Expectations describe the visible TUI and the mock turn boundary. A running shell remains visible
 // in its panel, and Claude's explicit interruption notice marks the old foreground turn as stopped.
 const expected: Record<string, Record<string, ExpectedFrame[]>> = {
   '2.1.332': {
     'composer-empty': [{ axes: main('ready') }],
+    'composer-idle-split': [{ axes: main('ready'), nativeTurnOpen: true }],
+    'composer-diff-open': [{ axes: main('ready'), nativeTurnOpen: true }],
+    'escape-restored-draft': [{ axes: main('ready', 'foreignDraft'), nativeTurnOpen: true }],
+    'foreground-thinking': [busy],
+    'foreground-long-tool': [busy],
     'composer-suggestion': [{ axes: main('ready', 'placeholder') }],
     'composer-hardware-cursor': [{ axes: main('ready', 'placeholder') }],
     'composer-paste-single': [{ axes: main('ready', 'foreignDraft') }],
     'composer-paste-multi': [{ axes: main('ready', 'foreignDraft') }],
+    'composer-wrap-wide-with-attachment': [{ axes: main('ready', 'foreignDraft'), expectedPaste: `${fixtureWideText}\n\n${fixtureAttachment}` }],
+    'composer-wrap-attachment-path': [{ axes: main('ready', 'foreignDraft'), expectedPaste: `Reply OK.\n\n${fixtureAttachment}` }],
     spinner: [busy, busy, busy],
     stream: [busy, busy, busy],
     'stream-finish': [busy, { ...ambiguous, tracked: { foreground: 'busy', reason: 'output_growth' } }, ambiguous, settled],
@@ -93,6 +105,13 @@ for (const [version, scenarios] of Object.entries(expected)) {
         if (expectedFrame.routeBackground) {
           expect.soft(inspectClaudeScreen(frame, { id: frame.terminalId, epoch: frame.epoch }, () => true).background, `${label} route`)
             .toBe(expectedFrame.routeBackground);
+        }
+        if (expectedFrame.expectedPaste) {
+          const terminal = { id: frame.terminalId, epoch: frame.epoch };
+          const surfaceReader = new ClaudeSurfaceReader({} as never, () => false);
+          const composer = new ComposerDriver({ terminal: {} as never, surfaceReader, sessionId: () => 'work', assertExpectedStop: async () => undefined });
+          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste, '')).toBeUndefined();
+          expect(composer.pasteBlock(frame, terminal, expectedFrame.expectedPaste + 'x', '')).toBe('wrapped_draft_mismatch');
         }
         if (scenario === 'composer-hardware-cursor') expect(frame.cursorVisible, label).toBe(true);
       }

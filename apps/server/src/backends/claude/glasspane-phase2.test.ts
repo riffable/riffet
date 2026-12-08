@@ -19,7 +19,7 @@ import { ClaudeBackendAdapter } from './index.js';
 import { inspectClaudeScreen } from './launch.js';
 import { ClaudeSurfaceReader } from './surface.js';
 import { LaneRead, decode } from './lane-read.js';
-import { ClaudeSends, RECEIPT_TIMEOUT_MS } from './sends.js';
+import { ClaudeSends } from './sends.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
@@ -279,6 +279,7 @@ describe('Glasspane Phase 2', () => {
     } as unknown as NativeBackendHost;
     const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
     const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    const logSubmitBlock = vi.fn();
     const sends = new ClaudeSends({
       composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
@@ -287,7 +288,7 @@ describe('Glasspane Phase 2', () => {
         const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
         return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
       },
-      observeSurface: () => undefined, logSurface: () => undefined, recordReceiptOrphan: () => undefined,
+      observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
       schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
       stopLateTurn: async () => undefined, untestedVersion: async () => 'unverified version', waitUntil: async () => false,
@@ -310,16 +311,22 @@ describe('Glasspane Phase 2', () => {
     if (mode === 'matches') {
       await expect(sending).resolves.toBeUndefined();
       expect(keys.mock.calls).toHaveLength(1);
+      expect(logSubmitBlock).not.toHaveBeenCalled();
     } else if (mode === 'late match') {
       expect(keys).not.toHaveBeenCalled();
+      expect(logSubmitBlock).toHaveBeenCalledExactlyOnceWith('wrapped_draft_mismatch', expect.anything(), expect.objectContaining({ draft: 'foreignDraft' }));
       draft = 'send me';
       await vi.advanceTimersByTimeAsync(600);
       await expect(sending).resolves.toBeUndefined();
       expect(keys.mock.calls).toHaveLength(1);
       expect(paste).toHaveBeenCalledTimes(1);
     } else {
-      await vi.advanceTimersByTimeAsync(RECEIPT_TIMEOUT_MS + 1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(logSubmitBlock.mock.calls.map(([reason]) => reason)).toEqual(['wrapped_draft_mismatch']);
+      draft = '';
+      await vi.advanceTimersByTimeAsync(2000);
       await expect(settled).resolves.toMatchObject({ code: 'NATIVE_SEND_UNCONFIRMED' });
+      expect(logSubmitBlock.mock.calls.map(([reason]) => reason)).toEqual(['wrapped_draft_mismatch', 'draft_empty']);
       expect(keys).not.toHaveBeenCalled();
       expect(paste).toHaveBeenCalledTimes(1);
     }
@@ -329,10 +336,10 @@ describe('Glasspane Phase 2', () => {
     const surfaceReader = new ClaudeSurfaceReader({} as never, () => false);
     const composer = new ComposerDriver({ terminal: {} as never, surfaceReader, sessionId: () => 'work', assertExpectedStop: async () => undefined });
     const terminal = { id: 'tty', epoch: 1 };
-    const matches = (body: string, text: string) => composer.matchesPaste(surfaceFrameFromString(
+    const matches = (body: string, text: string) => composer.pasteBlock(surfaceFrameFromString(
       ['─'.repeat(60), `❯ ${body}`, '─'.repeat(60), '  normal mode'].join('\n'),
       { styleAvailable: false, terminalId: terminal.id, epoch: terminal.epoch },
-    ), terminal, text, '');
+    ), terminal, text, '') === undefined;
     const wrapped = 'a'.repeat(55) + ' ' + 'b'.repeat(55);
     expect(matches('a'.repeat(55) + '\n  ' + 'b'.repeat(55), wrapped)).toBe(true);
     const multiLine = 'line 1\nline 2\nline 3\nline 4';

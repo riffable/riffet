@@ -247,14 +247,37 @@ function rowRange(grid: CellGrid, zone: SurfaceZone | undefined): string[] {
   return Array.from({ length: zone.bottom - zone.top }, (_, index) => grid.rowText(zone.top + index) ?? '');
 }
 
+function statusRow(grid: CellGrid, y: number, right = grid.cols): string {
+  if (right === grid.cols) return grid.rowText(y) ?? '';
+  let text = '';
+  for (let x = 0; x < right; x++) text += grid.cell(x, y)?.char ?? '';
+  return text;
+}
+
+function statusRight(grid: CellGrid, top: number): number {
+  // In fullscreen Claude draws the diff beside the transcript and above the full-width
+  // composer. A dim divider continues through blank transcript rows into the status area.
+  const isDivider = (x: number, y: number) => {
+    const cell = grid.cell(x, y);
+    return cell?.char === '│' && cell.style?.dim === true;
+  };
+  if (top < 3) return grid.cols;
+  for (let x = 1; x < grid.cols - 1; x++) {
+    if (isDivider(x, top - 1) && isDivider(x, top - 2) && isDivider(x, top - 3)
+      && Math.max(endContentColumn(grid, top - 2), endContentColumn(grid, top - 3)) > x + 1) return x;
+  }
+  return grid.cols;
+}
+
 function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined {
-  const tail = composerTailIndex(y => grid.rowText(y), composer.top);
+  const right = statusRight(grid, composer.top);
+  const row = (y: number) => statusRow(grid, y, right);
+  const tail = composerTailIndex(row, composer.top);
   if (tail < 0) return undefined;
   let top = tail;
   // Include the contiguous block's header, but stop at a blank before unrelated output.
-  while (top > 0 && /^ {2,}\S/.test(grid.rowText(top) ?? '')
-    && grid.rowText(top - 1)?.trim()) top -= 1;
-  return { top, bottom: tail + 1, left: 0, right: grid.cols };
+  while (top > 0 && /^ {2,}\S/.test(row(top)) && row(top - 1).trim()) top -= 1;
+  return { top, bottom: tail + 1, left: 0, right };
 }
 
 function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
@@ -285,11 +308,11 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
   allowSoftwareCursor: true,
   placeholderStyles: ['inverse_then_dim', 'dim', 'muted_fg'],
   plainPlaceholder: (text, grid, zones) => SUGGESTION_PLACEHOLDER.test(text)
-    || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(grid.rowText(zones.status?.top ?? -1) ?? '')),
+    || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(statusRow(grid, zones.status?.top ?? -1, zones.status?.right))),
   unstyledPlaceholder: (text, grid, zones, frame) => Boolean(frame.cursorVisible && zones.composer
     && frame.cursorX === zones.composer.input.left && frame.cursorY === zones.composer.input.top
     && (SUGGESTION_PLACEHOLDER.test(text)
-      || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(grid.rowText(zones.status?.top ?? -1) ?? '')))),
+      || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(statusRow(grid, zones.status?.top ?? -1, zones.status?.right))))),
   isOpaqueDraft: text => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(text) || CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(text),
   keyboard(grid, { composer, footer }) {
     if (!composer) return undefined;
@@ -302,7 +325,7 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
   },
   foreground(grid, { composer, status, footer }) {
     if (!composer || composer.top === composer.input.top) return 'unknown'; // Bare launch prompt without a box.
-    const tail = grid.rowText((status?.bottom ?? 0) - 1) ?? '';
+    const tail = statusRow(grid, (status?.bottom ?? 0) - 1, status?.right);
     if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
       || rowRange(grid, footer).some(line => CLAUDE_CODE_BUSY_PATTERN.test(line))) return 'busy';
     // `/clear` runs no turn and leaves no summary: its echo is all the emptied pane shows
@@ -311,11 +334,12 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
       || CLAUDE_BACKGROUND_WAIT_PATTERN.test(tail) || CLAUDE_INTERRUPTED_PATTERN.test(tail) || /^❯ \/clear\s*$/.test(tail)) return 'ready';
 
     // These notices can wrap beside an idle box. Live replies can have the same indentation.
-    const header = grid.rowText(status.top) ?? '';
+    const header = statusRow(grid, status.top, status.right);
+    if (status.right < grid.cols && /^❯\s+\/diff\s*$/.test(header) && /^ {2}⎿\s+Diff panel shown\s*$/.test(tail)) return 'ready';
     // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
     // and a partial logo can leave the cwd indented like a wrapped answer.
     const banner = /^[▀-▟\s]*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)
-      && /^\s*[▀-▟][▀-▟\s]*Claude Code v\d+(?:\.\d+)+\s*$/.test(grid.rowText(status.bottom - 3) ?? '');
+      && /^\s*[▀-▟][▀-▟\s]*Claude Code v\d+(?:\.\d+)+\s*$/.test(statusRow(grid, status.bottom - 3, status.right));
     if (banner || /^⏺ API Error:/.test(header) || CLAUDE_MODEL_WARNING_PATTERN.test(header)) return 'ready';
     // A reply bullet (including a single line) can still be streaming.
     return 'ambiguous';

@@ -76,9 +76,23 @@ export class ClaudeSurfaceObservation {
     this.writeSurfaceLog(op, decision.reason, surface);
   }
 
-  private writeSurfaceLog(op: SurfaceOperation, reason: string, surface = this.boundSurface()): void {
-    if (this.surfaceDecisions.get(op) === reason) return;
-    this.surfaceDecisions.set(op, reason);
+  logSubmitBlock(reason: string, frame?: TerminalSurfaceFrame, reading?: SurfaceReading): void {
+    // The send owns deduplication for this paste. The diagnostics store owns redaction and retention.
+    this.writeSurfaceLog('enter', reason, frame && reading && {
+      epoch: frame.epoch, keyboard: reading.keyboard, foreground: reading.foreground,
+      background: reading.background, draftKind: reading.draft, reason: reading.reason,
+    });
+    if (frame && reading) {
+      recordSurfaceUnknown(frame, reading, { backendId, profileId: backendId, cliVersion: this.deps.cliVersion() }, true);
+    }
+  }
+
+  private writeSurfaceLog(op: SurfaceOperation | 'enter', reason: string,
+    surface: Pick<SurfaceSnapshot, 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draftKind' | 'reason'> | undefined = op === 'enter' ? undefined : this.boundSurface()): void {
+    if (op !== 'enter') {
+      if (this.surfaceDecisions.get(op) === reason) return;
+      this.surfaceDecisions.set(op, reason);
+    }
     // A configuration hold is reported immediately. Sampling the same hold at its deadline does not count it twice.
     if (op === 'reconfigure' && (reason === 'background_unknown' || reason === 'surface_unknown' && !this.sampledUnknown)) {
       recordCompatSignal(backendId, 'surface-unknown', this.deps.cliVersion());
@@ -89,7 +103,9 @@ export class ClaudeSurfaceObservation {
     console.info(`[claude-surface] ${JSON.stringify({
       session: session.id, op, decision: 'blocked', reason,
       surface: { epoch: surface?.epoch ?? null, keyboard: surface?.keyboard ?? 'unknown',
-        foreground: surface?.foreground ?? 'unknown', background: surface?.background ?? 'unknown' },
+        foreground: surface?.foreground ?? 'unknown', background: surface?.background ?? 'unknown',
+        draft: surface?.draftKind ?? 'unknown', reason: surface?.reason, },
+      ...(op === 'enter' ? { nativeTurnOpen: this.deps.nativeTurnOpen() } : {}),
       journal: { openTurn: this.deps.journalTurnId() ?? null },
       config: { pending: Boolean(session.configPending), rev: session.configRevision ?? 0 },
     })}`);

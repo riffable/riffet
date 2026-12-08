@@ -277,14 +277,17 @@ export class ClaudeStops {
       };
       const clear = () => this.deps.sends.clearOwnInput(terminalId, false, binding, target);
       let result = this.recordedEnd(turnId, false);
+      let endedFromScreen = false;
       const probeConvergence = async () => {
         const idle = await this.deps.probeMainTurn(terminal, turnId);
         sameTurn();
-        result = idle === 'interrupted' ? { kind: 'already_ended', turnId, journaled: true }
+        endedFromScreen = idle === 'interrupted';
+        result = endedFromScreen ? { kind: 'already_ended', turnId, journaled: true }
           : this.recordedEnd(turnId, pressed);
         return idle === 'waiting';
       };
-      let waitingForIdle = !result && hasOutput() && !this.deps.hookEnd(turnId) && await probeConvergence();
+      // A mature idle observation is usable before pressing a key, including after cold attachment.
+      let waitingForIdle = !result && !this.deps.hookEnd(turnId) && await probeConvergence();
       if (!result && !alreadyIdle && !waitingForIdle) {
         try { await press(); } catch (error) {
           await this.deps.refreshTranscript();
@@ -349,7 +352,7 @@ export class ClaudeStops {
         if (confirmation && confirmation !== true) throw confirmation.error;
       }
       if (!result) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);
-      if (!this.deps.terminalExited()) await clear();
+      if (!this.deps.terminalExited() && (pressed || !endedFromScreen)) await clear();
       succeeded = true;
       return result;
     } finally {

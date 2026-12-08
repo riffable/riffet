@@ -234,6 +234,7 @@ export class ClaudeSessionRuntime {
       inspect: (...args) => this.watch.inspect(...args),
       observeSurface: (...args) => this.surfaceObservation.observeSurface(...args),
       logSurface: (...args) => this.surfaceObservation.logSurface(...args),
+      logSubmitBlock: (...args) => this.surfaceObservation.logSubmitBlock(...args),
       recordReceiptOrphan: () => recordCompatSignal(backendId, 'receipt-orphan', this.binding.cliVersion),
       noteActivity: (...args) => this.noteActivity(...args),
       ownPublishedTurn: (...args) => this.ownPublishedTurn(...args),

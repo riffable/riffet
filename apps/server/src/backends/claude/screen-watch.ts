@@ -377,18 +377,34 @@ export class ClaudeScreenWatch {
     const turnSeq = this.deps.turnSeq();
     const tailKey = () => JSON.stringify(this.deps.reads.tailPosition);
     const tail = tailKey();
+    const idle = (current: TerminalSurfaceFrame, screen: ClaudeScreenState) => {
+      if (screen.kind !== 'composer' || screen.keyboard !== 'main_composer' || screen.foreground !== 'ready') return false;
+      if (screen.draftKind === 'empty' || screen.draftKind === 'placeholder') return true;
+      if (!turnId || !screen.draft || this.deps.reads.hasTurnOutput(turnId)) return false;
+      // Claude can put a submitted prompt back before its first output without writing an end.
+      // After restart only the observed Run for this Journal turn can vouch for the draft.
+      if (this.deps.sends.restoredInput(current, terminal, journal?.promptId ?? turnId)) return true;
+      const run = journal && this.deps.host.listRuns?.(this.deps.session().id).findLast(({ native }) =>
+        native?.delivery === 'observed' && native.intent !== 'steer'
+        && native.nativeSessionId === this.deps.nativeSessionId && native.terminalId === terminal.id
+        && native.nativeTurnId !== undefined && (native.nativeTurnId === turnId || native.nativeTurnId === journal.promptId));
+      const text = run?.native?.renderedText ?? run?.native?.input.text;
+      return text !== undefined && this.deps.composer.ownsDraft(current, terminal, text);
+    };
     const settled = () => {
       const session = this.deps.host.getSession(this.deps.session().id);
+      const current = this.deps.journalTurn();
       return !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminal.id
         && session.terminalId === terminal.id && session.nativeSessionId === this.deps.nativeSessionId
-        && this.deps.state().process === 'alive' && this.deps.state().mainTurn.kind !== 'idle'
+        && this.deps.state().process === 'alive'
+        && current?.turnId === journal?.turnId && current?.promptId === journal?.promptId
         && !this.deps.binding.writeInProgress && !this.deps.sends.pendingSend && !this.deps.stops.stopping
         && (stoppingTurn ? stoppingTurn === turnId && this.deps.stops.interrupting : !this.deps.stops.interrupting)
         && !this.deps.interactions.hasPending() && !this.deps.status().interaction && !this.deps.screenAttention()
         && this.deps.turnSeq() === turnSeq && this.deps.hookTurn() === hook && tailKey() === tail;
     };
     // With an open turn, SurfaceTracker only gives ready on positive evidence (never on settled prose).
-    if (!frame || !turnId || surface.keyboard !== 'main_composer' || surface.foreground !== 'ready' || !settled()) {
+    if (!frame || !turnId || !idle(frame, surface) || !settled()) {
       this.mainTurnScreen = undefined;
       return;
     }
@@ -408,7 +424,7 @@ export class ClaudeScreenWatch {
       if (this.mainTurnScreen !== seen) return false;
       const screen = this.inspect(fresh, terminal, { observe: true });
       const stillIdle = fresh && fresh.paneId === frame.paneId && fresh.streamId === frame.streamId
-        && screen.keyboard === 'main_composer' && screen.foreground === 'ready'
+        && idle(fresh, screen)
         && current?.state === 'running' && current.kind === 'native' && current.epoch === terminal.epoch
         && current.sessionId === terminal.sessionId && current.projectId === terminal.projectId && settled();
       if (!stillIdle) this.mainTurnScreen = undefined;
