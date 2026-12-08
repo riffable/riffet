@@ -194,8 +194,11 @@ echo "Usage: claude [options]"
 echo "  --settings --session-id --resume --model --permission-mode"
 `;
 
-/** A drawn input box: what the pane shows when nothing has been typed. */
-const IDLE_SCREEN = ['Welcome back', '', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ? for shortcuts'].join('\n');
+/**
+ * A drawn input box: what the pane shows when nothing has been typed. The row above it is the summary a finished
+ * turn leaves, which is what reads as an idle foreground (`claude-code.ts#CLAUDE_SURFACE_PROFILE`).
+ */
+const IDLE_SCREEN = ['✻ Worked for 1s', '', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ? for shortcuts'].join('\n');
 
 class FakeTerminals {
   private terminal?: TerminalInfo;

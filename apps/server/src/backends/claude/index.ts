@@ -31,6 +31,8 @@ import { readClaudeMeasurements } from './step-meter.js';
 import { mapRow, type MapperState } from './row-mapper.js';
 import { claudeSamePrompt, type ClaudeRow } from './rows.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource, hasClaudeConversation } from './transcript-source.js';
+import { servingClaudeCursor } from './transcript-reads.js';
+import { cursorTurn, decode, sameFile } from './lane-read.js';
 import { ClaudeScreenFeed } from './live/feed.js';
 import { claudeHolders, scanClaudeSessions } from './external.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
@@ -52,7 +54,7 @@ const PROFILE_ID = 'local';
 const TRANSCRIPT_QUIET_MS = 60_000;
 
 /** Queue rows are native receipt evidence only beyond the exact input fence in this same file. */
-function queuedInputEvents(host: NativeBackendHost, session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string }; turnId?: string }): NativeWorkbenchEvent[] {
+function queuedInputEvents(runs: readonly Run[], session: Session, row: ClaudeRow, position: { offset: number; inode?: number; receipt?: { nativeId: string; runId: string; commandId: string }; turnId?: string }): NativeWorkbenchEvent[] {
   const nativeSessionId = session.nativeSessionId;
   const text = string(row.content);
   const at = string(row.timestamp);
@@ -80,7 +82,7 @@ function queuedInputEvents(host: NativeBackendHost, session: Session, row: Claud
       data: { commandId: receipt.commandId, nativeMessageId: receipt.nativeId,
         ...(!consumed ? { reason: 'Claude Code removed the message from its input queue.' } : {}) } }];
   }
-  const candidates = (host.listRuns?.(session.id) ?? []).flatMap(run => {
+  const candidates = runs.flatMap(run => {
     const native = run.native;
     if (!native?.nativeInputBoundary || native.backendId !== backendId || native.nativeSessionId !== nativeSessionId) return [];
     let fence: Record<string, unknown> | undefined;
@@ -446,7 +448,9 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       if (this.clearing.has(session.id) || host.getSession(session.id).nativeSessionId !== runtime.nativeSessionId) {
         throw new AppError('CLI_BUSY', 'Claude Code is switching conversations', 409);
       }
-      return request.commitDispatchFence(binding);
+      const run = request.commitDispatchFence(binding);
+      this.changes.emit(session.id, true);
+      return run;
     } };
     await runtime.start();
     // A new topic is the CLI's `/clear`: the same CLI goes on under a new session id.
@@ -666,15 +670,16 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       locate: nativeSessionId => findClaudeTranscript(configDir, nativeSessionId),
       reportedPath: id => runtime()?.nativeSessionId === id ? runtime()?.transcriptPath : undefined,
       inheritedBytes: nativeSessionId => inheritedBytes(current(), nativeSessionId),
-      watch: wake => {
-        const off = this.changes.on(session.id, wake);
-        const timer = setInterval(wake, 300);
-        timer.unref();
-        return () => { off(); clearInterval(timer); };
+      watch: wake => this.changes.on(session.id, wake),
+      active: () => {
+        const state = current().state;
+        return state === 'starting' || state === 'running' || state === 'waiting' || state === 'cancelling'
+          || runtime()?.pendingSend !== undefined;
       },
       exited: () => runtime()?.exitedAt,
       hooks: {
         inputRuns: () => host.listRuns?.(session.id) ?? [],
+        inputRun: host.getRun ? id => { try { return host.getRun?.(id); } catch { return undefined; } } : undefined,
         inputPromptId: commandId => runtime()?.deliveredPromptId(commandId),
         mainChanged: events => runtime()?.journalChanged(events),
         measurements: (steps, ended, serving) => metering.publish(steps, ended, serving),
@@ -683,7 +688,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
           runtime()?.settleQueueReceipt(event);
         },
         queueReceipt: event => runtime()?.settleQueueReceipt(event),
-        queuedInput: (row, position) => queuedInputEvents(host, current(), row, position),
+        queuedInput: (row, position, runs) => queuedInputEvents(runs, current(), row, position),
         additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
         putBlob: text => host.journal?.putSessionBlob(session.id, Buffer.from(text)),
         observedChanges: toolUseId => this.observer?.changes(session.id, toolUseId),
@@ -695,8 +700,8 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
 
   /**
    * A private parse of the JSONL, never the running watcher's instance, so the read cannot advance
-   * the stream's emission state. The trailing response counts only once the file has gone quiet:
-   * until a later row supersedes it, it may still be streaming.
+   * the stream's emission state. Honor the serving cursor's end for the same file and tail.
+   * The quiet period also recovers old histories with no end record after the terminal is gone.
    */
   private async usageTranscript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, known?: string, signal?: AbortSignal): Promise<UsageTranscript | undefined> {
     signal?.throwIfAborted();
@@ -709,15 +714,21 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     signal?.throwIfAborted();
     if (!nativeSessionId || !file) return known === 'none' ? undefined : { generation: 'none', entries: [] };
     const info = await captureTranscriptFile(file);
-    const quiet = Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
-    const generation = `metrics-v4:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${quiet ? 'quiet' : 'busy'}`;
+    const cursor = decode(servingClaudeCursor(host, session) ?? null);
+    const journalEnded = cursor?.f === (session.previousNativeSessionIds?.length ?? 0) && cursor.i === info.ino && cursor.o === info.size
+      && cursorTurn(cursor.s)?.open === false && await sameFile(file, cursor);
+    const terminal = session.terminalId ? host.findTerminal?.(session.terminalId) : undefined;
+    const terminalMayWrite = terminal ? terminal.state !== 'exited' : Boolean(session.terminalId && !host.findTerminal);
+    const quiet = !terminalMayWrite && Date.now() - info.mtimeMs >= TRANSCRIPT_QUIET_MS;
+    const settled = journalEnded || quiet;
+    const generation = `metrics-v5:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${settled ? 'settled' : 'pending'}`;
     if (generation === known) return undefined;
     const steering = new DeferredSteerInputs(host, { backendId, sessionId: session.id, currentTarget: () => undefined });
     // Streamed: a transcript runs to hundreds of megabytes, and only the meter's state is kept (docs/guide/performance.md §3.8).
     const measured = await readClaudeMeasurements(file, session, {
       additionalContext: (text, nativeId, createdAt) => steering.receiptEvents(text, nativeId, createdAt),
     }, info, signal);
-    const steps = measured.filter(step => step.agentKind === 'subagent' || !step.live || quiet);
+    const steps = measured.filter(step => step.agentKind === 'subagent' || !step.live || settled);
     claudeHistoryMetrics(host, session, steps);
     const entries = steps
       .map(step => {

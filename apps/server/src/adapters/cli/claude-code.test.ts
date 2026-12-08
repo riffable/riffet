@@ -31,6 +31,8 @@ describe('claude code screen markers', () => {
     expect(claudeSurface(screen(['⏺ Request details', ...wrapped])).foreground).toBe('unknown');
     expect(claudeSurface(screen(['⏺ Request details', '    A hanging list continuation.'])).foreground).toBe('unknown');
     expect(claudeSurface(screen([error, '', ...wrapped])).foreground).toBe('unknown');
+    expect(claudeSurface(screen(['⠋ Unrecognized status… (3s)'])).foreground).toBe('unknown');
+    expect(claudeSurface(screen(['✻ Waiting for 3s'])).foreground).toBe('unknown');
   });
 
   it('reads a composer as busy while a turn runs', () => {

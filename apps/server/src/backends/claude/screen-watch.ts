@@ -3,7 +3,7 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import type { SurfaceReading, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { awakeClock, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
@@ -16,6 +16,7 @@ import { ClaudeStops } from './stops.js';
 import { ClaudeTerminalBinding } from './binding.js';
 import { ClaudeTranscriptReads } from './transcript-reads.js';
 import type { ClaudeSurfaceReader } from './surface.js';
+import { admit } from './admission.js';
 
 /** Rows a notice form's cursor may cross to reach its Continue row; the auto-mode setup form has four. */
 const CONFIRM_ROW_STEPS = 12;
@@ -43,10 +44,9 @@ const BACKGROUND_SCREEN_SETTLE_MS = 5_000;
 
 const BACKGROUND_SCREEN_MIN_READS = 2;
 
-function releaseScreenReady(surface: ClaudeScreenState): boolean {
-  return surface.keyboard === 'main_composer' && surface.foreground === 'ready' && surface.background === 'none'
-    && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder');
-}
+/** Give late batches of transcript rows and hooks time to arrive before dropping a named turn. */
+const MAIN_TURN_SCREEN_SETTLE_MS = 10_000;
+const MAIN_TURN_SCREEN_MIN_READS = 3;
 
 function screenAnswer(question: NativeInteraction, response: NativeInteractionResponse): ScreenAnswer {
   const text = (response.otherText ?? '').replace(/\s+/g, ' ').trim().slice(0, 2000);
@@ -71,7 +71,10 @@ export interface ClaudeScreenWatchDeps {
   disposed(): boolean;
   monitorStarted(): boolean;
   hasQueuedRun(): boolean;
+  hookTurn(): { promptId?: string } | undefined;
+  journalTurn(): { turnId: string; promptId?: string } | undefined;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
+  turnSeq(): number;
   screenAttention(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
@@ -79,6 +82,7 @@ export interface ClaudeScreenWatchDeps {
   status(): NativeStatus;
   checkSilence(): void;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
+  mainTurnConverged(turnSeq: number, hookPromptId?: string): void;
   observeSurface(surface: ClaudeScreenState): void;
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   screenConvergenceSupported(): Promise<boolean>;
@@ -97,6 +101,8 @@ export class ClaudeScreenWatch {
   private readonly questionHooksDue = new Map<string, number>();
   /** Since when consecutive screen reads show no background work while the records still count some. */
   private backgroundScreen?: { since: number; reads: number };
+  /** Evidence belongs to a single turn, serving transcript position and stream of terminal frames. */
+  private mainTurnScreen?: { key: string; since: number; reads: number; frameId: number };
   /** An automatic check waited for a reading from this terminal. The poll signals recovery once per outage. */
   private releaseScreen?: { runId: string; terminalId: string; epoch: number; state: 'waiting' | 'notified' | 'waiting_after_notification' };
 
@@ -241,9 +247,11 @@ export class ClaudeScreenWatch {
     const binding = run.native;
     if (this.deps.disposed() || this.deps.binding.terminalExited || !terminalId || !binding
       || current.nativeSessionId !== this.deps.nativeSessionId || binding.nativeSessionId !== this.deps.nativeSessionId
-      || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)
-      || this.deps.interactions.hasPending() || this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping
-      || this.deps.reads.activities().filter(isLiveActivity).length > 0) return false;
+      || current.terminalId !== terminalId || (!requireLaterTurn && binding.terminalId !== terminalId)) return false;
+    const decision = admit({ op: 'release_input', stage: 'state', interactionPending: this.deps.interactions.hasPending(),
+      writeInProgress: Boolean(this.deps.sends.pendingSend || this.deps.stops.interrupting || this.deps.stops.stopping),
+      backgroundCount: this.deps.reads.activities().filter(isLiveActivity).length });
+    if (!decision.allow) return false;
     // The epoch the send was bound to is not asked for: every reader who opens the terminal to look moves it, which is
     // what an unconfirmed send asks them to do. What is proven here is the terminal now, so it only has to hold still.
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
@@ -257,39 +265,45 @@ export class ClaudeScreenWatch {
         this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
       } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
     }
-    if (!frame || !releaseScreenReady(this.inspect(frame, terminal))) return false;
+    if (!frame || !admit({ op: 'release_input', stage: 'screen', surface: this.inspect(frame, terminal) }).allow) return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
       || checked.sessionId !== current.id || checked.projectId !== current.projectId
       || (requireLaterTurn && checked.ownerId)) return false;
     const latest = this.deps.host.getSession(this.deps.session().id);
-    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited && !this.deps.sends.pendingSend && !this.deps.interactions.hasPending()
+    const ready = !this.deps.disposed() && !this.deps.binding.terminalExited
+      && admit({ op: 'release_input', stage: 'state', interactionPending: this.deps.interactions.hasPending(),
+        writeInProgress: Boolean(this.deps.sends.pendingSend) }).allow
       && latest.terminalId === terminalId && latest.nativeSessionId === this.deps.nativeSessionId;
     if (ready && requireLaterTurn && this.releaseScreen === pendingScreen) this.releaseScreen = undefined;
     return ready;
   }
 
   /**
-   * The screen speaks only for what no record or hook can: a dialog the CLI drew itself (a notice, a
-   * question it asks in the terminal), and whether a launch has drawn its input box yet. It never
-   * decides whether a turn is running — that is the transcript's and the hooks'.
+   * The screen reports dialogs and startup, and can retire a stale claim of work after sustained idle evidence.
    */
   async refreshScreenState(): Promise<void> {
     if (this.deps.disposed() || !this.deps.binding.terminalId || this.screenDialogTask || this.deps.state().process === 'exited') return;
-    if (this.screenHeld()) return;
+    if (this.screenHeld()) {
+      this.mainTurnScreen = undefined;
+      return;
+    }
     const terminalId = this.deps.binding.terminalId;
     const sessionId = this.deps.nativeSessionId;
     const current = () => !this.deps.disposed() && !this.deps.binding.terminalExited && terminalId === this.deps.binding.terminalId
       && sessionId === this.deps.nativeSessionId && !this.screenHeld();
     const task = (async () => {
       const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-      if (!terminal || terminal.state === 'exited' || !current()) return;
+      if (!terminal || terminal.state === 'exited' || !current()) { this.mainTurnScreen = undefined; return; }
       const pendingScreen = this.releaseScreen;
       const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
       const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!current() || !checked || checked.state === 'exited' || checked.epoch !== terminal.epoch
-        || checked.kind !== 'native' || checked.sessionId !== this.deps.session().id || checked.projectId !== this.deps.session().projectId) return;
-      if (frame?.paneDead) { await this.deps.binding.refreshTerminalStatus(true); return; }
+        || checked.kind !== 'native' || checked.sessionId !== this.deps.session().id || checked.projectId !== this.deps.session().projectId) {
+        this.mainTurnScreen = undefined;
+        return;
+      }
+      if (frame?.paneDead) { this.mainTurnScreen = undefined; await this.deps.binding.refreshTerminalStatus(true); return; }
       const pending = pendingScreen === this.releaseScreen && pendingScreen?.terminalId === terminalId
         && pendingScreen.epoch === terminal.epoch ? pendingScreen : undefined;
       // After a wake, only a fresh failure seen by this poll can re-arm it. If the probe's read
@@ -300,6 +314,7 @@ export class ClaudeScreenWatch {
         const surface = this.inspect(frame, terminal, { endorsed: () => true });
         if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
           // A terminal dialog can linger while the CLI consumes the answer.
+          this.mainTurnScreen = undefined;
           if (delivered.some(item => Date.now() - item.candidate!.deliveredAt < REPROMPT_SETTLE_MS)) return;
           for (const item of delivered) this.deps.interactions.confirmProviderInteraction(item, 'Claude Code asked again in its terminal dialog.', 'uncertain');
         }
@@ -307,6 +322,7 @@ export class ClaudeScreenWatch {
       const surface = this.inspect(frame, terminal, { observe: true });
       this.deps.observeSurface(surface);
       void this.convergeBackground(frame?.grid.plainText() ?? '', surface).catch(() => undefined);
+      if (!this.deps.stops.interrupting) await this.convergeMainTurn(checked, frame, surface);
       if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
         if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
@@ -325,18 +341,86 @@ export class ClaudeScreenWatch {
         this.deps.dispatchSignal({ type: 'process', process: 'alive' }, { ...this.deps.status(), notice: undefined, noticeLevel: undefined, interaction: undefined, requiredAction: undefined });
         return;
       }
-      const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseScreenReady(surface);
+      const releaseReady = admit({ op: 'release_input', stage: 'screen', surface }).allow;
+      const recheckDelivery = pending?.state === 'waiting' && !terminal.ownerId && releaseReady;
       if (recheckDelivery) this.releaseScreen = { ...pending, state: 'notified' };
       if (cleared || recheckDelivery) {
         const status = this.deps.status();
         this.deps.setStatus(cleared
           ? { ...status, requiredAction: undefined, ...(isClaudeScreenInteraction(status.interaction) ? { interaction: undefined } : {}) }
-          : status, recheckDelivery || cleared && releaseScreenReady(surface));
+          : status, recheckDelivery || cleared && releaseReady);
       }
     })();
     this.screenDialogTask = task;
     try { await task; }
     finally { if (this.screenDialogTask === task) this.screenDialogTask = undefined; }
+  }
+
+  /** While stopping this exact turn, use the same idle window even though the passive poll is held. */
+  async probeMainTurn(terminal: TerminalInfo, turnId: string): Promise<'waiting' | 'interrupted' | undefined> {
+    const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
+    const current = await this.deps.host.terminal.get(terminal.id).catch(() => undefined);
+    if (current?.state !== 'running' || current.epoch !== terminal.epoch || current.kind !== 'native'
+      || current.sessionId !== terminal.sessionId || current.projectId !== terminal.projectId) {
+      this.mainTurnScreen = undefined;
+      return;
+    }
+    return this.convergeMainTurn(terminal, frame, this.inspect(frame, terminal, { observe: true }), turnId);
+  }
+
+  private async convergeMainTurn(terminal: TerminalInfo, frame: TerminalSurfaceFrame | undefined, surface: ClaudeScreenState,
+    stoppingTurn?: string): Promise<'waiting' | 'interrupted' | undefined> {
+    const hook = this.deps.hookTurn();
+    const journal = this.deps.journalTurn();
+    const turnId = hook?.promptId && hook.promptId !== journal?.promptId && hook.promptId !== journal?.turnId
+      ? hook.promptId : journal?.turnId;
+    const turnSeq = this.deps.turnSeq();
+    const tailKey = () => JSON.stringify(this.deps.reads.tailPosition);
+    const tail = tailKey();
+    const settled = () => {
+      const session = this.deps.host.getSession(this.deps.session().id);
+      return !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminal.id
+        && session.terminalId === terminal.id && session.nativeSessionId === this.deps.nativeSessionId
+        && this.deps.state().process === 'alive' && this.deps.state().mainTurn.kind !== 'idle'
+        && !this.deps.binding.writeInProgress && !this.deps.sends.pendingSend && !this.deps.stops.stopping
+        && (stoppingTurn ? stoppingTurn === turnId && this.deps.stops.interrupting : !this.deps.stops.interrupting)
+        && !this.deps.interactions.hasPending() && !this.deps.status().interaction && !this.deps.screenAttention()
+        && this.deps.turnSeq() === turnSeq && this.deps.hookTurn() === hook && tailKey() === tail;
+    };
+    // With an open turn, SurfaceTracker only gives ready on positive evidence (never on settled prose).
+    if (!frame || !turnId || surface.keyboard !== 'main_composer' || surface.foreground !== 'ready' || !settled()) {
+      this.mainTurnScreen = undefined;
+      return;
+    }
+    const key = JSON.stringify([terminal.id, terminal.epoch, frame.paneId, frame.streamId, turnId, turnSeq, tail]);
+    const previous = this.mainTurnScreen;
+    const seen = this.mainTurnScreen = previous?.key === key ? previous : { key, since: frame.capturedAt, reads: 0, frameId: -1 };
+    if (frame.frameId > seen.frameId) { seen.frameId = frame.frameId; seen.reads += 1; }
+    const elapsed = awakeClock().elapsedSince(seen.since, frame.capturedAt);
+    const ready = elapsed >= MAIN_TURN_SCREEN_SETTLE_MS && seen.reads >= MAIN_TURN_SCREEN_MIN_READS;
+    // A stop only waits on an idle reading if this CLI's screen is verified.
+    if (!ready && !stoppingTurn) return;
+    if (!await this.deps.screenConvergenceSupported() || this.mainTurnScreen !== seen || !settled()) return;
+    if (!ready) return 'waiting';
+    const saved = await this.deps.stops.endJournalTurn('interrupted', turnId, undefined, async () => {
+      const fresh = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
+      const current = await this.deps.host.terminal.get(terminal.id).catch(() => undefined);
+      if (this.mainTurnScreen !== seen) return false;
+      const screen = this.inspect(fresh, terminal, { observe: true });
+      const stillIdle = fresh && fresh.paneId === frame.paneId && fresh.streamId === frame.streamId
+        && screen.keyboard === 'main_composer' && screen.foreground === 'ready'
+        && current?.state === 'running' && current.kind === 'native' && current.epoch === terminal.epoch
+        && current.sessionId === terminal.sessionId && current.projectId === terminal.projectId && settled();
+      if (!stillIdle) this.mainTurnScreen = undefined;
+      return Boolean(stillIdle);
+    });
+    if (!saved) return this.mainTurnScreen === seen && settled() ? 'waiting' : undefined;
+    this.mainTurnScreen = undefined;
+    console.info(`[claude-surface] ${JSON.stringify({ session: this.deps.session().id, op: 'converge', decision: 'ended',
+      reason: 'sustained_idle', surface: { epoch: terminal.epoch, keyboard: surface.keyboard, foreground: surface.foreground },
+      journal: { turnId, status: 'interrupted' } })}`);
+    this.deps.mainTurnConverged(turnSeq, hook?.promptId);
+    return 'interrupted';
   }
 
   /**
@@ -378,6 +462,7 @@ export class ClaudeScreenWatch {
 
   /** Any sign of life (a hook, a transcript row) ends dormancy now rather than at the next slow tick. */
   wakePolling(at: number): void {
+    this.mainTurnScreen = undefined;
     if (this.pollDormant) { this.dormancy.watched(at); this.schedulePolling(); }
   }
 

@@ -207,6 +207,7 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### 服务端
 
+- §3.8：Claude 的旧回合游标在主写队列外扫描。旧 Read 图片引用与缺失 fork 活动的回补仍可能在队列内扫描历史转写，入口见 [ClaudeTranscriptRepairs](../../apps/server/src/backends/claude/transcript-repairs.ts)。Claude 转写源的子车道读取缓存有上限，`journal/ingest.ts#JournalLaneWriter` 仍在会话写入器内保留曾打开的子车道写入器。
 - §3.7：统计明细表 `usage_steps`、`tool_calls` 与控制面同处 `workbench.db`（L0），随历史线性增长；`auxiliary_calls` 保留 90 天、最多 2 万行，不增长。2026-12-05 在一台使用约两个月的机器上，`usage_steps` 13 万行、`tool_calls` 47 万行，连同索引约 220 MB，占该库 353 MB 的六成。迁出之前要先解决三件事：用量由驱动直接上报，不能由 journal 重建，所以不能放进不备份的 `derived.db`；`stats/query.ts` 的查询与 `sessions`、`projects`、`run_facts` 联表；会话删除后这些表的行保留，这条规则还没有成文。体积对备份、`VACUUM` 和统计查询的影响尚未测量，同日的三份卡顿 profile 里没有这些路径；先量，再定独立成库还是按日汇总并归档旧明细。
 - §3.10：旧版本拉起的 tmux 服务没有所有者标记。socket 不在临时状态目录里的（`<临时目录>/riffet-<uid>-<hash>/tmux.sock`，状态目录路径过长时的位置）无法判断所有者，只在 socket 消失后扫除。这类服务只会越来越少，不另做迁移。
 

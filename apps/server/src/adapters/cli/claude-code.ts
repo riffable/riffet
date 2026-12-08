@@ -34,12 +34,19 @@ const CLAUDE_SPINNER_LINE_PATTERN = /^[·✢✳✶✻✽]\s+\S[^\n]*…(?:\s*\([
 
 /** Tool execution status hanging directly above the composer (`  ⎿  Running… (10s)`, `Waiting…`, `Initializing…`). */
 const CLAUDE_TOOL_BUSY_LINE_PATTERN = /^ {2}⎿\s+(?:Running|Waiting|Initializing)…/;
+/** Drawn once the main turn's Stop hook and `turn_duration` are through (`fixtures/transcript-hooks/2.1.322/subagent.jsonl`). */
+const CLAUDE_BACKGROUND_WAIT_PATTERN = /^✻ Waiting for \d+ background agents? to finish\s*$/;
+const CLAUDE_TURN_SUMMARY_PATTERN = /^✻\s+(?:Worked for \d+[hms](?:\s+\d+[hms])*\s*$|\p{Letter}+ for \d+[hms](?:\s+\d+[hms])*\s+· done \d{1,2}:\d{2}\b)/u;
 
 /** Trailing TUI chrome that may sit between an active spinner/answer and the composer's top rule. */
 const CLAUDE_TIP_LINE_PATTERN = /^ {2}⎿\s+Tip:/;
 const CLAUDE_TIP_CONTINUATION_PATTERN = /^ {5}\S/;
 const CLAUDE_TMUX_NOTICE_PATTERN = /^ {2}tmux\s+/;
 const CLAUDE_EFFORT_BADGE_PATTERN = /^\s+[◉●]\s+.*\/effort\s*$/;
+/** A right-aligned shortcut hint in the badge's place (`ctrl+y to paste deleted text`, frames of 2.1.332). */
+const CLAUDE_KEY_HINT_PATTERN = /^\s{20,}(?:ctrl|shift|alt|meta)\+\S+ to \S[^\n]*$/;
+/** What an interrupted turn leaves above the restored box. */
+const CLAUDE_INTERRUPTED_PATTERN = /^ {2}⎿\s+Interrupted · What should Claude do instead\?\s*$/;
 const CLAUDE_MODEL_WARNING_PATTERN = /^⚠ Model "[^"\n]+" isn't recognized · context assumed to be /;
 
 export interface ClaudeSurface {
@@ -70,7 +77,8 @@ function composerTailIndex(rowText: ScreenRows, top: number): number {
   let end = top - 1;
   while (end >= 0) {
     const line = rowText(end) ?? '';
-    if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_TIP_LINE_PATTERN.test(line)) {
+    if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_KEY_HINT_PATTERN.test(line)
+      || CLAUDE_TIP_LINE_PATTERN.test(line)) {
       end -= 1;
       continue;
     }
@@ -207,8 +215,12 @@ function composerGeometry(grid: CellGrid, top: number, bottom: number, promptY: 
   };
 }
 
+function gridBoxedBounds(grid: CellGrid): ComposerBounds | undefined {
+  return boxedBounds(grid.rows, y => grid.rowText(y), y => endContentColumn(grid, y) - firstContentColumn(grid, y));
+}
+
 function locateBoxedComposer(grid: CellGrid): SurfaceComposer | undefined {
-  const bounds = boxedBounds(grid.rows, y => grid.rowText(y), y => endContentColumn(grid, y) - firstContentColumn(grid, y));
+  const bounds = gridBoxedBounds(grid);
   if (!bounds) return undefined;
   const left = firstContentColumn(grid, bounds.bottom);
   const right = endContentColumn(grid, bounds.bottom);
@@ -251,7 +263,7 @@ function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): S
   const stacked = composer && /(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
     && /(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer);
   const standalone = !composer && (/(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer)
-    || claudeBackgroundScreen(grid.plainText()) !== undefined);
+    || readBackgroundPanel(grid) !== undefined);
   if (!stacked && !standalone) return undefined;
   // A stacked panel preserves the underlying composer. Require its own matching width rule.
   for (let y = end - 1; y >= 0; y -= 1) {
@@ -281,10 +293,10 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
   isOpaqueDraft: text => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(text) || CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(text),
   keyboard(grid, { composer, footer }) {
     if (!composer) return undefined;
-    const lines = rowRange(grid, footer);
+    const controls = claudeComposerControls(grid, composer.input.top, footer);
     const prompt = grid.rowText(composer.input.top) ?? '';
-    if (footerFocused(lines) || tasksEntryFocused(grid, footer)) return 'footer';
-    if (viewsSubagent(prompt, agentRows(lines))) return 'subagent_composer';
+    if (controls.footerFocused) return 'footer';
+    if (controls.subagent) return 'subagent_composer';
     if (/^\s*!/.test(prompt)) return 'terminal_blocker';
     return undefined;
   },
@@ -293,23 +305,27 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
     const tail = grid.rowText((status?.bottom ?? 0) - 1) ?? '';
     if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
       || rowRange(grid, footer).some(line => CLAUDE_CODE_BUSY_PATTERN.test(line))) return 'busy';
-    // These blocks can wrap beside an idle box. Live replies can have the same indentation.
-    const header = grid.rowText(status?.top ?? -1) ?? '';
+    // `/clear` runs no turn and leaves no summary: its echo is all the emptied pane shows
+    // (`fixtures/transcript-hooks/<version>/clear.jsonl`).
+    if (!status || COMPOSER_RULE_PATTERN.test(tail) || CLAUDE_TURN_SUMMARY_PATTERN.test(tail)
+      || CLAUDE_BACKGROUND_WAIT_PATTERN.test(tail) || CLAUDE_INTERRUPTED_PATTERN.test(tail) || /^❯ \/clear\s*$/.test(tail)) return 'ready';
+
+    // These notices can wrap beside an idle box. Live replies can have the same indentation.
+    const header = grid.rowText(status.top) ?? '';
     // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
     // and a partial logo can leave the cwd indented like a wrapped answer.
-    const banner = status && /^\s*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)
+    const banner = /^[▀-▟\s]*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)
       && /^\s*[▀-▟][▀-▟\s]*Claude Code v\d+(?:\.\d+)+\s*$/.test(grid.rowText(status.bottom - 3) ?? '');
-    const staticNotice = banner || /^⏺ API Error:/.test(header) || CLAUDE_MODEL_WARNING_PATTERN.test(header);
-    return /^ {2,}[^\s⎿]/.test(tail) && !staticNotice ? 'ambiguous' : 'ready';
+    if (banner || /^⏺ API Error:/.test(header) || CLAUDE_MODEL_WARNING_PATTERN.test(header)) return 'ready';
+    // A reply bullet (including a single line) can still be streaming.
+    return 'ambiguous';
   },
   background(grid, { composer, footer, overlay }) {
     if (overlay || !composer || composer.top === composer.input.top) return 'unknown';
-    const lines = rowRange(grid, footer);
-    const rows = agentRows(lines);
-    if (tasksEntryShown(lines) || (rows.some(row => row.name === 'main') && rows.some(row => row.name !== 'main'))) return 'present';
-    const visible = lines.some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
-    return visible && !viewsSubagent(grid.rowText(composer.input.top) ?? '', rows) && !footerFocused(lines)
-      && !tasksEntryFocused(grid, footer) ? 'none' : 'unknown';
+    const controls = claudeComposerControls(grid, composer.input.top, footer);
+    if (controls.tasksShown || (controls.agents.some(row => row.name === 'main') && controls.agents.some(row => row.name !== 'main'))) return 'present';
+    const visible = rowRange(grid, footer).some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
+    return visible && !controls.subagent && !controls.footerFocused ? 'none' : 'unknown';
   },
 };
 
@@ -394,15 +410,29 @@ const AGENT_ROW_PATTERN = /^(❯)?[^\S\n]*(?:[├└│][^\S\n]*)*([⏺●◯○
 
 export interface ClaudeAgentRow { name: string; focused: boolean; selected: boolean }
 
-/** The lines under the composer: the footer hints and, when there are background agents, their list. */
-function belowComposer(screen: string): string[] | undefined {
-  const lines = screen.split(/\r?\n/);
-  const bounds = claudeComposerBounds(lines);
-  return bounds ? lines.slice(bounds.bottom + 1) : undefined;
+function stringComposerControls(screen: string) {
+  const { grid } = claudeStringFrame(screen);
+  const bounds = gridBoxedBounds(grid);
+  const footer = bounds && { top: bounds.bottom + 1, bottom: grid.rows, left: 0, right: grid.cols };
+  return claudeComposerControls(grid, bounds ? bounds.top + 1 : -1, footer);
+}
+
+/** Read control labels from the same composer and footer zones as the profile. */
+export function claudeComposerControls(grid: CellGrid, promptRow: number, footer: SurfaceZone | undefined) {
+  const lines = rowRange(grid, footer);
+  const agents = agentRows(lines);
+  const inverseTasks = tasksEntryFocused(grid, footer);
+  const footerHint = footerFocused(lines);
+  const tasksFocused = lines.some(line => /Enter to view tasks/i.test(line)) || inverseTasks;
+  return {
+    agents, tasksShown: tasksEntryShown(lines), tasksFocused,
+    subagent: viewsSubagent(grid.rowText(promptRow) ?? '', agents),
+    footerHint, footerFocused: footerHint || inverseTasks,
+  };
 }
 
 export function claudeAgentRows(screen: string): ClaudeAgentRow[] {
-  return agentRows(belowComposer(screen) ?? []);
+  return stringComposerControls(screen).agents;
 }
 
 function agentRows(lines: string[]): ClaudeAgentRow[] {
@@ -420,7 +450,7 @@ function agentRows(lines: string[]): ClaudeAgentRow[] {
  * box also says so in its placeholder, `Message @general-purpose…`.
  */
 export function claudeViewsSubagent(screen: string): boolean {
-  return viewsSubagent(claudeComposer(screen) ?? '', claudeAgentRows(screen));
+  return stringComposerControls(screen).subagent;
 }
 
 function viewsSubagent(prompt: string, rows: ClaudeAgentRow[]): boolean {
@@ -437,7 +467,7 @@ function viewsSubagent(prompt: string, rows: ClaudeAgentRow[]): boolean {
  * which a plain capture does not carry; that focus goes unseen here.
  */
 export function claudeFooterFocused(screen: string): boolean {
-  return footerFocused(belowComposer(screen) ?? []);
+  return stringComposerControls(screen).footerHint;
 }
 
 function footerFocused(lines: string[]): boolean {
@@ -488,7 +518,7 @@ function tasksEntryFocused(grid: CellGrid, footer: SurfaceZone | undefined): boo
  * Down reaches first from the input box, and Enter opens the "Background" list from (its focus: `claudeTasksEntryFocused`).
  */
 export function claudeTasksEntryShown(screen: string): boolean {
-  return tasksEntryShown(belowComposer(screen) ?? []);
+  return stringComposerControls(screen).tasksShown;
 }
 
 const TASKS_FOOTER_ENTRY = new RegExp(`(?:^|·)\\s*${TASKS_ENTRY.source}`);
@@ -516,28 +546,55 @@ export type ClaudeBackgroundScreen =
 
 /** The screen's last line offers Esc to close what is drawn (`Esc to close`, `Esc/Enter/Space to close`). */
 export function claudeDialogClosable(screen: string | undefined): boolean {
-  return /\bEsc(?:\/\w+)* to close\b/.test(screen?.trimEnd().split(/\r?\n/).at(-1) ?? '');
+  return dialogCloseHint(screen?.trimEnd().split(/\r?\n/).at(-1) ?? '');
+}
+
+function dialogCloseHint(footer: string): boolean {
+  return /\bEsc(?:\/\w+)* to close\b/.test(footer);
 }
 
 export function claudeBackgroundScreen(screen: string | undefined): ClaudeBackgroundScreen | undefined {
-  if (screen === undefined) return undefined;
-  const lines = screen.split(/\r?\n/);
-  if (claudeComposerBounds(lines)) return undefined;
-  let rule = lines.length - 1;
-  while (rule >= 0 && !COMPOSER_RULE_PATTERN.test(lines[rule]!)) rule -= 1;
+  return screen === undefined ? undefined : readBackgroundPanel(claudeStringFrame(screen).grid)?.view;
+}
+
+function readBackgroundPanel(grid: CellGrid): { view: ClaudeBackgroundScreen; panel: string[]; footer: string } | undefined {
+  if (gridBoxedBounds(grid)) return undefined;
+  let rule = lastContentRow(grid);
+  while (rule >= 0 && !COMPOSER_RULE_PATTERN.test(grid.rowText(rule) ?? '')) rule -= 1;
   if (rule < 0) return undefined;
-  const panel = lines.slice(rule + 1).map(line => line.trim()).filter(Boolean);
+  const panel = rowRange(grid, { top: rule + 1, bottom: grid.rows, left: 0, right: grid.cols }).map(line => line.trim()).filter(Boolean);
   const footer = panel.at(-1) ?? '';
-  const closable = claudeDialogClosable(screen);
-  if (panel.some(line => /^No tasks currently running/.test(line))) return { kind: 'empty', closable };
+  const closable = dialogCloseHint(footer);
+  if (panel.some(line => /^No tasks currently running/.test(line))) return { view: { kind: 'empty', closable }, panel, footer };
   if (!/\bx to stop\b/.test(footer)) {
     // A task's page cut short by the pane: since 2.1.322 a monitor's output box pushes the hints below a short one. The
     // page is still known by its title and status, and keeps its keys (x stops it, Esc closes it).
-    return /^\S+ details$/.test(panel[0] ?? '') && /^Status:\s+\S/.test(panel[1] ?? '') ? { kind: 'task', closable: true } : undefined;
+    return /^\S+ details$/.test(panel[0] ?? '') && /^Status:\s+\S/.test(panel[1] ?? '')
+      ? { view: { kind: 'task', closable: true }, panel, footer } : undefined;
   }
   if (/↑\/↓ to (?:select|navigate)/.test(footer) && panel[0] === 'Background') {
     const active = /^(\d+) (?:active|shells?|monitors?|workflows?|tasks?)\b/.exec(panel[1] ?? '')?.[1];
-    return { kind: 'list', ...(active ? { active: Number(active) } : {}), closable };
+    return { view: { kind: 'list', ...(active ? { active: Number(active) } : {}), closable }, panel, footer };
   }
-  return { kind: 'task', closable };
+  return { view: { kind: 'task', closable }, panel, footer };
+}
+
+/** Stronger evidence for sending keys than the legacy panel classification. */
+export function claudeBackgroundControls(grid: CellGrid) {
+  const parsed = readBackgroundPanel(grid);
+  if (!parsed) return undefined;
+  const { view, panel, footer } = parsed;
+  if (view.kind === 'empty') return panel[0] === 'Background' && panel[1] === 'No tasks currently running' && view.closable ? view : undefined;
+  if (view.kind === 'task') {
+    const commands = panel.slice(0, 6).flatMap(line => /^Command:\s+(\S.*)$/.exec(line)?.[1] ?? []);
+    return commands.length === 1 && panel.slice(0, 4).some(line => /^Status:\s+running$/.test(line)) && /← to go back · x to stop/.test(footer)
+      ? { ...view, command: commands[0]! } : undefined;
+  }
+  const rows = panel.slice(2, -1).flatMap(line => {
+    const row = /^(?:(❯)\s+)?[⏺●◯○]\s+(\S.*?)\s{2,}running$/.exec(line);
+    return row ? [{ label: row[2]!, selected: Boolean(row[1]) }] : [];
+  });
+  const selected = rows.filter(row => row.selected);
+  return rows.length === view.active && selected.length === 1 && view.closable && /Enter to view/.test(footer)
+    ? { ...view, labels: rows.map(row => row.label), focus: selected[0]!.label } : undefined;
 }

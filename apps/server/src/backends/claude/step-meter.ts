@@ -263,7 +263,7 @@ export class ClaudeStepMeter {
     for (const id of this.order.splice(0, Math.max(0, this.order.length - 1))) this.open.delete(id);
     this.subagents.length = 0;
     this.cache = undefined;
-    while (this.toolParents.size > 256) this.toolParents.delete(this.toolParents.keys().next().value!);
+    while (this.toolParents.size > SERVER_BUDGET.timelineSummaryEntries) this.toolParents.delete(this.toolParents.keys().next().value!);
     return steps;
   }
 
@@ -313,10 +313,9 @@ export async function readClaudeMeasurements(file: string, session: Session, hoo
     turnAt: '', calls: new OpenCalls(), tasks: new Map(),
     activities: new ClaudeActivities(session.id, { putBlob: () => undefined }, { retainEnded: RETAIN_ENDED }),
   };
-  let index = 0;
-  const take = (row: ClaudeRow | undefined) => {
-    if (!row) return;
-    meter.add(row, mapRow(row, index, session, state, hooks));
+  const take = (row: ClaudeRow | undefined, offset: number) => {
+    if (!row || row.isSidechain === true || row.agentId !== undefined) return;
+    meter.add(row, mapRow(row, offset, session, state, hooks));
     if (meter.retainedEntries + state.calls.size + state.tasks.size > SERVER_BUDGET.transcriptIndexEntries) {
       throw new Error('Claude usage has too many entries to backfill');
     }
@@ -330,13 +329,12 @@ export async function readClaudeMeasurements(file: string, session: Session, hoo
     const start = inheritedBytes(session, session.nativeSessionId, stamp.size);
     for await (const line of transcriptLines(file, { stamp, start, signal, allowAppend: true })) {
       if (line.text === '') continue;
-      index += 1;
       const type = leadingRowType(line.prefix ?? line.text?.slice(0, SERVER_BUDGET.transcriptIdChars) ?? '');
       if (type && type !== 'api-request' && !MAPPED_TYPES.has(type)) continue;
-      if (line.text !== undefined) { take(parseRow(line.text, hooks.unbounded)); continue; }
+      if (line.text !== undefined) { take(parseRow(line.text, hooks.unbounded), line.start); continue; }
       // Oversized media and tool envelopes can share a row with usage or a prompt. Read the
       // same pinned byte range again with just the fields the meter and turn mapper need.
-      take(await projectOversizedClaudeRow(file, stamp, line, signal));
+      take(await projectOversizedClaudeRow(file, stamp, line, signal), line.start);
     }
   } catch (error) {
     abort?.throwIfAborted();

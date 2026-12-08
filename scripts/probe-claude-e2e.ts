@@ -1,7 +1,7 @@
 /**
  * Manual real-CLI probe of the Claude Code backend, driven through the in-process server.
  *
- *   node --import tsx scripts/probe-claude-e2e.ts [--source <model source id> | --profile <name>] [--model <alias>] [--only 1,5,10] [--out report.json] [--timeout <seconds>] [--capture <dir>]
+ *   node --import tsx scripts/probe-claude-e2e.ts [--source <model source id> | --profile <name>] [--model <alias>] [--only 1,5,10] [--out report.json] [--timeout <seconds>] [--capture <dir> [--capture-frames <count>] [--capture-interval <ms>]]
  *
  * `--source <id>` runs every conversation through a Claude profile on that model source (written into the
  * temp state dir, never into the user's), and picks the model from that source's catalog unless `--model`
@@ -9,8 +9,10 @@
  * `--profile <name>` instead copies that Claude profile (a custom LLM: address, key, models) of the user's own
  * Riffet into the temp state dir, read only, and uses its DeepSeek V4.1 Flash unless `--model` names another.
  *
- * `--capture <dir>` writes the TUI screens the parsers read (composer, agent list, dialogs, the Background list) to
- * `<dir>/<CLI version>/<name>.txt`, temp paths, home and the names of `RIFFET_FIXTURE_REDACTIONS_FILE` scrubbed: real screens per CLI version for the tests.
+ * `--capture <dir>` writes scrubbed atomic frames to `<dir>/<CLI version>/<scenario>.json`.
+ * By default each capture point records one frame; --capture-frames and --capture-interval sample a sequence.
+ * `--mock --capture <dir> [--scenes <group,...>]` records the surface scenarios against the local model stub
+ * with an isolated Claude config, including time-sensitive streams, tools, interrupts and errors.
  *
  * Each conversation is read the way a client reads it, over the sync v3 stream of its main lane
  * (scripts/probe-sync-e2e-lib.ts): seq contiguous and unique, the last answer of every turn delivered,
@@ -30,7 +32,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { crc32 as zlibCrc32, deflateSync } from 'node:zlib';
 import type { NativeActivity, NativeInteraction, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session, SyncFrame, TimelineRow } from '../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../packages/contracts/src/budgets.js';
@@ -42,7 +44,7 @@ import { getScreenMarkers } from '../apps/server/src/adapters/cli/registry.js';
 import {
   CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeAgentRows, claudeBackgroundScreen, claudeComposer, claudeFooterFocused, claudeTasksEntryFocused, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../apps/server/src/adapters/cli/claude-code.js';
-import { localRedactions } from './terminal-fixture-guards.js';
+import { sampleSurface, surfaceRedactor, writeSurfaceRecording, type SurfaceCapture } from './record-claude-frame-io.js';
 import { copyRiffetProfile, initProbeProject, openLane, requireCli, type LaneStream } from './probe-sync-e2e-lib.js';
 import { readTranscriptRecords, type TranscriptCursor } from './transcript-records.js';
 
@@ -68,8 +70,18 @@ const only = new Set(option('--only', '').split(',').filter(item => item.trim())
 const outFile = option('--out', '');
 const scenarioSeconds = Number(option('--timeout', '300'));
 const captureDir = option('--capture', '');
-/** The CLI version the captured screens belong to. */
-const cliVersion = captureDir ? /\d+\.\d+\.\d+/.exec(execFileSync(process.env.CLAUDE_CLI?.trim() || 'claude', ['--version'], { encoding: 'utf8' }))?.[0] ?? 'unknown' : '';
+const cli = process.env.CLAUDE_CLI?.trim() || 'claude';
+const cliVersion = captureDir ? /\d+\.\d+\.\d+/.exec(execFileSync(cli, ['--version'], { encoding: 'utf8' }))?.[0] ?? 'unknown' : '';
+if (args.includes('--mock')) {
+  if (!captureDir || profileName || modelSource || modelOverride || only.size) throw new Error('Use --mock --capture <dir> [--scenes <group,...>]');
+  const { recordMockClaudeFrames } = await import('./record-claude-frames.js');
+  process.exit(await recordMockClaudeFrames(resolve(captureDir), cliVersion, cli, option('--scenes', '').split(',').filter(Boolean)));
+}
+const captureFrames = Number(option('--capture-frames', '1'));
+const captureInterval = Number(option('--capture-interval', '250'));
+if (captureDir && (!Number.isSafeInteger(captureFrames) || captureFrames < 1 || !Number.isSafeInteger(captureInterval) || captureInterval < 1)) {
+  throw new Error('Capture frame count and interval must be positive integers');
+}
 const started = Date.now();
 const sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 const log = (message: string) => console.error(`[${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s] ${message}`);
@@ -97,29 +109,21 @@ Run the Bash command \`printf 'STARTING\\n'; sleep ${SLEEPER_SECONDS}; printf 'D
 `);
 }
 
-/**
- * Machine-specific text a captured screen must not keep: the temp project and directory (as realpath, without
- * `/private`, and as `tmpdir()` spells them), then home. Names listed in `RIFFET_FIXTURE_REDACTIONS_FILE` are replaced too; the brand words stay, since the parsers read them literally.
- */
-const scrubs: Array<readonly [string, string]> = [
-  ...[projectDir, projectDir.replace(/^\/private/, ''), join(tmpdir(), basename(directory), 'project')].map(path => [path, '/tmp/project'] as const),
-  ...(projectDir.startsWith(homedir() + '/') ? [[`~${projectDir.slice(homedir().length)}`, '/tmp/project'] as const] : []),
-  ...[directory, directory.replace(/^\/private/, ''), join(tmpdir(), basename(directory))].map(path => [path, '/tmp/riffet-claude-e2e'] as const),
-  [homedir(), '~'],
-  ...localRedactions,
-];
-/** Writes a scrubbed pane screen to `<--capture>/<version>/<name>.txt`; without `--capture` it does nothing. */
-async function capture(name: string, screen: string): Promise<void> {
+/** Save the production frame and its raw physical rows, sampled together. */
+async function capture(name: string, sessionId: string): Promise<void> {
   if (!captureDir) return;
-  let text = screen;
-  for (const [from, to] of scrubs) text = text.split(from).join(to);
-  // What the TUI cut short (`/private/var/folders/…/T/wo…`) no longer matches a whole path.
-  text = text.replace(/(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, '/tmp/').replace(/(?:\/private)?\/var\/folders\/\S*/g, '/tmp/…').replace(/\/Users\/[^/\s]+/g, '~');
-  text = `${text.split('\n').map(line => line.trimEnd()).join('\n').replace(/\n+$/, '')}\n`;
-  const folder = join(resolve(captureDir), cliVersion);
-  await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, `${name}.txt`), text);
-  log(`  captured ${name}`);
+  const terminalId = services.store.getSession(sessionId).terminalId;
+  if (!terminalId) throw new Error(`No terminal for capture ${name}`);
+  const captures: SurfaceCapture[] = [];
+  for (let i = 0; i < captureFrames; i++) {
+    if (i) await sleep(captureInterval);
+    const sampled = await sampleSurface(services.terminal, terminalId);
+    if (!sampled) throw new Error(`No frame for ${name} #${i + 1}`);
+    captures.push(sampled);
+  }
+  const redact = surfaceRedactor(directory, projectDir, [profileName, modelSource, chosenModel, 'Claude e2e']);
+  await writeSurfaceRecording(resolve(captureDir), cliVersion, name, captures, redact);
+  log(`  captured ${name} (${captures.length} frame(s))`);
 }
 
 /** The tmux socket TerminalService derives from the state dir (mirrors its constructor). */
@@ -140,12 +144,13 @@ let headers: Record<string, string> = {};
 /** Where the sync streams connect: a loopback port of this probe's own server. */
 let listening = { port: 0, cookie: '' };
 async function boot(): Promise<void> {
-  services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false });
+  services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostTmux: false });
   await services.app.listen({ host: '127.0.0.1', port: 0 });
-  const origin = { host: '127.0.0.1:4337', origin: 'http://127.0.0.1:4337' };
+  const port = (services.app.server.address() as { port: number }).port;
+  const origin = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` };
   const auth = await services.app.inject({ url: '/api/auth/status', headers: origin });
   headers = { ...origin, cookie: String(auth.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': auth.json().csrfToken as string };
-  listening = { port: (services.app.server.address() as { port: number }).port, cookie: headers.cookie! };
+  listening = { port, cookie: headers.cookie! };
 }
 /** Never throws on HTTP errors: the probe judges status codes itself. */
 async function http(method: 'GET' | 'POST' | 'DELETE', url: string, payload?: Record<string, unknown>): Promise<Http> {
@@ -823,7 +828,7 @@ async function s1(ctx: Ctx) {
   contract.push({ scenario: 1, action: 'new session + first message', kinds: kindList(rows, rec.t0) });
   if (captureDir) {
     const composer = await paneUntil(id, screen => claudeComposer(screen) !== undefined && composerEmpty(screen));
-    if (composer) await capture('composer-idle', composer);
+    if (composer) await capture('composer-idle', id);
     else ctx.note(`composer-idle: no empty composer; pane tail ${snip(paneScreen(id).split('\n').filter(line => line.trim()).slice(-6), 360)}`);
     await capturePaste(ctx, id);
   }
@@ -1087,7 +1092,7 @@ async function s7(ctx: Ctx) {
     if (captureDir && action === 'allow') {
       // Claude Code draws its own dialog beside the held PermissionRequest hook.
       const dialog = await paneUntil(id, screen => /^\s*(?:❯\s*)?1\.\s+Yes/m.test(screen), 8000);
-      if (dialog) await capture('permission-dialog', dialog);
+      if (dialog) await capture('permission-dialog', id);
       else ctx.note(`permission-dialog: the pane shows no dialog while the card is up; pane tail ${snip(paneScreen(id).split('\n').filter(line => line.trim()).slice(-10), 500)}`);
     }
     const current = await ok('GET', endpoint) as NativeInteraction;
@@ -1396,7 +1401,7 @@ async function capturePaste(ctx: Ctx, sessionId: string): Promise<void> {
   tmux('load-buffer', '-b', 'probe-paste', file);
   tmux('paste-buffer', '-p', '-d', '-b', 'probe-paste', '-t', paneOf(sessionId));
   const held = await paneUntil(sessionId, screen => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(claudeComposer(screen) ?? ''));
-  if (held) await capture('composer-paste', held);
+  if (held) await capture('composer-paste', sessionId);
   else ctx.note(`composer-paste: no placeholder in the box; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-6), 360)}`);
   let screen = await paneKey(sessionId, 'C-u');
   for (let step = 0; step < 80 && !composerEmpty(screen); step += 1) { paneKeys(sessionId, 'BSpace'); await sleep(60); screen = paneScreen(sessionId); }
@@ -1411,18 +1416,18 @@ async function captureAgentScreens(ctx: Ctx, sessionId: string): Promise<void> {
   if (!captureDir) return;
   const listed = await paneUntil(sessionId, screen => claudeAgentRows(screen).some(row => row.name === 'main') && claudeAgentRows(screen).length >= 2 && !claudeFooterFocused(screen), 10_000);
   if (!listed) { ctx.note(`agent-list: no agent list under the footer; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-8), 400)}`); return; }
-  await capture('agent-list', listed);
+  await capture('agent-list', sessionId);
   // With agents only, the footer has no tasks entry and Down goes straight into the list (2.1.302).
   paneKeys(sessionId, 'Down');
   const entry = await paneUntil(sessionId, screen => /Enter to view tasks/.test(screen), 1500);
-  if (entry) await capture('tasks-entry-focused', entry);
+  if (entry) await capture('agent-tasks-entry-focused', sessionId);
   // On into the list, down to the first agent that is not main, and into its view.
   let screen = paneScreen(sessionId);
   for (let step = 0; step < 6 && !claudeAgentRows(screen).some(row => row.selected && row.name !== 'main'); step += 1) screen = await paneKey(sessionId, 'Down');
   if (claudeAgentRows(screen).some(row => row.selected && row.name !== 'main')) {
     paneKeys(sessionId, 'Enter');
     const view = await paneUntil(sessionId, claudeViewsSubagent, 3000);
-    if (view) await capture('agent-view', view);
+    if (view) await capture('agent-view', sessionId);
     else ctx.note(`agent-view: Enter on the agent row opened no view; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-8), 400)}`);
   } else ctx.note(`agent-view: the list cursor never reached an agent row; rows ${JSON.stringify(claudeAgentRows(screen))}`);
   ctx.check('captures: the composer talks to main again', await backToMainComposer(sessionId), snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-8), 400), 'limit');
@@ -1439,22 +1444,21 @@ async function captureBackgroundTasks(ctx: Ctx, sessionId: string): Promise<void
   // Riffet's Stop hook answers before the CLI's other Stop hooks: its spinner (`✶ Infusing… (running Stop hooks…`) may still run.
   if (!await paneUntil(sessionId, screen => claudeComposer(screen) !== undefined && !/^\S \S+… \(/m.test(screen), 30_000)) ctx.note('background-list: the CLI still shows a running spinner');
   const idle = paneScreen(sessionId);
-  if (claudeTasksEntryShown(idle)) await capture('composer-tasks', idle);
+  if (claudeTasksEntryShown(idle)) await capture('composer-tasks', sessionId);
   else ctx.note(`composer-tasks: no tasks entry under the input box; pane tail ${snip(idle.split('\n').filter(line => line.trim()).slice(-6), 400)}`);
-  const entry = await paneKey(sessionId, 'Down');
-  if (/Enter to view tasks/.test(entry)) await capture('tasks-entry-focused', entry);
-  else if (footerFocused(sessionId)) ctx.note('tasks-entry-focused: the focused tasks entry is drawn in reverse video only, so its plain screen equals the idle one; not captured');
+  await paneKey(sessionId, 'Down');
+  if (footerFocused(sessionId)) await capture('tasks-entry-focused', sessionId);
   if (footerFocused(sessionId)) {
     paneKeys(sessionId, 'Enter');
     const shown = await paneUntil(sessionId, screen => ['list', 'task'].includes(taskPanel(screen) ?? ''), 4000);
     if (shown) {
       const isList = taskPanel(shown) === 'list';
       if (isList) {
-        await capture('background-list', shown);
+        await capture('background-list', sessionId);
         paneKeys(sessionId, 'Enter');
       }
       const page = isList ? await paneUntil(sessionId, screen => taskPanel(screen) === 'task', 4000) : shown;
-      if (page) await capture('background-task', page);
+      if (page) await capture('background-task', sessionId);
       else ctx.note(`background-task: Enter on the list opened no task page; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-10), 500)}`);
     } else ctx.note(`background-list: the tasks entry opened no list; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-10), 500)}`);
   } else ctx.note(`background-list: Down did not focus the tasks entry; pane tail ${snip(paneScreen(sessionId).split('\n').filter(line => line.trim()).slice(-8), 400)}`);
@@ -1519,7 +1523,7 @@ async function s11(ctx: Ctx) {
   if (shownA) {
     // The CLI draws its own dialog beside the held hook too; B's fallback dialog, when reached, replaces this capture.
     const dialog = captureDir ? await paneUntil(a.id, screen => /Enter to select/.test(screen), 5000) : undefined;
-    if (dialog) await capture('question', dialog);
+    if (dialog) await capture('question', a.id);
     const card = await ok('GET', `/api/sessions/${a.id}/native/interaction`);
     ctx.note(`A card: kind=${card?.kind} transport=${card?.transport} title="${card?.title}" options=${card?.options?.map((item: any) => item.label).join('/')} expiresAt=${card?.expiresAt ?? '-'}`);
     ctx.check('A: card is a protocol question with both options and no expiry', card?.kind === 'question' && card?.transport === 'protocol' && card.options?.length === 2 && card.expiresAt === undefined && card.extendableUntil === undefined, JSON.stringify(card).slice(0, 300));
@@ -1584,7 +1588,7 @@ async function s11(ctx: Ctx) {
   const lifted = await fallbackCard('B');
   if (lifted) {
     const screen = paneScreen(b.id);
-    await capture('question', screen);
+    await capture('question', b.id);
     ctx.note(`B native dialog: ${snip(screen.split('\n').filter(line => line.trim()).slice(-9), 420)}`);
     const keysAt = Date.now();
     paneKeys(b.id, 'Down', 'Enter'); // Beta, typed by a person in the terminal

@@ -20,6 +20,7 @@ co-change:
 
 - `index.ts`：稳定对外公开 API 入口（面向所有插件与 SDK）。
 - `kit/wait-for.ts#waitFor`：核心与插件共用的条件等待原语，含事件循环卡顿宽限与期限后末次探测。
+- `kit/surface-navigation.ts#navigateSurface`：在终端交互锁内按每条边的已验证 CLI 版本范围选路，回读每次按键后的帧。
 - `agent.ts#AgentBackend`：实验性 Agent 驱动与 `AgentLaneWriter` / `AgentHost` 协议契约（豁免单文件行数上限）。
 - `manifest.ts`：插件清单结构与权限声明校验。
 - `released-compat.ts`：与已发布版本声明面的向后兼容守卫。

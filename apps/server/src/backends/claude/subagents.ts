@@ -87,7 +87,7 @@ export class ClaudeSubagentDiscovery {
   private readonly metas = new Map<string, { stamp: string; value?: Record<string, unknown> }>();
   private readonly scans = new Map<string, Scan>();
   /** Only complete, readable evidence can retract a binding. Absence here means unknown. */
-  private readonly bindings = new Map<string, string | null>();
+  private bindings = new Map<string, string | null>();
   private file?: string;
 
   clear(): void { this.metas.clear(); this.scans.clear(); this.bindings.clear(); }
@@ -100,7 +100,7 @@ export class ClaudeSubagentDiscovery {
     if (this.file !== file) { this.clear(); this.file = file; }
     const root = join(dirname(file), basename(file).replace(/\.jsonl$/, ''), 'subagents');
     const pending = await opendir(root).catch(() => undefined);
-    if (!pending) return [];
+    if (!pending) { this.clear(); return []; }
     const agents = new Set<string>();
     for await (const entry of pending) {
       if (signal?.aborted) return [];
@@ -137,6 +137,7 @@ export class ClaudeSubagentDiscovery {
       if (await this.scan(owner, parent, signal, allowAppend, keepStamp)) complete.add(owner);
     }
     if (signal?.aborted) return [];
+    const bindings = new Map([...this.bindings].filter(([agentId]) => agents.has(agentId)));
     const metas: ClaudeSubagentMeta[] = [];
     for (const { agentId, value, at, metadata } of values) {
       const parentAgentId = id(value.parentAgentId);
@@ -146,10 +147,11 @@ export class ClaudeSubagentDiscovery {
       const toolUseId = text(value.toolUseId) ?? candidate?.toolUseId;
       // No metadata means even the owning parent may still be unknown. A partial owner scan
       // similarly cannot prove absence, but a readable explicit metadata id is authoritative.
-      if (metadata && (text(value.toolUseId) || complete.has(owner))) this.bindings.set(agentId, toolUseId ?? null);
+      const binding = metadata && (text(value.toolUseId) || complete.has(owner)) ? toolUseId ?? null : this.bindings.get(agentId);
+      if (binding !== undefined) bindings.set(agentId, binding);
       if (!toolUseId) continue;
       const fork = candidate?.toolUseId === toolUseId ? candidate : undefined;
-      if (this.invalidates(agentId, toolUseId)) continue;
+      if (binding !== undefined && binding !== toolUseId) continue;
       const title = text(value.description) ?? fork?.title, subagentType = text(value.agentType);
       const model = text(value.model) === 'inherit' ? undefined : text(value.model);
       metas.push({ agentId, toolUseId, at, file: join(root, `agent-${agentId}.jsonl`),
@@ -159,6 +161,9 @@ export class ClaudeSubagentDiscovery {
         ...(parentAgentId ? { parentAgentId } : {}), ...(fork ? { fork } : {}),
       });
     }
+    this.bindings = bindings;
+    for (const path of this.metas.keys()) if (!agents.has(basename(path, '.meta.json').slice('agent-'.length))) this.metas.delete(path);
+    for (const path of this.scans.keys()) if (!owners.has(path)) this.scans.delete(path);
     const byAgent = new Map(metas.map(meta => [meta.agentId, meta]));
     const depth = (meta: ClaudeSubagentMeta, seen = new Set<string>()): number => {
       const parent = meta.parentAgentId ? byAgent.get(meta.parentAgentId) : undefined;

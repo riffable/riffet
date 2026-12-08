@@ -1,7 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { SurfaceTracker } from '@riffet/plugin-api/kit';
 import {
+  CLAUDE_SURFACE_PROFILE, claudeStringFrame,
   claudeAgentRows, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
   claudePlainScreen, claudeScreenBusy, claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
@@ -49,13 +51,26 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
       kind: 'terminal', keyboard: 'terminal_blocker', foreground: 'unknown', background: 'unknown', requiredAction: { reason: 'login', target: 'terminal' },
     });
   },
-  'composer-idle': screen => {
+  'composer-idle': (screen, version) => {
     atComposer(screen);
-    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', background: 'none',
+    });
     expect(claudeComposerText(screen)).toBe('');
     expect(claudeComposerHoldsPrompt(screen, 'anything typed')).toBe(false);
     expect(claudeFooterFocused(screen)).toBe(false);
     expect(claudeViewsSubagent(screen)).toBe(false);
+    if (version === '2.1.302') {
+      const composerTop = screen.lastIndexOf('\n───', screen.lastIndexOf('\n❯'));
+      const composerAndFooter = screen.slice(composerTop).trimStart();
+      const banner = screen.split('\n\n').find(block => block.includes('Claude Code v2.1.302'))!;
+      const warning = screen.split('\n\n').find(block => block.includes("isn't recognized · context assumed"))!;
+      const idleTails = { empty: '', rule: composerAndFooter.split('\n')[0], banner, warning };
+      for (const [label, tail] of Object.entries(idleTails)) {
+        expect(claudeSurface(`${tail}\n\n${composerAndFooter}`), label)
+          .toMatchObject({ keyboard: 'main_composer', foreground: 'ready', background: 'none' });
+      }
+    }
   },
   'composer-recovery-429': screen => {
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
@@ -82,8 +97,12 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   'composer-static-answer': screen => {
     atComposer(screen);
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', background: 'present' });
-    // A one-line answer in the transcript is also static when the timing summary is absent.
-    expect(claudeScreenBusy(screen.replace(/^✻ .*$/m, ''))).toBe(false);
+    // A one-line answer without its timing summary needs an independent, stable observation.
+    const answer = screen.replace(/^✻ .*$/m, '');
+    const tracker = new SurfaceTracker(CLAUDE_SURFACE_PROFILE);
+    const initial = claudeStringFrame(answer, { frameId: 1, capturedAt: 0 });
+    expect(tracker.observe(initial)).toMatchObject({ keyboard: 'main_composer', foreground: 'unknown', reason: 'ambiguous_status', background: 'present' });
+    expect(tracker.observe({ ...initial, frameId: 2, capturedAt: 2_000 })).toMatchObject({ foreground: 'ready' });
   },
   'composer-paste': screen => {
     atComposer(screen);
@@ -93,7 +112,9 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   'agent-list': (screen, version) => {
     atComposer(screen);
     // 2.1.302 capture was taken mid-Stop-hooks (`· Processing…`); 2.1.322 capture is idle waiting on a background agent.
-    expect(claudeScreenBusy(screen)).toBe(version === '2.1.302');
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      keyboard: 'main_composer', foreground: version === '2.1.302' ? 'busy' : 'ready', background: 'present',
+    });
     const [main, ...agents] = claudeAgentRows(screen);
     expect(main).toMatchObject({ name: 'main', focused: true });
     expect(agents.length).toBeGreaterThan(0);
@@ -104,7 +125,9 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   // The input box with background shells running: the footer's entry into the "Background" list.
   'composer-tasks': screen => {
     atComposer(screen);
-    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', background: 'present',
+    });
     expect(claudeTasksEntryShown(screen)).toBe(true);
     expect(claudeFooterFocused(screen)).toBe(false);
   },

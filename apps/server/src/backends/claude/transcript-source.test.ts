@@ -11,6 +11,8 @@ import { ClaudeSubagentDiscovery } from './subagents.js';
 import { JournalLaneWriter, pullLane, turnMetaId } from '../../journal/ingest.js';
 import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
 import { Journal, laneKey } from '../../journal/journal.js';
+import { TranscriptIngest } from '../../sync/ingest.js';
+import * as transcriptFile from '../shared/transcript-file.js';
 import { readClaudeShare } from './share-read.js';
 import * as transcriptFiles from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
@@ -122,7 +124,7 @@ function scenario() {
     .write({ type: 'user', uuid: 'cost-out', promptId: 'p-cost', message: { role: 'user', content: '<local-command-stdout>Total cost: $0.12</local-command-stdout>' } })
     .turn('mon', file => file.call('mon', 'Monitor', { command: 'tail -f log', description: 'watch log' }).result('mon', 'ok', { taskId: 'bmon1' })
       .write({ type: 'queue-operation', operation: 'enqueue', content: notice('<task-id>bmon1</task-id>\n<summary>Monitor event: "watch log"</summary>\n<event>line 1</event>') }))
-    // An older CLI writes no end for a turn: the next prompt ends it.
+    // An older CLI writes no end for a turn before the next prompt.
     .prompt('old').answer('old')
     .turn('agent', file => file.subagent('tool-a1', 'agent-1'));
   // Past one pull, and mostly records no row shows, so the first import serves a tail window meanwhile.
@@ -462,9 +464,13 @@ describe('Claude transcript source', () => {
     const { file, source, fixture } = scenario();
     const journal = new Journal(new DatabaseSync(':memory:'));
     await fixture.append();
+    file().prompt('missing-stop').answer('missing-stop');
+    await importAll(source(), journal);
     file().prompt('stop-boundary').answer('stop-boundary').write({ type: 'system', uuid: 'stop-summary', subtype: 'stop_hook_summary' });
     let writer = await importAll(source(), journal);
     expect(source().activeTurn(writer)).toBeUndefined();
+    // No record of its end: dropped, not finished (T8).
+    expect(writer.turnEndStatus('p-missing-stop')).toBe('interrupted');
     expect(writer.turnEndStatus('p-stop-boundary')).toBe('completed');
 
     file().prompt('next-after-stop').write({ type: 'system', uuid: 'old-duration', parentUuid: 'stop-summary', subtype: 'turn_duration' });
@@ -495,6 +501,7 @@ describe('Claude transcript source', () => {
     await importAll(source(), journal);
     expect(writer.turnEndStatus('p-blocked')).toBe('completed');
     assertUnchanged(before, snapshot(journal, 'wb'), 'late duration after Stop');
+    checkSession(journal, 'wb');
   });
 
   it('shows a subagent\'s auto compaction as one compaction row, not its summary as a prompt', async () => {
@@ -614,6 +621,52 @@ describe('Claude transcript source', () => {
     }
   });
 
+  it('advances the main tail while a legacy lifecycle scan is paused', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-legacy-tail-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('original');
+    const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    const ingest = new TranscriptIngest({ journal, source });
+    await ingest.pullMainTail('wb');
+    const writer = ingest.writer('wb');
+    const legacy = JSON.parse(writer.cursor!);
+    delete legacy.lifecycle;
+    writer.commit({ events: [], cursor: JSON.stringify(legacy) });
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const scanning = new Promise<void>(resolve => { entered = resolve; });
+    const lines = transcriptFile.transcriptLines;
+    let held = false;
+    const scan = vi.spyOn(transcriptFile, 'transcriptLines').mockImplementation(async function* (...args) {
+      if (!held && args[0] === file.path && args[1]?.end === legacy.o) {
+        held = true;
+        entered();
+        await gate;
+      }
+      yield* lines(...args);
+    });
+    const off = ingest.follow('wb');
+    try {
+      await scanning;
+      file.prompt('during-repair');
+      await ingest.pullMainTail('wb');
+      expect(writer.event(`claude:${file.id}:u-during-repair:0`)).toBeDefined();
+      release();
+      await ingest.read('wb');
+      expect(JSON.parse(writer.cursor!).lifecycle).toBe(1);
+    } finally {
+      release();
+      off();
+      await ingest.read('wb');
+      ingest.close();
+      scan.mockRestore();
+      database.close();
+    }
+  });
+
   it.each(['remove', 'dequeue'])('preserves external queue order across restart before associating an identical queued prompt: %s', async operation => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-queue-'));
     dirs.push(dir);
@@ -629,7 +682,11 @@ describe('Claude transcript source', () => {
       } },
     });
     const journal = new Journal(new DatabaseSync(':memory:'));
-    await importAll(source(), journal);
+    const writer = await importAll(source(), journal);
+    // Before queue entries carried their category, the cursor stored only the content key and receipt.
+    const legacy = JSON.parse(writer.cursor!);
+    for (const input of legacy.s.q) delete input.kind;
+    writer.commit({ events: [], cursor: JSON.stringify(legacy) });
     file.write({ type: 'queue-operation', operation, content: 'same input', reason: 'absorbed_mid_turn' });
     if (operation === 'dequeue') file.prompt('external', 'same input');
     await importAll(source(), journal);
@@ -645,31 +702,44 @@ describe('Claude transcript source', () => {
     assertUnchanged(before, snapshot(journal, 'wb'), 'queued prompt after restart');
   });
 
-  it('consumes a dequeued task notification across restart before associating the next human input', async () => {
+  it.each(['orphaned enqueues', 'notification dequeue'] as const)('keeps a queued message paired with its Run across %s', async scenario => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-notification-queue-'));
     dirs.push(dir);
-    const notification = notice('<task-id>background</task-id><status>completed</status><summary>Background complete</summary>');
-    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').prompt('original')
-      .write({ type: 'queue-operation', operation: 'enqueue', content: notification }, { type: 'queue-operation', operation: 'dequeue' });
+    const notification = (id: string) => notice(`<task-id>${id}</task-id><status>completed</status><summary>Background complete</summary>`);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('original');
     const source = () => new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
       hooks: { queuedInput: row => row.tracked === true ? [{ sequence: 0, sessionId: 'wb', runId: 'riffet-run', nativeId: 'queue-receipt',
         createdAt: row.timestamp as string, type: 'native_input_receipt', data: { commandId: 'riffet-command', content: { type: 'text', text: 'human input' } } }] : [] } });
     const journal = new Journal(new DatabaseSync(':memory:'));
+    if (scenario === 'orphaned enqueues') {
+      file.write(
+        { type: 'queue-operation', operation: 'enqueue', content: notification('orphan-1') },
+        { type: 'queue-operation', operation: 'enqueue', content: notification('orphan-2') },
+      );
+    }
+    file.write({ type: 'queue-operation', operation: 'enqueue', content: 'human input', tracked: true });
+    if (scenario === 'notification dequeue') {
+      file.write(
+        { type: 'queue-operation', operation: 'enqueue', content: notification('background') },
+        { type: 'queue-operation', operation: 'dequeue', content: notification('background') },
+      );
+    } else {
+      file.write({ type: 'queue-operation', operation: 'dequeue' });
+    }
     await importAll(source(), journal);
-    file.prompt('notification', notification, { origin: { kind: 'task-notification' } });
-    let writer = await importAll(source(), journal);
-    expect(JSON.parse(writer.cursor!).s.q ?? []).toEqual([]);
-    file.write({ type: 'queue-operation', operation: 'enqueue', content: 'human input', tracked: true }, { type: 'queue-operation', operation: 'dequeue' })
-      .prompt('human', 'human input');
-    writer = await importAll(source(), journal);
-    expect(journal.entity('wb', `claude:${file.id}:u-human:0`)!.payload).toMatchObject({ data: { commandId: 'riffet-command' } });
-    expect((JSON.parse(writer.cursor!).s.q ?? []).filter((input: { consumed?: number }) => !input.consumed)).toEqual([]);
+    if (scenario === 'notification dequeue') {
+      file.prompt('notification', notification('background'), { origin: { kind: 'task-notification' } })
+        .write({ type: 'queue-operation', operation: 'dequeue' });
+    }
+    file.prompt('human', 'human input');
+    const writer = await importAll(source(), journal);
+    expect(writer.event(`claude:${file.id}:u-human:0`)).toMatchObject({ data: { commandId: 'riffet-command' } });
   });
 
   it('holds the journal write contract, in the order the live view maps the same files', async () => {
     const { fixture, settle } = scenario();
     await settle();
-    const report = await runIngestContract(fixture, { sessionId: 'wb', openLastTurn: true });
+    const report = await runIngestContract(fixture, { sessionId: 'wb' });
     expect(report.served.map(item => item.scratch)).toEqual([true, false]);
     expect(Object.keys(report.lanes).sort()).toEqual(['main']);
   });
@@ -931,7 +1001,7 @@ describe('Claude transcript source', () => {
     checkSession(journal, 'wb');
   });
 
-  it('confirms a send whose prompt follows a task report the CLI took from its queue without opening a turn', async () => {
+  it('keeps the old fence and queue state when the prompt arrives after a task report', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-report-'));
     dirs.push(dir);
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
@@ -947,13 +1017,22 @@ describe('Claude transcript source', () => {
     run.native!.nativeInputBoundary = JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset: statSync(file.path).size });
     // A resumed CLI reports a shell the previous process left behind, then takes the message just sent.
     const report = '<task-notification>\n<task-id>bsh1</task-id>\n<status>stopped</status>\n</task-notification>';
-    file.write(
+    file.request(5 * 1024 * 1024).write(
       { type: 'queue-operation', operation: 'enqueue', content: report },
       { type: 'queue-operation', operation: 'dequeue' },
       { type: 'user', uuid: 'u-report', promptId: 'p-report', origin: { kind: 'task-notification' }, queueTranscriptOnly: true, message: { role: 'user', content: report } },
-      { type: 'user', uuid: 'u-sent', promptId: 'p-sent', origin: { kind: 'human' }, message: { role: 'user', content: 'resume all tasks' } },
-    ).answer('sent').duration('sent');
-    await importAll(source, new Journal(new DatabaseSync(':memory:')));
+      { type: 'queue-operation', operation: 'enqueue', content: 'resume all tasks' },
+      { type: 'queue-operation', operation: 'dequeue', content: 'resume all tasks' },
+    );
+    const database = new DatabaseSync(':memory:');
+    const journal = new Journal(database);
+    try {
+      await importAll(source, journal);
+      expect(receipts).toEqual([]);
+      file.write({ type: 'user', uuid: 'u-sent', promptId: 'p-sent', origin: { kind: 'human' }, message: { role: 'user', content: 'resume all tasks' } })
+        .answer('sent').duration('sent');
+      await importAll(source, journal);
+    } finally { database.close(); }
     expect(receipts).toMatchObject([{ type: 'native_input_receipt', runId: run.id, nativeTurnId: 'p-sent', data: { commandId: run.commandId } }]);
   });
 
@@ -1064,9 +1143,10 @@ describe('Claude transcript source', () => {
     }).duration('failed');
     const journal = new Journal(new DatabaseSync(':memory:'));
     const writer = await importAll(source(), journal);
-    checkSession(journal, 'wb', { openLastTurn: true });
+    checkSession(journal, 'wb');
     const ends = Object.fromEntries(rowsOf(journal, 'wb').filter(row => row.kind === 'meta.turn_ended').map(row => [row.turnId, (row.payload as { status: string }).status]));
-    expect(ends).toMatchObject({ 'p-t1': 'completed', 'p-compact': 'completed', 'p-compact-late': 'completed', 'p-cost': 'completed', 'p-old': 'completed', 'p-typed': 'cancelled', 'p-failed': 'failed' });
+    expect(ends).toMatchObject({ 'p-t1': 'completed', 'p-compact': 'completed', 'p-compact-late': 'completed', 'p-cost': 'completed', 'p-typed': 'cancelled', 'p-failed': 'failed' });
+    expect(ends['p-old']).toBe('interrupted');
     const failed = rowsOf(journal, 'wb').filter(row => row.turnId === 'p-failed');
     expect(failed.find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ error: failure });
     expect(failed.filter(row => JSON.stringify(row.payload).includes(failure))).toHaveLength(1);

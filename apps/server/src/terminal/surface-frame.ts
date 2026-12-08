@@ -18,7 +18,7 @@ export interface SurfaceSource {
 
 type RunTmux = (args: string[], timeout: number, env: undefined, maxBuffer: number) => Promise<string>;
 
-async function captureSurfaceFrame(id: string, source: SurfaceSource, runTmux: RunTmux, nextId: () => number): Promise<TerminalSurfaceFrame | undefined> {
+async function captureSurfaceFrame(id: string, source: SurfaceSource, runTmux: RunTmux, nextId: () => number): Promise<{ frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined> {
   const { runtime, epoch } = source;
   const target = runtime?.pane ?? terminalName(id);
   const capture = ['capture-pane', '-p', '-e', '-C', '-N', '-t', target];
@@ -49,11 +49,12 @@ async function captureSurfaceFrame(id: string, source: SurfaceSource, runTmux: R
     || cols < 1 || rows < 1 || cursorX > cols || cursorY >= rows || lines.length > rows) return undefined;
   const raw = lines.map(line => unescapeOctal(typeof line === 'string' ? Buffer.from(line) : line).toString('utf8'));
   const grid = decodeSurfaceGrid(raw, { cols, rows, styled: true });
-  return Object.freeze({
+  const frame: TerminalSurfaceFrame = Object.freeze({
     terminalId: id, paneId, epoch, ...(runtime ? { streamId: runtime.streamId } : {}), frameId: nextId(), ...timing,
     cols, rows, cursorX, cursorY, cursorVisible: visible === '1', alternateScreen: alternate === '1',
     paneInMode: mode !== '0', paneDead: dead === '1', ...(grid.truncated ? { truncated: true } : {}), grid,
   });
+  return { frame, raw };
 }
 
 /** Cache accounting includes UTF-16 text, a full column map and a style/color allowance per run. */
@@ -92,7 +93,7 @@ export class SurfaceFrameCache {
     return bytes;
   }
 
-  async read(id: string, fresh: boolean): Promise<TerminalSurfaceFrame | undefined> {
+  async read(id: string, fresh: boolean, onRawLines?: (lines: readonly string[]) => void): Promise<TerminalSurfaceFrame | undefined> {
     const initial = this.source(id);
     if (!initial) return undefined;
     let source: SurfaceSource | undefined = initial;
@@ -108,7 +109,7 @@ export class SurfaceFrameCache {
         continue;
       }
       if (this.pending.size >= MAX_PENDING_PANES) return undefined;
-      const task = this.capture(id, source).finally(() => this.pending.delete(id));
+      const task = this.capture(id, source, onRawLines).finally(() => this.pending.delete(id));
       this.pending.set(id, { key: source.key, task });
       return task;
     }
@@ -127,16 +128,18 @@ export class SurfaceFrameCache {
     this.cached.set(id, { key, at, bytes, frame });
   }
 
-  private async capture(id: string, source: SurfaceSource): Promise<TerminalSurfaceFrame | undefined> {
+  private async capture(id: string, source: SurfaceSource, onRawLines?: (lines: readonly string[]) => void): Promise<TerminalSurfaceFrame | undefined> {
     if (this.active === CONCURRENT_CAPTURES) await new Promise<void>(resolve => this.waiters.push(resolve));
     else this.active++;
     try {
       const current = this.source(id);
       if (!current || current.runtime !== source.runtime || current.epoch !== source.epoch) return undefined;
       const at = performance.now();
-      const frame = await captureSurfaceFrame(id, current, this.runTmux, () => ++this.lastId);
+      const captured = await captureSurfaceFrame(id, current, this.runTmux, () => ++this.lastId);
       const after = this.source(id);
-      if (!frame || !after || after.epoch !== current.epoch || after.runtime !== current.runtime) return undefined;
+      if (!captured || !after || after.epoch !== current.epoch || after.runtime !== current.runtime) return undefined;
+      const { frame, raw } = captured;
+      onRawLines?.(raw);
       if (current.key === after.key) this.remember(id, after.key, at, frame);
       return frame;
     } catch {

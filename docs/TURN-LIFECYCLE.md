@@ -261,7 +261,7 @@ dispatch 日志的 `event=run` 带 `turn`（Run 绑定的回合）和 `source`�
 ### 10.3 不变量
 
 - **T7 回合链。** 一条消息对应一条回合链：CLI 把同一个请求换 ID 继续（断线重发、链式执行、提前续接）时，驱动报「`to` 接续 `from`」（`LaneWriter.turnContinued`，日志里是带 `continues` 的 `meta.turn_started`）。核心把 Run 的 `nativeTurnId` 换成新 ID，旧 ID 记进 `previousTurnIds`；之后的证据、结束、回显都按新 ID 归属，旧 ID 迟到的结束不再结算这条 Run。仍点名旧 ID 的状态算滞后，不据此判定被后续回合取代：按 Run 的 `previousTurnIds`，以及会话记住的近期接续（接续早于 Run 绑定回合时只有后者）。点名旧 ID 的停止和停止回执仍对这条 Run 生效（`actor-observations.ts#turnChain`）。接续只来自 CLI 或协议给出的关联（请求头、执行器字段），不按文本或时间猜。接续回合的提示行带上原回合提示的别名（Cursor 是 `request:<原 ID>`），时间线把两次回显合成一行。
-- **T8 推断不产生终态，推断的结论可以撤回。** 驱动只报指明回合、由 CLI 或协议给出的结束。暂时缺席（草稿找不到对应步骤，但 CLI 仍在这个回合上）、只凭 hook 看到被顶掉、重启后读到的临时状态不报结束，交给核心的空闲收敛记为结果未确认。CLI 自己的记录里出现下一条提示（Claude 的转写、Cursor 的 store）算 CLI 记下的结束，照常结算；CLI 退出或转去别的请求而没有记下这个回合、也没有接续它，算 CLI 丢弃了它，以 `interrupted` 结束，之后的接续仍可重新打开。重新打开的条件：
+- **T8 推断不产生终态，推断的结论可以撤回。** 驱动只报指明回合、由 CLI 或协议给出的结束。暂时缺席（草稿找不到对应步骤，但 CLI 仍在这个回合上）、只凭 hook 看到被顶掉、重启后读到的临时状态不报结束，交给核心的空闲收敛记为结果未确认。CLI 自己的记录里出现下一条提示（Claude 的转写、Cursor 的 store）不证明上一回合完成：Claude 主车道上，上一回合有结束行或已记录的 hook 结局时按记录结算，没有时与 CLI 退出、转去别的请求一样，算 CLI 丢弃了它，以 `interrupted` 结束，Run 记为结果未确认，之后的接续仍可重新打开。重新打开的条件：
   - 同一回合链收到接续（T7）：结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit` 都重新打开为运行中。
   - 状态点名该回合正在运行（忙或等待确认），且该回合的结束没有被听到：只重新打开结果未确认。驱动报过的结局由驱动撤回（`turnReopened`）或由接续推翻。
   - 不重新打开：用户停下的回合（停止回执或停止结算的 `interrupted`）；停止进行中（证据记为结果未确认，停止结束后按当时的状态再判断）；之后已有消息写入或正在写入（迟到的证据只把 Run 换到新 ID，结局记为结果未确认）。比较的是写入栅栏的时间，不是创建顺序。
@@ -275,7 +275,7 @@ dispatch 日志的 `event=run` 带 `turn`（Run 绑定的回合）和 `source`�
 |---|---|
 | Cursor | live tap 在请求头带 `x-original-request-id` 且与本次请求不同时写 `request`（`assets/live-tap.cjs`）；转写读取器记下 `[原始, 重发]`（`LaneState.chains`），store 以重发的请求记下提示时报接续，并给提示行加上原始请求的别名（`backend/transcript-source.ts#step`）；live 步骤暂时不可起草、但 live 文件仍点名该回合时保留提示草稿；store 越过它的位置或 CLI 退出时，没有被接续的回合以 `interrupted` 结束（`endLivePrompt`）；第 1 层判定、`turnState`、`requestStarted` 按回合链比较（`native/live.ts#cursorLiveTurnIs`）；静默结算按清醒时间 |
 | Antigravity | CHAINED、EARLY_CONTINUE 不结束回合；下一个 execution 按 agy 自己的顺序（下一条执行器记录与步骤里出现的下一个 execution 一致）报为接续（`transcript.ts#mapAgySnapshot`）；下一个 execution 出现但对不上时按完成结束；下一个还没出现时回合保持开着；agy 此时退出，Run 由空闲收敛记为结果未确认，日志里的回合没有结束（已知缺口） |
-| Claude | 只凭 hook 看到被顶掉（`superseded`）时不报 Run 终态（`runtime.ts#onTurnEnded`）；转写里的下一条提示行照常结束上一回合 |
+| Claude | 只凭 hook 看到被顶掉（`superseded`）时不报 Run 终态（`runtime.ts#onTurnEnded`）；转写里的下一条提示行结束上一回合：有具名结束按记录，没有时写 `interrupted`（`lane-read.ts#open`），Run 记为结果未确认。完整导入保留 scratch 中已有的结束 |
 | Codex、TraeX | 发送期间开始的回合只在用户项带本条消息标记、或 `turn/start` 应答给出该回合时认领（`turns.ts#bindDispatchedTurn`）；审批请求不再认领 |
 | 核心 | 接续与重新打开（`actor-observations.ts#continueTurn`、`reopenNamedTurn`）；停止结束后重读状态（`actor-interrupt.ts`）；清醒时钟（`packages/plugin-api/src/kit/awake-clock.ts`）接入回执确认、空闲收敛、CLI 忙的退避和调度时刻（`lane.ts#nextLook`），恢复通知让每个会话清空空闲起点并重读状态（`session-actor.ts#resumed`）；重建后重写 `meta.input`（`sync/sent-input.ts#rejournal`） |
 

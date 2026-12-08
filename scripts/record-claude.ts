@@ -9,7 +9,8 @@
  * One timeline per scenario is written to
  * apps/server/src/backends/claude/fixtures/transcript-hooks/<cli version>/<scenario>.jsonl:
  * the transcript files (as bytes appended since the last snapshot), every hook and status line payload as the
- * hook bridge received it, the pane where it changed, and what Riffet did (send, answer, stop).
+ * hook bridge received it, the plain projection of the atomic pane frame where it changed, and what Riffet
+ * did (send, answer, stop). Use `pnpm record claude frames` for the standalone styled-frame replay.
  * Then `npx vitest run apps/server/src/backends/claude/recordings.test.ts -u` writes the expected rows.
  *
  * Before a hook is recorded, the transcript bytes and the pane as they are on disk at that moment are recorded,
@@ -91,7 +92,7 @@ const socket = tmuxSocket();
 if (socket.startsWith(join(homedir(), '.local', 'share', 'riffet'))) throw new Error('refusing to use the real Riffet state');
 const tmux = (...rest: string[]) => { try { return execFileSync('tmux', ['-S', socket, ...rest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
 
-const services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false });
+const services = await createApp({ stateDir, cliPath: 'cursor-agent', auth: false, sweepHostTmux: false });
 await services.app.listen({ host: '127.0.0.1', port: 0 });
 const origin = { host: '127.0.0.1:4337', origin: 'http://127.0.0.1:4337' };
 const auth = await services.app.inject({ url: '/api/auth/status', headers: origin });
@@ -143,7 +144,6 @@ class Timeline {
   riffetId = '';
   private cursors = new Map<string, TranscriptCursor>();
   private metas = new Map<string, string>();
-  private lastScreen = '';
   private samplingError?: unknown;
   firstAssistantOnDisk = false;
   transcriptAuthError = false;
@@ -233,17 +233,26 @@ class Timeline {
     }
     if (total !== this.size) { this.size = total; this.lastGrowth = Date.now(); }
   }
-  screen(): string { return this.riffetId ? paneScreen(this.riffetId) : ''; }
-  snapshotScreen(): void {
-    const text = this.screen();
-    if (text && text !== this.lastScreen) { this.lastScreen = text; this.events.push({ kind: 'screen', text }); }
+  async screen(): Promise<string> {
+    try {
+      const id = this.riffetId && services.store.findSession(this.riffetId)?.terminalId;
+      const frame = id ? await services.terminal.surfaceFrame(id, { fresh: true }) : undefined;
+      return frame?.grid.plainText() ?? '';
+    } catch { return ''; }
   }
-  /** Everything that is on disk and on the pane now, ahead of the event that follows. */
-  mark(): void { this.snapshotTranscript(); this.snapshotScreen(); }
-  push(event: RawEvent): void { this.mark(); this.events.push(event); }
+  async snapshotScreen(): Promise<void> {
+    // Reserve the timeline position before awaiting tmux so concurrent hook replies keep their order.
+    const sample = { kind: 'screen' as const, text: '' };
+    this.events.push(sample);
+    sample.text = await this.screen();
+  }
+  async push(event: RawEvent): Promise<void> {
+    this.snapshotTranscript();
+    const captured = this.snapshotScreen();
+    this.events.push(event);
+    await captured;
+  }
 }
-const paneOf = (sessionId: string) => `cw-${services.store.getSession(sessionId).terminalId!.replaceAll('-', '').slice(0, 20)}`;
-const paneScreen = (sessionId: string) => { try { return tmux('capture-pane', '-p', '-t', paneOf(sessionId)); } catch { return ''; } };
 
 let current: Timeline | undefined;
 /** Every hook the bridge receives, with the others' sessions; the filter is applied once the run's identity is known. */
@@ -254,8 +263,7 @@ let current: Timeline | undefined;
     const timeline = current;
     if (timeline) {
       if (payload.hook_event_name === 'SessionStart' && payload.source === 'clear' && payload.riffet_owner === timeline.riffetId) timeline.learn(String(payload.session_id));
-      timeline.mark();
-      timeline.events.push({ kind: 'hook', payload: structuredClone(payload) });
+      await timeline.push({ kind: 'hook', payload: structuredClone(payload) });
     }
     try { return await original.call(this, payload, deliveryId, signal); }
     finally { timeline?.samplePhase(); }
@@ -436,6 +444,7 @@ function redactEvents(timeline: Timeline, nativeIds: string[], transcriptDir: st
     } else if (event.kind === 'transcript') {
       out.push({ ...event, text: JSON.stringify(r.deep(JSON.parse(event.text))) });
     } else if (event.kind === 'screen') {
+      if (!event.text.trim()) continue;
       const text = r.screen(event.text);
       if (text !== lastScreen) { lastScreen = text; out.push({ kind: 'screen', text }); }
     } else if (event.kind === 'send') out.push({ kind: 'send', text: r.text(event.text) });
@@ -476,10 +485,10 @@ let profileId = '';
 let chosenModel = modelOverride;
 let sendCounter = 0;
 
-async function until(label: string, test: () => boolean, ms: number): Promise<boolean> {
+async function until(label: string, test: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    if (test()) return true;
+    if (await test()) return true;
     await sleep(100);
   }
   log(`timed out waiting for ${label}`);
@@ -515,21 +524,21 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
       if (scenario.restartBefore?.includes(index)) {
         // Riffet's runtime goes away and the CLI exits: the send that follows launches it again with --resume.
         const terminalId = services.store.getSession(id).terminalId;
-        timeline.push({ kind: 'restart' });
+        await timeline.push({ kind: 'restart' });
         await services.nativeBackends.dispose(id);
-        timeline.push({ kind: 'exit' });
+        await timeline.push({ kind: 'exit' });
         if (terminalId) await services.terminal.stop(terminalId);
         await sleep(2000);
         timeline.snapshotTranscript();
         log(`[${name}] the runtime was disposed and the CLI stopped`);
       }
       log(`[${name}] > ${prompt}`);
-      timeline.push({ kind: 'send', text: prompt });
+      await timeline.push({ kind: 'send', text: prompt });
       sendCounter += 1;
       const run = await ok('POST', `/api/sessions/${id}/native/send`, { commandId: `record-${sendCounter}-${randomUUID()}`, text: prompt });
       if (scenario.approve || scenario.stopAtApproval) {
         const shown = await until('the permission card', () => timeline.phase() === 'attention', 120_000);
-        if (!shown) throw new Error(`no permission card appeared (phase ${timeline.phase()}; pane tail: ${timeline.screen().split('\n').filter(line => line.trim()).slice(-8).join(' | ')})`);
+        if (!shown) throw new Error(`no permission card appeared (phase ${timeline.phase()}; pane tail: ${(await timeline.screen()).split('\n').filter(line => line.trim()).slice(-8).join(' | ')})`);
         // The terminal's own dialog can be read a moment before the PermissionRequest hook arrives; the card to answer is the hook's.
         let card: any;
         for (let tries = 0; tries < 60; tries += 1) {
@@ -541,7 +550,7 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
         if (scenario.stopAtApproval && card?.transport !== 'protocol') throw new Error('the PermissionRequest hook did not arrive');
         if (scenario.approve) {
           const action = (card.actions as Array<{ id: string; tone?: string }>).find(item => item.tone === 'primary')?.id ?? card.actions[0].id;
-          timeline.push({ kind: 'respond', action });
+          await timeline.push({ kind: 'respond', action });
           const answered = await http('POST', `/api/sessions/${id}/native/interaction`, { interactionId: card.id, revision: card.revision, requestId: randomUUID(), action });
           log(`[${name}] card ${card.kind}/${card.transport} "${String(card.title).slice(0, 60)}"; answered ${action}: ${answered.code} ${answered.code >= 400 ? JSON.stringify(answered.body).slice(0, 300) : ''}`);
           if (answered.code >= 400) throw new Error('the permission card could not be answered');
@@ -549,15 +558,15 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
       }
       if (scenario.interrupt) {
         // The first assistant text on disk (this route does not stream, so it lands whole, with the tool call behind it) or on the pane.
-        const shown = scenario.stopAtApproval || await until('the first assistant text', () => {
+        const shown = scenario.stopAtApproval || await until('the first assistant text', async () => {
           timeline.snapshotTranscript();
-          return timeline.firstAssistantOnDisk || /^⏺ \S/m.test(timeline.screen());
+          return timeline.firstAssistantOnDisk || /^⏺ \S/m.test(await timeline.screen());
         }, 120_000);
         if (!shown) throw new Error('the model produced no text to interrupt');
         const session = services.store.getSession(id);
         const terminal = session.terminalId ? await services.terminal.get(session.terminalId) : undefined;
         const active = services.nativeBackends.status(id).activeTurn;
-        timeline.push({ kind: 'stop' });
+        await timeline.push({ kind: 'stop' });
         const stopped = await http('POST', `/api/sessions/${id}/cancel`, {
           requestId: randomUUID(), nativeSessionId: active?.nativeSessionId ?? session.nativeSessionId,
           ...(active?.turnId ? { turnId: active.turnId } : {}), ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
@@ -567,7 +576,7 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
         if (stopped.code >= 400) throw new Error(`the stop was refused: ${stopped.code} ${JSON.stringify(stopped.body).slice(0, 200)}`);
       }
       const settled = await until('the run to end', () => settledRun(services.store.getRun(run.id).state), 90_000);
-      if (!settled) log(`[${name}] still running: phase ${timeline.phase()}; pane tail: ${timeline.screen().split('\n').filter(line => line.trim()).slice(-8).join(' | ')}`);
+      if (!settled) log(`[${name}] still running: phase ${timeline.phase()}; pane tail: ${(await timeline.screen()).split('\n').filter(line => line.trim()).slice(-8).join(' | ')}`);
       const state = services.store.getRun(run.id);
       log(`[${name}] run ${state.state}${state.error ? `: ${String(state.error).slice(0, 120)}` : ''}`);
       if (!scenario.failure && state.error && failedOnAuth(String(state.error))) throw new AuthError(String(state.error));
@@ -581,7 +590,7 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
   }
   timeline.samplePhase();
   timeline.snapshotTranscript(true);
-  timeline.snapshotScreen();
+  await timeline.snapshotScreen();
   timeline.learn(timeline.nativeId());
   const nativeId = timeline.known[0];
   const dir = timeline.directory(nativeId);

@@ -21,6 +21,7 @@ import { ClaudeSurfaceReader } from './surface.js';
 import { LaneRead, decode } from './lane-read.js';
 import { ClaudeSends, RECEIPT_TIMEOUT_MS } from './sends.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
+import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
 
 const nativeId = '11111111-1111-4111-8111-111111111111';
 const nextNativeId = '22222222-2222-4222-8222-222222222222';
@@ -41,6 +42,28 @@ function human(uuid: string, text: string) {
 }
 
 describe('Glasspane Phase 2', () => {
+  it('backs off an idle Journal watch and immediately resumes when a hook or send wakes it', async () => {
+    vi.useFakeTimers();
+    const changes = new ClaudeTranscriptChanges();
+    const source = new ClaudeTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => nativeId, locate: async () => undefined,
+      watch: wake => changes.on('wb', wake),
+    });
+    const wake = vi.fn();
+    const stop = source.watch({ cursor: null } as Parameters<typeof source.watch>[0], wake);
+    try {
+      await vi.advanceTimersByTimeAsync(31_000);
+      wake.mockClear();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(wake.mock.calls.length).toBeLessThanOrEqual(3);
+      const dormantCalls = wake.mock.calls.length;
+      changes.emit('wb');
+      expect(wake).toHaveBeenCalledTimes(dormantCalls + 1);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(wake).toHaveBeenCalledTimes(dormantCalls + 2);
+    } finally { stop(); }
+  });
+
   it('advances the main tail and records an unwatched receipt before discovering eight children or importing 45 MB', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-glasspane-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -68,10 +91,11 @@ describe('Glasspane Phase 2', () => {
     cleanup.push(() => stats.close());
     const adapter = new ClaudeBackendAdapter();
     cleanup.push(() => adapter.close());
+    const listRuns = vi.fn(() => store.listRuns(session.id));
     const host = {
       getSession: () => store.getSession(session.id), getProject: () => project,
       updateSession: (id: string, patch: Partial<Session>) => store.updateSession(id, patch),
-      listRuns: () => store.listRuns(session.id), journal: store.journal,
+      listRuns, journal: store.journal,
       terminal: { get: async () => terminal, screen: async () => undefined, observe: () => () => undefined }, stats, findRunIdByCommand: (_session: string, command: string) => store.listRuns(session.id).find(run => run.commandId === command)?.id,
       saveRunMetrics: () => undefined,
       emitEvent: (_session: string, event: { nativeId: string; data: { commandId?: string } }) => {
@@ -83,6 +107,9 @@ describe('Glasspane Phase 2', () => {
     const openIngest = () => new TranscriptIngest({ journal: store.journal, source: () => adapter.transcript(host, session, profile) });
     let ingest = openIngest();
     await ingest.pullMainTail(session.id);
+    listRuns.mockClear();
+    await ingest.pullMainTail(session.id);
+    expect(listRuns).not.toHaveBeenCalled();
     const originalGeneration = ingest.writer(session.id).generation;
     const originalCursor = ingest.writer(session.id).cursor;
     ingest.close();

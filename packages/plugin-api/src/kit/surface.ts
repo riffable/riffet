@@ -357,21 +357,22 @@ function outputGrowth(a: SurfaceSample, b: SurfaceSample): boolean {
     || (a.tailRow !== b.tailRow && b.tailText.split('\n').slice(0, -1).includes(a.tailRow));
 }
 
-const ANIMATION_SYMBOL = /[^\p{Letter}\p{Number}\p{White_Space}]/u;
+const STATUS_SYMBOL = /^([^\p{Letter}\p{Number}\p{White_Space}])(\s+\S.*)$/u;
+const STATUS_METRICS = /\s+\([^()]*\)$/;
+const STATUS_NUMBER = /\b\d+(?:\.\d+)?(?=(?:ms|[smh])\b|[kKmM]?\s+(?:tokens?|steps?|tasks?|items?|files?)\b|\/\d)|(?<=\/)\d+\b/g;
 
-/** A single changing symbol in otherwise identical status text can be an unlabelled spinner. */
+/** A changing leading glyph can accompany advancing timers and counters in the same status line. */
 function animatesSymbol(before: readonly string[], after: readonly string[]): boolean {
   let changed = false;
   for (let row = 0; row < before.length; row++) {
     if (before[row] === after[row]) continue;
-    const a = Array.from(before[row]);
-    const b = Array.from(after[row]);
-    if (changed || a.length !== b.length) return false;
-    for (let index = 0; index < a.length; index++) {
-      if (a[index] === b[index]) continue;
-      if (changed || !ANIMATION_SYMBOL.test(a[index]) || !ANIMATION_SYMBOL.test(b[index])) return false;
-      changed = true;
-    }
+    if (changed) return false;
+    const a = STATUS_SYMBOL.exec(before[row]);
+    const b = STATUS_SYMBOL.exec(after[row]);
+    if (!a || !b || a[1] === b[1]) return false;
+    const normalize = (line: string) => line.replace(STATUS_METRICS, metrics => metrics.replace(STATUS_NUMBER, '#'));
+    if (normalize(a[2]) !== normalize(b[2])) return false;
+    changed = true;
   }
   return changed;
 }
@@ -382,8 +383,7 @@ function motion(a: SurfaceSample, b: SurfaceSample): SurfaceReason | undefined {
   if (!a.reading.zones.status || !sameZone(a.reading.zones.status, b.reading.zones.status)) return undefined;
   if (a.statusTextDigest === b.statusTextDigest) {
     if (a.statusStyleDigest && b.statusStyleDigest && a.statusStyleDigest !== b.statusStyleDigest) return 'status_activity';
-  } else if ((a.ambiguousSince !== undefined && b.reading.reason === 'ambiguous_status')
-    || animatesSymbol(a.statusTail, b.statusTail)) return 'status_activity';
+  } else if (animatesSymbol(a.statusTail, b.statusTail)) return 'status_activity';
 }
 
 function quietEnough(frame: TerminalSurfaceFrame): boolean {

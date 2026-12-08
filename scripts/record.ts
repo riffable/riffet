@@ -5,6 +5,7 @@
  *   pnpm record antigravity file-edit <conversation.db> <step-index> <cli-version>
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
+ *   pnpm record claude frames [--out <dir>] [--scenes <group,...>]   (scripts/probe-claude-e2e.ts --mock)
  *
  * `traex` is TRAE CLI, a fork of Codex that runs through the same driver (`traexFlavor`); it records the
  * scenarios listed for it in `RECORDED_CLIS`, into fixtures/traex/. It has no observation, so no hooks.
@@ -74,6 +75,14 @@ if (backend === 'antigravity' && scenarioName === 'file-edit') {
   process.exit(0);
 }
 if (backend === 'claude') {
+  if (scenarioName === 'frames') {
+    const out = rest.indexOf('--out');
+    const capture = out < 0 ? join(root, 'apps/server/src/backends/claude/fixtures/frames') : rest[out + 1];
+    if (!capture || capture.startsWith('--')) throw new Error('--out requires a directory');
+    const options = out < 0 ? rest : [...rest.slice(0, out), ...rest.slice(out + 2)];
+    process.exit(spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'probe-claude-e2e.ts'),
+      '--mock', '--capture', capture, ...options], { stdio: 'inherit' }).status ?? 1);
+  }
   // Claude Code runs as a TUI under tmux, so it records through an isolated server: scripts/record-claude.ts.
   process.exit(spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'record-claude.ts'), ...process.argv.slice(3)], { stdio: 'inherit' }).status ?? 1);
 }

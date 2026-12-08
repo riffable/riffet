@@ -268,7 +268,7 @@ describe('dispatcher fed by the journal', () => {
     const send = env.dispatcher();
     cleanups.push(() => send.close());
     send.kick();
-    await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { stage: 'provider_cancelled' } }));
+    await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { stage: 'turn_outcome_unknown' } }));
     const before = env.store.getRun(run.id).native!;
     send.kick(); // The ordinary live observer has now been released.
 
@@ -404,7 +404,7 @@ describe('dispatcher fed by the journal', () => {
     await waitFor(() => expect(env.store.getRun(second.id)).toMatchObject({ state: 'completed', native: { delivery: 'observed', stage: 'completed' } }));
   });
 
-  it('settles a run by its own turn end when a status names the next turn before the end was read', async () => {
+  it.each([true, false])('uses the prior turn’s own outcome when the next turn starts (end recorded: %s)', async ended => {
     const env = setup('claude', (request, w) => {
       request.commitDispatchFence({ backendId: 'claude', nativeSessionId: 'chat-1', baselineSequence: 0, renderedText: request.input.text });
       w.commit({ events: [row(request.session.id, 'u1', 'user_message_chunk', 'turn-1', { commandId: request.commandId, content: { type: 'text', text: 'launch it' } })], cursor: '1' });
@@ -416,10 +416,19 @@ describe('dispatcher fed by the journal', () => {
     send.kick();
     await waitFor(() => expect(env.store.getRun(run.id).native).toMatchObject({ delivery: 'observed', nativeTurnId: 'turn-1' }));
     env.setStatus({ phase: 'busy', activeTurn: { nativeSessionId: 'chat-1', turnId: 'turn-1' } });
-    // The CLI ended turn-1 and began turn-2 (a background task's notification); the end is on disk, not read yet.
-    env.unread.push(() => env.writer.turnEnded('turn-1', 'completed', at(3)));
+    await waitFor(() => expect(env.store.getRun(run.id).native?.timings?.turnNamedAt).toBeDefined());
+    env.unread.push(() => {
+      if (ended) env.writer.turnEnded('turn-1', 'completed', at(3));
+      env.writer.turnStarted('turn-2', at(4));
+      env.writer.commit({ events: [row(env.session.id, 'u2', 'user_message_chunk', 'turn-2', {
+        content: { type: 'text', text: 'typed in the terminal' },
+      })], cursor: '2' });
+    });
     env.setStatus({ phase: 'busy', activeTurn: { nativeSessionId: 'chat-1', turnId: 'turn-2' } });
-    await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'completed', native: { delivery: 'observed', stage: 'completed' } }));
+    await vi.waitFor(() => expect(env.store.getRun(run.id)).toMatchObject(ended
+      ? { state: 'completed', native: { delivery: 'observed', stage: 'completed' } }
+      : { state: 'interrupted', native: { stage: 'turn_outcome_unknown' } }),
+    { timeout: 4_000, interval: 10 });
   });
 
   it('waits a moment for the end of the last turn when the status naming the next one comes before it reaches the disk', async () => {
@@ -516,7 +525,7 @@ describe('dispatcher fed by the journal', () => {
       await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'completed', native: { delivery: 'observed', stage: 'completed', nativeTurnId: 'turn-1' } }));
     } else {
       env.writer.turnEnded('turn-1', 'interrupted', at(2));
-      await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled', stage: 'provider_cancelled', nativeTurnId: 'turn-1' } }));
+      await waitFor(() => expect(env.store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled', stage: 'turn_outcome_unknown', nativeTurnId: 'turn-1' } }));
     }
     expect(sends).toBe(1);
   });

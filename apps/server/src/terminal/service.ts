@@ -613,9 +613,9 @@ export class TerminalService {
     return text;
   }
 
-  /** Observes the visible pane without attaching or renewing a viewer lease. */
-  surfaceFrame(id: string, options: { fresh?: boolean } = {}): Promise<TerminalSurfaceFrame | undefined> {
-    return this.inspector.surfaceFrames.read(id, options.fresh === true);
+  /** Observes the visible pane without attaching a viewer. Raw lines require the same fresh capture as the grid. */
+  surfaceFrame(id: string, options: { fresh?: boolean; onRawLines?: (lines: readonly string[]) => void } = {}): Promise<TerminalSurfaceFrame | undefined> {
+    return this.inspector.surfaceFrames.read(id, options.fresh === true || options.onRawLines !== undefined, options.onRawLines);
   }
 
   get surfaceFrameCache() { return this.inspector.surfaceFrames.registration; }

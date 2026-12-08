@@ -177,6 +177,30 @@ describe('SurfaceTracker', () => {
     expect(tracker.readCurrent(at(500, 'Finished the turn'))).toMatchObject({ keyboard: 'unknown', reason: 'stale_frame' });
   });
 
+  it('recognizes a changing spinner and timer without classifying rewritten prose as status activity', () => {
+    const tracker = new SurfaceTracker({ ...profile, foreground: () => 'ambiguous' });
+    tracker.observe(at(0, '⠋ Preparing… (9s · ↓ 31 tokens)'));
+    expect(tracker.observe(at(200, '⠙ Preparing… (10s · ↓ 42 tokens)')))
+      .toMatchObject({ foreground: 'busy', reason: 'status_activity' });
+    tracker.observe(at(400, '⏺ The sample took 3 seconds.'));
+    expect(tracker.observe(at(600, '⏺ The sample took 4 seconds.')))
+      .toMatchObject({ foreground: 'unknown', reason: 'ambiguous_status' });
+    expect(tracker.observe(at(800, '⠇ Checking another result… (1s)')))
+      .toMatchObject({ foreground: 'unknown', reason: 'ambiguous_status' });
+  });
+
+  it('settles an unrecognized status line only after two quiet seconds and a closed native turn', () => {
+    const tracker = new SurfaceTracker({ ...profile, foreground: () => 'ambiguous' });
+    const unknown = (time: number, quietMs: number) => ({
+      ...at(time, 'Unrecognized status'), coverage: 'continuous' as const, quietMs, outputRevision: 1,
+    });
+    expect(tracker.observe(unknown(0, 0))).toMatchObject({ foreground: 'unknown', reason: 'ambiguous_status' });
+    expect(tracker.observe(unknown(1_999, 1_999)).foreground).toBe('unknown');
+    expect(tracker.observe(unknown(2_000, 2_000), nativeTurn).foreground).toBe('unknown');
+    expect(tracker.observe(unknown(2_100, 2_100)).foreground).toBe('ready');
+    expect(tracker.readCurrent(unknown(2_200, 2_200)).foreground).toBe('ready');
+  });
+
   it('settles the static wrapped prose using independent captures and carries the verdict to lock-held reads', () => {
     const tracker = new SurfaceTracker(profile);
     const prose = '⏺ A line of static prose\n  continuing on another physical row';

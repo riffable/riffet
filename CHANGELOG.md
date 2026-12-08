@@ -6,6 +6,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Idle Claude Code conversations do less background work. Repairing old turn records leaves new messages and responses free to come through.
+- Claude Code queued messages and settings can proceed after the terminal has been idle for a while and the previous request has no recorded outcome. Queued messages also get a brief grace period while the prompt settles.
+- Claude Code messages queued behind background task notifications keep the correct delivery receipt. When a new prompt takes over before Claude records the previous turn’s outcome, that request shows as Unconfirmed.
 - The inline Agent terminal on desktop Web now uses a down chevron for its collapse button.
 - Android side panels are square and no longer draw a line or a glass edge against the page.
 - Sheets and panels on Android no longer jump the last few pixels as they finish opening; neither do a page sliding back after a cancelled swipe, the tab bar, the tab and segment highlights, or the pull-down search.

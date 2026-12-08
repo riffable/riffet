@@ -1,13 +1,14 @@
 import { AppError } from '../../errors.js';
-import type { CellGrid, SurfaceComposer, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer, type SurfaceNavigationOptions,
+  type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeAgentRows, claudeBackgroundScreen, claudeDialogClosable, claudeTasksEntryShown, claudeViewsSubagent } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeStringFrame } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
 import { pause } from './launch.js';
 import type { ClaudeSurfaceReader } from './surface.js';
-import { parseClaudeScreenQuestion } from './screen-dialog.js';
+import { CLAUDE_FREE_TEXT_LABEL, CLAUDE_NAVIGATION_GRAPH, readClaudeQuestion, type ClaudeNavigationNode } from './surface-navigation.js';
 
 const MAX_WIPE_ROUNDS = 12;
 const INTERACTION_RETRY_MS = 4_000;
@@ -20,9 +21,7 @@ const SUBMIT_VISIBLE_TIMEOUT_MS = 2_000;
 const SUBMIT_POLL_MS = 60;
 /** How many tasks one stop works through the CLI's "Background" list. */
 const MAX_BACKGROUND_STOPS = 12;
-/** Footer key presses allowed beyond one per agent row: the background tasks entry, entering and leaving the list. */
-const MAX_FOOTER_STEPS = 4;
-/** How long the TUI is given to redraw after one footer key. */
+/** Used by screen-watch while its Continue form still uses legacy navigation. */
 export const FOOTER_KEY_MS = 350;
 
 export interface PendingSend {
@@ -99,6 +98,17 @@ function imageDraftMatches(shown: string, text: string): boolean {
 
 export interface ScreenAnswer { text: string; choice: number }
 
+type ClaudeWalkOptions = Omit<SurfaceNavigationOptions<ClaudeNavigationNode>, 'graph' | 'capture' | 'press' | 'version'>;
+type ClaudeWalkResult = SurfaceNavigationResult<ClaudeNavigationNode>;
+
+interface QuestionControl {
+  screen(): Promise<string | undefined>;
+  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
+  keys(keys: string[]): Promise<void>;
+  paste(text: string, submit: boolean): Promise<void>;
+}
+
+
 export function checkSendInterrupt(pending: PendingSend): void {
   if (!pending.interruptRequested) return;
   throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude delivery confirmation was interrupted by a stop request', 409);
@@ -110,48 +120,28 @@ export class ComposerDriver {
     surfaceReader: ClaudeSurfaceReader;
     sessionId(): string;
     assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean): Promise<void>;
+    /** The version of this bound CLI process, supplied by the runtime. */
+    cliVersion?(terminalId?: string): Promise<string | undefined>;
+    /** Recheck the stop target before sending the key for the focused task. */
+    fenceBackgroundStop?(terminal: TerminalInfo, label: string, expectedStop?: NativeStopRequest): Promise<void>;
   }) {}
 
-  /**
-   * Point the composer back at the main agent and give it the keyboard.
-   *
-   * Only the footer list's own navigation is used: Down walks from the composer
-   * over the background tasks entry into the list, whose first row is `main`; Enter there leaves the
-   * agent view; Up hands the keyboard back to the composer, since the footer would otherwise take the
-   * Enter that submits the paste. Esc in an agent view stops that agent while it runs, and Ctrl-C also
-   * interrupts the main turn, so neither is pressed. A screen that does not end up there is refused
-   * before anything is written.
-   */
+  private async walk(terminal: TerminalInfo, control: TerminalInteractionControl, options: ClaudeWalkOptions): Promise<ClaudeWalkResult> {
+    return navigateSurface({ ...options, graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(terminal.id),
+      capture: () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control), press: key => control.keys([key]) });
+  }
+
+  /** Give the main composer the keyboard before a send. */
   async focusMainComposer(control: TerminalInteractionControl, terminal: TerminalInfo, frame: TerminalSurfaceFrame): Promise<TerminalSurfaceFrame> {
-    const refuse = () => new AppError('CLI_BUSY', 'Claude Code is showing a background agent and could not be switched back to the main agent', 409);
-    let screen = frame.grid.plainText();
-    let keyboard = this.deps.surfaceReader.resolve(frame, terminal).reading.keyboard;
-    const press = async (key: string) => {
-      if (keyboard !== 'subagent_composer' && keyboard !== 'footer') throw refuse();
-      await control.keys([key]);
-      await pause(FOOTER_KEY_MS);
-      const next = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
-      if (!next) throw refuse();
-      frame = next;
-      screen = frame.grid.plainText();
-      keyboard = this.deps.surfaceReader.resolve(frame, terminal).reading.keyboard;
-    };
-    const limit = claudeAgentRows(screen).length + MAX_FOOTER_STEPS;
-    if (claudeViewsSubagent(screen)) {
-      for (let step = 0; !claudeAgentRows(screen).some(row => row.name === 'main' && row.selected); step += 1) {
-        if (step >= limit) throw refuse();
-        await press(claudeAgentRows(screen).some(row => row.selected) ? 'Up' : 'Down');
-      }
-      if (keyboard !== 'footer') throw refuse();
-      await press('Enter');
-      if (claudeViewsSubagent(screen)) throw refuse();
-    }
-    for (let step = 0; keyboard === 'footer'; step += 1) {
-      if (step >= limit) throw refuse();
-      await press('Up');
-    }
-    if (keyboard !== 'main_composer') throw refuse();
-    return frame;
+    const result = await this.walk(terminal, control, {
+      target: { node: 'main' },
+      validate: (_state, current) => {
+        if (current.terminalId !== frame.terminalId || current.paneId !== frame.paneId || current.epoch !== frame.epoch
+          || current.streamId !== frame.streamId || current.frameId <= frame.frameId) throw new Error('Terminal binding changed');
+      },
+    });
+    if (result.status === 'reached') return result.frame;
+    throw new AppError('CLI_BUSY', 'Claude Code is showing a background agent and could not be switched back to the main agent. Check the terminal.', 409);
   }
 
   /**
@@ -203,75 +193,41 @@ export class ComposerDriver {
     return wrappedDraftMatches(frame.grid, composer, shown, expected) || imageDraftMatches(shown, expected);
   }
 
-  /**
-   * Works the "Background" list: opens each task's details and stops it, until the list is empty. A key is pressed
-   * only on a screen read as the box, the list or a task's page (`claudeBackgroundScreen`); anything else is left alone.
-   */
+  /** Stop each uniquely focused running task and leave the empty Background panel. */
   async stopBackgroundTasks(terminalId: string, expectedStop?: NativeStopRequest): Promise<void> {
+    const refuse = (message: string) => new AppError('NATIVE_INTERRUPT_UNCONFIRMED', message, 409);
+    const fence = this.deps.fenceBackgroundStop;
+    if (!fence) throw refuse('Claude Code background tasks have to be stopped in its terminal');
     await this.interact(terminalId, async control => {
-      const keys = async (value: string[]) => {
-        if (expectedStop) await this.deps.assertExpectedStop(expectedStop, terminalId);
-        await control.keys(value);
-      };
-      const refuse = (message: string) => new AppError('NATIVE_INTERRUPT_UNCONFIRMED', message, 409);
       const terminal = await this.deps.terminal.get(terminalId);
-      const read = async () => {
-        const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
-        if (!frame) throw refuse('Claude Code terminal could not be read while stopping background tasks');
-        const { reading } = this.deps.surfaceReader.resolve(frame, terminal);
-        if (reading.keyboard === 'terminal_blocker' || reading.reason === 'alt_screen' || reading.reason === 'stale_frame' || reading.reason === 'geometry_unknown') {
-          throw refuse('Claude Code does not own its terminal keyboard. Check the terminal.');
-        }
-        return { reading, screen: frame.grid.plainText() };
-      };
-      let current = await read();
-      if ((current.reading.keyboard !== 'main_composer' && current.reading.keyboard !== 'footer')
-        || current.reading.draft !== 'empty' && current.reading.draft !== 'placeholder'
-        || claudeViewsSubagent(current.screen) || !claudeTasksEntryShown(current.screen)) {
+      const initial = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      const start = initial && readSurfaceNode(CLAUDE_NAVIGATION_GRAPH, initial);
+      if (!initial || !start || (start.node !== 'main' && start.node !== 'tasks-entry')) {
         throw refuse('Claude Code must show its main input box and background tasks entry before stopping background tasks');
       }
-      if (current.reading.keyboard === 'main_composer') {
-        await keys(['Down']);
-        await pause(FOOTER_KEY_MS);
-        current = await read();
-      }
-      if (current.reading.keyboard !== 'footer' || !claudeTasksEntryShown(current.screen)
-        || claudeAgentRows(current.screen).some(row => row.selected)) {
-        throw refuse('Claude Code did not give the background tasks entry its keyboard');
-      }
-      await keys(['Enter']);
-      await pause(700);
-      const backgroundView = (capture: Awaited<ReturnType<typeof read>>) =>
-        capture.reading.keyboard === 'dialog' ? claudeBackgroundScreen(capture.screen) : undefined;
-      current = await read();
-      let view = backgroundView(current);
-      if (!view) throw refuse('Claude Code did not open its background task list');
-      for (let round = 0, unread = 0; round < MAX_BACKGROUND_STOPS * 3 && view?.kind !== 'empty'; round += 1) {
-        if (view?.kind === 'list') {
-          const count = view.active;
-          await keys(['x']);
-          await pause(1000);
-          const after = backgroundView(await read());
-          if (after?.kind === 'list' && after.active === count) {
-            await keys(['Enter']);
-            await pause(600);
-          }
-        } else if (view?.kind === 'task') {
-          await keys(['x']);
-          await pause(900);
-        } else {
-          if (current.reading.keyboard === 'main_composer') return;
-          if ((unread += 1) >= 3) {
-            if (current.reading.keyboard === 'dialog' && claudeDialogClosable(current.screen)) await keys(['Escape']);
-            throw refuse('Claude Code showed a screen other than its background task list');
-          }
-          await pause(300);
+      const validate = async () => { if (expectedStop) await this.deps.assertExpectedStop(expectedStop, terminalId); };
+      const checked = async (options: ClaudeWalkOptions) => {
+        const result = await this.walk(terminal, control, { ...options, validate });
+        if (result.status === 'reached') return result.state;
+        if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof AppError
+          && !result.error.code.startsWith('TERMINAL_')) throw result.error;
+        throw refuse(result.status === 'unconfirmed' ? 'Claude Code did not confirm that the background task stopped. Check the terminal.'
+          : 'Claude Code background tasks have to be stopped in its terminal');
+      };
+      let view = await checked({ target: { node: 'background-list' }, rollback: true });
+      for (let stopped = 0; view.node === 'background-list' && stopped < MAX_BACKGROUND_STOPS; stopped++) {
+        const label = view.focus;
+        if (!label) throw refuse('Claude Code did not show a focused running background task. Check the terminal.');
+        view = await checked({ target: { node: 'background-list', focus: label }, commit: 'stop-focused-task',
+          beforeCommit: async () => { await fence(terminal, label, expectedStop); } });
+        // On 2.1.332 the list can show a new marker after a stop while its stop key still acts on the old row.
+        if (view.node === 'background-list' && stopped + 1 < MAX_BACKGROUND_STOPS) {
+          await checked({ target: { node: 'main' } });
+          view = await checked({ target: { node: 'background-list' } });
         }
-        current = await read();
-        view = backgroundView(current);
-        if (view) unread = 0;
       }
-      if (view?.closable) { await keys(['Escape']); await pause(300); }
+      if (view.node !== 'background-empty') throw refuse('Claude Code did not confirm that all background tasks stopped. Check the terminal.');
+      await checked({ target: { node: 'main' } });
     });
   }
 
@@ -310,43 +266,56 @@ export class ComposerDriver {
     return frame;
   }
 
-  /**
-   * Drives the cursor of Claude Code's own question dialog and presses Enter. Every step is read back
-   * from the screen: Enter is only sent once the cursor (and any typed text) is where the answer says,
-   * so a dialog that moved on or a key that was lost never submits a different answer. Returns why
-   * nothing was submitted, or nothing once Enter went out.
-   */
-  async answerScreenQuestion(control: { screen(): Promise<string | undefined>; keys(keys: string[]): Promise<void>; paste(text: string, submit: boolean): Promise<void> }, { text, choice }: ScreenAnswer, stillCurrent: (frame: string) => boolean): Promise<string | undefined> {
-    const read = async () => {
-      const frame = await control.screen() ?? '';
-      return stillCurrent(frame) ? parseClaudeScreenQuestion(frame) : undefined;
+  /** Move to the answer label, recheck the dialog and send Enter once. */
+  async answerScreenQuestion(control: QuestionControl, { text, choice }: ScreenAnswer, stillCurrent: (frame: string) => boolean): Promise<string | undefined> {
+    const stale = 'Claude Code’s question is no longer on screen. Nothing was submitted; sync the state.';
+    const needTerminal = 'Claude Code’s answer could not be sent from this view. Open the terminal to answer.';
+    let frameId = 0;
+    const capture = async () => {
+      if (control.surfaceFrame) return control.surfaceFrame();
+      const raw = await control.screen();
+      return raw === undefined ? undefined : claudeStringFrame(raw, { frameId: ++frameId });
     };
-    const question = await read();
-    if (!question) return 'Claude Code’s question is no longer on screen. Nothing was submitted; sync the state.';
-    const target = text ? question.options.length : choice;
-    const move = async (from: number): Promise<number | undefined> => {
-      if (from === target) return from;
-      await control.keys(Array.from({ length: Math.abs(target - from) }, () => target > from ? 'Down' : 'Up'));
-      for (let attempt = 0; attempt < 20; attempt++) {
-        await new Promise(resolvePause => setTimeout(resolvePause, 60));
-        const next = await read();
-        if (next?.focus === target) return target;
-      }
-      return undefined;
+    const initial = await capture();
+    if (!initial || !stillCurrent(initial.grid.plainText())) return stale;
+    const question = readClaudeQuestion(initial);
+    if (!question) return stale;
+    const label = text ? CLAUDE_FREE_TEXT_LABEL : question.question.options[choice]?.label;
+    if (label === undefined) return needTerminal;
+    const verifyQuestion = (frame: TerminalSurfaceFrame) => {
+      const current = readClaudeQuestion(frame);
+      return current && current.identity === question.identity && stillCurrent(frame.grid.plainText()) ? current : undefined;
     };
-    if (await move(question.focus) === undefined) return 'Claude Code’s question cursor did not move as expected. Nothing was submitted; open the terminal or try again.';
-    if (text) {
-      if (question.typed !== text) await control.paste(text, false);
-      let typed = false;
-      for (let attempt = 0; attempt < 20 && !typed; attempt++) {
-        await new Promise(resolvePause => setTimeout(resolvePause, 60));
-        const shown = (await read())?.typed;
-        typed = shown !== undefined && text.startsWith(shown);
-      }
-      if (!typed) return 'Claude Code did not show the typed answer. Nothing was submitted; open the terminal or try again.';
-    }
-    if ((await read())?.focus !== target) return 'The Claude Code question changed before submission. Open the terminal to continue.';
-    await control.keys(['Enter']);
-    return undefined;
+    const result = await navigateSurface({ graph: CLAUDE_NAVIGATION_GRAPH, version: await this.deps.cliVersion?.(initial.terminalId || undefined),
+      target: { node: 'question', focus: label }, commit: 'submit-answer', capture, press: key => control.keys([key]),
+      validate: (_state, frame) => {
+        if (!verifyQuestion(frame)) throw new Error(stale);
+      },
+      beforeCommit: async (_state, frame) => {
+        // respondScreenDialog already persisted the request receipt before entering this method.
+        if (!text) return;
+        const current = verifyQuestion(frame);
+        if (!current || current.focus !== label) throw new Error(stale);
+        if (current.question.typed !== text) {
+          if (current.question.typed !== undefined) throw new Error(needTerminal);
+          await control.paste(text, false);
+          const shown = await waitFor(async () => {
+            const next = await capture();
+            const value = next && verifyQuestion(next);
+            return value?.focus === label && value.question.typed === text;
+          }, { timeoutMs: 1800, intervalMs: 40, maxStallAllowanceMs: 0 });
+          if (!shown) throw new Error('Claude Code did not show the typed answer. Open the terminal to answer.');
+        }
+      },
+      verifyCommit: (_state, frame) => {
+        const current = verifyQuestion(frame);
+        if (!current || text && current.question.typed !== text) throw new Error(stale);
+        return true;
+      },
+    });
+    if (result.status === 'reached') return undefined;
+    if (result.status === 'unconfirmed') return 'Claude Code did not confirm the answer. Sync the state or open the terminal.';
+    if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof Error) return result.error.message;
+    return needTerminal;
   }
 }

@@ -18,6 +18,7 @@ import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
 import { ReadyGate } from './ready-gate.js';
+import { admit, type Admission, type AdmissionRejection } from './admission.js';
 import { normalizeClaudeModel, declaredLongContext, selectedModel, modelArgs, validateModelSelection, gatewayContextEnv } from './models.js';
 
 /**
@@ -58,8 +59,8 @@ export interface ClaudeTerminalBindingDeps {
   idleForRelaunch(endingBackground?: boolean): boolean;
   inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { observe?: boolean }): ClaudeScreenState;
   observeSurface(surface: ClaudeScreenState): void;
-  relaunchBlock(endingBackground: boolean, surface: ClaudeScreenState): string | undefined;
-  logSurface(op: 'reconfigure', reason: string, surface?: ClaudeScreenState): void;
+  relaunchAdmission(endingBackground: boolean, surface: ClaudeScreenState): Admission;
+  logSurface(op: 'reconfigure', decision: AdmissionRejection, surface?: ClaudeScreenState): void;
   refreshTranscript(follow?: boolean): Promise<void>;
   setScreenAttention(shown: boolean): void;
   setSession(session: Session): void;
@@ -109,6 +110,8 @@ export class ClaudeTerminalBinding {
    * CLI as absent.
    */
   isLive(): boolean { return this.started || (this.terminalId !== undefined && !this.terminalExited); }
+
+  get writeInProgress(): boolean { return this.configuring || !!this.startTask; }
 
   get cliVersion(): string | undefined {
     return this.launchedTerminal?.id === this.terminalId ? this.launchedTerminal?.cliVersion : undefined;
@@ -518,7 +521,7 @@ export class ClaudeTerminalBinding {
       ? await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined) : undefined;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     const current = this.deps.host.getSession(session.id);
-    let reason = 'binding_changed';
+    let decision = admit({ op: 'reconfigure', bindingChanged: true });
     let surface: ClaudeScreenState | undefined;
     if (terminal && checked?.epoch === terminal.epoch && terminal.kind === 'native' && terminal.sessionId === session.id
       && terminal.projectId === session.projectId && current.terminalId === terminal.id && current.nativeSessionId === this.deps.nativeSessionId
@@ -526,17 +529,16 @@ export class ClaudeTerminalBinding {
       if (checked.state === 'exited' || frame?.paneDead) return;
       surface = this.deps.inspect(frame, terminal);
       if (frame) this.deps.observeSurface(surface);
-      const blocked = this.deps.relaunchBlock(endingBackground, surface);
-      if (expectedEpoch !== undefined && expectedEpoch !== terminal.epoch) reason = 'binding_changed';
-      else if (!blocked) return;
-      else reason = blocked;
+      if (expectedEpoch === undefined || expectedEpoch === terminal.epoch) decision = this.deps.relaunchAdmission(endingBackground, surface);
     } else if (checked?.state === 'running' && terminalId === this.terminalId && current.terminalId === terminalId
       && checked.kind === 'native' && checked.sessionId === session.id && checked.projectId === session.projectId) {
       surface = this.deps.inspect(undefined, checked);
       this.deps.observeSurface(surface);
     }
-    this.deps.logSurface('reconfigure', reason, surface);
-    throw new AppError(reason === 'interaction' || reason === 'composer_draft' || reason === 'surface_unknown' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
+    if (decision.allow) return;
+    this.deps.logSurface('reconfigure', decision, surface);
+    // An unreadable background blocks config as CLI_BUSY, while dispatch surfaces it as attention.
+    throw new AppError(decision.kind === 'interaction' && decision.reason !== 'background_unknown' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
       'Claude Code must finish its turn and background work before applying the new settings.', 409);
   }
 

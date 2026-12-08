@@ -14,6 +14,7 @@ import { string, backendId, asRecord, pause } from './launch.js';
 import { ComposerDriver, checkSendInterrupt, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
 import { recordCompatSignal } from '../../compat-signals.js';
+import { admit, type AdmissionRejection } from './admission.js';
 
 export const RECEIPT_TIMEOUT_MS = 90_000;
 
@@ -97,7 +98,7 @@ export interface ClaudeSendsDeps {
   blocksSend(surface: ClaudeScreenState): boolean;
   inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { expectedOwnedText?: string }): ClaudeScreenState;
   observeSurface(surface: ClaudeScreenState): void;
-  logSurface(op: 'send', reason: string, surface: ClaudeScreenState): void;
+  logSurface(op: 'send', decision: AdmissionRejection, surface?: ClaudeScreenState): void;
   recordReceiptOrphan(): void;
   noteActivity(): void;
   ownPublishedTurn(promptId: string | undefined, runId: string): void;
@@ -148,6 +149,16 @@ export class ClaudeSends {
     if (pending.submittedAt !== undefined && !pending.promptSeen) pending.stopRequested = true;
   }
 
+  private assertTurnIdle(attention?: boolean): void {
+    const decision = admit({ op: 'send', stage: 'turn', nativeTurnOpen: this.deps.state().mainTurn.kind !== 'idle', attention });
+    if (decision.allow) return;
+    this.deps.logSurface('send', decision);
+    if (decision.kind === 'interaction') {
+      throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
+    }
+    throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+  }
+
   /**
    * `deliverText` replaces what is typed into the CLI while the run keeps the user's own text.
    * `command` is the adapter's verdict on whether the CLI answers this in its own pane; a skill,
@@ -170,8 +181,7 @@ export class ClaudeSends {
         throw new AppError('CLI_BUSY', 'Claude Code is still starting', 409);
       }
     }
-    if (this.deps.status().phase === 'attention') throw new AppError('CLI_INTERACTION_REQUIRED', 'Resolve the pending Claude interaction before sending another message', 409);
-    if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+    this.assertTurnIdle(this.deps.status().phase === 'attention');
     const { deliverText } = options;
     const { text } = await materializeNativeInput(this.deps.host, deliverText === undefined ? request.input : { ...request.input, text: deliverText });
     // `/compact` is a turn: it runs for a while, ends with its own record, and is the Run's to wait for.
@@ -189,7 +199,10 @@ export class ClaudeSends {
       try { await this.deps.refreshTranscript(); }
       catch { throw new AppError('CLI_BUSY', 'Claude Code transcript could not be checked before sending', 409); }
       const { before, epoch, entered } = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
-        if (this.pendingSend || this.deps.disposed() || this.deps.terminalId() !== terminalId) {
+        const decision = admit({ op: 'send', stage: 'write', writeInProgress: Boolean(this.pendingSend)
+          || this.deps.disposed() || this.deps.terminalId() !== terminalId });
+        if (!decision.allow) {
+          this.deps.logSurface('send', decision);
           throw new AppError('CLI_BUSY', 'Claude Code already has a write in progress', 409);
         }
         this.pendingSend = pending;
@@ -201,13 +214,14 @@ export class ClaudeSends {
           // A terminal dialog can appear between polls while the input box is still visible.
           const verifyRoute = () => {
             if (!frame || surface.kind === 'unknown') return;
-            if (!this.deps.blocksSend(surface)) return;
+            const decision = admit({ op: 'send', stage: 'route', routeBlocked: this.deps.blocksSend(surface) });
+            if (decision.allow) return;
             this.deps.observeSurface(surface);
-            this.deps.logSurface('send', 'interaction', surface);
+            this.deps.logSurface('send', decision, surface);
             throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
           };
           verifyRoute();
-          if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+          this.assertTurnIdle();
           // A reader can leave the keyboard on a background agent or the footer's tasks entry.
           if (frame && surface.kind === 'composer' && (surface.keyboard === 'subagent_composer' || surface.keyboard === 'footer')) {
             if (untested) {
@@ -229,12 +243,11 @@ export class ClaudeSends {
             verifyRoute();
           }
           if (frame) this.deps.observeSurface(surface);
-          const blocked = frame !== undefined && this.deps.blocksSend(surface);
-          if (blocked || !frame || surface.kind !== 'composer' || surface.keyboard !== 'main_composer' || surface.foreground !== 'ready'
-            || surface.draft || surface.draftKind === 'unknown') {
-            const reason = surface.draft ? 'composer_draft' : surface.foreground === 'busy' ? 'foreground_busy' : 'surface_unknown';
-            this.deps.logSurface('send', reason, surface);
-            throw new AppError(reason === 'foreground_busy' || !frame ? 'CLI_BUSY' : 'CLI_INTERACTION_REQUIRED',
+          const admission = admit({ op: 'send', stage: 'paste', frame: frame !== undefined, surface,
+            routeBlocked: frame !== undefined && this.deps.blocksSend(surface) });
+          if (!admission.allow) {
+            this.deps.logSurface('send', admission, surface);
+            throw new AppError(admission.kind === 'busy' ? 'CLI_BUSY' : 'CLI_INTERACTION_REQUIRED',
               'Claude Code is not ready to accept a new message. Check its terminal.', 409);
           }
           const composerBefore = surface.draftText;
@@ -245,7 +258,7 @@ export class ClaudeSends {
             catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
           }
           const terminal = await this.deps.host.terminal.get(terminalId);
-          if (this.deps.state().mainTurn.kind !== 'idle') throw new AppError('CLI_BUSY', 'Claude Code is working on another turn', 409);
+          this.assertTurnIdle();
           if (terminal.epoch !== surface.epoch) throw new AppError('TERMINAL_INTERACTION_STALE', 'Claude Code terminal control changed before sending', 409);
           const tail = this.deps.transcript.tailPosition;
           if (inputFile?.size && this.deps.host.journal && (tail?.offset !== inputFile.size || tail.inode !== inputFile.ino)) {
@@ -284,8 +297,8 @@ export class ClaudeSends {
 
   private canEnter(frame: TerminalSurfaceFrame, info: TerminalInfo, pending: PendingSend): boolean {
     const surface = this.deps.inspect(frame, info, { expectedOwnedText: pending.text });
-    return this.deps.state().mainTurn.kind === 'idle' && surface.keyboard === 'main_composer' && surface.foreground !== 'busy'
-      && (surface.draftKind === 'ownedDraft' || surface.draftKind === 'foreignDraft') && !this.deps.blocksSend(surface);
+    const decision = admit({ op: 'enter', surface, nativeTurnOpen: this.deps.state().mainTurn.kind !== 'idle' });
+    return decision.allow && admit({ op: 'send', stage: 'route', routeBlocked: this.deps.blocksSend(surface) }).allow;
   }
 
   /** This path can submit a late paste once; successful submission leaves receipt waiting to the actor. */
@@ -332,7 +345,7 @@ export class ClaudeSends {
       const terminal = await this.deps.host.terminal.get(terminalId);
       const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
       const surface = this.deps.inspect(frame, terminal);
-      if (!frame || surface.keyboard !== 'main_composer' || surface.foreground !== 'ready' || surface.draftKind === 'unknown') {
+      if (!frame || !admit({ op: 'clear_input', surface }).allow) {
         if (boxRequired) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code input box could not be read', 409);
         return [];
       }

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Journal } from '../../journal/journal.js';
 import { TranscriptIngest } from '../../sync/ingest.js';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -56,7 +56,7 @@ describe('Claude usage ledger', () => {
 
   it('records a settled response and a subagent total, and skips the response still in progress', async () => {
     const usage: Array<{ sessionId: string; runId: string | undefined; usage: UsageRecord }> = [];
-    transcript([
+    const { file } = transcript([
       { type: 'user', uuid: 'u1', timestamp: '2026-10-04T05:00:00.000Z', message: { role: 'user', content: 'go' } },
       {
         type: 'assistant', uuid: 'a1', timestamp: '2026-10-04T05:00:02.000Z',
@@ -118,6 +118,14 @@ describe('Claude usage ledger', () => {
     const ingest = new TranscriptIngest({ journal, source: () => adapter.transcript(host, session, profile) });
     host.journal = journal;
     await ingest.pullMainTail(session.id);
+    utimesSync(file, new Date(0), new Date(0));
+    const unfinished = await adapter.stored.usage!(host, session, profile);
+    expect(unfinished?.entries.map(entry => entry.usage.stepId)).not.toContain('msg_live');
+    appendFileSync(file, JSON.stringify({ type: 'system', subtype: 'turn_duration', timestamp: '2026-10-04T05:00:09.000Z' }) + '\n');
+    await ingest.pullMainTail(session.id);
+    const settled = await adapter.stored.usage!(host, session, profile, unfinished?.generation);
+    expect(settled?.entries.map(entry => entry.usage.stepId)).toContain('msg_live');
+    expect(usage.filter(item => item.usage.stepId === 'msg_live')).toHaveLength(1);
     ingest.close();
     database.close();
     await adapter.close();
@@ -140,6 +148,6 @@ describe('Claude usage ledger', () => {
       outputTokens: 900,
       tokenSource: 'provider',
     });
-    expect(usage.some(item => item.usage.stepId === 'msg_live' || item.usage.inputTokens === 999)).toBe(false);
+    expect(unfinished?.entries.some(item => item.usage.inputTokens === 999)).toBe(false);
   });
 });

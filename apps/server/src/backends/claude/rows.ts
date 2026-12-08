@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basename, dirname } from 'node:path';
 import type { NativeModelFallback } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
@@ -369,6 +370,106 @@ export function stripPastedSpans(text: string, replacement: string): string {
  */
 export function claudePromptKey(text: string): string {
   return stripPastedContent(text).replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+}
+
+const QUEUE_RECEIPTS = 64;
+type QueueKind = 'notification' | 'message';
+export interface QueueReceipt { nativeId: string; runId: string; commandId: string }
+interface QueuedInput {
+  key?: string;
+  kind?: QueueKind;
+  receipt?: QueueReceipt;
+  offset?: number;
+  at?: number;
+  /** Receipt scans may compare mangled text in memory. The Journal cursor only keeps hashes. */
+  scanText?: string;
+  dequeued?: 1;
+  consumed?: 1;
+  pending?: 1;
+}
+
+const hashQueueText = (text: string) => createHash('sha256').update(text).digest('hex');
+const queueKey = (text: string) => hashQueueText(claudePromptKey(text));
+const queueKind = (text: string): QueueKind => isNotificationText(text) ? 'notification' : 'message';
+
+/** The same queue is replayed from a Journal cursor or from the start of a receipt scan. */
+export class ClaudeInputQueue {
+  constructor(readonly entries: QueuedInput[] = []) { this.trim(); }
+
+  private matches(kind: QueueKind, keys: readonly string[], eligible: (input: QueuedInput, index: number) => boolean) {
+    let fallback = -1;
+    for (const [index, input] of this.entries.entries()) {
+      if (input.pending || input.consumed || !eligible(input, index)) continue;
+      // Older cursors stored only hashes. A receipt identifies a human input. For other legacy
+      // entries only an exact key identifies the class, so they cannot take a mismatched prompt.
+      const knownKind = input.kind ?? (input.receipt ? 'message' : undefined);
+      if (knownKind !== undefined && knownKind !== kind) continue;
+      if (input.key !== undefined && keys.includes(input.key)) return { index, matched: true };
+      if (fallback < 0 && knownKind === kind) fallback = index;
+    }
+    return { index: fallback, matched: false };
+  }
+
+  operation(operation: unknown, text: string | undefined,
+    observe?: (receipt?: QueueReceipt) => Pick<QueuedInput, 'receipt' | 'offset' | 'at'> | void): void {
+    const kind = text === undefined ? undefined : queueKind(text);
+    const key = text === undefined ? undefined : queueKey(text);
+    const identity = { ...(kind ? { kind } : {}), ...(key ? { key } : {}) };
+    if (operation === 'enqueue') {
+      const evidence = observe?.();
+      this.entries.push({ ...identity, ...evidence, ...(evidence?.offset !== undefined && text !== undefined ? { scanText: text } : {}) });
+    } else if (operation === 'popAll') {
+      for (let index = this.entries.length - 1; index >= 0; index -= 1) this.consume(index);
+    } else if (operation === 'dequeue' || operation === 'remove') {
+      const { index, matched } = kind && key && text !== undefined
+        ? this.matches(kind, [key, hashQueueText(text)], input => !input.dequeued) : { index: -1, matched: false };
+      // A remove with different text is insufficient evidence to settle a persisted Run.
+      observe?.(matched ? this.entries[index]?.receipt : undefined);
+      if (operation === 'remove') {
+        if (index >= 0) this.consume(index);
+      } else if (index >= 0) {
+        this.entries[index]!.dequeued = 1;
+      } else {
+        // A contentless dequeue leaves its category unknown until the prompt arrives. Its
+        // position excludes later enqueues. A scan can also start after a named dequeue's enqueue.
+        this.entries.push(kind ? { ...identity, dequeued: 1 } : { pending: 1 });
+      }
+    }
+    this.trim();
+  }
+
+  take(row: ClaudeRow, text?: string): { input?: QueuedInput; matched: boolean } | undefined {
+    const pending = this.entries.findIndex(input => input.pending);
+    if (pending < 0 && !this.entries.some(input => input.dequeued && !input.consumed)) return undefined;
+    const raw = rowText(row.message?.content);
+    const kind = record(row.origin)?.kind === 'task-notification' ? 'notification' : queueKind(raw);
+    const keys = [raw, ...(text === undefined || text === raw ? [] : [text])].flatMap(value => [queueKey(value), hashQueueText(value)]);
+    const { index, matched } = this.matches(kind, keys, (input, at) => Boolean(input.dequeued) || at < pending);
+    const input = this.entries[index];
+    if (pending >= 0 && !input?.dequeued) this.entries.splice(pending, 1);
+    if (input) this.consume(index);
+    this.trim();
+    if (!input && pending < 0) return undefined;
+    return { input, matched: matched || (input?.scanText !== undefined && text !== undefined && claudeSamePrompt(text, input.scanText)) };
+  }
+
+  private consume(index: number): void {
+    const input = this.entries[index]!;
+    if (input.receipt) input.consumed = 1;
+    else this.entries.splice(index, 1);
+  }
+
+  private trim(): void {
+    const counts = new Map<QueueKind | 'consumed' | undefined, number>();
+    for (let index = this.entries.length - 1; index >= 0; index -= 1) {
+      const input = this.entries[index]!;
+      if (input.receipt && !input.consumed) continue;
+      const group = input.consumed ? 'consumed' : input.kind;
+      const count = (counts.get(group) ?? 0) + 1;
+      if (count > QUEUE_RECEIPTS) this.entries.splice(index, 1);
+      else counts.set(group, count);
+    }
+  }
 }
 
 /**

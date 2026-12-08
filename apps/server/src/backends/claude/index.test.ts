@@ -23,7 +23,7 @@ import { claudeScreenInteraction } from './screen-dialog.js';
 import { servingKey } from '../../journal/ingest.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { ModelSourceProvider } from '@riffet/plugin-api';
-import { surfaceFrameFromString, type TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/index.js';
+import { awakeClock, surfaceFrameFromString, type TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/index.js';
 import { fetchGatewayModels } from '../shared/gateway-models.js';
 import { provideModelSources } from '../shared/model-source.js';
 
@@ -32,7 +32,8 @@ import { provideModelSources } from '../shared/model-source.js';
  * whether a turn runs comes from the transcript and the hooks.
  */
 // Full-height tmux captures retain blank rows below the composer, including on first launch.
-const IDLE_SCREEN = ['Welcome back', '', '─'.repeat(60), '❯ ', '─'.repeat(60), '    Opus 5 · ctx 30% · /tmp/project', '  ⏵⏵ auto mode on'].join('\n') + '\n'.repeat(40);
+const IDLE_STATUS = '✻ Worked for 1s · done 1:00 PM';
+const IDLE_SCREEN = [IDLE_STATUS, '', '─'.repeat(60), '❯ ', '─'.repeat(60), '    Opus 5 · ctx 30% · /tmp/project', '  ⏵⏵ auto mode on'].join('\n') + '\n'.repeat(40);
 /** A pane whose input box has not been drawn: nothing to type into yet. */
 const BARE_SCREEN = 'Welcome to Claude Code\nloading…';
 
@@ -713,7 +714,7 @@ describe('Claude configure against a CLI this process did not launch', () => {
   // the change is *recorded* instead: the next launch reads the record, which is exactly what the
   // reader asked for by moving the picker mid-turn. Refusing would leave them with a dead control.
   it('records a change asked for mid-turn instead of refusing it', async () => {
-    const h = await makeHarness({ screen: IDLE_SCREEN.replace('Welcome back', '✽ Computing…') });
+    const h = await makeHarness({ screen: IDLE_SCREEN.replace(IDLE_STATUS, '✽ Computing…') });
     await appendRows(h, humanRow('p-running'));
     await h.attachColdRuntime('busy');
 
@@ -1406,7 +1407,7 @@ describe('Claude protocol interaction acknowledgement', () => {
 
     submitted = false; focus = 1; sent.length = 0;
     expect(await h.adapter.respond(h.host, h.getSession(), h.profile, answer('typed', { otherText: 'my own\nwords' }))).toEqual({ status: 'completed' });
-    expect(sent).toEqual([['Down', 'Down'], ['Enter']]);
+    expect(sent).toEqual([['Down'], ['Down'], ['Enter']]);
     expect(pasted).toEqual(['my own words']);
     submitted = false;
     await expect(h.adapter.respond(h.host, h.getSession(), h.profile, answer('nothing', {}))).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
@@ -1871,19 +1872,19 @@ describe('Claude sending into the composer', () => {
     }
   };
 
-  it('rechecks a cold send against growing and then settled wrapped output', async () => {
+  it('rechecks a cold send against growing and then settled unrecognized output', async () => {
     const h = await makeHarness();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
       await h.read();
       await vi.advanceTimersByTimeAsync(31_000);
-      const screen = (tail: string) => `❯ Previous prompt\n\n⏺ A short answer\n  ${tail}\n\n${IDLE_SCREEN.replace('Welcome back\n\n', '')}`;
+      const screen = (tail: string) => `❯ Previous prompt\n\n${tail}\n\n${IDLE_SCREEN.replace(`${IDLE_STATUS}\n\n`, '')}`;
       const show = (tail: string) => {
         const frame = screen(tail);
         h.control.screens = [frame];
         h.terminals.screens.set(h.savedTerminalId, frame);
       };
-      show('A wrapped line');
+      show('An unrecognized line');
       const send = request(h, prompt);
       await expect(h.adapter.send(h.host, send)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
       expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
@@ -1891,7 +1892,7 @@ describe('Claude sending into the composer', () => {
       queue(h, send);
       await vi.advanceTimersByTimeAsync(750);
 
-      show('A wrapped line that is still growing.');
+      show('An unrecognized line that is still growing.');
       await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
       expect(h.control.keys).toEqual([]);
@@ -1907,6 +1908,128 @@ describe('Claude sending into the composer', () => {
       expect(h.control.keys).toEqual([['Enter']]);
       expect(h.launches).toEqual([]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('gives an ambiguous empty composer time to settle before warning about the queue', async () => {
+    const h = await makeHarness();
+    await h.read();
+    const raw = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ A reply without a summary');
+    h.terminals.screens.set(h.savedTerminalId, raw);
+    let frameId = 0;
+    let quietMs = 0;
+    h.host.terminal.surfaceFrame = async id => ({ ...surfaceFrameFromString(raw, {
+      terminalId: id, paneId: '%7', epoch: 1, frameId: ++frameId, capturedAt: Date.now(),
+      cursorVisible: true, cursorX: 2, cursorY: 3, styleAvailable: true,
+    }), coverage: 'continuous', quietMs });
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void> }> }).runtimes.get(h.getSession().id)!;
+    queue(h, request(h, prompt));
+    const status = () => h.adapter.status(h.host, h.getSession());
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await runtime.refreshScreenState();
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      expect(status().notice).toBeUndefined();
+      vi.setSystemTime(Date.now() + 2_250);
+      await runtime.refreshScreenState();
+      expect(status().notice).toBeUndefined();
+      vi.setSystemTime(Date.now() + 750);
+      await runtime.refreshScreenState();
+      expect(status().notice).toMatch(/queued.*input prompt/);
+      quietMs = 3_000;
+      await runtime.refreshScreenState();
+      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+      expect(status().notice).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  const mainTurnWithMissingEnd = async (cold = false) => {
+    const clock = vi.spyOn(awakeClock(), 'elapsedSince').mockImplementation((at, now = Date.now()) => now - at);
+    cleaning.push(async () => { clock.mockRestore(); });
+    const h = await makeHarness();
+    if (!cold) {
+      await h.open();
+      await h.deliverSessionStart('default');
+      await h.adapter.send(h.host, { ...request(h, 'old task'), commandId: 'old-command', runId: 'old-run' });
+      await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt_id: 'missing-end', prompt: 'old task' });
+    }
+    await appendRows(h, humanRow('missing-end', 'old task'), { type: 'assistant', message: { role: 'assistant',
+      content: [{ type: 'text', text: 'The turn wrote output.' }] } });
+    await h.read();
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenConvergenceSupported(): Promise<boolean> }> }).runtimes.get(session.id)!;
+    runtime.screenConvergenceSupported = async () => true;
+    const status = () => h.adapter.status(h.host, h.getSession());
+    expect(status().phase).toBe('busy');
+    const turnEnds = () => rowsOf(h.host.journal!, session.id).filter(row => row.kind === 'meta.turn_ended').map(row => row.payload);
+    return { h, runtime, status, turnEnds, clock };
+  };
+
+  it('ends an open turn with output as interrupted after sustained idle evidence, and admits the next send', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd();
+    const heard = h.listen();
+    const send = request(h, 'next task');
+    queue(h, send);
+    await expect(h.adapter.send(h.host, send)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await runtime.refreshScreenState();
+      for (let read = 0; read < 3; read++) {
+        vi.setSystemTime(Date.now() + 2_500);
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(Date.now() + 2_500);
+      await runtime.refreshScreenState();
+      expect(status().phase).toBe('idle');
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect([...rows(h), ...heard.flatMap(message => message.type === 'append' ? message.events : [])]
+        .some(event => event.type === 'run_completed')).toBe(false);
+    } finally { vi.useRealTimers(); }
+    await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
+    expect(h.control.pastes).toEqual(['old task', 'next task']);
+  });
+
+  it.each(['new transcript row', 'busy frame', 'ambiguous frame'])('resets main-turn idle evidence on a %s', async interruption => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await runtime.refreshScreenState();
+      for (let read = 0; read < 5; read++) {
+        if (read === 2) {
+          if (interruption === 'new transcript row') {
+            // This changes the main cursor even when it does not produce a visible event.
+            await appendRows(h, { type: 'file-history-snapshot', messageId: 'snapshot', snapshot: {} });
+            await h.read();
+          } else {
+            const tail = interruption === 'busy frame' ? '✽ Computing…' : '⏺ A reply without a summary';
+            h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN.replace(IDLE_STATUS, tail));
+          }
+        }
+        vi.setSystemTime(Date.now() + 2_500);
+        await runtime.refreshScreenState();
+        if (read === 2) h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('returns the named interrupted Journal outcome when stopping an already idle turn with output', async () => {
+    const { h, status, turnEnds, clock } = await mainTurnWithMissingEnd();
+    h.control.keys.length = 0;
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    const target = status().activeTurn!;
+    expect(target.turnId).toBe('missing-end');
+    // Shorten only the idle evidence window. Stop polling and the Journal's filesystem reads use real time.
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, { expectedStop: { requestId: 'idle-stop', ...target } }))
+      .resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+    expect(keys).not.toHaveBeenCalled();
+    expect(h.control.keys).toEqual([]);
+    expect(status().phase).toBe('idle');
   });
 
   it.each([
@@ -2667,8 +2790,23 @@ describe('Claude sending while background work is tracked', () => {
     await waitFor(() => (h.adapter.status(h.host, h.getSession()).phase === 'idle' ? true : undefined));
     const rule = '─'.repeat(60);
     const withShell = [rule, '❯ ', rule, '  ⏵⏵ auto mode on · 1 shell'].join('\n');
+    const focusedShell = [rule, '❯ ', rule, '  \u001b[38;5;137m⏵⏵ auto mode on\u001b[38;5;241m · \u001b[7m\u001b[38;5;37m1 shell\u001b[0m'].join('\n');
     h.control.screens = [withShell];
-    h.control.styled = [[rule, '❯ ', rule, '  \u001b[38;5;137m⏵⏵ auto mode on\u001b[38;5;241m · \u001b[7m\u001b[38;5;37m1 shell\u001b[0m'].join('\n'), withShell];
+    let tasksFocused = true;
+    const interact = h.host.terminal.withInteraction;
+    h.host.terminal.withInteraction = (id, task) => interact(id, control => task({
+      ...control,
+      screen: async options => tasksFocused ? (options?.styled ? focusedShell : withShell) : control.screen(options),
+      keys: async keys => {
+        if (keys.includes('Up')) tasksFocused = false;
+        if (keys.includes('Enter')) expect(tasksFocused).toBe(false);
+        await control.keys(keys);
+      },
+      paste: async (text, submit) => {
+        if (tasksFocused) return;
+        await control.paste(text, submit);
+      },
+    }));
     void h.adapter.send(h.host, request(h, 'first')).catch(() => undefined);
     await waitFor(() => (h.control.keys.some(keys => keys.includes('Enter')) ? true : undefined));
     expect(h.control.keys.slice(0, 2)).toEqual([['Up'], ['Enter']]);
@@ -2954,7 +3092,7 @@ describe('Claude sending while background work is tracked', () => {
       }
     });
     const prompt = 'say something slowly';
-    const composerOf = (text: string) => ['Welcome back', '', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '    Opus 5 · ctx 30%'].join('\n') + '\n'.repeat(40);
+    const composerOf = (text: string) => [IDLE_STATUS, '', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '    Opus 5 · ctx 30%'].join('\n') + '\n'.repeat(40);
     const sending = h.adapter.send(h.host, request(h, prompt)).catch(() => undefined);
     await waitFor(() => (h.control.pastes.length > 0 ? true : undefined));
     await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId, prompt, prompt_id: 'p-slow', permission_mode: 'default' });

@@ -233,8 +233,9 @@ function reconcileTurnCorrections(deps: ActorObservationDeps, sessionId: string,
         deps.store.transitionNativeRun(run.id, ['failed'], {}, { error: redactSensitiveText(correction.error).slice(0, 1000) });
         continue;
       }
+      // A turn the CLI dropped unrecorded is settled as unknown; the driver's later word about it corrects that too.
       const cancellation = correction.type !== 'run_cancelled' && run.state === 'interrupted'
-        && native.delivery === 'cancelled' && native.stage === 'provider_cancelled';
+        && native.delivery === 'cancelled' && (native.stage === 'provider_cancelled' || native.stage === 'turn_outcome_unknown');
       const retracted = (correction.reopenedRevision ?? 0) > previousRevision
         && (run.state === 'failed' && native.delivery === 'failed' && native.stage === 'provider_failed'
           || run.state === 'completed' && native.delivery === 'observed' && native.stage === 'completed');
@@ -492,10 +493,15 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
           }, { state: 'failed', ...failure });
         } else {
           const reason = typeof event.data.reason === 'string' ? event.data.reason.slice(0, 1000) : undefined;
+          // An `interrupted` turn end is the CLI leaving the turn without a record of how it ended (T8). Nobody
+          // cancelled it unless a stop named this turn, so what happened to the request is not known.
+          const { nativeSessionId: chat, nativeTurnId: turn } = current.native;
+          const dropped = event.data.turnEndStatus === 'interrupted'
+            && !(chat && turn && stoppedTurn(deps, sessionId, chat, [turn, ...turnChain(current)]));
           deps.store.transitionNativeRun(current.id, [current.native.delivery], {
-            delivery: 'cancelled', stage: 'provider_cancelled', ...(nativeMessageId ? { nativeMessageId } : {}),
+            delivery: 'cancelled', stage: dropped ? 'turn_outcome_unknown' : 'provider_cancelled', ...(nativeMessageId ? { nativeMessageId } : {}),
             timings: { ...current.native.timings, interruptedAt: now() },
-          }, { state: 'interrupted', error: reason });
+          }, { state: 'interrupted', ...(dropped ? runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'idle' }) : { error: reason }) });
         }
         deps.store.updateSessionActivity(current.sessionId);
       } else if ((event.type === 'user_message_chunk' || event.type === 'native_input_receipt') && !current.native.nativeMessageId) {

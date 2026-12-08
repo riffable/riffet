@@ -26,6 +26,7 @@ export * from './slash-tokens.js';
 export * from './stats.js';
 export * from './surface-drift.js';
 export * from './surface-grid.js';
+export * from './surface-navigation.js';
 export * from './surface.js';
 
 export * from './terminal-appearance.js';

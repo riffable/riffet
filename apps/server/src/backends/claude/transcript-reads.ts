@@ -7,6 +7,16 @@ import { cursorTurn, decode } from './lane-read.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { ClaudeHookState, ClaudeSignal } from './session-state.js';
 
+/** The current file's serving cursor, including the tail window of a history import. */
+export function servingClaudeCursor(host: NativeBackendHost, session: Session, nativeSessionId = session.nativeSessionId): string | undefined {
+  const journal = host.journal;
+  if (!journal || !nativeSessionId) return undefined;
+  const { key, scratch } = servingKey(journal, session.id, 'main');
+  const head = journal.peek(key);
+  const identity = scratch ? journal.peek(laneKey(session.id, 'main'))?.identity : head?.identity;
+  return identity === [...(session.previousNativeSessionIds ?? []), nativeSessionId].join(' ') ? head?.ingestCursor ?? undefined : undefined;
+}
+
 interface ClaudeTranscriptReadsDeps {
   host: NativeBackendHost;
   nativeSessionId: string;
@@ -29,16 +39,12 @@ export class ClaudeTranscriptReads {
   setFile(path: string): void { this.file = path; }
 
   private get cursor() {
-    const journal = this.deps.host.journal;
-    if (!journal) return undefined;
     const session = this.deps.session();
-    const previous = session.previousNativeSessionIds ?? [];
-    const { key, scratch } = servingKey(journal, session.id, 'main');
-    const head = journal.peek(key);
-    const identity = scratch ? journal.peek(laneKey(session.id, 'main'))?.identity : head?.identity;
-    if (!head?.ingestCursor || identity !== [...previous, this.deps.nativeSessionId].join(' ')) return undefined;
-    if (head.ingestCursor !== this.cached?.value) this.cached = { value: head.ingestCursor, cursor: decode(head.ingestCursor) };
-    return this.cached.cursor?.f === previous.length ? this.cached.cursor : undefined;
+    const value = servingClaudeCursor(this.deps.host, session, this.deps.nativeSessionId);
+    if (!value) return undefined;
+    if (value !== this.cached?.value) this.cached = { value, cursor: decode(value) };
+    const cursor = this.cached.cursor;
+    return cursor?.f === (session.previousNativeSessionIds?.length ?? 0) ? cursor : undefined;
   }
 
   get state(): NonNullable<NativeStatus['transcript']> { return this.cursor ? 'ok' : 'unavailable'; }

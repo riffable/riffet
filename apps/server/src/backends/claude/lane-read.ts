@@ -4,12 +4,11 @@ import { ClaudeStepMeter, type ClaudeMeterCheckpoint } from './step-meter.js';
 import type { NativeModelFallback, SessionGoal } from '../../../../../packages/contracts/src/index.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { SYNC_BUDGET } from '../../../../../packages/contracts/src/sync.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
-import { captureTranscriptFile, transcriptChunks } from '../shared/transcript-file.js';
+import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
@@ -17,7 +16,7 @@ import { type LaneWriter, type TurnEndStatus } from '../../journal/ingest.js';
 import { canSettleCompaction, ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from './activity.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, isTranscriptOnly, leadingRowType, MAPPED_TYPES, parseRow, promptIdOf, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { ClaudeInputQueue, claudeApiFailure, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, isTranscriptOnly, leadingRowType, MAPPED_TYPES, parseRow, promptIdOf, string, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
@@ -27,16 +26,6 @@ export const PULL_BYTES = 4 * 1024 * 1024;
 /** A tail window holds at least what the largest snapshot a client may ask for needs (G4). */
 const TAIL_ROWS = SYNC_BUDGET.snapshot.maxRows;
 const TAIL_BYTES = SYNC_BUDGET.snapshot.maxBytes;
-/** How far back a tail window is looked for: a transcript with less conversation than that in it starts at its first prompt there. */
-
-function queueKey(text: string): string {
-  return createHash('sha256').update(claudePromptKey(text)).digest('hex');
-}
-
-function legacyQueueKey(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 /** Rows per commit within a stretch that has no turn boundary or activity. */
 export const COMMIT_EVENTS = 256;
 
@@ -59,8 +48,6 @@ export const OPEN_CALLS = 256;
 export const CALL_TEXT = 4096;
 
 export const RECENT_TURNS = 16;
-
-export const QUEUE_RECEIPTS = 64;
 
 /** Rows without a time of their own (rare) are stamped with this, never with when they were read. */
 export const NO_TIME = new Date(0).toISOString();
@@ -106,8 +93,6 @@ export type Op = ['end', string, TurnEndStatus, string, string?] | ['start', str
 /** `mapRow`'s state between rows. Tool calls keep only what their result needs. */
 export interface MapperSnapshot { n?: string; u?: string; q?: string; c?: Array<[string, ToolCall]>; k?: ClaudeTask[]; x?: ClaudeActivitiesState }
 
-export interface QueueReceipt { nativeId: string; runId: string; commandId: string }
-
 type CompactionChange = { id: string; at: string } & (
   { trigger: 'manual' | 'auto'; promptId?: string } | { status: 'failed' | 'stopped' }
 );
@@ -123,7 +108,7 @@ export interface ClaudeMainMetadata {
   model?: string;
   fallback?: NativeModelFallback;
 }
-export interface LaneState { metadata?: ClaudeMainMetadata; meter?: ClaudeMeterCheckpoint; m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: Array<{ key?: string; receipt?: QueueReceipt; dequeued?: 1; consumed?: 1 }>; compactions?: CompactionControl[] }
+export interface LaneState { metadata?: ClaudeMainMetadata; meter?: ClaudeMeterCheckpoint; m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: ClaudeInputQueue['entries']; compactions?: CompactionControl[] }
 
 /** File `f` of the conversation's transcripts, read up to byte `o`; `i` and `p` are the inode and the bytes before `o` it was read with. */
 export interface Cursor { v: 1; f: number; o: number; i?: number; p?: string; s: LaneState; lifecycle?: 1; imageSnapshots?: 1 }
@@ -193,6 +178,18 @@ export function parseLineText(value: string): ClaudeRow | undefined {
   try { return parseRow(text); } catch { return undefined; }
 }
 
+/** Receipt and repair scans use the same bounded projection as normal journal reads. */
+export function parseScannedRow(file: string, stamp: TranscriptFileStamp, line: TranscriptLine, signal?: AbortSignal, types = MAPPED_TYPES): ClaudeRow | undefined | Promise<ClaudeRow> {
+  if (line.text !== undefined) {
+    const type = types === MAPPED_TYPES ? undefined : leadingRowType(line.text.slice(0, SERVER_BUDGET.transcriptIdChars));
+    return type && !types.has(type) ? undefined : parseLineText(line.text);
+  }
+  const type = leadingRowType(line.prefix ?? '');
+  return type && !types.has(type) ? undefined : projectOversizedClaudeRow(file, stamp, line, signal);
+}
+
+export const fileStamp = ({ dev, ino, size, mtimeMs, ctimeMs }: TranscriptFileStamp) => `${dev}:${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+
 export async function readRange(handle: FileHandle, from: number, to: number): Promise<Buffer> {
   const buffer = Buffer.allocUnsafe(Math.max(0, to - from));
   let filled = 0;
@@ -242,7 +239,7 @@ export class LaneRead {
   private readonly meter?: ClaudeStepMeter;
   private readonly firstHumanAllowed: boolean;
   private probe: Buffer;
-  private queuedInputs: NonNullable<LaneState['q']>;
+  private queuedInputs: ClaudeInputQueue;
   /** Controls accepted by the scratch reader, waiting to be replayed by this main reader. */
   private readonly compactions: CompactionControl[];
   private readonly parents: Map<string, string>;
@@ -294,7 +291,7 @@ export class LaneRead {
     if (cursor.i !== undefined) this.ino = cursor.i;
     this.probe = cursor.p ? Buffer.from(cursor.p, 'base64') : EMPTY;
     this.ops = x ?? [];
-    this.queuedInputs = cursor.s.q ?? [];
+    this.queuedInputs = new ClaudeInputQueue(cursor.s.q);
     this.compactions = cursor.s.compactions ?? [];
     this.parents = new Map(cursor.s.parents ?? []);
     // A prior reader may have persisted this launch before its identity became ambiguous. Retire
@@ -331,7 +328,7 @@ export class LaneRead {
       if (this.compactions[0]?.file === this.f) this.compactionPositionChanged();
       if (last) { done = true; break; }
       this.f += 1;
-      this.queuedInputs = [];
+      this.queuedInputs.entries.length = 0;
       this.o = this.main ? this.source.start(this.f) : 0;
       this.ino = undefined;
       this.probe = EMPTY;
@@ -589,29 +586,20 @@ export class LaneRead {
     // Queuing/consuming an input is a receipt, not an execution boundary. In particular an input
     // absorbed mid-turn must not open an anonymous turn or close the turn still producing output.
     if (this.main && row.type === 'queue-operation' && row.isSidechain !== true && row.agentId === undefined) {
-      const text = typeof row.content === 'string' ? row.content : undefined;
-      const key = text === undefined ? undefined : queueKey(text);
-      const rawKey = text === undefined ? undefined : legacyQueueKey(text);
-      let index = row.operation === 'remove' && key
-        ? this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && (input.key === key || input.key === rawKey))
-        : -1;
-      if (row.operation === 'remove' && index < 0) index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued && input.key === undefined);
-      if (row.operation === 'dequeue') index = this.queuedInputs.findIndex(input => !input.consumed && !input.dequeued);
-      const receipt = index >= 0 ? this.queuedInputs[index]!.receipt : undefined;
-      const events = (this.source.hooks.queuedInput?.(row, {
-        offset: start, ...(this.ino !== undefined ? { inode: this.ino } : {}), ...(receipt ? { receipt } : {}),
-        ...(this.turn?.open ? { turnId: this.turn.k } : {}),
-      }) ?? [])
-        .filter(event => event.type !== 'native_input_receipt' || !this.queuedInputs.some(input => input.receipt?.commandId === event.data.commandId && input.receipt?.nativeId !== event.nativeId));
-      this.events.push(...events);
-      if (row.operation === 'enqueue') {
-        const accepted = events.find(event => event.type === 'native_input_receipt' && event.runId && typeof event.data.commandId === 'string');
-        this.queuedInputs.push({ ...(key ? { key } : {}), ...(accepted ? { receipt: { nativeId: accepted.nativeId, runId: accepted.runId!, commandId: accepted.data.commandId as string } } : {}) });
-      } else if (index >= 0 && row.operation === 'dequeue') this.queuedInputs[index]!.dequeued = 1;
-      else if (index >= 0) this.consumeQueuedInput(index);
-      else if (row.operation === 'popAll') {
-        for (let index = this.queuedInputs.length - 1; index >= 0; index -= 1) if (!this.queuedInputs[index]!.consumed) this.consumeQueuedInput(index);
-      }
+      this.queuedInputs.operation(row.operation, string(row.content), receipt => {
+        const events = (this.source.hooks.queuedInput?.(row, {
+          offset: start, ...(this.ino !== undefined ? { inode: this.ino } : {}), ...(receipt ? { receipt } : {}),
+          ...(this.turn?.open ? { turnId: this.turn.k } : {}),
+        }) ?? []).filter(event => event.type !== 'native_input_receipt' || !this.queuedInputs.entries.some(input =>
+          input.receipt?.commandId === event.data.commandId && input.receipt?.nativeId !== event.nativeId));
+        this.events.push(...events);
+        for (const event of events) {
+          const commandId = string(event.data.commandId);
+          if (row.operation === 'enqueue' && event.type === 'native_input_receipt' && event.runId && commandId) {
+            return { receipt: { nativeId: event.nativeId, runId: event.runId, commandId } };
+          }
+        }
+      });
     }
     const visible: Array<Omit<NativeWorkbenchEvent, 'sequence'>> = [];
     const activities: string[] = [];
@@ -630,38 +618,20 @@ export class LaneRead {
         }
         return { visible, activities, uuid, at };
       }
-      const content = prompt?.data.content as { text?: unknown } | undefined;
-      // Notifications and hidden peer prompts consume the native queue too; their message
-      // need not render as a human bubble. Use the same classification that opened the turn.
+      // Hidden peer prompts and task reports can take an entry without rendering a bubble.
       if (prompt || signals.some(signal => signal.type === 'prompt') || visible.some(event => event.type === 'task_notification')) {
-        const rawText = rowText(record(row.message)?.content);
-        const key = typeof content?.text === 'string' ? queueKey(content.text) : undefined;
-        const legacyContentKey = typeof content?.text === 'string' ? legacyQueueKey(content.text) : undefined;
-        const legacyRawKey = rawText ? legacyQueueKey(rawText) : undefined;
-        const index = this.queuedInputs.findIndex(input => !input.consumed && input.dequeued);
-        const input = this.queuedInputs[index];
-        if (input) {
-          if (prompt) {
-            const matched = input.key !== undefined && (input.key === key || input.key === legacyRawKey || input.key === legacyContentKey);
-            // The durable queue order is authoritative over a runtime's provisional text claim.
-            const { commandId: _claim, ...data } = prompt.data;
-            prompt.data = { ...data, ...(matched && input.receipt ? { commandId: input.receipt.commandId } : {}) };
+        const queued = this.queuedInputs.take(row, string(record(prompt?.data.content)?.text));
+        if (prompt && queued?.matched) {
+          const receipt = queued.input?.receipt;
+          if (receipt) prompt.data.commandId = receipt.commandId;
+          else if (this.queuedInputs.entries.some(input => input.receipt && input.receipt.commandId === prompt.data.commandId)) {
+            // The claimed command already owns another durable enqueue of the same text.
+            delete prompt.data.commandId;
           }
-          this.consumeQueuedInput(index);
         }
       }
     }
     return { visible, activities, uuid, at };
-  }
-
-  /** Retain recent command claims until the dispatcher has durably observed their receipts. */
-  private consumeQueuedInput(index: number): void {
-    const input = this.queuedInputs[index]!;
-    if (input.receipt) input.consumed = 1;
-    else this.queuedInputs.splice(index, 1);
-    if (this.queuedInputs.filter(input => input.consumed).length > QUEUE_RECEIPTS) {
-      this.queuedInputs.splice(this.queuedInputs.findIndex(input => input.consumed), 1);
-    }
   }
 
   /** Puts a row's events into the turn they belong to (G3), and lists the activity states it changed (G10). */
@@ -681,13 +651,15 @@ export class LaneRead {
     for (const id of activities) this.ops.push(['act', id, at]);
   }
 
-  /** Turn `key` begins with this row; the turn before it ends here if nothing ended it (a prompt after a prompt). */
+  /** A new main prompt moves the reader on. Only recorded evidence settles the earlier turn (T8). */
   private open(key: string, uuid: string, at: string, start: number, flags: Pick<Turn, 'p' | 'c' | 's' | 'a'>): void {
     if (key === this.turn?.k && this.turn.open) return;
     const unique = key === this.turn?.k || this.recent.includes(key) ? `claude-turn:${uuid}` : key;
     if (this.turn?.open) {
       const prior = !this.serving ? this.w.scratch?.turnEnd(this.turn.k) : undefined;
-      this.end(prior?.status ?? 'completed', prior?.at ?? at, prior?.error);
+      // A main turn the CLI left without a record of its end was dropped, not finished: `interrupted` keeps it
+      // reopenable and leaves its Run unconfirmed. Child lanes have no Run and keep the round's ordinary close.
+      this.end(prior?.status ?? (this.main ? 'interrupted' : 'completed'), prior?.at ?? at, prior?.error);
     }
     this.turn = { k: unique, open: true, ...flags, ...(this.main ? { file: this.f, offset: start } : {}) };
     this.recent = [...this.recent, unique].slice(-RECENT_TURNS);
@@ -746,7 +718,7 @@ export class LaneRead {
     const state: LaneState = {
       m: mapper, ...(this.main ? { metadata: this.metadata } : {}), ...(this.meter ? { meter: this.meter.checkpoint() } : {}), ...(this.turn ? { t: this.turn } : {}), ...(this.recent.length ? { r: this.recent } : {}),
       ...(this.settled ? { d: 1 as const } : {}), ...(this.ops.length ? { x: this.ops } : {}),
-      ...(this.queuedInputs.length ? { q: this.queuedInputs } : {}),
+      ...(this.queuedInputs.entries.length ? { q: this.queuedInputs.entries } : {}),
       ...(this.parents.size ? { parents: [...this.parents] } : {}),
       ...(this.compactions.length ? { compactions: this.compactions } : {}),
     };

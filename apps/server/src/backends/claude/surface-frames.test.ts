@@ -1,0 +1,101 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { readSurface, SurfaceTracker, type SurfaceReading } from '../../../../../packages/plugin-api/src/kit/surface.js';
+import { CLAUDE_SURFACE_PROFILE } from '../../adapters/cli/claude-code.js';
+import { readSurfaceRecording, replaySurfaceFrame } from './fixtures/surface-recording.js';
+import { inspectClaudeScreen } from './launch.js';
+
+type Axes = Pick<SurfaceReading, 'keyboard' | 'foreground' | 'background' | 'draft'>;
+type Foreground = Axes['foreground'];
+interface ExpectedFrame {
+  axes: Axes;
+  nativeTurnOpen?: boolean;
+  tracked?: Pick<SurfaceReading, 'foreground' | 'reason'>;
+  /** What `inspectClaudeScreen` adds for a panel the profile only reads as a dialog. */
+  routeBackground?: Axes['background'];
+}
+
+const main = (foreground: Foreground, draft: Axes['draft'] = 'empty', background: Axes['background'] = 'none'): Axes =>
+  ({ keyboard: 'main_composer', foreground, background, draft });
+const busy = { axes: main('busy'), nativeTurnOpen: true };
+const ambiguous = { axes: main('unknown') };
+const settled = { ...ambiguous, tracked: { foreground: 'ready' } } satisfies ExpectedFrame;
+const dialog = (background: Axes['background'] = 'unknown'): Axes =>
+  ({ keyboard: 'dialog', foreground: 'unknown', background, draft: 'unknown' });
+
+// Expectations describe the visible TUI and the mock turn boundary. A running shell remains visible
+// in its panel, and Claude's explicit interruption notice marks the old foreground turn as stopped.
+const expected: Record<string, Record<string, ExpectedFrame[]>> = {
+  '2.1.332': {
+    'composer-empty': [{ axes: main('ready') }],
+    'composer-suggestion': [{ axes: main('ready', 'placeholder') }],
+    'composer-hardware-cursor': [{ axes: main('ready', 'placeholder') }],
+    'composer-paste-single': [{ axes: main('ready', 'foreignDraft') }],
+    'composer-paste-multi': [{ axes: main('ready', 'foreignDraft') }],
+    spinner: [busy, busy, busy],
+    stream: [busy, busy, busy],
+    'stream-finish': [busy, { ...ambiguous, tracked: { foreground: 'busy', reason: 'output_growth' } }, ambiguous, settled],
+    'wrapped-answer-settle': [ambiguous, ambiguous, settled],
+    'tool-running': [busy],
+    'interrupt-replace': [busy, { axes: main('ready') }, busy, { axes: main('ready') }],
+    'composer-tasks': [{ axes: main('ready', 'empty', 'present') }],
+    'tasks-entry-focused': [{ axes: { keyboard: 'footer', foreground: 'unknown', background: 'present', draft: 'empty' } }],
+    'agent-list': [{ axes: main('ready', 'empty', 'present') }],
+    'agent-view': [{ axes: { keyboard: 'footer', foreground: 'unknown', background: 'present', draft: 'placeholder' } }],
+    'background-list': [{ axes: dialog(), routeBackground: 'present' }],
+    'background-task': [{ axes: dialog(), routeBackground: 'present' }],
+    'permission-dialog': [{ axes: dialog(), nativeTurnOpen: true }],
+    question: [{ axes: dialog(), nativeTurnOpen: true }],
+    'error-429': [{ axes: main('ready', 'placeholder') }],
+    'error-500': [{ axes: main('ready', 'placeholder') }],
+    'error-disconnect': [{ axes: main('ready', 'placeholder') }],
+  },
+};
+
+function axes({ keyboard, foreground, background, draft }: SurfaceReading): Axes {
+  return { keyboard, foreground, background, draft };
+}
+
+const root = join(import.meta.dirname, 'fixtures/frames');
+it('has expectations for every recorded Claude Code version', () => {
+  expect(readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort())
+    .toEqual(Object.keys(expected).sort());
+});
+
+for (const [version, scenarios] of Object.entries(expected)) {
+  describe(`Claude Code ${version} surface frames`, () => {
+    const folder = join(root, version);
+    it('has one recording for each scenario', () => {
+      expect(readdirSync(folder).filter(name => name.endsWith('.json')).sort())
+        .toEqual(Object.keys(scenarios).map(name => `${name}.json`).sort());
+    });
+
+    it.each(Object.entries(scenarios))('%s', (scenario, readings) => {
+      const recording = readSurfaceRecording(join(folder, `${scenario}.json`));
+      expect(recording).toMatchObject({ cliVersion: version, scenario });
+      expect(recording.frames).toHaveLength(readings.length);
+      const tracker = new SurfaceTracker(CLAUDE_SURFACE_PROFILE);
+      for (const [index, sample] of recording.frames.entries()) {
+        const expectedFrame = readings[index]!;
+        const label = `${scenario} frame ${index + 1}`;
+        expect(sample.number, label).toBe(index + 1);
+        expect(sample.rawLines, label).toHaveLength(sample.rows);
+        expect(sample.rawLines.join('\n'), label).not.toMatch(/\x1b\]|\x9d|\/(?:Users|home|var\/folders|…\/folders)\/|fixture-mock-key/i);
+        const frame = replaySurfaceFrame(recording, sample);
+        const context = { nativeTurnOpen: expectedFrame.nativeTurnOpen ?? false };
+        const reading = readSurface(frame, CLAUDE_SURFACE_PROFILE, context);
+        const tracked = tracker.observe(frame, context);
+        expect.soft(axes(reading), `${label} readSurface (${reading.reason ?? 'ready'})`).toEqual(expectedFrame.axes);
+        expect.soft(axes(tracked), `${label} SurfaceTracker (${tracked.reason ?? 'ready'})`)
+          .toEqual({ ...expectedFrame.axes, foreground: expectedFrame.tracked?.foreground ?? expectedFrame.axes.foreground });
+        if (expectedFrame.tracked) expect.soft(tracked.reason, `${label} SurfaceTracker reason`).toBe(expectedFrame.tracked.reason);
+        if (expectedFrame.routeBackground) {
+          expect.soft(inspectClaudeScreen(frame, { id: frame.terminalId, epoch: frame.epoch }, () => true).background, `${label} route`)
+            .toBe(expectedFrame.routeBackground);
+        }
+        if (scenario === 'composer-hardware-cursor') expect(frame.cursorVisible, label).toBe(true);
+      }
+    });
+  });
+}
