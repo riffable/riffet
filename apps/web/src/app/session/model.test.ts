@@ -36,17 +36,25 @@ describe('nativeDeliveryStatus for steers', () => {
   });
 
   it('does not treat parent turn output as delivery confirmation for an unreceipted steer', () => {
-    expect(nativeDeliveryStatus(steerRun({ delivery: 'preparing', stage: 'steer_waiting_boundary' }), true, true)).toBe('sending');
-    expect(nativeDeliveryStatus(steerRun({ delivery: 'input_sent', stage: 'steer_confirmation' }), true, true)).toBe('sending');
-    expect(nativeDeliveryStatus(steerRun({ delivery: 'input_sent', stage: 'steer_confirmation' }, 'running'), true, true)).toBe('sending');
+    expect(nativeDeliveryStatus(steerRun({ delivery: 'preparing', stage: 'steer_preparing' }), true, true)).toBe('sending');
+    expect(nativeDeliveryStatus(steerRun({ delivery: 'preparing', stage: 'steer_waiting_boundary' }), true, true)).toBe('waiting_boundary');
+    expect(nativeDeliveryStatus(steerRun({ delivery: 'dispatching', stage: 'steer_input' }), true, true)).toBe('sending');
+    expect(nativeDeliveryStatus(steerRun({ delivery: 'input_sent', stage: 'steer_confirmation' }, 'running'), true, true)).toBe('awaiting_receipt');
     expect(nativeDeliveryStatus(steerRun({ delivery: 'uncertain', stage: 'confirmation' }, 'interrupted'), true, true)).toBe('unconfirmed');
     expect(nativeDeliveryStatus(steerRun({ delivery: 'uncertain', stage: 'steer_stopped' }, 'interrupted'), true, true)).toBe('unconfirmed');
     expect(nativeDeliveryStatus(steerRun({ delivery: 'failed', stage: 'steer_rejected' }, 'failed'), true, true)).toBe('send_failed');
   });
 
-  it('clears the sending status once a steer is accepted or observed', () => {
-    expect(nativeDeliveryStatus(steerRun({ delivery: 'input_sent', timings: { dispatchAt: 1, inputSentAt: 2, providerAcceptedAt: 3 } }), true, true)).toBe('');
+  it('keeps waiting after the provider accepted the steer and clears on native receipt', () => {
+    expect(nativeDeliveryStatus(steerRun({ timings: { dispatchAt: 1, inputSentAt: 2, providerAcceptedAt: 3 } }), true, true)).toBe('awaiting_receipt');
+    expect(nativeDeliveryStatus(steerRun({ nativeMessageId: 'steer:1' }), true, true)).toBe('');
     expect(nativeDeliveryStatus(steerRun({ delivery: 'observed', nativeMessageId: 'steer:1', timings: { dispatchAt: 1, inputSentAt: 2, observedAt: 3 } }, 'running'), true, true)).toBe('');
+  });
+
+  it('shows a fallback on the queued run and after it enters the transcript', () => {
+    expect(nativeDeliveryStatus(steerRun({ intent: undefined, delivery: 'queued', stage: 'steer_fallback' }))).toBe('steer_fallback');
+    expect(nativeDeliveryStatus(steerRun({ intent: undefined, delivery: 'observed', stage: 'executing', timings: { fallbackAt: 1 } }, 'running'))).toBe('steer_fallback');
+    expect(nativeDeliveryStatus(steerRun({ intent: undefined, delivery: 'failed', stage: 'prepare', timings: { fallbackAt: 1 } }, 'failed'))).toBe('send_failed');
   });
 
   it('still treats same-turn output as confirmation for ordinary non-steer prompts', () => {

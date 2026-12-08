@@ -1769,6 +1769,11 @@ msgstr ""
 msgid "收起更早话题"
 msgstr ""
 
+#: src/app/session/ComposerDock.tsx
+#: src/app/session/Timeline.tsx
+msgid "改为下一条消息"
+msgstr ""
+
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
 msgstr ""
@@ -2528,6 +2533,10 @@ msgstr ""
 msgid "等待处理"
 msgstr ""
 
+#: src/app/session/Timeline.tsx
+msgid "等待当前步骤结束"
+msgstr ""
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "等待本轮结束"
 msgstr ""
@@ -2535,6 +2544,10 @@ msgstr ""
 #: src/app/session/SubagentSession.tsx
 msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
+msgstr ""
+
+#: src/app/session/Timeline.tsx
+msgid "等待送达确认"
 msgstr ""
 
 #: src/app/session/Attempts.tsx

@@ -11,6 +11,7 @@ import { attachmentPath } from '@/lib/api';
 import { formatTokens } from '@/lib/stats-format';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { Collapse } from '@/components/ui/collapse';
+import { steerFellBack } from './delivery';
 import { useHeld } from './sessionLayout';
 
 /**
@@ -243,7 +244,10 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
               <img key={id} src={attachmentPath(id, run.sessionId)} alt="" className="size-6 min-w-0 rounded-small border border-line object-cover" />
             ))}
           </span>}
-          <span className="min-w-0 flex-1 text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
+          <div className="min-w-0 flex-1">
+            <span className="block text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
+            {steerFellBack(run) && <span role="status" className="block text-2xs text-fg-3"><Trans>改为下一条消息</Trans></span>}
+          </div>
         </div>
         {(steerOn || sendOn || onEdit || onRemove) && <span className="flex shrink-0 items-center justify-end">
           {mobile ? <>

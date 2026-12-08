@@ -1769,6 +1769,11 @@ msgstr "Collapse compare"
 msgid "收起更早话题"
 msgstr "Collapse earlier topics"
 
+#: src/app/session/ComposerDock.tsx
+#: src/app/session/Timeline.tsx
+msgid "改为下一条消息"
+msgstr "Moved to the next turn"
+
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
 msgstr "Zoom in"
@@ -2528,6 +2533,10 @@ msgstr "Waiting for the previous message to be confirmed"
 msgid "等待处理"
 msgstr "Waiting"
 
+#: src/app/session/Timeline.tsx
+msgid "等待当前步骤结束"
+msgstr "Waiting for this step to finish"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "等待本轮结束"
 msgstr "Waiting for the turn to finish"
@@ -2536,6 +2545,10 @@ msgstr "Waiting for the turn to finish"
 msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
 msgstr "Waiting for confirmation"
+
+#: src/app/session/Timeline.tsx
+msgid "等待送达确认"
+msgstr "Awaiting receipt"
 
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"

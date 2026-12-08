@@ -9209,6 +9209,7 @@ msgstr "行距"
 msgid "行高"
 msgstr "行高"
 
+#: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "补充到当前任务"
 msgstr "补充到当前任务"

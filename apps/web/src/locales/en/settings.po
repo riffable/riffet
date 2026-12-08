@@ -9209,6 +9209,7 @@ msgstr "Line spacing"
 msgid "行高"
 msgstr "Row height"
 
+#: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/PreferencesSections.tsx
 msgid "补充到当前任务"
 msgstr "Add to current task"

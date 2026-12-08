@@ -2,7 +2,12 @@ import type { NativeQueue, Run, SessionControlSnapshot } from '@contracts';
 import { hasNativeInputReceipt } from '../../../../../packages/timeline/src/model';
 export { nativeTaskOutcome } from '../../../../../packages/timeline/src/failures';
 
-export type NativeDeliveryStatus = '' | 'sending' | 'resuming' | 'outcome_unknown' | 'unconfirmed' | 'task_failed' | 'send_failed' | 'stopped' | 'cancelled';
+export type NativeDeliveryStatus = '' | 'sending' | 'waiting_boundary' | 'awaiting_receipt' | 'steer_fallback' | 'resuming' | 'outcome_unknown' | 'unconfirmed' | 'task_failed' | 'send_failed' | 'stopped' | 'cancelled';
+
+export function steerFellBack(run: Run): boolean {
+  const native = run.native;
+  return Boolean(native && native.intent !== 'steer' && (native.stage === 'steer_fallback' || native.timings?.fallbackAt !== undefined));
+}
 
 /**
  * What a prompt says about its delivery. A turn stopped after the prompt arrived is the turn's
@@ -14,11 +19,20 @@ export function nativeDeliveryStatus(run: Run, stopShown = true, hasTurnOutput =
   const isSteer = native.intent === 'steer';
   const received = (!isSteer && (hasTurnOutput || run.state === 'running')) || hasNativeInputReceipt(run);
   if (native.stage === 'stop_unconfirmed') return received ? 'outcome_unknown' : 'unconfirmed';
+  if (steerFellBack(run) && !['uncertain', 'failed', 'cancelled'].includes(native.delivery)) return 'steer_fallback';
   switch (native.delivery) {
     case 'queued': return received ? '' : 'sending';
-    case 'preparing': return received ? '' : native.stage === 'resuming' ? 'resuming' : 'sending';
+    case 'preparing':
+      if (received) return '';
+      if (isSteer && native.stage === 'steer_waiting_boundary') return 'waiting_boundary';
+      return native.stage === 'resuming' ? 'resuming' : 'sending';
     case 'dispatching': return received ? '' : 'sending';
-    case 'input_sent': return received || run.state === 'completed' ? '' : 'sending';
+    case 'input_sent':
+      // RPC acceptance can precede the native echo. Keep the receipt wait on the prompt.
+      if (isSteer && native.stage === 'steer_confirmation') {
+        return native.nativeMessageId || native.timings?.observedAt !== undefined ? '' : 'awaiting_receipt';
+      }
+      return received || run.state === 'completed' ? '' : 'sending';
     case 'observed': return '';
     case 'uncertain': return received ? 'outcome_unknown' : 'unconfirmed';
     case 'failed': return received ? 'task_failed' : 'send_failed';

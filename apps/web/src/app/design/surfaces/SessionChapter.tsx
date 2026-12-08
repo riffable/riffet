@@ -5,6 +5,7 @@ import { IconFilePenLine, IconFileText, IconGitBranch, IconSearch, IconSquareTer
 import { Kbd, Spinner } from '@/components/ui/controls';
 import { Button } from '@/components/ui/button';
 import { MIN_CONTENT_WIDTH, MAX_CONTENT_WIDTH, DEFAULT_CONTENT_WIDTH } from '@/lib/content-width';
+import { QueueDock } from '@/app/session/ComposerDock';
 import { COLUMN_GUTTER_TOTAL, WIDTH_HANDLE_GAP, WIDTH_HANDLE_WIDTH } from '@/app/session/ContentWidthHandle';
 import { Markdown } from '@/app/session/Markdown';
 import { SESSION_ASIDE_MIN_WIDTH } from '@/app/session/sessionLayout';
@@ -189,6 +190,35 @@ function Prose() {
 
 const ISO = '2026-11-14T09:41:00';
 
+function SteerDelivery() {
+  const { t } = useLingui();
+  const prompt = t`把设置页的焦点顺序修一下`;
+  const sample = (id: string, native: Partial<NonNullable<Run['native']>>, state: Run['state'] = 'queued'): Run => ({
+    id, sessionId: 'design', commandId: id, prompt, state, createdAt: ISO, updatedAt: ISO,
+    native: {
+      input: { text: prompt, attachmentIds: [], context: [] }, config: { mode: 'agent' },
+      fingerprint: 'design', delivery: 'preparing', intent: 'steer', attempt: 1, configRevision: 0, ...native,
+    },
+  });
+  const fallback = sample('steer-fallback', { intent: undefined, delivery: 'queued', stage: 'steer_fallback' });
+  const messages = [
+    sample('steer-preparing', { stage: 'steer_preparing' }),
+    sample('steer-boundary', { stage: 'steer_waiting_boundary' }),
+    sample('steer-confirmation', { delivery: 'input_sent', stage: 'steer_confirmation', timings: { providerAcceptedAt: 1 } }),
+    sample('steer-observed', { delivery: 'observed', nativeMessageId: 'receipt' }, 'running'),
+    sample('steer-rejected', { delivery: 'failed', stage: 'steer_rejected' }, 'failed'),
+    sample('steer-fallback-sent', { intent: undefined, delivery: 'observed', timings: { fallbackAt: 1 } }, 'running'),
+  ];
+  return (
+    <Specimen name={t`补充到当前任务`} prop="UserMessage · QueueDock">
+      <div className="flex w-full flex-col gap-4">
+        {messages.map((run) => <UserMessage key={run.id} text={run.prompt} attachments={[]} time={ISO} run={run} footerPinned onCancelNativeRun={() => {}} />)}
+        <QueueDock runs={[fallback]} running onSteer={() => {}} onEdit={() => {}} onRemove={() => {}} />
+      </div>
+    </Specimen>
+  );
+}
+
 function Messages() {
   const { t } = useLingui();
   const resuming: Run = {
@@ -224,6 +254,7 @@ function Messages() {
         { label: t`显示时机`, cells: [<Value key="a">{t`指针停留 150 ms，触屏常显`}</Value>, <Value key="b">{t`悬停区宽 ≥ 352，接到下一回合`}</Value>] },
         { label: t`插件结果`, cells: [<Value key="a">rounded-card · bg-subtle · px 16 · py 12</Value>, <Value key="b">{t`回答页脚下方；运行中图标换为转圈`}</Value>] },
       ]} />
+      <div className="lg:col-span-2"><SteerDelivery /></div>
     </div>
   );
 }

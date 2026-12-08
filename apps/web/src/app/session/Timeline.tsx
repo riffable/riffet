@@ -20,7 +20,7 @@ import { reasoningPreview } from '../../../../../packages/timeline/src/findText'
 import { useAnswerShare } from '../marks/ShareImage';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { MessageWithMentions, unwrittenMentions } from './agentMentions';
-import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase } from './delivery';
+import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase, type NativeDeliveryStatus } from './delivery';
 import { FailureDetails } from './FailureDetails';
 import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
 import { Markdown } from './Markdown';
@@ -41,14 +41,13 @@ import { useTranscriptResources } from './transcriptResources';
 export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
 export { MergedToolRow, TaskNotificationRow, ToolContents, toolIcons, ToolMetaSlot, ToolRow, ToolTargetSlot, ToolVerbLabel, TurnTriggerBlock, useItemsDiffStats, JobRow } from './TimelineTools';
 
-/**
- * What a prompt says about its delivery. A turn stopped after the prompt arrived is the turn's
- * outcome, not the prompt's: `stopShown` false leaves 已停止 to the row that ends the turn.
- */
-export function nativeDeliveryLabel(run: Run, stopShown = true, hasTurnOutput = false): string {
-  switch (nativeDeliveryStatus(run, stopShown, hasTurnOutput)) {
+function nativeDeliveryLabel(status: NativeDeliveryStatus): string {
+  switch (status) {
     case '': return '';
     case 'sending': return i18n._(msg`发送中`);
+    case 'waiting_boundary': return i18n._(msg`等待当前步骤结束`);
+    case 'awaiting_receipt': return i18n._(msg`等待送达确认`);
+    case 'steer_fallback': return i18n._(msg`改为下一条消息`);
     case 'resuming': return i18n._(msg`恢复中`);
     case 'outcome_unknown': return i18n._(msg`暂时无法获取任务状态`);
     case 'unconfirmed': return i18n._(msg`暂时无法确认是否已发送`);
@@ -219,8 +218,9 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const taskOutcome = run ? nativeTaskOutcome(run) : undefined;
-  const indicatorOwnsSend = progressShown && run?.native?.intent !== 'steer' && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run?.native?.delivery ?? '');
-  const delivery = run?.native && !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(run, stopShown, hasTurnOutput) : '';
+  const status = run ? nativeDeliveryStatus(run, stopShown, hasTurnOutput) : '';
+  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && run?.native?.intent !== 'steer' && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run?.native?.delivery ?? '');
+  const delivery = !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(status) : '';
   const rest = useRestReveal();
   // A message that is nothing but a quote stays as it was written: there would be no bubble to hang the chip from.
   const quoted = useMemo(() => {
@@ -230,7 +230,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   }, [markdown, text]);
   const [errorOpen, setErrorOpen] = useRemembered(`delivery-error:${run?.id ?? ''}`, false);
   // While it is on its way the status says enough; the time returns once it has arrived or settled.
-  const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? ''));
+  const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? '')
+    && !(status === 'steer_fallback' && run.native?.delivery === 'observed'));
   const recovery = run ? nativeRecoveries?.[run.id] : undefined;
   const diagnostic = run?.native?.diagnostic;
   const deliveryError = !failureShown && run?.native && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown') ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
