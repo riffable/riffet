@@ -44,6 +44,8 @@ struct NewTaskView: View {
     @FocusState private var writing: Bool
     @State private var voice = ComposerVoice()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.padLayout) private var padLayout
+    @Environment(\.padScene) private var padScene
     @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -202,6 +204,7 @@ struct NewTaskView: View {
     private var contextKey: String { "\(activeServerID)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
     var body: some View {
         presentedBody
+        .focusedSceneValue(\.workbenchSend, canStart && !voice.dictating ? { Task { await start() } } : nil)
         .task {
             // The task draft tracks its unconfirmed submission; a quick chat left by an earlier version is not a task's.
             let task = workbench.drafts.draft("new")
@@ -237,27 +240,28 @@ struct NewTaskView: View {
         .readsToolDevices(toolDevices, workbench: workbench, enabled: localToolsSupported)
     }
 
+    private var modelSourceLabel: String? {
+        activeServerID.isEmpty ? nil : activeServer.map { String(localized: "来自 \($0.name)", bundle: .riffet) }
+    }
+
     private var presentedBody: some View {
         @Bindable var draft = draft
-        let modelSourceLabel: String? = activeServerID.isEmpty ? nil : activeServer.map { String(localized: "来自 \($0.name)", bundle: .riffet) }
         return pageBody.riffetTypeBoundary()
         .navigationTitle(member != nil ? "" : assistant != nil ? String(localized: "个人助理", bundle: .riffet) : String(localized: "新会话", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if assistant == nil, let project {
+            if padLayout.isTablet && !padLayout.sidebarDocked {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { padScene?.sidebarOpen.toggle() } label: { Image(systemName: "line.3.horizontal") }
+                        .accessibilityLabel(String(localized: "任务", bundle: .riffet)).accessibilityIdentifier("ipadSidebar")
+                }
+            }
+            if assistant == nil, let project, !padLayout.isTablet {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "doc") }
                         .accessibilityLabel(String(localized: "文件", bundle: .riffet))
                     NavigationLink { ProjectChangesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "arrow.triangle.branch") }
                         .accessibilityLabel(String(localized: "变更", bundle: .riffet))
                 }
-            }
-        }
-        .sheet(isPresented: $servers) {
-            ServerPickerSheet(options: homeServerOptions, selectedID: activeServerID) { selectHomeServer($0) }
-        }
-        .sheet(isPresented: $projects, onDismiss: { if browsing { browsing = false; directories = true } }) {
-            ProjectSheet(workbench: workbench, selection: project?.id, serverID: homeServerOptions.isEmpty ? nil : activeServerID, onBrowse: { browsing = true }) {
-                if let picked = $0 { pickedServerID = ""; draft.projectID = picked.id }
             }
         }
         .sheet(item: $assistantPage) { page in
@@ -272,21 +276,6 @@ struct NewTaskView: View {
             ProjectPicker(workbench: workbench, selection: $draft.projectID, serverID: activeServerID, serverName: activeServer?.isSelf == false ? activeServer?.name : nil)
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: project?.id, open: onOpenSession) }
-        .riffetPanelSheet(isPresented: $modelPanel) {
-            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loadingCatalog, error: catalogError,
-                              retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
-                              serverID: activeServerID, sourceLabel: modelSourceLabel,
-                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent,
-                                  loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
-                                  toolDevices: localToolsSupported ? toolDevices.devices : nil,
-                                  toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
-                                  toolServers: allowServers ? workbench.list.servers : [],
-                                  toolLinkedStatus: workbench.list.linkedStatus,
-                                  toolAgents: callsOffered,
-                                  allowToolServers: allowServers,
-                                  toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
-                              close: { modelPanel = false })
-        }
         .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
         .attachmentDrop(enabled: project != nil && !sending && !draft.uploading && draft.pendingCreationID == nil, picked)
@@ -297,6 +286,17 @@ struct NewTaskView: View {
             }
         } message: { Text("任务可能已创建，请先查看会话列表") }
     }
+    private var projectChoices: some View {
+        ProjectSheet(workbench: workbench, selection: project?.id, serverID: homeServerOptions.isEmpty ? nil : activeServerID, onBrowse: { browsing = true }) {
+            projects = false
+            if let picked = $0 { pickedServerID = ""; draft.projectID = picked.id }
+        }
+    }
+
+    private func finishProjectBrowse() {
+        if browsing { browsing = false; directories = true }
+    }
+
     /// The page's content: the centred composer under the brand mark, or a fresh member's conversations above a bottom composer.
     @ViewBuilder private var pageBody: some View {
         if let pageContent {
@@ -313,10 +313,15 @@ struct NewTaskView: View {
         } else {
             ZStack {
                 palette.bg.ignoresSafeArea().onTapGesture { writing = false }
+                if padLayout.isTablet && member == nil {
+                    RadialGradient(colors: [palette.accentSoft, palette.bg], center: .center,
+                                   startRadius: 0, endRadius: RiffetMetrics.readingWidth / 2)
+                        .ignoresSafeArea().allowsHitTesting(false)
+                }
                 GeometryReader { viewport in
                 ScrollView {
                     // The composer block sits at the page's vertical centre; the room above it holds the mark.
-                    NewTaskLayout(minHeight: viewport.size.height, markShown: !markHidden) {
+                    NewTaskLayout(minHeight: viewport.size.height, markShown: !markHidden, tablet: padLayout.isTablet) {
                         // Folded away while the keyboard is up or the screen is short, where the form needs the room.
                         LiveBrandMark(front: palette.fg, back: palette.accent)
                             .opacity(markHidden ? 0 : 1)
@@ -329,11 +334,14 @@ struct NewTaskView: View {
                         .padding(.horizontal, RiffetMetrics.pageInset).padding(.top, compact ? 4 : 8)
                         VStack(alignment: .leading, spacing: 0) {
                             notes.riffetTypeBoundary()
-                            (assistant != nil ? AnyView(assistantCards) : AnyView(toolCards)).padding(.top, 12).riffetTypeBoundary()
+                            if assistant != nil || !padLayout.isTablet {
+                                (assistant != nil ? AnyView(assistantCards) : AnyView(toolCards)).padding(.top, 12).riffetTypeBoundary()
+                            }
                         }
                         .padding(.horizontal, RiffetMetrics.pageInset).padding(.bottom, 24)
                     }
                     .riffetAnimation(RiffetMotion.spatial, value: markHidden)
+                    .frame(maxWidth: padLayout.isTablet ? RiffetMetrics.readingWidth : .infinity)
                     .frame(maxWidth: .infinity)
                     .background { Color.clear.contentShape(Rectangle()).onTapGesture { writing = false } }
                 }
@@ -368,6 +376,7 @@ struct NewTaskView: View {
         if setupShown {
             ConnectedSetupCard(workbench: workbench, pickProject: { writing = false; if workbench.projects.isEmpty { directories = true } else { projects = true } },
                                skip: { withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { setupSkipped = true } })
+                .riffetAdaptivePicker(isPresented: $projects, onDismiss: finishProjectBrowse) { projectChoices }
         } else {
             card
         }
@@ -412,6 +421,21 @@ struct NewTaskView: View {
                     .disabled(locked).accessibilityIdentifier("newTaskModel")
                     .accessibilityLabel(String(localized: "模型：\(NativeConfigurationSummary.configuration(catalog: catalog, profileID: draft.profileID, selection: draft.model))", bundle: .riffet))
                     .accessibilityValue(catalogStatus)
+                    .riffetAdaptivePicker(isPresented: $modelPanel, modelPanel: true) {
+                        NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loadingCatalog, error: catalogError,
+                                          retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
+                                          serverID: activeServerID, sourceLabel: modelSourceLabel,
+                                          more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent,
+                                              loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
+                                              toolDevices: localToolsSupported ? toolDevices.devices : nil,
+                                              toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
+                                              toolServers: allowServers ? workbench.list.servers : [],
+                                              toolLinkedStatus: workbench.list.linkedStatus,
+                                              toolAgents: callsOffered,
+                                              allowToolServers: allowServers,
+                                              toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
+                                          close: { modelPanel = false })
+                    }
                 Spacer(minLength: 4)
                 }
                 if draft.uploading { ProgressView().controlSize(.small).padding(.trailing, 4) }
@@ -421,7 +445,8 @@ struct NewTaskView: View {
                 }
             }.padding(.leading, Self.toolsLeading).padding(.trailing, Self.toolsTrailing).padding(.bottom, 6)
         }
-        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .background(padLayout.isTablet ? palette.groupedRow : palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .riffetFloatingShadow(visible: padLayout.isTablet)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
     /// The text field's room (`minHeight` plus its 16 above and 6 below) less the bar's insets.
@@ -440,10 +465,10 @@ struct NewTaskView: View {
     }
     /// One line above the card: the directory.
     private var slot: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: padLayout.isTablet ? .center : .leading) {
             if assistant == nil, !setupShown { projectLine.transition(.opacity) }
         }
-        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: padLayout.isTablet ? .center : .leading)
     }
     private var projectLine: some View {
         HStack(spacing: 4) {
@@ -462,6 +487,9 @@ struct NewTaskView: View {
                     .padding(.horizontal, RiffetMetrics.terminalInset).frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
                 }
                 .buttonStyle(RiffetDimPressStyle())
+                .riffetAdaptivePicker(isPresented: $servers) {
+                    ServerPickerSheet(options: homeServerOptions, selectedID: activeServerID) { selectHomeServer($0) }
+                }
                 .disabled(hasAttachments || locked)
                 .accessibilityLabel(String(localized: "服务器", bundle: .riffet))
                 .accessibilityIdentifier("newTaskServer")
@@ -485,9 +513,10 @@ struct NewTaskView: View {
                     .padding(.horizontal, RiffetMetrics.floatingGap / 2).frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
                 }
                 .buttonStyle(RiffetDimPressStyle())
+                .riffetAdaptivePicker(isPresented: $projects, onDismiss: finishProjectBrowse) { projectChoices }
                 .disabled(hasAttachments || locked).accessibilityLabel("项目").accessibilityIdentifier("newTaskProject")
             }
-            Spacer(minLength: 8)
+            if !padLayout.isTablet { Spacer(minLength: 8) }
         }.buttonStyle(RiffetDimPressStyle())
     }
     private func selectHomeServer(_ targetID: String) {
@@ -751,6 +780,7 @@ struct NewTaskView: View {
 struct NewTaskLayout: Layout {
     var minHeight: CGFloat
     var markShown: Bool
+    var tablet = false
     private func heights(_ width: CGFloat, _ subviews: Subviews) -> (anchor: CGFloat, below: CGFloat) {
         let proposal = ProposedViewSize(width: width, height: nil)
         return (subviews[1].sizeThatFits(proposal).height, subviews[2].sizeThatFits(proposal).height)
@@ -766,7 +796,8 @@ struct NewTaskLayout: Layout {
         let top = max(0, (minHeight - anchor) / 2)
         let room = top - 24
         let side = markShown && room >= 56 ? min(104, room) : 0
-        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY + (top - side) / 2), anchor: .top,
+        let markTop = tablet ? max(0, top - side - RiffetMetrics.groupGap) : (top - side) / 2
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY + markTop), anchor: .top,
                           proposal: ProposedViewSize(width: side, height: side))
         subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + top), anchor: .topLeading,
                           proposal: ProposedViewSize(width: bounds.width, height: anchor))

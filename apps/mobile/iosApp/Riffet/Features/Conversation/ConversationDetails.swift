@@ -18,12 +18,17 @@ struct ConversationDetails: View {
     let rename: () -> Void
     /// Holds an action for the conversation to run when this sheet has been dismissed.
     let afterClose: (@escaping () -> Void) -> Void
+    var embedded = false
+    var docked = false
+    var dismissPane: () -> Void = {}
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var destination: Destination?
     @State private var stopping: Item?
     @State private var memberRoute: MemberRoute?
+    @Binding var paneSubagent: ConversationSubagentRoute?
+    @State private var fullScreenSubagent: Item?
     @State private var ownSetup = AssistantSetup()
     @Environment(\.teamNavigator) private var navigator
 
@@ -71,71 +76,54 @@ struct ConversationDetails: View {
     }
 
     var body: some View {
-        let current = current
-        let items = items
-        NavigationStack {
-            RiffetList {
-                // A member's conversation: the title already names the member, so its own actions lead. 查找 alone
-                // would be a card of one cell; it joins the low-frequency bar at the end instead.
-                if let member { MemberActionBarSection(setup: memberSetup) { memberRoute = $0 } }
-                if !findJoinsActions { Section { RiffetPaneActionBar(actions: destinations) } }
-                if member == nil, let assistant { Section { AssistantSetupRows(workbench: workbench, setup: assistant) } }
-                // The one fact about this conversation a reader cannot see elsewhere: a profile change
-                // waiting for the agent to restart, else the server's informational notice.
-                if workbench.status?.profilePending?.boolValue == true {
-                    RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
-                } else if workbench.status?.noticeLevel == "info" {
-                    RiffetNotice.section(.info, workbench.status?.notice)
-                }
-                if !items.isEmpty { progress(items) }
-                if let member {
-                    MemberSessionsSection(workbench: workbench, member: member, currentID: current.id, go: { memberRoute = $0 }, open: { id in
-                        if id == current.id { dismiss() } else { close { navigator.open(id) } }
-                    })
-                }
-                Section { facts(current) }
-                if let member { MemberFactRows(workbench: workbench, member: member, setup: memberSetup, showsAgent: false) { memberRoute = $0 } }
-                Section { RiffetPaneActionBar(actions: smallActions(current) + (member.map { [memberPinAction(workbench, $0)] } ?? []) + (findJoinsActions ? destinations : [])) }
-                if let member {
-                    MemberFooterSections(workbench: workbench, member: member, showsPin: false) { close { navigator.popToRoot() } }
-                } else if workbench.list.canDeleteSessions {
-                    Section {
-                        // The server's preview of what goes with it is the confirmation, on the conversation.
-                        Button(role: .destructive) { let target = current; close { Task { await workbench.requestDeletion(target) } } } label: {
-                            SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
+        Group {
+            if embedded {
+                VStack(spacing: 0) {
+                    paneHeader
+                    Group {
+                        if let paneSubagent {
+                            paneSubagent.page(workbench: workbench)
+                                .environment(\.conversationReturnToMain, { self.paneSubagent = nil })
                         }
-                        .buttonStyle(RiffetRowPressStyle()).disabled(workbench.deletionLoading != nil)
+                        else if let memberRoute { memberPage(memberRoute) }
+                        else if let destination { destinationPage(destination) }
+                        else { detailsList }
+                    }.frame(maxHeight: .infinity).riffetTypeBoundary()
+                }
+                .fullScreenCover(item: $fullScreenSubagent) { item in
+                    NavigationStack {
+                        subagentPage(item) { fullScreenSubagent = nil }
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button(String(localized: "关闭", bundle: .riffet), systemImage: "xmark") { fullScreenSubagent = nil }
+                                }
+                            }
                     }
                 }
-            }
-            .accessibilityIdentifier("conversationInformationList")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    if let member { MemberBarTitle(workbench: workbench, member: member, status: stateLine) }
-                    else { RiffetBarTitle(title: assistant != nil ? String(localized: "个人助理", bundle: .riffet) : current.shownTitle, status: stateLine) }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel(String(localized: "关闭", bundle: .riffet))
-                }
-            }
-            .navigationDestination(item: $memberRoute) { route in
-                if let member {
-                    MemberRouteDestination(workbench: workbench, member: member, setup: memberSetup, route: route, currentID: current.id,
-                                           open: { id in if id == current.id { dismiss() } else { close { navigator.open(id) } } })
-                }
-            }
-            .navigationDestination(item: $destination) { target in
-                switch target {
-                case .files: if let project { ProjectFilesView(workbench: workbench, project: project) }
-                case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
-                case .all: allItems
+            } else {
+                NavigationStack {
+                    detailsList
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .principal) {
+                                if let member { MemberBarTitle(workbench: workbench, member: member, status: stateLine) }
+                                else { RiffetBarTitle(title: assistant != nil ? String(localized: "个人助理", bundle: .riffet) : current.shownTitle, status: stateLine) }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button { dismissDetails() } label: { Image(systemName: "xmark") }
+                                    .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
+                            }
+                        }
+                        .navigationDestination(item: $memberRoute, destination: memberPage)
+                        .navigationDestination(item: $destination, destination: destinationPage)
                 }
             }
-            .confirmationDialog(stopping.map { String(localized: "停止「\($0.name)」？", bundle: .riffet) } ?? "", isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }), titleVisibility: .visible, presenting: stopping) { item in
-                Button(String(localized: "停止", bundle: .riffet), role: .destructive) { stop(item) }
-            } message: { Text($0.warning ?? "") }
         }
+        .confirmationDialog(stopping.map { String(localized: "停止「\($0.name)」？", bundle: .riffet) } ?? "",
+                            isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+                            titleVisibility: .visible, presenting: stopping) { item in
+            Button(String(localized: "停止", bundle: .riffet), role: .destructive) { stop(item) }
+        } message: { Text($0.warning ?? "") }
         .environment(\.riffetPanelSheet, true)
         // Pages opened in here (变更, 文件) raise toasts the conversation's host would show under the sheet.
         .riffetToastHost()
@@ -145,6 +133,114 @@ struct ConversationDetails: View {
             await ownSetup.refresh(workbench.api)
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+    }
+
+    private var detailsList: some View {
+        let current = current
+        let items = items
+        return RiffetList(sidebar: embedded) {
+        if embedded {
+            Section {
+                VStack(spacing: RiffetMetrics.floatingGap) {
+                    if let member { MemberAvatarView(workbench: workbench, member: member) }
+                    else { AgentGlyph(agent: current.agentID, size: RiffetMetrics.avatar) }
+                    Text(member?.name ?? current.shownTitle).riffetFont(.barTitle, weight: .medium).lineLimit(1)
+                    Text(stateLine).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
+        }
+        // A member's conversation: the title already names the member, so its own actions lead. 查找 alone
+        // would be a card of one cell; it joins the low-frequency bar at the end instead.
+        if let member { MemberActionBarSection(setup: memberSetup) { memberRoute = $0 } }
+        if !findJoinsActions { Section { RiffetPaneActionBar(actions: destinations) } }
+        if member == nil, let assistant { Section { AssistantSetupRows(workbench: workbench, setup: assistant) } }
+        // The one fact about this conversation a reader cannot see elsewhere: a profile change
+        // waiting for the agent to restart, else the server's informational notice.
+        if workbench.status?.profilePending?.boolValue == true {
+            RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
+        } else if workbench.status?.noticeLevel == "info" {
+            RiffetNotice.section(.info, workbench.status?.notice)
+        }
+        if !items.isEmpty { progress(items) }
+        if let member {
+            MemberSessionsSection(workbench: workbench, member: member, currentID: current.id, go: { memberRoute = $0 }, open: { id in
+                if id == current.id { dismissDetails() } else { close { navigator.open(id) } }
+            })
+        }
+        Section { facts(current) }
+        if let member { MemberFactRows(workbench: workbench, member: member, setup: memberSetup, showsAgent: false) { memberRoute = $0 } }
+        Section { RiffetPaneActionBar(actions: smallActions(current) + (member.map { [memberPinAction(workbench, $0)] } ?? []) + (findJoinsActions ? destinations : [])) }
+        if let member {
+            MemberFooterSections(workbench: workbench, member: member, showsPin: false) { close { navigator.popToRoot() } }
+        } else if workbench.list.canDeleteSessions {
+            Section {
+                // The server's preview of what goes with it is the confirmation, on the conversation.
+                Button(role: .destructive) { let target = current; close { Task { await workbench.requestDeletion(target) } } } label: {
+                    SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
+                }
+                .buttonStyle(RiffetRowPressStyle()).disabled(workbench.deletionLoading != nil)
+            }
+        }
+    }
+    .accessibilityIdentifier("conversationInformationList")
+
+    }
+
+    private var paneHeader: some View {
+        HStack(spacing: 0) {
+            if destination != nil || memberRoute != nil || paneSubagent != nil {
+                Button {
+                    destination = nil; memberRoute = nil; paneSubagent = nil
+                } label: { paneIcon("chevron.left") }
+                    .accessibilityLabel(String(localized: "返回", bundle: .riffet))
+            }
+            Spacer()
+            Menu {
+                ForEach(smallActions(current)) { action in
+                    Button(action.title, systemImage: action.symbol, action: action.action)
+                }
+            } label: { paneIcon("ellipsis") }
+                .accessibilityLabel(String(localized: "更多", bundle: .riffet))
+            if !docked {
+                Button { dismissDetails() } label: { paneIcon("xmark") }
+                    .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
+            }
+        }
+        .buttonStyle(RiffetRowPressStyle())
+        .foregroundStyle(palette.fg)
+        .padding(.horizontal, RiffetMetrics.floatingGap)
+        .frame(minHeight: RiffetMetrics.hitTarget)
+    }
+
+    private func paneIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).riffetFont(.barTitle)
+            .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func memberPage(_ route: MemberRoute) -> some View {
+        if let member {
+            MemberRouteDestination(workbench: workbench, member: member, setup: memberSetup, route: route, currentID: current.id,
+                                   open: { id in if id == current.id { dismissDetails() } else { close { navigator.open(id) } } })
+        }
+    }
+
+    @ViewBuilder private func destinationPage(_ target: Destination) -> some View {
+        switch target {
+        case .files: if let project { ProjectFilesView(workbench: workbench, project: project) }
+        case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
+        case .all: allItems
+        }
+    }
+
+    @ViewBuilder private func subagentPage(_ item: Item, goBack: @escaping () -> Void) -> some View {
+        if let entry = item.subagent {
+            ConversationSubagentPage(workbench: workbench, sessionID: current.id, projectID: current.projectId,
+                                     toolCallID: entry.toolCallId, title: entry.name, parentItems: nil)
+                .environment(\.conversationReturnToMain, goBack)
+        }
     }
 
     // MARK: Destinations and actions
@@ -181,8 +277,17 @@ struct ConversationDetails: View {
     /// Closes the panel, then runs what the conversation's menu would run, once the sheet is gone: an alert
     /// or dialog asked for while it is still leaving would not appear.
     private func close(_ action: @escaping () -> Void) {
-        afterClose(action)
-        dismiss()
+        if embedded {
+            if !docked { dismissPane() }
+            action()
+        } else {
+            afterClose(action)
+            dismiss()
+        }
+    }
+
+    private func dismissDetails() {
+        if embedded { dismissPane() } else { dismiss() }
     }
 
     // MARK: Running
@@ -213,11 +318,16 @@ struct ConversationDetails: View {
             Spacer(minLength: 0)
         }
         Group {
-            if let entry = item.subagent {
-                NavigationLink {
-                    ConversationSubagentPage(workbench: workbench, sessionID: current.id, projectID: current.projectId, toolCallID: entry.toolCallId, title: entry.name, parentItems: nil)
-                        .environment(\.conversationReturnToMain, { dismiss() })
+            if let entry = item.subagent, embedded {
+                Button {
+                    if docked {
+                        paneSubagent = ConversationSubagentRoute(sessionID: current.id, projectID: current.projectId,
+                                                                 toolCallID: entry.toolCallId, title: entry.name)
+                    } else { fullScreenSubagent = item }
                 } label: { label }
+                .buttonStyle(RiffetRowPressStyle())
+            } else if item.subagent != nil {
+                NavigationLink { subagentPage(item, goBack: dismissDetails) } label: { label }
             } else { label }
         }
         .contextMenu { if item.canStop { Button(String(localized: "停止", bundle: .riffet), systemImage: "stop.circle", role: .destructive) { stopping = item } } }
@@ -243,9 +353,12 @@ struct ConversationDetails: View {
             RiffetValueRow(label: String(localized: "服务商", bundle: .riffet), value: profile)
         }
         RiffetValueRow(label: String(localized: "模型", bundle: .riffet), value: NativeConfigurationSummary.model(catalog: catalog, selection: current.model))
-        RiffetValueRow(label: String(localized: "工作模式", bundle: .riffet), value: catalog?.capabilities.modes.first { $0.id == current.mode }?.label ?? current.mode)
+        let mode = NativeConfigurationSummary.modeTitle(current.mode, label: catalog?.capabilities.modes.first { $0.id == current.mode }?.label)
+        RiffetValueRow(label: String(localized: "工作模式", bundle: .riffet), value: mode)
         if let approval = NativeConfigurationSummary.approval(status: workbench.status, agent: current.agentID, sessionApproval: current.approval) {
-            RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: catalog?.capabilities.permissions.first { $0.id == approval }?.label ?? approval)
+            let title = NativeConfigurationSummary.permissionTitle(approval, agent: current.agentID,
+                                                                   label: catalog?.capabilities.permissions.first { $0.id == approval }?.label)
+            RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: title)
         }
         if let project, !inAssistant {
             RiffetValueRow(label: String(localized: "项目", bundle: .riffet), value: project.name)

@@ -83,9 +83,10 @@ private struct TeamMemberActions: View {
     }
 }
 
-private struct TeamMemberRowLabel: View {
+struct TeamMemberRowLabel: View {
     let workbench: Workbench
     let member: AgentMember
+    var picker = false
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -94,23 +95,23 @@ private struct TeamMemberRowLabel: View {
         let session = state.session
         let unread = state.mark == .unread
         let time = session.map { sessionRowTime(SidebarModelKt.activityAt(session: $0)) } ?? ""
-        let line = secondLine(state)
+        let line = picker ? member.description_ ?? "" : secondLine(state)
         HStack(spacing: 12) {
             MemberAvatarView(workbench: workbench, member: member)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(member.name).riffetFont(unread ? .headline : .body).foregroundStyle(palette.fg).lineLimit(1).layoutPriority(1)
-                    if let project = workbench.boundProjectName(member) { Text(project).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
-                    if member.pinned?.boolValue == true { Image(systemName: "pin.fill").riffetFont(.caption).foregroundStyle(palette.fg4).accessibilityHidden(true) }
+                    if !picker, let project = workbench.boundProjectName(member) { Text(project).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
+                    if !picker, member.pinned?.boolValue == true { Image(systemName: "pin.fill").riffetFont(.caption).foregroundStyle(palette.fg4).accessibilityHidden(true) }
                     Spacer(minLength: 0)
-                    Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
+                    if !picker { Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit() }
                 }
                 // Without anything to say the name stands alone, centred on the avatar.
-                if !line.isEmpty || state.mark != .none {
+                if !line.isEmpty || !picker && state.mark != .none {
                     HStack(spacing: 8) {
                         Text(line).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
                         Spacer(minLength: 0)
-                        MemberMark(mark: state.mark)
+                        if !picker { MemberMark(mark: state.mark) }
                     }
                     .frame(minHeight: 20)
                 }
@@ -118,7 +119,7 @@ private struct TeamMemberRowLabel: View {
         }
         // design-rules: allow the task list row's insets
         .padding(.horizontal, 8).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.rowMinHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: picker ? RiffetMetrics.memberPickerRowHeight : RiffetMetrics.rowMinHeight, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([member.name, line, time].filter { !$0.isEmpty }.joined(separator: "，"))
     }
@@ -131,5 +132,51 @@ private struct TeamMemberRowLabel: View {
             return member.description_ ?? ""
         }
         return session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
+    }
+}
+
+
+/// A picker of the same member rows as the phone's team list.
+struct TeamMemberSwitcher: View {
+    let workbench: Workbench
+    let selectedID: String
+    let select: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
+    @State private var creating = false
+
+    static func height(for workbench: Workbench) -> CGFloat {
+        CGFloat(workbench.teamMembers?.count ?? 0) * RiffetMetrics.memberPickerRowHeight
+            + RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
+    }
+
+    var body: some View {
+        List {
+            ForEach(sortTeamMembers(members: workbench.teamMembers ?? [], order: workbench.settings?.teamMemberOrder), id: \.id) { member in
+                Button { choose(member.id) } label: {
+                    TeamMemberRowLabel(workbench: workbench, member: member, picker: true)
+                        .background(member.id == selectedID ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+                }
+                .buttonStyle(RiffetRowPressStyle())
+                .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.floatingGap, bottom: 0, trailing: RiffetMetrics.floatingGap))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityAddTraits(member.id == selectedID ? .isSelected : [])
+            }
+            Button { creating = true } label: {
+                Label(String(localized: "新建成员", bundle: .riffet), systemImage: "plus")
+                    .riffetFont(.body).frame(minHeight: RiffetMetrics.hitTarget)
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.pageInset, bottom: 0, trailing: RiffetMetrics.pageInset))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        }
+        .listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden).riffetSoftEdges()
+        .contentMargins(.vertical, RiffetMetrics.floatingGap, for: .scrollContent)
+        .sheet(isPresented: $creating) { NewMemberView(workbench: workbench, onCreated: choose) }
+    }
+
+    private func choose(_ id: String) {
+        dismiss()
+        select(id)
     }
 }

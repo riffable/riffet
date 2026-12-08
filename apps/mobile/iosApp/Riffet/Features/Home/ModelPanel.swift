@@ -39,6 +39,7 @@ private struct ModelPanel: View {
     /// The list already brought the current model into view for this agent and provider.
     @State private var landed: String?
     @State private var scrolled = false
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     @Environment(\.displayScale) private var scale
 
@@ -47,6 +48,10 @@ private struct ModelPanel: View {
         return groups.first(where: \.isCurrent)?.id ?? groups.first?.id
     }
     private var shown: ModelPanelGroup? { groups.first { $0.id == shownID } }
+    private var modelRowInsets: EdgeInsets? {
+        guard padLayout.isTablet else { return nil }
+        return EdgeInsets(top: 0, leading: RiffetMetrics.floatingGap, bottom: 0, trailing: RiffetMetrics.floatingGap)
+    }
     /// The models are still on their way: placeholder rows hold the list's place.
     private var placeholder: Bool { error == nil && note == nil && (shown.map { loading && $0.models.isEmpty && $0.failure == nil } ?? true) }
     private var currentModel: String? {
@@ -113,6 +118,8 @@ private struct ModelPanel: View {
                                                trailing: modelUsageLabel(group.usage?.models[model.value]), compact: true)
                     }
                     .foregroundStyle(palette.fg).disabled(!enabled || group.unavailable != nil)
+                    .accessibilityAddTraits(model.value == current ? .isSelected : [])
+                    .listRowInsets(modelRowInsets)
                     .id(model.value).accessibilityIdentifier("modelChoice.\(group.id).\(model.value)")
                 }
                 if group.models.isEmpty && group.failure == nil { Text("没有可用的模型").foregroundStyle(palette.fg2) }
@@ -121,6 +128,7 @@ private struct ModelPanel: View {
             Section {
                 ForEach(0..<RiffetPanelMetrics.placeholderRows, id: \.self) { _ in
                     ConfigurationChoiceRow(title: "model-name-placeholder", detail: nil, selected: false, compact: true)
+                        .listRowInsets(modelRowInsets)
                 }
             }
             .redacted(reason: .placeholder).accessibilityHidden(true)

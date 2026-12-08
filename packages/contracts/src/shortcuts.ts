@@ -6,7 +6,7 @@
 // all read this table; a client never writes a chord of its own beside it.
 //
 // A chord is written as a plugin writes one: modifiers joined with `+`, then the key (`Mod+Shift+P`).
-// `Mod` is ⌘ on Apple platforms and Ctrl elsewhere; `Cmd` is ⌘ only (the Mac). Keys are the US-layout
+// `Mod` is ⌘ on Apple platforms and Ctrl elsewhere; `Cmd` is ⌘ only (Apple platforms). Keys are the US-layout
 // key the physical key produces (`[`, `` ` ``, `1`), matched by `KeyboardEvent.code` on the web.
 
 /** Where a shortcut acts: the whole app, the session tabs, the open session, the files panel, or (Mac) system-wide. */
@@ -20,6 +20,7 @@ export interface ShortcutDefaults {
   web?: { apple: readonly string[]; other: readonly string[] };
   mac?: readonly string[];
   android?: readonly string[];
+  ios?: readonly string[];
 }
 
 export interface ShortcutDefinition {
@@ -39,17 +40,17 @@ const both = (...chords: string[]) => ({ apple: chords, other: chords });
 
 export const SHORTCUTS = [
   // Workbench
-  { id: 'search', scope: 'workbench', customizable: true, defaults: { web: both('Mod+K'), mac: ['Cmd+K'], android: ['Mod+K'] } },
+  { id: 'search', scope: 'workbench', customizable: true, defaults: { web: both('Mod+K'), mac: ['Cmd+K'], android: ['Mod+K'], ios: ['Cmd+K'] } },
   { id: 'commandPalette', scope: 'workbench', customizable: true, defaults: { web: both('Mod+Shift+P'), mac: ['Cmd+Shift+P'] } },
   { id: 'toggleSidebar', scope: 'workbench', customizable: true, defaults: { web: both('Mod+B'), mac: ['Cmd+B'] } },
   { id: 'toggleTerminal', scope: 'workbench', customizable: true, defaults: { web: both('Ctrl+`'), mac: ['Ctrl+`'] } },
-  { id: 'newSession', scope: 'workbench', customizable: true, defaults: { web: both('Alt+T'), mac: ['Cmd+N'], android: ['Mod+N'] } },
+  { id: 'newSession', scope: 'workbench', customizable: true, defaults: { web: both('Alt+T'), mac: ['Cmd+N'], android: ['Mod+N'], ios: ['Cmd+N'] } },
   { id: 'searchContent', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Shift+F'] } },
   { id: 'refresh', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+R'] } },
   { id: 'textBigger', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+='] } },
   { id: 'textSmaller', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+-'] } },
   { id: 'textReset', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+0'] } },
-  { id: 'toggleInspector', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+I'], android: ['Mod+I'] } },
+  { id: 'toggleInspector', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+I'], android: ['Mod+I'], ios: ['Cmd+I'] } },
   { id: 'showChanges', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+1'] } },
   { id: 'showFiles', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+2'] } },
   { id: 'inspectorFullscreen', scope: 'workbench', customizable: true, defaults: { mac: ['Cmd+Alt+F'] } },
@@ -77,8 +78,8 @@ export const SHORTCUTS = [
   { id: 'find', scope: 'session', customizable: true, defaults: { web: both('Mod+F'), mac: ['Cmd+F'] } },
   { id: 'findNext', scope: 'session', customizable: true, defaults: { mac: ['Cmd+G'] } },
   { id: 'findPrevious', scope: 'session', customizable: true, defaults: { mac: ['Cmd+Shift+G'] } },
-  { id: 'interrupt', scope: 'session', customizable: true, defaults: { mac: ['Cmd+.'], android: ['Escape'] } },
-  { id: 'send', scope: 'session', customizable: false, defaults: { android: ['Mod+Enter'] } },
+  { id: 'interrupt', scope: 'session', customizable: true, defaults: { mac: ['Cmd+.'], android: ['Escape'], ios: ['Escape'] } },
+  { id: 'send', scope: 'session', customizable: false, defaults: { android: ['Mod+Enter'], ios: ['Cmd+Enter'] } },
   { id: 'openInNewWindow', scope: 'session', customizable: true, defaults: { mac: ['Cmd+Alt+O'] } },
   // Files
   { id: 'quickOpen', scope: 'files', customizable: true, defaults: { web: both('Mod+P'), mac: ['Cmd+P'] } },

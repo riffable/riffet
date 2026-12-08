@@ -25,6 +25,7 @@ struct ConversationComposer: View {
     @State private var expandedEditor = false
     @FocusState private var focused: Bool
     @State private var voice = ComposerVoice()
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
@@ -52,7 +53,7 @@ struct ConversationComposer: View {
     }
     private var hasContent: Bool { !draft.text.isEmpty || !draft.attachments.isEmpty || !draft.references.isEmpty || !draft.pendingFiles.isEmpty }
     /// Focused or holding a draft the card grows its footer; otherwise it stays one line.
-    private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree }
+    private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree || padLayout.isTablet || modelPanel }
     /// A control snapshot is the only stop permission. Without one, the catalog and a live background task still offer it.
     private var canStopTurn: Bool {
         if let control = workbench.control { return workbench.isConnected && control.activeTurn?.canStop == true }
@@ -86,10 +87,6 @@ struct ConversationComposer: View {
         .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
         .attachmentDrop(enabled: !archived && !draft.uploading, picked)
-        .riffetPanelSheet(isPresented: $modelPanel, onDismiss: onOptionsClosed) {
-            SessionModelPanel(workbench: workbench, session: session, catalog: catalog,
-                              more: { AnyView(SessionOptionsView(workbench: workbench, session: session, focus: .settings)) }, close: { modelPanel = false })
-        }
         .sheet(isPresented: $expandedEditor) {
             NavigationStack {
                 TextEditor(text: $draft.text).riffetFont(.body).padding(12).scrollContentBackground(.hidden)
@@ -101,6 +98,10 @@ struct ConversationComposer: View {
                     }
             }.presentationDetents([.large])
         }
+        .focusedSceneValue(\.workbenchSend,
+            canSend ? { send(interrupt: false) } : nil)
+        .focusedSceneValue(\.workbenchInterrupt,
+            !busy && (canStopTurn || supportsInterrupt && workbench.backgroundSubagents > 0) ? stop : nil)
         .onChange(of: draft.text) { old, value in draft.trimMention(from: old, to: value); updateMenu(value) }
         .onChange(of: focused) { _, now in if !now { draft.dropBlankText() } }
         .onAppear { draft.dropBlankText() }
@@ -201,20 +202,28 @@ struct ConversationComposer: View {
     static let barHeight: CGFloat = RiffetMetrics.sendButton + 2 * sendEdge
     private static let toolWidth: CGFloat = 40
     private static let glyphSize: CGFloat = 20
+    private var canSend: Bool { acceptsMessages && draft.canSend && !draft.uploading && !busy && !voice.dictating }
     private var tools: some View {
         HStack(spacing: 0) {
             plusMenu
             if voiceInput { voiceToggle }
-            if holdInFooter { holdBar(height: RiffetMetrics.sendButton).padding(.horizontal, RiffetMetrics.floatingGap) } else { Spacer(minLength: 8) }
+            if holdInFooter { holdBar(height: RiffetMetrics.sendButton).padding(.horizontal, RiffetMetrics.floatingGap) } else if !padLayout.isTablet { Spacer(minLength: RiffetMetrics.floatingGap) }
             if !holdInFooter { RiffetModelLabel(title: modelName, context: contextRatio, loading: catalogLoading, failed: catalogError != nil) { modelPanel = true }
                 .accessibilityLabel(String(localized: "模型：\(modelName)", bundle: .riffet))
                 .accessibilityValue(catalogLoading ? String(localized: "正在加载", bundle: .riffet) : catalogError ?? contextRatio.map { String(localized: "上下文已用 \($0.formatted(.percent.precision(.fractionLength(0))))", bundle: .riffet) } ?? "")
                 .accessibilityHint("查看模型、参数、模式与权限").accessibilityIdentifier("modelPicker")
-                .layoutPriority(1) }
+                .layoutPriority(1)
+                .riffetAdaptivePicker(isPresented: $modelPanel, modelPanel: true, onDismiss: onOptionsClosed) {
+                    SessionModelPanel(workbench: workbench, session: session, catalog: catalog,
+                                      more: { AnyView(SessionOptionsView(workbench: workbench, session: session, focus: .settings)) },
+                                      close: { modelPanel = false })
+                }
+            }
+            if padLayout.isTablet && !holdInFooter { Spacer(minLength: RiffetMetrics.floatingGap) }
             if draft.uploading { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else if showsStop { stopButton }
             else {
-                RiffetSendButton(enabled: acceptsMessages && draft.canSend && !busy && !voice.dictating) { send(interrupt: false) }
+                RiffetSendButton(enabled: canSend) { send(interrupt: false) }
                     .accessibilityLabel(sendLabel).accessibilityIdentifier("sendMessage")
                     .contextMenu {
                         if defaultSendSteers { Button("加入队列") { send(interrupt: false, enqueue: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating) }
@@ -226,11 +235,15 @@ struct ConversationComposer: View {
             }
         }
     }
+    private func stop() {
+        Task { await workbench.perform { _ = try await workbench.store.interrupt() } }
+    }
+
     private var stopButton: some View {
         Group {
             if workbench.sendState.interrupting { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else {
-                RiffetSendButton(enabled: false, stop: true) { Task { await workbench.perform { _ = try await workbench.store.interrupt() } } }
+                RiffetSendButton(enabled: false, stop: true, action: stop)
                     .disabled(busy)
             }
         }

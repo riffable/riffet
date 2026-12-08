@@ -82,6 +82,7 @@ private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
     final class Recognizer: UIGestureRecognizer {
         private var touch: UITouch?
         private var start: CGFloat = 0
+        private var windowSize: CGSize?
         private(set) var rise: CGFloat = 0
 
         override init(target: Any?, action: Selector?) {
@@ -92,12 +93,20 @@ private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             guard touch == nil, let first = touches.first else { return }
             touch = first; start = first.location(in: nil).y; rise = 0
+            windowSize = view?.window?.bounds.size
             state = .began
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
             guard let touch, touches.contains(touch) else { return }
-            rise = start - touch.location(in: nil).y
+            let position = touch.location(in: nil).y
+            let size = view?.window?.bounds.size
+            if size != windowSize {
+                // Rotation and resizing can move the touch in window coordinates.
+                start = position + rise
+                windowSize = size
+            }
+            rise = start - position
             state = .changed
         }
 
@@ -111,7 +120,7 @@ private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
             state = .cancelled
         }
 
-        override func reset() { touch = nil; rise = 0 }
+        override func reset() { touch = nil; windowSize = nil; rise = 0 }
     }
 }
 

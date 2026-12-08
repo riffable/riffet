@@ -10,6 +10,12 @@ struct ConversationView: View {
     var assistant: AssistantSetup? = nil
     /// Set for a team member's main conversation: its avatar and name stand in the title.
     var member: AgentMember? = nil
+    @Environment(\.padLayout) private var padLayout
+    @Environment(\.padScene) private var padScene
+    @Environment(\.teamNavigator) private var teamNavigator
+    @State private var memberPicker = false
+    @State private var inlineSubagent: ConversationSubagentRoute?
+    @State private var branch: (project: String, name: String)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.palette) private var palette
     @Environment(ThemeStore.self) private var themeStore
@@ -364,6 +370,7 @@ struct ConversationView: View {
                     currentApprovalID: nil,
                     bottomInset: composerHeight,
                     topInset: topInset,
+                    anchorsAcrossResize: padLayout.isTablet || padLayout.previousWidth >= RiffetMetrics.tabletMinWidth,
                     topKey: rows.first?.key,
                     onPosition: { near, at, approval, topKey in
                         nearBottom = near; atBottom = at; approvalVisible = approval
@@ -384,18 +391,22 @@ struct ConversationView: View {
                     codeTheme: themeStore.codeTheme
                 )
                 // Under the bars: the system's soft edge fades what scrolls beneath them.
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: padLayout.isTablet ? .bottom : [.top, .bottom])
                 .environment(\.conversationReadAction, { followsTail = false; userScrolled = true })
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
                 .environment(\.conversationQuote, { quote($0, into: draft) })
                 .environment(\.conversationFeedbackActive, feedbackVisible)
                 .environment(\.conversationFindProbe, probe)
+                .environment(\.openInlineSubagent, PadLayout.canDockInspector(padLayout.width) ? { route in
+                    inlineSubagent = route
+                    padScene?.inspectorOpen = true
+                } : nil)
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(palette.bg)
         // Rows passing under the bar are blurred, fading out just below it, so the title never sits on bare prose.
-        .overlay(alignment: .top) { RiffetBarScrim() }
+        .overlay(alignment: .top) { RiffetBarScrim(extendsIntoTopSafeArea: !padLayout.isTablet) }
         .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop, height: $noticeHeight))
         .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: session.projectId))
         .modifier(ConversationFindLayer(find: workbench.store.find, state: $findState, land: landFind, topRowKey: { probe.topRowKey() }, window: findWindow, retry: resolveFind, reach: $findReach))
@@ -443,9 +454,7 @@ struct ConversationView: View {
             NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: AgentID.builtin(session.agentID))
         }
         .sheet(isPresented: $information, onDismiss: { afterDetails?(); afterDetails = nil }) {
-            ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus, supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
-                                find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true }, rename: { renameTitle = session.title; renaming = true },
-                                afterClose: { afterDetails = $0 })
+            details(session)
         }
         .sheet(isPresented: $outline) { turnOutline }
         .sheet(isPresented: $terminalResume) { TerminalResumeSheet(workbench: workbench, sessionID: sessionID) }
@@ -489,7 +498,100 @@ struct ConversationView: View {
             return nil
         }
         .toolbar(.hidden, for: .bottomBar)
-        .toolbar { conversationToolbar(session) }
+        .toolbar { if !padLayout.isTablet { conversationToolbar(session) } }
+        .toolbar(padLayout.isTablet ? .hidden : .automatic, for: .navigationBar)
+        .navigationBarBackButtonHidden(padLayout.isTablet)
+        .focusedSceneValue(\.workbenchInspector, toggleDetails)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if padLayout.isTablet || memberPicker {
+                padToolbar(session).riffetTypeBoundary()
+                    .frame(height: padLayout.isTablet ? nil : 0)
+                    .opacity(padLayout.isTablet ? 1 : 0)
+            }
+        }
+        .padding(.trailing, padLayout.inspectorDocked ? RiffetMetrics.detailsWidth : 0)
+        .overlay(alignment: .trailing) {
+            if padLayout.showsInspector {
+                ZStack(alignment: .trailing) {
+                    if !padLayout.inspectorDocked { PadScrim { padScene?.inspectorOpen = false } }
+                    details(session, embedded: true)
+                        .frame(width: RiffetMetrics.detailsWidth)
+                        .background(palette.bgSidebar.ignoresSafeArea())
+                        .modifier(PadPaneShadow(floating: !padLayout.inspectorDocked))
+                }
+            }
+        }
+        .onChange(of: padLayout.showsInspector) { _, visible in if !visible { inlineSubagent = nil } }
+    }
+
+    private func toggleDetails() {
+        if padLayout.isTablet { padScene?.inspectorOpen.toggle() } else { information.toggle() }
+    }
+
+    private func details(_ session: Session, embedded: Bool = false) -> some View {
+        ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
+                            supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
+                            find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true },
+                            rename: { renameTitle = session.title; renaming = true }, afterClose: { afterDetails = $0 },
+                            embedded: embedded, docked: embedded && padLayout.inspectorDocked,
+                            dismissPane: { padScene?.inspectorOpen = false }, paneSubagent: $inlineSubagent)
+    }
+
+    private func padToolbar(_ session: Session) -> some View {
+        let project = workbench.project(session.projectId)
+        let shownMember = member ?? workbench.member(of: session)
+        let subtitle = [project?.name, project?.worktree?.branch ?? (branch?.project == project?.id ? branch?.name : nil)]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: RiffetMetrics.floatingGap) {
+            if !padLayout.sidebarDocked {
+                padButton(String(localized: "任务", bundle: .riffet), "line.3.horizontal") { padScene?.sidebarOpen.toggle() }
+                    .accessibilityIdentifier("ipadSidebar")
+            }
+            if let member = shownMember {
+                Button { memberPicker = true } label: {
+                    MemberBarTitle(workbench: workbench, member: member)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ipadMemberSwitcher")
+                .riffetAdaptivePicker(isPresented: $memberPicker, height: TeamMemberSwitcher.height(for: workbench)) {
+                    TeamMemberSwitcher(workbench: workbench, selectedID: member.id, select: teamNavigator.switchMember)
+                }
+            } else {
+                let title = assistant == nil ? session.shownTitle : String(localized: "个人助理", bundle: .riffet)
+                RiffetBarTitle(title: title, status: subtitle.isEmpty ? nil : subtitle, alignment: .leading, weight: .medium)
+            }
+            Spacer(minLength: 0)
+            if !(shownConnection is ConnectionViewCurrent) {
+                ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
+            }
+            padButton(String(localized: "详情", bundle: .riffet), "info.circle", action: toggleDetails)
+                .accessibilityIdentifier("ipadInspector")
+                .accessibilityAddTraits(padLayout.showsInspector ? .isSelected : [])
+        }
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .padding(.leading, padLayout.sidebarDocked ? 0 : padLayout.controlInset)
+        .frame(minHeight: RiffetMetrics.hitTarget)
+        .background {
+            ZStack {
+                palette.bg
+                Rectangle().fill(RiffetBarScrim.material)
+                if shownMember != nil { palette.accentSoft }
+            }.ignoresSafeArea(edges: .top)
+        }
+        .task(id: project?.id) {
+            guard let project, project.worktree == nil, !inAssistant(session),
+                  let value = try? await workbench.apiForServer(workbench.serverOf(session.id))?.gitBranch(projectId: project.id),
+                  !Task.isCancelled else { return }
+            branch = (project.id, value.branch)
+        }
+    }
+
+    private func padButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).riffetFont(.barTitle)
+                .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                .contentShape(Rectangle())
+        }.buttonStyle(RiffetRowPressStyle()).foregroundStyle(palette.fg).accessibilityLabel(title)
     }
 
     private func transcriptRows(_ session: Session, draft: MessageDraft) -> [ConversationTranscriptList.Row] {
@@ -593,7 +695,7 @@ struct ConversationView: View {
                 : String(localized: "\(workflows) 个工作流运行中", bundle: .riffet)
             // Opens the information sheet, where the subagents and background tasks are listed.
             append("background", revision: rowRevision(agents, workflows), top: 12,
-                   content: Button { information = true } label: {
+                   content: Button { if padLayout.isTablet { padScene?.inspectorOpen = true } else { information = true } } label: {
                 HStack(spacing: 8) {
                     Circle().fill(palette.fg4).frame(width: 8, height: 8).frame(width: 18)
                     Text(label).riffetFont(.label, weight: .regular)

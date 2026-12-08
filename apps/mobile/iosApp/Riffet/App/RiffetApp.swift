@@ -58,9 +58,7 @@ struct RiffetApp: App {
         }
         // A hardware keyboard's ⌘N, and the iPad menu bar; the app has one window, so this replaces New Window.
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("新会话") { model.pendingPrompt = "" }.keyboardShortcut("n").disabled(model.workbench == nil)
-            }
+            WorkbenchCommands(model: model)
         }
     }
 
@@ -109,6 +107,39 @@ struct PrepareRiffetTask: AppIntent {
         return .result()
     }
 }
+/// The visible page offers only the actions it can currently perform.
+extension FocusedValues {
+    @Entry var workbenchSearch: (() -> Void)?
+    @Entry var workbenchInspector: (() -> Void)?
+    @Entry var workbenchSend: (() -> Void)?
+    @Entry var workbenchInterrupt: (() -> Void)?
+}
+
+private struct WorkbenchCommands: Commands {
+    let model: AppModel
+    @FocusedValue(\.workbenchSearch) private var search
+    @FocusedValue(\.workbenchInspector) private var inspector
+    @FocusedValue(\.workbenchSend) private var send
+    @FocusedValue(\.workbenchInterrupt) private var interrupt
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(String(localized: "新会话", bundle: .riffet)) { model.pendingPrompt = "" }
+                .keyboardShortcut(IOSShortcut.newSession).disabled(model.workbench == nil)
+        }
+        CommandMenu(String(localized: "会话", bundle: .riffet)) {
+            Button(String(localized: "搜索", bundle: .riffet)) { search?() }
+                .keyboardShortcut(IOSShortcut.search).disabled(search == nil)
+            Button(String(localized: "详情", bundle: .riffet)) { inspector?() }
+                .keyboardShortcut(IOSShortcut.toggleInspector).disabled(inspector == nil)
+            Button(String(localized: "发送消息", bundle: .riffet)) { send?() }
+                .keyboardShortcut(IOSShortcut.send).disabled(send == nil)
+            Button(String(localized: "停止当前任务", bundle: .riffet)) { interrupt?() }
+                .keyboardShortcut(IOSShortcut.interrupt).disabled(interrupt == nil)
+        }
+    }
+}
+
 struct RiffetShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: PrepareRiffetTask(), phrases: ["使用 \(.applicationName) 准备任务"], shortTitle: "新任务", systemImageName: "square.and.pencil") // i18n-ignore: App Shortcut phrases use a separate catalog

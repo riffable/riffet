@@ -94,6 +94,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
     var bottomInset = ConversationComposerHeight()
     /// What floats under the top bar (the find bar): rows rest below it, and still scroll beneath it.
     var topInset: CGFloat = 0
+    var anchorsAcrossResize = false
     /// Key of the oldest loaded timeline row for `rows`; echoed back by `onPosition` once that page has settled.
     var topKey: String? = nil
     /// Near bottom, at bottom, approval visible, and the settled `topKey` when near the top.
@@ -158,6 +159,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var lastRequestID: UUID?
         private var pendingAlignment: Alignment?
         private var readingAnchor: ReadingAnchor?
+        private var resizeAnchor: (id: String, topOffset: CGFloat)?
         /// The row the reader last tapped stays where it was while what they opened settles: rows
         /// that land or fold above it, heights corrected late, the next streamed row. Released when
         /// they scroll or jump.
@@ -236,6 +238,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             layout = TranscriptLayout()
             collection = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
             layout.identifier = { [weak self] path in self?.dataSource?.itemIdentifier(for: path) }
+            layout.willResize = { [weak self] in self?.captureResizeAnchor() }
             collection.backgroundColor = .clear
             collection.alwaysBounceVertical = true
             collection.keyboardDismissMode = .interactive
@@ -753,7 +756,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private static func fingerprint(_ environment: EnvironmentValues) -> String {
-            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)"
+            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)"
         }
 
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }
@@ -875,13 +878,22 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
 
         private func captureReadingAnchor() -> ReadingAnchor? {
             let visibleTop = collection.contentOffset.y + collection.adjustedContentInset.top
-            let attributes = collection.indexPathsForVisibleItems.compactMap { collection.layoutAttributesForItem(at: $0) }
+            let attributes = collection.indexPathsForVisibleItems.compactMap { layout.layoutAttributesForItem(at: $0) }
                 .filter { $0.frame.maxY > visibleTop }.sorted { $0.frame.minY < $1.frame.minY }
             for attr in attributes {
                 guard let id = dataSource.itemIdentifier(for: attr.indexPath), rowsByID[id] != nil else { continue }
                 return ReadingAnchor(id: id, distanceFromTop: attr.frame.minY - collection.contentOffset.y)
             }
             return nil
+        }
+
+        /// Capture the old visible message before UIKit invalidates positions for a new width.
+        private func captureResizeAnchor() {
+            guard configuration.anchorsAcrossResize, active, initiallyPositioned, !positioning, dataSource != nil,
+                  resizeAnchor == nil, let anchor = captureReadingAnchor() else { return }
+            detachedByUser = true
+            let top = collection.adjustedContentInset.top
+            resizeAnchor = (anchor.id, anchor.distanceFromTop - top)
         }
 
         /// Runs only after native layout. Requests have a two-stage native scroll then exact
@@ -901,6 +913,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             do {
                 positioning = true
                 defer { positioning = false }
+                if let resizeAnchor {
+                    self.resizeAnchor = nil
+                    heldRow = nil
+                    let anchor = ReadingAnchor(id: resizeAnchor.id, distanceFromTop: resizeAnchor.topOffset + collection.adjustedContentInset.top)
+                    restoredAnchor = restore(anchor)
+                    if restoredAnchor { readingAnchor = anchor }
+                }
                 if isInteracting, let anchor = readingAnchor {
                     readingAnchor = nil
                     restoredAnchor = restore(anchor)
@@ -926,7 +945,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     } else if !initiallyPositioned {
                         initiallyPositioned = true
                         if shouldFollow { startAlignment(Alignment(target: nil, anchor: .bottom)) }
-                    } else if shouldFollow {
+                    } else if shouldFollow && !restoredAnchor {
                         setOffset(maximumOffset)
                     } else {
                         // A shrinking viewport or snapshot must not leave a resting offset outside
@@ -1285,6 +1304,7 @@ final class TranscriptCell: UICollectionViewCell {
 @MainActor
 final class TranscriptLayout: UICollectionViewLayout {
     var identifier: (IndexPath) -> String? = { _ in nil }
+    var willResize: (() -> Void)?
     private static let estimate: CGFloat = 96
     private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private var frames: [UICollectionViewLayoutAttributes] = []
@@ -1309,7 +1329,11 @@ final class TranscriptLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        if newBounds.width != boundsWidth { rebuild = true; return true }
+        if newBounds.width != boundsWidth {
+            willResize?()
+            rebuild = true
+            return true
+        }
         return false
     }
 

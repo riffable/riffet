@@ -76,7 +76,7 @@ struct NativeProvidersView: View {
                     if capabilities.supportsModeSelection && capabilities.modes.count > 1 {
                         RiffetPickerRow(
                             title: String(localized: "默认工作模式", bundle: .riffet),
-                            options: capabilities.modes.map { .init(id: $0.id, title: $0.label) },
+                            options: capabilities.modes.map { .init(id: $0.id, title: NativeConfigurationSummary.modeTitle($0.id, label: $0.label)) },
                             selection: Binding(
                                 get: { resolvedDefaultMode(capabilities: capabilities) },
                                 set: { next in Task { await saveMode(next, backend: capabilities.backendId) } }
@@ -86,7 +86,8 @@ struct NativeProvidersView: View {
                     if capabilities.supportsPermissionSelection {
                         RiffetPickerRow(
                             title: String(localized: "默认权限模式", bundle: .riffet),
-                            options: [.init(id: "", title: defaultApprovalTitle(capabilities))] + capabilities.permissions.map { .init(id: $0.id, title: $0.label) },
+                            options: [.init(id: "", title: defaultApprovalTitle(capabilities))]
+                                + capabilities.permissions.map { .init(id: $0.id, title: NativeConfigurationSummary.permissionTitle($0.id, agent: capabilities.agent, label: $0.label)) },
                             selection: Binding(
                                 get: { workbench.settings?.nativeBackendDefaults?[capabilities.backendId]?.approval ?? "" },
                                 set: { next in Task { await saveApproval(next, backend: capabilities.backendId) } }
@@ -205,7 +206,8 @@ struct NativeProvidersView: View {
     private func defaultApprovalTitle(_ capabilities: NativeBackendCapabilities) -> String {
         if let id = capabilities.defaultPermission,
            let option = capabilities.permissions.first(where: { $0.id == id }) {
-            return String(localized: "默认（\(option.label)）", bundle: .riffet)
+            let title = NativeConfigurationSummary.permissionTitle(id, agent: capabilities.agent, label: option.label)
+            return String(localized: "默认（\(title)）", bundle: .riffet)
         }
         return String(localized: "沿用 CLI 默认", bundle: .riffet)
     }

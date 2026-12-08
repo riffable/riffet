@@ -22,8 +22,9 @@ struct PushedPageTabBar: ViewModifier {
 /// transition's animation instead, or the next turn of the run loop when there is none.
 struct TabBarVisibility: UIViewControllerRepresentable {
     let hidden: Bool
-    func makeUIViewController(context: Context) -> Controller { Controller(hidden: hidden) }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.update(hidden: hidden) }
+    @Environment(\.padLayout) private var padLayout
+    func makeUIViewController(context: Context) -> Controller { Controller(hidden: hidden || padLayout.isTablet) }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.update(hidden: hidden || padLayout.isTablet) }
 
     final class Controller: UIViewController {
         private var hidden: Bool

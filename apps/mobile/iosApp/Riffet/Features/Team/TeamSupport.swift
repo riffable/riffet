@@ -69,6 +69,7 @@ extension Workbench {
 final class TeamNavigator {
     var open: (String) -> Void = { _ in }
     var popToRoot: () -> Void = {}
+    var switchMember: (String) -> Void = { _ in }
 }
 
 private struct TeamNavigatorKey: EnvironmentKey { static let defaultValue = TeamNavigator() }

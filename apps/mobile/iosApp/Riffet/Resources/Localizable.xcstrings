@@ -1,6 +1,126 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "负载 %@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Load %@" } }
+      }
+    },
+    "额度不可用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quota unavailable" } }
+      }
+    },
+    "低优先级" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Low priority" } }
+      }
+    },
+    "每日剩余 %@ / %@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Daily %1$@/%2$@ left" } }
+      }
+    },
+    "剩余 %@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ left" } }
+      }
+    },
+    "剩余 %@ / %@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$@ of %2$@ left" } }
+      }
+    },
+    "额度已用完" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quota used up" } }
+      }
+    },
+    "%@ 点" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ credits" } }
+      }
+    },
+    "不限点数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unlimited credits" } }
+      }
+    },
+    "添加服务器" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Server" } }
+      }
+    },
+    "响应更快，用量更高" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Faster responses, higher usage" } }
+      }
+    },
+    "搜索" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search" } }
+      }
+    },
+    "上下文" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Context" } }
+      }
+    },
+    "执行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Execute" } }
+      }
+    },
+    "自动模式" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Auto mode" } }
+      }
+    },
+    "返回" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Back" } }
+      }
+    },
+    "用量" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Usage" } }
+      }
+    },
+    "思考" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Thinking" } }
+      }
+    },
+    "最大" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Maximum" } }
+      }
+    },
+    "下载" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloads" } }
+      }
+    },
+    "已达限额" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Limit reached" } }
+      }
+    },
+    "全部模型" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "All models" } }
+      }
+    },
+    "剩余额度" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quota left" } }
+      }
+    },
+    "这台 iPad" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This iPad" } }
+      }
+    },
     "页面" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Pages" } }

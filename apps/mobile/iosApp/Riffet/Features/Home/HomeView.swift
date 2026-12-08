@@ -26,8 +26,9 @@ struct RiffetRootView: View {
     let workbench: Workbench?
     @Environment(\.palette) private var palette
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var widthClass
-    @Environment(\.verticalSizeClass) private var heightClass
+    @State private var pad = PadScene()
+    @State private var previousWidth: CGFloat = 0
+    @State private var windowed = false
     // Scene storage, not @State, so the selected tab also survives this root
     // being rebuilt (new workbench, scene restoration). The `.tag` on each tab
     // below is load-bearing, not decoration: without tags TabView loses the
@@ -55,6 +56,7 @@ struct RiffetRootView: View {
     private var refreshedTeamNavigator: TeamNavigator {
         teamNavigator.open = { assistantPath.append(.session($0, false)) }
         teamNavigator.popToRoot = { assistantPath = [] }
+        teamNavigator.switchMember = { openMember($0) }
         return teamNavigator
     }
     /// Each tab's badge counts the waiting conversations it lists: 团队 the members', 任务 the rest.
@@ -62,18 +64,125 @@ struct RiffetRootView: View {
         guard let list = workbench?.homeList else { return nil }
         return waitingCounts(sessions: list.sessions, projects: list.projects, team: list.teamMembers != nil)
     }
-    /// A window wide and tall enough for 任务 to keep its list beside the conversation: iPad, an
-    /// unfolded iPhone Duo. The window decides, not the device, so Split View and Stage Manager
-    /// windows follow the iPhone rules once they are narrow, and a phone in landscape stays one column.
-    private var wide: Bool { widthClass == .regular && heightClass == .regular }
-    /// The session the detail column shows; the list marks it.
     private var openTaskID: String? {
-        guard wide, case let .session(id, _)? = taskPath.first else { return nil }
-        return id
+        if case let .session(id, _)? = stackTop { return id }
+        return currentTab == .assistant ? workbench?.visibleSessionID : nil
     }
+
     var body: some View {
+        GeometryReader { geometry in
+            let layout = PadLayout(width: geometry.size.width, height: geometry.size.height, previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen, windowed: windowed)
+            let floating = layout.isTablet && !layout.sidebarDocked && pad.sidebarOpen && layout.width >= previousWidth
+            @Bindable var pad = pad
+            tabs
+                .padding(.leading, layout.sidebarDocked && workbench != nil ? RiffetMetrics.sidebarWidth : 0)
+                .overlay(alignment: .leading) {
+                    if let workbench, layout.sidebarDocked || floating || pad.sidebarPicker {
+                        ZStack(alignment: .leading) {
+                            if floating { PadScrim { pad.sidebarOpen = false } }
+                            PadSidebar(workbench: workbench, sessionID: openTaskID, actions: sidebarActions,
+                                       new: { startNew() }, team: openTeam)
+                                .frame(width: RiffetMetrics.sidebarWidth)
+                                .modifier(PadPaneShadow(floating: floating))
+                                .opacity(layout.sidebarDocked || floating ? 1 : 0)
+                                .allowsHitTesting(layout.sidebarDocked || floating)
+                                .accessibilityHidden(!layout.sidebarDocked && !floating)
+                        }
+                    }
+                }
+                .background { PadWindowMeasurement { windowed = $0 }.allowsHitTesting(false) }
+                .environment(\.padLayout, layout)
+                .environment(\.padScene, pad)
+                .environment(\.teamNavigator, refreshedTeamNavigator)
+                .focusedSceneValue(\.workbenchSearch, workbench == nil ? nil : { showSearch(layout) })
+                .onChange(of: layout.width, initial: true) { _, width in
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        if width < previousWidth { pad.sidebarOpen = false }
+                        if !layout.showsInspector { pad.inspectorOpen = false }
+                        if layout.isTablet && currentTab == .settings {
+                            tabRaw = RootTab.newTask.rawValue
+                            pad.settingsOpen = true
+                        }
+                        previousWidth = width
+                    }
+                }
+                .animation(nil, value: layout.width)
+                .onChange(of: tabRaw) { _, _ in pad.inspectorOpen = false }
+                .sheet(isPresented: Binding(get: { pad.settingsOpen && layout.width >= RiffetMetrics.dockedSidebarMinWidth },
+                                            set: { if !$0 && layout.width >= RiffetMetrics.dockedSidebarMinWidth { pad.settingsOpen = false } })) {
+                    padSettings().environment(\.padLayout, layout)
+                        .frame(width: min(RiffetMetrics.settingsSheetMaxWidth, layout.width - 2 * RiffetMetrics.settingsSheetInset))
+                        .frame(height: layout.height - 2 * RiffetMetrics.settingsSheetInset)
+                        .presentationSizing(.fitted)
+                        .presentationBackground(palette.bgSubtle)
+                }
+                .fullScreenCover(isPresented: Binding(get: { pad.settingsOpen && layout.width < RiffetMetrics.dockedSidebarMinWidth },
+                                                      set: { if !$0 && layout.width < RiffetMetrics.dockedSidebarMinWidth { pad.settingsOpen = false } })) {
+                    padSettings().environment(\.padLayout, layout)
+                        .presentationBackground(palette.bgSubtle)
+                }
+        }
+    }
+
+    private func padSettings() -> some View {
+        NavigationStack { SettingsView(workbench: workbench, tablet: true) }
+    }
+
+    private func showSearch(_ layout: PadLayout) {
+        if layout.isTablet {
+            pad.search()
+        } else {
+            tabRaw = RootTab.tasks.rawValue
+            taskPath = []
+            pad.taskSearchOpen = true
+        }
+    }
+
+    private var sidebarActions: RouteAction {
+        openFromList.run = { route in
+            pad.sidebarOpen = false
+            tabRaw = RootTab.tasks.rawValue
+            openTask(route, tablet: true)
+        }
+        return openFromList
+    }
+
+    private func startNew() {
+        pad.sidebarOpen = false
+        pad.inspectorOpen = false
+        tabRaw = RootTab.newTask.rawValue
+        newPath = []
+    }
+
+    private func openTeam() {
+        pad.sidebarOpen = false
+        tabRaw = RootTab.assistant.rawValue
+        if case .member? = assistantPath.first { return }
+        guard let workbench else { return }
+        let lastMember: AgentMember?
+        if case let .session(id, _)? = assistantPath.first, let session = workbench.listedSession(id) {
+            lastMember = workbench.member(of: session)
+        } else {
+            lastMember = nil
+        }
+        if let member = lastMember ?? sortTeamMembers(members: workbench.teamMembers ?? [], order: workbench.settings?.teamMemberOrder).first {
+            openMember(member.id)
+        }
+    }
+
+    private func openMember(_ id: String) {
+        pad.inspectorOpen = false
+        tabRaw = RootTab.assistant.rawValue
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { assistantPath = [.member(id)] }
+    }
+
+    private var tabs: some View {
         let waiting = self.waiting
-        TabView(selection: tabSelection) {
+        return TabView(selection: tabSelection) {
             NavigationStack(path: $newPath) {
                 Group {
                     if let workbench {
@@ -101,26 +210,15 @@ struct RiffetRootView: View {
                 }
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
-            .environment(\.teamNavigator, refreshedTeamNavigator)
             .riffetToastHost()
             .tint(palette.accent)
             .tabItem { Image(systemName: teamTab ? "person.2" : "sparkles").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.assistant.title(team: teamTab)) }
             .tag(RootTab.assistant)
             .badge(Int(waiting?.team ?? 0))
-            // One stack in both widths: on a wide window the list moves out beside it and the stack's
-            // root becomes the empty detail, while its path, and the conversation on it, stay mounted
-            // through a fold, an unfold or a resize.
-            HStack(spacing: 0) {
-                if wide, workbench != nil {
-                    NavigationStack { taskList }
-                        .containerRelativeFrame(.horizontal) { width, _ in min(max(width * 0.32, 320), 420) }
-                    Divider().ignoresSafeArea()
-                }
-                NavigationStack(path: $taskPath) {
-                    Group { if wide, workbench != nil { TaskDetailPlaceholder() } else { taskList } }
-                        .background(TabBarVisibility(hidden: false))
-                        .navigationDestination(for: MobileRoute.self) { destination($0, splitRoot: wide && workbench != nil && $0 == taskPath.first) }
-                }
+            NavigationStack(path: $taskPath) {
+                taskList
+                    .background(TabBarVisibility(hidden: false))
+                    .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
             .tint(palette.accent)
@@ -193,32 +291,34 @@ struct RiffetRootView: View {
         if let workbench {
             // The action is refreshed each pass and handed over as the same object, so a push does not
             // count as a change to the list: a closure would, and the list body would run again.
-            let _ = openFromList.run = { openTask($0) }
-            SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, openSessionID: openTaskID, onOpen: openFromList)
+            SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions)
         } else {
             NeedsServerView().navigationTitle(RootTab.tasks.title).navigationBarTitleDisplayMode(.inline)
         }
     }
-    /// On a wide window the detail column swaps in place; a narrow one pushes.
-    private func openTask(_ route: MobileRoute) {
-        guard wide else { taskPath.append(route); return }
+    @State private var openFromPhone = RouteAction()
+    private var phoneActions: RouteAction {
+        openFromPhone.run = { openTask($0, tablet: false) }
+        return openFromPhone
+    }
+
+    private func openTask(_ route: MobileRoute, tablet: Bool) {
+        guard tablet else { taskPath.append(route); return }
+        pad.inspectorOpen = false
         guard taskPath != [route] else { return }
         var swap = Transaction()
         swap.disablesAnimations = true
         withTransaction(swap) { taskPath = [route] }
     }
-    /// `splitRoot`: the detail column's first page, with the list beside it instead of behind it.
-    @ViewBuilder private func destination(_ route: MobileRoute, splitRoot: Bool = false) -> some View {
+    @ViewBuilder private func destination(_ route: MobileRoute) -> some View {
         switch route {
         case let .session(id, attention):
             if let workbench { ConversationView(workbench: workbench, sessionID: id, focusApproval: attention).id(id)
-                .navigationBarBackButtonHidden(splitRoot)
-                // The tab bar leaves a phone's conversation; a wide window keeps its tabs in reach.
-                .background(TabBarVisibility(hidden: !wide)) }
+                .background(TabBarVisibility(hidden: true)) }
         case let .member(id):
-            if let workbench { TeamMemberPage(workbench: workbench, memberID: id).id(id).background(TabBarVisibility(hidden: !wide)) }
+            if let workbench { TeamMemberPage(workbench: workbench, memberID: id).id(id).background(TabBarVisibility(hidden: true)) }
         case let .approval(server, key):
-            if let workbench { PluginApprovalView(workbench: workbench, serverID: server, key: key).id(server + "|" + key).background(TabBarVisibility(hidden: !wide)) }
+            if let workbench { PluginApprovalView(workbench: workbench, serverID: server, key: key).id(server + "|" + key).background(TabBarVisibility(hidden: true)) }
         }
     }
     private var stackTop: MobileRoute? {
@@ -255,7 +355,7 @@ struct RiffetRootView: View {
             let draft = workbench.drafts.draft("new")
             // An empty prompt (⌘N, riffet://new) only opens the page; it leaves the draft as it was.
             if !prompt.isEmpty { draft.text = draft.text.isEmpty ? prompt : draft.text + "\n\n" + prompt }
-            tabRaw = RootTab.newTask.rawValue; newPath = []; model.pendingPrompt = nil
+            startNew(); model.pendingPrompt = nil
         }
     }
 }
@@ -289,6 +389,10 @@ struct SessionHomeView: View {
     /// The session open beside the list on a wide window.
     var openSessionID: String?
     let onOpen: RouteAction
+    let sidebar: Bool
+    @FocusState private var sidebarSearchFocused: Bool
+    @State private var sidebarSearching = false
+    @Environment(\.padScene) private var padScene
     @State private var query = ""
     @State private var scope: String?
     @State private var filter: HomeFilter
@@ -314,11 +418,12 @@ struct SessionHomeView: View {
     private var preferenceKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).home." }
     private var list: SessionListState { workbench.homeList }
 
-    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction) {
+    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false) {
         self.workbench = workbench
         self.scrollToTop = scrollToTop
         self.openSessionID = openSessionID
         self.onOpen = onOpen
+        self.sidebar = sidebar
         let key = "riffet.ios.\(workbench.baseURL.absoluteString).home."
         let defaults = UserDefaults.standard
         _scope = State(initialValue: defaults.string(forKey: key + "project"))
@@ -430,8 +535,10 @@ struct SessionHomeView: View {
         let visible = sessions
         ScrollViewReader { proxy in
             List {
-                controlsHeader.id(Self.topID)
-                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                if !sidebar {
+                    controlsHeader.id(Self.topID)
+                        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                }
                 // One ForEach over headers and sessions. List runs its content closure for every item on
                 // each pass, so the closure only picks the row's frame; what a row shows is worked out in
                 // `SessionRowLabel`, for the rows on screen (ios-performance.md §2.4).
@@ -447,7 +554,7 @@ struct SessionHomeView: View {
                             actions: rowActions
                         )
                     case let .session(session):
-                        SessionRow(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: scope == nil, actions: rowActions)
+                        SessionRow(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: scope == nil, actions: rowActions, sidebar: sidebar)
                     case let .approval(approval):
                         PluginApprovalRow(entry: approval) { rowActions.open(.approval(approval.serverId, approval.approval.key)) }
                     }
@@ -487,7 +594,8 @@ struct SessionHomeView: View {
     /// 项目 ▾ opens the project sheet; with a project picked it shows its name, highlighted.
     private var projectChip: some View {
         let picked = scopedProject
-        return RiffetChipButton(title: picked?.name ?? String(localized: "项目", bundle: .riffet), highlighted: picked != nil) { showingProjects = true }
+        let title = picked?.name ?? (sidebar ? String(localized: "全部项目", bundle: .riffet) : String(localized: "项目", bundle: .riffet))
+        return RiffetChipButton(title: title, highlighted: picked != nil) { showingProjects = true }
             .frame(maxWidth: 180).fixedSize()
             .accessibilityLabel(String(localized: "项目", bundle: .riffet)).accessibilityIdentifier("sessionProjectFilter")
     }
@@ -563,10 +671,46 @@ struct SessionHomeView: View {
         let _ = rowActions.tag = { tags = $0.tags.joined(separator: ", "); tagging = $0 }
         let _ = rowActions.toggleProject = { toggleProject($0) }
         let _ = rowActions.toggleProjectPin = { toggleProjectPin($0) }
-        renameAlertHome.alert("编辑标签", isPresented: taggingPresented) { tagActions }
+        Group {
+            if sidebar { sidebarList } else { renameAlertHome }
+        }.alert("编辑标签", isPresented: taggingPresented) { tagActions }
     }
+    private var sidebarList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if sidebarSearching {
+                HStack {
+                    TextField(String(localized: "搜索会话、项目与消息", bundle: .riffet), text: $query)
+                        .focused($sidebarSearchFocused).riffetFont(.body).submitLabel(.search)
+                    Button {
+                        query = ""; sidebarSearching = false
+                    } label: { Image(systemName: "xmark").accessibilityLabel(String(localized: "关闭", bundle: .riffet)) }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, RiffetMetrics.pageInset)
+                .frame(minHeight: RiffetMetrics.hitTarget)
+            }
+            projectChip.padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.floatingGap)
+                .riffetAdaptivePicker(isPresented: $showingProjects) {
+                    ProjectSheet(workbench: workbench, selection: scope, allLabel: String(localized: "全部项目", bundle: .riffet), serverNames: projectServerNames) { scope = $0?.id }
+                }
+            sessionList.listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden)
+                .riffetSoftEdges().scrollDismissesKeyboard(.interactively)
+        }
+        .onChange(of: padScene?.searchRequest, initial: true) { old, request in
+            guard let request, request > 0, old != request || !sidebarSearching else { return }
+            sidebarSearching = true
+            sidebarSearchFocused = true
+        }
+        .onChange(of: scope) { _, value in savePreference(value, field: "project") }
+        .onChange(of: showingProjects) { _, open in padScene?.sidebarPicker = open }
+        .alert(String(localized: "重命名", bundle: .riffet), isPresented: renamingPresented) { renameActions }
+    }
+
     private var decoratedHome: some View {
-        sessionList
+        let search = padScene.map { scene in
+            Binding(get: { scene.taskSearchOpen }, set: { scene.taskSearchOpen = $0 })
+        }
+        return sessionList
             .listStyle(.plain)
             .listRowSpacing(0)
             .scrollContentBackground(.hidden)
@@ -576,7 +720,7 @@ struct SessionHomeView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(String(localized: "任务", bundle: .riffet))
             .navigationBarTitleDisplayMode(.inline)
-            .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet))
+            .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet), isPresented: search)
             .refreshable { await workbench.refreshAndWait() }
             .toolbar { homeToolbar }
             // Connection status only shows while the list is not live.
@@ -928,10 +1072,11 @@ private struct SessionRow: View {
     let openSessionID: String?
     let showsProject: Bool
     let actions: SessionRowActions
+    var sidebar = false
 
     var body: some View {
         Button { actions.open(.session(session.id, session.state == .waiting)) } label: {
-            SessionRowLabel(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: showsProject)
+            SessionRowLabel(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: showsProject, sidebar: sidebar)
         }
         .buttonStyle(RiffetRowPressStyle(radius: 10))
         .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -995,19 +1140,24 @@ private struct SessionRowLabel: View {
     /// The session open beside the list on a wide window.
     let openSessionID: String?
     let showsProject: Bool
+    var sidebar = false
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         let time = timeText(session)
         let serverBadge = HomeServersKt.serverBadgeFor(objectId: session.id, list: workbench.homeList)
         HStack(spacing: 12) {
-            AgentAvatar(backend: session.agentID, state: avatarState(session)).environment(\.agentServer, workbench.serverOf(session.id))
+            Group {
+                if sidebar { AgentGlyph(agent: session.agentID, size: RiffetMetrics.pageInset) }
+                else { AgentAvatar(backend: session.agentID, state: avatarState(session)) }
+            }.environment(\.agentServer, workbench.serverOf(session.id))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name).riffetFont(.headline).foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
+                    Text(name).riffetFont(sidebar ? .body : .headline).foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
                     Spacer(minLength: 0)
-                    if let serverBadge {
+                    if !sidebar, let serverBadge {
                         if serverBadge.multiPeer || serverBadge.offline {
                             Text(serverBadge.offline ? "\(serverBadge.alias) · \(String(localized: "离线", bundle: .riffet))" : serverBadge.alias)
                                 .riffetFont(.caption)
@@ -1022,13 +1172,20 @@ private struct SessionRowLabel: View {
                     if openSessionID != session.id, SidebarModelKt.isDoneUnseen(session: session) {
                         RiffetStatusDot(state: .unread, size: 6).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
                     }
-                    Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
+                    if sidebar && session.state == .waiting {
+                        Text(String(localized: "等待你", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.warning)
+                    } else if sidebar && session.state.isActive {
+                        RunningArc(color: palette.accent, animated: !reduceMotion)
+                            .frame(width: RiffetMetrics.terminalInset * 2, height: RiffetMetrics.terminalInset * 2)
+                    } else {
+                        Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit().fixedSize()
+                    }
                 }
-                if let line = subtitle(session) { line.riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
+                if !sidebar, let line = subtitle(session) { line.riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.rowMinHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: sidebar ? RiffetMetrics.hitTarget : RiffetMetrics.rowMinHeight, alignment: .leading)
         .background(openSessionID == session.id ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([name, session.state.label, time].filter { !$0.isEmpty }.joined(separator: "，"))

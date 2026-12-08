@@ -10,6 +10,8 @@ struct TeamMemberPage: View {
     /// The main conversation just made, shown before the member's own `mainSessionId` arrives.
     @State private var started: String?
     @State private var panel = false
+    @State private var switcher = false
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     @Environment(\.teamNavigator) private var navigator
     @Environment(\.dismiss) private var dismiss
@@ -67,7 +69,15 @@ struct TeamMemberPage: View {
     }
 
     @ToolbarContentBuilder private func memberToolbar(_ member: AgentMember) -> some ToolbarContent {
-        ToolbarItem(placement: .principal) { MemberBarTitle(workbench: workbench, member: member) }
+        ToolbarItem(placement: .principal) {
+            if padLayout.isTablet {
+                Button { switcher = true } label: { MemberBarTitle(workbench: workbench, member: member) }
+                    .buttonStyle(.plain)
+                    .riffetAdaptivePicker(isPresented: $switcher, height: TeamMemberSwitcher.height(for: workbench)) {
+                        TeamMemberSwitcher(workbench: workbench, selectedID: member.id, select: navigator.switchMember)
+                    }
+            } else { MemberBarTitle(workbench: workbench, member: member) }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button { panel = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(String(localized: "成员信息", bundle: .riffet))
         }

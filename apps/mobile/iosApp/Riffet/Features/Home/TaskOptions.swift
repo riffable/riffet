@@ -56,6 +56,14 @@ enum NativeConfigurationSummary {
         }
         return nil
     }
+    static func permissionTitle(_ id: String, agent: String, label: String?) -> String {
+        if agent == "claude" && id == "auto" { return String(localized: "自动模式", bundle: .riffet) }
+        return label ?? id
+    }
+    static func modeTitle(_ id: String, label: String?) -> String {
+        if id == "agent" { return String(localized: "执行", bundle: .riffet) }
+        return label ?? id
+    }
     static func configuration(catalog: NativeBackendCatalogEntry?, profileID: String?, selection: String?) -> String {
         [profile(catalog: catalog, profileID: profileID), model(catalog: catalog, selection: selection)].compactMap { $0 }.joined(separator: " · ")
     }
@@ -119,7 +127,7 @@ struct NewTaskOptions: View {
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
-                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, showPermissionIcons: true) { draft.approval = $0 }
+                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, permissionAgent: catalog.agent) { draft.approval = $0 }
                     } header: { Text("权限模式") }
                 }
                 let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && agent != AgentID.chat
@@ -311,7 +319,7 @@ struct SessionOptionsView: View {
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
-                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: effectiveApproval, showPermissionIcons: true) { value in change { api in try await api.nativeSetApproval(id: session.id, approval: value) } }
+                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: effectiveApproval, permissionAgent: catalog.agent) { value in change { api in try await api.nativeSetApproval(id: session.id, approval: value) } }
                     } header: { Text("权限模式") } footer: { Text("只影响此会话；部分 Agent 会重启 CLI。") }
                     .disabled(pending || current.archivedAt != nil)
                 }
@@ -532,6 +540,7 @@ struct ConfigurationChoiceRow: View {
     var trailing: String? = nil
     /// One line in a list's standard row height (the model panel); otherwise room for a second line.
     var compact = false
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -543,9 +552,14 @@ struct ConfigurationChoiceRow: View {
                 if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let trailing { Text(trailing).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).monospacedDigit() }
-            if selected { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent).accessibilityLabel("已选择") }
-            else if trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
-        }.padding(.vertical, compact ? 0 : 4).frame(minHeight: compact ? 0 : 36).contentShape(Rectangle())
+            if !padLayout.isTablet && selected { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent).accessibilityLabel("已选择") }
+            else if !padLayout.isTablet && trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
+        }
+        .padding(.vertical, compact ? 0 : 4)
+        .padding(.horizontal, compact && padLayout.isTablet ? RiffetMetrics.floatingGap : 0)
+        .frame(minHeight: compact ? (padLayout.isTablet ? RiffetMetrics.hitTarget : 0) : 36)
+        .background(padLayout.isTablet && selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+        .contentShape(Rectangle())
     }
 }
 
@@ -553,18 +567,19 @@ private struct ConfigurationOptionPicker: View {
     let title: String
     let options: [NativeBackendOption]
     let selection: String?
-    var showPermissionIcons = false
+    var permissionAgent: String?
     let choose: (String) -> Void
     @Environment(\.palette) private var palette
     var body: some View {
         ForEach(options, id: \.id) { option in
-            if showPermissionIcons {
+            if let permissionAgent {
                 let risky = PermissionTier.of(option.id) == .full
                 Button { choose(option.id) } label: {
                     HStack(spacing: 12) {
                         PermissionIconView(mode: option.id, size: 18, color: risky ? palette.warning : palette.fg2)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(option.label).riffetFont(.body).foregroundStyle(risky ? palette.warning : palette.fg)
+                            Text(NativeConfigurationSummary.permissionTitle(option.id, agent: permissionAgent, label: option.label))
+                                .riffetFont(.body).foregroundStyle(risky ? palette.warning : palette.fg)
                             if let subtitle = option.description_, !subtitle.isEmpty {
                                 Text(subtitle).riffetFont(.caption).foregroundStyle(palette.fg3)
                             }
@@ -579,7 +594,8 @@ private struct ConfigurationOptionPicker: View {
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
                 .accessibilityIdentifier("configurationOption.\(option.id)")
             } else {
-                SettingsCheckRow(title: option.label, subtitle: option.description_, selected: selection == option.id) { choose(option.id) }
+                SettingsCheckRow(title: NativeConfigurationSummary.modeTitle(option.id, label: option.label),
+                                 subtitle: option.description_, selected: selection == option.id) { choose(option.id) }
                     .accessibilityIdentifier("configurationOption.\(option.id)")
             }
         }
@@ -616,11 +632,11 @@ struct ModelAccountUsageSummary: View {
                 let hasZeroWindow = account.windows.contains { remainingPercent(used: $0.usedPercent) <= 0 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(verbatim: "Quota left").riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
-                        Text(verbatim: "All models").riffetFont(.caption).foregroundStyle(palette.fg3)
+                        Text(String(localized: "剩余额度", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
+                        Text(String(localized: "全部模型", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
                         Spacer(minLength: 4)
                         if account.limitReached && !hasZeroWindow {
-                            Text(verbatim: "Limit reached").riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
+                            Text(String(localized: "已达限额", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
                         }
                     }
                     ForEach(Array(account.windows.enumerated()), id: \.offset) { _, window in
@@ -641,12 +657,12 @@ struct ModelAccountUsageSummary: View {
                     }
                 }
             } else {
-                let credits = accountCreditsLabel(account: account)
+                let credits = localizedUsageCredits(account)
                 HStack(spacing: 8) {
-                    Text(verbatim: "Quota left").riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
+                    Text(String(localized: "剩余额度", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg2)
                     Spacer(minLength: 8)
                     if account.limitReached {
-                        Text(verbatim: "Limit reached").riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
+                        Text(String(localized: "已达限额", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.danger)
                     } else if let credits {
                         Text(verbatim: credits).riffetFont(.caption, weight: .medium).monospacedDigit().foregroundStyle(palette.fg2)
                     }
@@ -657,17 +673,40 @@ struct ModelAccountUsageSummary: View {
     }
 }
 
-/// Exact model IDs and the shared wording are used on every phone; no provider is guessed here.
+private func localizedUsageCredits(_ account: AccountUsage) -> String? {
+    guard let credits = account.credits else { return nil }
+    if credits.unlimited { return String(localized: "不限点数", bundle: .riffet) }
+    guard let balance = credits.balance?.doubleValue else { return nil }
+    let value = formatQuotaAmount(value: balance.rounded(.towardZero))
+    return String(localized: "\(value) 点", bundle: .riffet)
+}
+
+/// Exact model IDs and the server's reported quota and load values.
 func modelUsageLabel(_ status: ModelStatus?) -> String? {
     guard let status else { return nil }
     var parts: [String] = []
-    if let quota = status.quota { parts.append(quotaLabel(quota: quota)) }
-    if let daily = status.dailyQuota {
-        parts.append(dailyQuotaLabel(quota: daily))
-        if daily.depleted { parts.append(dailyQuotaLowPriorityLabel()) }
+    if let quota = status.quota {
+        if quota.depleted {
+            parts.append(String(localized: "额度已用完", bundle: .riffet))
+        } else if let left = quota.remaining?.intValue, let limit = quota.limit?.intValue {
+            let amount = String(left), total = String(limit)
+            parts.append(String(localized: "剩余 \(amount) / \(total)", bundle: .riffet))
+        } else {
+            let value = (Double(remainingPercent(used: quota.usedPercent)) / 100)
+                .formatted(.percent.locale(AppLocalization.shared.locale))
+            parts.append(String(localized: "剩余 \(value)", bundle: .riffet))
+        }
     }
-    if quotaUnavailable(status: status) { parts.append(quotaUnavailableLabel()) }
-    if let load = status.loadPercent { parts.append("Load \(load.intValue)%") }
+    if let daily = status.dailyQuota {
+        let left = formatQuotaAmount(value: daily.remaining), limit = formatQuotaAmount(value: daily.limit)
+        parts.append(String(localized: "每日剩余 \(left) / \(limit)", bundle: .riffet))
+        if daily.depleted { parts.append(String(localized: "低优先级", bundle: .riffet)) }
+    }
+    if quotaUnavailable(status: status) { parts.append(String(localized: "额度不可用", bundle: .riffet)) }
+    if let load = status.loadPercent {
+        let value = (Double(load.intValue) / 100).formatted(.percent.locale(AppLocalization.shared.locale))
+        parts.append(String(localized: "负载 \(value)", bundle: .riffet))
+    }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
@@ -764,23 +803,25 @@ struct ModelParameterSection: View {
                     })) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: parameterTitle(param))
-                            let hint = paramHint(param: param)
+                            let hint = kind == .fast
+                                ? String(localized: "响应更快，用量更高", bundle: .riffet)
+                                : paramHint(param: param)
                             if !hint.isEmpty { Text(verbatim: hint).riffetFont(.caption).foregroundStyle(palette.fg3) }
                         }
                     }.tint(palette.primary)
                     .accessibilityIdentifier("modelParameter.\(param.id)")
                     if kind == .max && !isOn(param: param) && contextChoices(param: param).count > 1 {
                         if settingsControls {
-                            settingsChoice(param, title: "Context", choices: contextChoices(param: param).map { .init(id: $0.value, title: $0.label) })
+                            settingsChoice(param, title: String(localized: "上下文", bundle: .riffet), choices: contextChoices(param: param).map { .init(id: $0.value, title: localizedModelOption(param, $0.value)) })
                         } else {
-                        Picker("Context" as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) { ForEach(contextChoices(param: param), id: \.value) { option in Text(verbatim: option.label).tag(option.value) } }.pickerStyle(.menu)
+                        Picker(String(localized: "上下文", bundle: .riffet), selection: Binding(get: { param.value }, set: { apply(param, $0) })) { ForEach(contextChoices(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) } }.pickerStyle(.menu)
                         }
                     }
                 } else if settingsControls {
-                    settingsChoice(param, title: parameterTitle(param), choices: listValues(param: param).map { .init(id: $0.value, title: optionLabel(param: param, value: $0.value)) })
+                    settingsChoice(param, title: parameterTitle(param), choices: listValues(param: param).map { .init(id: $0.value, title: localizedModelOption(param, $0.value)) })
                 } else {
                     Picker(parameterTitle(param) as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                        ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: optionLabel(param: param, value: option.value)).tag(option.value) }
+                        ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                     }.pickerStyle(.menu).accessibilityIdentifier("modelParameter.\(param.id)")
                 }
             }
@@ -802,12 +843,18 @@ struct ModelParameterSection: View {
 }
 
 /// The parameter's name as every phone shows it: the CLI's own words for the common ones.
+private func localizedModelOption(_ param: ModelParam_, _ value: String) -> String {
+    if value == "default", paramKind(param: param) == .effort || param.id == "context" {
+        return String(localized: "默认", bundle: .riffet)
+    }
+    return optionLabel(param: param, value: value)
+}
+
 func modelParameterTitle(_ param: ModelParam_) -> String {
-    switch paramKind(param: param) {
-    case .effort: "Effort"
-    case .fast: "Fast"
-    case .max: "Max"
-    case .toggle: param.id == "thinking" ? "Thinking" : paramTitle(param: param)
+    if param.id == "context" { return String(localized: "上下文", bundle: .riffet) }
+    return switch paramKind(param: param) {
+    case .max: String(localized: "最大", bundle: .riffet)
+    case .toggle where param.id == "thinking": String(localized: "思考", bundle: .riffet)
     default: paramTitle(param: param)
     }
 }
@@ -840,16 +887,16 @@ struct ModelParameterChips: View {
             let choices = contextChoices(param: param)
             if kind == .max && !isOn(param: param) && choices.count > 1 {
                 RiffetMenuChip(title: choices.first { $0.value == param.value }?.label ?? param.value, leading: { EmptyView() }) {
-                    Picker("Context" as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                        ForEach(choices, id: \.value) { option in Text(verbatim: option.label).tag(option.value) }
+                    Picker(String(localized: "上下文", bundle: .riffet), selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
+                        ForEach(choices, id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                     }.pickerStyle(.inline)
-                }.accessibilityLabel("Context")
+                }.accessibilityLabel(String(localized: "上下文", bundle: .riffet))
             }
         } else {
-            let value = optionLabel(param: param, value: param.value)
+            let value = localizedModelOption(param, param.value)
             RiffetMenuChip(title: kind == .effort ? value : "\(modelParameterTitle(param)) \(value)", leading: { EmptyView() }) {
                 Picker(modelParameterTitle(param) as String, selection: Binding(get: { param.value }, set: { apply(param, $0) })) {
-                    ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: optionLabel(param: param, value: option.value)).tag(option.value) }
+                    ForEach(listValues(param: param), id: \.value) { option in Text(verbatim: localizedModelOption(param, option.value)).tag(option.value) }
                 }.pickerStyle(.inline)
             }
             .accessibilityLabel(modelParameterTitle(param)).accessibilityValue(value)

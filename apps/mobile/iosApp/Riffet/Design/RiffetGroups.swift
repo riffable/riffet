@@ -38,18 +38,27 @@ struct RiffetList: View {
     private let rowHeight: CGFloat
     /// In a panel sheet: no page colour, the sheet's glass shows between the groups (iOS 26).
     private let inSheet: Bool
+    private let sidebar: Bool
     @Environment(\.palette) private var palette
     @Environment(\.riffetPanelSheet) private var panelSheet
-    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, @ViewBuilder content: () -> Content) {
-        self.rowHeight = rowHeight; self.inSheet = inSheet; self.content = AnyView(content())
+    @Environment(\.padLayout) private var padLayout
+    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, @ViewBuilder content: () -> Content) {
+        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.content = AnyView(content())
     }
     var body: some View {
-        List { Group { content }.listRowBackground(palette.bgSubtle) }
+        List {
+            Group { content }
+                .listRowBackground(sidebar ? palette.groupedRow : palette.bgSubtle)
+                .listRowSeparator(sidebar || padLayout.isTablet && inSheet ? .hidden : .automatic)
+        }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
             .scrollContentBackground(.hidden)
-            .background { if !(inSheet || panelSheet) || !glassSheets { palette.bg } }
+            .background {
+                if sidebar { palette.bgSidebar }
+                else if !(inSheet || panelSheet) || !glassSheets { palette.bg }
+            }
             .environment(\.defaultMinListRowHeight, rowHeight)
     }
     private var glassSheets: Bool { if #available(iOS 26.0, *) { true } else { false } }

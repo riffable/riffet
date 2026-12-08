@@ -217,16 +217,18 @@ private struct DismissAttemptObserver: UIViewControllerRepresentable {
 struct RiffetSearchable: ViewModifier {
     @Binding var text: String
     let prompt: String
+    var isPresented: Binding<Bool>?
+    @State private var presenting = false
     func body(content: Content) -> some View {
         content
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            .searchable(text: $text, isPresented: isPresented ?? $presenting, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
             .background(SearchFold())
     }
 }
 
 extension View {
-    func riffetSearchable(text: Binding<String>, prompt: String) -> ModifiedContent<Self, RiffetSearchable> {
-        modifier(RiffetSearchable(text: text, prompt: prompt))
+    func riffetSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil) -> ModifiedContent<Self, RiffetSearchable> {
+        modifier(RiffetSearchable(text: text, prompt: prompt, isPresented: isPresented))
     }
 }
 

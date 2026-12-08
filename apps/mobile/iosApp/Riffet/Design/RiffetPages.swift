@@ -189,6 +189,56 @@ extension View {
     }
 }
 
+/// The system adapts the anchored presentation to a sheet in compact windows.
+struct RiffetAdaptivePicker<Panel: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let modelPanel: Bool
+    let height: CGFloat?
+    var onDismiss: (() -> Void)?
+    @ViewBuilder let panel: () -> Panel
+    @Environment(\.padLayout) private var layout
+    @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        let maximum = min(layout.height * RiffetPanelMetrics.fraction, RiffetMetrics.tabletPickerMaxHeight)
+        let anchoredHeight = height.map { min($0, maximum) } ?? (modelPanel ? maximum : nil)
+        let opaque = layout.isTablet || layout.windowed
+        content.popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+            Group {
+                if modelPanel {
+                    NavigationStack { panel() }
+                        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.fraction(RiffetPanelMetrics.fraction), .large])
+                        .presentationDragIndicator(.hidden)
+                        .presentationContentInteraction(.scrolls)
+                } else { panel() }
+            }
+            .frame(width: layout.isTablet ? RiffetMetrics.pickerWidth : nil,
+                   height: layout.isTablet ? anchoredHeight : nil)
+            .frame(maxHeight: layout.isTablet ? maximum : nil)
+            .background(opaque ? palette.bgPopover : .clear)
+            .presentationBackground(opaque ? AnyShapeStyle(palette.bgPopover) : AnyShapeStyle(.regularMaterial))
+            .presentationCompactAdaptation(horizontal: .sheet, vertical: .sheet)
+        }
+        .onChange(of: isPresented) { _, shown in
+            if !shown, let onDismiss {
+                Task { @MainActor in
+                    await Task.yield()
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func riffetAdaptivePicker<Panel: View>(isPresented: Binding<Bool>, modelPanel: Bool = false,
+                                        height: CGFloat? = nil, onDismiss: (() -> Void)? = nil,
+                                        @ViewBuilder panel: @escaping () -> Panel) -> ModifiedContent<Self, RiffetAdaptivePicker<Panel>> {
+        modifier(RiffetAdaptivePicker(isPresented: isPresented, modelPanel: modelPanel, height: height, onDismiss: onDismiss, panel: panel))
+    }
+}
+
 enum RiffetPanelMetrics {
     /// The panel's first height: the scope rows, about six rows of the list and the action bar.
     static let fraction: CGFloat = 0.62
@@ -262,10 +312,12 @@ struct RiffetFittedSheet<Body: View>: View {
 struct RiffetBarTitle: View {
     let title: String
     var status: String? = nil
+    var alignment: HorizontalAlignment = .center
+    var weight: Font.Weight?
     @Environment(\.palette) private var palette
     var body: some View {
-        VStack(spacing: 0) {
-            Text(title).riffetFont(.barTitle).foregroundStyle(palette.fg).lineLimit(1)
+        VStack(alignment: alignment, spacing: 0) {
+            Text(title).riffetFont(.barTitle, weight: weight).foregroundStyle(palette.fg).lineLimit(1)
             if let status, !status.isEmpty {
                 Text(status).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
             }

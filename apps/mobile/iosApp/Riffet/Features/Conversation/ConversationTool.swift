@@ -9,6 +9,23 @@ extension EnvironmentValues {
     }
 }
 
+struct ConversationSubagentRoute {
+    let sessionID: String
+    let projectID: String
+    let toolCallID: String
+    let title: String
+    var parentItems: [any TimelineItem]?
+
+    func page(workbench: Workbench) -> ConversationSubagentPage {
+        ConversationSubagentPage(workbench: workbench, sessionID: sessionID, projectID: projectID,
+                                 toolCallID: toolCallID, title: title, parentItems: parentItems)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var openInlineSubagent: ((ConversationSubagentRoute) -> Void)? = nil
+}
+
 struct ConversationTool: View {
     let item: TimelineItemTool
     let workbench: Workbench
@@ -18,6 +35,7 @@ struct ConversationTool: View {
     @State private var expanded: Bool?
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
+    @Environment(\.openInlineSubagent) private var openInlineSubagent
     @Environment(\.conversationDisclosureState) private var disclosureState
     private var presentation: ToolPresentation { ConversationToolPresentations.value(item: item, root: workbench.projectRoot(projectID), stale: !active) }
     private var isExpanded: Bool {
@@ -57,9 +75,18 @@ struct ConversationTool: View {
         }
         return HStack(spacing: 8) {
             if tool.opensSubagent {
-                NavigationLink { ConversationSubagentPage(workbench: workbench, sessionID: item.event.sessionId, projectID: projectID, toolCallID: tool.id, title: tool.title, parentItems: parentItems) } label: {
-                    ConversationToolHeader(tool: tool, activityStats: stats)
-                }.accessibilityIdentifier("tool.\(tool.id)")
+                let route = ConversationSubagentRoute(sessionID: item.event.sessionId, projectID: projectID, toolCallID: tool.id,
+                                                      title: tool.title, parentItems: parentItems)
+                if let openInlineSubagent {
+                    Button { openInlineSubagent(route) } label: {
+                        ConversationToolHeader(tool: tool, activityStats: stats)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("tool.\(tool.id)")
+                } else {
+                    NavigationLink { route.page(workbench: workbench) } label: { ConversationToolHeader(tool: tool, activityStats: stats) }
+                        .accessibilityIdentifier("tool.\(tool.id)")
+                }
             } else {
                 Button { readAction(); isExpanded.toggle() } label: {
                     ConversationToolHeader(tool: tool, chevronExpanded: isExpanded, activityStats: stats)

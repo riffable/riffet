@@ -143,6 +143,12 @@ enum RiffetMetrics {
     static let smallWindowApprovalButtonMinWidth: CGFloat = 64
     // END GENERATED metrics
     // The iPhone's own: not part of the shared style.
+    /// Tablet settings cover and tablet member switcher.
+    static let settingsCoverTitleSize: CGFloat = 20
+    static let settingsCoverAvatar: CGFloat = 64
+    static let memberPickerRowHeight: CGFloat = 64
+    static let tabletPickerMaxHeight: CGFloat = 448
+    static let windowControlsInset: CGFloat = 68 // design-rules: allow clearance for native iPad window controls
     static let rowMinHeight: CGFloat = 68
     static let avatar: CGFloat = 44
     static let chipHeight: CGFloat = 34
@@ -206,9 +212,10 @@ struct SettledSize: ViewModifier {
 
 extension View {
     /// The floating material: Liquid Glass on iOS 26, a thin material with a soft lift before it.
-    @ViewBuilder func riffetGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+    @ViewBuilder func riffetGlass<S: Shape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
-            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            let glass = Glass.regular.tint(tint)
+            glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             background(.regularMaterial, in: shape)
                 .overlay(shape.stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
@@ -217,8 +224,8 @@ extension View {
     }
 
     /// The one drop shadow: under what floats over the page (a toast, the glass before iOS 26).
-    func riffetFloatingShadow() -> some View {
-        shadow(color: .black.opacity(RiffetMetrics.floatingShadowOpacity), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
+    func riffetFloatingShadow(visible: Bool = true) -> some View {
+        shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity : 0), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
     }
 
     /// The soft scroll edge under a bar (iOS 26); earlier systems keep their default edge.
@@ -238,14 +245,17 @@ extension View {
 /// the page still shows through. The system's soft scroll edge alone is too faint for that, so every
 /// top-level scrolling page (conversation, tasks, settings) adds this one.
 struct RiffetBarScrim: View {
+    static let material = Material.ultraThin
+    var extendsIntoTopSafeArea = true
+
     var body: some View {
         // Zero high at the safe area's top edge; the blur below it extends up through the bars.
         Color.clear.frame(height: 20)
             .background {
-                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Self.material)
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: .top)
+                    .ignoresSafeArea(edges: extendsIntoTopSafeArea ? .top : [])
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .allowsHitTesting(false).accessibilityHidden(true)
@@ -501,7 +511,7 @@ struct AgentAvatar: View {
     }
 }
 
-private struct RunningArc: View {
+struct RunningArc: View {
     let color: Color
     let animated: Bool
     @State private var turning = false
@@ -622,20 +632,28 @@ struct RiffetSendButton: View {
         }
         .buttonStyle(RiffetDimPressStyle())
         .disabled(!enabled && !stop)
-        // A hardware keyboard (iPad, Duo) sends with ⌘↩; Return itself stays a new line.
-        .keyboardShortcut(stop ? nil : KeyboardShortcut(.return, modifiers: .command))
     }
 }
 
 extension View {
     /// The composer card: a glass island over the page. What passes behind it is frosted inside the
     /// card only, so the input stays legible while the page keeps showing around and below it.
-    @ViewBuilder func riffetComposerSurface() -> some View {
+    func riffetComposerSurface() -> some View {
+        modifier(RiffetComposerSurface())
+    }
+}
+
+private struct RiffetComposerSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
-            background(.ultraThinMaterial, in: shape).riffetGlass(in: shape)
+            content.background(.ultraThinMaterial, in: shape)
+                .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated : nil)
         } else {
-            riffetGlass(in: shape)
+            content.riffetGlass(in: shape)
         }
     }
 }

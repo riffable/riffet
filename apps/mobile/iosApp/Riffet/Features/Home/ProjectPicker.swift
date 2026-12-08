@@ -24,6 +24,7 @@ struct ProjectSheet: View {
     var serverNames: [String: String] = [:]
     var onBrowse: (() -> Void)?
     let onSelect: (Project?) -> Void
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
     @State private var query = ""
@@ -55,11 +56,11 @@ struct ProjectSheet: View {
                     plainRow { Label("选择其他目录…", systemImage: "folder.badge.plus").riffetFont(.body).foregroundStyle(palette.fg) } action: { onBrowse(); dismiss() }
                 }
                 if query.isEmpty, let allLabel {
-                    plainRow { Text(allLabel).riffetFont(.body).foregroundStyle(palette.fg); Spacer(minLength: 8); check(selection == nil) } action: { choose(nil) }
+                    plainRow(selected: selection == nil) { Text(allLabel).riffetFont(.body).foregroundStyle(palette.fg); Spacer(minLength: 8); check(selection == nil) } action: { choose(nil) }
                 }
                 ForEach(rows, id: \.project.id) { row in
                     let project = row.project
-                    plainRow {
+                    plainRow(selected: project.id == selection) {
                         if row.nested { Image(systemName: "arrow.triangle.branch").riffetFont(.caption).foregroundStyle(palette.fg3).padding(.leading, 16) }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.nested ? (project.worktree?.branch ?? project.name) : project.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
@@ -82,12 +83,14 @@ struct ProjectSheet: View {
     }
     private func choose(_ project: Project?) { onSelect(project); dismiss() }
     @ViewBuilder private func check(_ shown: Bool) -> some View {
-        if shown { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent) }
+        if shown && !padLayout.isTablet { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent) }
     }
-    private func plainRow<Content: View>(@ViewBuilder _ content: () -> Content, action: @escaping () -> Void) -> some View {
+    private func plainRow<Content: View>(selected: Bool = false, @ViewBuilder _ content: () -> Content, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10, content: content).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(padLayout.isTablet && selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .buttonStyle(RiffetRowPressStyle(radius: 10))
         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }

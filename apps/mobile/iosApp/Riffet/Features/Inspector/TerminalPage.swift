@@ -1,3 +1,4 @@
+import GameController
 import Observation
 import os
 import SwiftTerm
@@ -504,10 +505,25 @@ final class RemoteTerminalView: SwiftTerm.TerminalView, UIDropInteractionDelegat
     /// Pasted text goes to the server, which applies bracketed paste; it never passes through `send`.
     var onTextPaste: ((String) -> Void)?
     var onDrop: (([NSItemProvider]) -> Void)?
+    private var softwareAccessory: UIView?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
+        softwareAccessory = inputAccessoryView
         addInteraction(UIDropInteraction(delegate: self))
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(updateKeyboardTools), name: .GCKeyboardDidConnect, object: nil)
+        notifications.addObserver(self, selector: #selector(updateKeyboardTools), name: .GCKeyboardDidDisconnect, object: nil)
+        updateKeyboardTools()
     }
+
+    @objc private func updateKeyboardTools() {
+        let accessory = GCKeyboard.coalesced == nil ? softwareAccessory : nil
+        guard inputAccessoryView !== accessory else { return }
+        inputAccessoryView = accessory
+        if isFirstResponder { reloadInputViews() }
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func paste(_ sender: Any?) {
         guard inputAllowed else { return }
