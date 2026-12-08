@@ -201,6 +201,21 @@ describe('fetchGatewayModels reasoning levels', () => {
     ]);
   });
 
+  it('shows a declared fixed default when the ladder is empty (TRAE Seed-Code)', async () => {
+    respond({ data: [{ id: 'seed-code-ultrafast', supported_reasoning_levels: [], default_reasoning_level: 'high' }] });
+    expect(await fetchGatewayModels({ baseUrl: 'https://gw.example.com', reasoningLevels: true })).toEqual([
+      {
+        value: 'seed-code-ultrafast',
+        name: 'seed-code-ultrafast',
+        configOptions: [{
+          id: 'effort', name: 'Reasoning effort', category: 'thought_level', type: 'select',
+          currentValue: 'high',
+          options: [{ value: 'high', name: 'high' }],
+        }],
+      },
+    ]);
+  });
+
   it('falls back to the first level when the declared default is not offered', async () => {
     respond({ data: [{ id: 'odd', supported_reasoning_levels: ['medium'], default_reasoning_level: 'high' }] });
     const [model] = await fetchGatewayModels({ baseUrl: 'https://gw.example.com', reasoningLevels: true });

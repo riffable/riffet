@@ -38,7 +38,10 @@ fun paramsFromOptions(options: JsonElement?): List<ModelParam> =
             val value = str(item["value"]) ?: return@mapNotNull null
             ModelParamOption(value = value, label = cleanLabel(str(item["name"]) ?: value))
         }
-        if (choices.size < 2) return@mapNotNull null
+        // Keep a single fixed effort (empty ladder + declared default) visible, mirroring
+        // riffet.ui.pickers.paramsFromOptions; other one-choice selects stay out of projection.
+        val effortDimension = id == "effort" || category == "thought_level"
+        if (choices.size < 2 && !(choices.size == 1 && effortDimension)) return@mapNotNull null
         ModelParam(
             id = id,
             name = cleanLabel(str(option["name"]) ?: id),

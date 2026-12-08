@@ -30,7 +30,12 @@ export function paramsFromOptions(options: unknown): ModelParam[] {
     const category = str(option.category);
     if (!id || !category || !PARAM_CATEGORIES.has(category) || option.type !== 'select') return [];
     const choices = records(option.options).flatMap((item) => (str(item.value) ? [{ value: str(item.value)!, label: cleanLabel(str(item.name) ?? str(item.value)!) }] : []));
-    if (choices.length < 2) return [];
+    // A provider-fixed effort with one declared value (an empty ladder plus a default level) is
+    // still shown so the picker states the model's reasoning level. Other one-choice selects
+    // (e.g. a catalog that only permits Fast=false) stay hidden; catalogSelection still carries
+    // their value for the wire.
+    const effortDimension = id === 'effort' || category === 'thought_level';
+    if (choices.length < 2 && !(choices.length === 1 && effortDimension)) return [];
     return [{ id, name: cleanLabel(str(option.name) ?? id), category, value: str(option.currentValue) ?? choices[0]!.value, options: choices, ...(str(option.description) ? { description: str(option.description) } : {}) }];
   });
 }

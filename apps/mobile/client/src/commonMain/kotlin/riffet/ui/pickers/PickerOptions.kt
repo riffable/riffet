@@ -69,7 +69,9 @@ private val PARAM_CATEGORIES = setOf("thought_level", "model_config")
  * `paramsFromOptions`: the visible parameters a model's config options describe.
  *
  * A `select` with fewer than two usable choices is not a choice, so it is left out rather than
- * rendered as a control with one value.
+ * rendered as a control with one value — except an effort dimension whose catalog publishes no
+ * ladder but a fixed default level (TRAE's Seed-Code family): that single value is shown so the
+ * picker states the level the model runs at.
  */
 fun paramsFromOptions(options: List<ModelConfigOption>): List<ModelParam> = options.mapNotNull { option ->
     val category = option.category
@@ -79,7 +81,8 @@ fun paramsFromOptions(options: List<ModelConfigOption>): List<ModelParam> = opti
     val choices = option.options.mapNotNull { item ->
         item.value.takeIf { it.isNotEmpty() }?.let { ModelParamOption(it, cleanLabel(item.name.ifEmpty { it })) }
     }
-    if (choices.size < 2) return@mapNotNull null
+    val effortDimension = option.id == "effort" || category == "thought_level"
+    if (choices.size < 2 && !(choices.size == 1 && effortDimension)) return@mapNotNull null
     ModelParam(
         id = option.id,
         name = cleanLabel(option.name.ifEmpty { option.id }),

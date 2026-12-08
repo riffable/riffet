@@ -425,7 +425,7 @@ TRAE CLI 的 Max 是同一模型的后端变体，不是新模型，也不是 Co
 
 选择 Agent/Plan 时，`collaborationMode.settings.reasoning_effort` 与顶层 `effort` 一起传递；原生模式设置会覆盖顶层思考强度，省略此字段会把已选的强度清空。真实 CLI 0.210.1 的隔离 runtime 验证已确认 Max 创建、Standard / Max / 无 Max 模型切换、思考强度设置与清除、Plan 及只读权限均正确生效；该验证没有发起模型回合。
 
-思考强度仍使用目录现有的 `supportedReasoningEfforts` / `defaultReasoningEffort`。本次实测的九个 Max 模型，两种变体的思考选项相同；协议允许按变体分别声明选项，若后续出现差异，需要再扩展按变体切换思考目录的逻辑。
+思考强度仍使用目录现有的 `supportedReasoningEfforts` / `defaultReasoningEffort`。有档位时发布可选 ladder；档位为空但声明了 `defaultReasoningEffort` 时（2026-12 实测 Seed-Code、Seed-Code-UltraFast、Seed-2.1-Pro/Turbo、Seed-Evolving 均为 `supported_reasoning_levels: []` + 默认 `high`，Seed-Code 连默认也没有），Riffet 发布只含该默认值的固定 Effort 项，各端把单值 effort 作为只读档位显示；两者都没有时不发布 Effort。本次实测的九个 Max 模型，两种变体的思考选项相同；协议允许按变体分别声明选项，若后续出现差异，需要再扩展按变体切换思考目录的逻辑。
 
 ## 13. 运行时钩子（2026-10-22）
 

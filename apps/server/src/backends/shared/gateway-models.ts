@@ -160,7 +160,17 @@ function entries(body: unknown): unknown[] {
  */
 export function effortOption(levels: readonly string[], declaredDefault?: string): ModelInfo['configOptions'][number] | undefined {
   const unique = [...new Set(levels.filter(level => typeof level === 'string' && level.trim()).map(level => level.trim()))];
-  if (!unique.length) return undefined;
+  if (!unique.length) {
+    // An empty ladder with a declared default is a provider-fixed level (TRAE's Seed-Code family
+    // reports `supported_reasoning_levels: []` plus `default_reasoning_level: high`): show that
+    // level instead of hiding the effort dimension. With no default there is nothing to show.
+    const fixed = declaredDefault?.trim();
+    return fixed ? {
+      id: 'effort', name: 'Reasoning effort', category: 'thought_level', type: 'select',
+      currentValue: fixed,
+      options: [{ value: fixed, name: fixed }],
+    } : undefined;
+  }
   const currentValue = declaredDefault && unique.includes(declaredDefault) ? declaredDefault : unique[0]!;
   return {
     id: 'effort', name: 'Reasoning effort', category: 'thought_level', type: 'select',
