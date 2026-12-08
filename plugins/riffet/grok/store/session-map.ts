@@ -47,7 +47,7 @@ export interface MapEnv {
   onReopen(turn: TurnState): void;
 }
 
-const STATUS: Record<GrokTurnOutcome['end'], AgentTurnStatus> = { completed: 'completed', cancelled: 'cancelled', failed: 'failed' };
+const STATUS: Record<GrokTurnOutcome['end'], AgentTurnStatus> = { completed: 'completed', cancelled: 'cancelled', failed: 'failed', interrupted: 'interrupted' };
 
 export function outcomeEnd(outcome: GrokTurnOutcome): TurnEnd {
   return { status: STATUS[outcome.end], at: outcome.at, ...(outcome.error ? { error: outcome.error } : {}) };

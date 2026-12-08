@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
@@ -199,9 +199,9 @@ export class TurnLog implements GrokTurnOutcomes {
     ];
     const temporary = `${this.path}.${randomUUID()}.tmp`;
     writeFileSync(temporary, records.map(record => `${JSON.stringify(record)}\n`).join(''), { mode: 0o600 });
-    writeFileSync(this.path, readFileSync(temporary));
+    // Replaced by rename: a crash leaves the old log or the new one, never a truncated one.
+    renameSync(temporary, this.path);
     this.lines = records.length;
-    void rm(temporary, { force: true });
   }
 
   private write(record: TurnRecord): void {

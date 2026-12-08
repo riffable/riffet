@@ -45,7 +45,8 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
   changed(hub, runtime);
   if (!ended) throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Grok Build has not confirmed that the turn stopped', 409);
   const turnId = open?.promptId;
-  if (ended.end === 'cancelled') return confirm({ kind: 'interrupted', ...(turnId ? { turnId } : {}), nativeSessionId: sid });
+  // The CLI exiting under the key ends the turn too (`interrupted`), as the stop asked.
+  if (ended.end === 'cancelled' || ended.end === 'interrupted') return confirm({ kind: 'interrupted', ...(turnId ? { turnId } : {}), nativeSessionId: sid });
   return confirm({
     kind: 'already_ended', ...(turnId ? { turnId } : {}), nativeSessionId: sid, status: ended.end,
     ...('error' in ended && ended.error ? { error: ended.error } : {}),

@@ -7,7 +7,8 @@
  */
 export type GrokTurnId = string;
 
-export type GrokTurnEnd = 'completed' | 'cancelled' | 'failed';
+/** `interrupted`: the CLI went away mid-turn (its terminal exited), which no hook reports. */
+export type GrokTurnEnd = 'completed' | 'cancelled' | 'failed' | 'interrupted';
 
 /** How a turn ended, as a lifecycle hook reported it. `Stop(reason: "shutdown")` has no `promptId` and is not one. */
 export interface GrokTurnOutcome {

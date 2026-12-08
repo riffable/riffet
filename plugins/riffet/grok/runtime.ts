@@ -217,8 +217,10 @@ async function exited(hub: Hub, runtime: Runtime): Promise<void> {
   await drain(hub, runtime);
   const message = 'The Grok Build CLI exited during the turn';
   for (const turn of runtime.log.open()) {
-    if (!runtime.log.end(turn.nativeSessionId, turn.promptId, 'failed', iso(Date.now()), message)) continue;
-    await runtime.host.transcript.endTurn(runtime.sessionId, turn.promptId, 'interrupted', iso(Date.now()), message).catch(() => undefined);
+    // Recorded as the outcome too, so the transcript source ends the turn the same way when it reads it.
+    const at = iso(Date.now());
+    if (!runtime.log.end(turn.nativeSessionId, turn.promptId, 'interrupted', at, message)) continue;
+    await runtime.host.transcript.endTurn(runtime.sessionId, turn.promptId, 'interrupted', at, message).catch(() => undefined);
   }
   runtime.host.transcript.wake(runtime.sessionId);
   runtime.stopped = true;
