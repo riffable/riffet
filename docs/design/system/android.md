@@ -89,10 +89,11 @@ riffet 的字阶见 §10。
 
 | 区域 | Android | 来源 |
 |---|---|---|
-| 底栏 | 新会话、助理、任务、设置四个目的地，只有图标；启动时停在「设置 → 通用 → 启动时打开」选的一项（默认新会话，仅存本机）；有底栏时，tab 根页上左右滑动切到相邻 tab，只有新会话上右滑打开侧栏；助理页在 tab 里直接画主对话，没有主对话时是新会话页的输入框加 记忆 / 规则 / 能力 三张卡片；宽屏换成侧边导航栏。`variants.navigation` 决定平铺（贴底、表面延伸到手势区）或浮动（胶囊外壳、四周留白）。页面底部是会话输入框的 tab（助理的主对话）里，底栏收成一个圆钮，只留当前目的地的图标，停在输入框左侧同一行（`TabComposerDock`）；点圆钮展开成完整底栏，盖住输入框，选一个目的地、点别处或返回都会收回；键盘弹出后输入框恢复整行宽；被收起的目的地上的未读数画在圆钮右上角。新会话和团队（有团队成员时）的根页不收圆钮，输入框（新会话首次使用时是设置卡片）与底栏合成一块底座（[移动端页面](mobile.md) §1.1，`HomeShell(mergedTabs)`） | `ui/app/HomeTabs.kt`、`ui/design/TabBar.kt` |
-| 页面栈 | 统计、下载、Git、文件、子 Agent、终端等压栈打开，二级页隐藏底栏；会话页是工作台上的一层 | `ui/app/PageStack.kt`、`PageHost` |
-| 左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板），印在与右侧栏头部同一种淡纸面上；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为分组页底色；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/app/PaneParts.kt` |
-| 右侧栏 | 会话详情：居中的身份头部（Agent 标志或成员头像、完整标题、状态 · 模型或职责，印在淡纸面上，滚动后收成一行；右上只有 ⋯，没有关闭键），一排四个目的地磁贴，正在进行的子 Agent 与后台任务（行首状态，标题最多两行，长按停止；子 Agent 含已加载窗口之外的），事实与脚注，低频操作在 ⋯ 的底部面板；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt`、`team/MemberPane.kt` |
+| 手机底栏 | 新会话、助理、任务、设置四个目的地，只有图标；启动时停在「设置 → 通用 → 启动时打开」选的一项（默认新会话，仅存本机）；有底栏时，tab 根页上左右滑动切到相邻 tab，只有新会话上右滑打开侧栏；助理页在 tab 里直接画主对话，没有主对话时是新会话页的输入框加 记忆 / 规则 / 能力 三张卡片。`variants.navigation` 决定平铺（贴底、表面延伸到手势区）或浮动（胶囊外壳、四周留白）。页面底部是会话输入框的 tab（助理的主对话）里，底栏收成一个圆钮，只留当前目的地的图标，停在输入框左侧同一行（`TabComposerDock`）；点圆钮展开成完整底栏，盖住输入框，选一个目的地、点别处或返回都会收回；键盘弹出后输入框恢复整行宽；被收起的目的地上的未读数画在圆钮右上角。新会话和团队（有团队成员时）的根页不收圆钮，输入框（新会话首次使用时是设置卡片）与底栏合成一块底座（[移动端页面](mobile.md) §1.1，`HomeShell(mergedTabs)`） | `ui/app/HomeTabs.kt`、`ui/design/TabBar.kt` |
+| 页面栈 | 统计、下载、Git、文件、终端等压栈打开，二级页隐藏手机底栏。手机的会话页是工作台上的一层，子 Agent 整页打开 | `ui/app/PageStack.kt`、`PageHost` |
+| 手机左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板），印在与右侧栏头部同一种淡纸面上；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为分组页底色；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/app/PaneParts.kt` |
+| 手机右侧栏 | 会话详情：居中的身份头部（Agent 标志或成员头像、完整标题、状态 · 模型或职责，印在淡纸面上，滚动后收成一行；右上只有 ⋯，没有关闭键），一排四个目的地磁贴，正在进行的子 Agent 与后台任务（行首状态，标题最多两行，长按停止；子 Agent 含已加载窗口之外的），事实与脚注，低频操作在 ⋯ 的底部面板；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt`、`team/MemberPane.kt` |
+| 平板与折叠屏 | 左栏承载四个目的地，右栏承载会话详情和能并排显示的子 Agent。布局由窗口宽高和半开铰链决定。小窗、折叠姿态和窗口变化按 [移动端页面](mobile.md) §9.10 | `FoldingFeature`、`MOBILE_ADAPTIVE` |
 
 - 返回：系统返回、预测式返回（页面缩到 0.9 并带圆角）和页面右滑返回走同一个分发（`PageBackDispatcher`）。右滑超过屏宽 33%，或超过 5% 且速度超过 500dp/s 时返回；下层页面随之移回。设置里可以关掉右滑或只留边缘。
 - 横向滑动留给侧栏和返回，列表行不做左滑操作。
@@ -104,7 +105,7 @@ riffet 的字阶见 §10。
 
 - **顶栏**是 `PageTopBar`，在底栏的根页上换成 `TabTopBar`；可展开的页面用 `LargeTitleBar`。顶栏和底栏的表面按 `variants.navigation` 画，滚动后底色不变。
 - **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。页面不自己写 `LocalPageContentReady` 判断。
-- **边距**：左右 `pageInset`（16），宽屏内容不超过 `contentMaxWidth`（840），标题与正文之间 `pageTitleGap`。
+- **边距**：左右 `pageInset`（16），通用页面内容不超过 `contentMaxWidth`（840），标题与正文之间 `pageTitleGap`。平板转录、输入框与停靠卡片用 §9.10 的阅读宽度。
 - **一页一个滚动区**。只滚动设置项的页面用 `ScrollablePage`（设置里是包了它的 `SettingsPage`）。
 - **顶栏操作**：`ScrollablePage` / `SettingsPage` 的 `actions` 放最多两个 `PageBarAction`，再多的收进 `PageMoreAction`（⋯）；`search` 传 `PageSearch` 后顶栏多一个搜索图标，点开顶栏变成搜索框，返回收起；根页传 `PageSearch(drawer = true)`，搜索框在内容上方，下拉露出（[移动端页面](mobile.md) §4）；`onRefresh` 打开下拉刷新；操作进行中放 `PageBarProgress`。页面里不再放搜索框、刷新按钮和添加按钮（[移动端页面](mobile.md) §4）。
 - **编辑页**：`EditPage`（`settings/SettingsScreen.kt`），顶栏左侧 ✕ 取消、右侧保存动词，没有改动时保存不可用；自带未保存保护。
@@ -143,11 +144,11 @@ riffet 的字阶见 §10。
 - 确认一律用 `ConfirmDialog(title, confirmLabel, …, danger)`：标题写动作和对象（「删除会话「x」？」），正文只写推断不出的后果，主操作写动作本身，危险操作用 `danger` 色；取消在主操作之前。超大字体时操作改为竖排。
 - 弹窗只放确认和一两个字段；更长的表单压栈成页面，顶部放取消和保存。
 
-### 4.3 菜单与底部面板
+### 4.3 菜单与选择面板
 
 - 菜单：`RiffetDropdownMenu`、`RiffetMenuItem`、`RiffetMenuLabel`、`RiffetMenuSeparator`（`ui/pickers/RiffetMenu.kt`）。行高 `menuRowHeight`，宽 `menuMinWidth`–`menuMaxWidth`，圆角 `menuRadius`；最高为屏高的 70%，超出时内容在固定的外壳里滚动。
-- 底部面板：`PickerSheetFrame` / `PickerSheet`（`ui/pickers/PickerUi.kt`）。最高为屏高的 70%，宽屏不超过 `sheetMaxWidth`；遮罩挂在窗口层，盖住顶栏和底栏。
-- 侧栏（§3.1）不是浮层：没有关闭按钮，返回、点遮罩、拖回关闭；读屏靠面板的 `paneTitle` 与 dismiss 动作关闭（`SideDrawers.kt` 的 `DrawerSheet`）。
+- 选择面板：手机用 `PickerSheetFrame` / `PickerSheet`（`ui/pickers/PickerUi.kt`）。通常最高为屏高的 70%，横屏和小窗按 [移动端页面](mobile.md) §9.10。遮罩挂在窗口层，盖住顶栏和底栏。平板的选择面板锚定触发控件，复用手机面板的内容。半开时浮层限定在来源屏段。
+- 手机侧栏通过返回、点遮罩或拖回关闭，读屏用面板的 `paneTitle` 和 dismiss 动作（`SideDrawers.kt` 的 `DrawerSheet`）。平板的浮层右侧栏带关闭键，常驻右侧栏由顶栏开关（[移动端页面](mobile.md) §9.10）。
 
 **现状**：`ui/pickers/PickerUi.kt` 里还有第二个自定义 `Popup`。
 
@@ -198,7 +199,7 @@ riffet 的字阶见 §10。
 | `Tip` | 无，用 `contentDescription` | `session/WorkingIndicator.kt` 用了 Material 的 `TooltipBox` |
 | `toast` | `RiffetSnackbar`（`ui/app/RiffetSnackbar.kt`） | |
 | `Notice` | `Notice`（`design/Feedback.kt`）；`PageBanner`、`SettingsMessageBanner`、`SheetNotice` 是它的薄封装 | |
-| `EmptyState` | `EmptyState`（`design/Feedback.kt`） | 平板右栏没有选中会话时只画动态标志（`app/HomeTabs.kt` `EmptyPane`），不算空状态 |
+| `EmptyState` | `EmptyState`（`design/Feedback.kt`） | 小窗根页没有等待处理或运行中的会话时只显示动态标志（[移动端页面](mobile.md) §9.10） |
 | `Dialog` · `confirmDialog` · `promptDialog` | `ConfirmDialog`、`AlertDialog`、`RiffetDialogContent` | |
 | `UnderlineTabs` | `ViewTabs`（`design/ViewTabs.kt`） | 新会话页的 `HomeModeTabs` 手写 |
 | `RadioGroup` | 选择面板的 `OptionRow`、问答卡片的 `SelectionMark` | 当前值只打勾、不填充（[移动端页面](mobile.md) §1.1） |
@@ -207,7 +208,7 @@ riffet 的字阶见 §10。
 | `Badge` | 不用：状态写成颜色和字（[移动端页面](mobile.md) §1.1）；底栏的未读数用 Material `Badge` | `session/TurnRail.kt` 的 `HistoryPill` 私有 |
 | `Collapse` | 无 | 新增；「高级」折叠组（[移动端页面](mobile.md) §2.3）各页自己写 |
 | `DropdownMenu` | `RiffetDropdownMenu`、`RiffetMenuItem(selected, showCheck)` | 没有勾选框项和子菜单 |
-| `Popover` | 不用：触摸屏上改用菜单或底部面板 | |
+| `Popover` | 平板的选择面板及服务器、成员切换弹层。手机用菜单或底部面板 | 见 §4.3 和 [移动端页面](mobile.md) §9.10 |
 | `StatusDot` · `StatusPill` | `StatusDot`（`ui/timeline/TimelinePrimitives.kt`） | 会话页的 `ConnectionPill` 是私有实现 |
 | 分隔线 | `hairline` 与 `hairlineWidth` | 10 个文件直接用 Material 的 `HorizontalDivider` |
 | `PageScaffold` | `RiffetPageScaffold` | 见 §3.2 |

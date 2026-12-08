@@ -49,6 +49,38 @@ export const MOBILE_IPHONE_DIMENSIONS = {
   floatingShadowRadius: 14, floatingShadowLiftedRadius: 22, floatingShadowOffset: 4, floatingShadowSpread: -3,
 } as const satisfies Partial<Dimensions>;
 
+/** Window layout (docs/design/system/mobile.md §9.10), in Android dp and iPad points. Themes do not override these values. */
+export const MOBILE_ADAPTIVE = {
+  /** Minimum width for the tablet layout. */
+  tabletMinWidth: 600,
+  /** Minimum width for a docked left sidebar and a windowed settings sheet. */
+  dockedSidebarMinWidth: 880,
+  /** Exclusive height threshold for Android small windows below the tablet width. */
+  smallWindowHeightThreshold: 480,
+  /** Width of the tablet navigation sidebar. */
+  sidebarWidth: 320,
+  /** Width of the session or member details sidebar. */
+  detailsWidth: 360,
+  /** Width that must remain for the conversation when a sidebar is docked. */
+  conversationMinWidth: 560,
+  /** Maximum width of the centered transcript, composer, and cards docked above it. */
+  readingWidth: 760,
+  /** Width of the anchored server and member switchers. */
+  switcherWidth: 360,
+  /** Width of an anchored tablet picker. */
+  pickerWidth: 400,
+  /** Minimum gap between the centered settings sheet and each window edge. */
+  settingsSheetInset: 40,
+  /** Maximum width of the centered settings sheet. */
+  settingsSheetMaxWidth: 960,
+  /** Width of the category column in the tablet settings sheet. */
+  settingsCategoryWidth: 280,
+  /** Height of the inline approve and decline buttons in the small-window list. */
+  smallWindowApprovalButtonHeight: 44,
+  /** Minimum width of the inline approve and decline buttons in the small-window list. */
+  smallWindowApprovalButtonMinWidth: 64,
+} as const satisfies Record<string, number>;
+
 /** Material motion: material3. */
 export const MOBILE_MOTION: Motion = {
   pageEnter: 300, pageExit: 200, coveredPageShift: 0.08, coveredPageDim: 0.16, pressOpacity: 0.8, disabledOpacity: 0.38,
