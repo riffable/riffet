@@ -1,5 +1,7 @@
 import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { PluginIconPaths } from '../../../../packages/contracts/src/index.js';
+import { AppError } from '../errors.js';
 import type { AppearanceService } from './index.js';
 
 /** The catalog of enabled plugins' appearance and the files behind it. Authentication is the global `onRequest` hook's job. */
@@ -22,6 +24,18 @@ export function registerAppearanceRoutes(app: FastifyInstance, deps: { appearanc
     if (request.headers['if-none-match']?.split(',').some(value => value.trim() === `"${sha256}"`)) return reply.code(304).send();
     return reply.type(type).header('Content-Length', size).send(createReadStream(file));
   };
-  app.get<{ Params: { id: string } }>('/api/agent-icons/:id', icon(id => deps.appearance.agentIcon(id)));
-  app.get<{ Params: { id: string } }>('/api/view-icons/:id', icon(id => deps.appearance.viewIcon(id)));
+  // `?format=paths` answers the outline as JSON path data for clients with no SVG renderer (`PluginIconPaths`); the digest is its cache key.
+  const withPaths = (find: (id: string) => ReturnType<AppearanceService['agentIcon']>, paths: (id: string) => Promise<PluginIconPaths>) => {
+    const file = icon(find);
+    return async (request: FastifyRequest<{ Params: { id: string }; Querystring: { format?: string } }>, reply: FastifyReply) => {
+      if (request.query.format === undefined) return file(request, reply);
+      if (request.query.format !== 'paths') throw new AppError('INVALID_INPUT', 'format must be paths');
+      const found = await paths(request.params.id);
+      reply.header('ETag', `"${found.digest}"`).header('Cache-Control', 'private, max-age=300, stale-while-revalidate=86400');
+      if (request.headers['if-none-match']?.split(',').some(value => value.trim() === `"${found.digest}"`)) return reply.code(304).send();
+      return found;
+    };
+  };
+  app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/agent-icons/:id', withPaths(id => deps.appearance.agentIcon(id), id => deps.appearance.agentIconPaths(id)));
+  app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/view-icons/:id', withPaths(id => deps.appearance.viewIcon(id), id => deps.appearance.viewIconPaths(id)));
 }

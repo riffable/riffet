@@ -29,12 +29,14 @@ struct NewMemberView: View {
     /// The Agent and model picks, held apart from any conversation's draft.
     private var draft: MessageDraft { workbench.drafts.draft("team.new-member") }
     private var offered: [NativeBackendCatalogEntry] { workbench.memberBackends }
-    private var backend: NativeBackendId {
-        offered.first { $0.backendId.name == draft.backendName }?.backendId ?? offered.first { $0.available }?.backendId ?? offered.first?.backendId ?? .claude
+    /// The Agent's wire id.
+    private var agent: String {
+        let picked = AgentID.normalized(draft.backendName)
+        return offered.first { $0.agent == picked }?.agent ?? offered.first { $0.available }?.agent ?? offered.first?.agent ?? "claude"
     }
     /// Models are read in a project: the chosen one, else the assistant's own.
     private var contextProject: String? { scope == "project" ? projectID : workbench.assistantProject?.id }
-    private var contextKey: String { "\(backend.name)|\(draft.profileID ?? "")|\(contextProject ?? "")|\(workbench.list.backendRevision)" }
+    private var contextKey: String { "\(agent)|\(draft.profileID ?? "")|\(contextProject ?? "")|\(workbench.list.backendRevision)" }
     private var canCreate: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (scope != "project" || projectID != nil) }
 
     var body: some View {
@@ -82,9 +84,9 @@ struct NewMemberView: View {
             ProjectSheet(workbench: workbench, selection: projectID) { if let picked = $0 { projectID = picked.id } }
         }
         .riffetPanelSheet(isPresented: $modelPanel) {
-            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loading, error: catalogError,
+            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loading, error: catalogError,
                               retry: { Task { await loadCatalog(reload: true) } }, assistant: true,
-                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loading, error: catalogError,
+                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loading, error: catalogError,
                                                              retry: { Task { await loadCatalog(reload: true) } }, toolDevices: nil, allowTools: false, extensions: nil)) },
                               close: { modelPanel = false })
         }
@@ -92,7 +94,7 @@ struct NewMemberView: View {
         .onChange(of: contextProject, initial: true) { _, id in if draft.projectID != id { draft.projectID = id } }
         .onChange(of: scope) { _, value in
             if !modeChosen { sessionMode = value == "project" ? "fresh" : "continuous" }
-            if value != "project" || !offered.contains(where: { $0.backendId.name == draft.backendName }) { draft.backendName = nil; draft.profileID = nil; draft.model = nil }
+            if value != "project" || !offered.contains(where: { $0.agent == AgentID.normalized(draft.backendName) }) { draft.backendName = nil; draft.profileID = nil; draft.model = nil }
         }
         .onDisappear { workbench.drafts.discard("team.new-member") }
     }
@@ -100,11 +102,11 @@ struct NewMemberView: View {
     private func loadCatalog(reload: Bool = false) async {
         guard let projectID = contextProject else { catalog = nil; loading = false; return }
         let key = contextKey
-        if !reload, let cached = workbench.cachedCatalog(backend, profileID: draft.profileID, projectID: projectID) {
+        if !reload, let cached = workbench.cachedCatalog(agent, profileID: draft.profileID, projectID: projectID) {
             catalog = cached; loading = false; catalogError = nil
         } else { loading = true; catalogError = nil }
         do {
-            let loaded = try await workbench.loadCatalog(backend, profileID: draft.profileID, projectID: projectID, reload: reload)
+            let loaded = try await workbench.loadCatalog(agent, profileID: draft.profileID, projectID: projectID, reload: reload)
             guard contextKey == key else { return }
             catalog = loaded; loading = false
         } catch is CancellationError {
@@ -119,7 +121,7 @@ struct NewMemberView: View {
         guard let api = workbench.api else { error = String(localized: "未连接服务器", bundle: .riffet); return false }
         error = nil
         let choice = catalog.map { NativeConfigurationSummary.choice(catalog: $0, draft: draft, settings: workbench.settings) }
-        let target = AgentMemberTarget(backendId: backend.name.lowercased(), profileId: choice?.profileId ?? draft.profileID, model: (choice?.model).flatMap { $0.isEmpty ? nil : $0 } ?? draft.model, permissionMode: nil)
+        let target = AgentMemberTarget(backendId: agent, profileId: choice?.profileId ?? draft.profileID, model: (choice?.model).flatMap { $0.isEmpty ? nil : $0 } ?? draft.model, permissionMode: nil)
         let text = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let input = AgentMemberCreate(name: name.trimmingCharacters(in: .whitespacesAndNewlines), avatar: AgentMemberAvatarInput(kind: "emoji", value: emoji),
                                       instructions: text.isEmpty ? nil : text,

@@ -141,7 +141,7 @@ final class PluginCommandRunner {
                 if let plan = run.confirmation {
                     self.confirmation = Confirmation(command: command, context: context, values: values, plan: plan)
                 } else if let result = run.result {
-                    await self.handle(result, context: context, in: workbench)
+                    await self.handle(result, commandId: command.id, context: context, in: workbench)
                 }
             } catch {
                 self.show(error.riffetMessage, failed: true)
@@ -211,7 +211,7 @@ final class PluginCommandRunner {
                     self.results[index].title = localizedText(result.title, fallback: title)
                 } else {
                     self.results.remove(at: index)
-                    if let result = run.result { await self.handle(result, context: Context(projectId: nil, sessionId: sessionId), in: workbench) }
+                    if let result = run.result { await self.handle(result, commandId: commandId, context: Context(projectId: nil, sessionId: sessionId), in: workbench) }
                 }
             } catch {
                 guard !Task.isCancelled, let index = self.results.firstIndex(where: { $0.token == token }) else { return }
@@ -261,12 +261,19 @@ final class PluginCommandRunner {
         }
     }
 
-    private func handle(_ result: PluginCommandResult, context: Context, in workbench: Workbench) async {
+    private func handle(_ result: PluginCommandResult, commandId: String, context: Context, in workbench: Workbench) async {
         switch result.kind {
         case "done":
             let text = localizedText(result.message, fallback: "")
             if !text.isEmpty { show(text, failed: false) }
         case "open":
+            // A view or task this client cannot draw: the server answers with the page of the plugin that ran the command.
+            if result.pluginPage?.boolValue == true {
+                let pluginId = String(commandId.split(separator: "/").first ?? "")
+                let store = workbench.pageModels.plugins
+                if let plugin = store.items.first(where: { $0.id == pluginId }) { store.select(plugin) } else { store.selectedID = pluginId }
+                workbench.page = .plugins
+            }
             if let sessionId = result.sessionId { workbench.open(sessionId: sessionId) }
             if let view = result.view {
                 if let sessionId = result.sessionId { workbench.showPanel(view, session: sessionId) }

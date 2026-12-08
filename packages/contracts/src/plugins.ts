@@ -173,11 +173,14 @@ export interface CommandRunRequest {
   locale?: string;
 }
 
-/** What a plugin command answers (not the shell `CommandResult`); a client acts on `kind`. */
+/**
+ * What a plugin command answers (not the shell `CommandResult`); a client acts on `kind`. A client that sent its capabilities
+ * (`PLUGIN_CAPABILITIES_HEADER`) may get `open` with `pluginPage` instead of a view or a task it cannot draw: it opens the page of the plugin that ran the command.
+ */
 export type PluginCommandResult =
   | { kind: 'done'; message?: LocalizedText }
   /** Open a sidebar view by id, a session, or the preview of a file (`path` is project-relative). */
-  | { kind: 'open'; view?: string; sessionId?: string; path?: string }
+  | { kind: 'open'; view?: string; sessionId?: string; path?: string; pluginPage?: true }
   /** A task the command started through the task service: open its view and select it. */
   | { kind: 'task'; taskId: string }
   /**
@@ -218,6 +221,17 @@ export const AGENT_ICON_ROUTE = (agentId: string): string => `/api/agent-icons/$
 /** Where the web client reads the outline a view declares as `icon.svg`. */
 export const VIEW_ICON_ROUTE = (viewId: string): string => `/api/view-icons/${encodeURIComponent(viewId)}`;
 
+/**
+ * The answer of `GET /api/view-icons/:id?format=paths` and `GET /api/agent-icons/:id?format=paths`: the declared `icon.svg` as shapes
+ * a client draws with its own stroke and the text colour (`icon.paths`). `digest` is the file's SHA-256, the key to cache by. 404 when the
+ * file holds anything that cannot be reduced to paths in the text colour.
+ */
+export interface PluginIconPaths {
+  digest: string;
+  viewBox: string;
+  paths: Array<{ d: string; paint: 'stroke' | 'fill' }>;
+}
+
 /** How an approval's button looks: `danger` uses the destructive button style, `primary` the accent one. */
 export type PluginApprovalTone = 'primary' | 'danger' | 'neutral';
 
@@ -246,7 +260,10 @@ export interface PluginApprovalRequest {
 /** An open approval as the inbox lists it (`GET /api/plugin-approvals`). */
 export interface PluginApproval extends PluginApprovalRequest {
   pluginId: string;
+  /** The title in the server's fallback language (`resolveLocalizedText` with no locale), else the manifest name. */
   pluginName: string;
+  /** The plugin's title by language, for a client to show in its own; absent for a plugin that has none. */
+  pluginTitle?: LocalizedText;
   /** ISO timestamp the plugin first asked. */
   createdAt: string;
 }

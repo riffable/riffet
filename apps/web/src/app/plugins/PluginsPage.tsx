@@ -36,6 +36,7 @@ import { AddPluginSourceDialog, EnablePluginSource, PluginSourceMenu } from './P
 import { PLUGIN_GROUPS, PluginMark, installedGroup, useGroupTitles } from './PluginMark';
 import { ALL_SOURCES, PluginsAside, PluginsScopeMenu, sourceScope, type PluginScope } from './PluginsNav';
 import { PluginPageView } from './PluginPageView';
+import { PluginClientPreview } from './PluginClientPreview';
 import type { SettingsSection } from '../settings/settingsSections';
 import { PluginAgentBackendsBlock, hasAgentBackendsBlock } from './PluginAgentBackendsBlock';
 import { PluginChannelsBlock, hasChannelsBlock } from './PluginChannelsBlock';
@@ -518,7 +519,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       </div>
   </section>;
   // Management and diagnostics are both rare: one tab, diagnostics below.
-  const management = selected && <div className="flex min-w-0 flex-col gap-6">{managementContent}{diagnosticContent}</div>;
+  const management = selected && <div className="flex min-w-0 flex-col gap-6">{managementContent}{diagnosticContent}{selected.source === 'development' && selected.enabled && <PluginClientPreview plugin={selected} />}</div>;
   const pageShown = Boolean(selected && hasPage(selected));
   const shownTab: PluginDetailTab = detailTab === 'page' && !pageShown ? 'overview' : detailTab;
   const detailTabs: Array<{ value: PluginDetailTab; label: string }> = [

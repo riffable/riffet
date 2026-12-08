@@ -342,7 +342,7 @@ struct ConversationTimelineItem: View {
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
                 .task(id: "\(user.run?.id ?? ""):\(needsCheck):\(workbench.isConnected)") {
                     guard let run = user.run, needsCheck, let session = workbench.selected, session.id == run.sessionId else { return }
-                    let entry = try? await workbench.loadCatalog(session.backendId ?? .cursor, profileID: session.backendProfileId, projectID: session.projectId)
+                    let entry = try? await workbench.loadCatalog(session.agentID, profileID: session.backendProfileId, projectID: session.projectId)
                     guard !Task.isCancelled else { return }
                     supportsRecovery = entry?.capabilities.supportsRecovery?.boolValue == true
                 }

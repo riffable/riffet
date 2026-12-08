@@ -111,7 +111,7 @@ import riffet.ui.composer.VisibleFeedback
 import riffet.ui.composer.FeedbackVisible
 import riffet.ui.composer.rememberFeedback
 import riffet.i18n.L10n
-import riffet.ui.settings.backendLabel
+import riffet.ui.agents.settingsLabel
 import riffet.ui.pickers.ApprovalPickerPage
 import riffet.ui.pickers.ContextBreakdownSheet
 import riffet.ui.pickers.ModePickerPage
@@ -315,7 +315,9 @@ fun SessionScreen(
     val detail = controller?.state?.collectAsState()?.value
     val intended = detail?.intended(current) ?: current
     // A quick chat has no permissions, context meter or terminal; its modes are 对话 and the presets.
-    val quickChat = current.backendId == NativeBackendId.CHAT
+    val quickChat = current.agent == "chat"
+    // The Agent's names come from the server the conversation lives on.
+    val roster = riffet.ui.agents.rememberAgentRoster(store.list.collectAsState().value.objectServers[session.id].orEmpty())
 
     var profileRestartTarget by remember(current.id) { mutableStateOf<riffet.contracts.SessionNativeRuntime?>(null) }
     var restartingProfile by remember(current.id) { mutableStateOf(false) }
@@ -465,7 +467,7 @@ fun SessionScreen(
     val stopping = sendState.interrupting || foreground?.phase == "stopping"
     val workingVisible = stopping || presentation?.showsWorking == true && !presentation.dock.compacting
         && interaction == null && foreground?.phase != "attention"
-    val progressLabel = L10n.turnProgressTitle(foreground?.progress?.kind, current.backendId?.let(::backendLabel))
+    val progressLabel = L10n.turnProgressTitle(foreground?.progress?.kind, current.agent?.let { roster.settingsLabel(it) })
     // Delegated work that outlives the turn; the presenter keeps it zero while the main agent works.
     val delegatedAgents = presentation?.delegatedAgents ?: 0
     val delegatedWorkflows = presentation?.delegatedWorkflows ?: 0
@@ -495,7 +497,7 @@ fun SessionScreen(
     val activeServers = if (allowServers) allServers else emptyList()
     val extensionsOff = riffet.shared.ExtensionsOff.clean(intended.extensionsOff)
     val extensions = extensionsPick(
-        api, allowed = !quickChat && current.archivedAt == null, capabilities = capabilities, backendId = current.backendId,
+        api, allowed = !quickChat && current.archivedAt == null, capabilities = capabilities, agent = current.agent,
         profileId = current.backendProfileId, projectId = current.projectId, off = extensionsOff,
         onChange = { controller?.setExtensionsOff(it) },
     )
@@ -764,7 +766,7 @@ fun SessionScreen(
                         )
                         if (LocalInterfaceStyle.current.components.navigation.pageBarLine && !materialBackdropEnabled) HorizontalDivider(color = colors.line)
 
-                        WaitingStrip(session = current, status = status, scope = store to current.id, visible = feedbackVisible,
+                        WaitingStrip(session = current, roster = roster, status = status, scope = store to current.id, visible = feedbackVisible,
                             cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)
 
                         androidx.compose.runtime.key(store, current.id) {
@@ -1069,7 +1071,7 @@ fun SessionScreen(
                         noticeAction = when {
                             changeError != null || writeBlocked != null -> restore
                             catalogError != null && controller != null -> stringResource(Res.string.pickers_retry) to {
-                                controller.retryCatalog(current.backendId ?: NativeBackendId.CURSOR, current.backendProfileId, current.projectId)
+                                controller.retryCatalog(current.agent ?: "cursor", current.backendProfileId, current.projectId)
                             }
                             else -> null
                         },
@@ -1122,8 +1124,8 @@ fun SessionScreen(
                         onParamChange = { controller.setModel(it) },
                         // A quick chat leaves out only its mode, and only when it has more than one.
                         onMore = if (!quickChat || (capabilities?.modes?.size ?: 0) > 1) ({ sheet = SessionSheet.Settings }) else null,
-                        onRetryCatalog = { controller.retryCatalog(current.backendId ?: riffet.contracts.NativeBackendId.CURSOR, current.backendProfileId, current.projectId) },
-                        loadUsage = { controller.usage(current.backendId ?: riffet.contracts.NativeBackendId.CURSOR) },
+                        onRetryCatalog = { controller.retryCatalog(current.agent ?: "cursor", current.backendProfileId, current.projectId) },
+                        loadUsage = { controller.usage(current.agent ?: "cursor") },
                         usageScopeKey = "${current.backendId}|${current.id}|${current.backendProfileId ?: ""}",
                         groups = providerGroups,
                         activeProfileId = current.backendProfileId,
@@ -1348,6 +1350,8 @@ private fun ResumeAction(resuming: Boolean, enabled: Boolean, onClick: () -> Uni
 @Composable
 private fun WaitingStrip(
     session: Session,
+    /** The roster of the server the conversation lives on, for the Agent's name. */
+    roster: riffet.shared.AgentRoster,
     status: NativeStatus?,
     scope: Any,
     visible: Boolean,
@@ -1357,7 +1361,7 @@ private fun WaitingStrip(
 ) {
     val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown }
     val requiredLabel = requiredAction?.let {
-        L10n.requiredActionTitle(it.reason, it.target, riffet.ui.settings.backendLabel(session.backendId ?: NativeBackendId.CURSOR))
+        L10n.requiredActionTitle(it.reason, it.target, roster.settingsLabel(session.agent ?: "cursor"))
     }
     val startupLabel = status?.notice?.takeIf { status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
     val label = requiredLabel ?: startupLabel

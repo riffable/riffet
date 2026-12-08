@@ -61,6 +61,9 @@ import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.active
 import riffet.ui.state.currentStep
 import riffet.ui.platform.KeepAliveNotice
+import riffet.ui.plugins.PluginHub
+import riffet.contracts.AgentIds
+import riffet.contracts.PluginCapabilities
 
 /**
  * The app's process-scoped state: the connection, the session store and the navigation.
@@ -82,7 +85,13 @@ object RiffetHost {
     val drafts by lazy { ComposerDrafts(createAppPreferences()) }
     private val tokens by lazy { createDeviceTokenStore() }
     val connection: RiffetConnection by lazy {
-        RiffetConnection(tokens, config = RiffetClientConfig(features = listOf("pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE)))
+        RiffetConnection(
+            tokens,
+            config = RiffetClientConfig(
+                features = listOf("pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
+                pluginCapabilities = PluginCapabilities.ANDROID,
+            ),
+        )
     }
     var currentOrigin: String? = null
         private set
@@ -110,6 +119,15 @@ object RiffetHost {
 
     /** Saved replies (收藏) for the open transcript and the sidebar's bookmarks; null until installed. */
     var marks: SessionMarks? = null
+        private set
+
+    /**
+     * Plugin UI state for the installed server: directory, Agent roster, approvals, icon paths and
+     * page controllers (docs/design/plugin-clients.md §5.1). Null until a store is installed, same
+     * lifecycle as [marks]. The Compose UI does not yet receive this as a parameter of `RiffetApp`;
+     * until it does, a screen reads it from `RiffetHost.plugins` directly.
+     */
+    var plugins: PluginHub? = null
         private set
     private var restoreStarted = false
     private var keepAlive = false
@@ -264,6 +282,8 @@ object RiffetHost {
                 RiffetDevice.kick()
             }
         }
+        // The approvals on screen (a detail, or the list that holds them) are not announced again.
+        RiffetDevice.viewingApprovals = { foreground && navigation.viewingApprovals }
         connection.apiOrNull()?.takeIf { serverOrigin(it.baseUrl) == origin }?.let { api ->
             launch { RiffetDevice.watch(store, api, origin, marks, { foreground || keepAlive }) { id -> foreground && navigation.session?.id == id } }
         }
@@ -442,6 +462,7 @@ object RiffetHost {
         cache = next
         currentOrigin = serverOrigin(api.baseUrl)
         marks = SessionMarks(api, child)
+        plugins = PluginHub(api, child)
         val store = SessionStore(
             api = api,
             scope = child,
@@ -477,6 +498,7 @@ object RiffetHost {
         val finalWrite = _store.value?.captureFinalFlush()
         val previousCache = cache
         marks = null
+        plugins = null
         _store.value?.clear()
         storeScope?.cancel()
         storeScope = null

@@ -190,8 +190,8 @@ function describeAgentValue(raw: string | undefined, zh: boolean): string {
  * The page as a client that draws only `kinds` beyond the six every client has reads it (docs/design/system/plugins.md §6.4):
  * an extra kind it cannot draw becomes a row with its summary as the value.
  */
-export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExtraKind>, locale: string | undefined): PluginPage {
-  if (PLUGIN_PAGE_EXTRA_KINDS.every(kind => kinds.has(kind))) return page;
+export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExtraKind>, locale: string | undefined, subpages = true): PluginPage {
+  if (subpages && PLUGIN_PAGE_EXTRA_KINDS.every(kind => kinds.has(kind))) return page;
   const zh = (locale ?? '').toLowerCase().startsWith('zh');
   const figure = (percent: number, sense: 'quota' | 'progress') => {
     const shown = Math.round(sense === 'quota' ? 100 - percent : percent);
@@ -208,7 +208,7 @@ export function pageForClient(page: PluginPage, kinds: ReadonlySet<PluginPageExt
             detail: entry.detail, buttons: entry.buttons,
           });
         }
-        if (entry.kind === 'link' && !kinds.has('link')) {
+        if (entry.kind === 'link' && (!kinds.has('link') || entry.page !== undefined && !subpages)) {
           return defined({ kind: 'row' as const, id: entry.id, label: entry.label, value: entry.value, detail: entry.detail });
         }
         if (entry.kind === 'agent' && !kinds.has('agent')) {

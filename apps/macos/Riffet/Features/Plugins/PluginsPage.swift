@@ -112,10 +112,10 @@ struct PluginsPage: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            let groups = Self.groups.filter { group in visible.contains { groupOf($0) == group } }
+            let groups = Self.groups.filter { group in visible.contains { $0.pageGroup == group } }
             ForEach(groups, id: \.self) { group in
                 Section {
-                    ForEach(visible.filter { groupOf($0) == group }, id: \.managementKey) { item in
+                    ForEach(visible.filter { $0.pageGroup == group }, id: \.managementKey) { item in
                         PluginRow(item: item, busy: store.busy, open: { select(item) }) {
                             if !item.rejected {
                                 Toggle(item.displayTitle, isOn: Binding(get: { item.enabled }, set: { value in Task { await store.enable(value ? "on" : "off", plugin: item) } }))
@@ -770,12 +770,6 @@ struct PluginsPage: View {
                     .disabled(store.busy || store.grant?.trustedRequired == true && (!store.trustedInstall || store.grant?.trustedAllowed != true))
             }
         }.padding(Space.xl).frame(width: 440).interactiveDismissDisabled(store.busy)
-    }
-    private func groupOf(_ item: PluginDescriptor) -> String {
-        let declared = item.declared
-        if declared?.agentBackends?.isEmpty == false || declared?.modelSources?.isEmpty == false { return "agents" }
-        if declared?.appearance != nil || declared?.tasks?.isEmpty == false || declared?.views?.contains(where: { !$0.locations.contains("settings") }) == true { return "workbench" }
-        return "services"
     }
     private func groupTitle(_ group: String) -> String {
         switch group {

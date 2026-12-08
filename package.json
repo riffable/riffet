@@ -71,6 +71,8 @@
     "gen:shortcuts:check": "tsx scripts/gen-shortcuts.ts --check",
     "gen:budgets": "tsx scripts/gen-budgets.ts",
     "gen:budgets:check": "tsx scripts/gen-budgets.ts --check",
+    "gen:plugin-capabilities": "tsx scripts/gen-plugin-capabilities.ts",
+    "gen:plugin-capabilities:check": "tsx scripts/gen-plugin-capabilities.ts --check",
     "gen:contracts": "tsx scripts/gen-contracts.ts",
     "gen:contracts:check": "tsx scripts/gen-contracts.ts --check",
     "gen:contracts:compat": "tsx scripts/gen-contracts.ts --compat",

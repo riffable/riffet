@@ -144,7 +144,7 @@ struct ConversationView: View {
         guard keys.contains(found.key) else { return nil }
         return keys.count == 1 && entry.marksFindWords ? found.value : ConversationFindHighlight(needle: "", nth: 0, request: found.value.request)
     }
-    private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.backendId ?? .cursor) == .cursor) }
+    private var supportsTerminal: Bool { catalog?.capabilities.supportsTerminal?.boolValue ?? ((session?.agentID ?? "cursor") == "cursor") }
     private var waitingForInteraction: Bool { workbench.waitingSessionID == sessionID }
     private var liveInteraction: NativeInteraction? {
         guard waitingForInteraction, let interaction = workbench.interaction else { return nil }
@@ -158,7 +158,7 @@ struct ConversationView: View {
         SessionCatalogCache.entries[catalogCacheKey] ?? loadedCatalog.flatMap { $0.key == catalogCacheKey ? $0.entry : nil }
     }
     private var catalogCacheKey: String { workbench.baseURL.absoluteString + "|" + catalogKey }
-    private var catalogKey: String { "\(sessionID)|\(session?.backendId?.name ?? "")|\(session?.backendProfileId ?? "")|\(workbench.list.backendRevision)" }
+    private var catalogKey: String { "\(sessionID)|\(session?.agentID ?? "")|\(session?.backendProfileId ?? "")|\(workbench.list.backendRevision)" }
     private var connectionStatus: ConversationStatus? {
         session.map { conversationStatus(session: $0, status: workbench.status, connection: workbench.connection,
             runs: workbench.runs, interaction: liveInteraction, reopening: resuming, supportsTerminal: supportsTerminal,
@@ -232,10 +232,10 @@ struct ConversationView: View {
         }
         if let current = session, current.archivedAt == nil, liveInteraction == nil,
            let required = workbench.status?.requiredAction,
-           let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? managementBackendName(current.backendId ?? .cursor, workbench)) {
+           let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id))) {
             let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
             let canOpenSettings = (required.target == "settings" || required.target == "provider")
-                && workbench.serverOf(current.id).isEmpty && managementBackends.contains(current.backendId ?? .cursor)
+                && workbench.serverOf(current.id).isEmpty && AgentID.builtin(current.agentID).map(managementBackends.contains) == true
             let queued = workbench.status?.phase == .attention
                 && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
             let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: canOpenTerminal || canOpenSettings, hasQueuedMessages: queued)
@@ -319,7 +319,7 @@ struct ConversationView: View {
                 ContentUnavailableView { Label("无法打开会话", systemImage: "exclamationmark.bubble") } description: { Text(AppModel.connectionMessage(error)) } actions: { Button("重试") { Task { await workbench.open(sessionID: sessionID) } } }
             } else { ProgressView() }
         }
-        .modifier(ComposerToastClearance(height: composerHeight))
+        .modifier(ComposerToastClearance(height: composerHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
         .onAppear {
             presence.shown = true
             // When another tab pushes a page, SwiftUI shows this tab's page for an instant and hides it again
@@ -440,7 +440,7 @@ struct ConversationView: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
         .navigationDestination(item: $requiredSettings) { target in
-            NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: session.backendId)
+            NativeProvidersView(workbench: workbench, agentSettings: target == "settings", initialBackend: AgentID.builtin(session.agentID))
         }
         .sheet(isPresented: $information, onDismiss: { afterDetails?(); afterDetails = nil }) {
             ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus, supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
@@ -617,7 +617,7 @@ struct ConversationView: View {
         // The interaction card and the compaction row already show progress.
         let busy = control == nil ? workbench.status?.phase == .busy : turn != nil && turn?.phase != "attention"
         guard busy, liveInteraction == nil, !workbench.dock.compacting else { return nil }
-        let agent = catalog?.label ?? session?.backendId.map { conversationBackendLabel(workbench, $0) }
+        let agent = catalog?.label ?? session.map { workbench.agentLabel($0.agentID, serverID: workbench.serverOf($0.id)) }
         return L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent) ?? String(localized: "正在处理", bundle: .riffet)
     }
 
@@ -685,7 +685,7 @@ struct ConversationView: View {
     }
 
     private func transcriptEntry(_ entry: ConversationRenderPlan.Entry, session: Session, speed: SpeedTag?) -> some View {
-        ConversationEntryView(entry: entry, workbench: workbench, projectID: session.projectId, backend: session.backendId ?? .cursor, speed: speed) { process, open in
+        ConversationEntryView(entry: entry, workbench: workbench, projectID: session.projectId, speed: speed) { process, open in
             followsTail = false; userScrolled = true; processExpansion[process.key] = !open
         }
     }
@@ -871,7 +871,7 @@ struct ConversationView: View {
                     if supportsTerminal { Button("终端", systemImage: "terminal") { terminal = true } }
                 }
                 // A quick chat's project is the server's own empty directory, not something to browse.
-                if session.backendId != .chat, !codeless, let project = workbench.project(session.projectId) {
+                if session.agentID != AgentID.chat, !codeless, let project = workbench.project(session.projectId) {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project) } label: { Label("项目文件", systemImage: "folder") }
                     NavigationLink { ProjectChangesView(workbench: workbench, project: project) } label: { Label("项目变更", systemImage: "point.3.connected.trianglepath.dotted") }
                 }
@@ -887,7 +887,7 @@ struct ConversationView: View {
                 }
                 Menu("更多", systemImage: "ellipsis.circle") {
                     NavigationLink { SessionOptionsView(workbench: workbench, session: session) } label: { Label("会话选项", systemImage: "slider.horizontal.3") }
-                    if session.backendId != .chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
+                    if session.agentID != AgentID.chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
                         Button("在终端恢复…", systemImage: "apple.terminal") { terminalResume = true }
                     }
                     // The notice's one action is 打开终端 then; syncing again stays reachable here.

@@ -75,7 +75,7 @@ struct ComposerMenuDock: View {
             switch self {
             case let .header(title): "h:" + title
             case let .member(member): "m:" + member.id
-            case let .agent(entry): "a:" + entry.backendId.name
+            case let .agent(entry): "a:" + entry.agent
             case let .command(item): "c:" + item.name
             case let .file(file): "f:" + file.path
             case let .session(session): "s:" + session.id
@@ -176,7 +176,7 @@ struct ComposerMenuDock: View {
             }
         case let .agent(entry):
             HStack(spacing: 10) {
-                AgentMarkView(backend: entry.backendId.name.lowercased(), size: 18, color: agentMarkColor(entry.backendId.name.lowercased(), palette)).frame(width: 26, height: 26)
+                AgentGlyph(agent: entry.agent, size: 18, color: agentMarkColor(entry.agent, palette)).frame(width: 26, height: 26)
                 Text(entry.label).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
             }
         case let .command(item):

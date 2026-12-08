@@ -290,7 +290,7 @@ internal fun DrawerValue(text: String, phrase: Boolean = false, color: Color? = 
 @Composable
 internal fun PaneAgentMark(backendId: String, size: Dp) {
     val colors = LocalRiffetColors.current
-    AgentMark(backendId.lowercase(), size = size, tint = colors.agentMarkTint(backendId)?.takeIf { it.isSpecified } ?: colors.fg2)
+    riffet.ui.agents.AgentGlyph(backendId, size = size, tint = colors.agentMarkTint(backendId)?.takeIf { it.isSpecified } ?: colors.fg2)
 }
 
 /** What a listed item is doing, in the row's leading slot: a turning accent arc, a quiet check, or a failure. */

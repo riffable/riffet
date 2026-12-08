@@ -184,7 +184,7 @@ internal fun MemberPaneFacts(entries: MemberPaneEntries, store: SessionStore, mo
     val setup = entries.setup
     val list by store.list.collectAsState()
     val target = member.target
-    val agent = target?.backendId?.let { id -> AgentIds.builtin(id)?.let { backendName(it) } ?: id }
+    val agent = target?.backendId?.let { riffet.ui.agents.agentName(it) }
     val active = setup.delegations?.count { it.state == "active" } ?: 0
     val projectNames = member.scope.projectIds.orEmpty().mapNotNull { id -> list.projects.firstOrNull { it.id == id }?.name }
     val scopeLabel = when (member.scope.kind) {

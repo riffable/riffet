@@ -229,7 +229,7 @@ struct NativeStatsView: View {
                     NavigationLink { ConversationView(workbench: workbench, sessionID: run.sessionId) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(run.sessionTitle).foregroundStyle(palette.fg)
-                            Text("\(run.projectName) · \(run.backendId.name) · \(run.model ?? String(localized: "默认模型", bundle: .riffet))").riffetFont(.caption).foregroundStyle(palette.fg3)
+                            Text("\(run.projectName) · \(workbench.agentLabel(run.agent)) · \(run.model ?? String(localized: "默认模型", bundle: .riffet))").riffetFont(.caption).foregroundStyle(palette.fg3)
                             Text("\(run.totalTokens.formatted()) Token · \(displayDate(run.createdAt, time: true))").riffetFont(.caption).foregroundStyle(palette.fg3)
                         }
                     }

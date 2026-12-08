@@ -31,6 +31,10 @@ class ListsFeed(
     private val active: () -> Boolean = { true },
     private val onMarks: suspend () -> Unit = {},
     private val onNotice: suspend (RiffetNotice) -> Unit = {},
+    /** Plugin events of the entry server (`serverId` `""`) and of each linked peer; `PluginHub.onListsEvent` fits here. */
+    private val onPluginEvent: (serverId: String, event: ListsStreamEvent.Plugin) -> Unit = { _, _ -> },
+    /** A linked peer dropped out of the server list (unlinked, or no longer outbound/compatible); `PluginHub.forget` fits here. */
+    private val onPeerRemoved: (serverId: String) -> Unit = {},
 ) {
     private var session: ListsStreamSession? = null
     private var pending: String? = null
@@ -68,6 +72,7 @@ class ListsFeed(
                             peerJobs.remove(id)?.cancel()
                             peerSessions.remove(id)
                             peerPending.remove(id)
+                            onPeerRemoved(id)
                         }
                     }
                     for (id in peerIds) {
@@ -83,6 +88,7 @@ class ListsFeed(
                     is ListsStreamEvent.Changed -> changed(event.data)
                     is ListsStreamEvent.Team -> store.replaceTeamMembers(event.members)
                     is ListsStreamEvent.Servers -> store.refreshServers()
+                    is ListsStreamEvent.Plugin -> onPluginEvent("", event)
                     is ListsStreamEvent.Notice -> try {
                         onNotice(event.notice)
                     } catch (cancellation: CancellationException) {
@@ -109,6 +115,7 @@ class ListsFeed(
         try {
             peerStream.events.collect { event ->
                 if (event is ListsStreamEvent.Changed) peerChanged(serverId, event.data)
+                else if (event is ListsStreamEvent.Plugin) onPluginEvent(serverId, event)
             }
         } finally {
             if (peerSessions[serverId] === peerStream) peerSessions.remove(serverId)

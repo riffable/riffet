@@ -167,7 +167,7 @@ internal fun SessionDetailsPane(
     val writeBusy = detail?.actionBusy == true
     val state = stateLabel(current.state)
     // A quick chat has no checkout, terminal or permissions; its details are the model, tags and times.
-    val quickChat = current.backendId == NativeBackendId.CHAT
+    val quickChat = current.agent == "chat"
     val terminalScope = rememberCoroutineScope()
     val snackbar = LocalRiffetSnackbar.current
     val resumeFailed = stringResource(Res.string.session_resume_failed)
@@ -184,7 +184,9 @@ internal fun SessionDetailsPane(
     val intended = detail?.intended(current) ?: current
     val modelName = detailModelLabel(detail, intended).takeIf { it.isNotBlank() }
     val approvalName = if (quickChat) null else detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))?.takeIf { it.isNotBlank() }
-    val backendWire = (current.backendId ?: NativeBackendId.CURSOR).name.lowercase()
+    val backendWire = current.agent ?: "cursor"
+    val agentServer = store.list.collectAsState().value.objectServers[current.id].orEmpty()
+    val agentLabel = riffet.ui.agents.agentName(current.agent, agentServer)
     val running = current.state == SessionState.RUNNING || current.state == SessionState.STARTING || current.state == SessionState.CANCELLING
 
     // The destinations, and where they go when a member's own tiles take the row.
@@ -248,7 +250,7 @@ internal fun SessionDetailsPane(
                     else -> current.shownTitle
                 },
                 subtitle = member?.member?.description?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(state.first, modelName ?: backendName(current.backendId).takeIf { assistant == null }).joinToString(" · "),
+                    ?: listOfNotNull(state.first, modelName ?: agentLabel.takeIf { assistant == null }).joinToString(" · "),
                 markSize = if (member != null) SidePaneAvatar.dp else SidePaneMark.dp,
                 mark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member) else PaneAgentMark(backendWire, SidePaneMark.dp) },
                 barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else PaneAgentMark(backendWire, SidePaneBarMark.dp) },

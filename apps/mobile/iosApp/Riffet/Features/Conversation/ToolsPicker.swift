@@ -12,23 +12,24 @@ import RiffetKit
 /// off; [onChange] gets the whole new list.
 struct ExtensionsPick {
     let api: RiffetApi
-    let backendId: NativeBackendId
+    /// The Agent's wire id, built in or a plugin's.
+    let agent: String
     let profileId: String?
     let projectId: String
     let toggles: ExtensionToggles
     let off: [String]
     let onChange: ([String]) -> Void
-    var key: String { "\(backendId.name)|\(profileId ?? "")|\(projectId)" }
+    var key: String { "\(agent)|\(profileId ?? "")|\(projectId)" }
 
     /// The switches, when the backend has some and the conversation is not a quick chat or archived.
-    @MainActor static func make(workbench: Workbench, allowed: Bool, capabilities: NativeBackendCapabilities?, backendId: NativeBackendId?,
+    @MainActor static func make(workbench: Workbench, allowed: Bool, capabilities: NativeBackendCapabilities?, agent: String?,
                      profileId: String?, projectId: String?, off: [String], onChange: @escaping ([String]) -> Void) -> ExtensionsPick? {
-        guard allowed, let api = workbench.api, let backendId, let projectId,
+        guard allowed, let api = workbench.api, let agent, let projectId,
               let toggles = ExtensionsOff.shared.toggles(capabilities: capabilities) else { return nil }
-        return ExtensionsPick(api: api, backendId: backendId, profileId: profileId, projectId: projectId, toggles: toggles, off: off, onChange: onChange)
+        return ExtensionsPick(api: api, agent: agent, profileId: profileId, projectId: projectId, toggles: toggles, off: off, onChange: onChange)
     }
     func cached() -> LoadedExtensions? {
-        LoadedExtensionsCache.shared.peek(api: api, backendId: backendId, profileId: profileId, projectId: projectId)
+        LoadedExtensionsCache.shared.peek(api: api, agentId: agent, profileId: profileId, projectId: projectId)
     }
 }
 
@@ -39,7 +40,7 @@ struct ExtensionsPick {
     func load(_ pick: ExtensionsPick, force: Bool) async {
         failed = false
         do {
-            let result = try await LoadedExtensionsCache.shared.load(api: pick.api, backendId: pick.backendId, profileId: pick.profileId,
+            let result = try await LoadedExtensionsCache.shared.load(api: pick.api, agentId: pick.agent, profileId: pick.profileId,
                                                                       projectId: pick.projectId, force: force)
             if !Task.isCancelled { loaded = result }
         } catch { if !Task.isCancelled { failed = true } }

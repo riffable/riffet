@@ -11,6 +11,8 @@ export * from './model-selection.js';
 export * from './owner.js';
 export type * from './plugin-management.js';
 export * from './plugin-page.js';
+export * from './plugin-capabilities.js';
+export { svgIconPaths, SVG_ICON_CONVERTER_VERSION, type IconPath, type IconPaths } from './svg-paths.js';
 export type * from './plugins.js';
 export { BUILTIN_DIAGRAM_LANGUAGES, DIAGRAM_MAX_SCRIPT_BYTES } from './plugins.js';
 export type * from './plugin-packages.js';

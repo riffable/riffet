@@ -13,7 +13,6 @@ import riffet.contracts.AgentMember
 import riffet.contracts.AgentMention
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Session
-import riffet.shared.ASSISTANT_BACKENDS
 import riffet.shared.RiffetApi
 import riffet.shared.backends
 import riffet.shared.memberOf
@@ -24,7 +23,11 @@ import riffet.ui.state.SessionStore
 class MentionMember(val member: AgentMember, val projectName: String?)
 
 /** An Agent the `@` menu offers. */
-class MentionAgent(val backendId: NativeBackendId, val label: String)
+class MentionAgent(
+    /** The Agent's raw id, built-in or a plugin's. */
+    val agent: String,
+    val label: String,
+)
 
 /**
  * What `@` can name in a conversation of a server with team members (mobile.md §9.12): the members other than the
@@ -32,12 +35,12 @@ class MentionAgent(val backendId: NativeBackendId, val label: String)
  */
 class MentionTargets(val members: List<MentionMember>, val agents: List<MentionAgent>) {
     fun mentionOf(target: MentionMember): AgentMention = AgentMention(
-        backendId = target.member.target?.backendId ?: AgentIds.wire(ASSISTANT_BACKENDS.first()),
+        backendId = target.member.target?.backendId ?: "claude",
         memberId = target.member.id,
         label = target.member.name,
     )
 
-    fun mentionOf(target: MentionAgent): AgentMention = AgentMention(backendId = AgentIds.wire(target.backendId), label = target.label)
+    fun mentionOf(target: MentionAgent): AgentMention = AgentMention(backendId = target.agent, label = target.label)
 
     /** The `@name` tokens the field deletes whole on backspace. */
     val tokens: List<String> = members.map { "@" + it.member.name } + agents.map { "@" + it.label }
@@ -63,7 +66,7 @@ private fun mentionedIn(text: String, name: String): Boolean =
 internal fun rememberMentionTargets(api: RiffetApi?, store: SessionStore, session: Session): MentionTargets? {
     val list by store.list.collectAsState()
     val members = list.teamMembers ?: return null
-    if (session.backendId == null || session.backendId == NativeBackendId.CHAT) return null
+    if (session.agent == null || session.agent == "chat") return null
     val backends: State<List<riffet.contracts.NativeBackendCatalogEntry>> = produceState(emptyList(), api, list.backendRevision) {
         value = api?.let { client -> runCatching { client.backends() }.getOrDefault(emptyList()) }.orEmpty()
     }
@@ -74,8 +77,8 @@ internal fun rememberMentionTargets(api: RiffetApi?, store: SessionStore, sessio
                 MentionMember(member, member.takeIf { it.scope.kind == "project" }
                     ?.let { m -> list.projects.firstOrNull { it.id == m.scope.projectIds?.firstOrNull() }?.name })
             },
-            agents = backends.value.filter { it.available && it.backendId != NativeBackendId.CHAT }
-                .map { MentionAgent(it.backendId, it.label.ifBlank { it.backendId.name }) },
+            agents = backends.value.filter { it.available && it.agent != "chat" }
+                .map { MentionAgent(it.agent, it.label.ifBlank { riffet.shared.AgentRoster.fallbackAgentName(it.agent) }) },
         )
     }
 }

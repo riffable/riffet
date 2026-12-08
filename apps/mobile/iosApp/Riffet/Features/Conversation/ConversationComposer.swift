@@ -35,7 +35,7 @@ struct ConversationComposer: View {
     private var handsFree: Bool { voice.handsFree }
     private var holdInFooter: Bool { voiceActive && !textEmpty }
     private var archived: Bool { session.archivedAt != nil }
-    private var quickChat: Bool { session.backendId == .chat }
+    private var quickChat: Bool { session.agentID == AgentID.chat }
     private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
     private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
     private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
@@ -66,7 +66,7 @@ struct ConversationComposer: View {
         return supportsInterrupt && (workbench.sendState.interrupting || (workbench.working || workbench.backgroundSubagents > 0) && !draft.canSend)
     }
     private var placeholder: LocalizedStringKey {
-        draft.text.isEmpty && !draft.attachments.isEmpty ? "为附件补充说明…" : defaultSendSteers ? "补充当前任务…" : workbench.working ? "输入下一条消息…" : session.backendId == .chat ? "发送消息…" : "给 Agent 发送消息"
+        draft.text.isEmpty && !draft.attachments.isEmpty ? "为附件补充说明…" : defaultSendSteers ? "补充当前任务…" : workbench.working ? "输入下一条消息…" : session.agentID == AgentID.chat ? "发送消息…" : "给 Agent 发送消息"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

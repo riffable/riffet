@@ -197,6 +197,7 @@ struct SettingsView: View {
                 server(String(localized: "个人助理", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
                 server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
                 server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
+                server(String(localized: "插件", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
             ]),
             SettingsGroup(title: String(localized: "模型", bundle: .riffet), entries: [
                 server(String(localized: "Agent", bundle: .riffet), "sparkles", value: defaultAgentName, identifier: "agentSettings") { AnyView(NativeProvidersView(workbench: $0, agentSettings: true)) },
@@ -227,7 +228,7 @@ struct SettingsView: View {
     }
 
     private var defaultAgentName: String? {
-        workbench.flatMap { workbench in workbench.settings?.defaultBackendId.map { managementBackendName($0, workbench) } }
+        workbench.flatMap { workbench in workbench.settings?.defaultAgent.map { workbench.agentLabel($0) } }
     }
 
     private var appVersion: String {

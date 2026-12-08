@@ -31,6 +31,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Sending the first message in a new Antigravity conversation no longer briefly shows a folder-trust notice above the input box.
 - Controls, containers, cards, and overlays use a unified, slightly crisper corner scale by default, and Settings › Appearance › Typography adds a Corner style setting (Square, Sharp, Compact, Standard, Soft) while keeping pills and round buttons circular (Web).
 - In Antigravity, Check status, Continue, and Stop now work when the first message could not be confirmed (including after opening or closing the terminal panel), and a prompt that was not taken before pressing Enter returns cleanly instead of blocking the queue.
+- Android and iPhone show Agents provided by plugins, such as Doubao, wherever an Agent is chosen or shown. Plugin approvals sit with the conversations waiting for you and count toward the same badge; the notification opens the approval. Settings › Plugins lists the server's plugins by where they appear, with each plugin's page, sign-in and full page. Installing and managing plugins stays on the Web.
+- A development plugin's Manage tab previews which views and command menus each client gets and how its plugin page reads there (Web).
 - Antigravity sessions disable the CLI feedback survey so it no longer covers the input box, and when a terminal dialog or draft blocks sending, the conversation shows "Waiting for terminal action" instead of looping on "Sending".
 - Newly started or resumed subagents move to the top of the conversation sidebar on Web and Mac, and to the top of the subagent list in Android conversation details.
 - Agent icons in @-mentions, session references and settings use the same colors as the new conversation composer (Web).

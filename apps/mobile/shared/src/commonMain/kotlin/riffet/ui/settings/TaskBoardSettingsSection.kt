@@ -9,9 +9,9 @@ import riffet.contracts.AgentIds
 import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCatalogEntry
 import riffet.shared.RiffetApi
-import riffet.shared.backendCatalog
+import riffet.shared.agentCatalog
 import riffet.shared.backends
-import riffet.shared.setWorkItemAgent
+import riffet.shared.setWorkItemAgentId
 import riffet.shared.setWorkItemComposerSessions
 import riffet.ui.design.GroupRow
 import riffet.ui.pickers.ModelPickerGroup
@@ -33,8 +33,8 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
     LaunchedEffect(api) {
         try { backends = api.backends() } catch (cancellation: CancellationException) { throw cancellation } catch (_: Throwable) { }
     }
-    val backendId = workItems?.backendId
-    val backend = backends.firstOrNull { it.backendId == backendId }
+    val backendId = workItems?.agent
+    val backend = backends.firstOrNull { it.agent == backendId }
     val profiles = backend?.profiles.orEmpty()
     val activeProfile = workItems?.profileId?.takeIf { id -> profiles.any { it.id == id } }
         ?: profiles.firstOrNull { it.isDefault == true }?.id ?: profiles.firstOrNull()?.id
@@ -47,7 +47,7 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
         reads = reads + (key to (reads[key] ?: ModelRead()).copy(loading = true, error = null))
         scope.launch {
             val read = try {
-                val entry = api.backendCatalog(id, profileId = profileId, allModels = false, global = true)
+                val entry = api.agentCatalog(id, profileId = profileId, allModels = false, global = true)
                 ModelRead(entry.models, entry.available, entry.reason)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -68,12 +68,12 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
         ModelPickerGroup(profile.id, profile.name.ifBlank { profile.id }, read?.models.orEmpty(), read?.available ?: true, read?.reason, read?.error, read == null || read.loading)
     } else emptyList()
     val pickModel: (String?, String) -> Unit = { profileId, selection ->
-        if (backendId != null) controller.saveAssistant({ it.setWorkItemAgent(backendId, profileId, selection.ifEmpty { null }) })
+        if (backendId != null) controller.saveAssistant({ it.setWorkItemAgentId(backendId, profileId, selection.ifEmpty { null }) })
         modelOpen = false
     }
-    val agents = backends.filter { it.available || it.backendId == backendId }
+    val agents = backends.filter { it.available || it.agent == backendId }
     val agentOptions = listOf(FOLLOW_COMPOSER to stringResource(Res.string.task_board_follow_composer)) +
-        agents.map { AgentIds.wire(it.backendId) to it.label }
+        agents.map { it.agent to it.label }
 
     SettingsGroup("") {
         SettingsSwitchRow(
@@ -83,10 +83,9 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
         )
         SettingsChoiceRow(
             title = stringResource(Res.string.task_board_agent),
-            options = agentOptions, value = backendId?.let(AgentIds::wire) ?: FOLLOW_COMPOSER, enabled = !busy,
+            options = agentOptions, value = backendId ?: FOLLOW_COMPOSER, enabled = !busy,
             onSelect = { id ->
-                val next = agents.firstOrNull { AgentIds.wire(it.backendId) == id }?.backendId
-                controller.saveAssistant({ it.setWorkItemAgent(next, null, null) })
+                controller.saveAssistant({ it.setWorkItemAgentId(id.takeIf { id != FOLLOW_COMPOSER }, null, null) })
             },
         )
         // The model belongs to a chosen Agent: following the composer, the composer's model is used, so there is no row.

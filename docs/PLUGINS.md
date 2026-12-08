@@ -121,11 +121,11 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 
 | 种类 | 字段 | 说明 |
 | --- | --- | --- |
-| `views` | `id`、`title`、`icon?`（`{ svg?, sfSymbol? }`：`svg` 是包内 24×24 的 Lucide 式线稿，至多 64 KB，由 `GET /api/view-icons/<视图 ID>`（`VIEW_ICON_ROUTE`）提供，Web 只取其中的图形、用宿主的描边和文字颜色重画，带 `transform` 或别的 `viewBox` 时退回通用图标；`sfSymbol` 给 Mac）、`locations`、`defaultLocation?`、`clients`（`web`、`macos`）、`instances`（`single`、`per-session`、`per-project`）、`when?`、`renderer?`、`files?`（`{ extensions }`，小写、不带点，至多 32 个） | 工作台视图。位置取自 `session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`。`file` 是文件视图里打开的项目文件的另一种看法，必须声明 `files.extensions`，只对这些扩展名的文件出现在「更多操作」菜单里，每个文件一个实例，`ViewContext.path` 是该文件。`main`（且 `instances: 'single'`）作为顶层工作台页面出现在侧栏「更多」里，用户可在「设置 › 侧栏」中固定并排序。`renderer` 可为 `tasks`、`list`、`form`、`detail`；由 Web/Mac 宿主绘制，操作复用本包声明的命令，不需要自定义 Web 入口。`requires` 声明客户端能力，缺失时显示不可用原因。非内置包的自定义视图位置只能是 `session-view`、`sidebar`、`file` 或单实例 `main` |
+| `views` | `id`、`title`、`icon?`（`{ svg?, sfSymbol? }`：`svg` 是包内 24×24 的 Lucide 式线稿，至多 64 KB，由 `GET /api/view-icons/<视图 ID>`（`VIEW_ICON_ROUTE`）提供，Web 只取其中的图形、用宿主的描边和文字颜色重画，带 `transform` 或别的 `viewBox` 时退回通用图标；`sfSymbol` 给 Mac）、`locations`、`defaultLocation?`、`clients`（`web`、`macos`）、`instances`（`single`、`per-session`、`per-project`）、`when?`、`renderer?`、`files?`（`{ extensions }`，小写、不带点，至多 32 个） | 工作台视图。位置取自 `session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`。`file` 是文件视图里打开的项目文件的另一种看法，必须声明 `files.extensions`，只对这些扩展名的文件出现在「更多操作」菜单里，每个文件一个实例，`ViewContext.path` 是该文件。`main`（且 `instances: 'single'`）作为顶层工作台页面出现在侧栏「更多」里，用户可在「设置 › 侧栏」中固定并排序。`renderer` 可为 `tasks`、`list`、`form`、`detail`；由 Web/Mac 宿主绘制，操作复用本包声明的命令，不需要自定义 Web 入口。`requires` 声明客户端能力。客户端发送能力集时，缺少所需能力的视图由服务端去掉；没有发送能力集的旧客户端显示不可用原因（见[多端适配](#多端适配)）。非内置包的自定义视图位置只能是 `session-view`、`sidebar`、`file` 或单实例 `main` |
 | `queries` | `[{ id, title? }]` | 供本包视图读取结构化数据的只读查询。代码在运行时提供 `queries: { [id]: { run(context) } }`，经 `POST /api/integrations/:id/queries/:name` 和消息桥 `plugin.query` 调用，响应上限 1 MB、超时 30 秒。服务端数据变化时调用 `host.views.invalidate(topic?)` 通知已挂载视图按需刷新 |
 | `assistantEvents` | `[{ id, title, description }]`（至多 16 项，`title`、`description` 是本地化文字） | 插件可以对个人助理发出的事件，`id` 是 `<插件 id>/<名称>`。助理经能力 `workbench.assistant_events` 读到已启用插件声明的主题，把它作为委托的触发 `{ kind: 'plugin-event', topic }`。运行时 `host.assistant?.emit(topic, payload?, { key? })`：未声明的主题、别的插件的主题抛 403 `PLUGIN_ASSISTANT_EVENT_UNDECLARED`；`payload` 是 JSON，序列化后至多 `ASSISTANT_BUDGET.pluginEventBytes`（16 KB），超过抛 413；`key`（至多 128 字符）相同的事件对每条委托只起一次运行，缺省时取主题与内容的哈希。服务器启动完成前 emit 抛 503，关机期间发生的事件不补发。只有进程内的包（内置、开发包、显式信任的安装包）有 `host.assistant`；隔离安装的包没有。作用范围 `global`：事件只送本机的委托。见 [助理](ASSISTANT.md) §7.3 |
 | `assistantPack` | `{ path }`（包内 `assets/` 下的文件夹，含 `.claude-plugin/plugin.json`） | 随插件提供的能力包，见 [助理](ASSISTANT.md) §8.2。载入包时检查文件夹和 `name`（小写字母、数字、连字符，至多 40 字符）。只装进程内的包（内置、开发、受信任安装）的能力包，隔离安装的包声明了也不装。插件启用时装进助理的 `packs/<name>/`，版本或内容变化时替换，停用或卸载时删除；与自带包、用户自己的包或别的插件的包重名时不安装，原因写在插件诊断里。作用范围 `global` |
-| `commands` | `id`、`title`、`when?`、`keybinding?`、`scope?`（`global`、`project`、`session`，缺省 `project`）、`params?`（与任务操作相同的字段列表）、`menus?`（`message`、`selection`）、`icon?`（`COMMAND_ICONS` 里的名字） | 命令面板与快捷键引用它；声明了 `menus` 的只出现在那些菜单里，`message` 菜单的命令收到 `context.message`、`selection` 菜单的命令收到 `context.selection`（选中的文字），都带 `context.locale`，可以返回 `{ kind: 'text', text, title? }`，显示在那条回答下方，见 [插件架构](PLUGIN_ARCHITECTURE.md)「消息菜单」。代码在运行时提供 `commands: { [id]: { run(context) } }`，`context` 是 `{ projectId?, sessionId?, args, confirm?, signal }`，返回 `{ kind: 'done', message? }`、`{ kind: 'open', view?, sessionId?, path? }` 或 `{ kind: 'task', taskId }`；要启动任务用 `host.tasks.start(projectId, actionId, params?, { providerId? })`，只能是自己的任务提供方。执行路径是 `POST /api/integrations/:id/commands/:name`，服务端按插件开启、声明与处理函数、作用域和项目会话归属、`when`、`params` 的顺序重新检查，同一 `requestId` 十分钟内只执行一次。隔离安装的包也能提供命令：处理函数在它自己的进程里运行，宿主逐字段检查返回的结果（不合格是协议错误），调用期限 60 秒，`signal` 在期限前 5 秒与插件关闭时中止；持有 `tasks.run` 的包可以用 `host.tasks.start` 启动自己的任务提供方的任务，每条新计划仍先经用户确认。包的视图经消息桥的 `commands.execute` 执行本包声明的命令，结果原样交给视图 |
+| `commands` | `id`、`title`、`when?`、`keybinding?`、`scope?`（`global`、`project`、`session`，缺省 `project`）、`params?`（与任务操作相同的字段列表）、`menus?`（`message`、`selection`）、`icon?`（`COMMAND_ICONS` 里的名字） | 命令面板与快捷键引用它；声明了 `menus` 的只出现在那些菜单里，`message` 菜单的命令收到 `context.message`、`selection` 菜单的命令收到 `context.selection`（选中的文字），都带 `context.locale`，可以返回 `{ kind: 'text', text, title? }`，显示在那条回答下方，见 [插件架构](PLUGIN_ARCHITECTURE.md)「消息菜单」。代码在运行时提供 `commands: { [id]: { run(context) } }`，`context` 是 `{ projectId?, sessionId?, args, confirm?, signal }`，返回 `{ kind: 'done', message? }`、`{ kind: 'open', view?, sessionId?, path? }` 或 `{ kind: 'task', taskId }`（客户端画不了时由服务端改写为 `{ kind: 'open', pluginPage: true }`，见[多端适配](#多端适配)）；要启动任务用 `host.tasks.start(projectId, actionId, params?, { providerId? })`，只能是自己的任务提供方。执行路径是 `POST /api/integrations/:id/commands/:name`，服务端按插件开启、声明与处理函数、作用域和项目会话归属、`when`、`params` 的顺序重新检查，同一 `requestId` 十分钟内只执行一次。隔离安装的包也能提供命令：处理函数在它自己的进程里运行，宿主逐字段检查返回的结果（不合格是协议错误），调用期限 60 秒，`signal` 在期限前 5 秒与插件关闭时中止；持有 `tasks.run` 的包可以用 `host.tasks.start` 启动自己的任务提供方的任务，每条新计划仍先经用户确认。包的视图经消息桥的 `commands.execute` 执行本包声明的命令，结果原样交给视图 |
 | `appearance` | `palettes`、`fonts`、`backgrounds`、`presets`、`iconPacks` | 配色是与自定义主题同结构的 JSON（53 个角色 × 明暗 + 各 16 个 ANSI）；字体是 woff2；背景是 PNG、JPEG 或 WebP；预设引用它们的声明 ID；图标包为 Android 使用的单色矢量 JSON。细节和限制见 [THEMES.md](THEMES.md) §7 |
 | `diagrams` | `[{ id, title?, languages, extensions?, fileSuffixes?, script, wasm? }]`（至多 16 项） | 离线渲染 Markdown 围栏和图表文件。参见[离线图表](#离线图表) |
 | `tasks` | `[{ id, title, projectType? }]` | 项目任务提供方的声明，代码在运行时提供 `taskProviders`，见 [TASKS.md](TASKS.md) |
@@ -156,6 +156,44 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 Mac：W 类工作路径。当前 SDK 的顶层页面和 `plugin.query` 由 Web 承载；Mac 侧栏插件可用的方法见[自定义视图](PLUGIN_ARCHITECTURE.md#自定义视图)。
 
 Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，可在对应服务器的 Web 页面上展开编辑多行文本。
+
+## 多端适配
+
+同一个插件会被 Web、Mac、Android、iPhone 打开。各端版本不同步，插件不按客户端的名字或版本写分支。每个客户端声明自己能画什么，服务端按声明过滤和降级。规则见 [插件多端适配](design/plugin-clients.md)。
+
+**按需要选最低的一层。**
+
+| 层 | 写法 | 哪些客户端能画 |
+| --- | --- | --- |
+| 声明 | `agentBackends`、`modelSources`、`sharePublisher`、`agentTools`、`modelUses`、`commands`、审批（`host.approvals.request`）等 | 全部，由宿主在自己的位置绘制 |
+| 插件页 | `contributes.page` 加运行时 `PluginPageProvider` | 全部。客户端不认识的条目种类由服务端降级成 `row` |
+| 声明式视图 | 带 `renderer` 的 `views` | 能力集里有对应 `renderer.*` 和 `location.*` 的客户端 |
+| 代码视图 | 网页入口（`entries.web`） | Web，以及 Mac 的侧栏。手机目前不画 |
+
+**能力集。**
+- 客户端在请求头 `X-Riffet-Plugin-Capabilities` 里列出自己能画的东西，GET 请求也可以用 `?pluginCapabilities=`。
+- 名字有这几类：`renderer.<种类>`、`location.<位置>`、`page.<条目种类>`、`page.subpage`、`command.menu.<菜单>`、`command.result.<种类>`、`approval`、`icon.paths`、`client.<客户端>`、`bridge.*`。
+- 各端当前的能力集只写在 `packages/contracts/src/plugin-capabilities.ts`，由 `gen:plugin-capabilities` 生成到 Kotlin。
+- 请求里没有这个头时，服务端什么都不过滤，这是给旧客户端的兼容。
+
+**服务端按能力集做的事。**
+- 声明式视图：`renderer.<kind>`、至少一个 `location.<位置>` 和全部 `requires` 都在能力集里才列出，它的 `clients` 不起作用。
+- 代码视图：要求 `clients` 里至少有一个客户端的 `client.<名字>` 在能力集里，位置和 `requires` 的条件同上。
+- 插件页：客户端没列出的扩展条目种类降级成 `row`。打开子页的 `link` 另外需要 `page.subpage`。
+- 命令：`menus` 里客户端不支持的菜单被去掉，全部去掉时整条命令不列出。
+- 命令结果：`open` 指向客户端画不了的视图、或客户端不支持 `task` 结果时，改为 `{ kind: 'open', pluginPage: true }`，客户端会打开插件页。
+
+**作者自查。**
+- 每个代码视图在插件页里都有一行汇总，例如待处理的数量、上次同步的时间。画不了代码视图的客户端靠这一行回答「能不能用、有没有要处理的事」。
+- 要在手机上日常使用的工作页，用 `renderer: { kind: 'page', root }` 的 `main` 视图，不用网页入口。
+- 图标只用一份 `svg`，24×24 线稿，`currentColor`，不带 `transform`、`style`、`class`、蒙版、滤镜或固定颜色。服务端把它规范化成路径数据（`?format=paths`），原生客户端直接画；不能规范化的图标在原生客户端上显示为通用图标。`sfSymbol` 是给 Apple 平台的可选提示。
+- 审批的按钮只在详情里出现，不会出现在通知上，所以 `title` 和 `body` 要足够用户判断后果。
+
+`riffet-plugin check` 和 `pack` 对以下情况给出警告，不阻止加载：
+- 有代码视图但没有 `contributes.page`；
+- 图标不能规范化为路径；
+- 只写了 `sfSymbol`，没有 `svg`；
+- 声明式视图的 `clients` 没有列全。
 
 ## 运行 Agent（`host.agents`）
 

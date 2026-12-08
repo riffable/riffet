@@ -20,6 +20,8 @@
 2. 需要宿主没有的交互（画布、时间线、拖拽），且是内置插件：应用内模块，只用 `UiKit` 和宿主服务。
 3. 需要宿主没有的交互，且是第三方包：隔离视图。它拿不到主应用的 DOM 和凭据，所有能力经消息桥，见 PLUGIN_ARCHITECTURE「自定义视图」。
 
+用了 2、3 的插件，必须在插件页留一行汇总（如待处理的数量、上次同步的时间），让画不了代码视图的客户端也能回答「能不能用、有没有要处理的事」。要在手机上日常使用的工作页，用第 1 种的 `main` 视图。手机目前不画应用内模块和隔离视图。哪个客户端能画什么，以客户端声明的能力集为准，不按 `clients` 名单判断，见[插件多端适配](../plugin-clients.md)。
+
 Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺动态加载 SwiftUI 代码。
 
 ## 2. 位置与尺寸
@@ -310,10 +312,11 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 - Web 已画 §6.3 的 `agentBackends`、`taskProviders`、`sharePublisher`、`imChannels` 区块（2026-11-20，`app/plugins/Plugin*Block.tsx`）；Mac 与手机尚未跟进。「最近任务」只列最近 `summaryRows` 条，没有「全部 n 个」；其余三组的「全部 n 个」在组内切换，没有按 §6.5 做成子页；`agentBackends` 每个配置单独读一次目录来取登录状态；`imChannels` 空状态的按钮只打开「设置 › 机器人」，不直接开始添加。
 - `status()` 拿不到客户端语言，`PluginStatus.message` 只能是一种语言：Android 构建和 TRAE 排队加速的状态只带 `state`，原因写在插件页里。
 - Android 构建的插件页（[riffet-plugins / android/page.ts](https://github.com/riffable/riffet-plugins/blob/main/plugins/android/page.ts)）只有缺失的工具和设备，没有 §6.8 的「产物」：插件页读不到项目目录（`PluginHost` 没有列出项目、读写项目目录的接口）。
-- Web 已实现（2026-12-02）：§6.4 的 `link`（`page`、`url`）、`row` 的 `tone`、`badges` 与 `ref`、`agent` 的 `placeholder`、插件自己保存的值（`set`），§6.5 的插件自定义子页与超过 12 行的筛选，以及 `renderer: { kind: 'page', root }` 的 `main` 视图、详情里的「打开」行和指向 `root` 的 `link`（2026-12-03）。还没有实现：`link` 的 `view`；`ref` 只支持 `session`；`row` 的 `time`、`copy`；区块附加项；`flow` 按钮；`meter` 的 `time`。子页停留在 `PluginPageView` 的组件状态里，切换页签后回到主页。Mac 与手机不画 `link`（退化为 `row`），也不画子页。
+- Web 已实现（2026-12-02）：§6.4 的 `link`（`page`、`url`）、`row` 的 `tone`、`badges` 与 `ref`、`agent` 的 `placeholder`、插件自己保存的值（`set`），§6.5 的插件自定义子页与超过 12 行的筛选，以及 `renderer: { kind: 'page', root }` 的 `main` 视图、详情里的「打开」行和指向 `root` 的 `link`（2026-12-03）。还没有实现：`link` 的 `view`；`ref` 只支持 `session`；`row` 的 `time`、`copy`；区块附加项；`flow` 按钮；`meter` 的 `time`。子页停留在 `PluginPageView` 的组件状态里，切换页签后回到主页。Mac 不画 `link`（退化为 `row`），也不画子页。Android 与 iPhone（2026-12-08）画 `link` 的 `page` 与 `url`、两层子页、`meter`、`agent`（含模型，不含成员）、`row` 的 `tone`、`badges` 与 `ref: session`，以及 `renderer: page` 的 `main` 视图；没有超过 12 行的筛选。
 - Web 已实现 §6.2 状态行、§6.3.1 的 `modelSources` 提供商与额度区块（含展开额度条、模型子页、超过 5 行的全部提供商子页和筛选，以及直达「设置 › 模型提供商」编辑/添加），并与提供商编辑、模型菜单共用额度缓存；网关适配器的 `settings` 按 §6.8 呈现为带回退说明的「默认连接」组。Mac 与手机尚未跟进。
-- `meter` 与按客户端能力降级已实现（2026-11-17）：客户端在读取和修改页面时带 `?kinds=meter`（`PLUGIN_PAGE_KINDS_PARAM`），没带的客户端收到一行 `row`，数值是「n%」或带 `value`。Web（`app/plugins/PluginPageView.tsx`）画 `meter`；Mac（`Features/Plugins/PluginPageForm.swift`）和手机仍只画原有的六种条目。
-- 手机端客户端已有接口（`apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetApiPlugins.kt`），但没有绘制，手机上看不到插件页。
+- `meter` 与按客户端能力降级已实现（2026-11-17）：客户端在读取和修改页面时带 `?kinds=meter`（`PLUGIN_PAGE_KINDS_PARAM`），没带的客户端收到一行 `row`，数值是「n%」或带 `value`。Web（`app/plugins/PluginPageView.tsx`）画 `meter`；Mac（`Features/Plugins/PluginPageForm.swift`）仍只画原有的六种条目；手机在能力集（`PluginCapabilities`）里声明 `page.meter`、`page.agent`、`page.link`，画这三种条目。
+- 手机的插件页（Android `ui/plugins/`，iPhone `Features/Plugins/`）的 §6.3 扩展点区块只画了 `agentBackends`；登录流程里的二维码不画，只给验证码和链接。
+- 内置插件的视图图标有的只写了 `sfSymbol`（工作室），手机上画成名称首字母；应按 §5 补一份 `svg`。
 - 浏览器的插件页（`plugins/riffet/browser/page.ts`）用目录名代替项目名，「使用中」写在 `detail` 里，没有数据时用一行 `row` 占位。应分别改成 `ref: project`、`badges` 和区块的 `empty`。
 - `PluginStatus`（`packages/contracts/src/plugin-management.ts`）还没有 `time`。`NativeBackendUsage` 没有字段说明「读取成功但没有额度」的原因。`PLUGIN_PAGE_BUDGET` 已在 `budgets.ts` 定义扩展点摘要行数与子页筛选阈值，插件自定义页的条目上限尚未加入。
 

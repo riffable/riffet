@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import type { Condition, PluginDescriptor, ViewDeclaration, ViewInstancing, ViewLocation } from '@contracts';
 import { satisfiesHostApi } from '@riffet/plugin-web';
-import { PLUGIN_WEB_API_VERSION } from '@contracts';
+import { PLUGIN_CLIENT_CAPABILITIES, PLUGIN_WEB_API_VERSION } from '@contracts';
 import type { PluginAccess, PluginIconName, ViewContext, WebPlugin } from '@riffet/plugin-web';
 import { UnavailableView } from './UnavailableView';
 import { localizedText } from '@/lib/plugins';
@@ -15,7 +15,8 @@ import { localizedText } from '@/lib/plugins';
 /** Ids a stored value may still carry from before views had stable ids. Applied wherever one is read. */
 const LEGACY_VIEW_IDS: Readonly<Record<string, string>> = { git: 'changes', canvas: 'riffet.canvas/canvas' };
 
-export const WEB_VIEW_CAPABILITIES = new Set(['renderer.tasks', 'renderer.list', 'renderer.form', 'renderer.detail', 'renderer.page', 'bridge.host.info', 'bridge.context.get', 'bridge.theme.get', 'bridge.projects.list', 'bridge.sessions.list', 'bridge.sessions.get', 'bridge.sessions.outline', 'bridge.sessions.turnSummary', 'bridge.sessions.turnSummaries', 'bridge.sessions.timeline', 'bridge.sessions.runs', 'bridge.commands.execute', 'bridge.plugin.query', 'bridge.navigation.openSession', 'bridge.navigation.openPath', 'bridge.navigation.openView', 'bridge.navigation.openAssistant', 'bridge.navigation.openExternal', 'bridge.files.read', 'bridge.notify.info', 'bridge.notify.error']);
+/** What this client draws of a view: the same set it sends the server (`PLUGIN_CLIENT_CAPABILITIES.web`). */
+export const WEB_VIEW_CAPABILITIES: ReadonlySet<string> = new Set(PLUGIN_CLIENT_CAPABILITIES.web);
 
 export const migrateViewId = (id: string): string => LEGACY_VIEW_IDS[id] ?? id;
 

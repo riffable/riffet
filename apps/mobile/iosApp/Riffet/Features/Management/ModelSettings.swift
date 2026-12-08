@@ -19,7 +19,7 @@ final class AuxiliaryModelOptions {
 /// `profile · model`, as the server's catalog names a choice; the profile id stands in for a missing name.
 @MainActor func auxiliaryModelName(_ ref: AuxiliaryModelRef?, options: [AuxiliaryModelOption]?, off: String) -> String {
     guard let ref else { return off }
-    let profile = options?.first { $0.backendId == ref.backendId && $0.profileId == ref.profileId && $0.model == ref.model }?.profileName
+    let profile = options?.first { $0.agent == ref.agent && $0.profileId == ref.profileId && $0.model == ref.model }?.profileName
     let name = (profile?.isEmpty == false ? profile : nil) ?? ref.profileId
     return name.isEmpty ? ref.model : "\(name) · \(ref.model)"
 }
@@ -149,7 +149,7 @@ private struct AuxiliaryModelChoice: View {
         var order: [String] = []
         var byName: [String: [AuxiliaryModelOption]] = [:]
         for option in catalog.options ?? [] {
-            let base = option.profileName.isEmpty ? managementBackendName(option.backendId, workbench) : option.profileName
+            let base = option.profileName.isEmpty ? workbench.agentLabel(option.agent) : option.profileName
             let name = option.transport == "cli-process" ? "\(base) (\(String(localized: "CLI · 较慢", bundle: .riffet)))" : base
             if byName[name] == nil { order.append(name) }
             byName[name, default: []].append(option)
@@ -163,8 +163,8 @@ private struct AuxiliaryModelChoice: View {
             ForEach(groups, id: \.name) { group in
                 Section {
                     ForEach(group.options, id: \.self) { option in
-                        SettingsCheckRow(title: option.model, selected: current.map { $0.backendId == option.backendId && $0.profileId == option.profileId && $0.model == option.model } == true) {
-                            pick(AuxiliaryModelRef(backendId: option.backendId, profileId: option.profileId, model: option.model))
+                        SettingsCheckRow(title: option.model, selected: current.map { $0.agent == option.agent && $0.profileId == option.profileId && $0.model == option.model } == true) {
+                            pick(AuxiliaryModelRef.companion.of(agentId: option.agent, profileId: option.profileId, model: option.model))
                         }
                     }
                 } header: {
@@ -180,7 +180,7 @@ private struct AuxiliaryModelChoice: View {
 
     private func pick(_ ref: AuxiliaryModelRef?) {
         guard !saving else { return }
-        if ref == current { dismiss(); return }
+        if ref == current && ref?.agent == current?.agent { dismiss(); return }
         saving = true
         Task {
             defer { saving = false }
@@ -205,9 +205,10 @@ struct TaskBoardSettingsView: View {
 
     var body: some View {
         let saved = workbench.settings?.workItems
-        let backend = workbench.backends.first { $0.backendId == saved?.backendId }
+        let savedAgent = saved?.agent
+        let backend = workbench.backends.first { $0.agent == savedAgent }
         let projectID = workbench.assistantProject?.id ?? workbench.projects.first?.id
-        let agents = workbench.backends.filter { $0.available || $0.backendId == saved?.backendId }
+        let agents = workbench.pickableAgents().filter { $0.available || $0.agent == savedAgent }
         RiffetForm {
             Section {
                 Toggle(String(localized: "新会话作为任务", bundle: .riffet), isOn: Binding(
@@ -216,17 +217,17 @@ struct TaskBoardSettingsView: View {
                 )).tint(palette.primary).disabled(saving)
                 RiffetPickerRow(
                     title: String(localized: "默认 Agent", bundle: .riffet),
-                    options: [.init(id: Self.follow, title: String(localized: "跟随新会话", bundle: .riffet))] + agents.map { .init(id: $0.backendId.name, title: $0.label) },
-                    selection: Binding(get: { saved?.backendId?.name ?? Self.follow }, set: { id in
-                        let next = agents.first { $0.backendId.name == id }?.backendId
-                        save { try await $0.setWorkItemAgent(backendId: next, profileId: nil, model: nil) }
+                    options: [.init(id: Self.follow, title: String(localized: "跟随新会话", bundle: .riffet))] + agents.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent)) },
+                    selection: Binding(get: { savedAgent ?? Self.follow }, set: { id in
+                        guard id != (savedAgent ?? Self.follow) else { return }
+                        save { try await $0.setWorkItemAgentId(agentId: id == Self.follow ? nil : id, profileId: nil, model: nil) }
                     })
                 ).disabled(saving)
-                if let saved, let backend, let backendId = saved.backendId, let projectID {
+                if let saved, let backend, let savedAgent, let projectID {
                     NavigationLink {
-                        NewTaskModelPicker(workbench: workbench, backend: backendId, projectID: projectID, profiles: backend.profiles,
+                        NewTaskModelPicker(workbench: workbench, agent: savedAgent, projectID: projectID, profiles: backend.profiles,
                                            selectedProfileID: saved.profileId, selection: saved.model) { _, profileID, model in
-                            save { try await $0.setWorkItemAgent(backendId: backendId, profileId: profileID, model: model) }
+                            save { try await $0.setWorkItemAgentId(agentId: savedAgent, profileId: profileID, model: model) }
                         }
                     } label: {
                         SettingsRowLabel(title: String(localized: "默认模型", bundle: .riffet), value: saved.model?.isEmpty == false ? saved.model : String(localized: "自动", bundle: .riffet))
@@ -270,8 +271,8 @@ struct AssistantSettingsView: View {
     var body: some View {
         let assistant = workbench.settings?.assistant
         // The assistant's own agent; its model comes from every provider of that agent, as the composer lists them.
-        let choice = AssistantKt.assistantChoice(saved: assistant, backends: workbench.backends)
-        let backend = workbench.backends.first { $0.backendId == choice?.backendId }
+        let choice = AssistantKt.assistantAgentChoice(saved: assistant, backends: workbench.backends)
+        let backend = workbench.backends.first { $0.agent == choice?.agent }
         let projectID = workbench.assistantProject?.id
         let daily = assistant?.dailyRuns?.int32Value ?? Int32(BudgetsKt.ASSISTANT_BUDGET_DAILY_RUNS)
         let dailyChoices = (Self.dailyRuns.contains(daily) ? Self.dailyRuns : (Self.dailyRuns + [daily]).sorted())
@@ -280,9 +281,9 @@ struct AssistantSettingsView: View {
             Section {
                 if let choice, let backend, let projectID {
                     NavigationLink {
-                        NewTaskModelPicker(workbench: workbench, backend: choice.backendId, projectID: projectID, profiles: backend.profiles,
+                        NewTaskModelPicker(workbench: workbench, agent: choice.agent, projectID: projectID, profiles: backend.profiles,
                                            selectedProfileID: choice.profileId, selection: choice.model) { _, profileID, model in
-                            save { try await $0.rememberAssistant(backendId: choice.backendId, profileId: profileID, model: model) }
+                            save { try await $0.rememberAssistant(agentId: choice.agent, profileId: profileID, model: model) }
                         }
                     } label: {
                         HStack(spacing: 12) {

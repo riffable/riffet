@@ -4,6 +4,7 @@ import {
   COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, VIEW_INSTANCES, VIEW_LOCATIONS, isContributionOf,
   isAgentOfPlugin, isBuiltinBackendId, PLUGIN_CAPABILITIES, PLUGIN_PAGE_BUDGET,
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS, APPEARANCE_FONT_ROLES, APPEARANCE_FONT_STYLES,
+  svgIconPaths,
   type CommandDeclaration, type PluginDeclarations, type TaskProviderDeclaration, type ViewDeclaration,
 } from '@riffet/contracts';
 import { validRange } from './semver.js';
@@ -720,6 +721,26 @@ export function checkManifest(manifest: PluginManifest, mode: 'author' | 'load' 
   if (result.success) return undefined;
   const issue = result.error.issues[0]!;
   return `${issue.path.length ? issue.path.join('.') + ': ' : ''}${issue.message}`;
+}
+
+/**
+ * Advice on how a manifest reads on the clients that draw less than the web (docs/design/plugin-clients.md §8.2). Never a reason to refuse a
+ * package: `readIcon` returns the text of a package file when the caller can read it, and icons are judged only then.
+ */
+export function manifestWarnings(manifest: PluginManifest, readIcon?: (path: string) => string | undefined): string[] {
+  const warnings: string[] = [];
+  const contributes = manifest.contributes;
+  for (const view of contributes?.views ?? []) {
+    if (!view.renderer && !contributes?.page) warnings.push(`${view.id} is a code view and the plugin has no contributes.page: clients that cannot run it show nothing; add a page with a summary row`);
+    if (view.renderer && PLUGIN_CLIENTS.some(client => !view.clients.includes(client))) warnings.push(`${view.id} is a declarative view: its clients is ignored, every client that draws renderer.${view.renderer.kind} at one of its locations shows it`);
+  }
+  const icons = [...(contributes?.views ?? []), ...(contributes?.agentBackends ?? [])].flatMap(item => item.icon ? [{ id: item.id, icon: item.icon }] : []);
+  for (const { id, icon: declared } of icons) {
+    if (declared.sfSymbol && !declared.svg) warnings.push(`${id}.icon has only sfSymbol: only Apple clients can draw it; add an svg`);
+    const svg = declared.svg ? readIcon?.(declared.svg) : undefined;
+    if (svg !== undefined && !svgIconPaths(svg)) warnings.push(`${id}.icon.svg cannot be reduced to paths: use only path, circle, rect, line, polyline, polygon and g, with currentColor and no fixed colours, transforms or styles`);
+  }
+  return warnings;
 }
 
 export const manifestJsonSchema = {

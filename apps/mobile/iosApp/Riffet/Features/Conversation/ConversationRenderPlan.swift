@@ -251,7 +251,6 @@ struct ConversationEntryView: View {
     let entry: ConversationRenderPlan.Entry
     let workbench: Workbench
     let projectID: String
-    let backend: NativeBackendId
     /// The spawning transcript when this is a subagent's page, so nested subagents resolve.
     var parentItems: [any TimelineItem]? = nil
     var speed: SpeedTag? = nil

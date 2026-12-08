@@ -67,6 +67,7 @@ suspend fun RiffetApi.terminalSocket(id: String, block: suspend DefaultClientWeb
     http.webSocket(url, request = {
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         if (config.features.isNotEmpty()) header(FeaturesHeader, config.features.joinToString(","))
+        pluginCapabilities(config)
     }) { block() }
 }
 

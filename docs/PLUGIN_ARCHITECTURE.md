@@ -133,7 +133,7 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 `NativeBackendId` 是内置 ID（`NATIVE_BACKEND_IDS`）或插件 Agent ID（`PluginAgentId`，匹配 `PLUGIN_AGENT_ID`，至多 64 字符，等于所属插件 ID 或以 `<插件 ID>.` 开头；契约包的 `isNativeBackendId`、`isPluginAgentId`、`isAgentOfPlugin`）。内置 ID 不含点，两者不会冲突，且只有官方 `riffet` 插件可声明内置 ID。格式合法与已安装分开判断：读历史只要求格式合法，新会话与新投递由注册表判断，缺失时 503。
 
 - 模型源：`AgentHost.modelSources.resolve(profileId, protocol)` 返回档案（只限本 Agent 自己的，别家的 403 `AGENT_PROFILE_FOREIGN`）所选模型源在该协议下的 `{ baseUrl, headers?, credential? }`（`sourceEndpoint` 的映射）；档案没有选源、源不可用或不提供该协议时为 `undefined`，源的凭据是命令时只给地址，不交出密钥（命令在 Riffet 之外执行）。`AgentHost.modelSources.models(profileId, protocol)` 返回同一档案在该协议下的模型目录：选了源时是源的 `catalog`，填了 `apiEndpoint` 时由宿主读该协议的标准目录，两者都没有时为 `undefined`。
-- 协商：协议特性 `plugin-agents`（`ProtocolFeature`、`PROTOCOL_INFO`）。客户端在 `X-Riffet-Features` 声明后，才会收到带插件 Agent ID 的会话、运行、目录条目、事件、统计行、搜索命中，以及设置里的 `defaultBackendId`、`nativeBackendDefaults`、`auxiliaryModels` 引用；未声明的客户端（移动端从不声明）看到的与以前一样，其中被隐藏的默认值换成可见的后端。规则与 `pi-agent` 共用 `native/client-features.ts`，按形式（带点）判断，不枚举 ID。契约快照里 `NativeBackendIdSchema` 仍是枚举，`negotiatedPattern` 记录可能额外出现的字符串，兼容检查不视为破坏。
+- 协商：协议特性 `plugin-agents`（`ProtocolFeature`、`PROTOCOL_INFO`）。客户端在 `X-Riffet-Features` 声明后，才会收到带插件 Agent ID 的会话、运行、目录条目、事件、统计行、搜索命中，以及设置里的 `defaultBackendId`、`nativeBackendDefaults`、`auxiliaryModels` 引用；未声明的客户端看到的与以前一样（手机在共用数据层完成后声明，见 [插件多端适配](design/plugin-clients.md) §11），其中被隐藏的默认值换成可见的后端。规则与 `pi-agent` 共用 `native/client-features.ts`，按形式（带点）判断，不枚举 ID。契约快照里 `NativeBackendIdSchema` 仍是枚举，`negotiatedPattern` 记录可能额外出现的字符串，兼容检查不视为破坏。
 - 默认后端：`AppSettings.defaultBackendId` 保存用户的选择，没选过时不存；服务端返回的是生效值（`native/client-features.ts#defaultBackendForClient`）：保存的后端已注册且客户端能解码就用它，否则取标准 Agent 顺序（`NATIVE_BACKEND_IDS`：claude、codex、antigravity、cursor、pi、traex、droid、dsh，其后是插件 Agent，`chat` 最后；`NativeBackendRegistry.list()` 与后端目录都按此顺序）中第一个已安装（`BackendCatalog.availableBackendIds`，复用 30 秒的可用性缓存）且客户端能解码的，都没有时用 Claude；保存的值不变，插件回来后恢复。新会话没指定后端时用同一个值。后端不可用时保存设置不校验它的默认值（原样保留的通过，修改则 503）。
 - 名称与图标：客户端从 `GET /api/backends`（已启用）或插件描述的 `declared.agentBackends`（启用与否）取名称；`icon.svg`（包内路径，至多 64 KB）由 `GET /api/agent-icons/<ID>`（`AGENT_ICON_ROUTE`）按 Agent ID 提供，不论插件是否启用，只提供声明的那个文件，带 `ETag` 与限制脚本的 CSP，客户端只能当图片画；`icon.sfSymbol` 给 Mac。内置 ID 保持 `gen:marks` 生成的图标，未知 ID 用通用图标和中性色。
 
@@ -170,7 +170,7 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 
 校验分两侧，使用同一个函数 `checkManifest`，以模式区分。加载时（`load`），宿主不认识的值只跳过那一项并写一条说明：视图 `locations`、`clients` 中的未知值被去掉，去空的视图被跳过；`renderer.kind` 未知的视图被跳过；视图或命令的 `when` 含未知条件键时该视图或命令被跳过（宿主无法判断何时可见，所以保持隐藏）；`activation` 中的未知事件被去掉，都未知时插件不按启动激活，也不退回 `startup`。被跳过的项不出现在 `declared`，不占用声明 ID，不能被命令路由执行，也不触发按需激活；说明在插件的诊断和 `riffet doctor` 中以警告显示。打包与检查（`check`、`pack`）使用严格模式，未知值一律报错，因为作者时工具与 SDK 同版本，未知值只会是笔误。`capabilities` 中的未知名称在两侧都拒绝整个包：宿主无法约束的权限不能授予。已知成员的格式错误（类型、ID 格式、命名空间、重复、semver 等）也仍然拒绝。不合格的插件进入 `rejected`，在插件管理页和 doctor 中显示原因，不会激活。`PluginDescriptor` 相应增加 `version`、`title`、`description`、`source`（`builtin`、`development` 或 `installed`）、`declared`（静态声明，只含本版本认识的种类和成员）、`requires`、`rejected`（未加载的条目，没有启用控件）、`compatibility`、`installed`（独立包的版本、授权与数据）。
 
-视图位置与客户端的承载情况（`locations` 的七个值，截至当前实现）：
+视图位置与客户端的承载情况（`locations` 的七个值，截至当前实现）。手机按 [插件多端适配](design/plugin-clients.md) §4.2 的承载表逐期补齐，客户端实际能承载的位置以能力集里的 `location.*` 为准：
 
 | 位置 | Web | macOS | 移动端 |
 |---|---|---|---|
@@ -178,7 +178,8 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 | `sidebar` | 承载 | 承载 | 无 |
 | `settings` | 仅内置入口绘制 | 仅原生注册的渲染器 | 无 |
 | `file` | 承载：文件视图「更多操作」里的另一种看法，按扩展名匹配 | 无 | 无 |
-| `panel`、`main`、`navigation` | 保留，无客户端承载 | 保留，无客户端承载 | 无 |
+| `main` | `renderer: page` 的全屏页与单实例隔离视图 | 无 | `renderer: page` 的全屏页，从「设置 › 插件」进入 |
+| `panel`、`navigation` | 保留，无客户端承载 | 保留，无客户端承载 | 无 |
 
 ### 冲突规则
 
@@ -280,14 +281,15 @@ Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现�
 
 ## 收件箱审批
 
-插件要用户确认一次待执行的写操作时，不自己做界面，而是请求一条审批，用户在收件箱里点按钮（目前只有 Web 的收件箱，iOS 只收到推送提醒）（[任务看板](TASK-BOARD.md) §7，要你回答的一个来源）。只给进程内的包（内置、开发、受信任安装），隔离安装的包没有；宿主没有这项能力时 `host.approvals` 缺省。没有清单声明，也不需要权限。
+插件要用户确认一次待执行的写操作时，不自己做界面，而是请求一条审批，用户在收件箱里点按钮（Web 的收件箱，以及 Android 和 iPhone 的「待处理」；手机上的按钮只在审批详情里出现，见 [插件多端适配](design/plugin-clients.md) §4.5）（[任务看板](TASK-BOARD.md) §7，要你回答的一个来源）。只给进程内的包（内置、开发、受信任安装），隔离安装的包没有；宿主没有这项能力时 `host.approvals` 缺省。没有清单声明，也不需要权限。
 
 - 请求：`host.approvals?.request({ id, title, body, actions: [{ id, label, tone? }], expiresAt?, sessionId? })`。`id` 在插件内唯一，已打开的 `id` 再请求什么都不改，所以插件重启后可以放心再发。`body` 是短 Markdown；`tone` 为 `primary`、`danger`、`neutral`，缺省 `neutral`。字段与条数上限在 `PLUGIN_APPROVAL_BUDGET`（每个插件同时打开 20 条、至多 4 个按钮）：超出、字段不合法或 `expiresAt` 已过时抛 `AppError`，已满时是 429 `PLUGIN_APPROVAL_LIMIT`。
 - 撤回：`host.approvals?.withdraw(id)`，不存在的 `id` 不报错。到 `expiresAt` 的条目由服务端移除；插件被停用或卸载时，它的全部条目随之撤回（`app.ts` 在插件变化后清理，`PluginRegistry.offPlugins`）。
 - 决定：用户点按钮后，核心找到插件（懒启动的插件先启动）并调用 `Contributions.approvals.decide(id, actionId, { signal })`。返回即成功，条目移除，`message`（本地化文字）显示给用户；抛 `host.error(...)` 即拒绝，错误显示给用户，条目保留可以再点。同一条同时只处理一个决定。条目在重启后仍在，所以 `decide` 要能容忍重复执行。
 - 保存：`plugin_approvals` 表（`plugins/approvals.ts#PluginApprovals`），不经插件自己的状态目录。
 - 作用范围：`global`（[多服务器](guide/multi-server.md) §3.5）。
-- 手机推送：新条目（不是重复请求）经 `PushService.approval` 推给不在前台的 iOS 设备，不属于任何会话。
+- 手机推送：新条目（不是重复请求）经 `PushService.approval` 推给不在前台的 iOS 设备，不属于任何会话；Android 由前台服务在收到 `plugin-approvals` 事件后发通知，正在看审批时不发。
+- 链接：列表和决定经链接 `serve`，其余 `deny`。
 
 ## 模型用途
 

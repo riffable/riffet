@@ -16,5 +16,6 @@ suspend fun RiffetApi.dictationSocket(block: suspend DefaultClientWebSocketSessi
     http.webSocket(url, request = {
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         if (config.features.isNotEmpty()) header(FeaturesHeader, config.features.joinToString(","))
+        pluginCapabilities(config)
     }) { block() }
 }

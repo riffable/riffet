@@ -205,7 +205,7 @@ internal fun StatsScreen(
                             selected = agent.key in state.backends,
                             showCheck = true,
                             onClick = { controller.toggleBackend(agent.key) },
-                            leading = agent.backendId?.let { id -> { Box(Modifier.size(6.dp).clip(CircleShape).background(colors.agentColor(id))) } },
+                            leading = { Box(Modifier.size(6.dp).clip(CircleShape).background(colors.seriesColor(agent.agent ?: agent.key, null))) },
                         ) {
                             Text(agent.label, style = RiffetMenuText, color = colors.fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }

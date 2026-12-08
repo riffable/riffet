@@ -271,3 +271,18 @@ final class PluginManagementStore {
         await run { api in _ = try await api.deletePluginData(id: selected.id) }
     }
 }
+
+extension PluginDescriptor {
+    /// Section on the plugins page. The server's group comes from the unfiltered declarations; `declared` may lack views and menus this client cannot draw.
+    var pageGroup: String {
+        switch group {
+        case "agents", "models": return "agents"
+        case "pages", "panels", "sessions", "appearance": return "workbench"
+        case "share", "bots", "background": return "services"
+        default: break
+        }
+        if declared?.agentBackends?.isEmpty == false || declared?.modelSources?.isEmpty == false { return "agents" }
+        if declared?.appearance != nil || declared?.tasks?.isEmpty == false || declared?.views?.contains(where: { !$0.locations.contains("settings") }) == true { return "workbench" }
+        return "services"
+    }
+}

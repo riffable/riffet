@@ -40,7 +40,7 @@ export function PluginMark({ plugin, name }: { plugin: PluginDescriptor; name: s
 }
 
 /** By its static declarations, so a plugin that is off stays in its place. */
-export const installedGroup = (plugin: PluginDescriptor): PluginGroup => pluginGroupOf(plugin.declared);
+export const installedGroup = (plugin: PluginDescriptor): PluginGroup => plugin.group ?? pluginGroupOf(plugin.declared);
 
 export function useGroupTitles(): Record<PluginGroup, string> {
   const { t } = useLingui();

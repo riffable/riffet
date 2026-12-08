@@ -84,22 +84,25 @@ struct NewTaskView: View {
         if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends) }
         return activeServerID.isEmpty ? workbench.settings : workbench.settings(for: activeServerID)
     }
-    private var catalog: NativeBackendCatalogEntry? { loadedCatalog.flatMap { $0.backendId == backend ? $0 : nil } }
-    private var backend: NativeBackendId {
+    private var catalog: NativeBackendCatalogEntry? { loadedCatalog.flatMap { $0.agent == agent ? $0 : nil } }
+    /// The Agent's wire id: built in or a plugin's (docs/design/plugin-clients.md §5.2).
+    private var agent: String {
         let restricted = assistant != nil || member != nil
+        let picked = AgentID.normalized(draft.backendName)
         if !activeServerID.isEmpty {
             let list = activeBackends
-            if let chosen = list.first(where: { $0.backendId.name == draft.backendName }) { return chosen.backendId }
-            if let saved = workbench.remoteHomeChoice(for: activeServerID),
-               list.contains(where: { $0.backendId == saved.backendId }) { return saved.backendId }
-            if let initial = HomeServersKt.initialRemoteHomeChoice(backends: list, settings: settings) { return initial.backendId }
-            return list.first(where: { $0.available })?.backendId ?? list.first?.backendId ?? .claude
+            if let chosen = list.first(where: { $0.agent == picked }) { return chosen.agent }
+            if let saved = workbench.remoteHomeChoice(for: activeServerID)?.agent,
+               list.contains(where: { $0.agent == saved }) { return saved }
+            if let initial = HomeServersKt.initialRemoteHomeChoice(backends: list, settings: settings) { return initial.agent }
+            return list.first(where: { $0.available })?.agent ?? list.first?.agent ?? "claude"
         }
         let offered = restricted ? workbench.memberBackends : workbench.backends
-        if let chosen = offered.first(where: { $0.backendId.name == draft.backendName }) { return chosen.backendId }
-        if restricted && (member?.target?.backendId == "traex" || settings?.defaultBackendId == .traex) { return .traex }
-        return settings?.defaultBackendId.flatMap { id in offered.first { $0.backendId == id }?.backendId }
-            ?? offered.first(where: { $0.available })?.backendId ?? .claude
+        if let chosen = offered.first(where: { $0.agent == picked }) { return chosen.agent }
+        let saved = member?.target?.backendId ?? settings?.defaultAgent
+        if restricted && saved == "traex" { return "traex" }
+        return saved.flatMap { id in offered.first { $0.agent == id }?.agent }
+            ?? offered.first(where: { $0.available && $0.agent != AgentID.chat })?.agent ?? "claude"
     }
     private var project: Project? {
         if let member { return workbench.project(member.projectId) }
@@ -115,8 +118,8 @@ struct NewTaskView: View {
     private var prewarmBody: PrewarmBody? {
         guard activeServerID.isEmpty, let project, let catalog, catalog.capabilities.supportsPrewarm?.boolValue == true else { return nil }
         let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: settings)
-        return PrewarmBody(projectId: project.id, backendId: backend, backendProfileId: draft.profileID, model: draft.model,
-                           mode: choice.mode, approval: choice.approval, agentId: nil, claimId: nil)
+        return PrewarmBody(projectId: project.id, backendId: AgentID.builtin(agent), backendProfileId: draft.profileID, model: draft.model,
+                           mode: choice.mode, approval: choice.approval, agentId: AgentID.builtin(agent) == nil ? agent : nil, claimId: nil)
     }
     private var toolsKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).tool-groups" }
     /// The member whose configured tool groups this composer inherits: an explicit team member, or the
@@ -151,7 +154,7 @@ struct NewTaskView: View {
         }
         return rememberedTools
     }
-    private var offersTools: Bool { backend != .chat && catalog?.capabilities.supportsRiffetTools == true }
+    private var offersTools: Bool { agent != AgentID.chat && catalog?.capabilities.supportsRiffetTools == true }
     private var localToolsSupported: Bool { activeServerID.isEmpty && offersTools }
     private var callsOffered: Bool { offersTools }
     private var allowServers: Bool { localToolsSupported }
@@ -179,11 +182,11 @@ struct NewTaskView: View {
         )
     }
     private var extensions: ExtensionsPick? {
-        ExtensionsPick.make(workbench: workbench, allowed: project != nil, capabilities: catalog?.capabilities, backendId: backend,
+        ExtensionsPick.make(workbench: workbench, allowed: project != nil, capabilities: catalog?.capabilities, agent: agent,
                             profileId: draft.profileID, projectId: project?.id, off: extensionsOff,
                             onChange: { extensionsOff = ExtensionsOff.shared.clean(value: $0) })
     }
-    private var extensionsKey: String { "\(activeServerID)|\(backend.name)|\(draft.profileID ?? "")|\(project?.id ?? "")" }
+    private var extensionsKey: String { "\(activeServerID)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")" }
     private func pickTools(_ groups: [String]) {
         let cleaned = ToolGroups.shared.picks(groups: groups)
         if isMemberComposer {
@@ -196,7 +199,7 @@ struct NewTaskView: View {
             AppStateDefaults.store.set(ToolGroups.shared.encodeServers(raw: AppStateDefaults.store.string(forKey: serversKey), scope: scope, groups: groups), forKey: serversKey)
         }
     }
-    private var contextKey: String { "\(activeServerID)|\(backend.name)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
+    private var contextKey: String { "\(activeServerID)|\(agent)|\(draft.profileID ?? "")|\(project?.id ?? "")|\(workbench.list.backendRevision)|\(activeBackends.count)" }
     var body: some View {
         presentedBody
         .task {
@@ -208,7 +211,7 @@ struct NewTaskView: View {
                     task.pendingCreationID = open.id
                 }
             } catch { draft.error = error.riffetMessage }
-            if draft.backendName == nil { draft.backendName = backend.name }
+            if draft.backendName == nil { draft.backendName = agent }
             // Project and model are choices the user makes before opening the keyboard.
         }
         .task(id: activeServerID) {
@@ -270,10 +273,10 @@ struct NewTaskView: View {
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: project?.id, open: onOpenSession) }
         .riffetPanelSheet(isPresented: $modelPanel) {
-            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, backend: backend, loading: loadingCatalog, error: catalogError,
+            NewTaskModelPanel(workbench: workbench, draft: draft, catalog: catalog, agent: agent, loading: loadingCatalog, error: catalogError,
                               retry: { Task { await loadCatalog(reload: true) } }, assistant: assistant != nil || member != nil,
                               serverID: activeServerID, sourceLabel: modelSourceLabel,
-                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, backend: backend,
+                              more: { AnyView(NewTaskOptions(workbench: workbench, draft: draft, catalog: catalog, agent: agent,
                                   loading: loadingCatalog, error: catalogError, retry: { Task { await loadCatalog(reload: true) } },
                                   toolDevices: localToolsSupported ? toolDevices.devices : nil,
                                   toolPlugins: localToolsSupported ? toolDevices.plugins : nil,
@@ -405,7 +408,7 @@ struct NewTaskView: View {
                 } else {
                 // The settings follow the attach button, as on Android; the send button keeps the far edge.
                 RiffetModelLabel(title: NativeConfigurationSummary.shortModel(catalog: catalog, selection: draft.model),
-                                 icon: .agent(backend.name), loading: loadingCatalog, failed: catalogError != nil) { openModelPanel() }
+                                 icon: .agent(agent), loading: loadingCatalog, failed: catalogError != nil) { openModelPanel() }
                     .disabled(locked).accessibilityIdentifier("newTaskModel")
                     .accessibilityLabel(String(localized: "模型：\(NativeConfigurationSummary.configuration(catalog: catalog, profileID: draft.profileID, selection: draft.model))", bundle: .riffet))
                     .accessibilityValue(catalogStatus)
@@ -499,12 +502,12 @@ struct NewTaskView: View {
         draft.projectID = nil
         directories = true
     }
-    private var citesFiles: Bool { assistant == nil && backend != .chat }
+    private var citesFiles: Bool { assistant == nil && agent != AgentID.chat }
     private var citesSessions: Bool { catalog?.capabilities.supportsSessionReferences == true }
     /// A quick chat has no project files to cite and no commands or skills; it can still cite sessions.
     private func updateMenu(_ value: String) {
         guard draft.projectID != nil, let token = ComposerMenuToken.detect(in: value),
-              token.kind == .slash ? backend != .chat : (citesFiles || citesSessions) else {
+              token.kind == .slash ? agent != AgentID.chat : (citesFiles || citesSessions) else {
             if menu != nil { menu = nil }
             return
         }
@@ -518,11 +521,11 @@ struct NewTaskView: View {
     }
     @ViewBuilder private var menuDock: some View {
         if let menu, let projectID = project?.id, !setupShown {
-            let backend = backend, profileID = draft.profileID, serverID = activeServerID
+            let agent = agent, profileID = draft.profileID, serverID = activeServerID
             ComposerMenuDock(workbench: workbench,
-                             source: ComposerMenuSource(key: "\(serverID)|\(backend.name)|\(projectID)|\(profileID ?? "")", projectID: projectID) {
+                             source: ComposerMenuSource(key: "\(serverID)|\(agent)|\(projectID)|\(profileID ?? "")", projectID: projectID) {
                                  guard let api = workbench.apiForServer(serverID) else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
-                                 return try await api.slashCatalog(backendId: backend, projectId: projectID, profileId: profileID, sessionId: nil, global: false).items
+                                 return try await api.agentSlashCatalog(agentId: agent, projectId: projectID, profileId: profileID, sessionId: nil, global: false).items
                              },
                              draft: draft, token: menu, allowsFiles: citesFiles, allowsSessions: citesSessions, picked: { writing = true })
                 .padding(.bottom, 8).transition(.opacity)
@@ -536,7 +539,7 @@ struct NewTaskView: View {
             if citesSessions {
                 Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
             }
-            if backend != .chat { Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") } }
+            if agent != AgentID.chat { Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") } }
         } label: {
             Image(systemName: "plus").riffetFont(.barTitle, weight: .regular).foregroundStyle(palette.fg)
                 .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
@@ -647,25 +650,25 @@ struct NewTaskView: View {
             await workbench.loadRemoteConfig(serverID: serverID)
         }
         if draft.profileID == nil, draft.model == nil,
-           let savedProfile = settings?.nativeBackendDefaults?[backend]?.profileId,
-           activeBackends.first(where: { $0.backendId == backend })?.profiles.contains(where: { $0.id == savedProfile }) == true {
+           let savedProfile = settings?.defaultsFor(agent: agent)?.profileId,
+           activeBackends.first(where: { $0.agent == agent })?.profiles.contains(where: { $0.id == savedProfile }) == true {
             draft.profileID = savedProfile
             return // The context-key task restarts for the saved provider before loading its catalog.
         }
         let key = contextKey
-        if !reload, let cached = workbench.cachedCatalog(backend, profileID: draft.profileID, projectID: projectID, serverID: serverID) {
+        if !reload, let cached = workbench.cachedCatalog(agent, profileID: draft.profileID, projectID: projectID, serverID: serverID) {
             if loadedCatalog !== cached { loadedCatalog = cached }
             loadingCatalog = false; catalogError = nil
         } else {
             loadingCatalog = true; catalogError = nil
         }
         do {
-            guard let loaded = try await workbench.loadCatalog(backend, profileID: draft.profileID, projectID: projectID, reload: reload, serverID: serverID) else {
+            guard let loaded = try await workbench.loadCatalog(agent, profileID: draft.profileID, projectID: projectID, reload: reload, serverID: serverID) else {
                 throw ClientFailure(String(localized: "Mac 未返回此 Agent 的模型与配置，请重试读取。", bundle: .riffet))
             }
             guard contextKey == key else { return }
             if draft.profileID == nil, draft.model == nil,
-               let savedProfile = settings?.nativeBackendDefaults?[backend]?.profileId,
+               let savedProfile = settings?.defaultsFor(agent: agent)?.profileId,
                loaded.profiles.contains(where: { $0.id == savedProfile }) {
                 draft.profileID = savedProfile; loadingCatalog = false
                 return
@@ -709,8 +712,8 @@ struct NewTaskView: View {
                     pickedTools
                 }
                 request = try workbench.store.prepareMemberCreation(agentMemberId: member?.id, projectId: project.id, prompt: draft.text, attachments: draft.attachments,
-                    backendId: backend, backendProfileId: draft.profileID, model: draft.model,
-                    mode: choice.mode, approval: choice.approval, context: draft.references, agentId: nil,
+                    backendId: AgentID.builtin(agent), backendProfileId: draft.profileID, model: draft.model,
+                    mode: choice.mode, approval: choice.approval, context: draft.references, agentId: agent,
                     toolGroups: submitToolGroups,
                     extensionsOff: extensions != nil && !extensionsOff.isEmpty ? extensionsOff : nil)
                 draft.pendingCreationID = request.id
@@ -728,11 +731,11 @@ struct NewTaskView: View {
             writing = false
             // Every device opens the assistant's composer on what this one started with.
             if let member, let api = workbench.api {
-                if let saved = try? await api.rememberMemberTarget(id: member.id, backendId: backend.name.lowercased(), profileId: draft.profileID, model: draft.model) {
+                if let saved = try? await api.rememberMemberTarget(id: member.id, backendId: agent, profileId: draft.profileID, model: draft.model) {
                     workbench.store.applyTeamMember(member: saved)
                 }
             } else if assistant != nil, let api = workbench.api {
-                if let saved = try? await api.rememberAssistant(backendId: backend, profileId: draft.profileID, model: draft.model) {
+                if let saved = try? await api.rememberAssistant(agentId: agent, profileId: draft.profileID, model: draft.model) {
                     workbench.store.applySavedSettings(settings: saved)
                 }
             }

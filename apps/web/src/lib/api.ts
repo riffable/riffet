@@ -35,7 +35,7 @@ import type {
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_BINARY_PROTOCOL } from '@contracts';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_BINARY_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
@@ -508,6 +508,8 @@ export const api = {
   reloadPlugin: (id: string) => request<PluginDescriptor>('/api/integrations/' + encodeURIComponent(id) + '/reload', json('POST', {})),
   setPluginRecovery: (enabled: boolean) => request<PluginsResponse>('/api/integrations/recovery', json('POST', { enabled })),
   plugins: (signal?: AbortSignal) => request<PluginsResponse>('/api/integrations', { signal }),
+  /** The plugin list as another client would read it (plugin management's preview): filtered by that client's capabilities. */
+  pluginsAs: (as: PluginClientName, signal?: AbortSignal) => request<PluginsResponse>('/api/integrations', { signal, headers: { [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue(as) } }),
   /** Detects again, then lists. Only the plugins settings page asks for this. */
   refreshPlugins: (signal?: AbortSignal) => request<PluginsResponse>('/api/integrations/refresh', { ...json('POST', {}), signal }),
   /** Where new shares go; `null` leaves it to the first enabled publisher. */
@@ -515,8 +517,13 @@ export const api = {
   updatePlugin: (id: string, update: PluginUpdate) => request<PluginDescriptor>(`/api/integrations/${encodeURIComponent(id)}`, json('PATCH', update)),
   /** The plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」), in `locale`. */
   /** `path` is a subpage the page linked to; absent is the page itself. */
-  pluginPage: (id: string, locale: string, signal?: AbortSignal, path?: string) =>
-    request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${PAGE_KINDS}${path ? `&${PLUGIN_PAGE_PATH_PARAM}=${encodeURIComponent(path)}` : ''}`, { signal }),
+  /** `as` reads the page the way another client would (plugin management's preview): that client's capabilities, not this one's. */
+  pluginPage: (id: string, locale: string, signal?: AbortSignal, path?: string, as?: PluginClientName) => {
+    const caps = as ? new Set(PLUGIN_CLIENT_CAPABILITIES[as]) : undefined;
+    const kinds = caps ? `${PLUGIN_PAGE_KINDS_PARAM}=${pageCapabilitiesOf(caps).kinds.join(',')}` : PAGE_KINDS;
+    return request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?locale=${encodeURIComponent(locale)}&${kinds}${path ? `&${PLUGIN_PAGE_PATH_PARAM}=${encodeURIComponent(path)}` : ''}`,
+      { signal, ...(as ? { headers: { [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue(as) } } : {}) });
+  },
   changePluginPage: (id: string, change: import('@contracts').PluginPageChange) =>
     request<import('@contracts').PluginPageResponse>(`/api/integrations/${encodeURIComponent(id)}/page?${PAGE_KINDS}`, json('POST', change)),
   pluginReadme: (id: string, locale: string, signal?: AbortSignal) =>

@@ -2,6 +2,7 @@ package riffet.ui.home
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import riffet.contracts.AgentIds
 import riffet.contracts.LinkedServerStatus
 import riffet.contracts.NativeBackendCatalogEntry
 import riffet.contracts.NativeBackendId
@@ -211,28 +212,47 @@ fun inServerScope(
     }
 }
 
-/** Initial agent/provider pick for a linked server when no local pick is remembered yet. */
+/**
+ * Initial agent/provider pick for a linked server when no local pick is remembered yet. [backendId] is
+ * the typed field older readers (Swift included) still use directly; a plugin Agent cannot go there, so
+ * it is held as a stand-in (the "pi" wire id, the same convention `AgentWire` uses on the server wire) plus
+ * [agentId]. Every reader of a choice that may be a plugin's uses [agent], never [backendId] by itself.
+ */
 @Serializable
 data class RemoteHomeChoice(
     val backendId: NativeBackendId,
     val profileId: String? = null,
-)
+    /** A plugin Agent's raw id, which [backendId] cannot hold. */
+    val agentId: String? = null,
+) {
+    /** The Agent this choice names, built-in or a plugin's. */
+    val agent: String get() = agentId ?: AgentIds.wire(backendId)
+
+    companion object {
+        /** [backendId]'s stand-in when [agentId] names a plugin: never read directly, only through [agent]. */
+        private val STAND_IN = NativeBackendId.PI
+
+        /** Builds the right shape for any Agent id, built-in or a plugin's. */
+        fun of(agentId: String, profileId: String?): RemoteHomeChoice =
+            AgentIds.builtin(agentId)?.let { RemoteHomeChoice(it, profileId) } ?: RemoteHomeChoice(STAND_IN, profileId, agentId)
+    }
+}
 
 fun initialRemoteHomeChoice(
     backends: List<NativeBackendCatalogEntry>,
     settings: AppSettings?,
 ): RemoteHomeChoice? {
-    val usable = backends.filter { it.backendId != NativeBackendId.CHAT }
+    val usable = backends.filter { it.agent != AgentIds.wire(NativeBackendId.CHAT) }
     if (usable.isEmpty()) return null
-    val preferred = settings?.defaultBackendId?.let { id -> usable.firstOrNull { it.backendId == id } }
+    val preferred = settings?.defaultAgent?.let { id -> usable.firstOrNull { it.agent == id } }
     val picked = preferred?.takeIf { it.available }
         ?: usable.firstOrNull { it.available }
         ?: preferred
         ?: usable.first()
-    val savedProfile = settings?.nativeBackendDefaults?.get(picked.backendId)?.profileId
+    val savedProfile = settings?.defaultsFor(picked.agent)?.profileId
     val profileId = savedProfile?.takeIf { id -> picked.profiles.any { it.id == id } }
         ?: picked.profiles.firstOrNull { it.isDefault == true }?.id
-    return RemoteHomeChoice(picked.backendId, profileId)
+    return RemoteHomeChoice.of(picked.agent, profileId)
 }
 
 /**
@@ -244,10 +264,17 @@ class RemoteHomeStore(private val preferences: AppPreferences) {
 
     fun get(serverId: String): RemoteHomeChoice? = read()[serverId]
 
-    fun set(serverId: String, backendId: NativeBackendId, profileId: String?) {
+    fun set(serverId: String, backendId: NativeBackendId, profileId: String?) =
+        set(serverId, RemoteHomeChoice(backendId, profileId?.takeIf { it.isNotEmpty() }))
+
+    /** [set] for any Agent id, built-in or a plugin's. */
+    fun set(serverId: String, agentId: String, profileId: String?) =
+        set(serverId, RemoteHomeChoice.of(agentId, profileId?.takeIf { it.isNotEmpty() }))
+
+    private fun set(serverId: String, choice: RemoteHomeChoice) {
         if (serverId.isEmpty()) return
         val next = read().toMutableMap()
-        next[serverId] = RemoteHomeChoice(backendId, profileId?.takeIf { it.isNotEmpty() })
+        next[serverId] = choice
         val trimmed = if (next.size > LIMIT) next.entries.toList().takeLast(LIMIT).associate { it.key to it.value } else next
         cached = trimmed
         preferences.setString(KEY, RiffetJson.instance.encodeToString(trimmed))

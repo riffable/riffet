@@ -243,9 +243,9 @@ struct ConnectedSetupCard: View {
     private var serverName: String {
         model.pairedServers.first(where: model.isCurrent)?.displayName ?? workbench.baseURL.host() ?? ""
     }
-    private var agents: [NativeBackendCatalogEntry] { workbench.backends.filter { $0.backendId != .chat && $0.available } }
+    private var agents: [NativeBackendCatalogEntry] { workbench.pickableAgents().filter(\.available) }
     private var agentName: String? {
-        let preferred = workbench.settings?.defaultBackendId.flatMap { id in agents.first { $0.backendId == id } }
+        let preferred = workbench.settings?.defaultAgent.flatMap { id in agents.first { $0.agent == id } }
         return (preferred ?? agents.first)?.label
     }
     private var agentReady: Bool { agentName != nil }
@@ -289,7 +289,7 @@ struct ConnectedSetupCard: View {
     /// Whether the card replaces the composer: no usable Agent once the list is read, or no project at all.
     static func needed(_ workbench: Workbench, skipped: Bool) -> Bool {
         let noAgent = workbench.backendsLoaded && workbench.backendError == nil
-            && !workbench.backends.contains { $0.backendId != .chat && $0.available }
+            && !workbench.backends.contains { $0.agent != AgentID.chat && $0.available }
         let noProject = workbench.list.loaded && workbench.list.error == nil && workbench.projects.isEmpty
         return noAgent || (noProject && !skipped)
     }

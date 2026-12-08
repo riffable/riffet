@@ -990,6 +990,10 @@ msgstr "命令"
 msgid "命令已复制，但 Riffet 中的会话进程未停止"
 msgstr "命令已复制，但 Riffet 中的会话进程未停止"
 
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "命令菜单"
+msgstr "命令菜单"
+
 #: src/app/CommandPalette.tsx
 #: src/app/hostShortcuts.ts
 msgid "命令面板"
@@ -1160,6 +1164,15 @@ msgstr "安装和启停影响连接这台服务器的所有客户端"
 #: src/app/onboarding/Onboarding.tsx
 msgid "完成"
 msgstr "完成"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgctxt "plugin-client-preview"
+msgid "客户端"
+msgstr "客户端"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "客户端预览"
+msgstr "客户端预览"
 
 #: src/app/team/ImportMemberDialog.tsx
 msgid "密钥"
@@ -2899,6 +2912,10 @@ msgstr "目录路径"
 #: src/app/AddProjectDialog.tsx
 msgid "直接添加为项目"
 msgstr "直接添加为项目"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "视图"
+msgstr "视图"
 
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/useServerLabel.tsx

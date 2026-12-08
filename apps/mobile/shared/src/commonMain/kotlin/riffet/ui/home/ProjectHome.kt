@@ -1,7 +1,7 @@
 package riffet.ui.home
 
-import riffet.ui.theme.appearancePageBackground
 import riffet.ui.theme.collectAsStateWhileShown
+import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.app.LocalTabContentBottomPadding
 
@@ -120,7 +120,6 @@ import riffet.ui.composer.ComposerCard
 import riffet.ui.composer.AttachmentIntakeError
 import riffet.ui.composer.attachmentIntakeError
 import riffet.ui.composer.rememberAttachmentPicker
-import riffet.ui.icons.AgentMarks
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.ApprovalPickerPage
 import riffet.ui.pickers.ModePickerPage
@@ -145,19 +144,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import riffet.ui.pickers.modelLabel
 import riffet.ui.pickers.modelSelectionSummary
 import riffet.ui.pickers.optionLabelOf
-import riffet.ui.session.backendName
 import riffet.ui.sessionlist.compareSessions
 import riffet.ui.sessionlist.relativeTimeLabel
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.shared.backendCatalog
-import riffet.shared.backendUsage
+import riffet.shared.agentCatalog
+import riffet.shared.agentUsage
+import riffet.shared.agentSlashCatalog
+import riffet.contracts.AgentIds
 import riffet.shared.updateSettings
 import riffet.shared.settings as fetchServerSettings
 import riffet.shared.backends
 import riffet.shared.isAssistant
-import riffet.shared.slashCatalog
 import riffet.i18n.L10n
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -660,7 +659,7 @@ private fun HomeContent(
     }
     // Phone, plugin and linked-server tools belong to the entry server only (`docs/SERVER-LINKS.md §3`);
     // calling other Agents / messaging conversations is offered wherever the backend takes Riffet tools.
-    val offersTools = config.backendId != NativeBackendId.CHAT && config.capabilities?.supportsRiffetTools == true
+    val offersTools = config.agent != "chat" && config.capabilities?.supportsRiffetTools == true
     val localToolsSupported = !remoteServer && offersTools
     val callsOffered = offersTools
     val allowServers = localToolsSupported
@@ -689,15 +688,15 @@ private fun HomeContent(
         allowServers = allowServers,
     )
     // MCP servers and Skills switched off for this conversation only; a new one starts with everything on.
-    var extensionsOff by remember(config.backendId, config.profileId, target?.id, activeServerId) { mutableStateOf(emptyList<String>()) }
+    var extensionsOff by remember(config.agent, config.profileId, target?.id, activeServerId) { mutableStateOf(emptyList<String>()) }
     val extensions = extensionsPick(
-        targetApi, allowed = target != null, capabilities = config.capabilities, backendId = config.backendId, profileId = config.profileId,
+        targetApi, allowed = target != null, capabilities = config.capabilities, agent = config.agent, profileId = config.profileId,
         projectId = target?.id, off = extensionsOff, onChange = { extensionsOff = ExtensionsOff.clean(it) },
     )
     // Nothing to switch, nothing to show: the row waits only on a list it cannot read yet.
     val extensionsListed = rememberExtensionsListed(extensions)
     val toolsShown = phonesShown || (extensions != null && extensionsListed != false)
-    LaunchedEffect(config, target?.id, config.backendId, config.profileId, catalogReady, activeServerId) {
+    LaunchedEffect(config, target?.id, config.agent, config.profileId, catalogReady, activeServerId) {
         if (catalogReady) config.loadSlash(target?.id, activeServerId)
     }
 
@@ -741,6 +740,7 @@ private fun HomeContent(
     val prewarmBody = if (!remoteServer && target != null && pageActive && assistant == null && config.capabilities?.supportsPrewarm == true) PrewarmBody(
         projectId = target.id, backendId = config.backendId, backendProfileId = config.profileId,
         model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
+        agentId = config.agent.takeIf { config.backendId == null },
     ) else null
     LaunchedEffect(api, prewarmBody) { prewarm.hold(api, prewarmBody) }
     DisposableEffect(prewarm) { onDispose { prewarm.close() } }
@@ -773,7 +773,7 @@ private fun HomeContent(
                     mode = config.mode,
                     approval = config.approval,
                     context = references,
-                    agentId = null,
+                    agentId = config.agent,
                     toolGroups = submitToolGroups,
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 ) else store.createSession(
@@ -786,7 +786,7 @@ private fun HomeContent(
                     mode = config.mode,
                     approval = config.approval,
                     context = references,
-                    agentId = null,
+                    agentId = config.agent,
                     toolGroups = submitToolGroups,
                     extensionsOff = extensionsOff.takeIf { extensions != null && it.isNotEmpty() },
                 )
@@ -795,7 +795,7 @@ private fun HomeContent(
                 references = emptyList()
                 thumbnails = emptyMap()
                 drafts?.save(draftId, draft)
-                assistant?.onStarted?.invoke(config.backendId, config.profileId, config.model)
+                assistant?.onStarted?.invoke(config.agent, config.profileId, config.model)
                 onOpenSession(session)
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -826,18 +826,15 @@ private fun HomeContent(
         }
     }
     val agents = ModelPanelAgents(
-        items = config.backends.map { entry ->
-            val mark = entry.backendId.name.lowercase()
-            ChipItem(entry.backendId.name, entry.label.ifBlank { backendName(entry.backendId) }, icon = AgentMarks.vector(mark),
-                iconTint = colors.agentMarkTint(mark), enabled = entry.available)
-        },
-        selected = config.backendId.name,
+        items = agentChips(config.backends, activeServerId),
+        selected = config.agent,
         onSelect = { name ->
-            config.backends.firstOrNull { it.backendId.name == name && it.available }?.let { config.selectBackend(it.backendId, target?.id, list.settings, activeServerId) }
+            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
         },
     )
-    val agentMark = config.backendId.name.lowercase()
-    val agentName = config.backends.firstOrNull { it.backendId == config.backendId }?.label?.takeIf { it.isNotBlank() } ?: backendName(config.backendId)
+    val roster = riffet.ui.agents.LocalAgentRoster.current
+    val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
+    val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
     val noticeText = error
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
@@ -896,8 +893,8 @@ private fun HomeContent(
                         settings = ComposerSettings(
                             label = currentModelLabel,
                             agent = if (newSession != null) agentName else null,
-                            icon = AgentMarks.vector(agentMark) ?: RiffetIcons.Bot,
-                            iconTint = colors.agentMarkTint(agentMark),
+                            icon = agentIcon,
+                            iconTint = colors.agentMarkTint(config.agent) ?: colors.fg2.takeIf { config.backendId == null },
                             enabled = controlsEnabled,
                             onOpen = { sheet = HomeSheet.Model },
                             loading = config.catalogLoading,
@@ -1009,7 +1006,7 @@ private fun HomeContent(
                     remembered = config.rememberedModels,
                     groups = providerGroups,
                     activeProfileId = config.profileId,
-                    usageScopeKey = "$activeServerId|${config.backendId}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
+                    usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
                     onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
                     onRetryGroup = { profileId -> config.retryProviderCatalog(target?.id, profileId) },
                     agents = agents,
@@ -1066,7 +1063,8 @@ internal class NewSessionDock(val serverName: String?)
 /** What the assistant's page adds to the home composer: the setup cards under it, and what to do once the first message is sent. */
 internal class AssistantHomeParts(
     val cards: @Composable RowScope.() -> Unit,
-    val onStarted: ((NativeBackendId, String?, String) -> Unit)?,
+    /** The Agent (raw id), provider and model the first message went out with. */
+    val onStarted: ((String, String?, String) -> Unit)?,
     val packs: List<riffet.contracts.AssistantPack> = emptyList(),
     /** A team member's page: its conversations start as this member's. */
     val member: riffet.contracts.AgentMember? = null,
@@ -1088,7 +1086,7 @@ internal fun AssistantHome(
     entries: AssistantEntries,
     onOpenMenu: () -> Unit,
     onOpenSession: (Session) -> Unit,
-    onStarted: (NativeBackendId, String?, String) -> Unit,
+    onStarted: (String, String?, String) -> Unit,
 ) {
     val list by store.list.collectAsStateWhileShown()
     val config = configs.assistant
@@ -1138,8 +1136,8 @@ internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: rif
     )
     val base = assistantSettings(settings, backends) ?: return null
     target ?: return base
-    val backend = backends.firstOrNull { it.agent == target.backendId && isStandingMemberBackend(it) }?.backendId ?: return base
-    return base.withAssistantChoice(riffet.shared.AssistantChoice(backend, target.profileId, target.model))
+    val backend = backends.firstOrNull { it.agent == target.backendId && isStandingMemberBackend(it) }?.agent ?: return base
+    return base.withAssistantChoice(riffet.shared.AssistantChoice.of(backend, target.profileId, target.model))
 }
 
 /** A member's composer: the home composer started in the member's project, its conversations kept to that member. */
@@ -1168,16 +1166,11 @@ internal fun homeConfigSummary(config: HomeConfig): String =
 /** The Agent and model panel for [config] alone, without the settings behind 更多设置: what a page that only picks them opens. */
 @Composable
 internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, settings: riffet.contracts.AppSettings?, onDismiss: () -> Unit) {
-    val colors = LocalRiffetColors.current
     val agents = ModelPanelAgents(
-        items = config.backends.map { entry ->
-            val mark = entry.backendId.name.lowercase()
-            ChipItem(entry.backendId.name, entry.label.ifBlank { backendName(entry.backendId) }, icon = AgentMarks.vector(mark),
-                iconTint = colors.agentMarkTint(mark), enabled = entry.available)
-        },
-        selected = config.backendId.name,
+        items = agentChips(config.backends),
+        selected = config.agent,
         onSelect = { name ->
-            config.backends.firstOrNull { it.backendId.name == name && it.available }?.let { config.selectBackend(it.backendId, projectId, settings) }
+            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, projectId, settings) }
         },
     )
     PickerSheet(page = HomeSheet.Model, onDismiss = onDismiss, depth = { it.ordinal }) {
@@ -1194,7 +1187,7 @@ internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, setting
             remembered = config.rememberedModels,
             groups = config.providerGroups(),
             activeProfileId = config.profileId,
-            usageScopeKey = "${config.backendId}|$projectId|${config.profileId ?: ""}",
+            usageScopeKey = "${config.agent}|$projectId|${config.profileId ?: ""}",
             onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection) },
             onRetryGroup = { profileId -> config.retryProviderCatalog(projectId, profileId) },
             agents = agents,
@@ -1269,7 +1262,13 @@ internal class HomeConfig(
     }
 
     var backends by mutableStateOf<List<NativeBackendCatalogEntry>>(emptyList())
-    var backendId by mutableStateOf(NativeBackendId.CLAUDE)
+
+    /** The Agent the next conversation starts on, as its raw id: built-in or a plugin's (plugin-clients.md §5.2). */
+    var agent by mutableStateOf("claude")
+        private set
+
+    /** [agent] when it is a built-in one; null for a plugin's Agent, which the typed APIs cannot name. */
+    val backendId: NativeBackendId? get() = AgentIds.builtin(agent)
     var catalog by mutableStateOf<List<ModelInfo>>(emptyList())
     var capabilities by mutableStateOf<NativeBackendCapabilities?>(null)
     var catalogLoading by mutableStateOf(false)
@@ -1277,7 +1276,7 @@ internal class HomeConfig(
 
     /** The reader's own picks; the defaults are never written into them, see [NewSessionDraft]. */
     private var picks by mutableStateOf(NewSessionDraft())
-    private var picksBackend: NativeBackendId? = null
+    private var picksBackend: String? = null
     private var choice by mutableStateOf(NewSessionChoice(null, "", null, null))
     private var source: NativeBackendCatalogEntry? = null
     private var listed: NativeBackendCatalogEntry? = null
@@ -1301,7 +1300,7 @@ internal class HomeConfig(
 
     /** The last selection picked on each provider of this agent (`""` for an agent without providers). */
     val rememberedModels: Map<String, String>
-        get() = settings?.nativeBackendDefaults?.get(backendId)?.profileModels.orEmpty()
+        get() = settings?.defaultsFor(agent)?.profileModels.orEmpty()
 
     private val remoteHome = preferences?.let(::RemoteHomeStore)
     private var activeServerId: String = ""
@@ -1321,19 +1320,17 @@ internal class HomeConfig(
     fun rememberPick(onSaved: (riffet.contracts.AppSettings) -> Unit) {
         if (!remembersPicks) return
         if (activeServerId.isNotEmpty()) {
-            remoteHome?.set(activeServerId, backendId, choice.profileId)
+            remoteHome?.set(activeServerId, agent, choice.profileId)
             return
         }
         val api = api ?: return
-        val backend = backendId
+        val backend = agent
         val profile = choice.profileId
         val model = choice.model
         if (model.isBlank()) return
-        val previous = settings?.nativeBackendDefaults?.get(backend)
+        val previous = settings?.defaultsFor(backend)
         if (previous?.model == model && previous.profileId == profile) return
-        val update = riffet.contracts.AppSettingsUpdate(
-            nativeBackendDefaults = settings?.nativeBackendDefaults.orEmpty() + (backend to (previous ?: riffet.contracts.NativeBackendDefaults()).copy(profileId = profile, model = model, profileModels = null)),
-        )
+        val update = withAgentDefaults(settings, backend, (previous ?: riffet.contracts.NativeBackendDefaults()).copy(profileId = profile, model = model, profileModels = null))
         scope.launch {
             try { onSaved(api.updateSettings(update)) }
             catch (cancellation: CancellationException) { throw cancellation }
@@ -1344,7 +1341,7 @@ internal class HomeConfig(
     /** Resolves the picks against the loaded catalog: a pick it still offers stays, the rest follow the defaults. */
     private fun settle() {
         val catalog = source
-        choice = if (catalog != null) picks.resolve(catalog, settings?.nativeBackendDefaults?.get(catalog.backendId), settings?.defaultModel, listed)
+        choice = if (catalog != null) picks.resolve(catalog, settings?.defaultsFor(catalog.agent), settings?.defaultModel, listed)
         else NewSessionChoice(picks.profileId, picks.model.orEmpty(), picks.mode, picks.approval)
     }
 
@@ -1376,9 +1373,9 @@ internal class HomeConfig(
         knownProfiles = cached.profiles
         providerCatalogs = cached.providerCatalogs
     }
-    private var loadedBackend: NativeBackendId? = null
+    private var loadedBackend: String? = null
     private var userChoseBackend = false
-    private var defaultBackendId: NativeBackendId? = null
+    private var defaultAgent: String? = null
     private var requestVersion = 0L
     private var providerFetch = 0L
     private var knownProfiles by mutableStateOf<List<NativeBackendProfile>>(emptyList())
@@ -1448,7 +1445,7 @@ internal class HomeConfig(
         val profile = knownProfiles.firstOrNull { it.id == profileId } ?: return
         val fetch = ++providerFetch
         val version = requestVersion
-        val backend = backendId
+        val backend = agent
         scope.launch {
             providerCatalogsLoading = true
             providerCatalogs = providerCatalogs.map { current ->
@@ -1456,7 +1453,7 @@ internal class HomeConfig(
             }
             try {
                 val result = readProviderCatalog(targetApi, backend, projectId, profile, catalogReadFailed)
-                if (fetch != providerFetch || version != requestVersion || backend != backendId) return@launch
+                if (fetch != providerFetch || version != requestVersion || backend != agent) return@launch
                 providerCatalogs = knownProfiles.map { known ->
                     when (known.id) {
                         profileId -> result
@@ -1478,9 +1475,9 @@ internal class HomeConfig(
     /** Reads quota and load for the backend and profile this composer is on, or null without an API. */
     fun usageLoader(projectId: String?): (suspend () -> riffet.contracts.NativeBackendUsage)? {
         val targetApi = serverApi() ?: return null
-        val backend = backendId
+        val backend = agent
         val profile = profileId
-        return { targetApi.backendUsage(backend, projectId = projectId, profileId = profile, global = projectId == null) }
+        return { targetApi.agentUsage(backend, projectId = projectId, profileId = profile, global = projectId == null) }
     }
 
     private var seenRevision: Long? = null
@@ -1502,14 +1499,14 @@ internal class HomeConfig(
 
     suspend fun loadSlash(projectId: String?, serverId: String = activeServerId) {
         val targetApi = serverApi(serverId) ?: return
-        val backend = backendId
+        val backend = agent
         val profile = profileId
         val key = "$serverId|${projectId.orEmpty()}|$backend|${profile.orEmpty()}"
         if (key == slashKey) return
         slashKey = key
         slash = null
         slash = try {
-            targetApi.slashCatalog(backend, projectId = projectId, profileId = profile, global = projectId == null)
+            targetApi.agentSlashCatalog(backend, projectId = projectId, profileId = profile, global = projectId == null)
         } catch (cancellation: CancellationException) {
             slashKey = null
             throw cancellation
@@ -1533,36 +1530,36 @@ internal class HomeConfig(
         val effectiveSettings = if (serverId.isNotEmpty()) remoteSettings[serverId] else settings
         val rememberedRemote = if (serverId.isNotEmpty()) remoteHome?.get(serverId) else null
         if (serverId.isEmpty()) {
-            if (defaultBackendId != effectiveSettings?.defaultBackendId) userChoseBackend = false
-            defaultBackendId = effectiveSettings?.defaultBackendId
+            if (defaultAgent != effectiveSettings?.defaultAgent) userChoseBackend = false
+            defaultAgent = effectiveSettings?.defaultAgent
             if (!userChoseBackend) {
-                backendId = effectiveSettings?.defaultBackendId ?: localBackends.firstOrNull { it.available }?.backendId ?: NativeBackendId.CLAUDE
+                agent = effectiveSettings?.defaultAgent ?: localBackends.firstOrNull { it.available }?.agent ?: "claude"
             }
         } else if (!userChoseBackend) {
             val cachedRemoteBackends = remoteBackends[serverId].orEmpty()
             val validRemembered = rememberedRemote?.takeIf { choice ->
-                cachedRemoteBackends.isEmpty() || cachedRemoteBackends.any { it.backendId == choice.backendId }
+                cachedRemoteBackends.isEmpty() || cachedRemoteBackends.any { it.agent == choice.agent }
             }
             val initial = validRemembered ?: initialRemoteHomeChoice(cachedRemoteBackends, effectiveSettings)
             if (initial != null) {
-                backendId = initial.backendId
+                agent = initial.agent
                 if (initial.profileId != null && picks.profileId == null) picks = picks.copy(profileId = initial.profileId)
             }
         }
         // Another backend has other providers, models and permissions: its picks start over.
-        if (backendId != picksBackend) {
+        if (agent != picksBackend) {
             picks = NewSessionDraft()
-            if (serverId.isNotEmpty() && rememberedRemote?.backendId == backendId && rememberedRemote.profileId != null) {
+            if (serverId.isNotEmpty() && rememberedRemote?.agent == agent && rememberedRemote.profileId != null) {
                 picks = picks.copy(profileId = rememberedRemote.profileId)
             }
-            picksBackend = backendId
+            picksBackend = agent
         }
-        val key = "$serverId@${projectId.orEmpty()}:$backendId:${effectiveSettings?.nativeBackendDefaults?.get(backendId)}:${if (backendId == NativeBackendId.CURSOR) effectiveSettings?.defaultModel else null}"
+        val key = "$serverId@${projectId.orEmpty()}:$agent:${effectiveSettings?.defaultsFor(agent)}:${if (agent == "cursor") effectiveSettings?.defaultModel else null}"
         if (!force && loadedKey == key) return
         loadedKey = key
         val version = ++requestVersion
         val fetch = ++providerFetch
-        var requestedBackend = backendId
+        var requestedBackend = agent
         if (force) loadedConfigs.clear()
         val cached = loadedConfigs[cacheKey(key)]
         if (cached != null) apply(cached, effectiveSettings)
@@ -1591,12 +1588,12 @@ internal class HomeConfig(
                             resolvedSettings = fetchedSettings
                         }
                         if (!userChoseBackend) {
-                            val saved = remoteHome?.get(serverId)?.takeIf { choice -> fetchedBackends.any { it.backendId == choice.backendId } }
+                            val saved = remoteHome?.get(serverId)?.takeIf { choice -> fetchedBackends.any { it.agent == choice.agent } }
                             val initial = saved ?: initialRemoteHomeChoice(fetchedBackends, resolvedSettings)
                             if (initial != null) {
-                                requestedBackend = initial.backendId
-                                backendId = initial.backendId
-                                picksBackend = initial.backendId
+                                requestedBackend = initial.agent
+                                agent = requestedBackend
+                                picksBackend = requestedBackend
                                 if (initial.profileId != null) picks = picks.copy(profileId = initial.profileId)
                             }
                         }
@@ -1616,8 +1613,8 @@ internal class HomeConfig(
                         }
                     } else localBackends.toList()
                 }
-                val keepSelected = membersOnly && requestedBackend == NativeBackendId.TRAEX
-                val entry = choices.firstOrNull { it.backendId == requestedBackend } ?: choices.firstOrNull()?.takeUnless { keepSelected }
+                val keepSelected = membersOnly && requestedBackend == "traex"
+                val entry = choices.firstOrNull { it.agent == requestedBackend } ?: choices.firstOrNull()?.takeUnless { keepSelected }
                 if (entry == null) {
                     if (version != requestVersion) return@launch
                     backends = choices
@@ -1630,15 +1627,15 @@ internal class HomeConfig(
                     loadedServerId = serverId
                     return@launch
                 }
-                val defaults = resolvedSettings?.nativeBackendDefaults?.get(requestedBackend)
-                if (entry.backendId != requestedBackend) {
-                    requestedBackend = entry.backendId
-                    backendId = entry.backendId
-                    picksBackend = entry.backendId
+                if (entry.agent != requestedBackend) {
+                    requestedBackend = entry.agent
+                    agent = entry.agent
+                    picksBackend = entry.agent
                 }
+                val defaults = resolvedSettings?.defaultsFor(requestedBackend)
                 val requestedProfile = picks.requestedProfile(entry, defaults)
-                val loaded = targetApi.backendCatalog(
-                    backendId = requestedBackend,
+                val loaded = targetApi.agentCatalog(
+                    agentId = requestedBackend,
                     profileId = requestedProfile,
                     projectId = projectId,
                     global = projectId == null,
@@ -1678,12 +1675,16 @@ internal class HomeConfig(
         }
     }
 
-    fun selectBackend(id: NativeBackendId, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) {
-        if (id == backendId && serverId == activeServerId) return
+    fun selectBackend(id: NativeBackendId, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) =
+        selectAgent(AgentIds.wire(id), projectId, settings, serverId)
+
+    /** Starts the next conversation on [id], a built-in or a plugin's Agent. */
+    fun selectAgent(id: String, projectId: String?, settings: riffet.contracts.AppSettings?, serverId: String = activeServerId) {
+        if (id == agent && serverId == activeServerId) return
         userChoseBackend = true
-        backendId = id
+        agent = id
         if (serverId.isNotEmpty()) {
-            val savedProfile = remoteSettings[serverId]?.nativeBackendDefaults?.get(id)?.profileId
+            val savedProfile = remoteSettings[serverId]?.defaultsFor(id)?.profileId
             remoteHome?.set(serverId, id, savedProfile)
         }
         load(projectId, settings, serverId = serverId)
@@ -1691,7 +1692,7 @@ internal class HomeConfig(
 
     private suspend fun loadProviderCatalogs(
         api: RiffetApi,
-        backend: NativeBackendId,
+        backend: String,
         projectId: String?,
         profiles: List<NativeBackendProfile>,
         active: ProviderCatalog?,
@@ -1723,15 +1724,42 @@ internal class HomeConfig(
 
 private suspend fun readProviderCatalog(
     api: RiffetApi,
-    backend: NativeBackendId,
+    backend: String,
     projectId: String?,
     profile: NativeBackendProfile,
     readFailed: String,
 ): ProviderCatalog = try {
-    val entry = api.backendCatalog(backendId = backend, profileId = profile.id, projectId = projectId, global = projectId == null)
+    val entry = api.agentCatalog(agentId = backend, profileId = profile.id, projectId = projectId, global = projectId == null)
     ProviderCatalog(profile, entry.models, entry.available, entry.reason, null, entry)
 } catch (cancellation: CancellationException) {
     throw cancellation
 } catch (failure: Throwable) {
     ProviderCatalog(profile, emptyList(), false, null, failure.message ?: readFailed)
+}
+
+/**
+ * A settings write that saves [defaults] for [agent], keeping what every other Agent has saved: the server replaces
+ * the map it is sent, and a plugin's entry travels in the sidecar map that the request layer folds back into it.
+ */
+internal fun withAgentDefaults(settings: riffet.contracts.AppSettings?, agent: String, defaults: riffet.contracts.NativeBackendDefaults): riffet.contracts.AppSettingsUpdate {
+    val builtin = AgentIds.builtin(agent)
+    val builtins = settings?.nativeBackendDefaults.orEmpty().let { if (builtin != null) it + (builtin to defaults) else it }
+    val plugins = settings?.agentDefaults.orEmpty().let { if (builtin == null) it + (agent to defaults) else it }
+    return riffet.contracts.AppSettingsUpdate(nativeBackendDefaults = builtins, agentDefaults = plugins.takeIf { it.isNotEmpty() })
+}
+
+/**
+ * One chip per Agent [backends] offers, keyed by raw id: the catalog's name (the roster's for a plugin's Agent that
+ * names none) and its mark, a plugin's icon included (plugin-clients.md §5.2).
+ */
+@Composable
+internal fun agentChips(backends: List<NativeBackendCatalogEntry>, serverId: String = ""): List<ChipItem> {
+    val colors = LocalRiffetColors.current
+    val roster = riffet.ui.agents.LocalAgentRoster.current
+    return backends.map { entry ->
+        val id = entry.agent
+        val icon = androidx.compose.runtime.key(id) { riffet.ui.agents.rememberAgentVector(id, serverId) }
+        ChipItem(id, entry.label.ifBlank { roster.label(id) }, icon = icon,
+            iconTint = colors.agentMarkTint(id) ?: colors.fg2.takeIf { AgentIds.builtin(id) == null }, enabled = entry.available)
+    }
 }

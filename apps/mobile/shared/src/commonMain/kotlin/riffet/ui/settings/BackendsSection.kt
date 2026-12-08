@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,12 +177,25 @@ internal fun BackendProfilesPage(controller: SettingsController, backend: Native
  * and each row's value is the provider its new sessions use; under 「模型提供商」 it is how many providers it has.
  */
 @Composable
-internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> Unit, agentSettings: Boolean, onOpen: (NativeBackendId) -> Unit) {
+internal fun BackendSettingsPage(
+    controller: SettingsController,
+    onBack: () -> Unit,
+    agentSettings: Boolean,
+    /** A plugin's Agent opens its plugin's page: its own settings are the plugin's to describe (plugin-clients.md §5.2). */
+    onOpenPlugin: (String) -> Unit = {},
+    onOpen: (NativeBackendId) -> Unit,
+) {
     val state by controller.state.collectAsState()
     val title = stringResource(if (agentSettings) Res.string.settings_agent_settings else Res.string.settings_model_providers)
     LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
     // The values in the rows: each Agent's providers, read once when the directory opens.
     LaunchedEffect(controller) { backendOrder.forEach { if (controller.state.value.profileLists[it] == null) controller.loadProfiles(it) } }
+    // Plugins' Agents, after the built-in ones, as the server lists them.
+    val rosterState = riffet.ui.agents.rememberAgentRosterState()
+    val pluginAgents = rosterState.roster.entries.filter { it.isPlugin }
+    val pluginServer = riffet.ui.agents.rememberPluginServer()
+    val directory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
+    LaunchedEffect(controller, pluginAgents.map { it.id }) { pluginAgents.forEach { controller.loadAgentProfiles(it.id) } }
     val settings = state.settings
     if (settings == null) {
         SettingsPage(title, onBack) { ServerSettingsLoad(controller) }
@@ -193,8 +207,11 @@ internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> U
     SettingsPage(title, onBack, refreshing = state.profilesLoading.values.any { it }, onRefresh = { backendOrder.forEach { controller.loadProfiles(it) } }) {
         ControllerMessages(controller)
         if (agentSettings) SettingsGroup("") {
-            SettingsChoiceRow(stringResource(Res.string.settings_default_agent), backendOrder.map { it.name to backendLabel(it) }, (settings.defaultBackendId ?: backendOrder.first()).name, enabled = !state.saving) { next ->
-                controller.saveSettings(AppSettingsUpdate(defaultBackendId = NativeBackendId.valueOf(next)), setDefaultMessage)
+            val current = settings.defaultAgent ?: riffet.contracts.AgentIds.wire(backendOrder.first())
+            val choices = backendOrder.map { riffet.contracts.AgentIds.wire(it) to backendLabel(it) } +
+                pluginAgents.filter { it.available || it.id == current }.map { it.id to it.label }
+            SettingsChoiceRow(stringResource(Res.string.settings_default_agent), choices, current, enabled = !state.saving) { next ->
+                controller.saveSettings(riffet.shared.defaultAgentUpdate(next), setDefaultMessage)
             }
         }
         SettingsGroup(if (agentSettings) "Agent" else "") {
@@ -213,6 +230,23 @@ internal fun BackendSettingsPage(controller: SettingsController, onBack: () -> U
                     modifier = Modifier.settingsSearchAnchor(backendLabel(backend)),
                 )
             }
+            pluginAgents.forEach { agent ->
+                val profiles = profilesOf(state, agent.id)
+                val owner = directory.plugins.firstOrNull { plugin -> plugin.declared?.agentBackends.orEmpty().any { it.id == agent.id } }
+                GroupRow(
+                    title = agent.label,
+                    value = when {
+                        profiles.isEmpty() -> null
+                        agentSettings -> defaultProfileId(state, agent.id)?.let { id -> profiles.firstOrNull { it.id == id }?.name }
+                        else -> profiles.size.toString()
+                    },
+                    chevron = owner != null,
+                    enabled = owner != null,
+                    leading = { riffet.ui.agents.AgentGlyph(agent.id, metrics.iconSize, tint = colors.fg) },
+                    onClick = { owner?.let { onOpenPlugin(it.id) } },
+                    modifier = Modifier.settingsSearchAnchor(agent.label),
+                )
+            }
         }
     }
 }
@@ -228,3 +262,4 @@ internal fun BackendProfilePage(controller: SettingsController, backend: NativeB
 internal fun AddProfilePage(controller: SettingsController, backend: NativeBackendId, onBack: () -> Unit, onCreated: () -> Unit) {
     AddProviderPage(controller, backend, onBack, onCreated)
 }
+

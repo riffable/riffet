@@ -71,7 +71,6 @@ import riffet.ui.assistant.AssistantSheets
 import riffet.shared.assistantMain
 import riffet.shared.assistantProject
 import riffet.ui.home.AssistantHome
-import riffet.contracts.AgentIds
 import riffet.contracts.AgentMember
 import riffet.shared.archiveTeamMember
 import riffet.shared.waitingCounts
@@ -279,6 +278,28 @@ class RiffetNavigation {
 
     fun request(sessionId: String, sequence: Long? = null) { requested = SessionRequest(sessionId, sequence) }
 
+    /**
+     * Whether the open plugin approvals are on screen: one's detail on top, or the 会话 tab's list showing their rows
+     * with nothing over it. The host reads it so a new approval is not announced over the page that already shows it.
+     */
+    val viewingApprovals: Boolean
+        get() = pages.current is RiffetPage.PluginApproval ||
+            (approvalsListed && pages.current == RiffetPage.Workbench && tab == HomeTab.TASKS && session == null)
+
+    /** Set by the session list: its rows include approvals right now (not narrowed away by a scope, search or state). */
+    internal var approvalsListed: Boolean by mutableStateOf(false)
+
+    /**
+     * Opens one plugin approval over whatever is shown, from its row or from its notification
+     * (`PluginApprovalIntentExtras`): the whole text first, its buttons only there (plugin-clients.md §4.5).
+     * [serverId] is the linked server it is on, "" for the entry server.
+     */
+    fun openApproval(serverId: String, pluginId: String, approvalId: String) {
+        cancelBackGesture()
+        pages.removeFrom { it is RiffetPage.PluginApproval }
+        pages.push(RiffetPage.PluginApproval(serverId, "$pluginId/$approvalId"))
+    }
+
     /** Opens 新建任务 with [text] in the composer. */
     fun requestStart(text: String?) {
         startRequest = StartRequest(text)
@@ -378,6 +399,11 @@ fun RiffetApp(
     /** Whether any server was ever paired on this device, read before the first frame; true keeps the first-launch onboarding away. */
     hasSavedPairing: Boolean = true,
     deviceAppearance: WorkbenchAppearance? = null,
+    /**
+     * Plugin state per server (Agents, approvals, plugin pages), fed by the host's lists stream. Without one the app
+     * makes its own, which reads on demand but hears no plugin events.
+     */
+    pluginHub: riffet.ui.plugins.PluginHub? = null,
 ) {
     val preferences = remember { createAppPreferences() }
     var themeMode by remember { mutableStateOf(preferences.themeMode()) }
@@ -518,8 +544,13 @@ fun RiffetApp(
         val snackbarScope = rememberCoroutineScope()
         val snackbar = remember(store, snackbarScope) { RiffetSnackbar(snackbarScope) }
         DisposableEffect(snackbar) { onDispose { snackbar.clear() } }
+        val hubScope = rememberCoroutineScope()
+        val hub = pluginHub ?: remember(api, hubScope) { api?.let { riffet.ui.plugins.PluginHub(it, hubScope) } }
         key(store) {
+          CompositionLocalProvider(riffet.ui.agents.LocalPluginHub provides hub) {
+            val roster = riffet.ui.agents.rememberAgentRosterState().roster
             CompositionLocalProvider(
+                riffet.ui.agents.LocalAgentRoster provides roster,
                 riffet.ui.icons.LocalIconVectors provides iconPacks.vectors,
                 riffet.ui.theme.LocalAppearanceResources provides appearanceResources,
                 LocalComposerDrafts provides composerDrafts,
@@ -652,6 +683,8 @@ fun RiffetApp(
                                                 cover = rememberSettingsCover(store, api),
                                                 onSettingsSaved = store::applySavedSettings,
                                                 onProfilesChanged = store::invalidateBackendCatalog,
+                                                onOpenSession = { id -> navigation.request(id) },
+                                                sessionTitle = { id -> store.list.value.sessions.firstOrNull { it.id == id }?.shownTitle },
                                             )
                                         },
                                     )
@@ -670,7 +703,7 @@ fun RiffetApp(
                                         projectId = navigation.abilitiesProject ?: assistantProject(store.list.collectAsState().value.projects)?.id,
                                         title = stringResource(Res.string.assistant_abilities),
                                         onBack = back,
-                                        backend = NativeBackendId.CLAUDE,
+                                        agent = "claude",
                                     )
                                     RiffetPage.Extensions -> if (api != null) ExtensionsPage(
                                         api = api,
@@ -743,6 +776,7 @@ fun RiffetApp(
                                         onSettingsSaved = store::applySavedSettings,
                                         onProfilesChanged = store::invalidateBackendCatalog,
                                     )
+                                    is RiffetPage.PluginApproval -> riffet.ui.plugins.PluginApprovalPage(page.key, onBack = back, serverId = page.serverId)
                                 }
                                 }
                             }
@@ -763,6 +797,7 @@ fun RiffetApp(
                 }
                 }
             }
+          }
         }
     }
 }
@@ -1032,9 +1067,9 @@ internal fun Workbench(
         if (api == null || open == null) null
         else SessionDetailController(api = api, scope = scope, sessionId = open.id, onSession = store::applySession)
     }
-    LaunchedEffect(controller, active?.backendId, active?.backendProfileId, active?.projectId) {
+    LaunchedEffect(controller, active?.agent, active?.backendProfileId, active?.projectId) {
         val open = active ?: return@LaunchedEffect
-        controller?.load(open.backendId ?: NativeBackendId.CURSOR, open.backendProfileId, open.projectId)
+        controller?.load(open.agent ?: "cursor", open.backendProfileId, open.projectId)
     }
     // One delete confirmation for the list's menu and the details drawer. A conversation removed here
     // or on another device closes its page (back to the list) and any confirmation for it.
@@ -1067,6 +1102,12 @@ internal fun Workbench(
     RegisterPageBackTarget(tabBackTarget, enabled = offTasks)
 
     val waiting = remember(list.sessions, list.projects, list.teamMembers != null) { waitingCounts(list.sessions, list.projects, list.teamMembers != null) }
+    // A plugin's open approvals wait for you with the conversations, on 任务's badge (plugin-clients.md §5.2).
+    // Every server's: the entry server and each linked one this app reaches. The hub counts only those still open.
+    val approvalHub = riffet.ui.agents.LocalPluginHub.current
+    val approvalServers = remember(list.servers) { listOf("") + list.servers.filter { it.self != true && it.outbound && it.compatible }.map { it.id } }
+    LaunchedEffect(approvalHub, approvalServers) { approvalServers.forEach { approvalHub?.server(it)?.approvals?.ensureLoaded() } }
+    val approvalCount by remember(approvalHub) { approvalHub?.openApprovalCount ?: kotlinx.coroutines.flow.MutableStateFlow(0) }.collectAsState()
     // 新建任务's project, as the web's `lastTaskProject`.
     val homeProject = rememberHomeProject(store, navigation, preferences)
     val homeConfigs = rememberHomeConfigs(api, preferences)
@@ -1104,6 +1145,8 @@ internal fun Workbench(
                 }
             },
             deletingId = deletion.preparing,
+            onOpenApproval = { entry -> navigation.openApproval(entry.serverId, entry.approval.pluginId, entry.approval.id) },
+            onApprovalsShown = { navigation.approvalsListed = it },
         )
     }
 
@@ -1133,7 +1176,7 @@ internal fun Workbench(
                     onOpenSession = openSession,
                     onOpenSubagent = { target -> navigation.subagent = target },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
-                    onOpenAgentSettings = if (api != null && open.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(open.id)) ({
+                    onOpenAgentSettings = if (api != null && open.agent != "chat" && !list.objectServers.containsKey(open.id)) ({
                         launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
                     }) else null,
                     onOpenFile = { path, line ->
@@ -1335,7 +1378,7 @@ internal fun Workbench(
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
-                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks, teamWaiting = waiting.team, rail = rail,
+                        HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks + approvalCount, teamWaiting = waiting.team, rail = rail,
                             // Without a team the assistant's composer folds the bar beside it.
                             dockTab = HomeTab.ASSISTANT.takeIf { !rail && team == null && assistantMain != null },
                             // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
@@ -1418,7 +1461,7 @@ internal fun Workbench(
                                                             onOpenSession = openSession,
                                                             onOpenSubagent = { target -> navigation.subagent = target },
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, main.title) },
-                                                            onOpenAgentSettings = if (api != null && main.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(main.id)) ({
+                                                            onOpenAgentSettings = if (api != null && main.agent != "chat" && !list.objectServers.containsKey(main.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(main, launchOnly))
                                                             }) else null,
                                                             onOpenFile = { path, line ->
@@ -1455,7 +1498,7 @@ internal fun Workbench(
                                                             head = if (member.continuous) null else ({ FreshMemberIntro(member) }),
                                                             onStarted = { backend, profile, model ->
                                                                 scope.launch {
-                                                                    val saved = runCatching { api?.rememberMemberTarget(member.id, AgentIds.wire(backend), profile, model) }.getOrNull()
+                                                                    val saved = runCatching { api?.rememberMemberTarget(member.id, backend, profile, model) }.getOrNull()
                                                                     if (saved != null) store.applyTeamMember(saved)
                                                                 }
                                                             },
@@ -1479,7 +1522,7 @@ internal fun Workbench(
                                                             onOpenSession = openSession,
                                                             onOpenSubagent = { target -> navigation.subagent = target },
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, assistantMain.title) },
-                                                            onOpenAgentSettings = if (api != null && assistantMain.backendId != NativeBackendId.CHAT && !list.objectServers.containsKey(assistantMain.id)) ({
+                                                            onOpenAgentSettings = if (api != null && assistantMain.agent != "chat" && !list.objectServers.containsKey(assistantMain.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
                                                             }) else null,
                                                             focus = navigation.focus
@@ -1650,6 +1693,8 @@ internal sealed interface RiffetPage {
     data class Subagent(val target: SubagentTarget) : RiffetPage
     data class Terminal(val target: TerminalTarget) : RiffetPage
     data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
+    /** One plugin approval, on [serverId] ("" for the entry server), by `pluginId/id` ([riffet.shared.PluginApproval.key]). */
+    data class PluginApproval(val serverId: String, val key: String) : RiffetPage
 }
 
 /** What the 团队 tab shows over the tabs: the new-member form. */

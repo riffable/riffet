@@ -70,6 +70,7 @@ fun RiffetApi.gitStatusStream(projectId: String): Flow<GitStatus> = flow {
                     }
                     if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
                     header(FeaturesHeader, (config.features + "session-references-v1").distinct().joinToString(","))
+                    pluginCapabilities(config)
                 },
                 // The heartbeat is a comment; without these the watchdog would fire.
                 showCommentEvents = true,

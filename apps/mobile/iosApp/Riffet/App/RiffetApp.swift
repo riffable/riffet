@@ -51,6 +51,9 @@ struct RiffetApp: App {
             .onChange(of: RiffetNotifications.shared.openedSessionID) { _, _ in
                 model.consumeNotification()
             }
+            .onChange(of: RiffetNotifications.shared.openedApprovalKey) { _, _ in
+                model.consumeNotification()
+            }
             .onOpenURL { model.open($0) }
         }
         // A hardware keyboard's ⌘N, and the iPad menu bar; the app has one window, so this replaces New Window.

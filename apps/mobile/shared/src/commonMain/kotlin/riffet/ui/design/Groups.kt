@@ -203,6 +203,8 @@ internal fun GroupRow(
     role: Role? = null,
     /** An action row's title is its verb, in the accent (or danger) colour. */
     titleColor: Color? = null,
+    /** A status that stands in for the line under the title (a warning, a failure) takes its tone. */
+    subtitleColor: Color? = null,
     /** A second action on a long press (a running subagent's 停止), named by [onLongClickLabel] for accessibility. */
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
@@ -216,7 +218,7 @@ internal fun GroupRow(
     if (!LocalInterfaceStyle.current.components.lists.grouped) {
         ListItem(
             headlineContent = { Text(title, style = LocalRiffetTypography.current.body, maxLines = titleLines, overflow = TextOverflow.Ellipsis) },
-            supportingContent = subtitle?.let { { Text(it, style = LocalRiffetTypography.current.bodySmall, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) } },
+            supportingContent = subtitle?.let { { Text(it, style = LocalRiffetTypography.current.bodySmall, color = subtitleColor ?: Color.Unspecified, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) } },
             leadingContent = leading,
             trailingContent = if (value != null || trailing != null || chevron) ({
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((metrics.controlInset / 2))) {
@@ -253,7 +255,7 @@ internal fun GroupRow(
         if (leading != null) Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) { leading() }
         Column(Modifier.weight(1f).padding(vertical = (metrics.rowPadding / 2))) {
             Text(title, style = type.row, color = if (enabled) titleColor ?: colors.fg else surfaces.disabledContent, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = if (subtitleMono) type.monoSmall else type.bodySmall, color = colors.fg3, maxLines = subtitleLines,
+            if (subtitle != null) Text(subtitle, style = if (subtitleMono) type.monoSmall else type.bodySmall, color = subtitleColor ?: colors.fg3, maxLines = subtitleLines,
                 overflow = if (subtitleMono) TextOverflow.StartEllipsis else TextOverflow.Ellipsis, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         }
         // A step below the title in size as well as ink: at the title's own size the two read as one line of text.

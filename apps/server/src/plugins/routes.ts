@@ -1,9 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import type { PluginMarketList, PluginsResponse } from '../../../../packages/contracts/src/index.js';
+import type { PluginDescriptor, PluginMarketList, PluginsResponse } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { clientKinds } from './page.js';
+import { clientCapabilities, descriptorsForClient, pageKinds, pageSubpages } from './client-capabilities.js';
 import { localRequest } from '../auth.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { MAX_ARCHIVE_BYTES } from '../plugins-host/archive.js';
@@ -27,7 +28,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   const { plugins } = deps;
   if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth);
   const install = async (request: FastifyRequest, input: Parameters<typeof plugins.install>[0], details: Record<string, unknown> = {}) => {
-    try { return await plugins.install(input); }
+    try { return forClient(request, [await plugins.install(input)])[0]!; }
     catch (error) {
       if (error instanceof AppError && (error.code === 'PLUGIN_GRANT_REQUIRED' || error.code === 'PLUGIN_TRUST_REQUIRED') && error.details && typeof error.details === 'object') {
         throw new AppError(error.code, error.message, error.statusCode, { ...error.details, ...details, trustedAllowed: onServiceMachine(request) });
@@ -35,7 +36,10 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
       throw error;
     }
   };
-  const list = async (): Promise<PluginsResponse> => ({ integrations: await plugins.descriptors(), recovery: plugins.store.recovery() });
+  // A client that names what it draws (`PLUGIN_CAPABILITIES_HEADER`) is not sent views and commands it cannot show; one that does not is sent all.
+  const list = async (request: FastifyRequest): Promise<PluginsResponse> => ({ integrations: descriptorsForClient(await plugins.descriptors(), clientCapabilities(request.headers, request.query)), recovery: plugins.store.recovery() });
+  // The write endpoints answer with the changed plugin(s), as `list` does: filtered for the client that named its capabilities.
+  const forClient = (request: FastifyRequest, items: PluginDescriptor[]): PluginDescriptor[] => descriptorsForClient(items, clientCapabilities(request.headers, request.query));
   // The sources to read and what is installed from them, as of now. A built-in or development plugin holds its id too, from no source.
   const marketOptions = async (fresh = false): Promise<MarketOptions> => ({
     sources: marketSources(plugins.store), ports: plugins.serverPorts(), fresh,
@@ -48,14 +52,20 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   app.get('/api/integrations', list);
   app.post<{ Body: { enabled?: unknown } }>('/api/integrations/recovery', async request => {
     if (typeof request.body?.enabled !== 'boolean') throw new AppError('INVALID_INPUT', 'enabled must be a boolean');
-    await plugins.setRecovery(request.body.enabled); return list();
+    await plugins.setRecovery(request.body.enabled); return list(request);
   });
   app.post<{ Params: { id: string } }>('/api/integrations/:id/diagnostics', async request => plugins.diagnostics(request.params.id));
   app.get<{ Params: { id: string } }>('/api/integrations/:id/logs', async request => ({ logs: await plugins.logs(request.params.id) }));
   app.post<{ Params: { id: string }; Body: unknown }>('/api/integrations/:id/activate', { bodyLimit: 4096 }, async request => plugins.activateView(request.params.id, request.body));
   // The plugin's own page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」).
-  app.get<{ Params: { id: string }; Querystring: { locale?: string; kinds?: string; path?: string } }>('/api/integrations/:id/page', async request => plugins.page(request.params.id, request.query.locale, clientKinds(request.query.kinds), request.query.path));
-  app.post<{ Params: { id: string }; Body: unknown; Querystring: { kinds?: string } }>('/api/integrations/:id/page', { bodyLimit: 64 * 1024 }, async request => plugins.changePage(request.params.id, request.body, clientKinds(request.query.kinds)));
+  app.get<{ Params: { id: string }; Querystring: { locale?: string; kinds?: string; path?: string; pluginCapabilities?: string } }>('/api/integrations/:id/page', async request => {
+    const caps = clientCapabilities(request.headers, request.query);
+    return plugins.page(request.params.id, request.query.locale, pageKinds(clientKinds(request.query.kinds), caps), request.query.path, pageSubpages(caps));
+  });
+  app.post<{ Params: { id: string }; Body: unknown; Querystring: { kinds?: string; pluginCapabilities?: string } }>('/api/integrations/:id/page', { bodyLimit: 64 * 1024 }, async request => {
+    const caps = clientCapabilities(request.headers, request.query);
+    return plugins.changePage(request.params.id, request.body, pageKinds(clientKinds(request.query.kinds), caps), pageSubpages(caps));
+  });
   app.get<{ Params: { id: string }; Querystring: { locale?: string } }>('/api/integrations/:id/readme', async request => plugins.readme(request.params.id, request.query.locale));
   app.post<{ Params: { id: string } }>('/api/integrations/:id/reload', async request => plugins.reload(request.params.id));
 
@@ -91,14 +101,14 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
     return marketList(request);
   });
 
-  app.post('/api/integrations/refresh', { bodyLimit: 4096 }, async () => { await plugins.refresh(); return list(); });
+  app.post('/api/integrations/refresh', { bodyLimit: 4096 }, async request => { await plugins.refresh(); return list(request); });
   app.patch<{ Body: unknown }>('/api/integrations', { bodyLimit: 4096 }, async request => {
     const body = request.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('INVALID_INTEGRATION_UPDATE', 'Expected an object');
     const { defaultSharePublisher, ...rest } = body as Record<string, unknown>;
     if (Object.keys(rest).length) throw new AppError('INVALID_INTEGRATION_UPDATE', `Unknown field ${Object.keys(rest)[0]}`);
     if (defaultSharePublisher !== undefined) plugins.setDefaultSharePublisher(defaultSharePublisher);
-    return list();
+    return list(request);
   });
 
   // Installing: a multipart upload of a .tgz (`package`, with `grant`), `{ path, grant }` naming a
@@ -139,16 +149,16 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
     });
   });
 
-  app.patch<{ Params: { id: string }; Body: unknown }>('/api/integrations/:id', { bodyLimit: 256 * 1024 }, async request => plugins.update(request.params.id, request.body));
-  app.post<{ Params: { id: string; version: string } }>('/api/integrations/:id/versions/:version/select', { bodyLimit: 4096 }, async request => plugins.selectVersion(request.params.id, request.params.version));
-  app.delete<{ Params: { id: string; version: string } }>('/api/integrations/:id/versions/:version', async request => ({ integrations: await plugins.uninstallVersion(request.params.id, request.params.version) }));
+  app.patch<{ Params: { id: string }; Body: unknown }>('/api/integrations/:id', { bodyLimit: 256 * 1024 }, async request => forClient(request, [await plugins.update(request.params.id, request.body)])[0]);
+  app.post<{ Params: { id: string; version: string } }>('/api/integrations/:id/versions/:version/select', { bodyLimit: 4096 }, async request => forClient(request, [await plugins.selectVersion(request.params.id, request.params.version)])[0]);
+  app.delete<{ Params: { id: string; version: string } }>('/api/integrations/:id/versions/:version', async request => ({ integrations: forClient(request, await plugins.uninstallVersion(request.params.id, request.params.version)) }));
   app.delete<{ Params: { id: string }; Querystring: { source?: string; path?: string } }>('/api/integrations/:id', async request => {
     const { source, path } = request.query;
     if (source !== undefined && source !== 'installed' && source !== 'development') throw new AppError('INVALID_INPUT', 'source must be installed or development');
     if (path !== undefined && typeof path !== 'string') throw new AppError('INVALID_INPUT', 'path must be text');
-    return { integrations: await plugins.uninstall(request.params.id, { source, path, allowDevelopment: onServiceMachine(request) }) };
+    return { integrations: forClient(request, await plugins.uninstall(request.params.id, { source, path, allowDevelopment: onServiceMachine(request) })) };
   });
-  app.delete<{ Params: { id: string } }>('/api/integrations/:id/data', async request => ({ integrations: await plugins.deleteData(request.params.id) }));
+  app.delete<{ Params: { id: string } }>('/api/integrations/:id/data', async request => ({ integrations: forClient(request, await plugins.deleteData(request.params.id)) }));
   app.post<{ Params: { id: string; action: string } }>('/api/integrations/:id/actions/:action', { bodyLimit: 4096 }, async request => plugins.runAction(request.params.id, request.params.action));
   app.post<{ Params: { id: string; flowId: string } }>('/api/integrations/:id/flows/:flowId/poll', { bodyLimit: 4096 }, async request => plugins.pollFlow(request.params.id, request.params.flowId));
   // The files of a development or installed package, such as its web entry. Never a built-in's.

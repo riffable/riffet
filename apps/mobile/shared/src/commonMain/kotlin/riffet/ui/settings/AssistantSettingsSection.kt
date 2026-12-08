@@ -12,14 +12,13 @@ import riffet.contracts.AssistantRunUsage
 import riffet.ui.design.ConfirmDialog
 import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCatalogEntry
+import riffet.shared.agentCatalog
 import riffet.shared.RiffetApi
-import riffet.shared.assistantChoice
 import riffet.shared.assistantRunUsage
 import riffet.shared.backends
 import riffet.shared.setAssistantConsolidation
 import riffet.shared.setAssistantDailyRuns
 import riffet.shared.setAssistantDispatch
-import riffet.shared.backendCatalog
 import riffet.shared.rememberAssistant
 import riffet.shared.setAssistantSupervision
 import riffet.stats.compactCount
@@ -73,9 +72,9 @@ internal fun AssistantSettingsSection(api: RiffetApi, controller: SettingsContro
     }
 
     // The 助理's own agent; its model comes from every provider of that agent, as the composer lists them.
-    val choice = assistantChoice(assistant, backends)
-    val backendId = choice?.backendId
-    val backend = backends.firstOrNull { it.backendId == backendId }
+    val choice = riffet.shared.assistantAgentChoice(assistant, backends)
+    val backendId = choice?.agent
+    val backend = backends.firstOrNull { it.agent == backendId }
     val profiles = backend?.profiles.orEmpty()
     val activeProfile = choice?.profileId ?: profiles.firstOrNull { it.isDefault == true }?.id ?: profiles.firstOrNull()?.id
     var reads by remember(api, backendId) { mutableStateOf<Map<String, ModelRead>>(emptyMap()) }
@@ -87,7 +86,7 @@ internal fun AssistantSettingsSection(api: RiffetApi, controller: SettingsContro
         reads = reads + (key to (reads[key] ?: ModelRead()).copy(loading = true, error = null))
         scope.launch {
             val read = try {
-                val entry = api.backendCatalog(id, profileId = profileId, allModels = false, global = true)
+                val entry = api.agentCatalog(id, profileId = profileId, allModels = false, global = true)
                 ModelRead(entry.models, entry.available, entry.reason)
             } catch (cancellation: CancellationException) {
                 throw cancellation

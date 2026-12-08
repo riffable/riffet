@@ -91,6 +91,21 @@ struct SettingsIcon: View {
     }
 }
 
+/// `SettingsIcon`'s tile around a drawn mark (an Agent's or a plugin's icon) instead of a symbol.
+struct SettingsGlyphTile<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .body) private var tile = RiffetMetrics.iconSlot
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.iconTileRadius, style: .continuous)
+        content()
+            .frame(width: tile, height: tile)
+            .background(palette.bg, in: shape)
+            .overlay(shape.strokeBorder(palette.lineSoft, lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+}
+
 /// A settings row: tile, title, and an optional value on the trailing edge.
 struct SettingsRowLabel: View {
     let title: String

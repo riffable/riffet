@@ -288,7 +288,7 @@ fun Composer(
     // The `@` picks of this draft; the ones whose `@name` is still in the text go with the message.
 
     // Discovery can spawn the backend's CLI; the menu simply stays closed until it answers.
-    LaunchedEffect(session.id, session.backendId, session.backendProfileId) {
+    LaunchedEffect(session.id, session.agent, session.backendProfileId) {
         slash = try {
             store.slashCatalog(session)
         } catch (cancellation: CancellationException) {
@@ -836,8 +836,7 @@ internal fun ComposerCard(
                         riffet.ui.design.RiffetTextButton(onClick = { insertMention(target.label) }, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
                                 Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                    val mark = target.backendId.name.lowercase()
-                                    riffet.ui.icons.AgentMark(mark, size = 20.dp, tint = colors.agentMarkTint(mark)?.takeIf { it.isSpecified } ?: colors.fg2)
+                                    riffet.ui.agents.AgentGlyph(target.agent, size = 20.dp)
                                 }
                                 Text(target.label, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }

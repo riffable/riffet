@@ -42,19 +42,17 @@ suspend fun RiffetApi.backends(recheckMissing: Boolean): List<NativeBackendCatal
 /** `GET /api/backends/:id/profiles`: the saved profiles of one CLI. */
 @Throws(Exception::class)
 suspend fun RiffetApi.backendProfiles(backendId: NativeBackendId): NativeBackendProfilesResponse =
-    get("/api/backends/${backendId.wire()}/profiles").decode()
+    agentProfiles(backendId.wire())
 
 /** `GET /api/backends/:id/command-observation`: `unsupported`, `inactive`, `untrusted` or `active`. */
 @Throws(Exception::class)
 suspend fun RiffetApi.commandObservation(backendId: NativeBackendId): String =
-    get("/api/backends/${backendId.wire()}/command-observation").decode<JsonObject>().observationState()
+    agentCommandObservation(backendId.wire())
 
 /** `POST /api/backends/:id/command-observation/trust`: answers like [commandObservation]. */
 @Throws(Exception::class)
 suspend fun RiffetApi.trustCommandObservation(backendId: NativeBackendId): String =
-    post("/api/backends/${backendId.wire()}/command-observation/trust", buildJsonObject {}).decode<JsonObject>().observationState()
-
-private fun JsonObject.observationState(): String = this["state"]?.jsonPrimitive?.contentOrNull ?: "unsupported"
+    trustAgentCommandObservation(backendId.wire())
 
 /**
  * `POST /api/backends/:id/profiles`. The server answers with the whole list rather than the row,
@@ -66,16 +64,7 @@ suspend fun RiffetApi.createBackendProfile(
     backendId: NativeBackendId,
     id: String,
     body: NativeBackendProfileSettingsUpdate,
-): NativeBackendProfileSettings {
-    val fields = WireJson.encodeToJsonElement(body) as JsonObject
-    val payload = buildJsonObject {
-        put("id", JsonPrimitive(id))
-        fields.forEach { (name, value) -> put(name, value) }
-    }
-    val response: NativeBackendProfilesResponse =
-        post("/api/backends/${backendId.wire()}/profiles", payload).decode()
-    return response.profiles.find { it.id == id } ?: missingProfileReceipt()
-}
+): NativeBackendProfileSettings = createAgentProfile(backendId.wire(), id, body)
 
 /** `PATCH /api/backends/:id/profiles/:profileId`; same whole-list reply and same receipt check. */
 @Throws(Exception::class)
@@ -83,11 +72,7 @@ suspend fun RiffetApi.updateBackendProfile(
     backendId: NativeBackendId,
     profileId: String,
     body: NativeBackendProfileSettingsUpdate,
-): NativeBackendProfileSettings {
-    val response: NativeBackendProfilesResponse =
-        patch("/api/backends/${backendId.wire()}/profiles/${profileId.enc()}", wireBody(body)).decode()
-    return response.profiles.find { it.id == profileId } ?: missingProfileReceipt()
-}
+): NativeBackendProfileSettings = updateAgentProfile(backendId.wire(), profileId, body)
 
 /** `DELETE /api/backends/:id/profiles/:profileId`. Returns the list with the profile removed. */
 @Throws(Exception::class)
@@ -95,7 +80,7 @@ suspend fun RiffetApi.deleteBackendProfile(
     backendId: NativeBackendId,
     profileId: String,
 ): NativeBackendProfilesResponse =
-    delete("/api/backends/${backendId.wire()}/profiles/${profileId.enc()}").decode()
+    deleteAgentProfile(backendId.wire(), profileId)
 
 /**
  * `POST /api/backends/:id/model-probe`. Interrogates a gateway with **unsaved** form values —
@@ -106,8 +91,7 @@ suspend fun RiffetApi.probeBackendModels(
     backendId: NativeBackendId,
     body: ProbeBackendModelsBody,
 ): List<ModelInfo> =
-    post("/api/backends/${backendId.wire()}/model-probe", wireBody(body))
-        .decode<NativeBackendModelProbeResponse>().models
+    probeAgentModels(backendId.wire(), body)
 
 /** `GET /api/integrations`: the plugins as last detected, in precedence order. */
 @Throws(Exception::class)
@@ -175,7 +159,7 @@ suspend fun RiffetApi.slashCatalog(
 ): NativeSlashCatalog = agentSlashCatalog(backendId.wire(), projectId, profileId, sessionId, global)
 
 private fun extensionPath(context: ExtensionContext, suffix: String = ""): String =
-    "/api/backends/${context.backendId.wire()}/extensions$suffix"
+    "/api/backends/${context.agent.enc()}/extensions$suffix"
 
 private fun extensionQuery(context: ExtensionContext): List<Pair<String, String>> =
     listOf("profileId" to context.profileId) + listOfNotNull(context.projectId?.let { "projectId" to it })
@@ -183,7 +167,7 @@ private fun extensionQuery(context: ExtensionContext): List<Pair<String, String>
 /** `GET /api/backends/:id/loaded-extensions`: the MCP servers and skills a launch in the project loads; the first read may take several seconds. */
 @Throws(Exception::class)
 suspend fun RiffetApi.loadedExtensions(backendId: NativeBackendId, profileId: String?, projectId: String): LoadedExtensions =
-    get("/api/backends/${backendId.wire()}/loaded-extensions", listOfNotNull(profileId?.let { "profileId" to it }, "projectId" to projectId), 30_000).decode()
+    loadedAgentExtensions(backendId.wire(), profileId, projectId)
 
 @Throws(Exception::class)
 suspend fun RiffetApi.extensions(context: ExtensionContext): ExtensionInventory = get(extensionPath(context), extensionQuery(context), 30_000).decode()
@@ -223,5 +207,5 @@ suspend fun RiffetApi.extensionAction(context: ExtensionContext, input: Extensio
  * The web client treats a submitted profile that is absent from the whole-list reply as a failure
  * rather than falling back to its local copy, so an unconfirmed save is never shown as saved.
  */
-private fun missingProfileReceipt(): Nothing =
+internal fun missingProfileReceipt(): Nothing =
     throw IllegalStateException("Provider was submitted but the receipt did not contain the saved profile")

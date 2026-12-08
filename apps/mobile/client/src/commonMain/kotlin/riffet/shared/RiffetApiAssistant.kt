@@ -1,5 +1,6 @@
 package riffet.shared
 
+import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.AppSettings
 import riffet.contracts.AssistantDelegation
 import riffet.contracts.AssistantDelegations
@@ -47,6 +48,23 @@ suspend fun RiffetApi.rememberAssistant(backendId: NativeBackendId, profileId: S
         profileId = AssistantSettingsUpdate.clearable(profileId),
         model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
     ))
+
+/** [rememberAssistant] for any Agent id, built-in or a plugin's. */
+@Throws(Exception::class)
+suspend fun RiffetApi.rememberAssistant(agentId: String, profileId: String?, model: String?): AppSettings =
+    patchAssistant(
+        AgentIds.builtin(agentId)?.let { builtin ->
+            AssistantSettingsUpdate(
+                backendId = builtin,
+                profileId = AssistantSettingsUpdate.clearable(profileId),
+                model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
+            )
+        } ?: AssistantSettingsUpdate(
+            agentId = agentId,
+            profileId = AssistantSettingsUpdate.clearable(profileId),
+            model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
+        ),
+    )
 
 /** Tells the server the owner's time zone, which the 助理 is told the time in. */
 @Throws(Exception::class)
@@ -100,6 +118,21 @@ suspend fun RiffetApi.setWorkItemAgent(backendId: NativeBackendId?, profileId: S
         profileId = AssistantSettingsUpdate.clearable(if (backendId == null) null else profileId),
         model = AssistantSettingsUpdate.clearable(if (backendId == null) null else model?.takeIf { it.isNotBlank() }),
     ))
+
+/**
+ * [setWorkItemAgent] for any Agent id, built-in or a plugin's: a null [agentId] clears all three. A plugin's id rides in
+ * `agentId`, which the request folds back into `backendId` (see [AgentWire]).
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.setWorkItemAgentId(agentId: String?, profileId: String?, model: String?): AppSettings {
+    if (agentId == null) return setWorkItemAgent(null, null, null)
+    AgentIds.builtin(agentId)?.let { return setWorkItemAgent(it, profileId, model) }
+    return patchWorkItems(WorkItemSettingsUpdate(
+        agentId = JsonPrimitive(agentId),
+        profileId = AssistantSettingsUpdate.clearable(profileId),
+        model = AssistantSettingsUpdate.clearable(model?.takeIf { it.isNotBlank() }),
+    ))
+}
 
 private suspend fun RiffetApi.patchWorkItems(update: WorkItemSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(WorkItemSettingsPatch(update))).decode()

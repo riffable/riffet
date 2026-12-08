@@ -119,6 +119,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/integrations', prefix: true, access: 'admin' },
   { path: '/api/integrations', access: 'admin' },
   { path: '/api/plugin-approvals', prefix: true, methods: READ, access: 'read' },
+  // Deciding is what a linked server may do to an approval (`links/policy.ts`); a link holds read, chat and exec, never admin.
+  { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], access: 'chat' },
   { path: '/api/plugin-approvals', prefix: true, access: 'admin' },
   { path: '/api/inbox', prefix: true, methods: READ, access: 'read' },
   { path: '/api/inbox/notices/:id/read', methods: ['POST'], access: 'read' },

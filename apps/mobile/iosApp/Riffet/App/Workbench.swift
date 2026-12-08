@@ -12,6 +12,8 @@ final class Workbench {
     let baseURL: URL
     let drafts: DraftStore
     let resources: ResourceClient
+    /// The entry server's plugins: Agent names and icons, approvals, plugin pages (docs/design/plugin-clients.md §5).
+    let plugins: PluginState
     private let subscriptions = FlowSubscriptions()
     var error: String?
     /// The deletion waiting for confirmation, the conversation whose preview is loading, and the last removal
@@ -119,10 +121,17 @@ final class Workbench {
     func backendError(for serverID: String) -> String? { serverID.isEmpty ? backendError : remoteBackendErrors[serverID] }
     func settings(for serverID: String) -> AppSettings? { serverID.isEmpty ? settings : remoteSettings[serverID] }
     func remoteHomeChoice(for serverID: String) -> RemoteHomeChoice? { serverID.isEmpty ? nil : remoteHomeStore.get(serverId: serverID) }
-    func rememberRemoteHome(serverID: String, backend: NativeBackendId, profileID: String?) {
-        guard !serverID.isEmpty else { return }
-        remoteHomeStore.set(serverId: serverID, backendId: backend, profileId: profileID)
+    func rememberRemoteHome(serverID: String, agent: String, profileID: String?) {
+        guard !serverID.isEmpty, agent != AgentID.chat else { return }
+        remoteHomeStore.set(serverId: serverID, agentId: agent, profileId: profileID)
     }
+    /// The name of any Agent id: the server's label while it lists the Agent, else what its plugin declares.
+    func agentLabel(_ id: String, serverID: String = "") -> String {
+        if id != AgentID.chat, let entry = backends(for: serverID).first(where: { $0.agent == id }), !entry.label.isEmpty { return entry.label }
+        return plugins.label(id, serverID: serverID)
+    }
+    /// The Agents a person picks for a new conversation, in the server's order: everything but quick chat.
+    func pickableAgents(serverID: String = "") -> [NativeBackendCatalogEntry] { backends(for: serverID).filter { $0.agent != AgentID.chat } }
     /// The owner's personal info on this server (docs/OWNER.md); nil until first loaded.
     private(set) var owner: OwnerInfo?
     var ownerAvatarURL: URL? { owner.flatMap { api?.ownerAvatarUrl(owner: $0) }.flatMap(URL.init(string:)) }
@@ -149,6 +158,7 @@ final class Workbench {
         self.projectRoots = Dictionary(initialList.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
         self.drafts = DraftStore(server: baseURL.absoluteString)
         self.resources = ResourceClient(baseURL: baseURL, host: host)
+        self.plugins = PluginState(host: host)
         subscriptions.observe(store.listPresentation) { [weak self] _ in
             guard let self else { return }
             let latest = store.listPresentation.value
@@ -213,6 +223,7 @@ final class Workbench {
 
     func close() {
         subscriptions.cancelAll()
+        plugins.close()
         transcriptScrollOwner = nil
         homeListScrollOwner = nil
         transcriptRefresh.cancel()
@@ -237,6 +248,9 @@ final class Workbench {
         guard force || listPresentation !== next else { return }
         if list !== next.list {
             projectRoots = Dictionary(next.list.projects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
+            // Approvals are read on every server the list shows: the entry server and each usable linked one.
+            let linked = HomeServersKt.buildHomeServerOptions(servers: next.list.servers, linkedStatus: next.list.linkedStatus)
+            plugins.syncApprovalServers([""] + linked.filter { !$0.isSelf && $0.usable }.map(\.id))
         }
         listPresentation = next
         homeListRefresh.submit(immediate: force || homeListPresentation.mustPublish(next: next)) { [weak self] in
@@ -389,10 +403,10 @@ final class Workbench {
         )
         store.refresh()
     }
-    func createSession(projectID: String, prompt: String, attachments: [Attachment], backend: NativeBackendId,
+    func createSession(projectID: String, prompt: String, attachments: [Attachment], agent: String,
                        profileID: String?, model: String?, mode: String?, approval: String?, context: [PromptContextReference] = []) async throws -> Session {
         try await store.createSession(projectId: projectID, prompt: prompt, attachments: attachments,
-            backendId: backend, backendProfileId: profileID, model: model, mode: mode, approval: approval, context: context, agentId: nil)
+            backendId: AgentID.builtin(agent), backendProfileId: profileID, model: model, mode: mode, approval: approval, context: context, agentId: agent)
     }
     /// Quiet on failure: the header keeps whatever was last known. A full read is the server's word, even with a lower
     /// revision (a restored backup, a fresh state directory).
@@ -461,20 +475,23 @@ final class Workbench {
         }
     }
     /// The catalog [loadCatalog] would answer without a request, so a page can show it in its first pass.
-    func cachedCatalog(_ backend: NativeBackendId, profileID: String?, projectID: String?, serverID: String = "") -> NativeBackendCatalogEntry? {
+    func cachedCatalog(_ agent: String, profileID: String?, projectID: String?, serverID: String = "") -> NativeBackendCatalogEntry? {
         guard catalogRevision == list.backendRevision else { return nil }
-        return catalogs["\(serverID)|\(backend.name)|\(profileID ?? "")|\(projectID ?? "")"]
+        return catalogs["\(serverID)|\(agent)|\(profileID ?? "")|\(projectID ?? "")"]
     }
     func loadCatalog(_ backend: NativeBackendId, profileID: String?, projectID: String?, reload: Bool = false, serverID: String = "") async throws -> NativeBackendCatalogEntry? {
+        try await loadCatalog(AgentID.wire(backend), profileID: profileID, projectID: projectID, reload: reload, serverID: serverID)
+    }
+    func loadCatalog(_ agent: String, profileID: String?, projectID: String?, reload: Bool = false, serverID: String = "") async throws -> NativeBackendCatalogEntry? {
         if catalogRevision != list.backendRevision {
             catalogs.removeAll(keepingCapacity: true)
             catalogRevision = list.backendRevision
         }
-        let key = "\(serverID)|\(backend.name)|\(profileID ?? "")|\(projectID ?? "")"
+        let key = "\(serverID)|\(agent)|\(profileID ?? "")|\(projectID ?? "")"
         if !reload, let entry = catalogs[key] { return entry }
         guard let targetApi = apiForServer(serverID) else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
         let revision = list.backendRevision
-        let entry = try await targetApi.backendCatalog(backendId: backend, profileId: profileID, projectId: projectID, allModels: false, global: projectID == nil)
+        let entry = try await targetApi.agentCatalog(agentId: agent, profileId: profileID, projectId: projectID, allModels: false, global: projectID == nil)
         guard revision == list.backendRevision else { throw CancellationError() }
         catalogs[key] = entry
         return entry

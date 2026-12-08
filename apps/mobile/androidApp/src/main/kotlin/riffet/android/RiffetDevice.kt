@@ -2,6 +2,9 @@ package riffet.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,6 +23,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import riffet.contracts.DeviceReport
 import riffet.shared.AppLog
@@ -32,10 +38,13 @@ import riffet.shared.DeviceGate
 import riffet.shared.DevicePermission
 import riffet.shared.DevicePlatform
 import riffet.shared.DevicePlatformState
+import riffet.shared.PluginApproval
 import riffet.shared.RiffetAndroid
 import riffet.shared.RiffetApi
 import riffet.shared.createAppPreferences
 import riffet.shared.reportDevice
+import riffet.ui.plugins.PluginApprovalIntentExtras
+import riffet.ui.plugins.PluginHub
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
@@ -65,6 +74,13 @@ internal object RiffetDevice {
     private var channel: DeviceChannel? = null
     private var feed: ListsFeed? = null
 
+    /**
+     * Set by whichever screen shows the open approvals, true while it is the one in front; a new
+     * approval that arrives while it is true does not get a notification, matching how a visible
+     * conversation suppresses its own alert ([viewing] in [watch]).
+     */
+    var viewingApprovals: () -> Boolean = { false }
+
     fun initialize(context: Context) {
         this.context = context.applicationContext
         DeviceControl.platform = platform
@@ -84,6 +100,7 @@ internal object RiffetDevice {
         viewing: (String) -> Boolean,
     ): Unit = coroutineScope {
         launch { showNotices(store, api, origin, marks, reading, viewing) }
+        RiffetHost.plugins?.let { hub -> launch { showApprovalNotifications(hub, store, origin) } }
         DeviceControl.allowed.collectLatest { on ->
             if (on) {
                 // A service already up for an open stream takes on the location type now.
@@ -149,16 +166,22 @@ internal object RiffetDevice {
         viewing: (String) -> Boolean,
     ) = coroutineScope {
         val shown = ArrayDeque<String>()
-        val lists = ListsFeed(api, store, this, active = reading, onMarks = { marks?.poll() }, onNotice = { notice ->
-            if (notice.id !in shown) {
-                shown.addLast(notice.id)
-                if (shown.size > 50) shown.removeFirst()
-                if (!viewing(notice.sessionId)) {
-                    val title = store.list.value.sessions.firstOrNull { it.id == notice.sessionId }?.shownTitle
-                    RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
+        val lists = ListsFeed(
+            api, store, this, active = reading,
+            onMarks = { marks?.poll() },
+            onNotice = { notice ->
+                if (notice.id !in shown) {
+                    shown.addLast(notice.id)
+                    if (shown.size > 50) shown.removeFirst()
+                    if (!viewing(notice.sessionId)) {
+                        val title = store.list.value.sessions.firstOrNull { it.id == notice.sessionId }?.shownTitle
+                        RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
+                    }
                 }
-            }
-        })
+            },
+            onPluginEvent = { serverId, event -> RiffetHost.plugins?.onListsEvent(serverId, event) },
+            onPeerRemoved = { serverId -> RiffetHost.plugins?.forget(serverId) },
+        )
         feed = lists
         try {
             lists.run()
@@ -167,10 +190,108 @@ internal object RiffetDevice {
         }
     }
 
+    /**
+     * One notification per newly opened plugin approval of the entry server and every linked peer it knows
+     * (docs/design/plugin-clients.md §7: `/api/plugin-approvals` is `serve` over links, no longer `deny`),
+     * mirroring [showNotices]' `notice` handling: the first read after installing never notifies (those
+     * approvals were already open before this watch started), one already notified does not repeat, and one
+     * that leaves the aggregate — decided elsewhere, or simply timed out — has its notification cancelled.
+     * [hub.allApprovals][PluginHub.allApprovals] only ever holds a server this function has asked to load, so
+     * it keeps every known peer's [riffet.ui.plugins.PluginApprovalStore] loaded for as long as it is linked.
+     */
+    private suspend fun showApprovalNotifications(hub: PluginHub, store: SessionStore, origin: String): Unit = coroutineScope {
+        hub.server().approvals.ensureLoaded()
+        // The servers watched: the entry server and every compatible linked peer.
+        val watched = MutableStateFlow(setOf(""))
+        launch {
+            store.list
+                .map { state -> state.servers.filter { it.self != true && it.outbound && it.compatible }.map { it.id }.toSet() }
+                .distinctUntilChanged()
+                .collect { peerIds ->
+                    for (id in peerIds) hub.server(id).approvals.ensureLoaded()
+                    watched.value = peerIds + ""
+                }
+        }
+        // A server's first loaded list is what was already waiting before this process watched it: those are
+        // recorded as seen, not announced, so a restart or a newly linked peer doesn't post every open approval.
+        val baselined = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        val posted = mutableSetOf<String>()
+        combine(hub.allApprovals, watched) { entries, servers -> entries to servers }.collectLatest { (entries, servers) ->
+            val ids = entries.mapTo(mutableSetOf()) { composite(it.serverId, it.approval.key) }
+            for (server in servers) {
+                if (server in baselined || !hub.server(server).approvals.state.value.loaded) continue
+                baselined += server
+                entries.filter { it.serverId == server }.forEach { seen += composite(it.serverId, it.approval.key) }
+            }
+            for (entry in entries) {
+                val id = composite(entry.serverId, entry.approval.key)
+                if (entry.serverId !in baselined || id in seen) continue
+                seen += id
+                if (!viewingApprovals()) {
+                    posted += id
+                    postApprovalNotification(origin, entry.serverId, entry.approval)
+                }
+            }
+            for (id in posted.toList()) {
+                if (id !in ids) {
+                    posted -= id
+                    cancelApprovalNotification(origin, id)
+                }
+            }
+            seen.retainAll(ids)
+        }
+    }
+
+    /** [ServerApproval.serverId] and [PluginApproval.key] together: two servers never collide on one tag or one "already posted" entry. */
+    private fun composite(serverId: String, key: String): String = "$serverId/$key"
+
+    /** `title` = the approval's title, `text` = the plugin's name; tapping opens it (see [PluginApprovalIntentExtras]). */
+    private fun postApprovalNotification(origin: String, serverId: String, approval: PluginApproval) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // Ensures `riffet.agent`'s channel exists without duplicating its creation here.
+        RiffetHost.notifier
+        val intent = Intent(context, RiffetActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .setData(Uri.parse("riffet://plugin-approval/$origin/$serverId/${approval.pluginId}/${approval.id}"))
+            .putExtra(PluginApprovalIntentExtras.ORIGIN, origin)
+            .putExtra(PluginApprovalIntentExtras.SERVER_ID, serverId)
+            .putExtra(PluginApprovalIntentExtras.PLUGIN_ID, approval.pluginId)
+            .putExtra(PluginApprovalIntentExtras.APPROVAL_ID, approval.id)
+        val tag = approvalNotificationTag(origin, serverId, approval.key)
+        val pending = PendingIntent.getActivity(
+            context,
+            tag.hashCode(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = Notification.Builder(context, CHANNEL_AGENT)
+            .setSmallIcon(riffet.shared.R.drawable.ic_stat_riffet)
+            .setContentTitle(approval.title)
+            .setContentText(approval.pluginLabel())
+            .setContentIntent(pending)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+        manager.notify(tag, APPROVAL_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun cancelApprovalNotification(origin: String, id: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val (serverId, key) = id.split("/", limit = 2)
+        manager.cancel(approvalNotificationTag(origin, serverId, key), APPROVAL_NOTIFICATION_ID)
+    }
+
+    private fun approvalNotificationTag(origin: String, serverId: String, key: String): String = "$origin/approval/$serverId/$key"
+
     /** The network came back or the app came to the front: redial now. */
     fun kick() {
         channel?.kick()
         feed?.kick()
+        // The lists stream replays nothing on reconnect, so a plugin's approvals, directory and
+        // roster (last read before the gap) are read again explicitly.
+        RiffetHost.plugins?.refreshAll()
     }
 
     /** A permission or the switch changed: the server's copy of the capabilities follows. */
@@ -199,6 +320,10 @@ internal object RiffetDevice {
     }
 
     private const val INSTALLATION_FILE = "riffet-installation-id"
+
+    /** [RiffetNotifier]'s own channel id; its high-importance channel is already created there. */
+    private const val CHANNEL_AGENT = "riffet.agent"
+    private const val APPROVAL_NOTIFICATION_ID = 14
 
     private fun appVersion(): String =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"

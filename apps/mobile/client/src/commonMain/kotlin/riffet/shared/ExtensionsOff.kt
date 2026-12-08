@@ -1,5 +1,6 @@
 package riffet.shared
 
+import riffet.contracts.AgentIds
 import riffet.contracts.ExtensionToggles
 import riffet.contracts.LoadedExtensions
 import riffet.contracts.NativeBackendCapabilities
@@ -58,7 +59,7 @@ object LoadedExtensionsCache {
     private var owner: RiffetApi? = null
     private val entries = HashMap<String, LoadedExtensions>()
 
-    private fun key(backendId: NativeBackendId, profileId: String?, projectId: String) = "$backendId|${profileId.orEmpty()}|$projectId"
+    private fun key(agentId: String, profileId: String?, projectId: String) = "$agentId|${profileId.orEmpty()}|$projectId"
 
     private fun forApi(api: RiffetApi) {
         if (owner !== api) {
@@ -67,17 +68,26 @@ object LoadedExtensionsCache {
         }
     }
 
-    fun peek(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String): LoadedExtensions? {
+    fun peek(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String): LoadedExtensions? =
+        peek(api, AgentIds.wire(backendId), profileId, projectId)
+
+    /** [peek] for any Agent id, built-in or a plugin's. */
+    fun peek(api: RiffetApi, agentId: String, profileId: String?, projectId: String): LoadedExtensions? {
         forApi(api)
-        return entries[key(backendId, profileId, projectId)]
+        return entries[key(agentId, profileId, projectId)]
     }
 
     @Throws(Exception::class)
-    suspend fun load(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String, force: Boolean): LoadedExtensions {
+    suspend fun load(api: RiffetApi, backendId: NativeBackendId, profileId: String?, projectId: String, force: Boolean): LoadedExtensions =
+        load(api, AgentIds.wire(backendId), profileId, projectId, force)
+
+    /** [load] for any Agent id. */
+    @Throws(Exception::class)
+    suspend fun load(api: RiffetApi, agentId: String, profileId: String?, projectId: String, force: Boolean): LoadedExtensions {
         forApi(api)
-        val key = key(backendId, profileId, projectId)
+        val key = key(agentId, profileId, projectId)
         if (!force) entries[key]?.let { return it }
-        val loaded = api.loadedExtensions(backendId, profileId, projectId)
+        val loaded = api.loadedAgentExtensions(agentId, profileId, projectId)
         if (owner === api) entries[key] = loaded
         return loaded
     }

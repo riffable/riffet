@@ -100,6 +100,9 @@ class RiffetApi(
     fun resolveUrl(path: String, query: List<Pair<String, String>> = emptyList()): String =
         baseUrl + resolvePath(path, query)
 
+    /** The capability set for a request that cannot carry a header (`?pluginCapabilities=`); null when none is named. */
+    val pluginCapabilitiesQuery: String? get() = config.pluginCapabilitiesValue
+
     private val negotiatedFeatures: String
         get() = (config.features + "session-references-v1").distinct().joinToString(",")
 
@@ -110,6 +113,7 @@ class RiffetApi(
         val token = readToken()
         return buildMap {
             put(FeaturesHeader, negotiatedFeatures)
+            config.pluginCapabilitiesValue?.let { put(PluginCapabilitiesHeader, it) }
             if (!token.isNullOrEmpty()) put(HttpHeaders.Authorization, "Bearer $token")
         }
     }
@@ -283,6 +287,7 @@ class RiffetApi(
         this.method = method
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         header(FeaturesHeader, negotiatedFeatures)
+        pluginCapabilities(config)
         terminalAppearance?.let { colors ->
             if (Regex("^#[0-9a-fA-F]{6}$").matches(colors.foreground) && Regex("^#[0-9a-fA-F]{6}$").matches(colors.background)) {
                 header("X-Riffet-Terminal-Appearance", "${colors.foreground};${colors.background}")

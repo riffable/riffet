@@ -51,7 +51,7 @@ internal fun MemberPage(
     project: Project?,
     header: SessionHeader,
     onOpenSession: (Session) -> Unit,
-    onStarted: (NativeBackendId, String?, String) -> Unit,
+    onStarted: (String, String?, String) -> Unit,
     head: (@Composable () -> Unit)? = null,
 ) {
     val list by store.list.collectAsState()
@@ -94,7 +94,7 @@ internal fun FreshMemberIntro(member: AgentMember) {
             description, style = type.subhead, color = colors.fg2, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
         )
-        val agent = member.target?.backendId?.let { id -> AgentIds.builtin(id)?.let { backendName(it) } ?: id }
+        val agent = member.target?.backendId?.let { riffet.ui.agents.agentName(it) }
         Text(
             listOfNotNull(stringResource(Res.string.team_mode_fresh), agent).joinToString(" · "),
             style = type.caption, color = colors.fg3, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,

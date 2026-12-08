@@ -5,11 +5,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.contracts.AppSettings
+import riffet.contracts.AssistantSettingsUpdate
+import riffet.contracts.AuxiliaryModelRef
 import riffet.contracts.CapturedSessionReference
 import riffet.contracts.NativeBackendCatalogEntry
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Session
 import riffet.contracts.RiffetJson
+import riffet.contracts.WorkItemSettingsUpdate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -77,5 +80,50 @@ class AgentWireTest {
         assertNull(lowered["agentId"])
         assertNull(lowered["agentDefaults"])
         assertEquals(setOf("codex", "acme.gemini"), (lowered["nativeBackendDefaults"] as JsonObject).keys)
+    }
+
+    @Test
+    fun auxiliaryModelRefRoundTripsAPluginAgentThroughTheWire() {
+        val ref = AuxiliaryModelRef.of("acme.gemini", "p1", "m1")
+        assertEquals(NativeBackendId.PI, ref.backendId)
+        assertEquals("acme.gemini", ref.agentId)
+        assertEquals("acme.gemini", ref.agent)
+        val encoded = WireJson.encodeToJsonElement(AuxiliaryModelRef.serializer(), ref) as JsonObject
+        assertEquals(JsonPrimitive("pi"), encoded["backendId"])
+        assertEquals(JsonPrimitive("acme.gemini"), encoded["agentId"])
+        val lowered = AgentWire.lower(buildJsonObject { put("default", encoded) }) as JsonObject
+        val loweredRef = lowered["default"] as JsonObject
+        assertEquals(JsonPrimitive("acme.gemini"), loweredRef["backendId"])
+        assertNull(loweredRef["agentId"])
+        // A server answer naming the plugin Agent directly (no sidecar on the wire) decodes back into it.
+        val decoded = AgentWire.decode("""{"backendId":"acme.gemini","profileId":"p1","model":"m1"}""", AuxiliaryModelRef.serializer())
+        assertEquals("acme.gemini", decoded.agentId)
+        assertEquals("acme.gemini", decoded.agent)
+    }
+
+    @Test
+    fun workItemAndAssistantSettingsUpdatesPutAPluginAgentWhereTheServerReadsIt() {
+        val workItems = WireJson.encodeToJsonElement(WorkItemSettingsUpdate.serializer(), WorkItemSettingsUpdate(agentId = JsonPrimitive("acme.gemini"))) as JsonObject
+        assertNull(workItems["backendId"])
+        val loweredWorkItems = AgentWire.lower(buildJsonObject { put("workItems", workItems) }) as JsonObject
+        val loweredWorkItemsBody = loweredWorkItems["workItems"] as JsonObject
+        assertEquals(JsonPrimitive("acme.gemini"), loweredWorkItemsBody["backendId"])
+        assertNull(loweredWorkItemsBody["agentId"])
+
+        val assistant = WireJson.encodeToJsonElement(AssistantSettingsUpdate.serializer(), AssistantSettingsUpdate(agentId = "acme.gemini")) as JsonObject
+        assertNull(assistant["backendId"])
+        val loweredAssistant = AgentWire.lower(buildJsonObject { put("assistant", assistant) }) as JsonObject
+        val loweredAssistantBody = loweredAssistant["assistant"] as JsonObject
+        assertEquals(JsonPrimitive("acme.gemini"), loweredAssistantBody["backendId"])
+        assertNull(loweredAssistantBody["agentId"])
+    }
+
+    @Test
+    fun theBackendListKeepsAPluginAgentOnlyForAClientThatNamesTheFeature() {
+        val list = """[{"backendId":"codex","label":"Codex","available":true,"capabilities":${capabilities.replace("acme.gemini", "codex")}},{"backendId":"acme.gemini","label":"Gemini","available":true,"capabilities":$capabilities}]"""
+        val serializer = kotlinx.serialization.builtins.ListSerializer(NativeBackendCatalogEntry.serializer())
+        assertEquals(listOf("codex", "acme.gemini"), AgentWire.decode(list, serializer).map { it.agent })
+        // The server withholds plugin Agents from a client without the feature; if one arrived it would be refused, not shown as another Agent.
+        assertFailsWith<Exception> { RiffetJson.instance.decodeFromString(serializer, list) }
     }
 }

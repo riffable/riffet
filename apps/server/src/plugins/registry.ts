@@ -363,8 +363,8 @@ export class PluginRegistry {
 
   // ── The plugin's page and README (docs/PLUGIN_ARCHITECTURE.md「插件页」) ──────
 
-  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path); }
-  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds); }
+  page(id: string, locale: string | undefined, kinds?: ReadonlySet<PluginPageExtraKind>, path?: unknown, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.page(id, locale, kinds, path, subpages); }
+  changePage(id: string, input: unknown, kinds?: ReadonlySet<PluginPageExtraKind>, subpages?: boolean): Promise<PluginPageResponse> { return this.pages.changePage(id, input, kinds, subpages); }
   readme(id: string, locale: string | undefined): Promise<PluginReadmeResponse> { return this.pages.readme(id, locale); }
 
   async logs(id: string): Promise<PluginLogEntry[]> { await this.loading; this.require(id); return this.journal.read(id); }
@@ -489,6 +489,8 @@ export class PluginRegistry {
 
   /** The display name of plugin `pluginId`, when it is in this build. */
   pluginName(pluginId: string): string | undefined { return this.entries.get(pluginId)?.plugin.manifest.name; }
+  /** The plugin's localized title as its manifest gives it; clients pick their language (`resolveLocalizedText`). */
+  pluginTitle(pluginId: string): LocalizedText | undefined { return this.entries.get(pluginId)?.plugin.manifest.title; }
 
   /** The assistant event topics the enabled plugins declare, with their plugin, for the 助理 to find (`workbench.assistant_events`). */
   assistantEvents(): Array<{ id: string; plugin: string; title: LocalizedText; description: LocalizedText }> {

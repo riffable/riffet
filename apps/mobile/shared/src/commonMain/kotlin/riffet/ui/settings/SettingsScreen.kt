@@ -77,6 +77,7 @@ import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.Spinner
 import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
+import riffet.ui.plugins.mainPage
 import riffet.ui.settings.diagnostics.DiagnosticsPage
 
 private sealed interface SettingsPageRoute {
@@ -90,6 +91,13 @@ private sealed interface SettingsPageRoute {
     data object EditorCommand : SettingsPageRoute
     /** One Agent's page under 「Agent」 or 「模型提供商」: the directory lists the Agents, each opens here. */
     data class Backend(val backend: NativeBackendId, val agentSettings: Boolean) : SettingsPageRoute
+    /**
+     * A plugin's page (plugin-clients.md §5.2): [path] the subpage, [depth] how far below where it started; [main]
+     * draws it as the plugin's full page (its `main` view), which starts at the view's `root`.
+     */
+    data class Plugin(val pluginId: String, val path: String? = null, val depth: Int = 0, val main: Boolean = false) : SettingsPageRoute
+    /** One text or list value of a plugin page, edited on its own page. */
+    data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
 }
 
 @Composable
@@ -105,7 +113,7 @@ internal fun AgentRecoverySettings(
     val controller = remember(api, session.projectId) { SettingsController(api, scope, session.projectId, onSettingsSaved, onProfilesChanged) }
     val section = if (agentSettings) SettingsSection.BACKENDS else SettingsSection.PROVIDERS
     // Recovery opens on the session's own Agent; back from it reaches the directory of all of them.
-    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Section(section)).also { stack -> session.backendId?.let { stack.push(SettingsPageRoute.Backend(it, agentSettings)) } } }
+    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Section(section)).also { stack -> session.agent?.let(riffet.contracts.AgentIds::builtin)?.let { stack.push(SettingsPageRoute.Backend(it, agentSettings)) } } }
     PageHost(pages) { route, back ->
         when (route) {
             is SettingsPageRoute.Section -> BackendSettingsPage(controller, onBack, agentSettings) { pages.push(SettingsPageRoute.Backend(it, agentSettings)) }
@@ -149,6 +157,10 @@ internal fun SettingsScreen(
     modifier: Modifier = Modifier,
     onSettingsSaved: (riffet.contracts.AppSettings) -> Unit = {},
     onProfilesChanged: () -> Unit = {},
+    /** Opens a conversation a plugin page refers to (`ref: session`). */
+    onOpenSession: (String) -> Unit = {},
+    /** The current name of a conversation, or null when this device does not know it. */
+    sessionTitle: (String) -> String? = { null },
 ) {
     val scope = rememberCoroutineScope()
     PageBackHandler(enabled = connectionOperation.value != null) { }
@@ -158,6 +170,22 @@ internal fun SettingsScreen(
     val controller = remember(api, projectId) { SettingsController(api, scope, projectId, { settingsSaved(it) }, { profilesChanged() }) }
     val state by controller.state.collectAsState()
     val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Home) }
+    val pluginServer = riffet.ui.agents.rememberPluginServer()
+    val pluginControllers = remember(pluginServer, scope) { riffet.ui.plugins.PluginPageControllers(pluginServer, scope) }
+    val pluginDirectory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
+    // A plugin page's state lives while one of its pages is on the stack.
+    val pluginKeys = pages.entries.mapNotNull { entry ->
+        when (val route = entry.route) {
+            is SettingsPageRoute.Plugin -> riffet.ui.plugins.PluginPageControllers.key(route.pluginId, route.path, route.main)
+            is SettingsPageRoute.PluginValue -> riffet.ui.plugins.PluginPageControllers.key(route.pluginId, route.path, route.main)
+            else -> null
+        }
+    }.toSet()
+    LaunchedEffect(pluginControllers, pluginKeys) { pluginControllers.retain(pluginKeys) }
+    val openPlugin: (riffet.shared.PluginDescriptor) -> Unit = { plugin ->
+        val main = plugin.mainPage.takeIf { plugin.enabled }
+        pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+    }
     LaunchedEffect(ownerRequested) {
         if (!ownerRequested) return@LaunchedEffect
         if (pages.current != SettingsPageRoute.Owner) {
@@ -200,9 +228,12 @@ internal fun SettingsScreen(
             }
             // A section with pages of its own beneath it owns its whole page, top bar included.
             is SettingsPageRoute.Section -> if (route.section == SettingsSection.EXTENSIONS) ExtensionsPage(api, projectId, route.section.label, back)
+            else if (route.section == SettingsSection.PLUGINS) riffet.ui.plugins.PluginListPage(back, openPlugin)
             else if (route.section == SettingsSection.PROVIDERS || route.section == SettingsSection.BACKENDS) {
                 val agentSettings = route.section == SettingsSection.BACKENDS
-                BackendSettingsPage(controller, back, agentSettings) { pages.push(SettingsPageRoute.Backend(it, agentSettings)) }
+                BackendSettingsPage(controller, back, agentSettings, onOpenPlugin = { id -> pluginDirectory.plugins.firstOrNull { it.id == id }?.let(openPlugin) }) {
+                    pages.push(SettingsPageRoute.Backend(it, agentSettings))
+                }
             } else if (route.section == SettingsSection.APPEARANCE) AppearancePage(
                 route.section.label, back, sectionSearchTarget(route.searchTargetId),
                 themes, themeId, onThemeIdChange,
@@ -247,6 +278,7 @@ internal fun SettingsScreen(
                         SettingsSection.PROVIDERS -> Unit
                         SettingsSection.FILES -> FilesSettingsSection(controller) { pages.push(SettingsPageRoute.EditorCommand) }
                         SettingsSection.EXTENSIONS -> Unit
+                        SettingsSection.PLUGINS -> Unit
                         SettingsSection.DEVICES -> DevicesSection(api)
                         SettingsSection.CONNECTION -> {
                             SettingsGroup("") {
@@ -266,6 +298,28 @@ internal fun SettingsScreen(
             SettingsPageRoute.PairDevice -> SettingsPage(stringResource(Res.string.settings_pair_device), back) { PairDeviceSection(api) }
             SettingsPageRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
             SettingsPageRoute.EditorCommand -> EditorCommandPage(controller, back)
+            is SettingsPageRoute.Plugin -> {
+                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
+                riffet.ui.plugins.PluginPageScreen(
+                    controllers = pluginControllers, plugin = plugin, pluginId = route.pluginId,
+                    path = route.path, depth = route.depth, main = route.main, onBack = back,
+                    links = riffet.ui.plugins.PluginPageLinks(
+                        openSubpage = { path, depth -> pages.push(SettingsPageRoute.Plugin(route.pluginId, path, depth, route.main)) },
+                        openDetail = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
+                        openMain = { plugin?.mainPage?.let { pages.push(SettingsPageRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) } },
+                        mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
+                        editValue = { path, key -> pages.push(SettingsPageRoute.PluginValue(route.pluginId, path, key, route.main)) },
+                        openSession = onOpenSession,
+                        sessionTitle = sessionTitle,
+                        openAgents = { pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS)) },
+                        api = api,
+                    ),
+                )
+            }
+            is SettingsPageRoute.PluginValue -> riffet.ui.plugins.PluginValueEditPage(
+                pluginControllers, route.pluginId, route.path, route.key, main = route.main, onBack = back,
+                onDone = { pages.pop() },
+            )
             is SettingsPageRoute.Backend -> BackendProfilesPage(
                 controller, route.backend, back, agentSettings = route.agentSettings,
                 onEdit = { id -> pages.push(SettingsPageRoute.Profile(route.backend, id, launchOnly = route.agentSettings)) },

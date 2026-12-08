@@ -12,6 +12,12 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
     private(set) var openedSessionID: String?
     private(set) var openedServerOrigin: String?
+    /// A plugin approval's push was opened: its key (`pluginId/id`); the detail opens on its server.
+    private(set) var openedApprovalKey: String?
+    /// The id of the server the opened approval's push names.
+    @ObservationIgnored private var openedApprovalServer: String?
+    /// Approval rows or an approval's page on screen: a pushed approval then needs no banner.
+    @ObservationIgnored var approvalsOnScreen = 0
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
     @ObservationIgnored private var deliveredEvents = UserDefaults.standard.stringArray(forKey: "riffet.ios.notification-events") ?? []
     @ObservationIgnored private var pendingEvents: Set<String> = []
@@ -106,6 +112,12 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func consumeOpenedApproval() -> (key: String, origin: String?, server: String?)? {
+        guard let key = openedApprovalKey else { return nil }
+        defer { openedApprovalKey = nil; openedServerOrigin = nil; openedApprovalServer = nil }
+        return (key, openedServerOrigin, openedApprovalServer)
+    }
+
     func consumeOpenedSession() -> (id: String, origin: String?)? {
         guard let id = openedSessionID else { return nil }
         defer { openedSessionID = nil; openedServerOrigin = nil }
@@ -122,6 +134,11 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard notification.request.trigger is UNPushNotificationTrigger else { return [.banner, .list, .sound] }
         // A new device or linked server is shown even from the open server: the app posts nothing of its own for it.
         if notification.request.content.userInfo["kind"] as? String == "security" { return [.banner, .list, .sound] }
+        // The app posts nothing of its own for an approval: its push shows unless approvals are on screen.
+        if notification.request.content.userInfo["kind"] as? String == "approval" {
+            let visible = await MainActor.run { RiffetNotifications.shared.approvalsOnScreen > 0 }
+            return visible ? [] : [.banner, .list, .sound]
+        }
         // The open server's events already reach the app, which posts its own; only another server's push shows.
         let fromOpenServer = await MainActor.run {
             AppModel.shared.workbench.map { RiffetPush.shared.isOpen(server: server, baseURL: $0.baseURL) } ?? false
@@ -143,12 +160,21 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
             revision: info["revision"] as? String,
             interactionKind: info["interactionKind"] as? String,
             answer: (info["answers"] as? [String: Any])?[response.actionIdentifier].flatMap(PushAnswer.init),
-            configRevision: (info["configRevision"] as? NSNumber)?.int64Value
+            configRevision: (info["configRevision"] as? NSNumber)?.int64Value,
+            approvalKey: info["kind"] as? String == "approval" ? info["approval"] as? String : nil
         )
         await handle(push)
     }
 
     private func handle(_ response: PushResponse) async {
+        // An approval's push carries no buttons: opening it shows the full text before any decision (plugin-clients.md §4.5).
+        if let key = response.approvalKey {
+            guard response.action != UNNotificationDismissActionIdentifier else { return }
+            openedServerOrigin = await RiffetPush.shared.origin(forServer: response.server)
+            openedApprovalServer = response.server
+            openedApprovalKey = key
+            return
+        }
         guard let sessionID = response.sessionID, response.action != UNNotificationDismissActionIdentifier else { return }
         let origin: String? = if response.server == nil { response.localOrigin } else { await RiffetPush.shared.origin(forServer: response.server) }
         switch response.action {
@@ -230,6 +256,8 @@ private struct PushResponse: Sendable {
     let answer: PushAnswer?
     /// A finished push's `configRevision`, which its reply is sent against.
     let configRevision: Int64?
+    /// A plugin approval's push: `pluginId/id`.
+    let approvalKey: String?
 }
 
 /// One entry of a waiting push's `answers`: `{action, selectedIds?, text?: true}`.

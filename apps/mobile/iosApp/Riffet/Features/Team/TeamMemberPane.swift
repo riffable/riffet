@@ -235,7 +235,7 @@ struct MemberFactRows: View {
 
     private var agentLine: String? {
         guard let target = member.target, let wire = target.backendId else { return nil }
-        let label = workbench.backends.first { $0.backendId.name.lowercased() == wire.lowercased() }?.label ?? wire.capitalized
+        let label = workbench.agentLabel(wire)
         return [label, target.model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     private var scopeLine: String {

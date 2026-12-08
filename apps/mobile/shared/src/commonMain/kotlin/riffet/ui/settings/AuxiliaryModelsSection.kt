@@ -1,5 +1,6 @@
 package riffet.ui.settings
 
+import riffet.ui.agents.settingsLabel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -86,13 +87,14 @@ internal fun AuxiliaryModelRow(
     // The chat catalog names models `<provider> · <model>`; the saved choice repeats that.
     val currentLabel = current?.let { ref ->
         val profile = options.orEmpty()
-            .firstOrNull { it.backendId == ref.backendId && it.profileId == ref.profileId && it.model == ref.model }
+            .firstOrNull { it.agent == ref.agent && it.profileId == ref.profileId && it.model == ref.model }
             ?.profileName
             ?.takeIf { it.isNotBlank() }
             ?: ref.profileId
         if (profile.isBlank()) ref.model else "$profile · ${ref.model}"
     } ?: offLabel
     val busy = state.saving
+    val roster = riffet.ui.agents.LocalAgentRoster.current
     var modelOpen by remember { mutableStateOf(false) }
     // A choice row (mobile.md §2.4) with the menu anchored at its end.
     Box {
@@ -115,7 +117,7 @@ internal fun AuxiliaryModelRow(
                     Text(offLabel, style = RiffetMenuText, color = LocalRiffetColors.current.fg)
                 }
                 options.orEmpty().groupBy {
-                    val base = it.profileName.ifBlank { backendLabel(it.backendId) }
+                    val base = it.profileName.ifBlank { roster.settingsLabel(it.agent) }
                     if (it.transport == "cli-process") "$base ($cliSlowTag)" else base
                 }.forEach { (profile, items) ->
                     RiffetMenuLabel(profile)
@@ -123,10 +125,10 @@ internal fun AuxiliaryModelRow(
                         RiffetMenuItem(
                             onClick = {
                                 modelOpen = false
-                                val ref = AuxiliaryModelRef(option.backendId, option.profileId, option.model)
+                                val ref = AuxiliaryModelRef.of(option.agent, option.profileId, option.model)
                                 if (pluginUse != null) controller.savePluginModel(pluginUse, ref) else controller.saveAuxiliaryModel(purpose, ref)
                             },
-                            selected = current?.let { it.backendId == option.backendId && it.profileId == option.profileId && it.model == option.model } == true,
+                            selected = current?.let { it.agent == option.agent && it.profileId == option.profileId && it.model == option.model } == true,
                             showCheck = true,
                         ) {
                             Text(option.model, style = RiffetMenuText, color = LocalRiffetColors.current.fg)

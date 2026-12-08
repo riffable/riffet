@@ -760,6 +760,8 @@ export const PLUGIN_VIEW_ICON_BUDGET = {
   entries: 64,
   /** Shapes taken from one outline; a file with more is drawn with the fallback glyph. */
   shapes: 64,
+  /** Outlines the server keeps as path data (`?format=paths`), by content digest; the oldest is dropped beyond this. */
+  serverCacheEntries: 256,
 } as const;
 
 /** Server links (docs/SERVER-LINKS.md §6). */

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import riffet.contracts.AgentIds
 import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
@@ -18,8 +19,8 @@ import riffet.contracts.NativeBackendUsage
 import riffet.contracts.Session
 import riffet.shared.SessionUpdate
 import riffet.shared.RiffetApi
-import riffet.shared.backendCatalog
-import riffet.shared.backendUsage
+import riffet.shared.agentCatalog
+import riffet.shared.agentUsage
 import riffet.i18n.L10n
 import riffet.shared.nativeRuntimeAction
 import riffet.shared.nativeSetApproval
@@ -112,31 +113,41 @@ class SessionDetailController(
     private var loadedKey: String? = null
 
     /** Loads the catalog once per (backend, profile, project) triple. */
-    fun load(backendId: NativeBackendId, profileId: String?, projectId: String) {
-        val key = keyOf(backendId, profileId, projectId)
+    fun load(backendId: NativeBackendId, profileId: String?, projectId: String) = load(AgentIds.wire(backendId), profileId, projectId)
+
+    /** [load] for any Agent id, built-in or a plugin's. */
+    fun load(agentId: String, profileId: String?, projectId: String) {
+        val key = keyOf(agentId, profileId, projectId)
         val current = _state.value
         if (loadedKey == key && (current.catalogLoading || current.catalogError != null || current.catalog.isNotEmpty())) return
         loadedKey = key
-        fetchCatalog(backendId, profileId, projectId)
+        fetchCatalog(agentId, profileId, projectId)
     }
 
     /** Quota and load for the profile and project this session runs on. */
     @Throws(Exception::class)
-    suspend fun usage(backendId: NativeBackendId): NativeBackendUsage = api.backendUsage(backendId, sessionId = sessionId)
+    suspend fun usage(backendId: NativeBackendId): NativeBackendUsage = usage(AgentIds.wire(backendId))
 
-    fun retryCatalog(backendId: NativeBackendId, profileId: String?, projectId: String) {
-        loadedKey = keyOf(backendId, profileId, projectId)
-        fetchCatalog(backendId, profileId, projectId)
+    /** [usage] for any Agent id. */
+    @Throws(Exception::class)
+    suspend fun usage(agentId: String): NativeBackendUsage = api.agentUsage(agentId, sessionId = sessionId)
+
+    fun retryCatalog(backendId: NativeBackendId, profileId: String?, projectId: String) = retryCatalog(AgentIds.wire(backendId), profileId, projectId)
+
+    /** [retryCatalog] for any Agent id. */
+    fun retryCatalog(agentId: String, profileId: String?, projectId: String) {
+        loadedKey = keyOf(agentId, profileId, projectId)
+        fetchCatalog(agentId, profileId, projectId)
     }
 
-    private fun keyOf(backendId: NativeBackendId, profileId: String?, projectId: String): String =
-        "$backendId:${profileId ?: "default"}:$projectId"
+    private fun keyOf(agentId: String, profileId: String?, projectId: String): String =
+        "$agentId:${profileId ?: "default"}:$projectId"
 
-    private fun fetchCatalog(backendId: NativeBackendId, profileId: String?, projectId: String) {
+    private fun fetchCatalog(agentId: String, profileId: String?, projectId: String) {
         scope.launch {
             _state.update { it.copy(catalogLoading = true, catalogError = null) }
             try {
-                val entry = api.backendCatalog(backendId = backendId, profileId = profileId, projectId = projectId)
+                val entry = api.agentCatalog(agentId = agentId, profileId = profileId, projectId = projectId)
                 _state.update { it.copy(catalog = entry.models, capabilities = entry.capabilities) }
                 // Which providers this conversation can move to is the session's own answer; without it the picker stays one provider.
                 val own = try {

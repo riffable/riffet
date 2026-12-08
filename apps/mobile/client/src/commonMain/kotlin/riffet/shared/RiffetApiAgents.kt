@@ -1,6 +1,19 @@
 package riffet.shared
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import riffet.contracts.LoadedExtensions
+import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCatalogEntry
+import riffet.contracts.NativeBackendModelProbeResponse
+import riffet.contracts.NativeBackendProfileSettings
+import riffet.contracts.NativeBackendProfileSettingsUpdate
+import riffet.contracts.NativeBackendProfilesResponse
 import riffet.contracts.NativeBackendUsage
 import riffet.contracts.NativeSlashCatalog
 
@@ -54,3 +67,55 @@ private fun scopeQuery(projectId: String?, profileId: String?, sessionId: String
     if (profileId != null) add("profileId" to profileId)
     if (sessionId != null) add("sessionId" to sessionId)
 }
+
+/** `GET /api/backends/:id/profiles` for any Agent id. */
+@Throws(Exception::class)
+suspend fun RiffetApi.agentProfiles(agentId: String): NativeBackendProfilesResponse =
+    get("/api/backends/${agentId.enc()}/profiles").decode()
+
+/** `GET /api/backends/:id/command-observation` for any Agent id: `unsupported`, `inactive`, `untrusted` or `active`. */
+@Throws(Exception::class)
+suspend fun RiffetApi.agentCommandObservation(agentId: String): String =
+    get("/api/backends/${agentId.enc()}/command-observation").decode<JsonObject>().observationState()
+
+/** `POST /api/backends/:id/command-observation/trust` for any Agent id. */
+@Throws(Exception::class)
+suspend fun RiffetApi.trustAgentCommandObservation(agentId: String): String =
+    post("/api/backends/${agentId.enc()}/command-observation/trust", buildJsonObject {}).decode<JsonObject>().observationState()
+
+private fun JsonObject.observationState(): String = this["state"]?.jsonPrimitive?.contentOrNull ?: "unsupported"
+
+/** `POST /api/backends/:id/profiles` for any Agent id; the receipt rule is that of `createBackendProfile`. */
+@Throws(Exception::class)
+suspend fun RiffetApi.createAgentProfile(agentId: String, id: String, body: NativeBackendProfileSettingsUpdate): NativeBackendProfileSettings {
+    val fields = WireJson.encodeToJsonElement(body) as JsonObject
+    val payload = buildJsonObject {
+        put("id", JsonPrimitive(id))
+        fields.forEach { (name, value) -> put(name, value) }
+    }
+    val response: NativeBackendProfilesResponse = post("/api/backends/${agentId.enc()}/profiles", payload).decode()
+    return response.profiles.find { it.id == id } ?: missingProfileReceipt()
+}
+
+/** `PATCH /api/backends/:id/profiles/:profileId` for any Agent id. */
+@Throws(Exception::class)
+suspend fun RiffetApi.updateAgentProfile(agentId: String, profileId: String, body: NativeBackendProfileSettingsUpdate): NativeBackendProfileSettings {
+    val response: NativeBackendProfilesResponse =
+        patch("/api/backends/${agentId.enc()}/profiles/${profileId.enc()}", wireBody(body)).decode()
+    return response.profiles.find { it.id == profileId } ?: missingProfileReceipt()
+}
+
+/** `DELETE /api/backends/:id/profiles/:profileId` for any Agent id. */
+@Throws(Exception::class)
+suspend fun RiffetApi.deleteAgentProfile(agentId: String, profileId: String): NativeBackendProfilesResponse =
+    delete("/api/backends/${agentId.enc()}/profiles/${profileId.enc()}").decode()
+
+/** `POST /api/backends/:id/model-probe` for any Agent id; persists nothing. */
+@Throws(Exception::class)
+suspend fun RiffetApi.probeAgentModels(agentId: String, body: ProbeBackendModelsBody): List<ModelInfo> =
+    post("/api/backends/${agentId.enc()}/model-probe", wireBody(body)).decode<NativeBackendModelProbeResponse>().models
+
+/** `GET /api/backends/:id/loaded-extensions` for any Agent id. */
+@Throws(Exception::class)
+suspend fun RiffetApi.loadedAgentExtensions(agentId: String, profileId: String?, projectId: String): LoadedExtensions =
+    get("/api/backends/${agentId.enc()}/loaded-extensions", listOfNotNull(profileId?.let { "profileId" to it }, "projectId" to projectId), 30_000).decode()

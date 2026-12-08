@@ -151,7 +151,7 @@ struct ConversationDetails: View {
 
     private var destinations: [RiffetPaneAction] {
         var result: [RiffetPaneAction] = []
-        if current.backendId != .chat, project != nil, !inAssistant {
+        if current.agentID != AgentID.chat, project != nil, !inAssistant {
             result.append(.init(symbol: "point.3.connected.trianglepath.dotted", title: String(localized: "变更", bundle: .riffet)) { destination = .changes })
             result.append(.init(symbol: "folder", title: String(localized: "文件", bundle: .riffet)) { destination = .files })
         }
@@ -237,15 +237,14 @@ struct ConversationDetails: View {
     // MARK: Facts
 
     @ViewBuilder private func facts(_ current: Session) -> some View {
-        let backend = current.backendId ?? .cursor
-        RiffetValueRow(label: "Agent", value: catalog?.label ?? workbench.backends.first { $0.backendId == backend }?.label ?? backend.name.capitalized)
+        RiffetValueRow(label: "Agent", value: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id)))
             .accessibilityIdentifier("sessionInformationAgent")
         if let profile = NativeConfigurationSummary.profile(catalog: catalog, profileID: current.backendProfileId) {
             RiffetValueRow(label: String(localized: "服务商", bundle: .riffet), value: profile)
         }
         RiffetValueRow(label: String(localized: "模型", bundle: .riffet), value: NativeConfigurationSummary.model(catalog: catalog, selection: current.model))
         RiffetValueRow(label: String(localized: "工作模式", bundle: .riffet), value: catalog?.capabilities.modes.first { $0.id == current.mode }?.label ?? current.mode)
-        if let approval = NativeConfigurationSummary.approval(status: workbench.status, backend: backend, sessionApproval: current.approval) {
+        if let approval = NativeConfigurationSummary.approval(status: workbench.status, agent: current.agentID, sessionApproval: current.approval) {
             RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: catalog?.capabilities.permissions.first { $0.id == approval }?.label ?? approval)
         }
         if let project, !inAssistant {

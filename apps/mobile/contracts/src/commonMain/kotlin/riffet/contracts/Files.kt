@@ -283,13 +283,48 @@ data class QuickChatSettings(
     val presets: List<QuickChatPreset>? = null,
 )
 
-/** A model behind one backend profile's gateway, as `AppSettings.auxiliaryModels` stores it. */
+/**
+ * A model behind one backend profile's gateway, as `AppSettings.auxiliaryModels` stores it. [agentId]
+ * carries a plugin Agent, which [backendId] cannot (see `AgentWire`); build one with [of], and read
+ * either kind back with [agent].
+ */
 @Serializable
-data class AuxiliaryModelRef(val backendId: NativeBackendId, val profileId: String, val model: String)
+data class AuxiliaryModelRef(val backendId: NativeBackendId, val profileId: String, val model: String) {
+    /** The wire value, decoded or set by [of]; a plugin Agent's raw id, read back with [agent]. */
+    var agentId: String? = null
 
-/** One choice for an auxiliary model, with the profile it is listed under and its transport (`http` or `cli-process`). */
+    val agent: String get() = agentId ?: AgentIds.wire(backendId)
+
+    companion object {
+        /** [backendId]'s stand-in when [agentId] names a plugin: never read directly, only through [agent]. */
+        private val STAND_IN = NativeBackendId.PI
+
+        /** Builds the right shape for any Agent id, built-in or a plugin's. */
+        fun of(agentId: String, profileId: String, model: String): AuxiliaryModelRef {
+            val builtin = AgentIds.builtin(agentId)
+            val ref = AuxiliaryModelRef(builtin ?: STAND_IN, profileId, model)
+            if (builtin == null) ref.agentId = agentId
+            return ref
+        }
+    }
+}
+
+/**
+ * One choice for an auxiliary model, with the profile it is listed under and its transport (`http` or
+ * `cli-process`). [agentId] carries a plugin Agent, which [backendId] cannot (see `AgentWire`); [agent]
+ * reads either kind.
+ */
 @Serializable
-data class AuxiliaryModelOption(val backendId: NativeBackendId, val profileId: String, val model: String, val profileName: String, val transport: String? = null)
+data class AuxiliaryModelOption(
+    val backendId: NativeBackendId,
+    val profileId: String,
+    val model: String,
+    val profileName: String,
+    val transport: String? = null,
+    val agentId: String? = null,
+) {
+    val agent: String get() = agentId ?: AgentIds.wire(backendId)
+}
 
 /** `GET /api/projects/:id/archive?check=1`: what a ZIP of [name] would hold. */
 @Serializable

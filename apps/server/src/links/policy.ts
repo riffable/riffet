@@ -114,6 +114,9 @@ const RULES: readonly Rule[] = [
   { path: '/api/assistant', prefix: true, policy: 'deny' },
   { path: '/api/team', prefix: true, policy: 'deny' },
   { path: '/api/channels', prefix: true, policy: 'deny' },
+  // An approval is the peer's work object: listed and decided through the link, and the plugin there checks the decision again.
+  { path: '/api/plugin-approvals', methods: READ, policy: 'serve' },
+  { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], policy: 'serve' },
   { path: '/api/plugin-approvals', prefix: true, policy: 'deny' },
   { path: '/api/inbox', prefix: true, policy: 'deny' },
   { path: '/api/dictation', prefix: true, policy: 'deny' },

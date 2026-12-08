@@ -596,8 +596,14 @@ export class SettingsService {
     }
     // The provider→model record is the server's: rebuilt from what is stored and the pair in this save.
     if(input.nativeBackendDefaults&&typeof input.nativeBackendDefaults==='object'&&!Array.isArray(input.nativeBackendDefaults)){
-      input.nativeBackendDefaults=Object.fromEntries(Object.entries(input.nativeBackendDefaults as Record<string,unknown>).map(([backendId,raw])=>[backendId,raw&&typeof raw==='object'&&!Array.isArray(raw)
-        ?rememberProfileModel(generalCurrent.nativeBackendDefaults?.[backendId as NativeBackendId],raw as NativeBackendDefaults,MODEL_PICKER_BUDGET.rememberedProviders):raw]));
+      // Merged per Agent, as auxiliaryModels: a client that saves one Agent's defaults must not erase the others it
+      // did not send (a plugin Agent's entry, or one written by another client).
+      const merged:Record<string,unknown>={...generalCurrent.nativeBackendDefaults};
+      for(const [backendId,raw] of Object.entries(input.nativeBackendDefaults as Record<string,unknown>)){
+        merged[backendId]=raw&&typeof raw==='object'&&!Array.isArray(raw)
+          ?rememberProfileModel(generalCurrent.nativeBackendDefaults?.[backendId as NativeBackendId],raw as NativeBackendDefaults,MODEL_PICKER_BUDGET.rememberedProviders):raw;
+      }
+      input.nativeBackendDefaults=merged;
     }
     const next=this.validateSettings({...generalCurrent,...input});
     this.cursor.mirrorDefaults(input,next);

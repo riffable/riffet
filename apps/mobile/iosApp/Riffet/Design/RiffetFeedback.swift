@@ -225,7 +225,8 @@ struct RiffetCopyButton: View {
 
 /// A small state mark beside a row's title: running, waiting for you, failed, or unread.
 struct RiffetStatusDot: View {
-    enum State { case running, waiting, failed, unread, idle }
+    /// `ok` is a plugin row's settled-and-fine tone (plugins.md §6.4).
+    enum State { case running, waiting, failed, unread, idle, ok }
     let state: State
     var size: CGFloat = 8
     @Environment(\.palette) private var palette
@@ -243,6 +244,7 @@ struct RiffetStatusDot: View {
         case .waiting: palette.warning
         case .failed: palette.danger
         case .idle: palette.fg4
+        case .ok: palette.success
         }
     }
 }

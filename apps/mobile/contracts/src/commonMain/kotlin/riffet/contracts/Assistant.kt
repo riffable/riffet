@@ -23,7 +23,12 @@ data class AssistantSettings(
     val consolidation: Boolean? = null,
     /** Background runs started in any 24 hours; unset, [ASSISTANT_BUDGET_DAILY_RUNS]. */
     val dailyRuns: Int? = null,
-)
+    /** A plugin Agent's raw id, which [backendId] cannot hold; the client puts it back on the wire (see `AgentWire`). */
+    val agentId: String? = null,
+) {
+    /** The 助理's Agent, built-in or a plugin's; null when none was chosen. */
+    val agent: String? get() = agentId ?: backendId?.let(AgentIds::wire)
+}
 
 /** A PATCH of [AssistantSettings]: each field given replaces its own, a JSON `null` clears it ([clear]). */
 @Serializable
@@ -36,6 +41,8 @@ data class AssistantSettingsUpdate(
     val dispatch: String? = null,
     val consolidation: Boolean? = null,
     val dailyRuns: Int? = null,
+    /** Carry a plugin Agent where [backendId] cannot; the client folds it into that field (see `AgentWire`). */
+    val agentId: String? = null,
 ) {
     companion object {
         /** A string to store, or the `null` that clears the field. */
@@ -152,7 +159,12 @@ data class WorkItemSettings(
     val backendId: NativeBackendId? = null,
     val profileId: String? = null,
     val model: String? = null,
-)
+    /** A plugin Agent's raw id, which [backendId] cannot hold; the client puts it back on the wire (see `AgentWire`). */
+    val agentId: String? = null,
+) {
+    /** The Agent a composer-started task opens on, built-in or a plugin's; null when unset (the composer's default). */
+    val agent: String? get() = agentId ?: backendId?.let(AgentIds::wire)
+}
 
 /** A PATCH of [WorkItemSettings]: each field given replaces its own, a JSON `null` clears it. */
 @Serializable
@@ -161,6 +173,8 @@ data class WorkItemSettingsUpdate(
     val backendId: JsonElement? = null,
     val profileId: JsonElement? = null,
     val model: JsonElement? = null,
+    /** Carry a plugin Agent where [backendId] cannot; the client folds it into that field (see `AgentWire`). */
+    val agentId: JsonElement? = null,
 )
 
 @Serializable

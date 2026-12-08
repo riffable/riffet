@@ -46,8 +46,23 @@ struct NativeProvidersView: View {
         let displayedBackend = backend
         RiffetList {
             if agentSettings {
+                let agents = workbench.pickableAgents()
                 Section {
-                    RiffetPickerRow(title: String(localized: "默认 Agent", bundle: .riffet), options: managementBackends.map { .init(id: $0, title: managementBackendName($0, workbench)) }, selection: Binding(get: { workbench.settings?.defaultBackendId ?? managementBackends[0] }, set: { next in Task { await saveDefaultAgent(next) } }))
+                    RiffetPickerRow(title: String(localized: "默认 Agent", bundle: .riffet), options: agents.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent)) },
+                                    selection: Binding(get: { workbench.settings?.defaultAgent ?? agents.first?.agent ?? "" }, set: { next in Task { await saveDefaultAgent(next) } }))
+                }
+                // A plugin's Agent is set up on its plugin's page, not here (docs/design/plugin-clients.md §5.2).
+                let pluginAgents = agents.filter { AgentID.isPlugin($0.agent) }
+                if !pluginAgents.isEmpty {
+                    Section {
+                        ForEach(pluginAgents, id: \.agent) { entry in
+                            if let plugin = workbench.plugins.plugin(declaringAgent: entry.agent) {
+                                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin) } label: { pluginAgentLabel(entry) }
+                            } else {
+                                pluginAgentLabel(entry)
+                            }
+                        }
+                    }
                 }
             }
             RiffetViewTabs(items: managementBackends.map { .init(value: $0, title: managementBackendName($0, workbench)) }, selection: $backend)
@@ -218,10 +233,18 @@ struct NativeProvidersView: View {
             if backend == requested { actionError = nil }
         } catch { if backend == requested { actionError = error.riffetMessage } }
     }
-    private func saveDefaultAgent(_ next: NativeBackendId) async {
+    private func pluginAgentLabel(_ entry: NativeBackendCatalogEntry) -> some View {
+        HStack(spacing: 12) {
+            AgentGlyph(agent: entry.agent, size: 18).frame(width: RiffetMetrics.iconSlot, height: RiffetMetrics.iconSlot)
+            Text(workbench.agentLabel(entry.agent)).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+            Spacer(minLength: 8)
+            if !entry.available { Text(entry.needsLogin?.boolValue == true ? String(localized: "需要登录", bundle: .riffet) : String(localized: "不可用", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg3).lineLimit(1) }
+        }
+    }
+    private func saveDefaultAgent(_ next: String) async {
         do {
             guard let api = workbench.api else { return }
-            let saved = try await api.updateSettings(body: managementSettingsPatch(defaultBackend: next))
+            let saved = try await api.updateSettings(body: AgentSettingsKt.defaultAgentUpdate(agent: next))
             workbench.store.applySavedSettings(settings: saved); actionError = nil
         } catch { actionError = error.riffetMessage }
     }

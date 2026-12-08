@@ -2,7 +2,7 @@
 // (docs/PLUGIN_ARCHITECTURE.md). Clients consume these without knowing individual plugins.
 
 import type { InstalledPluginInfo, PluginCompatibility } from './plugin-packages.js';
-import type { LocalizedText, PluginDeclarations, PluginRequirement } from './plugins.js';
+import type { LocalizedText, PluginDeclarations, PluginGroup, PluginRequirement } from './plugins.js';
 
 /** The user's choice. `auto` leaves it to the plugin's default or its detection. */
 export type PluginEnablement = 'auto' | 'on' | 'off';
@@ -90,6 +90,11 @@ export interface PluginDescriptor {
   developmentPath?: string;
   /** From the manifest, so it is present while the plugin is off. */
   declared?: PluginDeclarations;
+  /**
+   * Where the plugin appears in Riffet (`pluginGroupOf` over the unfiltered `declared`). Sent to a client that names
+   * its plugin capabilities, whose `declared` may lack views and menus it cannot draw; group by this, not by `declared`.
+   */
+  group?: PluginGroup;
   requires?: PluginRequirement[];
   /** A package that was not loaded (invalid, or its id is taken): listed with its reason, without controls. */
   rejected?: true;

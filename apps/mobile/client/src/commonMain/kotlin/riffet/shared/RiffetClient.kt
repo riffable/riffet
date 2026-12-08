@@ -6,6 +6,7 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import kotlin.random.Random
@@ -28,13 +29,28 @@ import kotlin.time.Duration.Companion.seconds
  * @property features what this build understands beyond the base contract, sent as
  *   `X-Riffet-Features`. The server withholds the data behind an unlisted feature from clients
  *   that do not name it, so an older build never receives something it cannot render.
+ * @property pluginCapabilities what this build can draw of plugin UI (docs/design/plugin-clients.md §4.1), sent as
+ *   `X-Riffet-Plugin-Capabilities` (`pluginCapabilities` in a query where a header cannot be set). Empty sends
+ *   nothing, and the server keeps its legacy behaviour.
  */
 class RiffetClientConfig(
     val identityEncoding: Boolean = true,
     val silenceTimeout: Duration = 45.seconds,
     val retry: RetryPolicy = RetryPolicy(),
     val features: List<String> = emptyList(),
-)
+    val pluginCapabilities: List<String> = emptyList(),
+) {
+    /** The header value, or null when no capability is named. */
+    val pluginCapabilitiesValue: String? get() = pluginCapabilities.takeIf { it.isNotEmpty() }?.joinToString(",")
+}
+
+/** Names the plugin UI this build can draw; absent means the server's legacy behaviour. */
+internal const val PluginCapabilitiesHeader = "X-Riffet-Plugin-Capabilities"
+
+/** The capability header on a request that already carries [FeaturesHeader]; nothing when none is named. */
+internal fun HttpRequestBuilder.pluginCapabilities(config: RiffetClientConfig) {
+    config.pluginCapabilitiesValue?.let { header(PluginCapabilitiesHeader, it) }
+}
 
 /**
  * Exponential backoff with full jitter, capped. Bounded per-attempt, unbounded overall: the loop

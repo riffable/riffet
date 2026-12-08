@@ -1,7 +1,7 @@
 import SwiftUI
 import RiffetKit
 
-enum MobileRoute: Hashable { case session(String, Bool), member(String) }
+enum MobileRoute: Hashable { case session(String, Bool), member(String), approval(String, String) } // approval: server id, `pluginId/id`
 
 /// The tabs, in the bar's order. A launch opens the one chosen in 设置 → 交互与输入; 新会话 until then.
 enum RootTab: String, CaseIterable {
@@ -126,7 +126,7 @@ struct RiffetRootView: View {
             .tint(palette.accent)
             .tabItem { Image(systemName: "checklist").environment(\.symbolVariants, .none).accessibilityLabel("任务") }
             .tag(RootTab.tasks)
-            .badge(Int(waiting?.tasks ?? 0))
+            .badge(Int(waiting?.tasks ?? 0) + (workbench?.plugins.waitingApprovals ?? 0))
             NavigationStack {
                 SettingsView(workbench: workbench)
             }
@@ -137,6 +137,7 @@ struct RiffetRootView: View {
         }
         // The bar's current icon is primary; each page below goes back to accent.
         .tint(palette.primary)
+        .environment(\.pluginState, workbench?.plugins)
         .task {
             consumeNavigation()
             if workbench == nil || model.landOnNewTask { tabRaw = RootTab.newTask.rawValue; model.landOnNewTask = false }
@@ -166,6 +167,7 @@ struct RiffetRootView: View {
         .onChange(of: model.pendingSessionID) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingPrompt) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingHome) { _, _ in consumeNavigation() }
+        .onChange(of: model.pendingApproval) { _, _ in consumeNavigation() }
         // An operation's failure is a toast; a conversation that could not open says so on its own page
         // (`presentsOperationError` leaves that one to it).
         .onChange(of: workbench?.error) { _, error in
@@ -215,6 +217,8 @@ struct RiffetRootView: View {
                 .background(TabBarVisibility(hidden: !wide)) }
         case let .member(id):
             if let workbench { TeamMemberPage(workbench: workbench, memberID: id).id(id).background(TabBarVisibility(hidden: !wide)) }
+        case let .approval(server, key):
+            if let workbench { PluginApprovalView(workbench: workbench, serverID: server, key: key).id(server + "|" + key).background(TabBarVisibility(hidden: !wide)) }
         }
     }
     private var stackTop: MobileRoute? {
@@ -238,6 +242,7 @@ struct RiffetRootView: View {
     private func consumeNavigation() {
         guard let workbench else { return }
         if model.pendingHome { tabRaw = RootTab.tasks.rawValue; taskPath = []; model.pendingHome = false }
+        if let open = model.pendingApproval { tabRaw = RootTab.tasks.rawValue; taskPath = [.approval(open.serverID, open.key)]; model.pendingApproval = nil }
         if let id = model.pendingSessionID {
             // The assistant's conversation is its tab, not a page of 任务.
             if workbench.teamMembers != nil, let session = workbench.listedSession(id), workbench.member(of: session) != nil {
@@ -443,9 +448,11 @@ struct SessionHomeView: View {
                         )
                     case let .session(session):
                         SessionRow(session: session, workbench: workbench, openSessionID: openSessionID, showsProject: scope == nil, actions: rowActions)
+                    case let .approval(approval):
+                        PluginApprovalRow(entry: approval) { rowActions.open(.approval(approval.serverId, approval.approval.key)) }
                     }
                 }
-                if visible.isEmpty {
+                if visible.isEmpty && shownApprovals.isEmpty {
                     Group {
                         if list.loading && !list.loaded {
                             ProgressView()
@@ -497,7 +504,11 @@ struct SessionHomeView: View {
             return stateMatches && session.archivedAt == nil && !isTeamSession(session, memberProjects) &&
                 (activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, selfServerId: selfServerID, objectServers: objectServers))
         }
-        return count > 0 ? "\(filter.title) \(count)" : filter.title
+        let total = count + (filter == .waiting ? workbench.plugins.waitingApprovals : 0)
+        return total > 0 ? "\(filter.title) \(total)" : filter.title
+    }
+    private var shownApprovals: [ServerApproval] {
+        workbench.plugins.listedApprovals(query: trimmedQuery, shown: (filter == .all || filter == .waiting) && scope == nil && tag == nil)
     }
     private var serverScopeSymbol: String {
         switch effectiveServerScope {
@@ -679,12 +690,12 @@ struct SessionHomeView: View {
         let recent = settled.filter { $0.pinnedAt == nil }
         var items: [HomeListItem] = []
         items.reserveCapacity(visible.count + 8)
-        func group(_ key: String, _ title: String, _ sessions: [Session]) {
-            guard !sessions.isEmpty else { return }
+        func group(_ key: String, _ title: String, _ sessions: [Session], leading: [HomeListItem] = []) {
+            guard !sessions.isEmpty || !leading.isEmpty else { return }
             items.append(.header("group." + key, title))
-            items.append(contentsOf: sessions.map(HomeListItem.session))
+            items.append(contentsOf: leading + sessions.map(HomeListItem.session))
         }
-        group("waiting", String(localized: "待处理", bundle: .riffet), waiting)
+        group("waiting", String(localized: "待处理", bundle: .riffet), waiting, leading: shownApprovals.map(HomeListItem.approval))
         group("running", String(localized: "运行中", bundle: .riffet), running)
         group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
         if grouping == .project && scope == nil {
@@ -991,7 +1002,7 @@ private struct SessionRowLabel: View {
         let time = timeText(session)
         let serverBadge = HomeServersKt.serverBadgeFor(objectId: session.id, list: workbench.homeList)
         HStack(spacing: 12) {
-            AgentAvatar(backend: (session.backendId ?? .cursor).name, state: avatarState(session))
+            AgentAvatar(backend: session.agentID, state: avatarState(session)).environment(\.agentServer, workbench.serverOf(session.id))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(name).riffetFont(.headline).foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
@@ -1084,22 +1095,14 @@ private enum HomeListItem: Identifiable {
     case header(String, String)
     case project(Project, count: Int, collapsed: Bool, unreadCount: Int)
     case session(Session)
+    case approval(ServerApproval)
     var id: String {
         switch self {
         case let .header(key, _): "header." + key
         case let .project(project, _, _, _): "project." + project.id
         case let .session(session): session.id
+        case let .approval(entry): "approval." + entry.serverId + "|" + entry.approval.key
         }
-    }
-}
-
-/// A page pushed over a tab's first page: on a phone it covers the tab bar, as settings pages do;
-/// a wide window keeps its tabs in reach.
-struct PushedPageTabBar: ViewModifier {
-    @Environment(\.horizontalSizeClass) private var widthClass
-    @Environment(\.verticalSizeClass) private var heightClass
-    func body(content: Content) -> some View {
-        content.background(TabBarVisibility(hidden: !(widthClass == .regular && heightClass == .regular)))
     }
 }
 
@@ -1112,54 +1115,5 @@ final class SessionOrder {
     func sorted(_ list: SessionListState) -> [Session] {
         if list !== source { source = list; sorted = SessionOrderKt.sortSessions(sessions: list.sessions) }
         return sorted
-    }
-}
-
-/// Shows or hides the tab bar as the page it sits in comes on screen, with UIKit's own animation,
-/// so the bar leaves with a push and returns with the pop. SwiftUI's `.toolbar(.hidden, for: .tabBar)`
-/// drops it at once and brings it back only after the pop has finished. During a back swipe the bar
-/// waits for the swipe to commit; a cancelled swipe leaves it as it was.
-///
-/// The bar never changes inside `viewWillAppear` or a SwiftUI update: `setTabBarHidden` lays the tab
-/// controller out on the spot, and on iOS 27 that renders the page being pushed before SwiftUI has given
-/// it its environment, so an `@Environment(AppModel.self)` read on it traps. The change rides the
-/// transition's animation instead, or the next turn of the run loop when there is none.
-struct TabBarVisibility: UIViewControllerRepresentable {
-    let hidden: Bool
-    func makeUIViewController(context: Context) -> Controller { Controller(hidden: hidden) }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.update(hidden: hidden) }
-
-    final class Controller: UIViewController {
-        private var hidden: Bool
-        init(hidden: Bool) { self.hidden = hidden; super.init(nibName: nil, bundle: nil) }
-        /// A window crossing the wide threshold changes what the page on screen wants.
-        func update(hidden: Bool) {
-            guard hidden != self.hidden else { return }
-            self.hidden = hidden
-            guard viewIfLoaded?.window != nil else { return }
-            apply(animated: false)
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            guard let tabs = tabBarController, tabs.isTabBarHidden != hidden else { return }
-            let hidden = hidden
-            guard let coordinator = transitionCoordinator else { apply(animated: animated); return }
-            if coordinator.isInteractive {
-                coordinator.notifyWhenInteractionChanges { context in
-                    if !context.isCancelled { tabs.setTabBarHidden(hidden, animated: true) }
-                }
-            } else if !coordinator.animate(alongsideTransition: { _ in tabs.setTabBarHidden(hidden, animated: false) }) {
-                apply(animated: false)
-            }
-        }
-        /// After the current layout pass, so the page being shown has its environment by then.
-        private func apply(animated: Bool) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let tabs = self.tabBarController, tabs.isTabBarHidden != self.hidden else { return }
-                tabs.setTabBarHidden(self.hidden, animated: animated)
-            }
-        }
     }
 }

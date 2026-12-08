@@ -990,6 +990,10 @@ msgstr ""
 msgid "命令已复制，但 Riffet 中的会话进程未停止"
 msgstr ""
 
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "命令菜单"
+msgstr ""
+
 #: src/app/CommandPalette.tsx
 #: src/app/hostShortcuts.ts
 msgid "命令面板"
@@ -1159,6 +1163,15 @@ msgstr ""
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "完成"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgctxt "plugin-client-preview"
+msgid "客户端"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "客户端预览"
 msgstr ""
 
 #: src/app/team/ImportMemberDialog.tsx
@@ -2898,6 +2911,10 @@ msgstr ""
 
 #: src/app/AddProjectDialog.tsx
 msgid "直接添加为项目"
+msgstr ""
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "视图"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx

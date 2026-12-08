@@ -990,6 +990,10 @@ msgstr "Command"
 msgid "命令已复制，但 Riffet 中的会话进程未停止"
 msgstr "The command was copied, but the session process in Riffet was not stopped"
 
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "命令菜单"
+msgstr "Command menus"
+
 #: src/app/CommandPalette.tsx
 #: src/app/hostShortcuts.ts
 msgid "命令面板"
@@ -1160,6 +1164,15 @@ msgstr "Installation and enablement affect every client connected to this server
 #: src/app/onboarding/Onboarding.tsx
 msgid "完成"
 msgstr "Done"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgctxt "plugin-client-preview"
+msgid "客户端"
+msgstr "Client"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "客户端预览"
+msgstr "Client preview"
 
 #: src/app/team/ImportMemberDialog.tsx
 msgid "密钥"
@@ -2899,6 +2912,10 @@ msgstr "Folder path"
 #: src/app/AddProjectDialog.tsx
 msgid "直接添加为项目"
 msgstr "Add directly as a project"
+
+#: src/app/plugins/PluginClientPreview.tsx
+msgid "视图"
+msgstr "Views"
 
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/useServerLabel.tsx

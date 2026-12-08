@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection } from '@contracts';
+import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection, type PluginClientName } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ const MAX_SUBPAGE_DEPTH = 2;
  * is opened by `elsewhere.open` instead, such as the full-screen page's root from the details. When the top of the page
  * links to none of them, `elsewhere.entry` is shown under `header` so the way there is never missing.
  */
-export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer }: { pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
+export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey = 0, disabled, onChanged, header, footer, as }: { as?: PluginClientName; pluginId: string; root?: string; elsewhere?: PageElsewhere; surface?: 'page'; refreshKey?: number; disabled?: boolean; onChanged?: () => void; header?: ReactNode; footer?: ReactNode }) {
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const { lists, handlers } = useStores();
@@ -50,12 +50,12 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
 
   const silentRead = useCallback((signal?: AbortSignal) => {
     const seq = ++requestSeqRef.current;
-    void api.pluginPage(pluginId, locale, signal, path)
+    void api.pluginPage(pluginId, locale, signal, path, as)
       .then(answer => {
         if (alive.current && !signal?.aborted && !busyRef.current && seq === requestSeqRef.current) setPage(answer.page);
       })
       .catch(() => undefined);
-  }, [pluginId, locale, path]);
+  }, [pluginId, locale, path, as]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -63,12 +63,12 @@ export function PluginPageView({ pluginId, root, elsewhere, surface, refreshKey 
     lastRefreshKeyRef.current = refreshKey;
     pendingRefreshRef.current = false;
     setPage(undefined); setError(''); setMessage('');
-    api.pluginPage(pluginId, locale, controller.signal, path)
+    api.pluginPage(pluginId, locale, controller.signal, path, as)
       .then(answer => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setPage(answer.page); })
       .catch(e => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '无法读取' }))); });
     return () => controller.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginId, locale, path]);
+  }, [pluginId, locale, path, as]);
 
   // Silent in-place refresh when an external flow (e.g. device-code sign-in) finishes.
   useEffect(() => {

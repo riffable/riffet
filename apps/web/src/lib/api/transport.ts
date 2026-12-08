@@ -1,5 +1,5 @@
 import type { ApiError } from '@contracts';
-import { CLIENT_FEATURES_HEADER, TERMINAL_APPEARANCE_HEADER } from '@contracts';
+import { CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, TERMINAL_APPEARANCE_HEADER, pluginCapabilitiesValue } from '@contracts';
 import { HttpError } from '../errors';
 import { serverPath } from '../server-routing';
 import { pageTerminalAppearance } from '../terminal-theme';
@@ -17,6 +17,9 @@ export function withClientFeatures(path: string): string {
   const separator = url.includes('?') ? '&' : '?';
   return `${url}${separator}features=${encodeURIComponent(CLIENT_FEATURES)}${hash ? `#${hash}` : ''}`;
 }
+
+/** What this client draws of a plugin's interface: the server filters views, page items and command results by it (`PLUGIN_CLIENT_CAPABILITIES.web`). */
+const PLUGIN_CAPABILITIES = pluginCapabilitiesValue('web');
 
 let csrfToken = '';
 
@@ -78,6 +81,8 @@ export async function requestResponse(path: string, init: RequestInit = {}): Pro
   const headers = new Headers(init.headers);
   // The web has the quick-chat and pi surfaces, so every read asks the server to include them.
   headers.set(CLIENT_FEATURES_HEADER, CLIENT_FEATURES);
+  // A caller may name another client's set (the plugin preview in plugin management).
+  if (!headers.has(PLUGIN_CAPABILITIES_HEADER)) headers.set(PLUGIN_CAPABILITIES_HEADER, PLUGIN_CAPABILITIES);
   // A FormData body gets its multipart boundary from the browser.
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase())) {

@@ -319,7 +319,7 @@ struct RiffetChipBar<Value: Hashable>: View {
                         withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { selection = item.value }
                     } label: {
                         HStack(spacing: 6) {
-                            if let mark = item.mark { AgentMarkView(backend: mark, size: 14, color: item.enabled ? agentMarkColor(mark, palette) : palette.fg3) }
+                            if let mark = item.mark { AgentGlyph(agent: mark, size: 14, color: item.enabled ? agentMarkColor(mark, palette) : palette.fg3) }
                             Text(item.title)
                         }
                             .riffetFont(.label)
@@ -468,7 +468,7 @@ struct AgentAvatar: View {
                 .fill(tint.opacity(0.12))
                 .padding(state == .running ? size * 3 / 44 : 0)
                 .animation(RiffetMotion.spatial, value: state)
-            AgentMarkView(backend: backend, size: size * 0.48, color: agentMarkColor(backend, palette))
+            AgentGlyph(agent: backend, size: size * 0.48, color: agentMarkColor(backend, palette))
             if state == .running { RunningArc(color: palette.accent, animated: !reduceMotion) }
         }
         .frame(width: size, height: size)
@@ -536,7 +536,7 @@ struct RiffetModelLabel: View {
                     else {
                         switch icon {
                         case .none: EmptyView()
-                        case let .agent(backend): AgentMarkView(backend: backend, size: 14, color: agentMarkColor(backend, palette)).frame(width: 16, height: 16)
+                        case let .agent(backend): AgentGlyph(agent: backend, size: 14, color: agentMarkColor(backend, palette)).frame(width: 16, height: 16)
                         case let .symbol(name): Image(systemName: name).font(.system(size: 13, weight: .medium)).frame(width: 16, height: 16)
                         }
                     }

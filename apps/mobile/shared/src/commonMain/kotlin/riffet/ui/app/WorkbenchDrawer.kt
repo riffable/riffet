@@ -351,7 +351,7 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
 
     private suspend fun readQuotas(): List<DrawerQuota> = coroutineScope {
         api.backends()
-            .filter { it.available && it.needsLogin != true && it.backendId != NativeBackendId.CHAT }
+            .filter { it.available && it.needsLogin != true && it.agent != "chat" }
             .map { entry ->
                 async {
                     val account = quietly { api.agentUsage(entry.agent, global = true) }?.account ?: return@async null

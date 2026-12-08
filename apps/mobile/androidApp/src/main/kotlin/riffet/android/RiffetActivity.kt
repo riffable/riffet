@@ -147,6 +147,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
                                 marks = RiffetHost.marks,
                                 hasSavedPairing = RiffetHost.hasSavedPairing,
                                 deviceAppearance = RiffetDevice.appearance,
+                                pluginHub = RiffetHost.plugins,
                                 requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
                                     notificationAnswered = answered
                                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -167,6 +168,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
 
     private fun openRequested(intent: Intent) {
         deepLink(intent)
+        approvalRequested(intent)
         val sessionId = intent.getStringExtra(EXTRA_SESSION) ?: return
         intent.removeExtra(EXTRA_SESSION)
         val origin = intent.getStringExtra(RiffetNotificationReceiver.EXTRA_ORIGIN)
@@ -178,6 +180,25 @@ class RiffetActivity : RiffetLocalizedActivity() {
             }
             RiffetHost.navigation.request(sessionId)
             RiffetHost.notifier.cancel(sessionId, origin)
+        }
+    }
+
+    /** A plugin approval's notification: its page, where the whole text is read before any button (plugin-clients.md §4.5). */
+    private fun approvalRequested(intent: Intent) {
+        val extras = riffet.ui.plugins.PluginApprovalIntentExtras
+        val pluginId = intent.getStringExtra(extras.PLUGIN_ID) ?: return
+        val approvalId = intent.getStringExtra(extras.APPROVAL_ID) ?: return
+        val serverId = intent.getStringExtra(extras.SERVER_ID).orEmpty()
+        val origin = intent.getStringExtra(extras.ORIGIN)
+        listOf(extras.PLUGIN_ID, extras.APPROVAL_ID, extras.SERVER_ID, extras.ORIGIN).forEach(intent::removeExtra)
+        RiffetHost.launch {
+            val installed = RiffetHost.awaitStore() ?: return@launch
+            // Posted while another server was paired: its approval cannot be opened from this one, as with conversations.
+            if (origin != null && (origin != RiffetHost.currentOrigin || !RiffetHost.isCurrentStore(installed))) {
+                Toast.makeText(applicationContext, AppLanguages.localize(this@RiffetActivity).getString(riffet.shared.R.string.host_notification_other_server), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            RiffetHost.navigation.openApproval(serverId, pluginId, approvalId)
         }
     }
 

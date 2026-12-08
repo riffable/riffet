@@ -223,7 +223,7 @@ Android 的会话列表是底栏「任务」页的全屏列表（`riffet.ui.sess
 Android 的连接声明 `pi-agent`、`antigravity-agent` 与 `projectless-tasks`；不声明 `quick-chat`，服务端不下发快速对话的会话与项目（Android 不做快速对话，2026-11-20 移除）。无项目任务仍有服务端内部的
 `task-workspace` 项目；列表将这些任务合并到「未关联项目」，项目分组与时间平铺都保留它们。
 这个汇总分组只用于筛选，不作为新会话的项目，也不显示在指定项目内新建的 + 操作。
-内部任务目录不会自动成为新会话默认项目。Android 界面仍按内置 Agent 枚举处理，不声明 `plugin-agents`。
+内部任务目录不会自动成为新会话默认项目。Android 与 iPhone 声明 `plugin-agents` 并发送插件能力集（`PluginCapabilities`），界面按原始 Agent id 处理插件提供的 Agent；手机承接插件的方案与分期见 [插件多端适配](design/plugin-clients.md)。
 
 ### 首页导航：底栏四个 tab
 

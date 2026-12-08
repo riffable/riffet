@@ -1,5 +1,6 @@
 package riffet.ui.settings
 
+import riffet.ui.agents.settingsLabel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -25,7 +26,7 @@ import riffet.contracts.ExtensionActionRequest
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettings
 import riffet.shared.RiffetApi
-import riffet.shared.backendProfiles
+import riffet.shared.agentProfiles
 import riffet.shared.extensionAction
 import riffet.shared.extensionCapabilities
 import riffet.shared.extensions
@@ -65,9 +66,10 @@ import riffet_mobile.shared.generated.resources.*
 /** What the pages of the extension directory share: the agent and config in scope, and what the server lists for them. */
 internal class ExtensionsController(
     val api: RiffetApi, private val scope: CoroutineScope, private val projectId: String?,
-    initialBackend: NativeBackendId = NativeBackendId.CLAUDE,
+    initialAgent: String = "claude",
 ) {
-    var backend by mutableStateOf(initialBackend)
+    /** The Agent in scope, by raw id: a built-in's or a plugin's. */
+    var agent by mutableStateOf(initialAgent)
     var profiles by mutableStateOf<List<NativeBackendProfileSettings>>(emptyList())
     var profileId by mutableStateOf("")
     var inventory by mutableStateOf<ExtensionInventory?>(null)
@@ -75,7 +77,7 @@ internal class ExtensionsController(
     /** True from the first frame, so the page opens on a spinner rather than an empty list. */
     var loading by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
-    val context get() = ExtensionContext(backend, profileId, projectId)
+    val context get() = ExtensionContext.of(agent, profileId, projectId)
     private var job: Job? = null
 
     private fun launch(block: suspend () -> Unit) {
@@ -96,10 +98,10 @@ internal class ExtensionsController(
         inventory = listed; capabilities = allowed
     }
 
-    fun chooseBackend(value: NativeBackendId) {
-        backend = value; profiles = emptyList(); profileId = ""; inventory = null; capabilities = null
+    fun chooseAgent(value: String) {
+        agent = value; profiles = emptyList(); profileId = ""; inventory = null; capabilities = null
         launch {
-            val response = api.backendProfiles(value)
+            val response = api.agentProfiles(value)
             profiles = response.profiles
             profileId = response.defaultProfileId ?: profiles.firstOrNull { it.isDefault == true }?.id ?: profiles.firstOrNull()?.id.orEmpty()
             if (profileId.isNotEmpty()) load()
@@ -113,7 +115,7 @@ internal class ExtensionsController(
 
     /** Pull to refresh, retry, and after a change: the list stays while it is read again. */
     fun reload() {
-        if (profileId.isEmpty()) chooseBackend(backend) else launch { load() }
+        if (profileId.isEmpty()) chooseAgent(agent) else launch { load() }
     }
 
     /** After a file or install changed what the server lists: a failure here is not the change's failure. */
@@ -128,14 +130,14 @@ private const val PREVIEW = 5
 @Composable
 internal fun ExtensionsPage(
     api: RiffetApi, projectId: String?, title: String, onBack: () -> Unit,
-    /** The agent the page opens on; the assistant's is Claude Code. */
-    backend: NativeBackendId = NativeBackendId.CLAUDE,
+    /** The Agent the page opens on, by raw id; the assistant's is Claude Code. */
+    agent: String = "claude",
 ) {
     val scope = rememberCoroutineScope()
     key(api, projectId) {
-        val controller = remember { ExtensionsController(api, scope, projectId, backend) }
+        val controller = remember { ExtensionsController(api, scope, projectId, agent) }
         val pages = remember { PageStack<ExtRoute>(ExtRoute.Directory) }
-        LaunchedEffect(controller) { controller.chooseBackend(controller.backend) }
+        LaunchedEffect(controller) { controller.chooseAgent(controller.agent) }
         PageHost(pages) { route, back ->
             when (route) {
                 ExtRoute.Directory -> ExtensionDirectory(controller, title, onBack, pages::push)
@@ -160,6 +162,9 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
     var query by remember { mutableStateOf("") }
     var kindFilter by remember { mutableStateOf("") }
     var reloadConfirm by remember { mutableStateOf(false) }
+    // Every Agent the server runs, built-in or a plugin's; one no longer available stays while it is in scope.
+    val roster = riffet.ui.agents.LocalAgentRoster.current
+    val agentScopes = roster.entries.filter { it.id != "chat" && (it.available || it.id == controller.agent) }.map { it.id to roster.settingsLabel(it.id) }
     var reloading by remember { mutableStateOf(false) }
     val inventory = controller.inventory
     val needle = query.trim()
@@ -199,9 +204,7 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
         ChipRow(
             items = emptyList(), selected = "", onSelect = {}, modifier = Modifier.bleed(),
             leading = {
-                ScopeChip(backendLabel(controller.backend), NativeBackendId.entries.filter { it != NativeBackendId.CHAT }.map { it.name to backendLabel(it) }) {
-                    controller.chooseBackend(NativeBackendId.valueOf(it))
-                }
+                ScopeChip(roster.settingsLabel(controller.agent), agentScopes) { controller.chooseAgent(it) }
                 ScopeChip(
                     controller.profiles.firstOrNull { it.id == controller.profileId }?.name ?: stringResource(Res.string.settings_select_config),
                     controller.profiles.map { it.id to it.name },

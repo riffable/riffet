@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import {
-  APPEARANCE_MAX_ICON_PACK_BYTES, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_LOGO_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes,
-  type AppearanceAsset, type AppearanceCatalog, type AppearanceDeclarations, type CustomTheme, type ShareAppearance, type ShareFont,
+  APPEARANCE_MAX_ICON_PACK_BYTES, PLUGIN_VIEW_ICON_BUDGET, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_LOGO_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes,
+  type AppearanceAsset, type AppearanceCatalog, type AppearanceDeclarations, type CustomTheme, type PluginIconPaths, type ShareAppearance, type ShareFont,
 } from '../../../../packages/contracts/src/index.js';
+import { SVG_ICON_CONVERTER_VERSION, svgIconPaths } from '../../../../packages/contracts/src/svg-paths.js';
 import { AppError } from '../errors.js';
 import { confined } from '../plugins/development.js';
 
@@ -55,6 +56,8 @@ const warned = new Set<string>();
 export class AppearanceService {
   /** By real path; a changed size, mtime or inode is read again, so an edited file gets its new hash. */
   private readonly resolved = new Map<string, { stamp: string; kind: Kind; result: Resolved | string }>();
+  /** An icon as path data, by the digest of its file; `null` for a file that cannot be reduced to paths. Bounded, oldest out. */
+  private readonly iconPaths = new Map<string, PluginIconPaths | null>();
 
   constructor(private readonly registry: {
     appearanceSources(): Source[];
@@ -255,6 +258,28 @@ export class AppearanceService {
     const found = await this.packageSvg(this.registry.viewIconSources?.().find(item => item.viewId === viewId));
     if (found) return found;
     throw new AppError('VIEW_ICON_NOT_FOUND', 'The view declares no icon', 404);
+  }
+
+  /** The Agent's icon as path data (`?format=paths`); 404 when it declares none or the file is not portable. */
+  async agentIconPaths(agentId: string): Promise<PluginIconPaths> {
+    return this.portable(await this.agentIcon(agentId));
+  }
+
+  /** The view's icon as path data. */
+  async viewIconPaths(viewId: string): Promise<PluginIconPaths> {
+    return this.portable(await this.viewIcon(viewId));
+  }
+
+  private async portable(icon: Resolved): Promise<PluginIconPaths> {
+    let found = this.iconPaths.get(icon.sha256);
+    if (found === undefined) {
+      const paths = svgIconPaths((await readFile(icon.file)).toString('utf8'));
+      found = paths ? { digest: createHash('sha256').update(`${SVG_ICON_CONVERTER_VERSION}:${icon.sha256}`).digest('hex'), ...paths } : null;
+      this.iconPaths.set(icon.sha256, found);
+      while (this.iconPaths.size > PLUGIN_VIEW_ICON_BUDGET.serverCacheEntries) this.iconPaths.delete(this.iconPaths.keys().next().value!);
+    }
+    if (!found) throw new AppError('ICON_NOT_PORTABLE', 'The icon cannot be drawn as paths', 404);
+    return found;
   }
 
   private async packageSvg(declared: { svg: string; root: string } | undefined): Promise<Resolved | undefined> {

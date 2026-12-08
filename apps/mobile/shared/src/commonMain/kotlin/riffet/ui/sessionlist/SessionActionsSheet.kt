@@ -43,6 +43,8 @@ import riffet_mobile.shared.generated.resources.*
 @Composable
 internal fun SessionActionsSheet(
     session: Session,
+    /** The linked server the conversation lives on ("" for the entry server). */
+    serverId: String = "",
     task: WorkItemSummary?,
     projectName: String?,
     now: Long,
@@ -65,7 +67,7 @@ internal fun SessionActionsSheet(
         val running = session.state == SessionState.RUNNING || session.state == SessionState.STARTING || session.state == SessionState.CANCELLING
         val archived = session.archivedAt != null
         val pinned = session.pinnedAt != null
-        val meta = listOfNotNull(backendName(session.backendId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
+        val meta = listOfNotNull(riffet.ui.agents.agentName(session.agent, serverId), projectName, relativeTimeAgo(activityAt(session), now)).joinToString(" · ")
         // The sheet's header (mobile.md §2.5): the room the top corners take, then the object in the title's place,
         // its first line level with close in the header's one slot.
         val slot = metrics.barHeight - metrics.controlInset
@@ -77,7 +79,7 @@ internal fun SessionActionsSheet(
             verticalAlignment = Alignment.Top,
         ) {
             Column(Modifier.padding(top = markTop)) {
-                SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running))
+                SessionMark(session, task, running, cutout = surfaces.floating, runningLabel = stringResource(Res.string.session_state_running), serverId = serverId)
             }
             Spacer(Modifier.width(metrics.controlInset))
             Column(Modifier.weight(1f).padding(top = firstLine)) {

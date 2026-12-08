@@ -74,7 +74,7 @@ private sealed interface AgentLookup {
     data object Checking : AgentLookup
     data object None : AgentLookup
     data class Failed(val message: String) : AgentLookup
-    data class Found(val label: String, val id: NativeBackendId) : AgentLookup
+    data class Found(val label: String, val id: String) : AgentLookup
 }
 
 /**
@@ -104,8 +104,8 @@ internal fun HomeSetupCard(
         val client = api ?: return@produceState
         value = AgentLookup.Checking
         value = try {
-            client.backends().firstOrNull { it.available && it.backendId != NativeBackendId.CHAT }
-                ?.let { AgentLookup.Found(it.label, it.backendId) } ?: AgentLookup.None
+            client.backends().firstOrNull { it.available && it.agent != "chat" }
+                ?.let { AgentLookup.Found(it.label, it.agent) } ?: AgentLookup.None
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
@@ -127,7 +127,7 @@ internal fun HomeSetupCard(
         else -> when (val found = agent) {
             AgentLookup.Checking -> StepState.Busy
             AgentLookup.None, is AgentLookup.Failed -> StepState.Current
-            is AgentLookup.Found -> StepState.Done(found.label.ifBlank { backendName(found.id) })
+            is AgentLookup.Found -> StepState.Done(found.label.ifBlank { riffet.contracts.AgentIds.builtin(found.id)?.let { backendName(it) } ?: riffet.shared.AgentRoster.fallbackAgentName(found.id) })
         }
     }
     // A failed lookup says nothing about the agents, so it does not hold the project step back.

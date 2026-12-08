@@ -63,6 +63,7 @@ internal enum class SettingsSection(
     ASSISTANT(Res.string.assistant_title, SettingsGroupKey.FEATURES, RiffetIcons.Bot, true),
     TASK_BOARD(Res.string.task_board_title, SettingsGroupKey.FEATURES, RiffetIcons.SquareKanban, true),
     EXTENSIONS(Res.string.settings_extra_section_extensions, SettingsGroupKey.FEATURES, RiffetIcons.Puzzle),
+    PLUGINS(Res.string.plugins_title, SettingsGroupKey.FEATURES, RiffetIcons.LayoutGrid),
     FILES(Res.string.settings_extra_section_files, SettingsGroupKey.FEATURES, RiffetIcons.FilePenLine, true),
     CONNECTION(Res.string.settings_connection_access, SettingsGroupKey.CONNECTION, RiffetIcons.Wifi),
     DEVICES(Res.string.settings_extra_section_devices, SettingsGroupKey.CONNECTION, RiffetIcons.Smartphone),
@@ -73,7 +74,7 @@ internal enum class SettingsSection(
     val label: String @Composable get() = stringResource(title)
 
     /** Reads or writes the paired server's data: without a connection it shows the empty state instead of a page. */
-    val needsServer: Boolean get() = serverSettings || this == EXTENSIONS || this == PROVIDERS || this == BACKENDS ||
+    val needsServer: Boolean get() = serverSettings || this == EXTENSIONS || this == PLUGINS || this == PROVIDERS || this == BACKENDS ||
         this == DEVICES || this == SERVICE
 
     val available: Boolean get() = when (this) {

@@ -21,23 +21,23 @@ extension Workbench {
         return project(member.scope.projectIds?.first ?? member.projectId)?.name
     }
     /// The Agents a member may run on, whatever its scope: the standing-member set (the server refuses the others).
-    var memberBackends: [NativeBackendCatalogEntry] { backends.filter { AssistantKt.isStandingMemberBackend(entry: $0) } }
+    var memberBackends: [NativeBackendCatalogEntry] { backends.filter { AssistantKt.isStandingMemberAgent(entry: $0) } }
     func backend(wire: String?) -> NativeBackendId? {
         guard let wire else { return nil }
-        return backends.first { $0.backendId.name.lowercased() == wire.lowercased() }?.backendId
+        return backends.first { $0.agent == wire.lowercased() }.flatMap { AgentID.builtin($0.agent) }
     }
     /// The settings a member's composer reads its opening model from: its saved choice in the Agent's place.
     func memberSettings(_ member: AgentMember) -> AppSettings? {
         guard let settings else { return nil }
         let offered = memberBackends
-        if let target = member.target, target.backendId == "traex", !offered.contains(where: { $0.backendId == .traex }) {
+        if let target = member.target, target.backendId == "traex", !offered.contains(where: { $0.agent == "traex" }) {
             return settings.withAssistantChoice(choice: AssistantChoice(backendId: .traex, profileId: target.profileId, model: target.model))
         }
-        let saved = backend(wire: member.target?.backendId).flatMap { id in offered.first { $0.backendId == id } }
-        let chosen = saved ?? offered.first { $0.available } ?? offered.first
-        guard let chosen else { return settings }
-        let kept = chosen.backendId == saved?.backendId && (member.target?.profileId == nil || chosen.profiles.contains { $0.id == member.target?.profileId })
-        return settings.withAssistantChoice(choice: AssistantChoice(backendId: chosen.backendId, profileId: kept ? member.target?.profileId : nil, model: kept ? member.target?.model : nil))
+        let saved = member.target?.backendId.flatMap { wire in offered.first { $0.agent == wire } }
+        guard let chosen = saved ?? offered.first(where: { $0.available }) ?? offered.first else { return settings }
+        let kept = chosen.agent == saved?.agent && (member.target?.profileId == nil || chosen.profiles.contains { $0.id == member.target?.profileId })
+        return settings.withAssistantChoice(choice: AssistantChoice.companion.of(agentId: chosen.agent, profileId: kept ? member.target?.profileId : nil,
+                                                                                model: kept ? member.target?.model : nil))
     }
 
     func setPinned(_ member: AgentMember, _ pinned: Bool) async {
@@ -169,22 +169,23 @@ struct MentionOptions {
     let members: [AgentMember]
     let agents: [NativeBackendCatalogEntry]
     /// The Agent a member without a saved one runs on.
-    let fallback: NativeBackendId
+    /// The Agent's wire id.
+    let fallback: String
 
     /// Nil without team members or in a quick chat.
     @MainActor static func make(workbench: Workbench, session: Session) -> MentionOptions? {
-        guard let members = workbench.teamMembers, session.backendId != .chat else { return nil }
+        guard let members = workbench.teamMembers, session.agentID != AgentID.chat else { return nil }
         let own = workbench.member(of: session)?.id
-        let fallback = workbench.backends.first { AssistantKt.isStandingMemberBackend(entry: $0) && $0.available }?.backendId ?? .claude
+        let fallback = AssistantKt.assistantStartAgent(catalog: workbench.backends) ?? "claude"
         return MentionOptions(members: sortTeamMembers(members: members).filter { $0.id != own },
-                              agents: workbench.backends.filter { $0.available && $0.backendId != .chat }, fallback: fallback)
+                              agents: workbench.backends.filter { $0.available && $0.agent != AgentID.chat }, fallback: fallback)
     }
 
     func mention(_ member: AgentMember) -> AgentMention {
-        AgentMention(backendId: member.target?.backendId ?? fallback.name.lowercased(), backendProfileId: nil, model: nil, memberId: member.id, label: member.name)
+        AgentMention(backendId: member.target?.backendId ?? fallback, backendProfileId: nil, model: nil, memberId: member.id, label: member.name)
     }
     func mention(_ agent: NativeBackendCatalogEntry) -> AgentMention {
-        AgentMention(backendId: agent.backendId.name.lowercased(), backendProfileId: nil, model: nil, memberId: nil, label: agent.label)
+        AgentMention(backendId: agent.agent, backendProfileId: nil, model: nil, memberId: nil, label: agent.label)
     }
 }
 

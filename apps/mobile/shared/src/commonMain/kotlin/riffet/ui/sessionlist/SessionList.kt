@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,6 +62,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -107,6 +109,7 @@ import org.jetbrains.compose.resources.rememberResourceEnvironment
 import riffet.cache.IndexHit
 import riffet.cache.IndexRole
 import riffet.contracts.NativeBackendId
+import riffet.ui.plugins.shownTitle
 import riffet.contracts.Project
 import riffet.ui.theme.collectAsStateWhileShown
 import riffet.contracts.Session
@@ -220,6 +223,10 @@ fun SessionList(
     onSessionAction: (SessionAction) -> Unit,
     /** The conversation whose deletion preview is loading; only its 删除… entry is disabled. */
     deletingId: String? = null,
+    /** Opens a plugin's approval; its rows sit with the conversations waiting for you (plugin-clients.md §5.2). */
+    onOpenApproval: ((riffet.ui.plugins.ServerApproval) -> Unit)? = null,
+    /** Told whether approval rows are on the list (none under a project, a search or a state that hides them); false once it leaves. */
+    onApprovalsShown: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
@@ -246,6 +253,9 @@ fun SessionList(
     var expandedProjectsRaw by rememberSaveable { mutableStateOf("") }
     val expandedProjects = remember(expandedProjectsRaw) { expandedProjectsRaw.split(',').filter { it.isNotEmpty() }.toSet() }
     var renameTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Every server's open approvals, expired ones already out (the app shell asks each server to read its own).
+    val hub = riffet.ui.agents.LocalPluginHub.current
+    val allApprovals by remember(hub) { hub?.allApprovals ?: NoApprovals }.collectAsState()
 
     // The titles filter as typed; the messages come from the device's index, read once typing
     // pauses. Every stored transcript is searched, with or without a connection.
@@ -341,6 +351,23 @@ fun SessionList(
 
     // Relative times move by the minute; one shared clock keeps every row from reading its own.
     val now = rememberTickingNow(active = true, intervalMillis = 60_000L)
+    // Open approvals, as long as the list is not narrowed to something they are not: a project, a search, a state.
+    val shownApprovals = remember(allApprovals, now, filter, scope, trimmedQuery, effectiveServerScope, effectiveServerPeerId) {
+        if (scope != null || trimmedQuery.isNotEmpty() || (filter != SessionFilter.ALL && filter != SessionFilter.WAITING)) emptyList()
+        else allApprovals.filter { entry ->
+            val open = riffet.ui.timeline.instantMillis(entry.approval.expiresAt)?.let { it > now } ?: true
+            // Narrowed to one server, only that server's approvals; the other scopes keep every server's, as they wait for you.
+            val inScope = when (effectiveServerScope) {
+                ServerScopeKind.LOCAL -> entry.serverId.isEmpty()
+                ServerScopeKind.PEER -> entry.serverId == effectiveServerPeerId
+                else -> true
+            }
+            open && inScope
+        }
+    }
+    val approvalsShown = shownApprovals.isNotEmpty()
+    LaunchedEffect(approvalsShown) { onApprovalsShown?.invoke(approvalsShown) }
+    DisposableEffect(Unit) { onDispose { onApprovalsShown?.invoke(false) } }
     // The time bands share one "today", like the web's `timeline` memo, so a session cannot land in
     // 今天 while a recomposition mid-list puts a later one in 昨天. `dayStart` only moves when the
     // local day rolls over, which is exactly when the bands have to be rebuilt.
@@ -403,6 +430,7 @@ fun SessionList(
                 projectName = group ?: projectNames[session.projectId],
                 showProject = group == null,
                 serverBadge = serverBadgeFor(session.id, list),
+                serverId = list.objectServers[session.id].orEmpty(),
                 task = session.workItemId?.let { workItemsById[it] },
                 now = now,
                 modifier = listItemMotion(),
@@ -424,9 +452,14 @@ fun SessionList(
         // ever below the fold. Each keeps the one row the rest of the list uses.
         val waiting = body.live.filter { it.state == SessionState.WAITING }
         val running = body.live.filter { it.state != SessionState.WAITING }
-        if (waiting.isNotEmpty()) {
+        // A plugin's approvals wait for you too, in the same section and count (plugin-clients.md §5.2).
+        val approvals = shownApprovals
+        if (waiting.isNotEmpty() || approvals.isNotEmpty()) {
             val first = firstSection; firstSection = false
-            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion(), first = first, count = waiting.size) }
+            item(key = "section:waiting", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_waiting), listItemMotion(), first = first, count = waiting.size + approvals.size) }
+            items(approvals, key = { "approval:${it.serverId}/${it.approval.key}" }, contentType = { ITEM_SESSION }) { entry ->
+                ApprovalRow(entry, approvalServerBadge(entry.serverId, list), now, listItemMotion()) { onOpenApproval?.invoke(entry) }
+            }
             sessionRows(waiting, null)
         }
         if (running.isNotEmpty()) {
@@ -547,7 +580,7 @@ fun SessionList(
                 if (list.unreachable) stringResource(Res.string.session_server_unreachable) else list.error.orEmpty()
             searchEmpty -> stringResource(Res.string.session_no_match) to null
             filter != SessionFilter.ALL || scope != null -> stringResource(Res.string.session_list_empty) to null
-            layout == SidebarLayout.TIME && list.sessions.any { it.archivedAt != null && it.backendId != NativeBackendId.CHAT } ->
+            layout == SidebarLayout.TIME && list.sessions.any { it.archivedAt != null && it.agent != "chat" } ->
                 stringResource(Res.string.session_all_sessions_archived) to null
             layout == SidebarLayout.TIME -> stringResource(Res.string.session_no_sessions) to null
             list.projects.any { it.archivedAt != null && !it.isQuickChat } -> stringResource(Res.string.session_all_projects_archived) to null
@@ -689,7 +722,7 @@ fun SessionList(
 
                         searching -> listBody(content, hits)
 
-                        content.isEmpty -> item(key = "none", contentType = ITEM_EMPTY) { Column(listItemMotion()) { emptyMessage(false) } }
+                        content.isEmpty && shownApprovals.isEmpty() -> item(key = "none", contentType = ITEM_EMPTY) { Column(listItemMotion()) { emptyMessage(false) } }
 
                         else -> listBody(content, emptyList())
                     }
@@ -1124,6 +1157,8 @@ internal fun SessionRow(
     marked: Boolean = false,
     /** Linked server badge for remote sessions; null for entry server sessions. */
     serverBadge: ServerBadgeInfo? = null,
+    /** The linked server the conversation lives on ("" for the entry server): its Agent names and icons are that server's. */
+    serverId: String = "",
     /** The 任务 this conversation works on (`Session.workItemId`): its status rides on the mark. */
     task: WorkItemSummary? = null,
     modifier: Modifier = Modifier,
@@ -1160,7 +1195,7 @@ internal fun SessionRow(
             else -> colors.accent
         }
         val failure = session.error?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-        val backend = backendName(session.backendId)
+        val backend = riffet.ui.agents.agentName(session.agent, serverId)
         // The plain row is one line: the mark says who, the row's end says how it stands. A second
         // line appears only for what the row cannot otherwise say: the project in a flat list, a failure.
         val plain = LocalInterfaceStyle.current.components.lists.plainObjectMarks
@@ -1186,7 +1221,7 @@ internal fun SessionRow(
                 append(detail)
             }
         }
-        val backendId = session.backendId ?: NativeBackendId.CURSOR
+        val agent = session.agent ?: "cursor"
         val time = relativeTimeLabel(activityAt(session), now)
         val timeStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
         Row(
@@ -1212,10 +1247,10 @@ internal fun SessionRow(
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
         ) {
             if (plain) {
-                SessionMark(session, task, running, cutout = container.compositeOver(page), runningLabel = word.orEmpty())
+                SessionMark(session, task, running, cutout = container.compositeOver(page), runningLabel = word.orEmpty(), serverId = serverId)
             } else AgentAvatar(
-                backendId = backendId.name.lowercase(),
-                tint = avatarTint(backendId, colors),
+                backendId = agent,
+                tint = avatarTint(agent, colors),
                 status = avatarStatus(session.state, failedUnseen),
                 // The colour the status dot is cut out of: the page, or the selected row's fill on it.
                 ring = container.compositeOver(page),
@@ -1235,25 +1270,7 @@ internal fun SessionRow(
                     if (marked) {
                         Icon(RiffetIcons.Bookmark, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp).alignBy { it.measuredHeight })
                     }
-                    if (serverBadge != null) {
-                        val badgeTint = if (serverBadge.offline) colors.danger else colors.fg3
-                        if (serverBadge.multiPeer || serverBadge.offline) {
-                            Text(
-                                text = if (serverBadge.offline) "${serverBadge.alias} · ${L10n.uiText("servers.offline")}" else serverBadge.alias,
-                                style = timeStyle,
-                                color = badgeTint,
-                                maxLines = 1,
-                                modifier = Modifier.alignByBaseline(),
-                            )
-                        } else {
-                            Icon(
-                                RiffetIcons.Link,
-                                contentDescription = serverBadge.name,
-                                tint = badgeTint,
-                                modifier = Modifier.size(13.dp).align(Alignment.CenterVertically),
-                            )
-                        }
-                    }
+                    if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
                     if (unseen) {
                         val unread = stringResource(Res.string.session_filter_unread)
                         Box(Modifier.align(Alignment.CenterVertically).size(metrics.controlInset * 2 / 3).background(if (plain) colors.accent else colors.fg, CircleShape).semantics { contentDescription = unread })
@@ -1275,6 +1292,7 @@ internal fun SessionRow(
         }
         if (menuOpen) SessionActionsSheet(
             session = session,
+            serverId = serverId,
             task = task,
             projectName = projectName,
             now = now,
@@ -1342,13 +1360,13 @@ private fun StatusLine(status: RowStatus?, detail: String?, modifier: Modifier =
  * while running. The list row and the row's action sheet draw the same one.
  */
 @Composable
-internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Boolean, cutout: Color, runningLabel: String) {
+internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Boolean, cutout: Color, runningLabel: String, serverId: String = "") {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
-    val backendId = session.backendId ?: NativeBackendId.CURSOR
+    val agent = session.agent ?: "cursor"
     val markSize = metrics.iconSize + metrics.controlInset / 2
     Box(Modifier.size(markSize)) {
-        AgentMark(backendId.name.lowercase(), size = markSize, tint = avatarTint(backendId, colors))
+        riffet.ui.agents.AgentGlyph(agent, size = markSize, tint = avatarTint(agent, colors), serverId = serverId)
         if (task != null || running) Box(
             Modifier.align(Alignment.BottomEnd)
                 .offset(x = metrics.controlInset / 3 + metrics.hairlineWidth, y = metrics.controlInset / 3 + metrics.hairlineWidth)
@@ -1377,6 +1395,86 @@ private fun avatarStatus(state: SessionState, failedUnseen: Boolean): AvatarStat
  * The avatar's tint, which also colours its disc: the mark's own colour, or a neutral for marks
  * that carry their artwork or have no brand colour (droid takes the foreground).
  */
-private fun avatarTint(backendId: NativeBackendId, colors: RiffetColors): Color =
-    colors.agentMarkTint(backendId.name)?.takeIf { it.isSpecified }
-        ?: if (backendId == NativeBackendId.DROID) colors.fg else colors.fg2
+private fun avatarTint(agent: String, colors: RiffetColors): Color =
+    colors.agentMarkTint(agent)?.takeIf { it.isSpecified }
+        ?: if (agent == "droid") colors.fg else colors.fg2
+
+/** A linked server's mark in a row's title line: its name when there are several peers or it is offline, else the link glyph. */
+@Composable
+private fun RowScope.ServerBadgeMark(badge: ServerBadgeInfo, style: androidx.compose.ui.text.TextStyle) {
+    val colors = LocalRiffetColors.current
+    val tint = if (badge.offline) colors.danger else colors.fg3
+    if (badge.multiPeer || badge.offline) {
+        Text(
+            text = if (badge.offline) "${badge.alias} · ${L10n.uiText("servers.offline")}" else badge.alias,
+            style = style, color = tint, maxLines = 1, modifier = Modifier.alignByBaseline(),
+        )
+    } else {
+        Icon(RiffetIcons.Link, contentDescription = badge.name, tint = tint, modifier = Modifier.size(13.dp).align(Alignment.CenterVertically))
+    }
+}
+
+/** The badge of a linked server's approval, as [serverBadgeFor] draws a linked server's conversation; null for the entry server. */
+private fun approvalServerBadge(serverId: String, list: riffet.ui.state.SessionListState): ServerBadgeInfo? {
+    if (serverId.isEmpty()) return null
+    val server = list.servers.firstOrNull { it.id == serverId } ?: return null
+    val offline = list.linkedStatus[serverId] == riffet.contracts.LinkedServerStatus.OFFLINE || !server.online
+    return ServerBadgeInfo(
+        id = serverId, name = server.name, alias = server.alias?.takeIf { it.isNotBlank() } ?: server.name,
+        label = if (offline) L10n.uiText("servers.offlineLabel", server.name) else server.name,
+        offline = offline, multiPeer = list.servers.count { it.self != true } >= 2,
+    )
+}
+
+private val NoApprovals: kotlinx.coroutines.flow.StateFlow<List<riffet.ui.plugins.ServerApproval>> =
+    kotlinx.coroutines.flow.MutableStateFlow(emptyList())
+
+private val NoPlugins: kotlinx.coroutines.flow.StateFlow<riffet.ui.plugins.PluginDirectoryState> =
+    kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState())
+
+/**
+ * A plugin's approval among the conversations waiting for you: the plugin's mark where a conversation has its Agent's,
+ * the approval's title, then 等待你 and the plugin's name, the time it was asked at the end. It only opens; the
+ * actions are in the approval's page, where the whole text is read first (plugin-clients.md §4.5).
+ */
+@Composable
+private fun ApprovalRow(entry: riffet.ui.plugins.ServerApproval, serverBadge: ServerBadgeInfo?, now: Long, modifier: Modifier, onOpen: () -> Unit) {
+    val approval = entry.approval
+    // The plugin's name and mark come from the server the approval is on.
+    val server = riffet.ui.agents.rememberPluginServer(entry.serverId)
+    val directory by remember(server) { server?.plugins?.state ?: NoPlugins }.collectAsState()
+    LaunchedEffect(server) { server?.plugins?.ensureLoaded() }
+    val plugin = directory.plugins.firstOrNull { it.id == approval.pluginId }
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val typography = LocalRiffetTypography.current
+    val plain = LocalInterfaceStyle.current.components.lists.plainObjectMarks
+    val time = relativeTimeLabel(approval.createdAt, now)
+    val timeStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
+    val source = plugin?.shownTitle ?: approval.pluginLabel()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = metrics.controlInset * 2 / 3)
+            .clip(RowShape)
+            .combinedClickable(role = Role.Button, onClick = onOpen)
+            .heightIn(min = if (plain) metrics.rowSubtitleHeight else RowHeight)
+            .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,
+                vertical = if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+    ) {
+        Box(Modifier.size(metrics.iconSize + metrics.controlInset / 2), contentAlignment = Alignment.Center) {
+            riffet.ui.plugins.PluginMark(plugin, metrics.iconSize, tint = colors.fg2, serverId = entry.serverId)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+                Text(approval.title, style = typography.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).alignByBaseline())
+                if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
+                if (time != null) Text(time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
+            }
+            StatusLine(RowStatus(stringResource(Res.string.session_waiting_for_you), colors.warning), source, Modifier.padding(top = metrics.hairlineWidth * 2))
+        }
+    }
+}

@@ -21,6 +21,7 @@ import riffet.cache.createLocalFiles
 import riffet.cache.createTranscriptIndex
 import riffet.contracts.AgentIds
 import riffet.contracts.LIST_POLL_MS_BACKGROUND
+import riffet.contracts.PluginCapabilities
 import riffet.shared.AppLog
 import riffet.shared.DeviceAppearanceSnapshot
 import riffet.shared.DeviceControl
@@ -33,6 +34,7 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
 import riffet.shared.serverOrigin
+import riffet.ui.plugins.PluginHub
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
@@ -158,6 +160,10 @@ class MacHost(private val secrets: SecretStore) {
     var marks: SessionMarks? = null
         private set
 
+    /** Plugin UI state for the installed server, same lifecycle as [marks] (docs/design/plugin-clients.md §5.1). */
+    var plugins: PluginHub? = null
+        private set
+
     /** True while the installed store belongs to no server: it is empty, never polled, and has no [api]. */
     var detached: Boolean = false
         private set
@@ -258,7 +264,10 @@ class MacHost(private val secrets: SecretStore) {
         // The server withholds quick chats, pi and plugin Agents from clients that do not name the features.
         val next = RiffetConnection(
             ServerTokenStore(secrets, url),
-            config = RiffetClientConfig(features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", AgentIds.PLUGIN_AGENTS_FEATURE)),
+            config = RiffetClientConfig(
+                features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", AgentIds.PLUGIN_AGENTS_FEATURE),
+                pluginCapabilities = PluginCapabilities.MACOS,
+            ),
         )
         connection = next
         val api = next.connect(url)
@@ -274,13 +283,15 @@ class MacHost(private val secrets: SecretStore) {
         presenter = TimelinePresenter(created, child, withOutputs = true)
         val savedMarks = SessionMarks(api, child)
         marks = savedMarks
+        val hub = PluginHub(api, child)
+        plugins = hub
         _store.value = created
         AppLog.log("app", "store installed for $url")
         appearance.install(api) { connection === next && !created.unauthenticated.value }
         device.install(api) { connection === next && !created.unauthenticated.value }
         created.refresh()
         // Always connected: the server pushes list changes and the poll below is the fallback.
-        val pushed = ListsFeed(api, created, child, onMarks = { savedMarks.poll() })
+        val pushed = ListsFeed(api, created, child, onMarks = { savedMarks.poll() }, onPluginEvent = hub::onListsEvent, onPeerRemoved = hub::forget)
         listsFeed = pushed
         feed = child.launch { pushed.run() }
         poll = scope.launch { pollLoop(created, savedMarks) }
@@ -321,6 +332,7 @@ class MacHost(private val secrets: SecretStore) {
         _store.value = null
         presenter = null
         marks = null
+        plugins = null
         storeScope?.cancel()
         storeScope = null
         cache = null
@@ -354,6 +366,8 @@ class MacHost(private val secrets: SecretStore) {
         device.kick()
         listsFeed?.kick()
         pokes.trySend(Unit)
+        // The lists stream replays nothing on reconnect; read what was read before the gap again.
+        plugins?.refreshAll()
     }
 
     /**

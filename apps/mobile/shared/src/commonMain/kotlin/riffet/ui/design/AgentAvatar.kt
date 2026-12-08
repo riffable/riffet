@@ -92,7 +92,7 @@ internal fun AgentAvatar(
         }
         val inner = if (status == AvatarStatus.RUNNING) size - minOf(metrics.controlInset / 2, size * 0.25f) else size
         Box(Modifier.size(inner).background(disc, CircleShape), contentAlignment = Alignment.Center) {
-            AgentMark(backendId, size = size * 0.48f, tint = tint)
+            riffet.ui.agents.AgentGlyph(backendId, size = size * 0.48f, tint = tint)
         }
         val dot = when (status) {
             AvatarStatus.WAITING -> colors.warning

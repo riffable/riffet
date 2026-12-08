@@ -67,6 +67,22 @@ describe('server links', () => {
     expect([...new Set(missing)]).toEqual([]);
   });
 
+  it('serves plugin approvals through a link and denies the rest of their routes', () => {
+    expect(classifyLinkRoute('GET', '/api/plugin-approvals')).toBe('serve');
+    expect(classifyLinkRoute('POST', '/api/plugin-approvals/:pluginId/:id/decide')).toBe('serve');
+    expect(classifyLinkRoute('DELETE', '/api/plugin-approvals/:pluginId/:id')).toBe('deny');
+  });
+
+  it('lists and decides the peer\'s approvals through the link, and keeps its plugin management closed', async () => {
+    const peer = `/api/servers/${b.serverId}`;
+    expect((await a.call(`GET`, `${peer}/plugin-approvals`)).status).toBe(200);
+    // An approval that is not open answers as on the peer itself: the link may decide, so access and policy let it through.
+    const decided = await a.call('POST', `${peer}/plugin-approvals/acme.none/nope/decide`, { actionId: 'ok' });
+    expect([decided.status, decided.body.error?.code]).toEqual([404, 'PLUGIN_APPROVAL_NOT_FOUND']);
+    const managed = await a.call('PATCH', `${peer}/integrations`, {});
+    expect(managed.status).toBe(403);
+  });
+
   it('lists both sides with their directions', async () => {
     const servers = (await a.call<{ servers: Array<{ id: string; self?: boolean; outbound: boolean; inbound: boolean; online: boolean }> }>('GET', '/api/servers')).body.servers;
     expect(servers[0]).toMatchObject({ id: a.serverId, self: true });

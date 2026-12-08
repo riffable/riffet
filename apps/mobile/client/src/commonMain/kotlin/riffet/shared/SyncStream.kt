@@ -108,6 +108,7 @@ class SyncStream(
                         }
                         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
                         header(FeaturesHeader, (config.features + "session-references-v1").distinct().joinToString(","))
+                        pluginCapabilities(config)
                     },
                 ) {
                     val events = incoming.produceIn(this)

@@ -1,6 +1,131 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "页面" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pages" } }
+      }
+    },
+    "侧边面板" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Side panels" } }
+      }
+    },
+    "分享" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sharing" } }
+      }
+    },
+    "机器人" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Bots" } }
+      }
+    },
+    "后台" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Background" } }
+      }
+    },
+    "%@ 过期" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Expires %@" } }
+      }
+    },
+    "插件已停用，在网页上启用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This plugin is off. Turn it on on the web." } }
+      }
+    },
+    "打开%@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open %@" } }
+      }
+    },
+    "打开登录页" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open sign-in page" } }
+      }
+    },
+    "登录" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign in" } }
+      }
+    },
+    "登录没有完成" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign-in did not finish" } }
+      }
+    },
+    "管理插件" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Manage plugin" } }
+      }
+    },
+    "可以使用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ready" } }
+      }
+    },
+    "没有插件" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No plugins" } }
+      }
+    },
+    "清除「%@」？" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear “%@”?" } }
+      }
+    },
+    "剩余 %lld%%" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld%% left" } }
+      }
+    },
+    "搜索插件" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search plugins" } }
+      }
+    },
+    "未启用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Off" } }
+      }
+    },
+    "无法读取插件" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't load plugins" } }
+      }
+    },
+    "无法读取插件页" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't load the plugin page" } }
+      }
+    },
+    "需要处理" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Needs attention" } }
+      }
+    },
+    "需要登录" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sign-in needed" } }
+      }
+    },
+    "验证码已过期" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The code expired" } }
+      }
+    },
+    "已设置" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set" } }
+      }
+    },
+    "这项审批已处理或已过期" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This approval was handled or has expired" } }
+      }
+    },
     "%@同步" : {
       "localizations" : {
         "en" : {

@@ -22,15 +22,15 @@ export class Pages {
   constructor(private readonly port: PagesPort) {}
 
   /** The page as the plugin builds it now. Reading it activates a plugin that waits for a command or a view, as opening a view does. */
-  async page(id: string, locale: string | undefined, kinds: ReadonlySet<PluginPageExtraKind> = new Set(), rawPath?: unknown): Promise<PluginPageResponse> {
+  async page(id: string, locale: string | undefined, kinds: ReadonlySet<PluginPageExtraKind> = new Set(), rawPath?: unknown, subpages = true): Promise<PluginPageResponse> {
     await this.port.loading();
     const entry = this.port.require(id);
     const path = pagePath(rawPath);
-    return { page: pageForClient(await this.readPage(entry, await this.pageProvider(entry), locale, path), kinds, locale) };
+    return { page: pageForClient(await this.readPage(entry, await this.pageProvider(entry), locale, path), kinds, locale, subpages) };
   }
 
   /** One change from the page: a setting saved as `update` saves it, or a button. Answers with the page read again. */
-  async changePage(id: string, input: unknown, kinds: ReadonlySet<PluginPageExtraKind> = new Set()): Promise<PluginPageResponse> {
+  async changePage(id: string, input: unknown, kinds: ReadonlySet<PluginPageExtraKind> = new Set(), subpages = true): Promise<PluginPageResponse> {
     await this.port.loading();
     const entry = this.port.require(id);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new AppError('INVALID_INPUT', 'Expected a page change');
@@ -55,7 +55,7 @@ export class Pages {
         const outcome = await this.port.guarded(entry, async () => provider.set!(context, key, saved));
         this.invalidateModelCatalogs(entry);
         if (outcome && typeof outcome.message === 'string' && outcome.message.trim()) message = this.port.redact(id, outcome.message.slice(0, 400));
-        return this.answer(entry, context, kinds, message);
+        return this.answer(entry, context, kinds, message, subpages);
       }
       let multilineKey: string | undefined;
       // Short text that already fits the single-line rules saves the same way for either field.
@@ -77,18 +77,18 @@ export class Pages {
       this.invalidateModelCatalogs(entry);
       if (outcome && typeof outcome.message === 'string' && outcome.message.trim()) message = this.port.redact(id, outcome.message.slice(0, 400));
     }
-    return this.answer(entry, context, kinds, message);
+    return this.answer(entry, context, kinds, message, subpages);
   }
 
   private invalidateModelCatalogs(entry: Entry): void {
     if (entry.plugin.manifest.contributes?.modelSources?.length || entry.active?.contributions?.modelSources?.length) this.port.invalidateModelCatalogs();
   }
 
-  private async answer(entry: Entry, context: { locale: string; path?: string }, kinds: ReadonlySet<PluginPageExtraKind>, message: string | undefined): Promise<PluginPageResponse> {
+  private async answer(entry: Entry, context: { locale: string; path?: string }, kinds: ReadonlySet<PluginPageExtraKind>, message: string | undefined, subpages: boolean): Promise<PluginPageResponse> {
     // A change may have turned the plugin off (a setting its detection reads): the page is then not there to read.
     const now = entry.active?.contributions?.page;
     if (!now) throw new AppError('INTEGRATION_DISABLED', 'This plugin is off', 409);
-    return { page: pageForClient(await this.readPage(entry, now, context.locale, context.path), kinds, context.locale), ...(message ? { message } : {}) };
+    return { page: pageForClient(await this.readPage(entry, now, context.locale, context.path), kinds, context.locale, subpages), ...(message ? { message } : {}) };
   }
 
   /** The README for `locale`: `README.<tag>.md`, else `README.md`, in the package's directory. Never runs the plugin. */

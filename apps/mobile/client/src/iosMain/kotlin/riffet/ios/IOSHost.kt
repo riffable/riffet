@@ -39,9 +39,12 @@ import riffet.shared.createDeviceTokenStore
 import riffet.shared.PairingPayload
 import riffet.shared.PairedServer
 import kotlinx.coroutines.runBlocking
+import riffet.contracts.AgentIds
+import riffet.contracts.PluginCapabilities
 import riffet.ui.composer.DictationController
 import riffet.ui.composer.DictationMicrophone
 import riffet.ui.composer.createIosOutboxStore
+import riffet.ui.plugins.PluginHub
 import riffet.ui.state.SessionStore
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
@@ -57,10 +60,17 @@ class IOSHost {
     private val scope = MainScope() + failures
     internal val tokens = createDeviceTokenStore()
     internal val appearance = ForegroundAppearance(scope, "ios")
-    internal val clientConfig = RiffetClientConfig(features = listOf("quick-chat", "pi-agent", "antigravity-agent", riffet.contracts.SERVER_LINKS_FEATURE))
+    internal val clientConfig = RiffetClientConfig(
+        features = listOf("quick-chat", "pi-agent", "antigravity-agent", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
+        pluginCapabilities = PluginCapabilities.IOS,
+    )
 
     private val _store = MutableStateFlow<SessionStore?>(null)
     val store: StateFlow<SessionStore?> = _store.asStateFlow()
+
+    /** Plugin UI state for the installed server, same lifecycle as [store] (docs/design/plugin-clients.md §5.1). */
+    private val _plugins = MutableStateFlow<PluginHub?>(null)
+    val plugins: StateFlow<PluginHub?> = _plugins.asStateFlow()
 
     private var storeScope: CoroutineScope? = null
     private var cache: ListCache? = null
@@ -106,6 +116,7 @@ class IOSHost {
                 _store.value?.reachability?.resumed()
                 _store.value?.wake()
                 poke()
+                _plugins.value?.refreshAll()
                 _store.value?.let { startPoll(it) }
             } else {
                 poll?.cancel()
@@ -247,6 +258,7 @@ class IOSHost {
             }
         }
         presenter = TimelinePresenter(created, child)
+        _plugins.value = PluginHub(api, child)
         _store.value = created
         appearance.install(api) { !created.unauthenticated.value }
         AppLog.log("app", "store installed for ${api.baseUrl}")
@@ -262,6 +274,7 @@ class IOSHost {
         val finalWrite = _store.value?.captureFinalFlush()
         _store.value?.clear()
         _store.value = null
+        _plugins.value = null
         presenter = null
         storeScope?.cancel()
         storeScope = null
@@ -322,7 +335,11 @@ class IOSHost {
         val api = api ?: return
         // The lists stream lives exactly as long as the poll: in front only, and then the poll is the fallback.
         poll = scope.launch {
-            val listsFeed = ListsFeed(api, store, this)
+            val listsFeed = ListsFeed(
+                api, store, this,
+                onPluginEvent = { serverId, event -> _plugins.value?.onListsEvent(serverId, event) },
+                onPeerRemoved = { serverId -> _plugins.value?.forget(serverId) },
+            )
             feed = listsFeed
             val stream = launch { listsFeed.run() }
             try {
@@ -384,6 +401,8 @@ class IOSHost {
         feed?.kick()
         appearance.kick()
         poke()
+        // The lists stream replays nothing on reconnect; read what was read before the gap again.
+        _plugins.value?.refreshAll()
     }
 }
 

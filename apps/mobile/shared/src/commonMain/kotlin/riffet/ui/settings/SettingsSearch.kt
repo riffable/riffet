@@ -64,6 +64,7 @@ private val sectionAliases = mapOf(
     SettingsSection.DIAGNOSTICS to "diagnostics logs environment benchmark zhenduan rizhi huanjing",
     SettingsSection.ABOUT to "about version license guanyu banben xukezheng",
     SettingsSection.EXTENSIONS to "extensions plugin skill mcp hook rules kuozhan chajian jineng guize",
+    SettingsSection.PLUGINS to "plugins plugin pages approvals sign in chajian shenpi denglu",
     SettingsSection.DEVICES to "phone control capabilities devices device control accessibility permissions clipboard 能力与设备 控制 nengli yu shebei shouji kongzhi wuzhangai quanxian jiantieban nlysb sjkz",
 )
 

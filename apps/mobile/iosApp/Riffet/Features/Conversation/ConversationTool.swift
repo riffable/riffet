@@ -456,7 +456,6 @@ struct ConversationSubagentPage: View {
     private var current: SubagentPresentation? { page?.toolCallId == toolCallID ? page : nil }
     private var transcript: SubagentTranscript? { current?.transcript ?? workbench.subagents.first { $0.toolCallId == toolCallID }?.transcript }
     private var running: Bool { transcript?.running?.boolValue == true }
-    private var backend: NativeBackendId { workbench.selected?.backendId ?? .cursor }
     private var items: [any TimelineItem] { current?.items ?? [] }
     private var olderPageKey: String? {
         historyPrefetch.next(firstKey: current?.grouping.rows.first?.key, canLoad: current?.hasBefore == true
@@ -551,7 +550,7 @@ struct ConversationSubagentPage: View {
                                                      scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, readingAbove: false, root: workbench.projectRoot(projectID))
         for entry in entries {
             append(entry.id, revision: ConversationRenderPlan.revision(entry, speed: nil), top: entry.topSpacing,
-                   ConversationEntryView(entry: entry, workbench: workbench, projectID: projectID, backend: backend, parentItems: items) { process, open in
+                   ConversationEntryView(entry: entry, workbench: workbench, projectID: projectID, parentItems: items) { process, open in
                 followsTail = false; processExpansion[process.key] = !open
             })
         }

@@ -1918,6 +1918,14 @@ describe('app route surface after ACP removal', () => {
     expect((await call('PATCH', '/api/settings', { defaultMode: 'plan' })).statusCode).toBe(503);
   });
 
+  it('merges Agent defaults per Agent: saving one keeps the others', async () => {
+    const codex = { profileId: 'local', model: 'codex-model' };
+    const plugin = { model: 'plugin-model' };
+    const { call, settings } = await boot({ nativeBackendDefaults: { codex, 'acme.agent': plugin } as never });
+    expect((await call('PATCH', '/api/settings', { nativeBackendDefaults: { codex: { ...codex, model: 'next' } } })).statusCode).toBe(200);
+    expect(settings.getSettings().nativeBackendDefaults).toMatchObject({ codex: { model: 'next' }, 'acme.agent': plugin });
+  });
+
   it('applies approval defaults to new sessions, permits overrides and restores the backend default when cleared', async () => {
     const codex = { profileId: 'local', model: 'codex-model', mode: 'agent' };
     const cursor = { profileId: 'default', approval: 'allowlist' };

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugins_title">插件</string>
+    <string name="plugins_empty_title">没有插件</string>
+    <string name="plugins_empty">插件在 Web 上安装</string>
+    <string name="plugin_status_attention">需要处理</string>
+    <string name="plugin_status_unavailable">不可用</string>
+    <string name="plugin_requires">需要「%1$s」</string>
+    <string name="plugin_open_view">打开%1$s</string>
+    <string name="plugin_manage">管理插件</string>
+    <string name="plugin_secret_set">已设置</string>
+    <string name="plugin_secret_clear">清除</string>
+    <string name="plugin_meter_left">剩余 %1$s</string>
+    <string name="plugin_copied">已复制</string>
+    <string name="plugin_flow_waiting">等待授权</string>
+    <string name="plugin_flow_expired">验证码已过期</string>
+    <string name="plugin_flow_open">去授权</string>
+    <string name="plugin_approval_done">已处理</string>
+    <string name="plugin_approval_gone">已处理或已过期</string>
+    <string name="plugin_group_agents">Agent</string>
+    <string name="plugin_group_models">模型提供商</string>
+    <string name="plugin_group_pages">页面</string>
+    <string name="plugin_group_panels">侧边面板</string>
+    <string name="plugin_group_sessions">会话</string>
+    <string name="plugin_group_share">分享</string>
+    <string name="plugin_group_bots">机器人</string>
+    <string name="plugin_group_appearance">外观</string>
+    <string name="plugin_group_background">后台</string>
+</resources>

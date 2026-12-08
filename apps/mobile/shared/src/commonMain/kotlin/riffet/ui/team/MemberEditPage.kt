@@ -140,7 +140,7 @@ internal fun MemberEditPage(
                         scope = AgentMemberScope(scopeKind, projectIds = if (scopeKind == "project") listOfNotNull(project?.id) else null),
                         sessionMode = mode,
                         target = AgentMemberTarget(
-                            backendId = AgentIds.wire(config.backendId),
+                            backendId = config.agent,
                             profileId = config.profileId,
                             model = config.model.takeIf { it.isNotBlank() },
                         ),
@@ -223,7 +223,7 @@ internal fun MemberEditPage(
             GroupRow(
                 title = stringResource(Res.string.team_agent_model),
                 subtitle = homeConfigSummary(config),
-                trailing = { AgentMark(config.backendId.name.lowercase(), size = metrics.iconSize, tint = colors.agentMarkTint(config.backendId.name.lowercase())?.takeIf { it.isSpecified } ?: colors.fg2) },
+                trailing = { riffet.ui.agents.AgentGlyph(config.agent, size = metrics.iconSize) },
                 chevron = true,
                 enabled = !busy && catalogProject != null,
                 onClick = { modelSheet = true },

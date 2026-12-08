@@ -7,6 +7,7 @@ import { AppError, requireString } from '../errors.js';
 import { requireProjectVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { readParams, resolveParams } from '../tasks/service.js';
+import { clientCapabilities, commandResultForClient } from './client-capabilities.js';
 import type { PluginRegistry } from './registry.js';
 
 // Plugin commands (docs/design/plugin-system.md §4.3). A command is declared in a manifest, run by its id
@@ -318,7 +319,11 @@ export function registerCommandRoutes(app: FastifyInstance, deps: Pick<RouteDeps
         writeEvent('delta', { delta, ...(title !== undefined ? { title } : {}) });
       } : undefined;
       try {
-        const result = await commands.run(request.params.id, request.params.name, request.body, request.headers, controller.signal, onTextDelta ? { onTextDelta } : undefined);
+        const ran = await commands.run(request.params.id, request.params.name, request.body, request.headers, controller.signal, onTextDelta ? { onTextDelta } : undefined);
+        // What the client can act on: the remembered result stays as the plugin gave it, so a repeat from another client is judged on its own.
+        const caps = clientCapabilities(request.headers, request.query);
+        const declared = caps && ran.kind === 'open' && ran.view !== undefined ? (await plugins.descriptors()).flatMap(item => item.declared?.views ?? []) : [];
+        const result = commandResultForClient(ran, caps, id => declared.find(view => view.id === id));
         if (!hijacked) return result;
         writeEvent('result', result);
         reply.raw.end();
