@@ -1,3 +1,4 @@
+import type { NativeSteerSubmission } from './types.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendId, NativeInteraction, NativeInteractionResponse,
   NativeInteractionResult, NativeRunConfig, NativeRunInput, NativeStopRequest, Project,
@@ -161,7 +162,7 @@ export async function sendRun(deps: DispatchDeps, session: Session, run: Run, co
   return outcome;
 }
 
-export async function steerRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }> {
+export async function steerRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
   if (!run.native || run.native.intent !== 'steer' || !run.native.nativeSessionId || !run.native.nativeTurnId) {
     throw new AppError('STEER_REJECTED', 'An in-flight instruction requires its original turn target.', 409);
   }
@@ -174,7 +175,7 @@ export async function steerRun(deps: DispatchDeps, session: Session, run: Run, c
     session, project: deps.store.getProject(session.projectId), profile,
     commandId: run.commandId, runId: run.id, sourceText: run.native.input.text, input: deps.prepareContextInput ? await deps.prepareContextInput(run) : run.native.input, config: run.native.config,
     target: { nativeSessionId: run.native.nativeSessionId, turnId: run.native.nativeTurnId },
-    commitDispatchFence,
+    commitDispatchFence, beforeWrite,
   });
   deps.watches.ensureWatch(session, driver, profile);
   deps.watches.scheduleWatchRelease(session.id);
@@ -194,8 +195,14 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       binding.nativeSessionId !== run.native.nativeSessionId || binding.nativeTurnId !== run.native.nativeTurnId
     )) throw new AppError('STEER_TARGET_CHANGED', 'The target turn changed before delivery.', 409);
     if (binding.nativeSessionId && binding.nativeSessionId !== session.nativeSessionId) deps.host.setNativeSessionId(session.id, binding.nativeSessionId);
+    const fencedSteerFallback = !run.native.intent && run.native.inputReleaseProofRequired;
+    if (fencedSteerFallback && (binding.terminalId !== run.native.terminalId || binding.terminalEpoch !== run.native.terminalEpoch
+      || binding.nativeSessionId !== run.native.nativeSessionId)) {
+      throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
+    }
     const changed = deps.store.transitionNativeRun(runId, ['preparing'], {
       delivery: 'dispatching', stage: 'input', backendId: expectedBackend,
+      ...(fencedSteerFallback ? { nativeTurnId: undefined, previousTurnIds: undefined, nativeInputBoundary: undefined, inputReleaseProofRequired: undefined } : {}),
       ...(binding.nativeTurnId ? { nativeTurnId: binding.nativeTurnId } : {}),
       ...(binding.ownerRunId ? { ownerRunId: binding.ownerRunId } : {}),
       ...(binding.terminalId ? { terminalId: binding.terminalId } : session.terminalId ? { terminalId: session.terminalId } : {}),
@@ -204,6 +211,7 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       ...(binding.baselineSequence !== undefined ? { baselineSequence: deps.journalBaseline(session.id) ?? binding.baselineSequence } : {}),
       ...(binding.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
       ...(binding.nativeInputBoundary !== undefined ? { nativeInputBoundary: binding.nativeInputBoundary } : {}),
+      ...(binding.inputReleaseProofRequired ? { inputReleaseProofRequired: true as const } : {}),
       ...(binding.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
       ...(binding.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
       timings: { ...run.native.timings, dispatchAt: Date.now() },

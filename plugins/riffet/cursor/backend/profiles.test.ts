@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cursorChatsKey, shareCursorChats } from './profiles.js';
+import { cursorChatsKey, cursorNativeSteerEnabled, shareCursorChats } from './profiles.js';
 
 const roots: string[] = [];
 afterEach(() => { while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true }); });
@@ -17,6 +17,19 @@ function chat(configDir: string, workspace: string, id: string, body = id): void
   mkdirSync(join(configDir, 'chats', workspace, id), { recursive: true });
   writeFileSync(join(configDir, 'chats', workspace, id, 'store.db'), body);
 }
+
+it('opts in only the profile IDs enabled in valid private plugin settings', () => {
+  const { gateway } = dirs();
+  mkdirSync(gateway);
+  const settings = join(gateway, 'native-steer.json');
+  expect(cursorNativeSteerEnabled(gateway, 'gateway')).toBe(false);
+  writeFileSync(settings, JSON.stringify({ nativeSteer: { gateway: true, default: false } }));
+  expect(cursorNativeSteerEnabled(gateway, 'gateway')).toBe(true);
+  expect(cursorNativeSteerEnabled(gateway, 'default')).toBe(false);
+  expect(cursorNativeSteerEnabled(gateway, 'unconfigured')).toBe(false);
+  writeFileSync(settings, JSON.stringify({ nativeSteer: { gateway: true, other: 'true' } }));
+  expect(cursorNativeSteerEnabled(gateway, 'gateway')).toBe(false);
+});
 
 describe('shareCursorChats', () => {
   it('moves a gateway profile’s conversations into the login’s chats and links them back', () => {

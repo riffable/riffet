@@ -86,6 +86,8 @@ export interface NativeDispatchBinding {
   renderedText?: string;
   /** Opaque native entry boundary, persisted with the no-replay fence before provider input. */
   nativeInputBoundary?: string;
+  /** See NativeRunDetails.inputReleaseProofRequired. */
+  inputReleaseProofRequired?: true;
   /** See `NativeRunDetails.slashCommand`; omit to let the text decide. */
   slashCommand?: boolean;
   resolvedConfig?: NativeRunConfig;
@@ -305,6 +307,8 @@ export interface NativeTranscriptHost {
   /** The provider's data may have changed: the conversation is read again soon, if anything follows it. */
   wake(sessionId: string): void;
 }
+
+export type NativeSteerSubmission = void | { deferred: true; submitted?: never } | { submitted: true; deferred?: never };
 
 export interface NativeBackendSendRequest {
   session: Session;
@@ -734,7 +738,7 @@ export interface NativeBackendDriver {
   /** `settled`: the driver carried the message out itself and no native turn follows; its run completes now. */
   send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }>;
   /** Append to exactly this active turn; never starts a turn or falls back to a queued send. */
-  steer?(host: NativeBackendHost, request: NativeBackendSendRequest & { target: NativeTurnTarget }): Promise<void | { deferred: true }>;
+  steer?(host: NativeBackendHost, request: NativeBackendSendRequest & { target: NativeTurnTarget }): Promise<NativeSteerSubmission>;
   /**
    * Synchronous notice before the session lock: release a send's receipt wait so Stop can acquire
    * the lock. Must not write to the terminal, claim a stop, or start a runtime.
@@ -742,6 +746,7 @@ export interface NativeBackendDriver {
   requestInterrupt?(host: NativeBackendHost, session: Session): void;
   /** Read-only proof that this exact input cannot still run from a native queue or composer. */
   canReleaseInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
+  withdrawUnconfirmedInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run, beforeWrite: () => void): Promise<boolean>;
   /** Stronger proof for automatic release: a different, later native turn completed and the input cannot still run. */
   canReleaseAfterLaterTurn?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
   interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Omit<NativeInterruptOptions, 'checkTarget'> & { beforeWrite?: (allowEnded?: boolean) => void }): Promise<NativeInterruptOutcome | void>;

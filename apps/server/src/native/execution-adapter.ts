@@ -1,3 +1,4 @@
+import type { NativeSteerSubmission } from '../backends/types.js';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -393,10 +394,10 @@ export class ExecutionAdapter {
    * Inject one steer into the live turn. `beforeSend` runs only after the backend has accepted
    * the capability, so a refused steer does not subscribe and launch a cold runtime.
    */
-  async steerTurn(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeSend?: () => void): Promise<{ deferred: true } | void> {
+  async steerTurn(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeSend?: () => void, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
     if (!this.native.steerRun || !await this.native.supportsSteer?.(session)) throw new AppError('STEER_UNSUPPORTED', 'This backend does not support steering', 409);
     beforeSend?.();
-    return this.native.steerRun(session, run, commitDispatchFence);
+    return this.native.steerRun(session, run, commitDispatchFence, beforeWrite);
   }
 
   async endConfirmedTurn(sessionId: string, turnId: string, outcome: NativeInterruptOutcome): Promise<void> {

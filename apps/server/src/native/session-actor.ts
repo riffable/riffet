@@ -16,7 +16,8 @@ import {
   releaseEndedSteers, watchDeliveries, type ActorObservationDeps,
 } from './actor-observations.js';
 import {
-  awaitingLaterTurn, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn, retractRun,
+  awaitingLaterTurn, awaitingFencedSteer, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery,
+  releaseAfterLaterTurn, releaseFencedSteer, retractRun,
   type ActorControlDeps, type StopAccepted,
 } from './actor-interrupt.js';
 import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
@@ -126,6 +127,8 @@ export class SessionActor {
   private idleQueued = false;
   private releaseCheck: Promise<void> | undefined;
   private lastReleaseProbe: { key: string; checkedAt: number; attempts: number } | undefined;
+  private steerEvidenceVersion = 0;
+  private fencedSteerProbe?: { runId: string; version: number };
   private lastStatusIdle = false;
   private checkRunStop?: () => void;
   private shuttingDown = false;
@@ -229,6 +232,7 @@ export class SessionActor {
 
   kick(): void {
     this.lastReleaseProbe = undefined;
+    this.steerEvidenceVersion++;
     this.step();
   }
   /**
@@ -327,6 +331,7 @@ export class SessionActor {
     if (!this.attached()) { this.clearTimer(); return; }
     runs = this.store.listUnfinishedNativeRuns(this.sessionId);
     const dispatch = !this.mailbox.pending && this.shouldDispatch(runs);
+    if (!this.mailbox.pending && !dispatch) this.maybeReleaseFencedSteer(runs);
     const releaseAt = !this.mailbox.pending && !dispatch ? this.maybeReleaseAfterLaterTurn(runs) : undefined;
     this.scheduleTimer(runs, checkedAt, releaseAt);
     const phase = this.phase(runs);
@@ -343,6 +348,20 @@ export class SessionActor {
       if (evictNow) this.host.onIdle(this.sessionId, this);
       else this.deferIdle();
     }
+  }
+
+  private maybeReleaseFencedSteer(runs: readonly Run[]): void {
+    if (!this.native.canReleaseInput || this.releaseCheck || this.worker || this.steerTasks.size || this.stopping()
+      || this.interruptionTask || this.recoveryActive || !idleForRecovery(this.readStatus(this.sessionId))) return;
+    const run = runs.find(awaitingFencedSteer);
+    if (!run) { this.fencedSteerProbe = undefined; return; }
+    const version = this.steerEvidenceVersion;
+    if (this.fencedSteerProbe?.runId === run.id && this.fencedSteerProbe.version === version) return;
+    this.fencedSteerProbe = { runId: run.id, version };
+    const task = this.runtime.withSession(this.sessionId, () => releaseFencedSteer(this.ctrlDeps, this.sessionId, run.id), { detached: true })
+      .then(released => { if (released) this.step(); }, () => undefined)
+      .finally(() => { if (this.releaseCheck === task) this.releaseCheck = undefined; this.settle(); });
+    this.releaseCheck = task;
   }
 
   /** Start a check, or return the deadline of a bounded retry for a transient provider read failure. */
@@ -610,6 +629,11 @@ export class SessionActor {
           message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
       }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
     } else if (delivery === 'preparing') {
+      if (code === 'NATIVE_STEER_FALLBACK_UNPROVEN' && run.native?.inputReleaseProofRequired) {
+        this.store.transitionNativeRun(runId, ['preparing'], { intent: 'steer', delivery: 'uncertain', stage: 'steer_confirmation' },
+          { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
+        return;
+      }
       if (code === 'NATIVE_STOP_TARGET_CHANGED' && options.now && options.expectedStop) {
         const { promotedAt: _promoted, ...timings } = run.native?.timings ?? {};
         this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'queued', stage: undefined, timings }, { state: 'queued', error: undefined });
@@ -687,7 +711,7 @@ export class SessionActor {
           const changed = this.store.transitionNativeRun(runId, ['preparing'], { ...binding, delivery: 'dispatching', stage: 'steer_input', timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() } });
           if (!changed) throw new AppError('RUN_CANCELLED', 'The steer message was cancelled', 409);
           return changed;
-        }, () => this.ensureObserver());
+        }, () => this.ensureObserver(), check);
         const delivered = this.store.getRun(runId);
         if (result?.deferred) {
           this.store.transitionNativeRun(runId, ['preparing'], { stage: 'steer_waiting_boundary' });
@@ -696,7 +720,7 @@ export class SessionActor {
         if (delivered.native!.delivery === 'preparing') throw new AppError('STEER_REJECTED', 'The backend has not accepted the steer message', 409);
         this.store.transitionNativeRun(runId, [delivered.native!.delivery], {
           ...(delivered.native!.delivery === 'dispatching' ? { delivery: 'input_sent' as const, stage: 'steer_confirmation' } : {}),
-          timings: { ...delivered.native!.timings, inputSentAt: now(), providerAcceptedAt: now() },
+          timings: { ...delivered.native!.timings, inputSentAt: now(), ...(result?.submitted ? {} : { providerAcceptedAt: now() }) },
         });
         const snapshot = await this.native.snapshot(sessionId).catch(() => undefined);
         if (snapshot) this.observe(sessionId, { type: 'events', events: snapshot.events });
@@ -717,7 +741,7 @@ export class SessionActor {
             });
           }
         } else if (!['observed', 'failed', 'cancelled'].includes(delivery)) {
-          const definite = code !== undefined && ['STEER_TARGET_CHANGED', 'STEER_REJECTED', 'STEER_UNSUPPORTED', 'RUN_CANCELLED'].includes(code);
+          const definite = !failed.native!.inputReleaseProofRequired && code !== undefined && ['STEER_TARGET_CHANGED', 'STEER_REJECTED', 'STEER_UNSUPPORTED', 'RUN_CANCELLED'].includes(code);
           if (definite) this.pendingSteerOutcomes.delete(runId);
           this.store.transitionNativeRun(runId, [delivery], { delivery: definite ? 'failed' : 'uncertain', stage: definite ? 'steer_rejected' : 'steer_confirmation',
             diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 1000), stage: failed.native?.stage, at: new Date().toISOString() },
@@ -733,6 +757,7 @@ export class SessionActor {
   }
 
   private apply(sessionId: string, message: DispatchObservation): void {
+    this.steerEvidenceVersion++;
     if (message.type === 'events' && message.events.some(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
       this.lastReleaseProbe = undefined;
       if (!this.interruptionTask) {

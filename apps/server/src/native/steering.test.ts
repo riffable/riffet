@@ -11,6 +11,7 @@ import type { NativeMessageBody, RouteDeps } from '../routes/deps.js';
 import { StatsLedger } from '../stats/ledger.js';
 import { Store } from '../store.js';
 import { NativeDispatcher, type DispatchObservation } from './dispatch.js';
+import { readStopReceipt } from './stop-receipt.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`): the dispatcher reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
@@ -32,7 +33,7 @@ function harness(options: { idleReconcileMs?: number; confirmationMs?: number } 
   let corrections: ((sessionId: string, message: DispatchObservation) => void) | undefined;
   const events: NativeWorkbenchEvent[] = [];
   let status: NativeStatus = { phase: 'busy', activeTurn: { ...target, ownerRunId: owner.id } };
-  let mode: 'echo' | 'silent' | 'reject' | 'unknown' | 'expire' | 'deferred' = 'echo';
+  let mode: 'echo' | 'silent' | 'reject' | 'unknown' | 'expire' | 'deferred' | 'terminal' = 'echo';
   const deferredFences = new Map<string, () => void>();
   let supported = true, missingAttachment = false;
   const emit = (event: NativeWorkbenchEvent) => {
@@ -47,20 +48,25 @@ function harness(options: { idleReconcileMs?: number; confirmationMs?: number } 
     type: 'user_message_chunk', data: { commandId: run.commandId, content: { text: run.prompt } }, createdAt: new Date().toISOString() });
   const native = {
     assertAvailable: () => undefined,
+    capabilities: async () => ({ supportsInterrupt: true, supportsTargetedStop: true }),
     traits: (backendId: string) => ({ codex: CODEX_TRAITS, cursor: CURSOR_TRAITS, claude: CLAUDE_TRAITS } as Record<string, object>)[backendId] ?? {},
     status: () => status,
     supportsSteer: vi.fn(async () => supported),
     subscribe: vi.fn((_id: string, fn: typeof listener) => { listener = fn; return () => { listener = undefined; }; }),
     subscribeCorrections: vi.fn((fn: typeof corrections) => { corrections = fn; return () => { corrections = undefined; }; }),
     snapshot: vi.fn(async () => ({ status, nativeSessionId: target.nativeSessionId, events: [...events] })),
+    canReleaseInput: vi.fn(async () => false),
+    withdrawUnconfirmedInput: vi.fn(async (_session: Session, _run: Run, _beforeWrite: () => void) => false),
     interrupt: vi.fn(async () => undefined),
-    sendRun: vi.fn(async () => undefined),
+    sendRun: vi.fn(async (_session: Session, _run: Run, _fence: (binding?: NativeDispatchBinding) => Run) => undefined),
     observeTranscripts: vi.fn(() => () => undefined),
     steerRun: vi.fn(async (_session: Session, run: Run, fence: (binding?: NativeDispatchBinding) => Run) => {
-      const commit = () => fence({ backendId: 'codex', nativeSessionId: target.nativeSessionId, nativeTurnId: target.turnId, ownerRunId: owner.id, baselineSequence: events.length, renderedText: run.prompt, resolvedConfig: config });
+      const commit = () => fence({ backendId: 'codex', nativeSessionId: target.nativeSessionId, nativeTurnId: target.turnId, ownerRunId: owner.id, baselineSequence: events.length, renderedText: run.prompt, resolvedConfig: config,
+        ...(mode === 'terminal' ? { nativeInputBoundary: 'test', inputReleaseProofRequired: true } : {}), });
       if (mode === 'deferred') { deferredFences.set(run.commandId, commit); return { deferred: true as const }; }
       if (mode === 'expire') status = { phase: 'idle' };
       commit();
+      if (mode === 'terminal') return { submitted: true as const };
       if (mode === 'reject') throw new AppError('STEER_TARGET_CHANGED', 'turn ended', 409);
       if (mode === 'unknown') throw new Error('connection lost after write');
       if (mode === 'echo') user(run);
@@ -85,7 +91,7 @@ function harness(options: { idleReconcileMs?: number; confirmationMs?: number } 
     return { text: body.text.trim(), attachmentIds: body.attachments?.map(item => item.id!) ?? [], context: body.context?.map(item => ({ path: item.path!, ...(item.line ? { line: item.line } : {}) })) ?? [] };
   });
   // These messages name no other conversation: references pass straight through.
-  const contextReferences = { requireFeature: () => undefined, validateSources: () => undefined, prepare: async () => [], commit: <T>(_recipient: string, _prepared: unknown, action: (snapshots: never[]) => T) => action([]) };
+  const contextReferences = { requireFeature: () => undefined, validateSources: () => undefined, prepare: async () => [], finishInterrupt: () => undefined, commit: <T>(_recipient: string, _prepared: unknown, action: (snapshots: never[]) => T) => action([]) };
   registerNativeRoutes(app, { store, dispatch, nativeBackends: native, sessionCommands: new SessionCommands(), readNativeInput, contextReferences } as unknown as RouteDeps);
   const submit = (commandId = 'steer-1', extra: object = {}) => app.inject({ method: 'POST', url: `/api/sessions/${session.id}/native/steer`, payload: { commandId, text: 'focus on login', target, ...extra } });
   const acceptSteer = (commandId: string) => store.acceptNativeRun(session.id, commandId, input('focus on login'), config, undefined, { target, ownerRunId: owner.id });
@@ -586,4 +592,187 @@ describe('native steering through HTTP and durable dispatch', () => {
       native: { delivery: 'observed', stage: 'executing', nativeMessageId: 'native_input_receipt:deferred-timeout' },
     });
   });
+});
+
+describe('fenced terminal steer delivery', () => {
+  for (const phase of ['dispatching', 'input_sent'] as const) {
+    it(`holds a ${phase} attempt across restart and binds only its exact next-turn receipt`, async () => {
+      const h = harness();
+      h.setMode('terminal');
+      const accepted = (await h.submit()).json<Run>();
+      expect(accepted.native).toMatchObject({ delivery: 'input_sent', stage: 'steer_confirmation' });
+      expect(accepted.native?.timings?.providerAcceptedAt).toBeUndefined();
+      const next = h.store.acceptNativeRun(h.session.id, 'ordinary', input('ordinary'), config);
+      if (phase === 'dispatching') h.store.transitionNativeRun(accepted.id, ['input_sent'], { delivery: phase });
+      h.finish();
+      h.store.recoverInterruptedRuns();
+      const restarted = h.store.getRun(accepted.id);
+      expect(restarted.native).toMatchObject({ intent: 'steer', delivery: 'uncertain' });
+      expect(restarted.native?.queueReleasedAt).toBeUndefined();
+      expect(h.store.getRun(next.id).native?.delivery).toBe('queued');
+      expect(h.native.sendRun).not.toHaveBeenCalled();
+      expect((await h.submit()).json<Run>().id).toBe(accepted.id);
+      expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+
+      h.setStatus({ phase: 'busy', activeTurn: { nativeSessionId: h.target.nativeSessionId, turnId: 'new-turn' } });
+      const event = {
+        sequence: 999, sessionId: h.session.id, nativeId: 'blob:steer', nativeTurnId: 'new-turn',
+        runId: accepted.id, type: 'native_input_receipt', createdAt: new Date().toISOString(),
+        data: { receiptKind: 'fenced_steer', commandId: accepted.commandId, nativeSessionId: h.target.nativeSessionId,
+          targetTurnId: h.target.turnId, fallback: true },
+      };
+      h.emit({ ...event, data: { ...event.data, targetTurnId: 'wrong-turn' } });
+      expect(h.store.getRun(accepted.id).native?.delivery).toBe('uncertain');
+      h.emit(event);
+      h.emit(event);
+      expect(h.store.getRun(accepted.id).native).toMatchObject({
+        delivery: 'observed', stage: 'steer_fallback', nativeTurnId: 'new-turn', nativeMessageId: 'blob:steer',
+        timings: { fallbackAt: expect.any(Number) },
+      });
+      expect(h.store.getRun(accepted.id).native?.intent).toBeUndefined();
+      expect(h.store.getRun(accepted.id).native?.timings?.providerAcceptedAt).toBeUndefined();
+      expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+      expect(h.native.sendRun).not.toHaveBeenCalled();
+    });
+  }
+});
+
+it.each(['replace', 'send-now'] as const)('keeps %s queued when a pending terminal steer has already moved the stop target', async operation => {
+  const h = harness();
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  expect(steer.native?.delivery).toBe('input_sent');
+  h.setStatus({ phase: 'busy', activeTurn: { nativeSessionId: h.target.nativeSessionId, turnId: 'cli-new' } });
+  const path = `/api/sessions/${h.session.id}/native`;
+  const stop = { requestId: 'stop-request', ...h.target };
+  const response = operation === 'replace'
+    ? await h.app.inject({ method: 'POST', url: `${path}/interrupt-and-send?delivery=stream`,
+      payload: { commandId: 'replacement', text: 'next request', stop } })
+    : await h.app.inject({ method: 'POST',
+      url: `${path}/runs/${h.store.acceptNativeRun(h.session.id, 'replacement', input('next request'), config).id}/send-now?delivery=stream`, payload: { stop } });
+  expect(response.statusCode, response.body).toBe(202);
+  await vi.waitFor(() => expect(h.store.findRunByCommand(h.session.id, 'replacement')).toMatchObject({
+    state: 'queued', native: { delivery: 'queued', stage: 'interrupt_followup' },
+  }));
+  expect(h.native.interrupt).not.toHaveBeenCalled();
+  expect(h.native.sendRun).not.toHaveBeenCalled();
+  expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+});
+
+it('releases a fenced input only after the backend proves it absent, preserving the original draft', async () => {
+  const h = harness();
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  h.finish();
+  h.store.recoverInterruptedRuns();
+  const path = `/api/sessions/${h.session.id}/native/runs/${steer.id}/resolve`;
+  const next = h.store.acceptNativeRun(h.session.id, 'after-recovery', input('next request'), config);
+  const release = () => h.app.inject({ method: 'POST', url: path, payload: { outcome: 'continue', queuedRunIds: [next.id] } });
+  expect((await release()).statusCode).toBe(409);
+  expect(h.store.getRun(steer.id).native?.delivery).toBe('uncertain');
+  h.native.canReleaseInput.mockResolvedValue(true);
+  const checked = await release();
+  expect(checked.statusCode, checked.body).toBe(200);
+  expect(checked.json()).toMatchObject({ id: steer.id, state: 'failed', prompt: steer.prompt,
+    native: { delivery: 'failed', stage: 'steer_rejected', queueReleasedAt: expect.any(String) } });
+  expect((await release()).json<Run>().id).toBe(steer.id);
+  expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+});
+
+it('automatically queues a proven empty terminal steer in the existing fallback position', async () => {
+  const h = harness();
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  h.store.acceptNativeRun(h.session.id, 'other', input('next request'), config);
+  h.finish('run_cancelled');
+  await vi.waitFor(() => expect(h.native.canReleaseInput).toHaveBeenCalled());
+  expect(h.store.getRun(steer.id).native?.delivery).toBe('uncertain');
+  expect(h.native.sendRun).not.toHaveBeenCalled();
+
+  h.native.sendRun.mockImplementationOnce(async (_session, _run, fence) => { fence(); return undefined; });
+  h.native.canReleaseInput.mockResolvedValue(true);
+  h.setStatus({ phase: 'idle' });
+  await vi.waitFor(() => expect(h.native.sendRun).toHaveBeenCalled());
+  expect(h.native.sendRun.mock.calls[0]?.[1].id).toBe(steer.id);
+  expect(h.store.getRun(steer.id).native?.timings?.fallbackAt).toBeDefined();
+  expect(h.native.sendRun.mock.calls.filter(([, run]) => run.id === steer.id)).toHaveLength(1);
+  expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+});
+
+it('binds a late driver receipt after proof and the rejected fallback write to the original Run', async () => {
+  const h = harness();
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  const writes = vi.fn();
+  h.native.canReleaseInput.mockResolvedValueOnce(true);
+  h.native.sendRun.mockImplementationOnce(async () => {
+    throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'A new blob arrived before the fallback write');
+  });
+  h.native.sendRun.mockImplementation(async () => { writes(); });
+  h.finish();
+  await vi.waitFor(() => {
+    expect(h.native.sendRun).toHaveBeenCalledTimes(1);
+    expect(h.store.getRun(steer.id).native).toMatchObject({ intent: 'steer', delivery: 'uncertain', timings: { fallbackAt: expect.any(Number) } });
+  });
+  const event = {
+    sequence: 999, sessionId: h.session.id, nativeId: 'blob:late', nativeTurnId: 'late-new', runId: steer.id,
+    type: 'native_input_receipt', createdAt: new Date().toISOString(), data: { receiptKind: 'fenced_steer',
+      commandId: steer.commandId, nativeSessionId: h.target.nativeSessionId, targetTurnId: h.target.turnId, fallback: true, afterSafeRelease: true },
+  };
+  h.emit(event); h.emit(event);
+  expect(h.store.getRun(steer.id).native).toMatchObject({ delivery: 'observed', stage: 'steer_fallback', nativeTurnId: 'late-new', nativeMessageId: 'blob:late' });
+  expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it('requires separate empty-input evidence after a driver withdraws the staged input', async () => {
+  const h = harness();
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  const withdrawn = vi.fn();
+  h.native.withdrawUnconfirmedInput.mockImplementationOnce(async (_session, run, beforeWrite) => {
+    expect(run.id).toBe(steer.id);
+    beforeWrite();
+    withdrawn();
+    return true;
+  });
+  h.finish();
+  await vi.waitFor(() => expect(h.native.canReleaseInput).toHaveBeenCalledTimes(2));
+  expect(h.store.getRun(steer.id).native?.delivery).toBe('uncertain');
+  expect(h.native.sendRun).not.toHaveBeenCalled();
+  h.native.canReleaseInput.mockResolvedValue(true);
+  h.setStatus({ phase: 'idle' });
+  await vi.waitFor(() => expect(h.native.sendRun).toHaveBeenCalledTimes(1));
+  expect(withdrawn).toHaveBeenCalledTimes(1);
+  expect(h.native.steerRun).toHaveBeenCalledTimes(1);
+  expect(h.store.getRun(steer.id).native?.timings?.fallbackAt).toBeDefined();
+});
+
+it('keeps the unbound replacement and fallback out of the late settlement of their original stop', async () => {
+  const h = harness();
+  h.native.traits = () => ({});
+  h.setMode('terminal');
+  const steer = (await h.submit()).json<Run>();
+  const stop = { ...h.target, requestId: 'late-stop' };
+  h.native.interrupt.mockRejectedValueOnce(new AppError('CLI_INTERRUPT_TIMEOUT', 'The original stop timed out', 409));
+  const accepted = await h.app.inject({ method: 'POST', url: `/api/sessions/${h.session.id}/native/interrupt-and-send?delivery=stream`,
+    payload: { commandId: 'replacement', text: 'replacement task', stop } });
+  expect(accepted.statusCode).toBe(202);
+  await vi.waitFor(() => expect(readStopReceipt(h.store, h.session.id, stop)?.result).toBe('unconfirmed'));
+
+  const replacement = h.store.findRunByCommand(h.session.id, 'replacement')!;
+  h.store.transitionNativeRun(replacement.id, ['queued'], {
+    delivery: 'dispatching', stage: 'input', nativeSessionId: h.target.nativeSessionId,
+  });
+  h.store.transitionNativeRun(steer.id, ['input_sent', 'uncertain'], {
+    intent: undefined, delivery: 'dispatching', stage: 'input', nativeTurnId: undefined,
+    inputReleaseProofRequired: undefined, nativeInputBoundary: undefined, timings: { fallbackAt: Date.now() },
+  });
+  h.setStatus({ phase: 'idle' });
+  h.emit({ sequence: 999, type: 'run_cancelled', sessionId: h.session.id, nativeTurnId: h.target.turnId,
+    nativeId: 'old-stop-end', createdAt: new Date().toISOString(), data: { nativeSessionId: h.target.nativeSessionId } });
+  await vi.waitFor(() => expect(readStopReceipt(h.store, h.session.id, stop)?.result).toBe('stopped'));
+  expect(h.store.getRun(replacement.id).native).toMatchObject({ delivery: 'dispatching', stage: 'input' });
+  expect(h.store.getRun(steer.id).native).toMatchObject({ delivery: 'dispatching', stage: 'input' });
+  expect(h.native.interrupt).toHaveBeenCalledTimes(1);
 });

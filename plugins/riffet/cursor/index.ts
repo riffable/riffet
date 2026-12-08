@@ -3,6 +3,7 @@
 
 import { basename, dirname } from 'node:path';
 import { PLUGIN_API_VERSION, type DoctorCheck, type Plugin, type PluginHost } from '@riffet/plugin-api';
+import { cursorNativeSteerEnabled } from './backend/profiles.js';
 import { awakeClock } from '@riffet/plugin-api/kit';
 import { CursorBackend } from './backend.js';
 import { cursorDoctorChecks } from './backend/doctor.js';
@@ -60,7 +61,9 @@ export const cursor: Plugin = {
   },
   detect,
   async activate(host) {
-    const backend = new CursorBackend({ stateDir: legacyStateRoot(await host.stateDir()), profiles: () => host.agentProfiles?.('cursor') ?? [], clock: awakeClock() });
+    const pluginDir = await host.stateDir();
+    const backend = new CursorBackend({ stateDir: legacyStateRoot(pluginDir), profiles: () => host.agentProfiles?.('cursor') ?? [],
+      nativeSteerEnabled: profileId => cursorNativeSteerEnabled(pluginDir, profileId), clock: awakeClock() });
     return {
       agentBackends: [backend],
       services: { usage: backend.usageService },

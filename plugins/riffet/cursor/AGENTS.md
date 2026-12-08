@@ -19,6 +19,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 - `backend.ts#CursorBackend`：插件 `AgentBackend` 驱动入口与生命周期装配。
 - `native/service.ts`：终端观测轮询与主协调器；输入提交在 `native/input-delivery.ts#writePrompt`，中断在 `native/interrupt.ts`，配置切换在 `native/config-switch.ts`，回合证据在 `native/turn-evidence.ts`，聊天归属扫描在 `native/chat-discovery.ts`。
+- `native/follow-ups.ts` 读托盘逐项。`native/steer-surface.ts` 提供独立的入托盘、提升 commit 边与 dry-run。回放在 `fixtures/frames/`。
 - `native/chat-store.ts`：Cursor 本地 SQLite（`store.db`）protobuf 解码与转录映射。
 - `backend/transcript-source.ts`：车道级增量读取与历史回填。
 
@@ -34,6 +35,10 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
 - 发消息前用当前聊天和终端租约的 `TerminalSurfaceFrame` 判断能否发送。已确认的空输入栏返回 `null`。已连接的终端画面未知时暂缓投递，持续 8 秒后提示打开终端。识别恢复后自动唤醒队列。
 - 停止区分实际中断、回合已经结束、撤回输入栏草稿。确认中断后立即调用 `onConfirmed`，再清理输入栏。回合已结束时只报告有证据的结局。
+- Cursor `2026.12.02-5c6ebdc` 经网关提供商的双 Enter 可在长 shell 和纯文本中保持原请求。shell 可转后台，stdout 可能在后续任务通知回到模型。末尾的 `enter steer` 帧可能落后于旧回合结束，CLI 可把托盘项发成普通新请求。原生投递默认关闭。在 `<state-dir>/plugin-data/riffet.cursor/native-steer.json` 保存 `{"nativeSteer":{"<提供商 ID>":true}}` 可为该提供商开启，键使用实际提供商 ID，值必须是布尔值。试用过早期版本时，移除 `native-backend-profiles.json` 中临时加入的 `nativeSteer` 字段。结算、队列栅栏和限制见 [STEER](../../../docs/STEER.md#2026-12-08-cursor-原生-steer-分期裁定)。
+- 走屏前要求空主输入框、空托盘、无审批或编辑，按键前重采帧。停止及终端绑定由调用方核对。用户直接附着 tmux 的输入不经过终端服务租约，后续投递必须根据原生结局确认，栅栏之后不能补 Enter 或改走 hook。
+- 已粘贴且尚未尝试首个 Enter 时，只有精确匹配的本次空托盘草稿才能走 `clear-draft`。`2026.12.02-5c6ebdc` 的 `Ctrl+U` 一次清一行，双行必须再核对剩余的精确前缀。CLI 空闲、主输入框和托盘都空、SQLite 无候选后，服务端才把原 Run 排为下一条，并在普通写入栅栏前复核。
+- 确认停止后，Cursor 有时把旧请求的 assistant 步骤留在 SQLite root。可用同请求已持久化的停止或取消结局核对它。已验证构建的空闲终端可用 Esc 撤回精确匹配的单个未提升项，重新取得空输入证据后走普通 fallback，替换消息优先。标记为 `steering` 的项上的 Esc 提示与实际行为不符，继续占住队列。实测与夹具见 [停止后撤回未提升的托盘项](../../../docs/STEER.md#停止后撤回未提升的托盘项)。
 
 ## 排障
 

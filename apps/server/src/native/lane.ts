@@ -49,7 +49,7 @@ const IN_FLIGHT = new Set(['preparing', 'dispatching', 'input_sent', 'observed',
  * connection lost).
  */
 export function steerTurnEnded(run: Run, status: NativeStatus | undefined, settled?: (run: Run) => boolean): boolean {
-  if (run.native?.intent !== 'steer') return false;
+  if (run.native?.intent !== 'steer' || run.native.inputReleaseProofRequired) return false;
   if (run.native.stage === 'steer_stopped') return true;
   if (status) {
     const active = status.activeTurn;
@@ -61,7 +61,12 @@ export function steerTurnEnded(run: Run, status: NativeStatus | undefined, settl
 
 /** An unconfirmed delivery holds the conversation: what the CLI may still be running must not be raced. */
 export function holdsUnconfirmed(run: Run, status: NativeStatus | undefined, settled?: (run: Run) => boolean): boolean {
-  return run.native?.delivery === 'uncertain' && !run.native.queueReleasedAt && !steerTurnEnded(run, status, settled);
+  const native = run.native;
+  if (!native || native.queueReleasedAt) return false;
+  if (native.intent === 'steer' && native.inputReleaseProofRequired) {
+    return native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain';
+  }
+  return native.delivery === 'uncertain' && !steerTurnEnded(run, status, settled);
 }
 
 /** The queued message that starts first: a stop's follow-up, then a steer sent on as a message, then the oldest. */

@@ -224,7 +224,7 @@ export class Store {
       getSettings: () => this.getSettings(),
       updateRun: (id, patch) => this.updateRun(id, patch),
       transitionNativeRun: (id, expectedDelivery, nativePatch, runPatch) => this.transitionNativeRun(id, expectedDelivery, nativePatch, runPatch),
-      requeueSteer: id => this.requeueSteer(id),
+      requeueSteer: (id, options) => this.requeueSteer(id, options),
       isSteerTargetTurnEnded: run => this.isSteerTargetTurnEnded(run),
       createNativeSubmission: (clientSessionId, sessionInput, commandId, input, contextSnapshots, options) => this.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots, options),
       normalizeNativeInput,
@@ -765,7 +765,7 @@ export class Store {
   steerQueuedNativeRun(sessionId: string, sourceRunId: string, commandId: string, target: NativeTurnTarget, config: NativeRunConfig, ownerRunId?: string): IdentifiedRun {
     return runsApi.steerQueuedNativeRun(this.port, sessionId, sourceRunId, commandId, target, config, ownerRunId);
   }
-  requeueSteer(id: string): IdentifiedRun | undefined { return runsApi.requeueSteer(this.port, id); }
+  requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined { return runsApi.requeueSteer(this.port, id, options); }
   getRun(id: string): IdentifiedRun { return runsApi.getRun(this.port, id); }
   previousRunId(sessionId: string, runId: string): string | undefined { return runsApi.previousRunId(this.port, sessionId, runId); }
   findRunByCommand(sessionId: string, commandId: string): IdentifiedRun | undefined { return runsApi.findRunByCommand(this.port, sessionId, commandId); }

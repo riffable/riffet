@@ -17,6 +17,8 @@ export interface StopReceipt {
   attempted?: boolean;
   targetRunId?: string;
   replacementRunId?: string;
+  /** The accepted replacement waits for a fenced terminal steer even if the stop target has moved. */
+  replacementWaitsForSteer?: boolean;
   promotedRunId?: string;
   previousStage?: string;
   result?: NativeStopState['state'];

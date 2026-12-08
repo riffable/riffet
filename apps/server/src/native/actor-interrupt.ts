@@ -98,6 +98,45 @@ export function idleForRecovery(status: NativeStatus | undefined): boolean {
     && (!status.connection || status.connection.state === 'connected'));
 }
 
+export function awaitingFencedSteer(run: Run): boolean {
+  const native = run.native;
+  return Boolean(native?.intent === 'steer' && native.inputReleaseProofRequired
+    && !native.nativeMessageId && !native.queueReleasedAt && ['input_sent', 'uncertain'].includes(native.delivery));
+}
+
+/** Uses the existing manual proof, then follows the hook's before-write rejection path. */
+export async function releaseFencedSteer(deps: ActorControlDeps, sessionId: string, runId: string): Promise<boolean> {
+  const permitted = (session: Session, run: Run) => {
+    const terminal = session.terminalId ? deps.store.findTerminal(session.terminalId) : undefined;
+    return !deps.isClosed() && !deps.getRecoveryActive() && !deps.getInterruptionTask() && !pendingStopWrite(deps.store, sessionId)
+      && awaitingFencedSteer(run) && mayReleaseInput(deps, session, run, deps.readStatus(sessionId))
+      && (!run.native?.terminalId || terminal?.id === run.native.terminalId && terminal.epoch === run.native.terminalEpoch);
+  };
+  const session = deps.store.getSession(sessionId);
+  let run = recoveryRun(deps.store, sessionId, runId);
+  if (run.native?.delivery === 'input_sent' && awaitingFencedSteer(run) && idleForRecovery(deps.readStatus(sessionId))) {
+    run = deps.store.transitionNativeRun(runId, ['input_sent'], { delivery: 'uncertain', stage: 'steer_confirmation' },
+      { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') }) ?? run;
+  }
+  const stillPending = () => {
+    const latest = recoveryRun(deps.store, sessionId, runId);
+    return latest.native?.nativeInputBoundary === run.native?.nativeInputBoundary
+      && permitted(deps.store.getSession(sessionId), latest);
+  };
+  if (!stillPending()) return false;
+  if (!await deps.native.canReleaseInput?.(session, run)) {
+    if (!stillPending() || !await deps.native.withdrawUnconfirmedInput?.(session, run, () => {
+      if (!stillPending()) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The staged input can no longer be safely withdrawn', 409);
+    })) return false;
+    if (!stillPending() || !await deps.native.canReleaseInput?.(session, run)) return false;
+  }
+  if (!stillPending()) return false;
+  if (!deps.store.requeueSteer(runId, { provenInputEmpty: true })) return false;
+  deps.pendingSteerOutcomes.delete(runId);
+  deps.nextAttempt.delete(runId);
+  return true;
+}
+
 export function awaitingLaterTurn(run: Run): boolean {
   const native = run.native;
   return Boolean(native && native.delivery === 'uncertain' && !native.intent && !native.queueReleasedAt
@@ -178,7 +217,14 @@ export async function continueRecovery(deps: ActorControlDeps, sessionId: string
       if (checked.run.native?.queueReleasedAt) return checked.run;
       if (!checked.canContinue) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The original input cannot yet be safely released', 409);
       if (JSON.stringify(checked.queuedRunIds) !== JSON.stringify(expectedQueuedRunIds)) throw new AppError('NATIVE_QUEUE_CHANGED', 'The queued messages changed; review them before continuing', 409);
-      const delivery = checked.run.native!.delivery;
+      const native = checked.run.native!;
+      const delivery = native.delivery;
+      if (native.intent === 'steer' && native.inputReleaseProofRequired) {
+        return deps.store.transitionNativeRun(runId, ['uncertain'], {
+          delivery: 'failed', stage: 'steer_rejected', queueReleasedAt: new Date().toISOString(),
+        }, { state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: 'steer' }) })
+          ?? recoveryRun(deps.store, sessionId, runId);
+      }
       return deps.store.transitionNativeRun(runId, [delivery], { queueReleasedAt: new Date().toISOString(),
         ...(checked.run.native?.stage === 'stop_unconfirmed' ? { stage: delivery === 'observed' ? 'executing' : 'confirmation' } : {}),
       })
@@ -369,6 +415,9 @@ function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest, 
     if (stop.terminalId !== undefined && native.terminalId !== undefined && native.terminalId !== stop.terminalId) return false;
     if (stop.turnId === undefined) return true;
     if (turnChain(run).includes(stop.turnId)) return true;
+    // A fallback gets a new provider turn. A replay of the old stop cannot infer that it stopped
+    // the new send while the fallback is still waiting for its turn identity.
+    if (!native.intent && native.timings?.fallbackAt !== undefined) return false;
     if (!native.nativeTurnId && (native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain')) {
       return !(native.delivery === 'uncertain' && isSlashCommand(native));
     }
@@ -429,6 +478,13 @@ async function recoverStop(deps: ActorControlDeps, sessionId: string, receipt: S
   }
   const session = deps.store.getSession(sessionId);
   const targets = stopTargets(deps.store, sessionId, receipt.request, runId);
+  if (turnIds.length) {
+    const originalTargets = new Set(receipt.targets?.map(([id]) => id));
+    for (const id of targets.keys()) {
+      // An unbound input can be inferred only from the Runs present when the Stop was accepted.
+      if (!originalTargets.has(id) && !turnChain(deps.store.getRun(id)).some(turnId => turnIds.includes(turnId))) targets.delete(id);
+    }
+  }
   const original = (receipt.targets ?? []).map(([id]) => deps.store.getRun(id))
     .find(run => !run.native?.queueReleasedAt && run.native?.nativeSessionId === receipt.request.nativeSessionId
       && (runId ? run.id === runId : turnIds.some(turnId => turnChain(run).includes(turnId))
@@ -468,6 +524,15 @@ function completedResult(outcome?: NativeInterruptOutcome, fallback: 'stopped' |
   return outcome?.kind === 'input_retracted' || outcome?.kind === 'already_ended' ? outcome.kind : fallback;
 }
 
+function pendingFencedSteer(store: Store, sessionId: string, stop?: NativeStopRequest): boolean {
+  return store.listUnfinishedNativeRuns(sessionId).some(run => {
+    const native = run.native;
+    return native?.intent === 'steer' && !native.nativeMessageId && !native.queueReleasedAt
+      && native.inputReleaseProofRequired && (!stop || native.nativeSessionId === stop.nativeSessionId
+        && Boolean(stop.turnId && (native.nativeTurnId === stop.turnId || native.previousTurnIds?.includes(stop.turnId))));
+  });
+}
+
 function rejectStreamedStop(deps: ActorControlDeps, sessionId: string, receipt: StopReceipt, error: unknown): void {
   const code = error instanceof AppError ? error.code : undefined;
   const rejected = Boolean(code && (STOP_DEFINITE_REJECTIONS.has(code) || code === 'CLI_INTERACTION_REQUIRED'));
@@ -482,7 +547,9 @@ function rejectStreamedStop(deps: ActorControlDeps, sessionId: string, receipt: 
     if (receipt.replacementRunId && (rejected || !needsStopJournal(receipt.outcome))) {
       const replacement = deps.store.getRun(receipt.replacementRunId);
       if (replacement.state === 'queued' && replacement.native?.delivery === 'queued') {
-        if (receipt.promotedRunId) {
+        if (receipt.replacementWaitsForSteer) {
+          deps.store.transitionNativeRun(replacement.id, ['queued'], { stage: 'interrupt_followup' });
+        } else if (receipt.promotedRunId) {
           const { promotedAt: _promoted, ...timings } = replacement.native.timings ?? {};
           deps.store.transitionNativeRun(replacement.id, ['queued'], { stage: receipt.previousStage, timings });
         } else {
@@ -523,7 +590,9 @@ function acceptPendingStop(
       ...(originalRun ? { targetRunId: originalRun.id } : {}),
       ...(queueOnly ? { queueOnly } : {}),
       ...(replacementFingerprint ? { replacementFingerprint } : {}),
-      ...(replacement ? { replacementRunId: replacement.id, previousStage } : {}),
+      ...(replacement ? { replacementRunId: replacement.id, previousStage,
+        ...(stop && pendingFencedSteer(store, sessionId, stop) ? { replacementWaitsForSteer: true } : {}),
+      } : {}),
       ...(promotedRunId ? { promotedRunId } : {}),
       ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
     };
@@ -599,7 +668,12 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
   if (receipt && deps.getRecoveryActive()) return Promise.reject(new AppError('NATIVE_RECOVERY_BUSY', 'A recovery action is already running', 409));
   if (!receipt) {
     try {
-      if (stop) assertStopTarget(deps, sessionId, stop, targetRunId);
+      if (stop) {
+        // Accept the replacement independently of an old stop target when a fenced input
+        // still holds this queue. The actual stop below still revalidates the original turn.
+        if (submit && onAccepted && pendingFencedSteer(deps.store, sessionId, stop)) assertStopBinding(deps.store, sessionId, stop);
+        else assertStopTarget(deps, sessionId, stop, targetRunId);
+      }
       if (onAccepted && stop && !stop.turnId && !submit
         && deps.store.listUnfinishedNativeRuns(sessionId).some(run => run.native && !run.native.intent && !run.native.queueReleasedAt
           && ['preparing', 'dispatching', 'input_sent'].includes(run.native.delivery))) throw runStopUnconfirmed();
@@ -795,7 +869,11 @@ async function performInterrupt(deps: ActorControlDeps, sessionId: string, submi
   const activeTurnId = activeBefore && (!session.nativeSessionId || activeBefore.nativeSessionId === session.nativeSessionId)
     ? activeBefore.turnId : undefined;
   let accepted: Run | undefined;
-  if (submit && !deps.draining()) {
+  // A driver can still consume a fenced input after its target ends.
+  const pendingSteer = () => pendingFencedSteer(deps.store, sessionId);
+  const waitForSteer = pendingSteer();
+  if (submit && waitForSteer) accepted = acceptFollowUp(deps.store, submit, promotedRunId);
+  if (submit && !waitForSteer && !deps.draining()) {
     const replacement = await deps.adapter.replaceTurn({
       session,
       ...(stop ? { expectedStop: stop } : {}),
@@ -804,6 +882,10 @@ async function performInterrupt(deps: ActorControlDeps, sessionId: string, submi
       readStatus: (id) => deps.readStatus(id),
       claim: () => {
         if (stop) assertStopTarget(deps, sessionId, stop);
+        if (pendingSteer()) {
+          accepted = acceptFollowUp(deps.store, submit, promotedRunId);
+          return undefined;
+        }
         onAttempt?.();
         const run = acceptFollowUp(deps.store, submit, promotedRunId);
         accepted = run;
@@ -859,7 +941,7 @@ async function performInterrupt(deps: ActorControlDeps, sessionId: string, submi
   };
   onAttempt?.();
   const outcome = await deps.adapter.stopTurn(session, {
-    clearPrompt: Boolean(submit), hasTargets: targets.size > 0,
+    clearPrompt: Boolean(submit) && !pendingSteer(), hasTargets: targets.size > 0,
     ...(onConfirmed ? { onConfirmed: (confirmed: NativeInterruptOutcome) => onConfirmed(stopEvidence(confirmed)) } : {}),
     ...(stop && targetedStop ? { expectedStop: stop } : {}),
     ...(runId ? { checkTarget: (status, allowEnded) => assertRunStopTarget(deps.store, sessionId, runId, status, allowEnded) } : {}),
@@ -918,7 +1000,7 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
     if (!preparing && run.native?.intent === 'steer' && !run.native.nativeMessageId) {
       deps.store.transitionNativeRun(run.id, allowed, {
         delivery: 'uncertain', stage: 'steer_stopped',
-        queueReleasedAt: run.native.queueReleasedAt ?? new Date().toISOString(),
+        ...(!run.native.inputReleaseProofRequired ? { queueReleasedAt: run.native.queueReleasedAt ?? new Date().toISOString() } : {}),
         timings: { ...run.native.timings, interruptedAt: now() },
       }, { state: 'interrupted', ...(run.error ? { error: run.error, errorRef: run.errorRef } : runFailure('RUN_STEER_UNCONFIRMED')) });
       continue;

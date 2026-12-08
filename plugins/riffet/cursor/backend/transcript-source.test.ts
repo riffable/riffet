@@ -1,11 +1,15 @@
+import type { AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatReader, TranscriptMapper, type ChatMessage } from '../native/chat-store.js';
 import { digestIds } from '../native/transcript.js';
+import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { submitCursorTerminalSteer } from './terminal-steer.js';
+import type { CursorLive } from '../native/live.js';
 import { FakeLaneWriter, FakeLanes, pullLane } from '../testing/fake-lane-writer.js';
 import { assertUnchanged, checkSession, rowsOf, runIngestContract, snapshot, visibleLanes, type IngestContractFixture } from '../testing/ingest-checks.js';
 import type { CursorLiveStep } from '../native/live.js';
@@ -924,4 +928,123 @@ describe('Cursor transcript source', () => {
     expect(tailSteer).toBeDefined();
     expect((tailSteer!.payload as { nativeAliases?: string[] }).nativeAliases).not.toContain('request:req-1');
   });
+});
+
+describe('native tray receipt from the Cursor checkpoint', () => {
+  it.each(['same', 'continued', 'fallback', 'late', 'duplicate', 'rewritten', 'unreadable', 'stopped-pending'] as const)('claims %s only with exact evidence after the saved prefix', async kind => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-steer-store-'));
+    dirs.push(dir);
+    const chatId = 'chat-1';
+    const primary = ask('Original message', 'request-original');
+    const pending = kind === 'stopped-pending' ? call('old-tool', 'Shell', { command: 'sleep 30' }) : undefined;
+    writeChat(dir, chatId, { messages: [primary], pending });
+    const reader = new ChatReader(join(dir, chatId, 'store.db'));
+    const ids = reader.snapshot()!.messageIds;
+    reader.close();
+    const run: AgentRunRef = { id: 'steer-run', sessionId: 'session', commandId: 'steer-command',
+      nativeSessionId: chatId, nativeTurnId: kind === 'continued' ? 'request-resumed' : 'request-original',
+      ...(kind === 'continued' ? { previousTurnIds: ['request-original'] } : {}), intent: 'steer', state: 'interrupted',
+      delivery: 'uncertain', renderedText: 'Do this instead',
+      ...(kind === 'late' ? { intent: undefined, state: 'queued', delivery: 'queued', fallbackAt: 100 } : {}),
+      nativeInputBoundary: 'cursor-steer-v1:1:' + digestIds(ids),
+    };
+    const { lanes, writer: w } = openLanes();
+    const makeSource = () => new CursorTranscriptSource({ chatId: () => chatId, chatsDir: () => dir,
+      terminalSteers: async () => [run],
+    });
+    const start = makeSource();
+    await pullLane(start, w, new AbortController().signal);
+    expect(start.canReleaseTerminalSteer(run)).toBe(!pending);
+    expect(start.canReleaseTerminalSteer(run, true)).toBe(true);
+    const same = kind === 'same' || kind === 'continued';
+    const appended = ask(run.renderedText!, same ? 'request-original' : 'request-next');
+    if (same) appended.providerOptions!.cursor!.turnSteer = true;
+    writeChat(dir, chatId, { pending, messages: [
+      kind === 'rewritten' ? ask('Different prefix', 'request-original') : primary,
+      appended, ...(kind === 'duplicate' ? [ask(run.renderedText!, 'request-other')] : []),
+      kind === 'unreadable' ? { role: 'user' } as ChatMessage : say('Changed.'),
+    ] });
+    // Restart both the reader and its in-memory correlation state. The journal cursor persists.
+    const restarted = makeSource();
+    await pullLane(restarted, w, new AbortController().signal);
+    const receipts = rowsOf(lanes).filter(row => row.kind === 'native_input_receipt');
+    if (kind === 'duplicate' || kind === 'rewritten' || kind === 'unreadable') {
+      expect(receipts).toHaveLength(0);
+    } else {
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]).toMatchObject({ turnId: same ? 'request-original' : 'request-next',
+        payload: { data: { commandId: run.commandId, receiptKind: 'fenced_steer', fallback: !same,
+          ...(kind === 'late' ? { afterSafeRelease: true } : {}) } },
+      });
+    }
+    expect(restarted.canReleaseTerminalSteer(run)).toBe(false);
+    expect(restarted.canReleaseTerminalSteer(run, true)).toBe(false);
+  });
+});
+
+describe('fenced writes through the Cursor tray', () => {
+  it.each(['unsupported', 'foreign', 'paste-error', 'target-changed', 'before-first-key', 'foreign-during-clear', 'normal'] as const)(
+    '%s commits and writes at most once per edge', async scenario => {
+      const dir = mkdtempSync(join(tmpdir(), 'cursor-steer-pty-'));
+      dirs.push(dir);
+      const target = { nativeSessionId: 'chat-1', turnId: 'turn-1' };
+      writeChat(dir, target.nativeSessionId, { messages: [] });
+      const afterPaste = scenario === 'before-first-key' || scenario === 'foreign-during-clear';
+      const fixture = JSON.parse(readFileSync(new URL(
+        `../fixtures/frames/2026.12.02-5c6ebdc/transitions/${afterPaste ? 'steer-clear-busy' : 'long-tool'}.json`, import.meta.url,
+      ), 'utf8')) as { cliVersion: string; frames: Array<TerminalSurfaceFrame & { rawLines: string[] }>; inputs: Array<{ paste?: string }> };
+      const indices = scenario === 'foreign' ? [1] : scenario === 'before-first-key' ? [0, 0, 1, 1, 1, 2, 2]
+        : scenario === 'foreign-during-clear' ? [0, 0, 1, 1, 0] : [0, 0, 0, 1, 1, 1, 2, 3, 3, 3, 4, 4];
+      let frameIndex = 0, changed = false;
+      const fence = vi.fn(async () => {});
+      const keys = vi.fn(async (press: string[]) => {
+        expect(fence).toHaveBeenCalledOnce();
+        expect(press).toEqual(afterPaste ? ['C-u'] : ['Enter']);
+        if (scenario === 'target-changed') changed = true;
+      });
+      const paste = vi.fn(async (_text: string, submit: boolean) => {
+        expect(fence).toHaveBeenCalledOnce();
+        expect(submit).toBe(false);
+        if (scenario === 'paste-error') throw new Error('PTY write failed after the fence');
+        if (afterPaste) changed = true;
+      });
+      const build = scenario === 'unsupported' ? '2026.12.02-deadbee' : fixture.cliVersion;
+      const live = { writerPid: () => 1, read: () => ({
+        build, turn: changed ? 'another-turn' : target.turnId, turnEnds: true, at: '', step: 'step', sealed: false, parts: [],
+      }) } as unknown as CursorLive;
+      const host = {
+        view: { session: () => ({ terminalId: 'terminal', nativeSessionId: target.nativeSessionId }) },
+        runs: { find: async () => [{ id: 'run' }] },
+        transcript: { wake: vi.fn() },
+        terminals: {
+          get: async () => ({ id: 'terminal', epoch: 0, state: 'running' }),
+          panePid: async () => 1,
+          interact: async (_id: string, use: (control: {
+            surfaceFrame(): Promise<TerminalSurfaceFrame | undefined>; keys: typeof keys; paste: typeof paste;
+          }) => unknown) => use({
+            keys, paste,
+            async surfaceFrame() {
+              const i = frameIndex++;
+              const f = fixture.frames[indices[i]!];
+              if (!f) return undefined;
+              return { ...f, terminalId: 'terminal', paneId: '%0', epoch: 0,
+                frameId: i + 1, capturedAt: i * 80, grid: decodeSurfaceGrid(f.rawLines, { cols: f.cols, rows: f.rows, styled: true }),
+              };
+            },
+          }),
+        },
+        commitDispatchFence: fence,
+      } as unknown as AgentHost;
+      const request = { context: { session: { id: 'session', terminalId: 'terminal' } }, target, runId: 'run',
+        beforeWrite: () => {} } as Parameters<typeof submitCursorTerminalSteer>[1];
+      const submit = submitCursorTerminalSteer(host, request, fixture.inputs[0]!.paste!, join(dir, target.nativeSessionId, 'store.db'), live);
+      const preflightOnly = scenario === 'unsupported' || scenario === 'foreign';
+      if (scenario === 'paste-error') await expect(submit).rejects.toThrow('PTY write failed after the fence');
+      else if (afterPaste) await expect(submit).rejects.toThrow('Cursor request ended or changed');
+      else expect(await submit).toEqual(preflightOnly ? undefined : { state: 'submitted' });
+      expect(fence).toHaveBeenCalledTimes(preflightOnly ? 0 : 1);
+      expect(paste).toHaveBeenCalledTimes(preflightOnly ? 0 : 1);
+      expect(keys).toHaveBeenCalledTimes(scenario === 'normal' ? 2 : scenario === 'target-changed' || scenario === 'before-first-key' ? 1 : 0);
+    },
+  );
 });

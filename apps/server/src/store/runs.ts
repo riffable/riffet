@@ -124,12 +124,14 @@ export function steerQueuedNativeRun(port: StorePort, sessionId: string, sourceR
   });
 }
 
-export function requeueSteer(port: StorePort, id: string): IdentifiedRun | undefined {
+export function requeueSteer(port: StorePort, id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined {
   return port.transaction(() => {
     const native = port.getRun(id).native;
     if (native?.intent !== 'steer') return undefined;
-    return transitionNativeRun(port, id, ['queued', 'preparing'], {
-      intent: undefined, nativeTurnId: undefined, ownerRunId: undefined, renderedText: undefined, diagnostic: undefined,
+    if (options && (!native.inputReleaseProofRequired || native.nativeMessageId || native.queueReleasedAt)) return undefined;
+    return transitionNativeRun(port, id, options ? ['uncertain'] : ['queued', 'preparing'], {
+      intent: undefined, ownerRunId: undefined, diagnostic: undefined,
+      ...(!options ? { nativeTurnId: undefined, renderedText: undefined } : {}),
       delivery: 'queued', stage: 'steer_fallback', timings: { ...native.timings, fallbackAt: native.timings?.fallbackAt ?? Date.now() },
     }, { state: 'queued', error: undefined });
   });
@@ -233,7 +235,7 @@ export function updateRun(port: StorePort, id: string, patch: Partial<Run>): Ide
 
 /** A confirmed Claude handoff ends this input's claim on the queue, while its delivery stays unknown. */
 export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails): boolean {
-  return native.delivery === 'uncertain' && !native.nativeMessageId && !native.queueReleasedAt
+  return native.delivery === 'uncertain' && !native.inputReleaseProofRequired && !native.nativeMessageId && !native.queueReleasedAt
     && retiresInputsOnIdRotation(session.backendId) && native.backendId === session.backendId
     && !!native.nativeSessionId && native.nativeSessionId !== session.nativeSessionId
     && session.previousNativeSessionIds?.includes(native.nativeSessionId) === true;

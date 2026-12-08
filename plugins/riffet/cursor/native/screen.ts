@@ -4,6 +4,9 @@ import {
   type SurfaceTracker, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
+import { readCursorFollowUpTray, summarizeCursorFollowUps, type CursorFollowUpTray, type FollowUps } from './follow-ups.js';
+
+export type { FollowUps } from './follow-ups.js';
 
 export interface ScreenState extends Omit<NativeStatus, 'phase'> {
   phase: 'busy' | 'idle' | 'attention';
@@ -120,42 +123,6 @@ function statusLine(tail: readonly string[]): number {
  *     Press any key to log in...
  */
 const LOGIN_PROMPT = /^\s*Press any key to log in/im;
-
-/**
- * The CLI's own follow-up queue, drawn above the spinner while a turn runs:
- *
- *     ┌─ follow-ups ──────────────────────────────────────┐
- *     │○ make it a blue button instead · steering         │
- *     │ enter interrupt and send · ↑ select/edit · esc cancel │
- *     └───────────────────────────────────────────────────┘
- *
- * A prompt submitted while the CLI is processing lands here. Enter on an empty prompt bar then
- * escalates it: `steer` hands it to the running turn at its next tool call, `interrupt and send`
- * stops the turn and sends it, `send now` (no steering on the account) does that straight away.
- */
-export interface FollowUps {
-  /** The queued messages' visible text, joined; long ones are cut short with `…`. */
-  text: string;
-  /** What the next Enter on an empty prompt bar does to the first of them. */
-  next?: 'steer' | 'interrupt' | 'send';
-}
-
-const FOLLOW_UPS_TOP = /^\s*┌─ follow-ups\b/;
-const FOLLOW_UPS_BOTTOM = /^\s*└/;
-const FOLLOW_UPS_HINT = /^(?:enter (steer|interrupt and send|send now)\b|↑ to edit|editing · enter done)/;
-
-function followUps(lines: readonly string[]): FollowUps | undefined {
-  const top = lines.findLastIndex(line => FOLLOW_UPS_TOP.test(line));
-  if (top < 0) return undefined;
-  const bottom = lines.findIndex((line, index) => index > top && FOLLOW_UPS_BOTTOM.test(line));
-  // The live queue sits directly above the spinner and prompt.
-  if (bottom < 0 || lines.length - bottom > 5) return undefined;
-  const inner = lines.slice(top + 1, bottom).map(line => line.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
-  const hint = inner.find(line => FOLLOW_UPS_HINT.test(line));
-  const action = hint?.match(FOLLOW_UPS_HINT)?.[1];
-  const text = inner.filter(line => line !== hint).join(' ').replace(/^[○›]\s*/, '').trim();
-  return { text, ...(action ? { next: action === 'steer' ? 'steer' : action === 'send now' ? 'send' : 'interrupt' } : {}) };
-}
 
 /** What a key would do to the CLI right now, read from the bottom of the screen like [parseScreen]. */
 export interface TurnControls {
@@ -279,6 +246,7 @@ export interface CursorSurface {
   readonly controls: TurnControls;
   readonly login: boolean;
   readonly feedback: boolean;
+  readonly followUpTray: CursorFollowUpTray;
   /** Physical composer rows, used by Cursor's paste and attachment receipt checks. */
   readonly barLines?: string[];
 }
@@ -294,16 +262,18 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
   const { grid } = frame;
   if (frame.truncated || grid.truncated || frame.paneInMode || frame.paneDead || frame.alternateScreen
     || reading.reason === 'geometry_unknown' || reading.reason === 'stale_frame') {
-    return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false };
+    return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false, followUpTray: { kind: 'unknown' } };
   }
-  const { lines, status, exitArmed, subview } = layout(grid);
+  const { lines, status, exitArmed, subview, prompt } = layout(grid);
   const { composer } = reading.zones;
   const feedback = lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
   const login = status < 0 && lines.some(line => LOGIN_PROMPT.test(line));
   const atComposer = reading.keyboard === 'main_composer' && composer !== undefined;
   const barLines = atComposer ? Array.from({ length: composer.bottom - composer.top },
     (_, index) => (grid.rowText(composer.top + index) ?? '').trimEnd()) : undefined;
-  const queue = atComposer ? followUps(tailRows(grid, composer.top, 40).map(row => row.text)) : undefined;
+  const abovePrompt = prompt && tailRows(grid, prompt.y, 40).map(row => row.text);
+  const queue = atComposer && abovePrompt ? summarizeCursorFollowUps(abovePrompt) : undefined;
+  const followUpTray = abovePrompt ? readCursorFollowUpTray(abovePrompt) : { kind: 'unknown' } as const;
   const controls: TurnControls = {
     exitArmed,
     stoppable: !exitArmed && barLines !== undefined && hintOffset(barLines[0]!) !== undefined,
@@ -319,7 +289,7 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     if (permission) state.permission = permission;
     if (error) state.error = error;
   }
-  return { reading, state, controls, login, feedback, ...(barLines ? { barLines } : {}) };
+  return { reading, state, controls, login, feedback, followUpTray, ...(barLines ? { barLines } : {}) };
 }
 
 export function cursorComposerEmpty(surface: CursorSurface): boolean {

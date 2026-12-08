@@ -86,7 +86,7 @@ export class Watch {
   context: NativeContext | undefined;
   status: NativeStatus = { phase: 'offline' };
   /** Admission evidence from the last pane capture, scoped to its chat and terminal lease. */
-  paneDispatch: { terminalId: string; epoch: number; nativeSessionId?: string; hold: AgentDispatchHold } | undefined;
+  paneDispatch: { terminalId: string; epoch: number; nativeSessionId?: string; hold: AgentDispatchHold; steerEmpty: boolean } | undefined;
   /** Last moment the pane itself accounted for the CLI's work: it showed busy, or a stop settled. */
   paneBusyAt = 0;
   /**

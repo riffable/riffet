@@ -25,6 +25,8 @@ import { CURSOR_DEFAULT_PROFILE_ID, cursorChatsKey, cursorProfileConfig, cursorP
 import { readCursorShare } from './backend/share-read.js';
 import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, withoutStandingMemberContext, wrapStandingPrompt } from './backend/standing.js';
 import { CursorSteerBridge } from './backend/steer.js';
+import { isCursorSteerBoundary, submitCursorTerminalSteer, withdrawCursorTerminalSteer } from './backend/terminal-steer.js';
+import { cursorTerminalSteerIdle } from './native/steer-surface.js';
 import { CursorRiffetTools } from './backend/riffet-tools.js';
 import { CursorApiFronts } from './backend/api-cache.js';
 import { CursorTranscriptSource, type CursorTranscriptSignals } from './backend/transcript-source.js';
@@ -93,6 +95,7 @@ export interface CursorBackendOptions {
   stateDir: string;
   /** The Cursor profiles as configured now, `config` included (`PluginHost.agentProfiles`): how code that cannot await finds a conversation's profile. */
   profiles?(): AgentProfile[];
+  nativeSteerEnabled?(profileId: string): boolean;
   /** Settle windows measured without the time the process was suspended (docs/TURN-LIFECYCLE.md T9). Absent: wall time. */
   clock?: AwakeClock;
 }
@@ -685,7 +688,7 @@ export class CursorBackend implements AgentBackend {
     const sourceText = request.sourceText ?? request.input.text;
     if (host.standing?.newTopic?.(request.context.session.id, sourceText)) return await this.newTopic(host, request);
     const { text } = await materializeNativeInput(attachments(host), request.input);
-    const { native, port, receipts } = this.parts(host, request.context.profile);
+    const { native, port, receipts, live } = this.parts(host, request.context.profile);
     let session = port.getSession(request.context.session.id);
     if (session.configPending) session = await native.applyConfigBeforeDispatch(session.id, request.runId);
     const { text: deliveredText, seeded } = this.maybeWrapStandingPrompt(host, session, request.context.project, text);
@@ -702,7 +705,22 @@ export class CursorBackend implements AgentBackend {
       sentAt = Date.now();
       port.noteInputSent(request.runId, sentAt);
     };
-    await native.deliver(session, deliveredText, fence);
+    const [original] = await host.runs.find(session.id, { commandId: request.commandId });
+    const proveFallback = original && isCursorSteerBoundary(original.nativeInputBoundary)
+      ? async ({ chatId }: { chatId?: string }) => {
+        if (chatId !== original.nativeSessionId) return false;
+        const latest = native.status(session.id);
+        const step = chatId ? live.read(chatId) : undefined;
+        if (latest.phase !== 'idle' || latest.activeTurn || latest.interaction || step && !step.sealed) return false;
+        const stopped = this.terminalSteerTargetStopped(port, original);
+        const proven = await host.transcript.withSource(session.id, source =>
+          source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(original, stopped));
+        const checked = chatId ? live.read(chatId) : undefined;
+        const unchanged = checked?.step === step?.step && checked?.turn === step?.turn && (!checked || checked.sealed);
+        if (!proven || !unchanged) host.transcript.wake(session.id);
+        return proven === true && unchanged;
+      } : undefined;
+    await native.deliver(session, deliveredText, fence, proveFallback);
     // The echo in the store can be a whole answer away; the CLI taking the prompt is not.
     const chatId = port.getSession(session.id).nativeSessionId;
     if (seeded) {
@@ -746,14 +764,22 @@ export class CursorBackend implements AgentBackend {
   }
 
   /** Strict V1 context accepts plain text; CLI commands/skills and attachments need a normal turn. */
-  async steer(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget }) {
-    const { steering } = this.parts(host, request.context.profile);
+  async steer(host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget; beforeWrite?: () => void }) {
+    const { steering, port, live, profile: base } = this.parts(host, request.context.profile);
     if (!await probeCursorHookSteer(this.launchFor(request.context.profile))) throw new AppError('STEER_REJECTED', 'This Cursor CLI version has not been verified for safe steering', 409);
     if (request.input.attachmentIds.length) throw new AppError('STEER_REJECTED', 'Cursor steering does not support attachments; send a text steer message', 409);
     const commands = slashTokens(request.sourceText ?? request.input.text);
     const { text } = await materializeNativeInput(attachments(host), request.input);
     if (!text.trim() || text.length > 6000 || commands.length) {
       throw new AppError('STEER_REJECTED', 'Cursor steering supports at most 6000 characters of text; use a new message for CLI commands and skills', 409);
+    }
+    if (this.options.nativeSteerEnabled?.(request.context.profile.id)) {
+      const session = port.getSession(request.context.session.id);
+      const project = port.getProject(session.projectId);
+      const directory = cursorProjectConfigDir(this.sessionLaunch(session, base).configDir, this.options.stateDir, project, session);
+      const path = chatStorePath(directory, project.cwd, request.target.nativeSessionId);
+      const submitted = await submitCursorTerminalSteer(host, request, text, path, live);
+      if (submitted) return submitted;
     }
     return steering.enqueue(request, text);
   }
@@ -938,6 +964,28 @@ export class CursorBackend implements AgentBackend {
     return this.checkInputRelease(host, context, run, true);
   }
 
+  async withdrawUnconfirmedInput(host: AgentHost, context: AgentContext, run: AgentRunRef, beforeWrite: () => void): Promise<boolean> {
+    const { port, live } = this.parts(host, context.profile);
+    const session = port.getSession(context.session.id);
+    if (!session.terminalId || session.nativeSessionId !== run.nativeSessionId || !this.terminalSteerTargetStopped(port, run)) return false;
+    return withdrawCursorTerminalSteer(host, run, session.terminalId, live, beforeWrite, async () =>
+      await host.transcript.withSource(session.id, source =>
+        source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(run, true)) === true);
+  }
+
+  /** A confirmed user stop can leave its inline assistant step in the store's root indefinitely. */
+  private terminalSteerTargetStopped(port: CursorPort, run: AgentRunRef): boolean {
+    if (!run.nativeSessionId || !run.nativeTurnId) return false;
+    const nativeSessionId = run.nativeSessionId;
+    const ids = [run.nativeTurnId, ...run.previousTurnIds ?? []];
+    for (const nativeTurnId of ids) {
+      const owners = port.runsOfTurn(run.sessionId, nativeSessionId, nativeTurnId);
+      if (owners.some(owner => owner.id !== run.id && !owner.intent && owner.delivery === 'cancelled'
+        && owner.state === 'interrupted' && (owner.stage === 'interrupted' || owner.stage === 'provider_cancelled'))) return true;
+    }
+    return false;
+  }
+
   private async checkInputRelease(host: AgentHost, context: AgentContext, run: AgentRunRef, requireLaterTurn: boolean): Promise<boolean> {
     try {
       const { native, steering, port, live } = this.parts(host, context.profile);
@@ -967,16 +1015,19 @@ export class CursorBackend implements AgentBackend {
         if (run.inputText && run.inputText !== prompt && samePromptText(run.inputText, livePrompt)) return false;
         later = { chatId, turnId: liveBefore.turn };
       }
+      const terminalSteer = isCursorSteerBoundary(run.nativeInputBoundary);
+      const stopped = terminalSteer && this.terminalSteerTargetStopped(port, run);
       const releasable = await host.transcript.withSource(sessionId, (source, w) =>
-        source instanceof CursorTranscriptSource ? source.canReleaseInput(w, later) : false);
+        source instanceof CursorTranscriptSource && (terminalSteer
+          ? !requireLaterTurn && source.canReleaseTerminalSteer(run, stopped) : source.canReleaseInput(w, later)));
       if (releasable !== true) return false;
       const terminalView = port.findTerminal(terminalId);
       if (!terminalView || terminalView.kind !== 'cursor' || terminalView.sessionId !== session.id
         || terminalView.projectId !== session.projectId || terminalView.state === 'exited') return false;
       const terminal = await host.terminals.get(terminalId);
-      if (!terminal || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
+      if (!terminal || terminal.state === 'exited' || ((requireLaterTurn || terminalSteer) && terminal.ownerId)) return false;
       const frame = await captureCursorPane(host.terminals, terminal, true);
-      if (!frame) return false;
+      if (!frame || terminalSteer && !cursorTerminalSteerIdle(frame)) return false;
       const surface = inspectCursorSurface(frame);
       const { state: parsed, controls } = surface;
       if (!parsed.footer || parsed.phase !== 'idle' || parsed.subview) return false;
@@ -987,14 +1038,16 @@ export class CursorBackend implements AgentBackend {
       const checked = await host.terminals.get(terminalId);
       const checkedView = port.findTerminal(terminalId);
       if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited'
-        || (requireLaterTurn && checked.ownerId)
+        || ((requireLaterTurn || terminalSteer) && checked.ownerId)
         || !checkedView || checkedView.kind !== 'cursor' || checkedView.sessionId !== session.id
         || checkedView.projectId !== session.projectId || checkedView.state === 'exited') return false;
       const latest = port.getSession(sessionId);
       const latestStatus = this.status(host, context);
       const liveAfter = live.read(chatId);
       if (liveAfter && !liveAfter.sealed) return false;
-      if (requireLaterTurn && (liveAfter?.step !== liveBefore?.step || liveAfter?.turn !== liveBefore?.turn)) return false;
+      if ((requireLaterTurn || terminalSteer) && (liveAfter?.step !== liveBefore?.step || liveAfter?.turn !== liveBefore?.turn)) return false;
+      if (terminalSteer && !await host.transcript.withSource(sessionId, source =>
+        source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(run, stopped))) return false;
       return !latest.archivedAt && latest.terminalId === terminalId && latest.nativeSessionId === chatId
         && latestStatus.phase === 'idle' && !latestStatus.activeTurn && !latestStatus.interaction
         && !latestStatus.activity?.background && !latestStatus.activity?.compacting
@@ -1080,6 +1133,7 @@ export class CursorBackend implements AgentBackend {
       },
       ...(host.workspaceChanges ? { observedChanges: (toolCallId: string) => host.workspaceChanges?.changes(sessionId, toolCallId) } : {}),
       additionalContext: (text, sourceNativeId, createdAt) => steering.transcriptReceipts(sessionId, text, sourceNativeId, createdAt),
+      terminalSteers: () => host.runs.find(sessionId, { unfinished: true }),
       signals: listener => this.followTranscript(native, sessionId, listener),
     });
   }

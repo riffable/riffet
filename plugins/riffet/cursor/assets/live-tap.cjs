@@ -152,6 +152,9 @@ class Envelopes {
 
 // ---- the live step --------------------------------------------------------------------------
 
+// The Cursor installer hosts this Node process and index.js in the same immutable build directory.
+const cursorBuild = /[\/\\](\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40})[\/\\]node(?:\.exe)?$/i.exec(process.execPath)?.[1];
+
 /** One run of the agent stream and the step it is in. */
 class Live {
   constructor(dir, usageDir, request, turn) {
@@ -299,7 +302,7 @@ class Live {
     if ((owners.get(conversation)?.order ?? 0) > this.order) return;
     owners.set(conversation, this);
     const snapshot = {
-      v: 1, pid: process.pid, turn: this.turn ?? this.request, ...(this.resent ? { request: this.request } : {}), at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
+      v: 1, pid: process.pid, ...(cursorBuild ? { build: cursorBuild } : {}), turn: this.turn ?? this.request, ...(this.resent ? { request: this.request } : {}), at: this.at, ...(this.info.prompt ? { prompt: this.info.prompt } : {}),
       ...(this.info.run ? { run: this.info.run } : {}),
       ...(this.info.requestedModel ? { requestedModel: this.info.requestedModel } : {}),
       ...(this.firstDeltaAt !== undefined ? { firstDeltaAt: this.firstDeltaAt } : {}),

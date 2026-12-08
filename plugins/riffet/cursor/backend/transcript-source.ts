@@ -1,3 +1,5 @@
+import type { AgentRunRef } from '@riffet/plugin-api/experimental/agent';
+import { cursorTerminalSteerReceipt, isCursorSteerBoundary, type CursorSteerReceipt } from './terminal-steer.js';
 import { createHash, type Hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,6 +69,7 @@ export interface CursorTranscriptOptions {
   observedChanges?(toolCallId: string): readonly Record<string, unknown>[] | undefined;
   /** Turns a persisted `<riffet-steer>` tool-result carrier into its verified `native_input_receipt` events. */
   additionalContext?(text: string, sourceNativeId: string, createdAt: string): NativeWorkbenchEvent[];
+  terminalSteers?(): Promise<AgentRunRef[]>;
   /** The step each chat's CLI is streaming, ahead of its checkpoint in the store. */
   live?: Pick<CursorLive, 'read' | 'watch'>;
   limits?: Partial<CursorTranscriptLimits>;
@@ -600,6 +603,32 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
     return this.read(w, view, { bounded: true, origin: 'start', serving: serving && !behind, behind, depth, slice, stopped });
   }
 
+  canReleaseTerminalSteer(run: AgentRunRef, stoppedTarget = false): boolean {
+    const view = this.open();
+    if (!view) return false;
+    try {
+      const snapshot = view.snapshot();
+      // The root's pending field contains only an assistant step. A confirmed stop can leave
+      // that old step in place. The message prefix and suffix still have to prove no user input.
+      return view.chatId === run.nativeSessionId && (!snapshot?.pending || stoppedTarget)
+        && cursorTerminalSteerReceipt(view.reader, snapshot, run, () => false) === 'empty';
+    } finally { view.close(); }
+  }
+
+  async terminalSteerReceipts(view: ChatView, originOf: (turn: string) => string | undefined): Promise<CursorSteerReceipt[]> {
+    const runs = await this.options.terminalSteers?.() ?? [];
+    return runs.flatMap(run => {
+      if ((run.intent !== 'steer' && !['queued', 'preparing'].includes(run.delivery ?? ''))
+        || run.nativeSessionId !== view.chatId || run.nativeMessageId || run.queueReleasedAt
+        || !isCursorSteerBoundary(run.nativeInputBoundary)) return [];
+      const receipt = cursorTerminalSteerReceipt(view.reader, view.snapshot(), run, turn => {
+        const origin = originOf(turn);
+        return origin !== undefined && (origin === run.nativeTurnId || run.previousTurnIds?.includes(origin) === true);
+      });
+      return typeof receipt === 'object' ? [receipt] : [];
+    });
+  }
+
   /** Reads `view` into `w` from its cursor on, then the subagents it follows; true once nothing readable is left. */
   private async read(w: AgentLaneWriter, view: ChatView, options: ReadOptions, end?: TurnEnd): Promise<boolean> {
     if (!view.meta()) return !end;
@@ -736,7 +765,12 @@ class LaneRead {
     return count > oldParts && maxRetired > position;
   }
 
+  private terminalSteerMatches: CursorSteerReceipt[] = [];
+
   async run(end?: TurnEnd): Promise<boolean> {
+    if (this.options.depth === 0) {
+      this.terminalSteerMatches = await this.source.terminalSteerReceipts(this.view, turn => this.chainOrigin(turn));
+    }
     this.restoreCompactions();
     if (!await this.reprojectHistory()) return false;
     const meta = this.view.meta()!;
@@ -1322,6 +1356,18 @@ class LaneRead {
       const mappedEvent = this.eventOf(event, position, blob, part, turn.id, claims, aliasPart, extraAlias);
       // The prompt is also the origin's: the run its receipt bound under the origin's id keeps its one row.
       if (origin && claims) mappedEvent.nativeAliases = [...(mappedEvent.nativeAliases ?? []), cursorPromptAlias(origin)];
+      const receipt = event.type === 'user_message_chunk'
+        ? this.terminalSteerMatches.find(item => item.position === position && item.blob === blob) : undefined;
+      if (receipt) {
+        mappedEvent.type = 'native_input_receipt';
+        mappedEvent.runId = receipt.run.id;
+        mappedEvent.nativeTurnId = receipt.turn;
+        mappedEvent.data = { ...mappedEvent.data, commandId: receipt.run.commandId,
+          receiptKind: 'fenced_steer', targetTurnId: receipt.run.nativeTurnId,
+          nativeSessionId: this.view.chatId, fallback: receipt.fallback,
+          ...(receipt.run.fallbackAt !== undefined ? { afterSafeRelease: true } : {}),
+        };
+      }
       steps.push({ op: 'event', event: mappedEvent });
       const result = event.type === 'tool_call_update' && isRecord(event.data.subagentResult) ? event.data.subagentResult : undefined;
       const toolCallId = typeof event.data.toolCallId === 'string' ? event.data.toolCallId : undefined;

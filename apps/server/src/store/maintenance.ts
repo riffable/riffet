@@ -310,7 +310,7 @@ export function recoverInterruptedRuns(port: StorePort): void {
               port.transitionNativeRun(run.id, [delivery], { delivery: 'queued' }, { state: 'queued', error: undefined });
             }
           } else if (delivery === 'dispatching' || delivery === 'input_sent') {
-            const released = run.native.intent === 'steer' && port.isSteerTargetTurnEnded(run);
+            const released = run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && port.isSteerTargetTurnEnded(run);
             port.transitionNativeRun(run.id, [delivery], {
               delivery: 'uncertain',
               ...(released ? { queueReleasedAt: now() } : {}),
@@ -327,7 +327,7 @@ export function recoverInterruptedRuns(port: StorePort): void {
               state: 'running', error: undefined,
             });
           } else if (isRetiredUnconfirmed(session, run.native)
-            || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
+            || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
             port.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
           }
         } else if (run.state === 'running') {

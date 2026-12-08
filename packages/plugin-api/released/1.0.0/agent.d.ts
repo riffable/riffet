@@ -183,6 +183,8 @@ export interface AgentDispatchBinding {
     renderedText?: string;
     /** An opaque boundary in the Agent's own records before the input, persisted with the fence. */
     nativeInputBoundary?: string;
+    /** Hold this steer after its target ends until a receipt or proof that the input was not taken. */
+    inputReleaseProofRequired?: true;
     slashCommand?: boolean;
     /** The configuration the Agent actually received. */
     resolvedConfig?: NativeRunConfig;
@@ -528,6 +530,7 @@ export interface AgentBackend {
      */
     steer?(host: AgentHost, request: AgentSendRequest & {
         target: NativeTurnTarget;
+        beforeWrite?: () => void;
     }): Promise<AgentDelivery | {
         deferred: true;
     } | void>;
@@ -612,6 +615,8 @@ export interface AgentBackend {
     status?(host: AgentHost, context: AgentContext): AgentStatus;
     /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
     canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
+    /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */
+    withdrawUnconfirmedInput?(host: AgentHost, context: AgentContext, run: AgentRunRef, beforeWrite: () => void): Promise<boolean>;
     /** A different native turn started after this input was written and completed, and this input can no longer run. Read-only. */
     canReleaseAfterLaterTurn?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
     /** Runs an action from the `runtimeControl` its status carries; see `RuntimeAttachment.act`. */
@@ -943,6 +948,8 @@ export interface AgentRunRef {
     intent?: string;
     nativeSessionId?: string;
     nativeTurnId?: string;
+    /** Earlier request IDs the journal linked to the current request as one turn. */
+    previousTurnIds?: readonly string[];
     nativeMessageId?: string;
     /** ISO instant when this unresolved input stopped blocking later messages. */
     queueReleasedAt?: string;
@@ -962,6 +969,8 @@ export interface AgentRunRef {
     dispatchAt?: number;
     /** When the core finished handing the input over (epoch ms), on whichever path it took. */
     inputSentAt?: number;
+    /** When an unsent steer was converted to an ordinary queued send. */
+    fallbackAt?: number;
     /** Opaque native boundary saved with the input fence; needed to reconcile an interrupted handover without resending. */
     nativeInputBoundary?: string;
 }

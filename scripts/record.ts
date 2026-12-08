@@ -5,6 +5,7 @@
  *   pnpm record antigravity file-edit <conversation.db> <step-index> <cli-version>
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
+ *   pnpm record cursor frames <scenario> --from <capture.json> [--out <dir>]
  *   pnpm record claude frames [--out <dir>] [--scenes <group,...>]   (scripts/probe-claude-e2e.ts --mock)
  *
  * `traex` is TRAE CLI, a fork of Codex that runs through the same driver (`traexFlavor`); it records the
@@ -72,6 +73,11 @@ if (backend === 'antigravity' && scenarioName === 'auto-mode-fallback') {
 if (backend === 'antigravity' && scenarioName === 'file-edit') {
   const { recordFileEdit } = await import('./record-antigravity.js');
   recordFileEdit(rest, join(root, 'plugins/riffet/antigravity/fixtures/file-edit.json'));
+  process.exit(0);
+}
+if (backend === 'cursor' && scenarioName === 'frames') {
+  const { recordCursorFrames } = await import('./record-cursor-frames.js');
+  await recordCursorFrames(rest, join(root, 'plugins/riffet/cursor/fixtures/frames'));
   process.exit(0);
 }
 if (backend === 'claude') {

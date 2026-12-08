@@ -39,16 +39,16 @@ function redactLine(line: string, rules: ReadonlyArray<readonly [RegExp, string]
   return raw + plain.slice(offset);
 }
 
-export function surfaceRedactor(directory: string, project: string, names: readonly string[] = []) {
+export function surfaceRedactor(directory: string, project: string, names: readonly string[] = [], scratchLabel = 'riffet-claude-e2e') {
   const home = homedir();
   const host = hostname();
   const paths = (path: string) => [...new Set([path, path.replace(/^\/private/, ''),
     ...(path.startsWith(`${home}/`) ? [`~${path.slice(home.length)}`] : [])])];
   const aliases: ReadonlyArray<readonly [string, string]> = [
     ...paths(project).map(path => [path, '/tmp/project'] as const),
-    ...paths(directory).map(path => [path, '/tmp/riffet-claude-e2e'] as const),
+    ...paths(directory).map(path => [path, `/tmp/${scratchLabel}`] as const),
     ...paths(project).map(path => [path.replace(/[^a-zA-Z0-9]/g, '-'), '-tmp-project'] as const),
-    [home, '~'], [basename(directory), 'riffet-claude-e2e'],
+    [home, '~'], [basename(directory), scratchLabel],
     ...localRedactions,
   ];
   const named = [...new Set([host, host.split('.')[0]!, userInfo().username, ...names].filter(Boolean))]
@@ -89,7 +89,7 @@ export async function writeSurfaceRecording(
   directory: string, cliVersion: string, scenario: string, captures: readonly SurfaceCapture[],
   redact: ReturnType<typeof surfaceRedactor>, inputs?: readonly RecordedSurfaceInput[],
 ): Promise<void> {
-  if (!/^\d+\.\d+\.\d+$/.test(cliVersion) || !/^[a-z\d-]+$/.test(scenario)) throw new Error('Invalid surface recording name');
+  if (!/^\d+\.\d+\.\d+(?:-[0-9a-f]{7,40})?$/.test(cliVersion) || !/^[a-z\d-]+$/.test(scenario)) throw new Error('Invalid surface recording name');
   const start = captures[0]?.frame;
   if (!start) throw new Error(`No surface captures for ${scenario}`);
   const recording: SurfaceRecording = { cliVersion, scenario, frames: captures.map(({ frame, rawLines }, index) => {

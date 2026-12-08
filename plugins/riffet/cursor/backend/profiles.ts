@@ -22,6 +22,19 @@ import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 /** The profile `cursor-cli.json` stores (`apps/server/src/settings/cursor-compat.ts`). */
 export const CURSOR_DEFAULT_PROFILE_ID = 'default';
 
+/** Private plugin opt-in by profile ID. Missing or invalid settings leave every profile on the hook path. */
+export function cursorNativeSteerEnabled(pluginDir: string, profileId: string): boolean {
+  try {
+    const settings: unknown = JSON.parse(readFileSync(join(pluginDir, 'native-steer.json'), 'utf8'));
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
+    const { nativeSteer } = settings as Record<string, unknown>;
+    if (!nativeSteer || typeof nativeSteer !== 'object' || Array.isArray(nativeSteer)) return false;
+    const profiles = Object.entries(nativeSteer);
+    return profiles.every(([id, enabled]) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id) && typeof enabled === 'boolean')
+      && profiles.some(([id, enabled]) => id === profileId && enabled === true);
+  } catch { return false; }
+}
+
 /** `cli-config.json` keys that are the user's preferences rather than an account's state, copied into a new directory. */
 const SHARED_PREFERENCES = ['version', 'permissions', 'approvalMode', 'sandbox', 'attribution', 'autoAcceptWebSearch', 'display', 'editor', 'notifications', 'rewind', 'steering', 'exploreSubagentModel'] as const;
 

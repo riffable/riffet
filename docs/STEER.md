@@ -449,3 +449,65 @@ iPhone 继续遵循其当前 44 点主触控区与原生无障碍规则：引导
 - [DSH bridge](../apps/server/src/backends/dsh/bridge-runtime/index.mjs) 当前调用 followup；本机兼容目标包位于 `~/.dsh/profiles/node_modules/@deepseek-ai/`，`dsh-agent` 版本 0.2.0-rc.2。约束见 `dsh-agent/lib/types/runtime-types.d.ts` 的 send/steer 说明，以及 `dsh-agent-loop/lib/index.js` 的 `wakingAfterAbort` 分支。
 - [KMP JSON 契约](../apps/mobile/contracts/src/commonMain/kotlin/riffet/contracts/Json.kt)、[Outbox](../apps/mobile/client/src/commonMain/kotlin/riffet/ui/composer/Outbox.kt)、[SessionComposer](../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionComposer.kt) 是共享兼容与恢复的主要位置。
 - [Web 时间线](../apps/web/src/app/session/buildTimeline.ts)与[回合分组](../apps/web/src/app/session/timelineTurns.ts)、[KMP 时间线](../apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/)、[iPhone 方案](IOS.md) 和 [移动端架构](MOBILE.md) 约束跨端接入边界。
+
+## 2026-12-08 Cursor 原生 steer 分期裁定
+
+**对前文 Cursor TUI 开放条件的补充。** 允许 Cursor 在原目标结束时把托盘项发成普通下一条。前文要求原生端原子丢弃的限制对这条路径不再适用。现有 hook 已把未写入的引导转为下一条，界面沿用 `steer_fallback`。原生路径要把同回合送达、CLI 已自行发成下一回合和证据不足三种结局结算到原 Run。只有绑定了普通新请求的确切用户 blob 才呈现该 fallback。CLI 已经发送的输入不可调用 `Store.requeueSteer`。从原生写入栅栏到结算期间，`holdsUnconfirmed` 必须阻止 Riffet 打开下一条队列消息。旧回合结束、终端一度空闲和新请求先出现，都不足以放开栅栏。结算后保持现有 fallback 的队列顺序。
+
+**独立 TUI 的网关提供商实测。** Cursor CLI `2026.12.02-5c6ebdc` 用网关 HTTP/1 启动。长 shell 双 Enter 6/6 同 `requestId`，均转后台并最终写出完成标记。2/6 的工具结果含实际 stdout，1/6 看到模型复述，至少一次 stdout 在旧请求结束后的任务通知回到模型。纯文本双 Enter 7/7 同一回合，前轮 hook 对照 0/5。工具和纯文本都使用原生路径，shell 转后台是预期语义。网关实验观察到本地工具 hook 和 `sessionStart`，未观察到 Stop hook。子 agent hook 使用自己的 chat ID，主回合以 live tap 和 store 身份为准。聊天库按步写 checkpoint，无法用它代替实时文本流。
+
+**写入与读屏。** 原生路径预检要求主输入框和托盘为空，且没有审批、编辑或停止。两次 Enter 各是一条 commit 边，每键前重读帧。发现 `steering`、`interrupt and send`、`send now`、编辑或未知状态时退出走屏。完整构建（含提交后缀）必须已验证。越过写入栅栏后只追踪原尝试，失败、超时和重启都不可补 Enter 或改走 hook。第四期的草稿清理使用下文单列的走屏边。PTY 写入不填 `providerAcceptedAt`。用户直连 tmux 的按键绕过 Riffet 的租约，预检和重读尽量发现变化，仍可能与 CLI 状态迁移或直连输入竞争。
+
+**回合末尾样本。** `turn-ended` 的第二帧仍显示 `enter steer`。live tap 此时已报告旧回合结束，CLI 随后把补充写成新 `requestId` 的普通 user blob，`turnSteer` 缺省。单凭帧的 dry-run 会发出 Enter。原生投递通过转录结算和队列栅栏处理此情形，默认提供商配置仍使用 hook。
+
+**录制。** `pnpm record cursor frames <scenario> --from <capture.json> [--out <dir>]` 把脱敏后的原子帧与按键锚点写成 SurfaceRecording。导入既有 transition 时 `inputs[].after` 指向按键前的帧。导入实验原始记录时优先用 `inputs[].before`。已有隔离 tmux 可用 `--socket <绝对路径> --pane <%id> --version <完整构建>` 直接取原子帧。夹具和来源见 [Cursor 帧清单](../plugins/riffet/cursor/fixtures/frames/README.md)。
+
+### Cursor 原生投递与结算
+
+Cursor 插件在 `<state-dir>/plugin-data/riffet.cursor/native-steer.json` 读取私有开关。例如 `{"nativeSteer":{"<profile id>":true}}` 只为该提供商开启。缺文件、格式无效和缺省的提供商使用 hook。只有活动 live tap 的完整构建和进程身份、终端租约、帧、同一目标及前序投递都能核对的尝试才走原生。写入栅栏保存通用的 `inputReleaseProofRequired` 事实。Cursor 私有边界记录 SQLite 消息前缀的位置与摘要、已验证构建及进程，连同终端绑定、目标和正文用于重启后认领原尝试。
+
+`dispatching` 之后分别走 paste、入托盘和提升。两个 Enter 都有独立的新帧核对。驱动返回 `submitted` 时只进入 `input_sent / steer_confirmation`，等待原生记录。任何不确定的中断保留队列栅栏。逐条核对同 chat 前缀后的正文和身份，唯一同回合 blob 确认 steer，唯一普通新请求确认 CLI 已经把它发成下一条；否则保持未确认。两类回执均使用 `native_input_receipt`，PTY 成功不写接受时间。只对已确认的普通新请求绑定新回合并保留 fallback 时间，不重新发送。
+
+停止和替换按原停止目标核对。不追停 CLI 已经开出的新请求，替换消息留在 Riffet 队列直到原生尝试结算。人工继续需要当前 CLI 空闲、主输入框和托盘都空、同一 chat 的 SQLite 前缀及之后的无匹配证据成立。人工明确释放后用既有未送达状态恢复原正文。
+
+**所有权五问。** SessionActor 创建 Run 和尝试，并持久化栅栏及结算。Cursor 控制代码只在短终端租约内写按键，转录代码只用原生记录产出回执。身份是 Run、commandId、原 chat、请求链、终端 epoch 和同一 SQLite 前缀。终端租约在本次按键失败或完成后释放，Run 的队列栅栏在结算或用户安全释放后结束。晚到的回执只认领原尝试，不能放行别的同文 Run。
+
+**三句核对。** 复用 TerminalService 的短交互租约、Surface 走屏引擎及 SessionActor 的写入栅栏。SQLite 前缀和状态由 Run 持有，Cursor 转录只认领唯一的原生记录。用 Cursor 抓帧回放、队列重启测试和网关提供商的真实 CLI 对照验证按键、回执及不重发。
+
+### 隔离服务实测
+
+Cursor CLI `2026.12.02-5c6ebdc`，网关提供商 HTTP/1，GPT-5.4 Nano。经 steer HTTP 接口投递并订阅 v3 流。长 shell、纯文本、工具收尾各 5/5 在原请求送达。自然尾部 6 次触发，4 次在原请求送达，1 次由 CLI 发成下一条，1 次无用户 blob 并保留未确认。另用两键间 800 ms 的观测延时覆盖旧请求刚结束的次序，5/5 由 CLI 发成下一条，原 Run 均绑定新请求。相同模型的 hook 对照中，长 shell 和工具收尾各 5/5 由原请求的工具结果注入，纯文本 5/5 发成下一条。
+
+长 shell 原生组 5/5 转后台且完成。4/5 的后续工具结果包含实际 stdout，4/5 又被模型在旧请求结束后的独立请求里复述。点击到复述的中位数为 66.35 秒，最大 67.76 秒。第五个 shell 写出了本地完成标记，聊天库中没有对应的 stdout 工具结果或模型复述。工具结果写入模型上下文的精确时刻缺少实时采样。
+
+这轮没有观察到重复投递。自然尾部和停止竞态仍有零次投递，`nativeSteer` 保持默认关闭。
+
+### 未投递的原生尝试自动收敛
+
+Cursor 的 hook 在停止时拒绝还未写入的补充，发出 `beforeWrite: true`，原 Run 转成 `steer_fallback` 留作下一条。原生路径也遵循这个结局。会话已有的回合、画面和状态观察触发同一套释放证据核对。主输入框或托盘还有内容，原请求尚未退出前台，终端或 chat 身份变化，或者 SQLite 前缀之后出现候选、缺口或无法解码的记录时，继续占住队列。浏览器持有终端控制权时也不自动释放。旧请求的停止或取消已有持久结局时，可以保留该请求留在 SQLite root 里的内联 assistant 步骤，仍要完整核对已提交的用户消息。
+
+证据完整时，原 Run 转入现有 fallback 队列位置。在下一次普通写入栅栏前继续认领原生回执，并在终端租约内再查 SQLite 与空画面。此时赶到的精确原生回执取消普通发送，日志记录 `afterSafeRelease`。核对失败退回未确认。普通发送栅栏生效后，后续同文行按普通转录保存，单靠正文无法再认领为旧尝试。
+
+已成功粘贴且首键还未发起时，清理只接受空托盘和精确匹配的本次草稿。实测的 `Ctrl+U` 边适用于登记的完整构建。单行一次清空。双行先删除末行，剩余内容与实测规则下的精确前缀相符，才允许再清一次。任何不符立即退出，服务端仍根据 SQLite 和画面判断能否释放。直连 tmux 的输入可落在新鲜画面与按键之间。
+
+**第四期复测。** Cursor `2026.12.02-5c6ebdc`、网关提供商 HTTP/1、GPT-5.4 Nano。自然尾部 10 次有效样本，9 次同回合，1 次由 CLI 发成下一条。两键间加延时的尾部 12 次，11 次由 CLI 发成下一条并认领到原 Run，1 次同回合。首键前目标消失的 11 次样本都清掉了自己的草稿，随后自动作为下一条送达。另有 4 次在同一组触发窗口内赶上首键，由 CLI 发成下一条。
+
+停止、停止并发送、立即发送各 10 次。14 条补充自动作为下一条送达。另有 2 条已转为 fallback，观测窗口结束时仍在等待正在执行的替换消息。其余 14 条保留未确认，每条的托盘都还能看到这条补充。整轮逐条核对 chat store，未观察到重复投递或提升错项。hook 对照均进入普通下一条路径，观测窗口结束时也有替换队列尚未发完的样本。`nativeSteer` 继续默认关闭。
+
+### 停止后撤回未提升的托盘项
+
+**独立 TUI，Cursor CLI `2026.12.02-5c6ebdc`、网关提供商 HTTP/1。** 已停止的会话会把未提升项留在托盘。两次等待后输入另一条消息，CLI 先运行新输入，再自行发出原托盘项。空闲时直接按 Enter，普通设置的提示仍是 `enter steer`，关闭 CLI 的即时补充后提示为 `enter send now`。两种都观察到普通新请求。↑ 进入编辑后，Ctrl+U 清空正文，Enter 保存会留下一个空托盘项。Backspace 和 Delete 在未进入编辑时未撤回托盘项。
+
+已停止、未提升的单项可用 Esc 撤回。四次实测均清空托盘，包含一条折行项。提升后的 `steering` 项仍显示 Esc 提示，实测 Esc 和 ↑ 都未改变托盘。此时 Enter 提示 `interrupt and send`。Riffet 只登记未提升单项的 Esc 边。选用撤回可以让等待中的替换消息先发，补充按现有 fallback 位置随后出队。
+
+自动撤回要求旧请求已有明确停止结局、完整 CLI 构建和终端身份一致、主输入框为空，托盘恰好有一个完整匹配的未提升项，并且同一聊天库前缀之后没有候选。终端租约下在按 Esc 前重读画面，按键后再次验证空画面和聊天库。出现新请求、用户改动、额外项或无法核对的记录时保留未确认。已提升项没有已验证的撤回边，继续占住队列。迟到的停止结局按原目标和当时已选的 Run 归结，替换消息等待自己的回执，fallback 也要等新请求的回执。直连 tmux 仍可与最后一次读屏和按键竞争。
+
+**隔离服务复测。** 使用同一构建、网关提供商 HTTP/1 和 GPT-5.4 Nano。经实际 HTTP 路由投递，订阅 v3 流并逐条核对 chat store。在部分样本中延迟第二键，使停止落在提升前。另有八次工具触发未进入测量窗口。
+
+| 场景 | 原生有效样本 | 撤回后作为下一条送达 | 已提升，仍未确认 | hook 对照，作为下一条送达 |
+| --- | ---: | ---: | ---: | ---: |
+| 停止 | 12 | 6 | 6 | 12/12 |
+| 停止并发送 | 13 | 6 | 7 | 12/12 |
+| 立即发送 | 15 | 8 | 7 | 12/12 |
+
+20 条撤回样本均无需人工恢复，且各有一个归属原 Run 的新请求。两种带替换的操作中，14 条原生和 24 条 hook 的替换消息均先落盘。全程未按 `interrupt and send` 或 `send now`，未发现重复补充。其余 20 条原生样本各留一个已提升项，旧停止回执也仍未确认。因为这些样本会占住队列，`nativeSteer` 继续默认关闭。

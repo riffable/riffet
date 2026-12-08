@@ -83,6 +83,8 @@ export interface NativeRunDetails {
   renderedText?: string;
   /** Driver-written, secret-free native entry boundary captured before the input was sent. */
   nativeInputBoundary?: string;
+  /** The driver may still consume this steer after its target ends. Hold until a receipt or release proof. */
+  inputReleaseProofRequired?: true;
   /** Releases only the old uncertain-input fence, never current provider activity. */
   queueReleasedAt?: string;
   /** Technical cause retained separately from the user-facing status. */

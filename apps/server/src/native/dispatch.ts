@@ -1,3 +1,4 @@
+import type { NativeSteerSubmission } from '../backends/types.js';
 import { resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
 import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
@@ -44,6 +45,7 @@ export interface NativeDispatcherBackend {
   reconcile?(sessionId: string): Promise<void>;
   canReleaseAfterLaterTurn?(session: Session, run: Run): Promise<boolean>;
   canReleaseInput?(session: Session, run: Run): Promise<boolean>;
+  withdrawUnconfirmedInput?(session: Session, run: Run, beforeWrite: () => void): Promise<boolean>;
   status(sessionId: string): NativeStatus;
   dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
   /** Whether a driver is bound to the session; without it every session counts as possibly live. */
@@ -52,7 +54,7 @@ export interface NativeDispatcherBackend {
   /** `settled`: the backend carried the message out itself and no native turn follows. */
   sendRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options?: { now?: boolean; expectedStop?: NativeStopRequest }): Promise<void | { settled: true }>;
   supportsSteer?(session: Session): Promise<boolean>;
-  steerRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }>;
+  steerRun?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission>;
   /** True when this session's backend can take the first user message as a launch argument. */
   supportsInitialPromptArgs?(session: Session): Promise<boolean>;
   /** True when this session's backend can atomically stop a specified execution; defaults to true when omitted. */

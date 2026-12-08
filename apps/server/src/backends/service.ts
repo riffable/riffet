@@ -1,3 +1,4 @@
+import type { NativeSteerSubmission } from './types.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendId,
@@ -407,6 +408,11 @@ export class NativeBackendService {
     return await driver.canReleaseInput?.(this.host, session, profile, run) ?? false;
   }
 
+  async withdrawUnconfirmedInput(session: Session, run: Run, beforeWrite: () => void): Promise<boolean> {
+    const { driver, profile } = this.resolveSync(session);
+    return await driver.withdrawUnconfirmedInput?.(this.host, session, profile, run, beforeWrite) ?? false;
+  }
+
   async canReleaseAfterLaterTurn(session: Session, run: Run): Promise<boolean> {
     const { driver, profile } = this.resolveSync(session);
     return await driver.canReleaseAfterLaterTurn?.(this.host, session, profile, run) ?? false;
@@ -512,8 +518,8 @@ export class NativeBackendService {
   sendRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options: { now?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void | { settled: true }> {
     return dispatchOps.sendRun(this.dispatchDeps, session, run, commitDispatchFence, options);
   }
-  steerRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { deferred: true }> {
-    return dispatchOps.steerRun(this.dispatchDeps, session, run, commitDispatchFence);
+  steerRun(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
+    return dispatchOps.steerRun(this.dispatchDeps, session, run, commitDispatchFence, beforeWrite);
   }
   commitDispatchFence(runId: string, binding: NativeDispatchBinding = {}): Run {
     return dispatchOps.commitDispatchFence(this.dispatchDeps, runId, binding);

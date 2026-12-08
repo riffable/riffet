@@ -120,6 +120,7 @@ export const NativeRunDetailsSchema = z.object({
   baselineSequence: z.number().optional(),
   renderedText: z.string().optional(),
   nativeInputBoundary: z.string().optional(),
+  inputReleaseProofRequired: z.literal(true).optional(),
   queueReleasedAt: z.string().optional(),
   diagnostic: z.object({ code: z.string().optional(), message: z.string(), stage: z.string().optional(), at: z.string() }).optional(),
   slashCommand: z.boolean().optional(),

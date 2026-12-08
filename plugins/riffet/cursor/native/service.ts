@@ -8,6 +8,7 @@ import { strictInputHandle } from './strict-input-handle.js';
 import { workspaceChatsDir } from './chat-store.js';
 import { readJobLog } from './job-log.js';
 import { captureCursorPane, cursorComposerEmpty, readCursorControl } from './screen.js';
+import { cursorTerminalSteerIdle } from './steer-surface.js';
 import { normalizeNativeModelSelection } from './model-catalog.js';
 import type { CursorParameterizedModel } from './model-parameters.js';
 import { MODEL_ID } from './model-list.js';
@@ -454,7 +455,8 @@ export class NativeService {
   }
 
   /** Recheck and write under the existing terminal transaction; the callback commits the write fence, and is awaited before the write (`host.commitDispatchFence` is asynchronous). */
-  async deliver(session: AgentSessionView, text: string, beforeWrite: (info: DeliveryTarget) => void | Promise<void>): Promise<void> {
+  async deliver(session: AgentSessionView, text: string, beforeWrite: (info: DeliveryTarget) => void | Promise<void>,
+    proveFallback?: (info: DeliveryTarget) => Promise<boolean>): Promise<void> {
     if (!session.terminalId) throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI has not started', 409);
     const tracker = this.watches.get(session.id)?.surface;
     await waitForPrompt(this.port, session.id, session.terminalId, () => this.watches.get(session.id)?.booting, tracker);
@@ -464,10 +466,16 @@ export class NativeService {
       const info = await this.port.terminals.get(session.terminalId!);
       const read = () => readCursorControl(control, info, tracker);
       const initialSurface = await read();
+      const unproven = () => new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The Cursor tray input is still unconfirmed', 409);
+      const empty = async () => {
+        const frame = await control.surfaceFrame?.();
+        return !!frame && cursorTerminalSteerIdle(frame);
+      };
+      if (proveFallback && (info.ownerId || !await empty())) throw unproven();
       if (info.ownerId && initialSurface && !cursorComposerEmpty(initialSurface)) {
         throw new AppError('CLI_BUSY', 'The terminal is currently controlled in the browser; release control or clear the draft first', 409);
       }
-      const surface = await leaveSubview(control, read, initialSurface);
+      const surface = proveFallback ? initialSurface : await leaveSubview(control, read, initialSurface);
       const interaction = await this.port.dialogs.current(session.id);
       if (interaction) throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection first', 409);
       if (surface?.state.phase !== 'idle') {
@@ -478,8 +486,10 @@ export class NativeService {
       const current = this.port.getSession(session.id);
       this.refreshTurnIdentity(current);
       if (this.turns.hasOpenTurn(current, this.turns.activeLiveTurn(current))) throw new AppError('CLI_BUSY', 'The CLI still has an active turn; the message stays queued', 409);
-      if (!await clearComposerInput(control, read, surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
-      await beforeWrite(await this.deliveryTarget(session.id, info));
+      if (!proveFallback && !await clearComposerInput(control, read, surface)) throw new AppError('CLI_BUSY', 'The CLI input holds a draft; the message stays queued', 409);
+      const target = await this.deliveryTarget(session.id, info);
+      if (proveFallback && (!await proveFallback(target) || !await empty())) throw unproven();
+      await beforeWrite(target);
       await writePrompt(control, read, text);
       const watch = this.watches.get(session.id);
       if (watch && /^\/clear(?:\s|$)/.test(text.trim())) watch.clearedAt = Date.now();
@@ -764,7 +774,8 @@ export class NativeService {
         return;
       } else {
         const stalled = Date.now() - booting.since >= CURSOR_BOOT_STALL_MS;
-        paneDispatch = { terminalId: info.id, epoch: info.epoch, nativeSessionId: session.nativeSessionId, hold: undefined };
+        paneDispatch = { terminalId: info.id, epoch: info.epoch, nativeSessionId: session.nativeSessionId, hold: undefined,
+          steerEmpty: !!frame && !info.ownerId && cursorTerminalSteerIdle(frame) };
         const reading = readPane(watch as Watch & { booting: typeof booting }, session,
           { terminal: info, frame, shown, chat, root, screenTurn, stalled }, this.pane);
         ({ status, idlePane, observedApproval } = reading);
@@ -794,7 +805,7 @@ export class NativeService {
       ...(startupNotice ? { notice: startupNotice, noticeLevel: startupNoticeLevel } : {}),
     };
     const previous = watch.paneDispatch;
-    const dispatchChanged = previous?.hold !== paneDispatch?.hold || (paneDispatch?.hold !== undefined
+    const dispatchChanged = previous?.steerEmpty !== paneDispatch?.steerEmpty || previous?.hold !== paneDispatch?.hold || (paneDispatch?.hold !== undefined
       && (previous?.epoch !== paneDispatch.epoch || previous.terminalId !== paneDispatch.terminalId
         || previous.nativeSessionId !== paneDispatch.nativeSessionId));
     watch.paneDispatch = paneDispatch;

@@ -387,6 +387,44 @@ function reopenNamedTurn(deps: ActorObservationDeps, sessionId: string, status: 
   }
 }
 
+/** A driver receipt can name a new request while the fence still binds the original one. */
+function settleFencedSteerReceipt(deps: ActorObservationDeps, sessionId: string, event: NativeWorkbenchEvent): void {
+  const commandId = typeof event.data.commandId === 'string' ? event.data.commandId : undefined;
+  const run = commandId ? deps.store.findRunByCommand(sessionId, commandId) : undefined;
+  const native = run?.native;
+  const chat = native?.nativeSessionId;
+  const turn = event.nativeTurnId;
+  const recoveringFallback = native?.intent === undefined && native?.timings?.fallbackAt !== undefined
+    && ['queued', 'preparing'].includes(native.delivery);
+  if (!run || !native || !(native.intent === 'steer' || recoveringFallback) || !native.inputReleaseProofRequired
+    || native.nativeMessageId || native.queueReleasedAt || !chat || !turn
+    || (!recoveringFallback && !['dispatching', 'input_sent', 'uncertain'].includes(native.delivery))
+    || event.sessionId !== sessionId || event.runId !== run.id || event.data.nativeSessionId !== chat
+    || deps.store.getSession(sessionId).nativeSessionId !== chat
+    || typeof event.data.targetTurnId !== 'string' || !turnChain(run).includes(event.data.targetTurnId)) return;
+  const fallback = event.data.fallback === true;
+  if (fallback === turnChain(run).includes(turn)) return;
+  const owner = deps.store.findRunsByNativeTurn(sessionId, chat, turn).find(other => !other.native?.intent);
+  if (fallback && owner && owner.id !== run.id) return;
+  const stopped = !fallback && (native.stage === 'steer_stopped' || stoppedTurn(deps, sessionId, chat, turnChain(run)));
+  const settledAt = now();
+  const { fallbackAt, ...timings } = native.timings ?? {};
+  const result = deps.store.transitionNativeRun(run.id, [native.delivery], {
+    delivery: 'observed', stage: fallback ? 'steer_fallback' : stopped ? 'interrupted' : 'executing',
+    nativeMessageId: event.nativeId, inputReleaseProofRequired: undefined,
+    ...(fallback ? { intent: undefined, nativeTurnId: turn, previousTurnIds: undefined, ownerRunId: undefined }
+      : { intent: 'steer', ...(owner ? { ownerRunId: owner.id } : {}) }),
+    diagnostic: undefined, timings: { ...timings, observedAt: settledAt, ...(fallback ? { fallbackAt: fallbackAt ?? settledAt } : {}) },
+  }, { state: stopped ? 'interrupted' : 'running', error: undefined });
+  if (!result) return;
+  const outcome = (!fallback ? deps.pendingSteerOutcomes.get(run.id) : undefined) ?? deps.pendingTurnOutcomes.get(turnKey(chat, turn));
+  deps.pendingSteerOutcomes.delete(run.id);
+  if (outcome && !stopped) applyObservation(deps, sessionId, {
+    type: 'events', events: [{ ...outcome, data: { ...outcome.data, commandId: run.commandId } }],
+  });
+  deps.wakeSoon();
+}
+
 /** Applies one observation to the conversation's runs. Handlers call it directly for what they read themselves. */
 export function applyObservation(deps: ActorObservationDeps, sessionId: string, message: DispatchObservation): void {
   if (deps.isClosed()) return;
@@ -396,6 +434,10 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       const event = source;
       // In order: output the batch carries before the end is still that turn's own.
       noteHeardEnd(deps, sessionId, event);
+      if (event.type === 'native_input_receipt' && event.data.receiptKind === 'fenced_steer') {
+        settleFencedSteerReceipt(deps, sessionId, event);
+        continue;
+      }
       if (event.type === 'native_turn_continued') { continueTurn(deps, sessionId, event); continue; }
       if (event.type === 'native_input_rejected' && event.data.receiptKind === 'native_command') {
         const commandId = typeof event.data.commandId === 'string' ? event.data.commandId : undefined;
@@ -429,7 +471,8 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         const turnRuns = deps.store.findRunsByNativeTurn(sessionId, nativeSessionId, event.nativeTurnId);
         const owner = turnRuns.find(run => !run.native?.intent && run.native?.nativeMessageId);
         if (!owner) continue;
-        deps.pendingTurnOutcomes.delete(key);
+        if (!turnRuns.some(run => run.native?.intent === 'steer' && !run.native.nativeMessageId
+          && !run.native.queueReleasedAt && run.native.inputReleaseProofRequired)) deps.pendingTurnOutcomes.delete(key);
         const outcomes = turnRuns.filter(run => run.native?.nativeMessageId && canApplyTurnOutcome(run))
           .map(run => ({ ...event, runId: owner.id, data: { ...event.data, commandId: run.commandId } }));
         if (outcomes.length) applyObservation(deps, sessionId, { type: 'events', events: outcomes });
@@ -441,6 +484,9 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       const commandId = taggedCommandId ?? matchingRun.commandId;
       const current = deps.store.getRun(matchingRun.id);
       if (!current.native) continue;
+      if (current.native.intent === 'steer' && current.native.inputReleaseProofRequired
+        && !current.native.nativeMessageId && (event.type === 'native_input_rejected' || event.type === 'user_message_chunk'
+          || event.type === 'native_input_receipt')) continue;
       if ((event.type === 'native_input_rejected' || event.type === 'native_input_submitted') && current.native.intent !== 'steer') continue;
       const eventTurn = turnOf(event);
       if (current.native.nativeTurnId && eventTurn && current.native.nativeTurnId !== eventTurn) continue;

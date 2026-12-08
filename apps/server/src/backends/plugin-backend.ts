@@ -109,6 +109,7 @@ const runRef = (run: Run): AgentRunRef => ({
   ...(run.native?.delivery ? { delivery: run.native.delivery } : {}), ...(run.native?.intent ? { intent: run.native.intent } : {}),
   ...(run.native?.nativeSessionId ? { nativeSessionId: run.native.nativeSessionId } : {}),
   ...(run.native?.nativeTurnId ? { nativeTurnId: run.native.nativeTurnId } : {}),
+  ...(run.native?.previousTurnIds?.length ? { previousTurnIds: [...run.native.previousTurnIds] } : {}),
   ...(run.native?.nativeMessageId ? { nativeMessageId: run.native.nativeMessageId } : {}),
   ...(run.native?.queueReleasedAt ? { queueReleasedAt: run.native.queueReleasedAt } : {}),
   ...(run.error !== undefined && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE ? { error: run.error } : {}),
@@ -120,6 +121,7 @@ const runRef = (run: Run): AgentRunRef => ({
   ...(run.native?.resolvedConfig ? { resolvedConfig: run.native.resolvedConfig } : {}),
   ...(run.native?.timings?.dispatchAt !== undefined ? { dispatchAt: run.native.timings.dispatchAt } : {}),
   ...(run.native?.timings?.inputSentAt !== undefined ? { inputSentAt: run.native.timings.inputSentAt } : {}),
+  ...(run.native?.timings?.fallbackAt !== undefined ? { fallbackAt: run.native.timings.fallbackAt } : {}),
   ...(run.native?.nativeInputBoundary !== undefined ? { nativeInputBoundary: run.native.nativeInputBoundary } : {}),
 });
 
@@ -277,6 +279,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly releasePrewarm: NativeBackendDriver['releasePrewarm'];
   readonly usage: NativeBackendDriver['usage'];
   readonly canReleaseInput: NativeBackendDriver['canReleaseInput'];
+  readonly withdrawUnconfirmedInput: NativeBackendDriver['withdrawUnconfirmedInput'];
   readonly canReleaseAfterLaterTurn: NativeBackendDriver['canReleaseAfterLaterTurn'];
   readonly runtimeAction: NativeBackendDriver['runtimeAction'];
   readonly stopActivity: NativeBackendDriver['stopActivity'];
@@ -321,8 +324,10 @@ export class PluginBackendDriver implements NativeBackendDriver {
     // An optional member that is absent must stay absent: the service decides what to offer by its presence.
     if (backend.steer) {
       this.steer = async (host, request) => {
-        const delivery = await this.delivered(host, request, () => backend.steer!(this.hostFor(host), { ...this.sendRequest(request), target: request.target }));
-        return delivery && 'deferred' in delivery ? { deferred: true } : undefined;
+        const delivery = await this.delivered(host, request, () => backend.steer!(this.hostFor(host), { ...this.sendRequest(request), target: request.target, beforeWrite: request.beforeWrite }));
+        if (!delivery) return;
+        if ('deferred' in delivery) return { deferred: true };
+        if (delivery.state === 'submitted') return { submitted: true };
       };
     }
     if (backend.requestInterrupt) this.requestInterrupt = (host, session) => backend.requestInterrupt!(this.hostFor(host), session.id);
@@ -355,6 +360,8 @@ export class PluginBackendDriver implements NativeBackendDriver {
     if (backend.releasePrewarm) this.releasePrewarm = (host, claimId) => backend.releasePrewarm!(this.hostFor(host), claimId);
     if (backend.usage) this.usage = (host, project, profile, session) => backend.usage!(this.hostFor(host), this.query(project, profile, session));
     if (backend.canReleaseInput) this.canReleaseInput = (host, session, profile, run) => backend.canReleaseInput!(this.hostFor(host), this.context(host, session, profile), runRef(run));
+    if (backend.withdrawUnconfirmedInput) this.withdrawUnconfirmedInput = (host, session, profile, run, beforeWrite) =>
+      backend.withdrawUnconfirmedInput!(this.hostFor(host), this.context(host, session, profile), runRef(run), beforeWrite);
     if (backend.canReleaseAfterLaterTurn) this.canReleaseAfterLaterTurn = (host, session, profile, run) => backend.canReleaseAfterLaterTurn!(this.hostFor(host), this.context(host, session, profile), runRef(run));
     if (backend.runtimeAction) this.runtimeAction = (host, session, profile, request) => backend.runtimeAction!(this.hostFor(host), this.context(host, session, profile), request);
     if (backend.stopActivity) this.stopActivity = (host, session, profile, activityId) => backend.stopActivity!(this.hostFor(host), this.context(host, session, profile), activityId);
@@ -778,6 +785,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
           baselineSequence: 0,
           ...(binding?.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
           ...(binding?.nativeInputBoundary !== undefined ? { nativeInputBoundary: binding.nativeInputBoundary } : {}),
+          ...(binding?.inputReleaseProofRequired ? { inputReleaseProofRequired: true } : {}),
           ...(binding?.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
           ...(binding?.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
         });
