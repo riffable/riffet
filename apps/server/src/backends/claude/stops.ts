@@ -58,7 +58,7 @@ export interface ClaudeStopsDeps {
   journalTurn(): { turnId: string; promptId?: string } | undefined;
   hookTurn(): { promptId?: string } | undefined;
   hookEnd(turnId: string): { status: 'completed' | 'failed' | 'cancelled'; error?: string } | undefined;
-  probeMainTurn(terminal: TerminalInfo, turnId: string): Promise<'waiting' | 'interrupted' | undefined>;
+  probeMainTurn(terminal: TerminalInfo, turnId: string, pressedWithoutOutput: boolean): Promise<{ remainingMs: number } | 'interrupted' | undefined>;
   screenAttention(): boolean;
   session(): Session;
   state(): ClaudeSessionState;
@@ -80,6 +80,8 @@ export interface ClaudeStopsDeps {
 export class ClaudeStops {
   /** A main-turn stop is in flight. The Journal decides how the turn ended. */
   interrupting = false;
+  /** The last Escape this runtime actually wrote, bound to its turn and terminal. */
+  private mainStopKey?: string;
   /** A request to stop the conversation's background tasks that is still waiting for the CLI to report. */
   stopping?: Promise<void>;
 
@@ -251,6 +253,7 @@ export class ClaudeStops {
       turnId: this.deps.nativeTurn()?.turnId,
     };
     const hasOutput = () => this.deps.outputPromptId() === promptId || this.deps.transcript.hasTurnOutput(turnId);
+    const stopKeyTarget = JSON.stringify([terminal.id, terminal.epoch, started, turnId]);
     // An open cursor carried across attachment has no live hook for this process. Only such a target
     // can be dropped while already at a verified idle prompt and without any execution evidence.
     let alreadyIdle = !!cursorTurn && !hookTurn && !hasOutput() && await this.stopIdleScreen(terminalId);
@@ -271,6 +274,7 @@ export class ClaudeStops {
         sameTurn();
         emptyBeforePress = await this.pressMainStop(terminalId, binding, target, sameTurn);
         pressed = true;
+        this.mainStopKey = stopKeyTarget;
         pressedAt = Date.now();
         this.deps.interactions.cancelPending('Claude was interrupted before the web interaction completed.', 'deny', true);
         this.deps.steering.reject('Claude was interrupted before receiving further guidance.');
@@ -278,13 +282,15 @@ export class ClaudeStops {
       const clear = () => this.deps.sends.clearOwnInput(terminalId, false, binding, target);
       let result = this.recordedEnd(turnId, false);
       let endedFromScreen = false;
+      let remainingIdleMs: number | undefined;
       const probeConvergence = async () => {
-        const idle = await this.deps.probeMainTurn(terminal, turnId);
+        const idle = await this.deps.probeMainTurn(terminal, turnId, this.mainStopKey === stopKeyTarget && !hasOutput());
         sameTurn();
         endedFromScreen = idle === 'interrupted';
         result = endedFromScreen ? { kind: 'already_ended', turnId, journaled: true }
           : this.recordedEnd(turnId, pressed);
-        return idle === 'waiting';
+        remainingIdleMs = typeof idle === 'object' ? idle.remainingMs : undefined;
+        return remainingIdleMs !== undefined;
       };
       // A mature idle observation is usable before pressing a key, including after cold attachment.
       let waitingForIdle = !result && !this.deps.hookEnd(turnId) && await probeConvergence();
@@ -304,13 +310,13 @@ export class ClaudeStops {
         if (result) return true;
         if (this.deps.terminalExited()) return true;
         const hookEnd = this.deps.hookEnd(turnId);
-        if (!hookEnd && (waitingForIdle || hasOutput())) {
+        if (!hookEnd && (waitingForIdle || hasOutput() || pressed)) {
           if (pressed && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
           const waiting = await probeConvergence();
           if (result) return true;
-          if (waitingForIdle && !waiting) { alreadyIdle = false; await press(); }
-          waitingForIdle = waiting && !pressed;
-          return false;
+          if (waitingForIdle && !waiting && !pressed) { alreadyIdle = false; await press(); }
+          waitingForIdle = waiting;
+          if (hasOutput() || !pressed || (waiting && !emptyBeforePress)) return false;
         }
         if (pressed && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
         // A fast Escape may restore the submitted prompt without writing an interruption row or an idle banner.
@@ -326,7 +332,15 @@ export class ClaudeStops {
           return false;
         }
         if (Date.now() - idleSince < 200 || Date.now() - this.deps.lastActivityAt() < INTERRUPT_RESTORE_AFTER_MS) return false;
-        await this.deps.sends.clearOwnInput(terminalId, true, binding, target, restoredPromptId);
+        try {
+          await this.deps.sends.clearOwnInput(terminalId, true, binding, target, restoredPromptId);
+        } catch (error) {
+          if (hookEnd || !(error instanceof AppError) || error.code !== 'NATIVE_INTERRUPT_UNCONFIRMED') throw error;
+          // The locked capture can see the composer redraw between the idle probe and the clear.
+          // Keep observing the same turn. The common idle window can confirm it without editing.
+          idleSince = undefined;
+          return false;
+        }
         await this.assertExpectedStop(binding, terminalId, true, target);
         sameTurn();
         if (idleActivity !== this.deps.lastActivityAt()) { idleSince = undefined; return false; }
@@ -342,13 +356,17 @@ export class ClaudeStops {
         return Boolean(result);
       };
       if (!result) {
-        const confirmation = await waitFor(async () => {
+        const confirm = (timeoutMs: number) => waitFor(async () => {
           try { return await probe() ? true : undefined; }
           catch (error) { return { error }; }
         }, {
-          timeoutMs: STOP_CONFIRM_MS, intervalMs: 250,
+          timeoutMs, intervalMs: 250,
           wake: notify => { this.deps.statusWaiters.add(notify); return () => { this.deps.statusWaiters.delete(notify); }; },
         });
+        let confirmation = await confirm(STOP_CONFIRM_MS);
+        // Let a still-valid passive observation mature. Its clock belongs to the turn, including
+        // across repeated Stop requests within this runtime. Retain the normal timeout for a busy CLI.
+        if (!confirmation && remainingIdleMs !== undefined) confirmation = await confirm(remainingIdleMs + 250);
         if (confirmation && confirmation !== true) throw confirmation.error;
       }
       if (!result) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);

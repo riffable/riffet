@@ -17,6 +17,7 @@ interface ClaudeSurfaceObservationDeps {
   nativeTurnOpen(): boolean;
   hasQueuedRun(): boolean;
   journalTurnId(): string | undefined;
+  turnSeq(): number;
   session(): Session;
   getSession(id: string): Session;
   status(): NativeStatus;
@@ -25,13 +26,27 @@ interface ClaudeSurfaceObservationDeps {
 
 export class ClaudeSurfaceObservation {
   private surface?: SurfaceSnapshot;
-  private sampledUnknown?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'unknownSince'>;
+  private sampledUnknown?: string;
+  private decisionScope?: string;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
 
   constructor(private readonly deps: ClaudeSurfaceObservationDeps) {}
 
   clearSurface(): void { this.surface = undefined; }
   clearDecision(op: SurfaceOperation): void { this.surfaceDecisions.delete(op); }
+
+  private scope(): string {
+    return JSON.stringify([this.deps.terminalId(), this.deps.turnSeq()]);
+  }
+
+  private decisions(): Map<SurfaceOperation, string> {
+    const scope = this.scope();
+    if (scope !== this.decisionScope) {
+      this.surfaceDecisions.clear();
+      this.decisionScope = scope;
+    }
+    return this.surfaceDecisions;
+  }
 
   boundSurface(): SurfaceSnapshot | undefined {
     return this.surface?.terminalId === this.deps.terminalId() ? this.surface : undefined;
@@ -42,15 +57,13 @@ export class ClaudeSurfaceObservation {
   }
 
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void {
-    if (this.deps.disposed() || frame.terminalId !== this.deps.terminalId() || this.deps.nativeTurnOpen()) return;
-    const { terminalId, epoch } = frame;
-    const { unknownSince } = reading;
-    const reported = this.sampledUnknown;
-    if (reported?.terminalId === terminalId && reported.epoch === epoch && reported.unknownSince === unknownSince) return;
-    if (!this.deps.hasQueuedRun() && !this.deps.getSession(this.deps.session().id).configPending) return;
-    this.sampledUnknown = { terminalId, epoch, unknownSince };
+    if (this.deps.disposed() || frame.terminalId !== this.deps.terminalId()) return;
+    const sample = JSON.stringify([this.scope(), frame.epoch, reading.unknownSince]);
+    if (this.sampledUnknown === sample) return;
+    if (!this.deps.nativeTurnOpen() && !this.deps.hasQueuedRun() && !this.deps.getSession(this.deps.session().id).configPending) return;
+    this.sampledUnknown = sample;
     recordSurfaceUnknown(frame, reading, { backendId, profileId: backendId, cliVersion: this.deps.cliVersion() },
-      this.surfaceDecisions.get('reconfigure') === 'surface_unknown');
+      this.decisions().get('reconfigure')?.startsWith('surface_unknown:'));
   }
 
   observeSurface(surface: ClaudeScreenState): void {
@@ -60,7 +73,7 @@ export class ClaudeSurfaceObservation {
     this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady, reason, unknownSince };
     const changed = previous?.terminalId !== terminalId || previous.epoch !== epoch || previous.keyboard !== keyboard
       || previous.foreground !== foreground || previous.background !== background || previous.draftKind !== draftKind
-      || previous.escalationReady !== escalationReady;
+      || previous.escalationReady !== escalationReady || previous.reason !== reason;
     const decision = this.sendSurfaceAdmission(this.surface);
     const blocked = decision.allow ? undefined : decision.reason;
     // The queue can change while the same obstruction stays on screen.
@@ -90,8 +103,10 @@ export class ClaudeSurfaceObservation {
   private writeSurfaceLog(op: SurfaceOperation | 'enter', reason: string,
     surface: Pick<SurfaceSnapshot, 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draftKind' | 'reason'> | undefined = op === 'enter' ? undefined : this.boundSurface()): void {
     if (op !== 'enter') {
-      if (this.surfaceDecisions.get(op) === reason) return;
-      this.surfaceDecisions.set(op, reason);
+      const decisions = this.decisions();
+      const verdict = `${reason}:${surface?.reason ?? ''}`;
+      if (decisions.get(op) === verdict) return;
+      decisions.set(op, verdict);
     }
     // A configuration hold is reported immediately. Sampling the same hold at its deadline does not count it twice.
     if (op === 'reconfigure' && (reason === 'background_unknown' || reason === 'surface_unknown' && !this.sampledUnknown)) {
@@ -106,7 +121,7 @@ export class ClaudeSurfaceObservation {
         foreground: surface?.foreground ?? 'unknown', background: surface?.background ?? 'unknown',
         draft: surface?.draftKind ?? 'unknown', reason: surface?.reason, },
       ...(op === 'enter' ? { nativeTurnOpen: this.deps.nativeTurnOpen() } : {}),
-      journal: { openTurn: this.deps.journalTurnId() ?? null },
+      journal: { openTurn: this.deps.journalTurnId() ?? null, turnSeq: this.deps.turnSeq() },
       config: { pending: Boolean(session.configPending), rev: session.configRevision ?? 0 },
     })}`);
   }
@@ -114,9 +129,8 @@ export class ClaudeSurfaceObservation {
   logSurfaceFailure(op: 'send' | 'interrupt', error: unknown): void {
     const code = error instanceof AppError ? error.code : '';
     const reason = /^[A-Z_]+$/.test(code) ? code.toLowerCase() : 'operation_failed';
-    const previous = this.surfaceDecisions.get(op);
-    if ((op === 'send' && previous && ['cli_busy', 'cli_interaction_required'].includes(reason))
-      || (op === 'interrupt' && reason === 'native_interrupt_unconfirmed' && previous === 'surface_unknown')) return;
+    const previous = this.decisions().get(op);
+    if (op === 'send' && previous && ['cli_busy', 'cli_interaction_required'].includes(reason)) return;
     this.writeSurfaceLog(op, reason);
   }
 }

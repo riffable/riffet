@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A Claude Code turn that was escaped while the request was still retrying, leaving an empty input box and no record, now ends by itself after about half a minute and can be stopped, at any terminal width.
 - Claude Code messages with an attachment or a long line of full-width text no longer sit in the terminal input box while the conversation shows Sending. A message that still cannot be submitted is marked unconfirmed after a few seconds instead of waiting a minute and a half.
 - Pressing Esc in the Claude Code terminal now ends the turn in the conversation, including after a server restart and with the diff panel open. Stop on such a turn returns at once.
 - With Cursor's experimental native steer enabled, a follow-up that can be withdrawn after Stop is sent as the next message, after any replacement.

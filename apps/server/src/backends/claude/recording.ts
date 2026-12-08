@@ -198,7 +198,7 @@ echo "  --settings --session-id --resume --model --permission-mode"
  * A drawn input box: what the pane shows when nothing has been typed. The row above it is the summary a finished
  * turn leaves, which is what reads as an idle foreground (`claude-code.ts#CLAUDE_SURFACE_PROFILE`).
  */
-const IDLE_SCREEN = ['✻ Worked for 1s', '', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ? for shortcuts'].join('\n');
+const IDLE_SCREEN = ['✻ Worked for 1s', '', '─'.repeat(199), '❯ ', '─'.repeat(199), '  ? for shortcuts'].join('\n');
 
 class FakeTerminals {
   private terminal?: TerminalInfo;
@@ -206,9 +206,12 @@ class FakeTerminals {
   screen = IDLE_SCREEN;
   /** Pasted and not yet submitted: the CLI echoes it into the box. */
   typed?: string;
-  recordedSend?: string;
+  inputReady = false;
+  replayingInput = false;
+  onEnter?: (text: string) => void;
   readonly observers = new Set<(observation: { type: 'exit' | 'state'; terminal: TerminalInfo }) => void>();
   create(projectId: string, sessionId: string): TerminalInfo {
+    this.inputReady = false;
     this.terminal = {
       id: 'terminal-1', projectId, sessionId, title: 'Claude Agent', kind: 'native',
       state: 'running', persistent: true, epoch: this.epoch += 1, cols: 120, rows: 40, createdAt: '',
@@ -227,9 +230,10 @@ class FakeTerminals {
     for (const observer of [...this.observers]) observer({ type: 'exit', terminal: { ...this.terminal } });
   }
   shown(): string {
-    const lines = this.screen.split(/\r?\n/);
+    const shown = this.replayingInput ? IDLE_SCREEN : this.screen;
+    const lines = shown.split(/\r?\n/);
     const box = claudeComposerBounds(lines);
-    if (!box) return this.screen;
+    if (!box) return shown;
     if (this.typed !== undefined) {
       const draft = this.typed.includes('\n') ? `[Pasted text #1 +${this.typed.split('\n').length - 1} lines]` : this.typed;
       // The recorded pane has physical rows. Echoing a long paste past its right rule would
@@ -250,11 +254,6 @@ class FakeTerminals {
       }
       drawn.push(row);
       lines.splice(box.top + 1, box.bottom - box.top - 1, ...drawn);
-    } else if (this.recordedSend) {
-      // The first recorded frame can already show this same paste. The replay's fake terminal
-      // owns the write, so it shows that text only after the current send actually pastes it.
-      const recordedDraft = lines.slice(box.top + 1, box.bottom).join(' ').replace(/^\s*❯\s*/, '').replace(/\s+/g, ' ').trim();
-      if (recordedDraft === this.recordedSend.replace(/\s+/g, ' ').trim()) lines.splice(box.top + 1, box.bottom - box.top - 1, '❯ ');
     }
     return lines.join('\n');
   }
@@ -265,15 +264,6 @@ export interface ClaudeReplayOptions {
   onStep?: (event: ClaudeRecordedEvent, phase: string) => void;
 }
 
-/** How long the runtime gets to settle after an event before the replay goes on. */
-const SETTLE_MS = 60;
-/** One read of the runtime, and how many in a row have to find the phase unchanged. */
-const SETTLE_STEP_MS = 30;
-const SETTLE_STILL = 4;
-/** The longest the replay waits for the phase a hook is meant to bring about. */
-const SETTLE_UNTIL_MS = 3_000;
-/** The longest a hook is given to be answered. */
-const HOOK_WAIT_MS = 3_000;
 
 /**
  * Plays a recording through `ClaudeBackendAdapter` with an in-memory host: a stub CLI, a temp config dir whose
@@ -305,6 +295,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   const terminals = new FakeTerminals();
   const launches: NativePtyLaunchSpec[] = [];
   const sentKeys: string[][] = [];
+  let onStopKey: (() => void) | undefined;
   const permissionAnswers: string[] = [];
   const receipts = new Map<string, NativeInteractionReceipt>();
   const runs: Run[] = [];
@@ -341,13 +332,21 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
       get: async () => terminals.get(),
       screen: async () => terminals.shown(),
       paste: async () => undefined,
-      sendKeys: async (_terminalId: string, pressed: string[]) => { sentKeys.push(pressed); },
+      sendKeys: async (_terminalId: string, pressed: string[]) => {
+        sentKeys.push(pressed);
+        if (pressed.includes(STOP_KEY)) onStopKey?.();
+      },
       stop: async () => undefined,
       observe: (_terminalId: string, callback: never) => { terminals.observers.add(callback); return () => terminals.observers.delete(callback); },
       subscribe: () => () => undefined,
       withInteraction: async (_terminalId: string, task: (control: never) => Promise<unknown>) => task({
         screen: async () => terminals.shown(),
-        keys: async (keys: string[]) => { if (keys.includes('Enter')) terminals.typed = undefined; },
+        keys: async (keys: string[]) => {
+          if (!keys.includes('Enter')) return;
+          const draft = terminals.typed;
+          terminals.typed = undefined;
+          if (draft !== undefined) terminals.onEnter?.(draft);
+        },
         paste: async (text: string) => { terminals.typed = text; },
       } as never),
     },
@@ -360,41 +359,28 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   host.journal = journal;
   host.transcript = {
     activities: id => ingest.activities(id),
-    follow: id => ingest.follow(id),
+    // Replay drives all pulls at tape boundaries. Filesystem wakes would interleave extra reads
+    // between the CLI's file creation, hook and first append.
+    follow: () => () => undefined,
     pullMainTail: id => ingest.pullMainTail(id),
     drain: sessionId => ingest.drain(sessionId),
     endTurn: (sessionId, turnId, status, at, error) => ingest.endTurn(sessionId, turnId, status, at, error),
     withSource: (sessionId, task) => ingest.control(sessionId, task),
-    wake: sessionId => ingest.wake(sessionId),
+    wake: () => undefined,
   };
-  const release = ingest.follow(id);
 
   const phases: string[] = [];
   const phase = () => adapter.status(host, structuredClone(session)).phase;
   const note = () => { const current = phase(); if (phases.at(-1) !== current) phases.push(current); return current; };
   const read = async () => {
-    const runtime = await (adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<{ monitor(): Promise<void>; refreshTranscript(): Promise<void> }> })
+    const runtime = await (adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<{ monitor(): Promise<void>; refreshScreenState(): Promise<void>; refreshTranscript(): Promise<void> }> })
       .ensureRuntime(host, structuredClone(session), project, profile, false);
     await runtime.monitor();
     await runtime.refreshTranscript();
-    await ingest.drain(id);
+    ingest.wake(id);
+    await ingest.read(id);
+    await runtime.refreshScreenState();
   };
-  /** Reads until the phase has held still for a few reads: the runtime's own timers move it between events. */
-  const settle = async (until?: (phase: string) => boolean) => {
-    const deadline = Date.now() + (until ? SETTLE_UNTIL_MS : 0);
-    let stillFor = 0;
-    let last = '';
-    for (let rounds = 0; ; rounds += 1) {
-      await new Promise(resolve => setTimeout(resolve, SETTLE_STEP_MS));
-      await read();
-      const current = note();
-      stillFor = current === last ? stillFor + 1 : 0;
-      last = current;
-      if (until && !until(current) && Date.now() < deadline) continue;
-      if (stillFor >= SETTLE_STILL) return;
-    }
-  };
-
   const opened = await adapter.openOrResume(host, structuredClone(session), project, profile);
   if (opened.terminalId) update({ terminalId: opened.terminalId });
   note();
@@ -411,6 +397,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   /** How each stop ended: `ok`, or the error code it was refused with. */
   const stops: string[] = [];
   let turn = 0;
+  let stopping: Promise<void> | undefined;
   const transcriptPath = (file: string) => {
     const second = file.startsWith(SECOND_SESSION_PREFIX);
     const name = second ? file.slice(SECOND_SESSION_PREFIX.length) : file;
@@ -418,53 +405,115 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
     return join(transcripts, name === 'main' ? `${owner}.jsonl` : join(owner, name));
   };
   const restore = (text: string) => text.replaceAll(TRANSCRIPTS_TOKEN, transcripts).replaceAll(OWNER_TOKEN, id);
+  const transcriptRows = (event: Extract<ClaudeRecordedEvent, { kind: 'transcript' }>) => {
+    // Runtime freshness comparisons use the CLI clock. Replay the row at the time we deliver it.
+    const timestamp = new Date().toISOString();
+    return restore(event.text).split('\n').map(line => {
+      if (!line) return line;
+      const row = JSON.parse(line) as Record<string, unknown>;
+      return row.subtype === 'compact_boundary' && typeof row.timestamp === 'string' ? JSON.stringify({ ...row, timestamp }) : line;
+    }).join('\n');
+  };
+
+  let queuedInput: string | undefined;
+  let clear: Promise<void | { settled: true }> | undefined;
+  const send = async () => {
+    const text = queuedInput;
+    if (text === undefined || !terminals.inputReady) return;
+    queuedInput = undefined;
+    turn += 1;
+    const request: NativeBackendSendRequest = {
+      session: structuredClone(session), project, profile, commandId: `command-${turn}`, runId: `run-${turn}`,
+      input: { text, attachmentIds: [], context: [] },
+      config: { mode: 'agent' },
+      commitDispatchFence: binding => {
+        const run = {
+          id: request.runId, commandId: request.commandId, sessionId: id, state: 'running',
+          prompt: request.input.text, createdAt: session.createdAt, updatedAt: session.updatedAt,
+          native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching', attempt: 1, configRevision: 1, fingerprint: request.input.text, timings: { dispatchAt: 0 } },
+        } as Run;
+        runs.push(run);
+        return run;
+      },
+    };
+    // The tape records snapshots after a send, sometimes already with its echo or spinner.
+    // Until Enter the fake renderer owns the input box. Only then may the tape report its effects.
+    terminals.replayingInput = true;
+    const entered = new Promise<string>(resolve => { terminals.onEnter = resolve; });
+    try {
+      await read();
+      await read();
+      const sending = adapter.send(host, request);
+      const submitted = await Promise.race([entered, sending.then(() => undefined)]);
+      if (submitted !== text) throw new Error(`Recording send ${turn} did not submit its input`);
+      // /clear waits for the new SessionStart, which occurs later on the tape.
+      if (text.trim() === '/clear') {
+        clear = sending;
+        void clear.catch(() => undefined);
+      } else await sending;
+    } finally {
+      terminals.onEnter = undefined;
+      terminals.replayingInput = false;
+    }
+  };
 
   for (const event of recording.events) {
     if (event.kind === 'send') {
-      turn += 1;
-      terminals.recordedSend = event.text;
-      let fenced!: () => void;
-      const written = new Promise<void>(resolve => { fenced = resolve; });
-      const request: NativeBackendSendRequest = {
-        session: structuredClone(session), project, profile, commandId: `command-${turn}`, runId: `run-${turn}`,
-        input: { text: event.text, attachmentIds: [], context: [] },
-        config: { mode: 'agent' },
-        commitDispatchFence: binding => {
-          const run = {
-            id: request.runId, commandId: request.commandId, sessionId: id, state: 'running',
-            prompt: request.input.text, createdAt: session.createdAt, updatedAt: session.updatedAt,
-            native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching', attempt: 1, configRevision: 1, fingerprint: request.input.text, timings: { dispatchAt: 0 } },
-          } as Run;
-          runs.push(run);
-          fenced();
-          return run;
-        },
-      };
-      // Let the fake terminal receive the paste before playing back the matching hook and rows.
-      const sending = adapter.send(host, request).catch(() => undefined);
-      const budget = turn === 1 ? SETTLE_MS : 1_000;
-      await Promise.race([written, sending, new Promise(resolve => setTimeout(resolve, budget))]);
+      if (queuedInput !== undefined) throw new Error('Recording queued another input before the CLI was ready');
+      queuedInput = event.text;
+      const terminal = terminals.get();
+      if (terminal.state === 'exited') await adapter.openOrResume(host, structuredClone(session), project, profile);
+      await send();
     } else if (event.kind === 'transcript') {
       const file = transcriptPath(event.file);
       await mkdir(dirname(file), { recursive: true });
       if (event.file.endsWith('.meta.json')) await writeFile(file, restore(event.text));
-      else await appendFile(file, restore(event.text));
+      else await appendFile(file, transcriptRows(event));
     } else if (event.kind === 'hook') {
       deliveries += 1;
       const payload = JSON.parse(restore(JSON.stringify(event.payload))) as Record<string, unknown>;
-      if (payload.hook_event_name === 'UserPromptSubmit') terminals.recordedSend = undefined;
+      const starting = payload.hook_event_name === 'SessionStart' && !terminals.inputReady;
+      if (starting) terminals.replayingInput = true;
+      if (payload.hook_event_name === 'SessionStart' && payload.source === 'clear') {
+        // The fake CLI opens its new transcript before announcing the binding. Keep its identity
+        // fixed while the Journal catches up and the first post-clear input is fenced.
+        await writeFile(transcriptPath('2:main'), '', { flag: 'a' });
+      }
       const { url, token } = bridge();
       const posted = fetch(`${url}/hook`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ deliveryId: `delivery-${deliveries}`, payload }),
-      }).then(response => response.text()).catch(() => undefined);
+      }).then(async response => {
+        if (!response.ok) throw new Error(`Recording hook ${deliveries} returned HTTP ${response.status}`);
+        return response.text();
+      });
       // The driver holds a permission request until the card is answered; every other hook answers at once.
       if (payload.hook_event_name === 'PermissionRequest') {
-        void posted.then(answer => { if (answer !== undefined) permissionAnswers.push(answer); });
-        await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
+        let unsubscribe = () => {};
+        const card = new Promise<void>(resolve => {
+          unsubscribe = adapter.subscribe(host, structuredClone(session), profile, message => {
+            if (message.type === 'status' && message.status.interaction) resolve();
+          });
+        });
+        try { await Promise.race([card, posted]); }
+        finally { unsubscribe(); }
+        void posted.then(answer => { permissionAnswers.push(answer); }, () => undefined);
       }
-      else await Promise.race([posted, new Promise(resolve => setTimeout(resolve, HOOK_WAIT_MS))]);
+      else await posted;
+      if (starting) {
+        // SessionStart opens the gate; the fake CLI now draws the idle composer. Drive the same
+        // observer the real runtime uses and send only after the runtime has seen it.
+        await read();
+        if (phase() === 'starting') throw new Error('Recording CLI did not become ready after SessionStart');
+        terminals.inputReady = true;
+        terminals.replayingInput = false;
+        await send();
+      }
+      if (clear && payload.hook_event_name === 'SessionStart' && payload.source === 'clear') {
+        await clear;
+        clear = undefined;
+      }
     } else if (event.kind === 'screen') {
       terminals.screen = event.text;
     } else if (event.kind === 'respond') {
@@ -482,19 +531,25 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
         requestId: `recording-stop-${stops.length + 1}`, nativeSessionId: active?.nativeSessionId ?? session.nativeSessionId!,
         ...(active?.turnId ? { turnId: active.turnId } : {}), terminalId: terminal.id, terminalEpoch: terminal.epoch,
       };
-      void adapter.interrupt(host, structuredClone(session), profile, { expectedStop })
+      const sent = new Promise<void>(resolve => { onStopKey = resolve; });
+      stopping = adapter.interrupt(host, structuredClone(session), profile, { expectedStop })
         .then(() => { stops.push('ok'); }, (error: { code?: string }) => { stops.push(error?.code ?? 'error'); });
-      await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
+      await Promise.race([sent, stopping]);
+      onStopKey = undefined;
     } else if (event.kind === 'restart') {
       await adapter.dispose(host, id);
+      terminals.inputReady = false;
     } else if (event.kind === 'exit') {
       terminals.exit();
     }
-    await settle(event.kind === 'hook' && event.payload.hook_event_name === 'SessionStart' ? current => current !== 'starting' : undefined);
-    options.onStep?.(event, phases.at(-1) ?? '');
+    await read();
+    const current = note();
+    options.onStep?.(event, current);
   }
-  // Whatever the last event started finishes here: the runtime's own timers, bounded.
-  for (let rounds = 0; rounds < 3; rounds += 1) await settle();
+  if (queuedInput !== undefined || clear) throw new Error('Recording ended before the CLI accepted or acknowledged an input');
+  await stopping;
+  await read();
+  note();
 
   await ingest.drain(id);
   const rows = rowsOf(journal, id);
@@ -506,6 +561,6 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
   const compacting = Boolean(adapter.status(host, structuredClone(session)).activity?.compacting);
   return {
     rows, lanes, phases, responded, stops, sentKeys, permissionAnswers, nativeSessionId: session.nativeSessionId, launches: launches.length, compacting,
-    dispose: async () => { release(); ingest.close(); await adapter.close().catch(() => undefined); await rm(root, { recursive: true, force: true }).catch(() => undefined); },
+    dispose: async () => { ingest.close(); await adapter.close().catch(() => undefined); await rm(root, { recursive: true, force: true }).catch(() => undefined); },
   };
 }

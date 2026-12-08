@@ -9,6 +9,15 @@
   ],
   "rows": [
     {
+      "kind": "meta.input",
+      "nativeId": "meta:input:run-1",
+      "rev": 1,
+      "payload": {
+        "runId": "run-1",
+        "commandId": "command-1"
+      }
+    },
+    {
       "kind": "meta.turn_started",
       "nativeId": "meta:turn:<id-1>:started",
       "rev": 1,
@@ -36,7 +45,8 @@
           "content": {
             "type": "text",
             "text": "The secret word is pelican. Reply with exactly: ok"
-          }
+          },
+          "commandId": "command-1"
         }
       }
     },
@@ -84,15 +94,6 @@
       }
     },
     {
-      "kind": "meta.input",
-      "nativeId": "meta:input:run-3",
-      "rev": 1,
-      "payload": {
-        "runId": "run-3",
-        "commandId": "command-3"
-      }
-    },
-    {
       "kind": "meta.turn_started",
       "nativeId": "meta:turn:<id-5>:started",
       "rev": 1,
@@ -123,6 +124,16 @@
           },
           "commandId": "command-3"
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-5>:started",
+      "rev": 2,
+      "turnId": "<id-5>",
+      "payload": {
+        "turnId": "<id-5>",
+        "runId": "run-3"
       }
     },
     {

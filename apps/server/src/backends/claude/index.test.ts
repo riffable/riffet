@@ -12,6 +12,7 @@ import type {
 import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding, NativeInteractionReceipt, NativePtyLaunchSpec,
 } from '../types.js';
+import { AppError } from '../../errors.js';
 import { activityOfEvent } from '../../journal/activity.js';
 import { closeCompatSignals, configureCompatSignals, flushCompatSignals, readCompatSignals } from '../../compat-signals.js';
 import { JournalFeed } from '../../journal/feed.js';
@@ -1989,6 +1990,97 @@ describe('Claude sending into the composer', () => {
     } finally { vi.useRealTimers(); }
     await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
     expect(h.control.pastes).toEqual(cold ? ['next task'] : ['old task', 'next task']);
+  });
+
+  it.each(['poll', 'stop', 'check'] as const)('ends an ambiguous quiet turn after cold attachment via %s', async method => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const session = h.getSession();
+    const terminal = await h.host.terminal.get(session.terminalId!);
+    const quiet = IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt');
+    const keys = vi.spyOn(h.host.terminal, 'sendKeys');
+    const run = { id: 'unconfirmed', native: { backendId: 'claude', nativeSessionId: session.nativeSessionId, terminalId: terminal.id } } as Run;
+    const check = () => h.adapter.canReleaseInput(h.host, session, h.profile, run);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const at = Date.now();
+      const samples = [0, 7500, 15000, 22500, 29999];
+      for (const [index, elapsed] of samples.entries()) {
+        vi.setSystemTime(at + elapsed);
+        h.terminals.screens.set(terminal.id, index % 2 === 0 ? quiet : quiet + ' · ← for agents');
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      vi.setSystemTime(at + 30001);
+      if (method === 'stop') {
+        await expect(h.adapter.interrupt(h.host, session, h.profile, { expectedStop: {
+          requestId: 'ambiguous-stop', nativeSessionId: session.nativeSessionId!, terminalId: terminal.id,
+          terminalEpoch: terminal.epoch, turnId: status().activeTurn?.turnId,
+        } })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+      } else if (method === 'check') expect(await check()).toBe(true);
+      else await runtime.refreshScreenState();
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+      expect(keys).not.toHaveBeenCalled();
+      expect(h.control.keys).toEqual([]);
+      expect(status().phase).toBe('idle');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('uses the shorter quiet window when Stop sends Esc before the first output', async () => {
+    const { h, turnEnds, clock } = await mainTurnWithMissingEnd(true, false);
+    const id = h.savedTerminalId;
+    h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '✻ API error · retrying in 2m · attempt 6/15'));
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      if (pressed.includes('Escape')) h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt'));
+    };
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile, {
+      expectedStop: { requestId: 'stop-retry', nativeSessionId: h.getSession().nativeSessionId!, terminalId: id },
+    })).resolves.toEqual({ kind: 'already_ended', turnId: 'missing-end', journaled: true });
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+  });
+
+  it('keeps observing a recordless stop when the composer redraws during the clear', async () => {
+    const { h, turnEnds, clock } = await mainTurnWithMissingEnd(false, false);
+    const session = h.getSession();
+    const id = session.terminalId!;
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { sends: { clearOwnInput(): Promise<void> } }> }).runtimes.get(session.id)!;
+    const clear = vi.spyOn(runtime.sends, 'clearOwnInput').mockImplementationOnce(async () => {
+      h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '  Last line of the submitted prompt'));
+      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'The composer redrew during clear', 409);
+    });
+    h.terminals.screens.set(id, IDLE_SCREEN.replace(IDLE_STATUS, '✻ API error · retrying in 2m · attempt 6/15'));
+    h.host.terminal.sendKeys = async (_id, pressed) => {
+      if (pressed.includes('Escape')) h.terminals.screens.set(id, IDLE_SCREEN);
+    };
+    clock.mockImplementation((at, now = Date.now()) => (now - at) * 20);
+    await expect(h.adapter.interrupt(h.host, session, h.profile)).resolves.toEqual({
+      kind: 'already_ended', turnId: 'missing-end', journaled: true,
+    });
+    expect(clear).toHaveBeenCalled();
+    expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+  });
+
+  it('waits out a quiet API retry countdown before accepting an unchanged empty composer', async () => {
+    const { h, runtime, status, turnEnds } = await mainTurnWithMissingEnd(true, false);
+    const retry = IDLE_SCREEN.replace(IDLE_STATUS, '  Last prompt line\n✻ API error · retrying in 2m · attempt 6/15');
+    h.terminals.screens.set(h.savedTerminalId, retry);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let i = 0; i < 6; i += 1) {
+        vi.setSystemTime(Date.now() + 30_000);
+        await runtime.refreshScreenState();
+      }
+      expect(status().phase).toBe('busy');
+      expect(turnEnds()).toEqual([]);
+      h.terminals.screens.set(h.savedTerminalId, retry.replace('\n✻ API error · retrying in 2m · attempt 6/15', ''));
+      await runtime.refreshScreenState();
+      for (let i = 0; i < 5; i += 1) {
+        vi.setSystemTime(Date.now() + 7_500);
+        await runtime.refreshScreenState();
+      }
+      expect(turnEnds()).toEqual([{ turnId: 'missing-end', status: 'interrupted' }]);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each(['new transcript row', 'busy frame', 'ambiguous frame'])('resets main-turn idle evidence on a %s', async interruption => {

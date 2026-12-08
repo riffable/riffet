@@ -320,6 +320,7 @@ export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
   draftText?: string;
   reason?: SurfaceReason;
   unknownSince?: number;
+  statusZone?: SurfaceReading['zones']['status'];
   escalationReady: boolean;
 };
 
@@ -333,7 +334,7 @@ export function inspectClaudeScreen(
   const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
   const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
   const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind } = surface;
-  const identity = { terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince };
+  const identity = { terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince, statusZone: surface.zones.status };
   const state = { ...identity, keyboard, foreground, background, draftKind, draftText,
     draft: draftKind === 'ownedDraft' || draftKind === 'foreignDraft' };
   // tmux copy mode and Claude's shell composer keep input out of the main agent.

@@ -96,8 +96,8 @@ export class ClaudeTranscriptReads {
     return ledger?.list?.() ?? ledger?.live() ?? [];
   }
 
-  publishActivity(activity: NativeActivity, options?: { restored?: boolean }): void {
-    void this.deps.host.transcript?.withSource(this.deps.session().id, (source, w) => {
+  async publishActivity(activity: NativeActivity, options?: { restored?: boolean }): Promise<void> {
+    await this.deps.host.transcript?.withSource(this.deps.session().id, (source, w) => {
       if (!(source instanceof ClaudeTranscriptSource) || source.session().nativeSessionId !== this.deps.nativeSessionId) return;
       source.publishActivity(w, activity, options);
       this.deps.changed();

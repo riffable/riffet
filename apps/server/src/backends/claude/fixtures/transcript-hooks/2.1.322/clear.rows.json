@@ -118,15 +118,6 @@
       }
     },
     {
-      "kind": "meta.input",
-      "nativeId": "meta:input:run-3",
-      "rev": 1,
-      "payload": {
-        "runId": "run-3",
-        "commandId": "command-3"
-      }
-    },
-    {
       "kind": "meta.turn_started",
       "nativeId": "meta:turn:<id-6>:started",
       "rev": 1,
@@ -205,6 +196,16 @@
             "text": "ok"
           }
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-6>:started",
+      "rev": 2,
+      "turnId": "<id-6>",
+      "payload": {
+        "turnId": "<id-6>",
+        "runId": "run-3"
       }
     },
     {

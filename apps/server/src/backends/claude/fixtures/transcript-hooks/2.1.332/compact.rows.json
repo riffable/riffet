@@ -7,6 +7,8 @@
     "busy",
     "idle",
     "busy",
+    "idle",
+    "busy",
     "idle"
   ],
   "rows": [
@@ -242,8 +244,19 @@
           "content": {
             "type": "text",
             "text": "What are the two secret words? Reply with the two words only."
-          }
+          },
+          "commandId": "command-4"
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-8>:started",
+      "rev": 2,
+      "turnId": "<id-8>",
+      "payload": {
+        "turnId": "<id-8>",
+        "runId": "run-4"
       }
     },
     {

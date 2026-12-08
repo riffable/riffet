@@ -32,6 +32,9 @@ export const CLAUDE_CODE_BUSY_PATTERN = /esc(?:ape)?\s+to\s+interrupt|ctrl\+c\s+
  */
 const CLAUDE_SPINNER_LINE_PATTERN = /^[·✢✳✶✻✽]\s+\S[^\n]*…(?:\s*\([^\n]*\))?\s*$/;
 
+/** Retry countdowns have no ellipsis and can remain static during a delayed request. */
+const CLAUDE_API_RETRY_LINE_PATTERN = /^[·✢✳✶✻✽]\s+(?:API error|Overloaded)[^\n]*·\s+retrying in\b/i;
+
 /** Tool execution status hanging directly above the composer (`  ⎿  Running… (10s)`, `Waiting…`, `Initializing…`). */
 const CLAUDE_TOOL_BUSY_LINE_PATTERN = /^ {2}⎿\s+(?:Running|Waiting|Initializing)…/;
 /** Drawn once the main turn's Stop hook and `turn_duration` are through (`fixtures/transcript-hooks/2.1.322/subagent.jsonl`). */
@@ -77,6 +80,14 @@ function composerTailIndex(rowText: ScreenRows, top: number): number {
   let end = top - 1;
   while (end >= 0) {
     const line = rowText(end) ?? '';
+    // An open diff panel drops below the transcript when the pane becomes too narrow.
+    // Its three-row size notice can cover a spinner as well as an idle turn summary.
+    if (/^╰─+╯\s*$/.test(line)
+      && /^│ Resize your terminal to at least \d+ columns to show the diff panel +│\s*$/.test(rowText(end - 1) ?? '')
+      && /^╭─+✕─╮\s*$/.test(rowText(end - 2) ?? '')) {
+      end -= 3;
+      continue;
+    }
     if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_KEY_HINT_PATTERN.test(line)
       || CLAUDE_TIP_LINE_PATTERN.test(line)) {
       end -= 1;
@@ -325,8 +336,9 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
   },
   foreground(grid, { composer, status, footer }) {
     if (!composer || composer.top === composer.input.top) return 'unknown'; // Bare launch prompt without a box.
-    const tail = statusRow(grid, (status?.bottom ?? 0) - 1, status?.right);
-    if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
+    const row = (y: number) => statusRow(grid, y, status?.right);
+    const tail = row((status?.bottom ?? 0) - 1);
+    if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_API_RETRY_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
       || rowRange(grid, footer).some(line => CLAUDE_CODE_BUSY_PATTERN.test(line))) return 'busy';
     // `/clear` runs no turn and leaves no summary: its echo is all the emptied pane shows
     // (`fixtures/transcript-hooks/<version>/clear.jsonl`).
@@ -335,7 +347,12 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
 
     // These notices can wrap beside an idle box. Live replies can have the same indentation.
     const header = statusRow(grid, status.top, status.right);
-    if (status.right < grid.cols && /^❯\s+\/diff\s*$/.test(header) && /^ {2}⎿\s+Diff panel shown\s*$/.test(tail)) return 'ready';
+    if (/^❯\s+\/diff\s*$/.test(header)) {
+      const notice = Array.from({ length: status.bottom - status.top - 1 },
+        (_, i) => row(status.top + i + 1).trim()).join(' ');
+      if (/^⎿\s+(?:Diff panel (?:shown|hidden)|Resize your terminal to at least \d+ columns to show the diff panel)$/.test(notice)) return 'ready';
+    }
+    if (/^❯\s+\/tui fullscreen\s*$/.test(header) && /^ {2}⎿\s+Already using the fullscreen renderer\.\s*$/.test(tail)) return 'ready';
     // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
     // and a partial logo can leave the cwd indented like a wrapped answer.
     const banner = /^[▀-▟\s]*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)

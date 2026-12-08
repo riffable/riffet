@@ -1,12 +1,16 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readSurface, SurfaceTracker, type SurfaceReading } from '../../../../../packages/plugin-api/src/kit/surface.js';
 import { CLAUDE_SURFACE_PROFILE } from '../../adapters/cli/claude-code.js';
 import { readSurfaceRecording, replaySurfaceFrame } from './fixtures/surface-recording.js';
 import { inspectClaudeScreen } from './launch.js';
 import { ComposerDriver } from './composer.js';
 import { ClaudeSurfaceReader } from './surface.js';
+import { ClaudeSurfaceObservation } from './surface-observation.js';
+import { AppError } from '../../errors.js';
+import * as compatSignals from '../../compat-signals.js';
+import type { Session } from '../../../../../packages/contracts/src/index.js';
 
 type Axes = Pick<SurfaceReading, 'keyboard' | 'foreground' | 'background' | 'draft'>;
 type Foreground = Axes['foreground'];
@@ -33,6 +37,16 @@ const fixtureWideText = '这个会话的示例消息，包含一行中文和一�
 // in its panel, and Claude's explicit interruption notice marks the old foreground turn as stopped.
 const expected: Record<string, Record<string, ExpectedFrame[]>> = {
   '2.1.332': {
+    ...Object.fromEntries([80, 100, 120, 160, 199].flatMap(width => ['plain', 'diff'].map(layout =>
+      [`composer-width-${width}-${layout}`, [{ axes: main('ready'), nativeTurnOpen: true }]]))),
+    'escape-retry-empty-composer': [{ ...ambiguous, nativeTurnOpen: true }],
+    'escape-retry-cleared-composer': [{ ...ambiguous, nativeTurnOpen: true }],
+    'active-retry': [busy],
+    'active-compact': [busy],
+    'active-main-tool': [busy],
+    'active-subagent': [{ axes: main('busy', 'empty', 'present'), nativeTurnOpen: true }],
+    'active-permission': [{ axes: dialog(), nativeTurnOpen: true }],
+    'active-thinking': [busy],
     'composer-empty': [{ axes: main('ready') }],
     'composer-idle-split': [{ axes: main('ready'), nativeTurnOpen: true }],
     'composer-diff-open': [{ axes: main('ready'), nativeTurnOpen: true }],
@@ -118,3 +132,44 @@ for (const [version, scenarios] of Object.entries(expected)) {
     });
   });
 }
+
+it('keeps an ambiguous turn’s surface reason and samples each open turn separately', () => {
+  const recording = readSurfaceRecording(join(root, '2.1.332/escape-retry-empty-composer.json'));
+  const frame = replaySurfaceFrame(recording, recording.frames[0]!);
+  const tracker = new SurfaceTracker(CLAUDE_SURFACE_PROFILE);
+  tracker.observe(frame, { nativeTurnOpen: true });
+  const later = { ...frame, frameId: frame.frameId + 1, capturedAt: frame.capturedAt + 8_100 };
+  const reading = tracker.observe(later, { nativeTurnOpen: true });
+  expect(reading).toMatchObject({ escalationReady: true, reason: 'ambiguous_status' });
+  const pane = { id: frame.terminalId, epoch: frame.epoch };
+  const session = { id: 'session', terminalId: pane.id } as Session;
+  let turnSeq = 1;
+  const diagnostics = new ClaudeSurfaceObservation({
+    terminalId: () => pane.id, cliVersion: () => '2.1.332', disposed: () => false,
+    process: () => 'alive', nativeTurnOpen: () => true, hasQueuedRun: () => false,
+    journalTurnId: () => `turn-${turnSeq}`, turnSeq: () => turnSeq,
+    session: () => session, getSession: () => session,
+    status: () => ({ phase: 'busy' }), setStatus: () => undefined,
+  });
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const drift = vi.spyOn(compatSignals, 'recordSurfaceUnknown').mockImplementation(() => {});
+  try {
+    diagnostics.observeSurface(inspectClaudeScreen(later, pane, () => false, false, reading));
+    const error = new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'No end', 409);
+    for (const turn of [1, 2]) {
+      turnSeq = turn;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        diagnostics.logSurfaceFailure('interrupt', error);
+        diagnostics.recordUnknown(later, reading);
+      }
+    }
+    expect(log.mock.calls.map(([line]) => JSON.parse(String(line).slice('[claude-surface] '.length)))).toMatchObject([1, 2].map(turn => ({
+      op: 'interrupt', reason: 'native_interrupt_unconfirmed',
+      surface: { reason: 'ambiguous_status' }, journal: { turnSeq: turn, openTurn: `turn-${turn}` },
+    })));
+    expect(drift).toHaveBeenCalledTimes(2);
+  } finally {
+    log.mockRestore();
+    drift.mockRestore();
+  }
+});

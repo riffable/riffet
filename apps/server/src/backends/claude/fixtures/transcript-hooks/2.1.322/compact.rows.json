@@ -7,6 +7,8 @@
     "busy",
     "idle",
     "busy",
+    "idle",
+    "busy",
     "idle"
   ],
   "rows": [
@@ -266,7 +268,8 @@
           "content": {
             "type": "text",
             "text": "What are the two secret words? Reply with the two words only."
-          }
+          },
+          "commandId": "command-4"
         }
       }
     },
@@ -292,6 +295,16 @@
             "text": "pelican walrus"
           }
         }
+      }
+    },
+    {
+      "kind": "meta.turn_started",
+      "nativeId": "meta:turn:<id-9>:started",
+      "rev": 2,
+      "turnId": "<id-9>",
+      "payload": {
+        "turnId": "<id-9>",
+        "runId": "run-4"
       }
     },
     {
