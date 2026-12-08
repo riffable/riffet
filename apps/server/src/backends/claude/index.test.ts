@@ -23,6 +23,7 @@ import { claudeScreenInteraction } from './screen-dialog.js';
 import { servingKey } from '../../journal/ingest.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { ModelSourceProvider } from '@riffet/plugin-api';
+import { surfaceFrameFromString, type TerminalSurfaceFrame } from '../../../../../packages/plugin-api/src/kit/index.js';
 import { fetchGatewayModels } from '../shared/gateway-models.js';
 import { provideModelSources } from '../shared/model-source.js';
 
@@ -181,6 +182,7 @@ interface FakeHarness {
  */
 interface FakeControl {
   screens: string[];
+  surfaceFrame?: () => Promise<TerminalSurfaceFrame | undefined>;
   reads: number;
   /** Pasted and not yet submitted. */
   typed?: string;
@@ -270,6 +272,7 @@ async function makeHarness(options: { savedTerminal?: 'live' | 'exited'; screen?
       observe: (terminalId: string, callback: never) => terminals.observe(terminalId, callback),
       subscribe: () => () => undefined,
       withInteraction: async (_terminalId: string, task: (control: never) => Promise<unknown>) => task({
+        ...(control.surfaceFrame ? { surfaceFrame: control.surfaceFrame } : {}),
         // A paste sits in an empty box until Enter takes it, the way the CLI draws it.
         screen: async (options?: { styled?: boolean }) => {
           if (options?.styled && control.styled?.length) return control.styled.shift();
@@ -1910,24 +1913,46 @@ describe('Claude sending into the composer', () => {
     ['a terminal draft', IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'), /queued.*draft/],
     ['an unrecognized screen', BARE_SCREEN, /queued.*input prompt/],
   ])('keeps polling while a queued message waits on %s and clears its notice on recovery', async (_label, blockedScreen, notice) => {
-    const h = await makeHarness({ screen: blockedScreen });
+    const h = await makeHarness();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
       await h.read();
       await vi.advanceTimersByTimeAsync(31_000);
       const status = () => h.adapter.status(h.host, h.getSession());
       expect(status().notice).toBeUndefined();
+      h.terminals.screens.set(h.savedTerminalId, blockedScreen);
+      if (blockedScreen === BARE_SCREEN) {
+        let frameId = 0;
+        h.host.terminal.surfaceFrame = async id => {
+          const raw = await h.terminals.screen(id);
+          // The same unresolved hold survives intermittent capture failures.
+          const sequence = ++frameId;
+          if (!raw || raw === BARE_SCREEN && sequence % 3 === 0) return undefined;
+          return surfaceFrameFromString(raw, {
+            terminalId: id, paneId: '%7', epoch: 1, frameId: sequence, capturedAt: Date.now(),
+            cursorVisible: true, cursorX: 2, cursorY: raw === IDLE_SCREEN ? 3 : 0, styleAvailable: true,
+          });
+        };
+      }
+      const heard = h.listen();
       queue(h, request(h, prompt));
       await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
       expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(notice), noticeLevel: 'warning' });
       expect(status().requiredAction).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(8_250);
+      if (blockedScreen === BARE_SCREEN) {
+        expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+      } else expect(status().requiredAction).toBeUndefined();
 
+      heard.length = 0;
       h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
       await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
       expect(status().notice).toBeUndefined();
       expect(status().phase).toBe('idle');
+      expect(status().requiredAction).toBeUndefined();
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
     } finally { vi.useRealTimers(); }
   });
 
@@ -2594,6 +2619,30 @@ describe('Claude sending while background work is tracked', () => {
     expect(signals().find(signal => signal.kind === 'surface-unknown')?.count).toBe(1);
   });
 
+  it('points pending configuration to the terminal when the footer is missing, then wakes delivery when it returns', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenDialogTask?: Promise<void> }> }).runtimes.get(session.id)!;
+    const poll = async () => { await runtime.screenDialogTask; await runtime.refreshScreenState(); };
+    const status = () => h.adapter.status(h.host, h.getSession());
+    const heard = h.listen();
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN.split('    Opus')[0]!);
+    await poll();
+    h.store.update({ configPending: true });
+    await poll();
+    expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+    expect(status().notice).toMatch(/background|terminal/i);
+    expect(h.launches).toHaveLength(1);
+
+    heard.length = 0;
+    h.terminals.screens.set(session.terminalId!, IDLE_SCREEN);
+    await poll();
+    expect(status().requiredAction).toBeUndefined();
+    expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+  });
+
   it('writes straight away while only background agents run, and reports the session idle', async () => {
     const h = await makeHarness();
     await h.open();
@@ -2678,6 +2727,29 @@ describe('Claude sending while background work is tracked', () => {
     expect(commitDispatchFence).not.toHaveBeenCalled();
     expect(h.control.pastes).toEqual([]);
     expect(h.control.keys).toEqual([]);
+  });
+
+  it('refuses send and stop keys when only the locked frame shows tmux copy mode', async () => {
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    const terminalId = h.getSession().terminalId!;
+    const capture = vi.fn(async () => surfaceFrameFromString(IDLE_SCREEN, {
+      styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 3,
+      terminalId, epoch: 1, paneInMode: true,
+    }));
+    h.control.surfaceFrame = capture;
+    const commitDispatchFence = vi.fn();
+    await expect(h.adapter.send(h.host, { ...request(h, 'queued text'), commitDispatchFence })).rejects.toThrow();
+    expect(capture).toHaveBeenCalled();
+    expect(commitDispatchFence).not.toHaveBeenCalled();
+    await h.deliver({ hook_event_name: 'UserPromptSubmit', session_id: h.getSession().nativeSessionId,
+      prompt_id: 'manual-turn', prompt: 'continue', permission_mode: 'default' });
+    const sendKeys = vi.spyOn(h.host.terminal, 'sendKeys');
+    await expect(h.adapter.interrupt(h.host, h.getSession(), h.profile)).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+    expect(sendKeys).not.toHaveBeenCalled();
+    expect(h.control.keys).toEqual([]);
+    expect(h.control.pastes).toEqual([]);
   });
 
   // Stop never presses a key that could quit the CLI: with nothing running there is nothing to stop,
@@ -3655,7 +3727,7 @@ describe('Claude prompt claiming and late confirmation', () => {
       expect(h.control.keys).toEqual([]);
     });
 
-  it.each(['empty', 'composer-input', 'queued-input', 'background', 'busy', 'wrong-terminal', 'reopened-terminal', 'epoch-changed', 'unreadable'])
+  it.each(['empty', 'settled-prose', 'composer-input', 'queued-input', 'background', 'busy', 'wrong-terminal', 'reopened-terminal', 'epoch-changed', 'unreadable'])
     ('checks whether input can be released without changing the native terminal: %s', async reason => {
       const h = await makeHarness({ screen: reason === 'composer-input' ? IDLE_SCREEN.replace('❯ ', '❯ remains here') : IDLE_SCREEN });
       const session = h.getSession();
@@ -3698,6 +3770,31 @@ describe('Claude prompt claiming and late confirmation', () => {
       const run = { id: 'run', native: { backendId: 'claude', nativeSessionId: session.nativeSessionId,
         terminalId: reason === 'wrong-terminal' ? 'another-terminal' : session.terminalId,
         terminalEpoch: reason === 'reopened-terminal' ? 99 : reason === 'epoch-changed' ? 1 : undefined } } as Run;
+      if (reason === 'settled-prose') {
+        let tail = '  the second line of the answer';
+        let frameId = 0;
+        const capture = vi.fn(async (id: string, _options?: { fresh?: boolean }) => surfaceFrameFromString(
+          ['❯ Previous question', '⏺ A wrapped answer', tail, '', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ⏵⏵ auto mode on'].join('\n'),
+          { terminalId: id, epoch: 1, frameId: ++frameId, capturedAt: Date.now(), cols: 60, rows: 8, cursorX: 2, cursorY: 5, cursorVisible: true, styleAvailable: true },
+        ));
+        h.host.terminal.surfaceFrame = capture;
+        const release = () => h.adapter.canReleaseInput(h.host, session, h.profile, run);
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+        try {
+          await h.read();
+          const runtime = (h.adapter as unknown as { runtimes: Map<string, { refreshScreenState(): Promise<void>; screenDialogTask?: Promise<void> }> }).runtimes.get(session.id)!;
+          const poll = async () => { await runtime.screenDialogTask; await runtime.refreshScreenState(); };
+          await poll();
+          expect(await release()).toBe(false);
+          vi.setSystemTime(Date.now() + 2_001);
+          await poll();
+          expect(await release()).toBe(true);
+          expect(capture).toHaveBeenCalledWith(session.terminalId, expect.objectContaining({ fresh: true }));
+          tail += ' still writing';
+          expect(await release()).toBe(false);
+        } finally { vi.useRealTimers(); }
+        return;
+      }
       // A terminal someone opened and handed back since the send is read as it is now; one that moves during the check is not.
       expect(await h.adapter.canReleaseInput(h.host, session, h.profile, run)).toBe(['empty', 'reopened-terminal', 'queued-input'].includes(reason));
       expect(h.launches).toEqual([]);

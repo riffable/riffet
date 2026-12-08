@@ -1,3 +1,6 @@
+import {
+  readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceZone, type TuiSurfaceProfile,
+} from '@riffet/plugin-api/kit';
 import type { TuiScreenMarkers } from './types.js';
 
 /*
@@ -37,6 +40,7 @@ const CLAUDE_TIP_LINE_PATTERN = /^ {2}⎿\s+Tip:/;
 const CLAUDE_TIP_CONTINUATION_PATTERN = /^ {5}\S/;
 const CLAUDE_TMUX_NOTICE_PATTERN = /^ {2}tmux\s+/;
 const CLAUDE_EFFORT_BADGE_PATTERN = /^\s+[◉●]\s+.*\/effort\s*$/;
+const CLAUDE_MODEL_WARNING_PATTERN = /^⚠ Model "[^"\n]+" isn't recognized · context assumed to be /;
 
 export interface ClaudeSurface {
   keyboard: 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
@@ -48,25 +52,32 @@ export interface ClaudeSurface {
 const TERMINAL_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const RECOVERY_PLACEHOLDER = 'Resend your message to try again';
 const SUGGESTION_PLACEHOLDER = /^Try "[^"\n]+"$/;
-const DIM_ATTRIBUTE = /\u001b\[(?:0;)?2m/;
+const STYLED_CAPTURE = /\u001b\[[0-9:;]*m/;
 
 export function claudePlainScreen(screen: string): string {
   return screen.replace(TERMINAL_ESCAPE, '');
 }
 
-/** Index of the last line before the composer, skipping only known TUI chrome. */
-function composerTailIndex(lines: string[], top: number): number {
+/** Adapt screen-only callers and captures without inventing tmux focus or style metadata. */
+export function claudeStringFrame(styled: string, options?: Omit<Parameters<typeof surfaceFrameFromString>[1], 'styleAvailable'>) {
+  return surfaceFrameFromString(styled, { ...options, styleAvailable: STYLED_CAPTURE.test(styled) });
+}
+
+type ScreenRows = (row: number) => string | undefined;
+
+/** The last content row above the active composer, skipping blank rows and known chrome. */
+function composerTailIndex(rowText: ScreenRows, top: number): number {
   let end = top - 1;
   while (end >= 0) {
-    const line = lines[end]!;
+    const line = rowText(end) ?? '';
     if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_TIP_LINE_PATTERN.test(line)) {
       end -= 1;
       continue;
     }
     if (CLAUDE_TIP_CONTINUATION_PATTERN.test(line)) {
       let probe = end - 1;
-      while (probe >= 0 && CLAUDE_TIP_CONTINUATION_PATTERN.test(lines[probe]!)) probe -= 1;
-      if (probe >= 0 && CLAUDE_TIP_LINE_PATTERN.test(lines[probe]!)) {
+      while (probe >= 0 && CLAUDE_TIP_CONTINUATION_PATTERN.test(rowText(probe) ?? '')) probe -= 1;
+      if (probe >= 0 && CLAUDE_TIP_LINE_PATTERN.test(rowText(probe) ?? '')) {
         end = probe - 1;
         continue;
       }
@@ -76,49 +87,19 @@ function composerTailIndex(lines: string[], top: number): number {
   return -1;
 }
 
-/** The visible line immediately above the active input box, for comparing successive ambiguous frames. */
-export function claudeVisibleOutputTail(screen: string): string {
-  const lines = claudePlainScreen(screen).split(/\r?\n/);
-  const bounds = claudeComposerBounds(lines);
-  return bounds ? (lines[composerTailIndex(lines, bounds.top)] ?? '').trimEnd() : '';
-}
-
 /** Tests only live chrome beside the current main composer. */
 export function claudeScreenBusy(screen: string): boolean {
   return claudeSurface(screen).foreground === 'busy';
 }
 
 export function claudeSurface(styled: string): ClaudeSurface {
-  const screen = claudePlainScreen(styled);
-  const lines = screen.trimEnd().split(/\r?\n/);
-  const bounds = claudeComposerBounds(lines);
-  const barePrompt = /^[❯>]$/.test(lines.at(-1)?.trim() ?? '');
-  const subagent = claudeViewsSubagent(screen);
-  const footer = claudeFooterFocused(screen) || claudeTasksEntryFocused(styled);
-  const keyboard = footer ? 'footer' : subagent ? 'subagent_composer' : bounds || barePrompt ? 'main_composer' : 'unknown';
-  const rows = claudeAgentRows(screen);
-  const hasTasks = claudeTasksEntryShown(screen) || (rows.some(row => row.name === 'main') && rows.some(row => row.name !== 'main'));
-  const footerLines = bounds ? lines.slice(bounds.bottom + 1) : [];
-  const footerVisible = footerLines.some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
-  const background = hasTasks ? 'present' : footerVisible && !subagent && !footer ? 'none' : 'unknown';
-  const tailIndex = bounds ? composerTailIndex(lines, bounds.top) : -1;
-  const tail = lines[tailIndex] ?? '';
-  const content = bounds ? lines.slice(bounds.top + 1, bounds.bottom).join('\n').replace(/^\s*[❯>!]\s*/, '').trim() : '';
-  const placeholderStyle = styled === screen || Boolean(bounds && DIM_ATTRIBUTE.test(styled.split(/\r?\n/).slice(bounds.top + 1, bounds.bottom).join('\n')));
-  const recovery = placeholderStyle && content === RECOVERY_PLACEHOLDER && /^⏺ API Error:/m.test(lines.slice(0, bounds?.top).join('\n'));
-  const suggestion = placeholderStyle && SUGGESTION_PLACEHOLDER.test(content);
-  const draft = Boolean(content && !recovery && !suggestion);
-  const busy = keyboard === 'main_composer' && (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
-    || footerLines.some(line => CLAUDE_CODE_BUSY_PATTERN.test(line)));
-  // Wrapped answer prose can sit beside an empty prompt while streaming without a spinner.
-  // A resumed API error has the same indentation but may have lost its resend placeholder.
-  let header = tailIndex;
-  while (header >= 0 && /^ {2}/.test(lines[header]!) && lines[header]!.trim()) header--;
-  const apiError = lines[header]?.startsWith('⏺ API Error:');
-  const ambiguous = /^ {2}[^\s⎿]/.test(tail) && !recovery && !apiError
-    && lines.slice(0, bounds?.top).some(line => /^(?:❯|>)\s+\S/.test(line));
-  const foreground = busy ? 'busy' : keyboard === 'main_composer' && bounds && !ambiguous ? 'ready' : 'unknown';
-  return { keyboard, foreground, background, draft };
+  const reading = readSurface(claudeStringFrame(styled), CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  return {
+    keyboard: reading.keyboard,
+    foreground: reading.foreground,
+    background: reading.background,
+    draft: reading.draft === 'ownedDraft' || reading.draft === 'foreignDraft',
+  };
 }
 
 /**
@@ -166,26 +147,167 @@ export function cellWidth(line: string): number {
   return width;
 }
 
-/** A plain top edge must match the bottom exactly; one with a title is allowed a little slack for glyph widths. */
-function sameWidth(top: string, width: number): boolean {
-  const text = top.trim();
-  return COMPOSER_RULE_PATTERN.test(top) ? text.length === width : Math.abs(cellWidth(text) - width) <= 2;
-}
+interface ComposerBounds { top: number; bottom: number }
 
-/** Only a complete, equally wide pair containing the input prompt is a composer. */
-export function claudeComposerBounds(lines: string[]): { top: number; bottom: number } | undefined {
-  let bottom = -1;
-  for (const [index, line] of lines.entries()) if (COMPOSER_RULE_PATTERN.test(line)) bottom = index;
+/** Only a complete pair of rules containing the input prompt is a composer. */
+function boxedBounds(rows: number, rowText: ScreenRows, width: (y: number) => number): ComposerBounds | undefined {
+  let bottom = rows - 1;
+  while (bottom >= 0 && !COMPOSER_RULE_PATTERN.test(rowText(bottom) ?? '')) bottom -= 1;
   if (bottom < 2) return undefined;
-  const width = lines[bottom]!.trim().length;
+  const bottomWidth = width(bottom);
   for (let top = bottom - 1; top >= 0; top -= 1) {
-    if (!COMPOSER_TOP_PATTERN.test(lines[top]!) || !sameWidth(lines[top]!, width)) continue;
-    // `!` is the prompt of the box's shell mode, which a message starting with `!` switches it into.
-    if (bottom - top < 2 || !/^[^\S\n]*(?:❯|>|!)/.test(lines[top + 1]!)) return undefined;
+    const line = rowText(top) ?? '';
+    if (!COMPOSER_TOP_PATTERN.test(line)) continue;
+    // In older captures a title glyph's display width can differ from its width in the pane.
+    const slack = COMPOSER_RULE_PATTERN.test(line) ? 0 : 2;
+    if (Math.abs(width(top) - bottomWidth) > slack) continue;
+    // The closest matching rule ends the search, including when a later panel has replaced the composer.
+    if (bottom - top < 2 || !/^[^\S\n]*[❯>!]/.test(rowText(top + 1) ?? '')) return undefined;
     return { top, bottom };
   }
   return undefined;
 }
+
+export function claudeComposerBounds(lines: string[]): ComposerBounds | undefined {
+  return boxedBounds(lines.length, y => lines[y], y => cellWidth(lines[y]!.trim()));
+}
+
+function firstContentColumn(grid: CellGrid, y: number): number {
+  let x = 0;
+  while (x < grid.cols && !grid.cell(x, y)?.char.trim()) x += 1;
+  return x;
+}
+
+function endContentColumn(grid: CellGrid, y: number): number {
+  let x = grid.cols - 1;
+  while (x >= 0) {
+    const cell = grid.cell(x, y);
+    if (cell?.continuation || cell?.char.trim()) return x + 1;
+    x -= 1;
+  }
+  return 0;
+}
+
+function composerGeometry(grid: CellGrid, top: number, bottom: number, promptY: number, inputBottom: number, left: number, right: number): SurfaceComposer | undefined {
+  const promptX = firstContentColumn(grid, promptY);
+  const prompt = grid.cell(promptX, promptY);
+  if (!prompt || promptX < left || !/^[❯>!]$/.test(prompt.char)) return undefined;
+  const afterPrompt = promptX + prompt.width;
+  // Claude reserves one column between the prompt and the text, including when tmux omits trailing blanks.
+  const inputLeft = afterPrompt + (grid.cell(afterPrompt, promptY)?.char.trim() ? 0 : 1);
+  if (inputLeft >= right || endContentColumn(grid, promptY) > right) return undefined;
+  for (let y = promptY + 1; y < inputBottom; y += 1) {
+    if (firstContentColumn(grid, y) < inputLeft || endContentColumn(grid, y) > right) return undefined;
+  }
+  return {
+    top, bottom, left, right,
+    input: { top: promptY, bottom: inputBottom, left: inputLeft, right },
+    hint: prompt.char === '!' ? undefined : { x: inputLeft, y: promptY },
+    legacyFocus: true,
+  };
+}
+
+function locateBoxedComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const bounds = boxedBounds(grid.rows, y => grid.rowText(y), y => endContentColumn(grid, y) - firstContentColumn(grid, y));
+  if (!bounds) return undefined;
+  const left = firstContentColumn(grid, bounds.bottom);
+  const right = endContentColumn(grid, bounds.bottom);
+  if (firstContentColumn(grid, bounds.top) !== left || endContentColumn(grid, bounds.top) !== right) return undefined;
+  return composerGeometry(grid, bounds.top, bounds.bottom + 1, bounds.top + 1, bounds.bottom, left, right);
+}
+
+function lastContentRow(grid: CellGrid, end = grid.rows): number {
+  let y = end - 1;
+  while (y >= 0 && !grid.rowText(y)?.trim()) y -= 1;
+  return y;
+}
+
+function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const boxed = locateBoxedComposer(grid);
+  if (boxed) return boxed;
+  const y = lastContentRow(grid);
+  if (!/^[❯>!]$/.test(grid.rowText(y)?.trim() ?? '')) return undefined;
+  return composerGeometry(grid, y, y + 1, y, y + 1, firstContentColumn(grid, y), grid.cols);
+}
+
+function rowRange(grid: CellGrid, zone: SurfaceZone | undefined): string[] {
+  if (!zone) return [];
+  return Array.from({ length: zone.bottom - zone.top }, (_, index) => grid.rowText(zone.top + index) ?? '');
+}
+
+function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined {
+  const tail = composerTailIndex(y => grid.rowText(y), composer.top);
+  if (tail < 0) return undefined;
+  let top = tail;
+  // Include the contiguous block's header, but stop at a blank before unrelated output.
+  while (top > 0 && /^ {2,}\S/.test(grid.rowText(top) ?? '')
+    && grid.rowText(top - 1)?.trim()) top -= 1;
+  return { top, bottom: tail + 1, left: 0, right: grid.cols };
+}
+
+function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
+  const end = lastContentRow(grid, composer?.top);
+  const footer = grid.rowText(end)?.trim() ?? '';
+  const stacked = composer && /(?:^| · )Enter to (?:apply|confirm|continue|stay)\b/.test(footer)
+    && /(?:^| · )Esc to (?:cancel|close|go back)\b/.test(footer);
+  const standalone = !composer && (/(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/.test(footer)
+    || claudeBackgroundScreen(grid.plainText()) !== undefined);
+  if (!stacked && !standalone) return undefined;
+  // A stacked panel preserves the underlying composer. Require its own matching width rule.
+  for (let y = end - 1; y >= 0; y -= 1) {
+    const text = grid.rowText(y) ?? '';
+    if (!/^\s*[─━▔]{3,}\s*$/.test(text)) continue;
+    const left = firstContentColumn(grid, y);
+    const right = endContentColumn(grid, y);
+    if (!stacked || (left === composer.left && right === composer.right)) return { top: y, bottom: end + 1, left, right };
+    break;
+  }
+  return undefined;
+}
+
+export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
+  supportedBuffers: ['normal'],
+  locateComposer,
+  locateStatus,
+  locateOverlay,
+  allowSoftwareCursor: true,
+  placeholderStyles: ['inverse_then_dim', 'dim'],
+  plainPlaceholder: (text, grid, zones) => SUGGESTION_PLACEHOLDER.test(text)
+    || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(grid.rowText(zones.status?.top ?? -1) ?? '')),
+  isOpaqueDraft: text => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(text) || CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(text),
+  keyboard(grid, { composer, footer }) {
+    if (!composer) return undefined;
+    const lines = rowRange(grid, footer);
+    const prompt = grid.rowText(composer.input.top) ?? '';
+    if (footerFocused(lines) || tasksEntryFocused(grid, footer)) return 'footer';
+    if (viewsSubagent(prompt, agentRows(lines))) return 'subagent_composer';
+    if (/^\s*!/.test(prompt)) return 'terminal_blocker';
+    return undefined;
+  },
+  foreground(grid, { composer, status, footer }) {
+    if (!composer || composer.top === composer.input.top) return 'unknown'; // Bare launch prompt without a box.
+    const tail = grid.rowText((status?.bottom ?? 0) - 1) ?? '';
+    if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
+      || rowRange(grid, footer).some(line => CLAUDE_CODE_BUSY_PATTERN.test(line))) return 'busy';
+    // These blocks can wrap beside an idle box. Live replies can have the same indentation.
+    const header = grid.rowText(status?.top ?? -1) ?? '';
+    // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
+    // and a partial logo can leave the cwd indented like a wrapped answer.
+    const banner = status && /^\s*(?:\/|~\/|[A-Za-z]:\\)/.test(tail)
+      && /^\s*[▀-▟][▀-▟\s]*Claude Code v\d+(?:\.\d+)+\s*$/.test(grid.rowText(status.bottom - 3) ?? '');
+    const staticNotice = banner || /^⏺ API Error:/.test(header) || CLAUDE_MODEL_WARNING_PATTERN.test(header);
+    return /^ {2,}[^\s⎿]/.test(tail) && !staticNotice ? 'ambiguous' : 'ready';
+  },
+  background(grid, { composer, footer, overlay }) {
+    if (overlay || !composer || composer.top === composer.input.top) return 'unknown';
+    const lines = rowRange(grid, footer);
+    const rows = agentRows(lines);
+    if (tasksEntryShown(lines) || (rows.some(row => row.name === 'main') && rows.some(row => row.name !== 'main'))) return 'present';
+    const visible = lines.some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
+    return visible && !viewsSubagent(grid.rowText(composer.input.top) ?? '', rows) && !footerFocused(lines)
+      && !tasksEntryFocused(grid, footer) ? 'none' : 'unknown';
+  },
+};
 
 /** The input box is drawn. Says nothing about whether a turn runs: Claude keeps it up and takes typing throughout. */
 export function claudeComposerVisible(screen?: string): boolean {
@@ -276,8 +398,12 @@ function belowComposer(screen: string): string[] | undefined {
 }
 
 export function claudeAgentRows(screen: string): ClaudeAgentRow[] {
+  return agentRows(belowComposer(screen) ?? []);
+}
+
+function agentRows(lines: string[]): ClaudeAgentRow[] {
   const rows: ClaudeAgentRow[] = [];
-  for (const line of belowComposer(screen) ?? []) {
+  for (const line of lines) {
     const match = AGENT_ROW_PATTERN.exec(line);
     if (match) rows.push({ name: match[3]!, focused: match[2] === '⏺' || match[2] === '●', selected: match[1] !== undefined });
   }
@@ -290,9 +416,12 @@ export function claudeAgentRows(screen: string): ClaudeAgentRow[] {
  * box also says so in its placeholder, `Message @general-purpose…`.
  */
 export function claudeViewsSubagent(screen: string): boolean {
-  if (/^[^\S\n]*(?:❯|>)[^\S\n]*Message @\S/.test(claudeComposer(screen) ?? '')) return true;
+  return viewsSubagent(claudeComposer(screen) ?? '', claudeAgentRows(screen));
+}
+
+function viewsSubagent(prompt: string, rows: ClaudeAgentRow[]): boolean {
+  if (/^[^\S\n]*(?:❯|>)[^\S\n]*Message @\S/.test(prompt)) return true;
   // The list always starts with `main`; without it a lone `●` (the footer's effort badge) is no agent.
-  const rows = claudeAgentRows(screen);
   const main = rows.find(row => row.name === 'main');
   return main !== undefined && !main.focused && rows.some(row => row.focused);
 }
@@ -304,7 +433,11 @@ export function claudeViewsSubagent(screen: string): boolean {
  * which a plain capture does not carry; that focus goes unseen here.
  */
 export function claudeFooterFocused(screen: string): boolean {
-  return (belowComposer(screen) ?? []).some(line => /↑\/↓ to select|Enter to view tasks/.test(line));
+  return footerFocused(belowComposer(screen) ?? []);
+}
+
+function footerFocused(lines: string[]): boolean {
+  return lines.some(line => /↑\/↓ to select|Enter to view tasks/.test(line));
 }
 
 /**
@@ -324,26 +457,26 @@ const TASKS_ENTRY = /\d+\s+(?:shells?|monitors?|workflows?|tasks?)\b/;
  * dropped and Enter opens the entry; Up gives the keyboard back to the box.
  */
 export function claudeTasksEntryFocused(styled: string): boolean {
-  const lines = styled.split(/\r?\n/);
-  const bounds = claudeComposerBounds(lines.map(line => line.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')));
-  return bounds !== undefined && lines.slice(bounds.bottom + 1).some(line => {
-    let reverse = false;
-    for (const token of line.split(/(\u001b\[[0-?]*[ -/]*[@-~])/)) {
-      const sgr = /^\u001b\[([0-9;:]*)m$/.exec(token);
-      if (sgr) {
-        // tmux merges attributes into one sequence (`ESC[1;7m`); a colour's own numbers (`38;5;7`) are not attributes.
-        const params = sgr[1]!.split(';');
-        for (let index = 0; index < params.length; index += 1) {
-          const param = params[index] || '0';
-          if (param === '0') reverse = false;
-          else if (param === '7') reverse = true;
-          else if (param === '27') reverse = false;
-          else if (['38', '48', '58'].includes(param)) index += params[index + 1] === '5' ? 2 : params[index + 1] === '2' ? 4 : 0;
-        }
-      } else if (reverse && TASKS_ENTRY.test(token)) return true;
+  const { grid } = claudeStringFrame(styled);
+  const composer = locateBoxedComposer(grid);
+  return composer !== undefined && tasksEntryFocused(grid, { top: composer.bottom, bottom: grid.rows, left: 0, right: grid.cols });
+}
+
+function tasksEntryFocused(grid: CellGrid, footer: SurfaceZone | undefined): boolean {
+  if (!grid.styleAvailable || !footer) return false;
+  for (let y = footer.top; y < footer.bottom; y += 1) {
+    let inverse = '';
+    for (const run of grid.styledRuns(y)) {
+      if (!run.style.inverse) {
+        if (TASKS_ENTRY.test(inverse)) return true;
+        inverse = '';
+        continue;
+      }
+      for (let x = run.start; x < run.end; x += 1) inverse += grid.cell(x, y)?.char ?? '';
     }
-    return false;
-  });
+    if (TASKS_ENTRY.test(inverse)) return true;
+  }
+  return false;
 }
 
 /**
@@ -351,7 +484,13 @@ export function claudeTasksEntryFocused(styled: string): boolean {
  * Down reaches first from the input box, and Enter opens the "Background" list from (its focus: `claudeTasksEntryFocused`).
  */
 export function claudeTasksEntryShown(screen: string): boolean {
-  return (belowComposer(screen) ?? []).some(line => new RegExp(`(?:^|·)\\s*${TASKS_ENTRY.source}`).test(line));
+  return tasksEntryShown(belowComposer(screen) ?? []);
+}
+
+const TASKS_FOOTER_ENTRY = new RegExp(`(?:^|·)\\s*${TASKS_ENTRY.source}`);
+
+function tasksEntryShown(lines: string[]): boolean {
+  return lines.some(line => TASKS_FOOTER_ENTRY.test(line));
 }
 
 /**

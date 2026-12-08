@@ -29,6 +29,7 @@ import { ClaudeTerminalBinding } from './binding.js';
 import { ClaudeTranscriptReads } from './transcript-reads.js';
 import { ClaudeScreenWatch } from './screen-watch.js';
 import { ClaudeHookRoutes } from './hook-routes.js';
+import { ClaudeSurfaceReader } from './surface.js';
 
 export { QUICK_EXIT_MS, QUICK_EXIT_LIMIT } from './launch-guard.js';
 /**
@@ -47,6 +48,9 @@ const APPLY_CONFIG_ACTION = 'apply-config';
 const STARTUP_FAILED_MESSAGE = 'Claude Code startup timed out; check the terminal.';
 const QUEUED_DRAFT_NOTICE = 'Messages are queued until you clear or submit the draft in the Claude Code terminal.';
 const QUEUED_SURFACE_NOTICE = 'Messages are queued until the Claude Code input prompt is ready.';
+const QUEUED_TERMINAL_NOTICE = 'Open the Claude Code terminal to let queued messages continue.';
+const CONFIG_BACKGROUND_NOTICE = 'Check the Claude Code terminal for background tasks before applying the new settings.';
+const SURFACE_TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } satisfies NonNullable<NativeStatus['requiredAction']>;
 
 type SurfaceOperation = 'send' | 'reconfigure' | 'interrupt';
 
@@ -72,7 +76,8 @@ export class ClaudeSessionRuntime {
   private withActivities(status: NativeStatus): NativeStatus {
     return withActivity(status, this.state.process === 'exited' ? [] : this.reads.activities(), { upgradePhase: false });
   }
-  private surface?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft'>;
+  private surface?: Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'escalationReady'>;
+  private readonly surfaceReader: ClaudeSurfaceReader;
   private readonly surfaceDecisions = new Map<SurfaceOperation, string>();
 
   private monitorStarted = false;
@@ -125,6 +130,7 @@ export class ClaudeSessionRuntime {
   private readonly hooks: ClaudeHookRoutes;
   constructor(private readonly host: NativeBackendHost, session: Session, private readonly project: Project, profile: NativeBackendProfileConfig, private readonly resumeRequested: boolean, private readonly bridge: ClaudeHookBridge, adoptClear: (nativeSessionId: string) => Promise<ClaudeSessionRuntime | undefined>, launchNotice?: string, private readonly changes?: ClaudeTranscriptChanges, private readonly observer?: WorkspaceObserver, private readonly autoMode?: ClaudeAutoModeChecks) {
     this.session = session;
+    this.surfaceReader = new ClaudeSurfaceReader(host.terminal, () => this.nativeTurnOpen());
     this.launchGuard = new LaunchCrashGuard({
       host,
       session: () => this.session,
@@ -138,6 +144,7 @@ export class ClaudeSessionRuntime {
     });
     this.composer = new ComposerDriver({
       terminal: host.terminal,
+      surfaceReader: this.surfaceReader,
       sessionId: () => this.session.id,
       assertExpectedStop: (stop, terminalId, allowEnded) => this.stops.assertExpectedStop(stop, terminalId, allowEnded),
     });
@@ -196,10 +203,11 @@ export class ClaudeSessionRuntime {
       disposed: () => this.disposed,
       session: () => this.session,
       started: () => this.binding.started,
-      state: () => this.state,
+      state: () => this.controlState(),
       status: () => this.status,
       terminalId: () => this.binding.terminalId,
       assertExpectedStop: (...args) => this.stops.assertExpectedStop(...args),
+      surfaceReader: this.surfaceReader,
       blocksSend: (...args) => this.watch.blocksSend(...args),
       inspect: (...args) => this.watch.inspect(...args),
       observeSurface: (...args) => this.observeSurface(...args),
@@ -227,6 +235,8 @@ export class ClaudeSessionRuntime {
       outputPromptId: () => this.outputPromptId,
       journalTurn: () => this.openJournalTurn(),
       hookTurn: () => activeTurnOf(this.state.mainTurn),
+      surfaceReader: this.surfaceReader,
+      inspect: (...args) => this.watch.inspect(...args),
       hookEnd: turnId => this.lastHookEnd?.turnId === turnId ? this.lastHookEnd : undefined,
       screenAttention: () => this.screenAttention,
       session: () => this.session,
@@ -255,13 +265,13 @@ export class ClaudeSessionRuntime {
       readyGate: this.readyGate,
       resumeRequested: this.resumeRequested,
       transcript: this.transcript,
+      surfaceReader: this.surfaceReader,
       disposed: () => this.disposed,
       session: () => this.session,
       state: () => this.state,
       status: () => this.current,
       dispatchSignal: (...args) => this.dispatchSignal(...args),
       emit: (...args) => this.emit(...args),
-      endorsesDialog: (...args) => this.watch.endorsesDialog(...args),
       idleForRelaunch: (...args) => this.idleForRelaunch(...args),
       inspect: (...args) => this.watch.inspect(...args),
       observeSurface: (...args) => this.observeSurface(...args),
@@ -282,6 +292,7 @@ export class ClaudeSessionRuntime {
       reads: this.reads,
       sends: this.sends,
       stops: this.stops,
+      surfaceReader: this.surfaceReader,
       transcript: this.transcript,
       disposed: () => this.disposed,
       monitorStarted: () => this.monitorStarted,
@@ -379,13 +390,14 @@ export class ClaudeSessionRuntime {
 
   private observeSurface(surface: ClaudeScreenState): void {
     const previous = this.surface;
-    const { terminalId, epoch, keyboard, foreground, background, draft } = surface;
-    this.surface = { terminalId, epoch, keyboard, foreground, background, draft };
+    const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady } = surface;
+    this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady };
     const changed = previous?.terminalId !== terminalId || previous.epoch !== epoch || previous.keyboard !== keyboard
-      || previous.foreground !== foreground || previous.background !== background || previous.draft !== draft;
+      || previous.foreground !== foreground || previous.background !== background || previous.draftKind !== draftKind
+      || previous.escalationReady !== escalationReady;
     const blocked = this.sendSurfaceBlock(this.surface);
     // The queue can change while the same obstruction stays on screen.
-    if (!changed && blocked !== 'composer_draft' && blocked !== 'surface_unknown') return;
+    if (!changed && blocked !== 'composer_draft' && blocked !== 'surface_unknown' && background !== 'unknown') return;
     if (changed && blocked && this.hasQueuedRun()) this.logSurface('send', blocked);
     if (changed && !blocked) this.surfaceDecisions.delete('send');
     const reopened = changed && keyboard === 'main_composer' && foreground === 'ready' && !draft
@@ -416,9 +428,10 @@ export class ClaudeSessionRuntime {
     if (this.interactions.hasPending() || this.current.interaction || this.screenAttention
       || surface?.keyboard === 'dialog' || surface?.keyboard === 'terminal_blocker') return 'interaction';
     if (this.sends.pendingSend || this.stops.interrupting || this.stops.stopping) return 'write_in_progress';
-    if (surface?.foreground === 'busy' || this.state.mainTurn.kind !== 'idle') return 'foreground_busy';
+    if (surface?.foreground === 'busy' || this.nativeTurnOpen()) return 'foreground_busy';
     if (this.state.process === 'starting') return 'starting';
     if (surface?.keyboard !== 'main_composer' || surface.foreground !== 'ready') return 'surface_unknown';
+    if (surface.draftKind === 'unknown') return 'surface_unknown';
     if (surface.draft) return 'composer_draft';
     if (!endingBackground && (surface.background === 'present' || this.controlState().background.length)) return 'live_background_work';
     if (!endingBackground && surface.background === 'unknown') return 'background_unknown';
@@ -444,7 +457,7 @@ export class ClaudeSessionRuntime {
     if (surface.keyboard === 'unknown' || surface.keyboard === 'dialog' || surface.keyboard === 'terminal_blocker') return 'surface_unknown';
     if (surface.keyboard !== 'main_composer') return undefined;
     if (surface.draft) return 'composer_draft';
-    return surface.foreground === 'unknown' ? 'surface_unknown' : undefined;
+    return surface.foreground === 'unknown' || surface.draftKind === 'unknown' ? 'surface_unknown' : undefined;
   }
 
   /**
@@ -516,6 +529,8 @@ export class ClaudeSessionRuntime {
     return this.binding.started && turn ? { turnId: turn.turnId, nativeSessionId: this.nativeSessionId } : undefined;
   }
 
+  private nativeTurnOpen(): boolean { return this.state.mainTurn.kind !== 'idle' || this.openJournalTurn() !== undefined; }
+
   private openJournalTurn(): { turnId: string; promptId?: string } | undefined {
     if (this.state.process !== 'alive') return undefined;
     let current: Session;
@@ -584,7 +599,7 @@ export class ClaudeSessionRuntime {
     const phase = this.phase();
     if (phase !== 'starting') this.readyGate.clear();
     // The launch failure is only true while the launch has not recovered.
-    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, modelFallback: _oldFallback, approvalWarning: _oldApprovalWarning, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, ...withoutInteraction } = requested as NativeStatus;
+    const { activeTurn: _oldTarget, activeTurnId: _oldTurnId, phase: _ignored, runtimeControl: _oldControl, modelFallback: _oldFallback, approvalWarning: _oldApprovalWarning, connection, notice: requestedNotice, noticeLevel: requestedLevel, interaction: requestedInteraction, requiredAction: requestedAction, ...withoutInteraction } = requested as NativeStatus;
     // A card the CLI raised through a hook lives exactly as long as the request behind it: a status built before the request
     // went away must not bring it back.
     const interaction = requestedInteraction?.transport === 'protocol' && !this.interactions.has(requestedInteraction.id) ? undefined : requestedInteraction;
@@ -594,29 +609,41 @@ export class ClaudeSessionRuntime {
     const staleTurnNotice = this.turnNotice !== undefined && requestedNotice === this.turnNotice.text && this.turnNotice.turnSeq !== this.turnSeq;
     if (staleTurnNotice) this.turnNotice = undefined;
     let notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice
-      || requestedNotice === QUEUED_DRAFT_NOTICE || requestedNotice === QUEUED_SURFACE_NOTICE ? undefined : requestedNotice;
+      || requestedNotice === QUEUED_DRAFT_NOTICE || requestedNotice === QUEUED_SURFACE_NOTICE
+      || requestedNotice === QUEUED_TERMINAL_NOTICE || requestedNotice === CONFIG_BACKGROUND_NOTICE ? undefined : requestedNotice;
     let noticeLevel = notice === undefined ? undefined : requestedLevel;
     const activeTurnId = this.activeTurnId(phase);
     const runtimeControl = this.relaunchControl();
-    if (!notice && !interaction && !rest.requiredAction && !this.screenAttention && !runtimeControl && this.binding.isLive()) {
-      const reason = this.sendSurfaceBlock(this.boundSurface());
-      if ((reason === 'composer_draft' || reason === 'surface_unknown') && this.hasQueuedRun()) {
-        notice = reason === 'composer_draft' ? QUEUED_DRAFT_NOTICE : QUEUED_SURFACE_NOTICE;
+    let configPending = false;
+    try { configPending = Boolean(this.host.getSession(this.session.id).configPending); } catch { /* Deleted session */ }
+    const surface = this.boundSurface();
+    const live = this.binding.isLive() && phase !== 'offline';
+    const configBlock = live && configPending ? this.relaunchBlock() : undefined;
+    const sendBlock = this.sendSurfaceBlock(surface);
+    const queued = live && (sendBlock === 'composer_draft' || sendBlock === 'surface_unknown') && this.hasQueuedRun();
+    const surfaceNotice = configBlock === 'background_unknown' ? CONFIG_BACKGROUND_NOTICE
+      : queued && surface?.escalationReady && sendBlock === 'surface_unknown' && !this.nativeTurnOpen() ? QUEUED_TERMINAL_NOTICE : undefined;
+    const existingAction = requestedAction === SURFACE_TERMINAL_ACTION ? undefined : requestedAction;
+    const requiredAction = existingAction ?? (!interaction && surfaceNotice ? SURFACE_TERMINAL_ACTION : undefined);
+    if (!notice && !interaction && !existingAction) {
+      if (surfaceNotice) {
+        notice = surfaceNotice;
+        noticeLevel = 'warning';
+      } else if (!this.screenAttention && !runtimeControl && queued && (sendBlock === 'composer_draft' || sendBlock === 'surface_unknown')) {
+        notice = sendBlock === 'composer_draft' ? QUEUED_DRAFT_NOTICE : QUEUED_SURFACE_NOTICE;
         noticeLevel = 'warning';
       }
     }
-    let configPending = false;
-    try { configPending = Boolean(this.host.getSession(this.session.id).configPending); } catch { /* Deleted session */ }
-    if (this.binding.isLive() && configPending) {
-      const reason = this.relaunchBlock();
-      if (reason) this.logSurface('reconfigure', reason);
-      else this.surfaceDecisions.delete('reconfigure');
-    } else this.surfaceDecisions.delete('reconfigure');
+    if (configBlock) this.logSurface('reconfigure', configBlock);
+    else this.surfaceDecisions.delete('reconfigure');
+    // Wake both dispatch and a pending relaunch when the terminal once again proves the composer is ready.
+    if (this.current.requiredAction === SURFACE_TERMINAL_ACTION && !requiredAction && live
+      && !sendBlock && (!configBlock || configBlock === 'live_background_work') && surface?.keyboard === 'main_composer' && surface.foreground === 'ready') recheckDelivery = true;
     const modelFallback = this.effectiveModelFallback();
     const approval = requested.approval ?? this.session.approval;
     const approvalWarning = phase !== 'offline' && this.autoMode?.warning(this.binding.profile, approval);
     // Background work and compaction in progress, independent of the main turn. A CLI that has exited has none: its tasks died with it.
-    const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
+    const status = this.withActivities({ ...rest, ...(requiredAction ? { requiredAction } : {}), ...(notice !== undefined ? { notice, noticeLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
       ...(modelFallback ? { modelFallback } : {}),
       ...(approvalWarning ? { approval, approvalWarning } : {}),
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...((phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn ?? this.journalTarget() } : {}),
@@ -815,6 +842,8 @@ export class ClaudeSessionRuntime {
 
   private onProcess(process: ClaudeProcess): void {
     if (process === 'exited') {
+      this.surfaceReader.reset();
+      this.surface = undefined;
       this.interactions.cancelPending('Claude Code terminal exited before confirming the response.');
       this.releaseTranscript?.();
       this.releaseTranscript = undefined;
@@ -830,6 +859,7 @@ export class ClaudeSessionRuntime {
       this.steerTools.clear();
       this.journalTurnKey = undefined;
       this.turnSeq += 1;
+      this.surfaceReader.reset();
       this.surface = undefined;
       this.screenAttention = false;
     }
@@ -973,6 +1003,7 @@ export class ClaudeSessionRuntime {
     this.interactions.cancelPending('Claude runtime was closed.');
     this.releaseTranscript?.();
     this.watch.dispose();
+    this.surfaceReader.reset();
     this.binding.dispose();
     this.launchGuard.dispose();
     this.listeners.clear();

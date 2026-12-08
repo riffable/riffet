@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   claudeAgentRows, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
-  claudePlainScreen, claudeScreenBusy, claudeTasksEntryShown, claudeViewsSubagent,
+  claudePlainScreen, claudeScreenBusy, claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
@@ -59,12 +59,19 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   'composer-recovery-429': screen => {
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
-      keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: false, terminalId: terminal.id, epoch: terminal.epoch,
+      keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: false, draftKind: 'placeholder',
+      terminalId: terminal.id, epoch: terminal.epoch,
     });
-    expect(inspectClaudeScreen(claudePlainScreen(screen), terminal, () => false)).toMatchObject({ foreground: 'ready', draft: false });
+    expect(inspectClaudeScreen(claudePlainScreen(screen), terminal, () => false))
+      .toMatchObject({ foreground: 'ready', draft: false, draftKind: 'placeholder' });
+    // Change the captured 2.1.332 wording while keeping Ink's inverse cursor and dim hint.
+    const novelHint = screen.replace(/\x1b\[7mR\x1b\[0;2mesend your message to try again/, '\x1b[7mN\x1b[0;2mew wording in CLI 2.2');
+    expect(novelHint).not.toBe(screen);
+    expect(inspectClaudeScreen(novelHint, terminal, () => false)).toMatchObject({ foreground: 'ready', draftKind: 'placeholder' });
+    expect(inspectClaudeScreen(claudePlainScreen(novelHint), terminal, () => false)).toMatchObject({ draftKind: 'foreignDraft' });
     const draft = screen.replace(/^([^\n]*❯)[^\n]*try again[^\n]*$/m, '$1 Resend your message to try again');
     expect(draft).not.toBe(screen);
-    expect(inspectClaudeScreen(draft, terminal, () => false).draft).toBe(true);
+    expect(inspectClaudeScreen(draft, terminal, () => false)).toMatchObject({ draft: true, draftKind: 'foreignDraft' });
   },
   'composer-recovery-503-wrapped': screen => {
     atComposer(screen);
@@ -230,6 +237,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   'background-task-cut': screen => {
     expect(claudeComposerText(screen)).toBeUndefined();
     expect(claudeBackgroundScreen(screen)).toEqual({ kind: 'task', closable: true });
+    expect(claudeSurface(screen).keyboard).toBe('dialog');
   },
 };
 

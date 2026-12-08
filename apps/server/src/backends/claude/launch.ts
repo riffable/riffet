@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readSurface, type DraftKind, type SurfaceReading, type SurfaceReason, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { runCliProbe } from '../shared/cli-check.js';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -10,7 +11,7 @@ import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cl
 import { parseVersion, versionAtLeast, type CliVersion, type CliVersionRange } from '../shared/cli-version.js';
 import type { NativeBackendAvailability, NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { claudeOwnedScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction } from './screen-dialog.js';
-import { claudeBackgroundScreen, claudePlainScreen, claudeSurface, type ClaudeSurface } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_SURFACE_PROFILE, claudeBackgroundScreen, claudeStringFrame, type ClaudeSurface } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import type { ClaudeProcess } from './session-state.js';
@@ -266,7 +267,7 @@ interface SavedTerminalInspection {
   terminal?: TerminalInfo;
   /** `unknown` when the terminal could not be looked at: neither proof of life nor of exit. */
   process: ClaudeProcess | 'unknown';
-  screen?: ClaudeScreenState;
+  frame?: TerminalSurfaceFrame;
   notice?: string;
 }
 
@@ -312,19 +313,48 @@ type ClaudeScreenRoute =
   | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']> }
   | { kind: 'shared' | 'composer' | 'unknown' };
 
-export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & { terminalId: string; epoch: number };
+export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
+  terminalId: string;
+  epoch: number;
+  draftKind: DraftKind;
+  draftText?: string;
+  reason?: SurfaceReason;
+  unknownSince?: number;
+  escalationReady: boolean;
+};
 
-export function inspectClaudeScreen(frame: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue = false): ClaudeScreenState {
-  const screen = claudePlainScreen(frame);
-  const surface = claudeSurface(frame);
-  const route = inspectClaudeRoute(screen, terminal, endorsed, questionHookDue, surface.keyboard !== 'unknown');
-  const identity = { terminalId: terminal.id, epoch: terminal.epoch };
-  if (route.kind === 'composer') return { ...identity, ...route, ...surface };
-  const background = claudeBackgroundScreen(screen);
+export function inspectClaudeScreen(
+  capture: string | TerminalSurfaceFrame,
+  terminal: Pick<TerminalInfo, 'id' | 'epoch'>,
+  endorsed: (dialog: NativeInteraction) => boolean,
+  questionHookDue = false,
+  reading?: SurfaceReading,
+): ClaudeScreenState {
+  const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
+  const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind } = surface;
+  const identity = { terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince };
+  const state = { ...identity, keyboard, foreground, background, draftKind, draftText,
+    draft: draftKind === 'ownedDraft' || draftKind === 'foreignDraft' };
+  // tmux copy mode and Claude's shell composer keep input out of the main agent.
+  if (reason === 'terminal_blocker') {
+    return { ...state, kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
+  }
+  if (reason === 'pane_dead' || reason === 'alt_screen' || reason === 'stale_frame' || reason === 'geometry_unknown') {
+    return { ...state, kind: 'unknown' };
+  }
+
+  const screen = frame.grid.plainText();
+  const route = inspectClaudeRoute(screen, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer));
+  if (route.kind === 'composer') {
+    return { ...state, kind: keyboard === 'unknown' || keyboard === 'dialog' ? 'unknown' : 'composer' };
+  }
+  const backgroundPanel = claudeBackgroundScreen(screen);
   return {
-    ...identity, ...route, draft: false, foreground: 'unknown',
-    keyboard: route.kind === 'dialog' || route.kind === 'shared' || background ? 'dialog' : route.kind === 'terminal' ? 'terminal_blocker' : 'unknown',
-    background: background?.kind === 'empty' ? 'none' : background ? 'present' : 'unknown',
+    ...identity, ...route, draft: false, draftKind: 'unknown', foreground: 'unknown',
+    keyboard: route.kind === 'terminal' ? 'terminal_blocker'
+      : route.kind === 'dialog' || route.kind === 'shared' || backgroundPanel || keyboard === 'dialog' ? 'dialog' : 'unknown',
+    background: backgroundPanel?.kind === 'empty' ? 'none' : backgroundPanel ? 'present' : 'unknown',
   };
 }
 
@@ -356,11 +386,14 @@ function inspectClaudeRoute(screen: string, terminal: Pick<TerminalInfo, 'id' | 
 }
 
 /**
- * Look at a saved terminal without starting, restarting, or sending input to Claude. Whether the CLI
- * is alive is a fact about the terminal; what it is doing is not read here (that is the transcript's).
- * The screen is read only for a dialog that blocks the CLI before any record or hook can speak.
+ * Check the saved terminal binding and read its physical frame. The caller verifies that the binding
+ * still owns the pane before updating the shared surface tracker.
  */
-export async function inspectSavedTerminal(host: NativeBackendHost, session: Session, endorsed: (dialog: NativeInteraction) => boolean): Promise<SavedTerminalInspection> {
+export async function inspectSavedTerminal(
+  host: NativeBackendHost,
+  session: Session,
+  capture: (terminal: TerminalInfo) => Promise<TerminalSurfaceFrame | undefined>,
+): Promise<SavedTerminalInspection> {
   if (!session.terminalId) return { process: 'exited' };
   let terminal: TerminalInfo;
   try { terminal = await host.terminal.get(session.terminalId); }
@@ -372,9 +405,9 @@ export async function inspectSavedTerminal(host: NativeBackendHost, session: Ses
     return { terminal, process: 'unknown', notice: 'The saved Claude terminal binding could not be verified.' };
   }
   if (terminal.state === 'exited') return { terminal, process: 'exited' };
-  const screen = await host.terminal.screen(terminal.id).catch(() => undefined);
-  if (!screen?.trim()) return { terminal, process: 'alive' };
-  return { terminal, process: 'alive', screen: inspectClaudeScreen(screen, terminal, endorsed) };
+  const frame = await capture(terminal).catch(() => undefined);
+  if (!frame || frame.terminalId !== terminal.id || frame.epoch !== terminal.epoch) return { terminal, process: 'alive' };
+  return { terminal, process: frame.paneDead ? 'exited' : 'alive', frame };
 }
 
 export function permissionArgs(permission?: string): string[] {

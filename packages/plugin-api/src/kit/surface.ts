@@ -1,0 +1,537 @@
+import { createHash } from 'node:crypto';
+import { decodeSurfaceGrid, type Cell, type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
+import { stripTerminalSequences } from './terminal-text.js';
+
+export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
+export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
+export type SurfaceReason =
+  | 'pane_dead' | 'terminal_blocker' | 'alt_screen' | 'geometry_unknown' | 'stale_frame'
+  | 'missing_composer' | 'focus_unknown' | 'focus_conflict' | 'footer' | 'dialog' | 'subagent_composer'
+  | 'foreground_busy' | 'foreground_unknown' | 'ambiguous_status' | 'status_activity' | 'output_growth';
+
+export interface SurfaceObservationContext {
+  readonly nativeTurnOpen: boolean;
+  readonly expectedOwnedText?: string;
+  /** Allows the profile's explicit compatibility rule for an unstyled capture. */
+  readonly allowPlainPlaceholder?: boolean;
+}
+
+/** Zero-based terminal cell boundaries, with exclusive right and bottom edges. */
+export interface SurfaceZone {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface SurfaceComposer extends SurfaceZone {
+  readonly input: SurfaceZone;
+  /** Physical start column for wrapped rows after the first input row. */
+  readonly continuationLeft?: number;
+  readonly hint?: { readonly x: number; readonly y: number };
+  readonly kind?: 'main_composer' | 'subagent_composer';
+  /** Only string-only captures without cursor metadata can assume focus from layout alone. */
+  readonly legacyFocus?: boolean;
+}
+
+export interface SurfaceZones {
+  readonly composer?: SurfaceComposer;
+  readonly status?: SurfaceZone;
+  readonly footer?: SurfaceZone;
+  readonly overlay?: SurfaceZone;
+  readonly transcript?: SurfaceZone;
+}
+
+type Foreground = 'busy' | 'ready' | 'unknown';
+type Background = 'present' | 'none' | 'unknown';
+
+export interface SurfaceReading {
+  readonly zones: SurfaceZones;
+  readonly keyboard: KeyboardOwner;
+  readonly foreground: Foreground;
+  readonly background: Background;
+  readonly draft: DraftKind;
+  readonly draftText?: string;
+  readonly reason?: SurfaceReason;
+  readonly unknownSince?: number;
+  readonly escalationReady: boolean;
+}
+
+export interface TuiSurfaceProfile {
+  readonly supportedBuffers: readonly ('normal' | 'alternate')[];
+  locateComposer(grid: CellGrid): SurfaceComposer | undefined;
+  locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
+  locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
+  keyboard?(grid: CellGrid, zones: SurfaceZones): Exclude<KeyboardOwner, 'main_composer'> | undefined;
+  foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
+  background?(grid: CellGrid, zones: SurfaceZones): Background;
+  readonly allowSoftwareCursor?: boolean;
+  readonly placeholderStyles?: readonly ('dim' | 'inverse_then_dim')[];
+  plainPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones): boolean;
+  /** A UI token such as a collapsed paste chip that may be styled but represents existing input. */
+  isOpaqueDraft?(text: string): boolean;
+}
+
+const IDLE_CONTEXT: SurfaceObservationContext = { nativeTurnOpen: false };
+export const UNKNOWN_ESCALATION_MS = 8_000;
+const PROSE_SETTLE_MS = 2_000;
+const TAIL_ROWS = 3;
+const TAIL_ROW_UNITS = 2_048;
+const STRING_FRAME = Symbol('string surface frame');
+
+type Point = { x: number; y: number };
+type StringFrame = TerminalSurfaceFrame & { readonly [STRING_FRAME]?: true };
+
+function validZone(grid: CellGrid, zone: SurfaceZone): boolean {
+  return [zone.left, zone.right, zone.top, zone.bottom].every(Number.isInteger)
+    && zone.left >= 0 && zone.left < zone.right && zone.right <= grid.cols
+    && zone.top >= 0 && zone.top < zone.bottom && zone.bottom <= grid.rows;
+}
+
+function knownGeometry(grid: CellGrid, zone: SurfaceZone): boolean {
+  if (!validZone(grid, zone)) return false;
+  for (let y = zone.top; y < zone.bottom; y++) {
+    const row = grid.row(y);
+    const first = grid.cell(zone.left, y);
+    const last = grid.cell(zone.right - 1, y);
+    if (!row || row.geometryUnknown || !first || first.continuation || !last || last.width === 2) return false;
+  }
+  return true;
+}
+
+function validComposer(grid: CellGrid, composer: SurfaceComposer): boolean {
+  const { input, continuationLeft = input.left } = composer;
+  return knownGeometry(grid, composer) && validZone(grid, input)
+    && input.left >= composer.left && input.right <= composer.right
+    && input.top >= composer.top && input.bottom <= composer.bottom
+    && Number.isInteger(continuationLeft) && continuationLeft >= composer.left && continuationLeft < input.right;
+}
+
+function band(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
+  return top < bottom ? { left: 0, right: grid.cols, top, bottom } : undefined;
+}
+
+function findZones(grid: CellGrid, profile: TuiSurfaceProfile, composer?: SurfaceComposer): SurfaceZones {
+  const overlay = profile.locateOverlay?.(grid, composer);
+  const status = composer && profile.locateStatus?.(grid, composer);
+  return {
+    composer,
+    status,
+    footer: composer && band(grid, composer.bottom, grid.rows),
+    overlay,
+    transcript: band(grid, 0, status?.top ?? composer?.top ?? overlay?.top ?? grid.rows),
+  };
+}
+
+function editableLeft(composer: SurfaceComposer, y: number): number {
+  return y === composer.input.top ? composer.input.left : composer.continuationLeft ?? composer.input.left;
+}
+
+function cursorInInput(frame: TerminalSurfaceFrame, composer: SurfaceComposer): boolean {
+  const { cursorX, cursorY, cols } = frame;
+  const { top, bottom, right } = composer.input;
+  return Number.isInteger(cursorX) && Number.isInteger(cursorY)
+    && cursorY >= top && cursorY < bottom && cursorX >= editableLeft(composer, cursorY)
+    && (cursorX < right || (cursorX === cols && right === cols));
+}
+
+/** Find a single one-cell inverse mark. A selection or several marks do not identify an insertion point. */
+function softwareCursor(grid: CellGrid, composer: SurfaceComposer): Point | 'conflict' | undefined {
+  let cursor: Point | undefined;
+  const { input } = composer;
+  for (let y = input.top; y < input.bottom; y++) {
+    for (const run of grid.styledRuns(y)) {
+      if (!run.style.inverse || run.end <= editableLeft(composer, y) || run.start >= input.right) continue;
+      if (cursor || run.end - run.start !== 1 || grid.cell(run.start, y)?.width !== 1) return 'conflict';
+      cursor = { x: run.start, y };
+    }
+  }
+  return cursor;
+}
+
+function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, software: Point | 'conflict' | undefined): SurfaceReason | undefined {
+  if (software === 'conflict') return 'focus_conflict';
+  if (frame.cursorVisible) {
+    const hardware = { x: frame.cursorX, y: frame.cursorY };
+    if (software && (software.x !== hardware.x || software.y !== hardware.y)) return 'focus_conflict';
+    if (!cursorInInput(frame, composer) || frame.grid.cell(hardware.x, hardware.y)?.continuation) return 'focus_unknown';
+    return undefined;
+  }
+  if (software || (composer.legacyFocus && STRING_FRAME in frame)) return undefined;
+  return 'focus_unknown';
+}
+
+function dimHint(cells: readonly Cell[], profile: TuiSurfaceProfile): boolean {
+  const first = cells[0];
+  if (!first || /^\s$/u.test(first.char)) return false;
+  const dim = (cell: Cell) => cell.style.dim && !cell.style.inverse && !cell.style.bold && !cell.style.underline;
+  if (profile.placeholderStyles?.includes('dim') && cells.every(dim)) return true;
+  return Boolean(profile.placeholderStyles?.includes('inverse_then_dim') && first.width === 1
+    && first.style.inverse && !first.style.bold && !first.style.underline
+    && cells.length > 1 && cells.slice(1).every(dim));
+}
+
+function readDraft(grid: CellGrid, zones: SurfaceZones, profile: TuiSurfaceProfile, context: SurfaceObservationContext, cursor?: Point):
+  Pick<SurfaceReading, 'draft' | 'draftText'> {
+  const composer = zones.composer;
+  if (!composer) return { draft: 'unknown' };
+  const { input, hint } = composer;
+  const lines: string[] = [];
+  let styledHint = false;
+  for (let y = input.top; y < input.bottom; y++) {
+    const cells: Cell[] = [];
+    const left = editableLeft(composer, y);
+    for (let x = left; x < input.right; x++) {
+      const cell = grid.cell(x, y);
+      if (!cell || (x === left && cell.continuation) || (x === input.right - 1 && cell.width === 2)) return { draft: 'unknown' };
+      if (!cell.continuation) cells.push(cell);
+    }
+    while (cells.length && /^\s*$/u.test(cells.at(-1)!.char)) cells.pop();
+    lines.push(cells.map(cell => cell.char).join(''));
+    if (grid.styleAvailable && hint?.y === y && hint.x === input.left) styledHint = dimHint(cells, profile);
+  }
+  const draftText = lines.join('\n');
+  const cursorAtStart = !cursor || (cursor.x === input.left && cursor.y === input.top);
+  if (!draftText.trim() && lines.length === 1 && cursorAtStart) return { draft: 'empty', draftText };
+  const opaque = profile.isOpaqueDraft?.(draftText);
+  if (!opaque && cursorAtStart && lines.length === 1 && hint?.y === input.top && hint.x === input.left
+      && (styledHint || (!grid.styleAvailable && context.allowPlainPlaceholder
+        && profile.plainPlaceholder?.(draftText, grid, zones)))) return { draft: 'placeholder', draftText };
+  if (!opaque && draftText.length && draftText === context.expectedOwnedText?.replace(/\r\n/g, '\n')) {
+    return { draft: 'ownedDraft', draftText };
+  }
+  return { draft: 'foreignDraft', draftText };
+}
+
+function unresolved(reason: SurfaceReason, keyboard: KeyboardOwner = 'unknown', zones: SurfaceZones = {}): SurfaceReading {
+  return { keyboard, foreground: 'unknown', background: 'unknown', draft: 'unknown', reason, zones, escalationReady: false };
+}
+
+/** Read one capture without drawing conclusions that require a second observation. */
+export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context = IDLE_CONTEXT): SurfaceReading {
+  if (frame.paneDead) return unresolved('pane_dead', 'terminal_blocker');
+  if (frame.paneInMode) return unresolved('terminal_blocker', 'terminal_blocker');
+  if (!profile.supportedBuffers.includes(frame.alternateScreen ? 'alternate' : 'normal')) return unresolved('alt_screen');
+  const { grid } = frame;
+  if (frame.truncated || grid.truncated || grid.cols !== frame.cols || grid.rows !== frame.rows) return unresolved('geometry_unknown');
+  const composer = profile.locateComposer(grid);
+  if (composer && !validComposer(grid, composer)) return unresolved('geometry_unknown');
+  const zones = findZones(grid, profile, composer);
+  if ((zones.status && (!composer || !knownGeometry(grid, zones.status) || zones.status.bottom > composer.top))
+      || (zones.overlay && !knownGeometry(grid, zones.overlay))) return unresolved('geometry_unknown');
+  const namedKeyboard = zones.overlay ? 'dialog' : profile.keyboard?.(grid, zones);
+  if (namedKeyboard === 'dialog' || namedKeyboard === 'terminal_blocker') return unresolved(namedKeyboard, namedKeyboard, zones);
+
+  const background = profile.background?.(grid, zones) ?? 'unknown';
+  const software = composer && profile.allowSoftwareCursor && grid.styleAvailable ? softwareCursor(grid, composer) : undefined;
+  const hardware = composer && frame.cursorVisible && cursorInInput(frame, composer) ? { x: frame.cursorX, y: frame.cursorY } : undefined;
+  const cursor = frame.cursorVisible ? hardware : software === 'conflict' ? undefined : software;
+  const draft = readDraft(grid, zones, profile, context, cursor);
+  if (composer && draft.draft === 'unknown') return unresolved('geometry_unknown', 'unknown', zones);
+  let keyboard: KeyboardOwner = 'unknown';
+  let reason: SurfaceReason | undefined;
+  if (namedKeyboard === 'footer') {
+    if (hardware) reason = 'focus_conflict';
+    else keyboard = reason = 'footer';
+  } else if (namedKeyboard === 'unknown') reason = 'focus_conflict';
+  else if (!composer) reason = 'missing_composer';
+  else {
+    reason = composerFocus(frame, composer, software);
+    if (!reason) {
+      keyboard = namedKeyboard ?? composer.kind ?? 'main_composer';
+      if (keyboard === 'subagent_composer') reason = keyboard;
+    }
+  }
+
+  const status = keyboard === 'main_composer' ? profile.foreground?.(grid, zones) : undefined;
+  const foreground = status === 'ready' || status === 'busy' ? status : 'unknown';
+  reason ??= status === 'ambiguous' ? 'ambiguous_status' : status === 'busy'
+    ? 'foreground_busy' : status === 'ready' ? undefined : 'foreground_unknown';
+  return { zones, keyboard, foreground, background, ...draft, reason, escalationReady: false };
+}
+
+type FrameEvidence = Pick<TerminalSurfaceFrame,
+  'terminalId' | 'paneId' | 'epoch' | 'streamId' | 'frameId' | 'outputRevision' | 'capturedAt'
+  | 'coverage' | 'cols' | 'rows' | 'alternateScreen'>;
+
+interface SurfaceSample extends FrameEvidence {
+  readonly reading: Pick<SurfaceReading, 'zones' | 'keyboard' | 'foreground' | 'reason'>;
+  readonly statusTextDigest?: string;
+  readonly statusStyleDigest?: string;
+  readonly statusTail: readonly string[];
+  readonly tailDigest: string;
+  readonly tailText: string;
+  readonly tailRow: string;
+  readonly ambiguousSince?: number;
+}
+
+function sample(frame: TerminalSurfaceFrame, reading: SurfaceReading): SurfaceSample {
+  const { terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen, grid } = frame;
+  const { status, transcript } = reading.zones;
+  const statusTail = zoneTail(grid, status);
+  const tail = [...zoneTail(grid, transcript), ...statusTail];
+  const tailText = tail.map(row => row.slice(0, TAIL_ROW_UNITS));
+  return {
+    terminalId, paneId, epoch, streamId, frameId, outputRevision, capturedAt, coverage, cols, rows, alternateScreen,
+    reading: sampleReading(reading),
+    ...(status && zoneDigests(grid, status)),
+    statusTail: statusTail.map(row => row.slice(0, TAIL_ROW_UNITS)),
+    tailDigest: createHash('sha256').update(tail.join('\n')).digest('hex'),
+    tailText: tailText.join('\n'),
+    tailRow: tailText.findLast(row => Boolean(row.trim())) ?? '',
+  };
+}
+
+function sampleReading({ zones, keyboard, foreground, reason }: SurfaceReading): SurfaceSample['reading'] {
+  return { zones, keyboard, foreground, reason };
+}
+
+function zoneText(grid: CellGrid, zone: SurfaceZone, y: number): string {
+  if (zone.left === 0 && zone.right === grid.cols) return (grid.rowText(y) ?? '').trimEnd();
+  let text = '';
+  for (let x = zone.left; x < zone.right; x++) text += grid.cell(x, y)?.char ?? '';
+  return text.trimEnd();
+}
+
+function zoneTail(grid: CellGrid, zone: SurfaceZone | undefined): string[] {
+  if (!zone) return [];
+  const lines: string[] = [];
+  for (let y = Math.max(zone.top, zone.bottom - TAIL_ROWS); y < zone.bottom; y++) lines.push(zoneText(grid, zone, y));
+  return lines;
+}
+
+function zoneDigests(grid: CellGrid, zone: SurfaceZone): Pick<SurfaceSample, 'statusTextDigest' | 'statusStyleDigest'> {
+  const text = createHash('sha256');
+  const styles = grid.styleAvailable ? createHash('sha256') : undefined;
+  for (let y = zone.top; y < zone.bottom; y++) {
+    text.update(zoneText(grid, zone, y)).update('\n');
+    if (!styles) continue;
+    for (const { start, end, style } of grid.styledRuns(y)) {
+      if (end <= zone.left || start >= zone.right) continue;
+      const { fg, bg, dim, bold, inverse, underline } = style;
+      styles.update(JSON.stringify([Math.max(start, zone.left), Math.min(end, zone.right), fg, bg, dim, bold, inverse, underline]));
+    }
+    styles.update('\n');
+  }
+  return { statusTextDigest: text.digest('hex'), statusStyleDigest: styles?.digest('hex') };
+}
+
+function sameBinding(a: FrameEvidence, b: FrameEvidence): boolean {
+  return a.terminalId === b.terminalId && a.paneId === b.paneId && a.epoch === b.epoch;
+}
+
+function comparable(a: FrameEvidence, b: FrameEvidence): boolean {
+  return sameBinding(a, b) && a.streamId === b.streamId && a.cols === b.cols && a.rows === b.rows
+    && a.alternateScreen === b.alternateScreen && a.coverage === b.coverage && a.coverage !== 'gap'
+    && b.capturedAt >= a.capturedAt
+    && (a.outputRevision === undefined || b.outputRevision === undefined || b.outputRevision >= a.outputRevision);
+}
+
+function sameZone(a?: SurfaceZone, b?: SurfaceZone): boolean {
+  return a === b || (a !== undefined && b !== undefined
+    && a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom);
+}
+
+function sameOutput(a: SurfaceSample, b: SurfaceSample): boolean {
+  return sameZone(a.reading.zones.composer, b.reading.zones.composer)
+    && sameZone(a.reading.zones.status, b.reading.zones.status)
+    && a.statusTextDigest === b.statusTextDigest && a.statusStyleDigest === b.statusStyleDigest && a.tailDigest === b.tailDigest;
+}
+
+function outputGrowth(a: SurfaceSample, b: SurfaceSample): boolean {
+  if (!b.tailRow || a.tailText === b.tailText) return false;
+  if (!a.tailRow) return true;
+  return (a.tailRow !== b.tailRow && b.tailRow.startsWith(a.tailRow))
+    || b.tailText.startsWith(a.tailText + '\n')
+    || (a.tailRow !== b.tailRow && b.tailText.split('\n').slice(0, -1).includes(a.tailRow));
+}
+
+const ANIMATION_SYMBOL = /[^\p{Letter}\p{Number}\p{White_Space}]/u;
+
+/** A single changing symbol in otherwise identical status text can be an unlabelled spinner. */
+function animatesSymbol(before: readonly string[], after: readonly string[]): boolean {
+  let changed = false;
+  for (let row = 0; row < before.length; row++) {
+    if (before[row] === after[row]) continue;
+    const a = Array.from(before[row]);
+    const b = Array.from(after[row]);
+    if (changed || a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index++) {
+      if (a[index] === b[index]) continue;
+      if (changed || !ANIMATION_SYMBOL.test(a[index]) || !ANIMATION_SYMBOL.test(b[index])) return false;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function motion(a: SurfaceSample, b: SurfaceSample): SurfaceReason | undefined {
+  if (a.reading.keyboard !== 'main_composer' || b.reading.keyboard !== 'main_composer') return undefined;
+  if (outputGrowth(a, b)) return 'output_growth';
+  if (!a.reading.zones.status || !sameZone(a.reading.zones.status, b.reading.zones.status)) return undefined;
+  if (a.statusTextDigest === b.statusTextDigest) {
+    if (a.statusStyleDigest && b.statusStyleDigest && a.statusStyleDigest !== b.statusStyleDigest) return 'status_activity';
+  } else if ((a.ambiguousSince !== undefined && b.reading.reason === 'ambiguous_status')
+    || animatesSymbol(a.statusTail, b.statusTail)) return 'status_activity';
+}
+
+function quietEnough(frame: TerminalSurfaceFrame): boolean {
+  return frame.coverage === 'detached' || (frame.coverage === 'continuous' && (frame.quietMs ?? 0) >= PROSE_SETTLE_MS);
+}
+
+interface ObservedBinding {
+  readonly terminalId: string;
+  readonly epoch: number;
+  readonly paneId?: string;
+  readonly capturedAt: number;
+}
+
+interface UnknownHold extends Omit<ObservedBinding, 'capturedAt'> {
+  readonly since: number;
+  readonly gapAt?: number;
+}
+
+/** One per binding. Retains two capture samples and the start timestamps of the current holds. */
+export class SurfaceTracker {
+  private last?: SurfaceSample;
+  private baseline?: SurfaceSample;
+  private unknown?: UnknownHold;
+
+  constructor(private readonly profile: TuiSurfaceProfile, private readonly unknownEscalationMs = UNKNOWN_ESCALATION_MS) {}
+
+  reset(): void {
+    this.last = undefined;
+    this.baseline = undefined;
+    this.unknown = undefined;
+  }
+
+  /** A failed capture interrupts comparison without discarding a waiting terminal's deadline. */
+  observeMissing(terminalId: string, epoch: number, capturedAt: number): SurfaceReading {
+    this.last = undefined;
+    this.baseline = undefined;
+    return this.rememberUnknown(unresolved('missing_composer'), { terminalId, epoch, capturedAt }, capturedAt);
+  }
+
+  observe(frame: TerminalSurfaceFrame, context = IDLE_CONTEXT): SurfaceReading {
+    const gapAt = this.unknownFor(frame)?.gapAt;
+    if (gapAt !== undefined && frame.capturedAt < gapAt) return this.withUnknown(unresolved('stale_frame'), frame, gapAt);
+    const reading = readSurface(frame, this.profile, context);
+    const prior = this.last;
+    if (prior && sameBinding(prior, frame) && prior.streamId === frame.streamId && frame.frameId <= prior.frameId) {
+      return this.readCurrent(frame, context);
+    }
+    const current = sample(frame, reading);
+    const previous = prior && comparable(prior, current) ? prior : undefined;
+    const moving = previous && motion(previous, current);
+    const ambiguousSince = reading.reason === 'ambiguous_status'
+      ? (previous && !moving && sameOutput(previous, current) ? previous.ambiguousSince : undefined) ?? frame.capturedAt
+      : undefined;
+
+    let resolved = reading;
+    if (moving && reading.foreground !== 'busy') resolved = { ...reading, foreground: 'busy', reason: moving };
+    else if (ambiguousSince !== undefined && !context.nativeTurnOpen
+      && frame.capturedAt - ambiguousSince >= PROSE_SETTLE_MS && quietEnough(frame)) {
+      resolved = { ...reading, foreground: 'ready', reason: undefined };
+    }
+
+    resolved = this.rememberUnknown(resolved, frame);
+    this.baseline = previous;
+    this.last = { ...current, reading: sampleReading(resolved), ambiguousSince };
+    return resolved;
+  }
+
+  /** Check a lock-held capture against the last settled observation without changing the observation window. */
+  readCurrent(frame: TerminalSurfaceFrame, context = IDLE_CONTEXT): SurfaceReading {
+    const gapAt = this.unknownFor(frame)?.gapAt;
+    if (gapAt !== undefined && frame.capturedAt < gapAt) return this.withUnknown(unresolved('stale_frame'), frame, gapAt);
+    const prior = this.last;
+    if (prior && sameBinding(prior, frame) && prior.streamId === frame.streamId && frame.frameId < prior.frameId) {
+      return this.withUnknown(unresolved('stale_frame'), frame, prior.capturedAt);
+    }
+    const reading = readSurface(frame, this.profile, context);
+    if (!prior || !comparable(prior, frame)) return this.withUnknown(reading, frame);
+    const current = sample(frame, reading);
+    const moving = frame.frameId !== prior.frameId ? motion(prior, current) : undefined;
+    if (moving && reading.foreground !== 'busy') return { ...reading, foreground: 'busy', reason: moving };
+    if (reading.keyboard === 'main_composer' && sameOutput(prior, current)) {
+      if (prior.reading.reason === 'status_activity' || prior.reading.reason === 'output_growth') {
+        return { ...reading, foreground: 'busy', reason: prior.reading.reason };
+      }
+      if (reading.reason === 'ambiguous_status' && prior.reading.foreground === 'ready'
+          && prior.ambiguousSince !== undefined && this.baseline && sameOutput(this.baseline, prior)
+          && !context.nativeTurnOpen && quietEnough(frame) && prior.outputRevision === frame.outputRevision) {
+        return { ...reading, foreground: 'ready', reason: undefined };
+      }
+    }
+    return this.withUnknown(reading, frame);
+  }
+
+  private unknownFor(binding: ObservedBinding): UnknownHold | undefined {
+    const hold = this.unknown;
+    if (hold && hold.terminalId === binding.terminalId && hold.epoch === binding.epoch
+      && (hold.paneId === undefined || binding.paneId === undefined || hold.paneId === binding.paneId)) return hold;
+  }
+
+  private withUnknown(reading: SurfaceReading, binding: ObservedBinding, capturedAt = binding.capturedAt): SurfaceReading {
+    if (reading.foreground !== 'unknown') return reading;
+    const unknownSince = this.unknownFor(binding)?.since ?? capturedAt;
+    return { ...reading, unknownSince, escalationReady: capturedAt - unknownSince >= this.unknownEscalationMs };
+  }
+
+  private rememberUnknown(reading: SurfaceReading, binding: ObservedBinding, gapAt?: number): SurfaceReading {
+    const resolved = this.withUnknown(reading, binding);
+    this.unknown = resolved.unknownSince === undefined ? undefined : {
+      terminalId: binding.terminalId, epoch: binding.epoch,
+      paneId: binding.paneId ?? this.unknownFor(binding)?.paneId,
+      since: resolved.unknownSince, gapAt,
+    };
+    return resolved;
+  }
+}
+
+export interface SurfaceStringOptions {
+  readonly styleAvailable: boolean;
+  readonly terminalId?: string;
+  readonly paneId?: string;
+  readonly epoch?: number;
+  readonly frameId?: number;
+  readonly capturedAt?: number;
+  readonly cols?: number;
+  readonly rows?: number;
+  readonly cursorX?: number;
+  readonly cursorY?: number;
+  readonly cursorVisible?: boolean;
+  readonly alternateScreen?: boolean;
+  readonly paneInMode?: boolean;
+  readonly paneDead?: boolean;
+}
+
+/** Adapt a string-only capture or fixture. Its dimensions can be supplied where they are known. */
+export function surfaceFrameFromString(raw: string, options: SurfaceStringOptions): TerminalSurfaceFrame {
+  const lines = raw.split(/\r?\n/);
+  // This upper bound only sizes synthetic frames. All subsequent positions come from the decoded cells.
+  const cols = options.cols ?? Math.max(4, stripTerminalSequences(raw).split('\n')
+    .reduce((max, line) => Math.max(max, /^[\x00-\x7f]*$/.test(line) ? line.length : line.length * 2), 0));
+  const rows = options.rows ?? lines.length;
+  const grid = decodeSurfaceGrid(lines, { cols, rows, styled: options.styleAvailable });
+  const hasCursor = options.cursorVisible !== undefined || options.cursorX !== undefined || options.cursorY !== undefined;
+  const frame: StringFrame = {
+    ...(!hasCursor && { [STRING_FRAME]: true as const }),
+    terminalId: options.terminalId ?? '',
+    paneId: options.paneId ?? '',
+    epoch: options.epoch ?? 0,
+    frameId: options.frameId ?? 0,
+    capturedAt: options.capturedAt ?? 0,
+    coverage: 'detached',
+    cols: grid.cols,
+    rows: grid.rows,
+    cursorX: options.cursorX ?? 0,
+    cursorY: options.cursorY ?? 0,
+    cursorVisible: options.cursorVisible ?? false,
+    alternateScreen: options.alternateScreen ?? false,
+    paneInMode: options.paneInMode ?? false,
+    paneDead: options.paneDead ?? false,
+    grid,
+  };
+  return frame;
+}

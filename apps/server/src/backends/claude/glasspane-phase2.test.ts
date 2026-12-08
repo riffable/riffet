@@ -2,8 +2,8 @@ import { appendFileSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import type { Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { SessionLock } from '../../agent-host/session-lock.js';
 import { JournalFeed } from '../../journal/feed.js';
 import { inputMetaId, servingKey } from '../../journal/ingest.js';
@@ -16,6 +16,8 @@ import { journalSentInputs } from '../../sync/sent-input.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
 import { ComposerDriver } from './composer.js';
 import { ClaudeBackendAdapter } from './index.js';
+import { inspectClaudeScreen } from './launch.js';
+import { ClaudeSurfaceReader } from './surface.js';
 import { LaneRead, decode } from './lane-read.js';
 import { ClaudeSends, RECEIPT_TIMEOUT_MS } from './sends.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
@@ -248,11 +250,16 @@ describe('Glasspane Phase 2', () => {
       terminal: port, getSession: () => session,
       withSessionLock: <T>(id: string, task: () => T | Promise<T>) => lock.withSession(id, async () => task()),
     } as unknown as NativeBackendHost;
-    const composer = new ComposerDriver({ terminal: host.terminal, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
     const sends = new ClaudeSends({
       composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
       state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
-      terminalId: () => terminal.id, blocksSend: () => false, inspect: frame => ({ ...claudeSurface(frame), epoch: 1, terminalId: terminal.id }) as never,
+      terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
+      inspect: (frame, info, options) => {
+        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
+        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+      },
       observeSurface: () => undefined, logSurface: () => undefined, recordReceiptOrphan: () => undefined,
       refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
       schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
@@ -292,18 +299,24 @@ describe('Glasspane Phase 2', () => {
   });
 
   it('matches wrapped, collapsed multi-line, and image pastes while still rejecting mismatches', () => {
-    const composer = new ComposerDriver({ terminal: {} as never, sessionId: () => 'work', assertExpectedStop: async () => undefined });
-    const frame = (body: string) => ['─'.repeat(60), `❯ ${body}`, '─'.repeat(60), '  normal mode'].join('\n');
-    const empty = '❯ ';
-    // Soft-wrapped long single line across terminal columns.
+    const surfaceReader = new ClaudeSurfaceReader({} as never, () => false);
+    const composer = new ComposerDriver({ terminal: {} as never, surfaceReader, sessionId: () => 'work', assertExpectedStop: async () => undefined });
+    const terminal = { id: 'tty', epoch: 1 };
+    const matches = (body: string, text: string) => composer.matchesPaste(surfaceFrameFromString(
+      ['─'.repeat(60), `❯ ${body}`, '─'.repeat(60), '  normal mode'].join('\n'),
+      { styleAvailable: false, terminalId: terminal.id, epoch: terminal.epoch },
+    ), terminal, text, '');
     const wrapped = 'a'.repeat(55) + ' ' + 'b'.repeat(55);
-    expect(composer.matchesPaste(frame('a'.repeat(55) + '\n  ' + 'b'.repeat(55)), wrapped, empty)).toBe(true);
-    // Multi-line paste collapsed by Claude Code into a paste placeholder.
-    expect(composer.matchesPaste(frame('[Pasted text #1 +3 lines]'), 'line 1\nline 2\nline 3\nline 4', empty)).toBe(true);
-    // Image-only attachment paste rendered as `[Image #1]`.
-    expect(composer.matchesPaste(frame('[Image #1]'), '/tmp/screenshot.png', empty)).toBe(true);
-    // Short single-line prompt must not match an unrelated paste placeholder or edited draft.
-    expect(composer.matchesPaste(frame('[Pasted text #1 +3 lines]'), 'send me', empty)).toBe(false);
-    expect(composer.matchesPaste(frame('edited by someone else'), 'send me', empty)).toBe(false);
+    expect(matches('a'.repeat(55) + '\n  ' + 'b'.repeat(55), wrapped)).toBe(true);
+    const multiLine = 'line 1\nline 2\nline 3\nline 4';
+    expect(matches('[Pasted text #1 +3 lines]', multiLine)).toBe(true);
+    expect(matches('an edited draft [Pasted text #1 +3 lines]', multiLine)).toBe(false);
+    expect(matches('[Pasted text #1 +2 lines]', multiLine)).toBe(false);
+    expect(matches('[Image #1]', '/tmp/screenshot.png')).toBe(true);
+    expect(matches('Compare this screen [Image #1]', 'Compare this screen\n/tmp/screenshot.png')).toBe(true);
+    expect(matches('Compare this screen with your last answer [Image #1]', 'Compare this screen\n/tmp/screenshot.png')).toBe(false);
+    expect(matches('[Pasted text #1 +3 lines]', 'send me')).toBe(false);
+    expect(matches('sendme', 'send me')).toBe(false);
+    expect(matches('send\n  me', 'send me')).toBe(false);
   });
 });

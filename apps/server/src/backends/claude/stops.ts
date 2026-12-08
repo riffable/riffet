@@ -1,16 +1,17 @@
+import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { ClaudeSurfaceReader } from './surface.js';
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
-import type { NativeActivity, NativeStatus, NativeStopRequest, NativeTurnTarget, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeInteraction, NativeStatus, NativeStopRequest, NativeTurnTarget, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { recordCompatSignal } from '../../compat-signals.js';
 import { isLiveActivity, type ActivityLedger } from '../../journal/activity.js';
 import { stoppable } from './activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
-import type { NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome } from '../types.js';
-import { claudeScreenBusy } from '../../adapters/cli/claude-code.js';
+import type { NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, TerminalInteractionControl } from '../types.js';
 import { waitFor } from '../shared/wait-for.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import type { TurnEndStatus } from '../../journal/ingest.js';
-import { inspectClaudeScreen, type ClaudeScreenState } from './launch.js';
+import type { ClaudeScreenState } from './launch.js';
 import { activeTurnOf, type ClaudeSessionState } from './session-state.js';
 import { ComposerDriver } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
@@ -47,6 +48,8 @@ export interface ClaudeStopsDeps {
   statusWaiters: Set<() => void>;
   steering: DeferredSteerInputs;
   transcript: ClaudeTranscriptReads;
+  surfaceReader: ClaudeSurfaceReader;
+  inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { endorsed?: (dialog: NativeInteraction) => boolean }): ClaudeScreenState;
   lastActivityAt(): number;
   nativeTurn(): NativeTurnTarget & { ownerRunId?: string } | undefined;
   outputPromptId(): string | undefined;
@@ -103,8 +106,10 @@ export class ClaudeStops {
       if (!own()) return 'over';
       if (this.deps.outputPromptId() === promptId || this.deps.transcript.hasTurnOutput(promptId)) return 'running';
       const terminalId = this.deps.terminalId();
-      const screen = terminalId ? await this.deps.host.terminal.screen(terminalId).catch(() => undefined) : undefined;
-      return screen !== undefined && claudeScreenBusy(screen) ? 'running' : undefined;
+      const terminal = terminalId ? await this.deps.host.terminal.get(terminalId).catch(() => undefined) : undefined;
+      if (!terminal || terminal.state !== 'running') return undefined;
+      const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
+      return frame && this.deps.inspect(frame, terminal).foreground === 'busy' ? 'running' : undefined;
     }, { timeoutMs: LATE_STOP_WAIT_MS, intervalMs: 250, wake: notify => { this.deps.statusWaiters.add(notify); return () => { this.deps.statusWaiters.delete(notify); }; } });
     if (shown === 'over') return;
     const failed = (reason: string) => {
@@ -316,17 +321,39 @@ export class ClaudeStops {
   }
 
   private async pressMainStop(terminalId: string, expectedStop: NativeStopRequest, target: NativeTurnTarget | undefined, verify: () => void): Promise<void> {
-    const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-    const frame = terminal?.state === 'running'
-      ? await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined) : undefined;
-    const surface = terminal ? inspectClaudeScreen(frame ?? '', terminal, dialog => dialog.kind === 'permission' || dialog.kind === 'question') : undefined;
-    if (surface?.keyboard !== 'main_composer' && surface?.kind !== 'shared' && surface?.kind !== 'dialog') {
-      this.deps.logSurface('interrupt', 'surface_unknown', surface);
-      throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code is not showing its main turn. Check its terminal.', 409);
-    }
-    await this.assertExpectedStop(expectedStop, terminalId, false, target);
-    verify();
-    await this.deps.host.terminal.sendKeys(terminalId, [STOP_KEY]);
+    await this.sendStopKey(terminalId, STOP_KEY, true, async () => {
+      await this.assertExpectedStop(expectedStop, terminalId, false, target);
+      verify();
+    });
+  }
+
+  private async sendStopKey(terminalId: string, key: string, allowMainDialog: boolean, verify: () => Promise<void>): Promise<void> {
+    const terminalService = this.deps.host.terminal;
+    const press = async (control?: TerminalInteractionControl) => {
+      const info = await terminalService.get(terminalId).catch(() => undefined);
+      const session = this.deps.host.getSession(this.deps.session().id);
+      if (!info || info.state !== 'running' || info.kind !== 'native' || info.sessionId !== session.id
+        || info.projectId !== session.projectId || session.terminalId !== terminalId || session.nativeSessionId !== this.deps.nativeSessionId) {
+        throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The Claude Code terminal binding changed before stopping', 409);
+      }
+      const frame = await this.deps.surfaceReader.capture(info, { fresh: true }, control);
+      const surface = frame ? this.deps.inspect(frame, info, {
+        endorsed: dialog => allowMainDialog && (dialog.kind === 'permission' || dialog.kind === 'question'),
+      }) : undefined;
+      if (surface?.keyboard !== 'main_composer' && !(allowMainDialog && (surface?.kind === 'shared' || surface?.kind === 'dialog'))) {
+        this.deps.logSurface('interrupt', 'surface_unknown', surface);
+        throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code is not showing its main turn. Check its terminal.', 409);
+      }
+      await verify();
+      if (control) await control.keys([key]);
+      else await terminalService.sendKeys(terminalId, [key]);
+    };
+    const handled = await this.deps.composer.interact(terminalId, async control => {
+      if (!control.surfaceFrame && !terminalService.surfaceFrame) return false;
+      await press(control);
+      return true;
+    });
+    if (!handled) await press();
   }
 
   /** Used only for an explicitly stopped/persistently ended turn, never to infer ordinary live turn state. */
@@ -336,9 +363,9 @@ export class ClaudeStops {
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!terminal || terminal.state !== 'running' || terminal.kind !== 'native' || terminal.sessionId !== session.id
       || terminal.projectId !== session.projectId || session.terminalId !== terminalId) return false;
-    const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-    if (screen === undefined) return false;
-    const surface = inspectClaudeScreen(screen, terminal, () => true);
+    const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
+    if (!frame) return false;
+    const surface = this.deps.inspect(frame, terminal, { endorsed: () => true });
     return surface.keyboard === 'main_composer' && surface.foreground === 'ready';
   }
 
@@ -360,8 +387,12 @@ export class ClaudeStops {
     }
     // Pressing Ctrl-C with no agent left would ask the CLI to quit, so it is pressed only for one that is still there.
     if (this.deps.state().background.some(isAgent)) {
-      if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId);
-      await this.deps.host.terminal.sendKeys(terminalId, ['C-c']);
+      await this.sendStopKey(terminalId, 'C-c', false, async () => {
+        if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId);
+        if (!this.deps.state().background.some(isAgent)) {
+          throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The Claude Code background agent already ended', 409);
+        }
+      });
     }
     // On an untested version only the agents are stopped from here; the shells and monitors are left to the terminal.
     const stopped = await this.deps.waitUntil(() => this.deps.terminalExited() || !this.deps.state().background.some(task => !untested || isAgent(task)), STOP_CONFIRM_MS);

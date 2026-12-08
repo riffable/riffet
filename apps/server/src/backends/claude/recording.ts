@@ -25,7 +25,7 @@ import { TranscriptIngest } from '../../sync/ingest.js';
 import { stable, stableRows } from '../shared/recording.js';
 import { ClaudeBackendAdapter } from './index.js';
 import { STOP_KEY } from './stops.js';
-import { claudeComposerBounds } from '../../adapters/cli/claude-code.js';
+import { cellWidth, claudeComposerBounds } from '../../adapters/cli/claude-code.js';
 
 export { stable, stableRows };
 
@@ -229,7 +229,24 @@ class FakeTerminals {
     if (!box) return this.screen;
     if (this.typed !== undefined) {
       const draft = this.typed.includes('\n') ? `[Pasted text #1 +${this.typed.split('\n').length - 1} lines]` : this.typed;
-      lines.splice(box.top + 1, box.bottom - box.top - 1, `❯ ${draft}`);
+      // The recorded pane has physical rows. Echoing a long paste past its right rule would
+      // produce a screen the real CLI cannot draw and keep the send waiting for its own paste.
+      const width = cellWidth(lines[box.bottom]!.trim());
+      const drawn: string[] = [];
+      let row = '❯ ';
+      let column = 2;
+      for (const char of draft) {
+        const cells = cellWidth(char);
+        if (column + cells > width) {
+          drawn.push(row);
+          row = '  ';
+          column = 2;
+        }
+        row += char;
+        column += cells;
+      }
+      drawn.push(row);
+      lines.splice(box.top + 1, box.bottom - box.top - 1, ...drawn);
     } else if (this.recordedSend) {
       // The first recorded frame can already show this same paste. The replay's fake terminal
       // owns the write, so it shows that text only after the current send actually pastes it.

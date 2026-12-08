@@ -1,7 +1,7 @@
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import type { NativeInteraction, NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import type { NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
 import { parseVersion } from '../shared/cli-version.js';
@@ -9,9 +9,11 @@ import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessag
 import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { findClaudeTranscript } from './transcript-files.js';
+import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, inspectClaudeScreen, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
+import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -45,16 +47,16 @@ export interface ClaudeTerminalBindingDeps {
   readyGate: ReadyGate;
   resumeRequested: boolean;
   transcript: ClaudeTranscriptReads;
+  surfaceReader: ClaudeSurfaceReader;
   disposed(): boolean;
   session(): Session;
   state(): ClaudeHookState;
   status(): NativeStatus;
   dispatchSignal(signal: ClaudeSignal, status?: Omit<NativeStatus, 'phase'>): Transition;
   emit(message: NativeControlMessage): void;
-  endorsesDialog(dialog: NativeInteraction): boolean;
   /** `endingBackground`: the relaunch is asked for in spite of background work, which it ends. */
   idleForRelaunch(endingBackground?: boolean): boolean;
-  inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState;
+  inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { observe?: boolean }): ClaudeScreenState;
   observeSurface(surface: ClaudeScreenState): void;
   relaunchBlock(endingBackground: boolean, surface: ClaudeScreenState): string | undefined;
   logSurface(op: 'reconfigure', reason: string, surface?: ClaudeScreenState): void;
@@ -215,12 +217,18 @@ export class ClaudeTerminalBinding {
         : session;
       const sessionId = this.deps.nativeSessionId;
       const launches = this.launches;
-      const inspected = await inspectSavedTerminal(this.deps.host, observedSession, dialog => this.deps.endorsesDialog(dialog));
+      const inspected = await inspectSavedTerminal(this.deps.host, observedSession,
+        terminal => this.deps.surfaceReader.capture(terminal, { fresh: force }));
+      const checked = inspected.frame && inspected.terminal
+        ? await this.deps.host.terminal.get(inspected.terminal.id).catch(() => undefined) : undefined;
       // A launch begun meanwhile, or still under way, speaks for the process: the terminal inspected may be the one it
       // replaces, and its exit must not mark the new CLI gone.
       if (this.deps.disposed() || sessionId !== this.deps.nativeSessionId || launches !== this.launches
         || (this.startTask && inspected.process === 'exited')
         || this.deps.host.getSession(this.deps.session().id).terminalId !== session.terminalId) return;
+      if (inspected.frame && (!checked || checked.epoch !== inspected.frame.epoch || checked.kind !== 'native'
+        || checked.sessionId !== session.id || checked.projectId !== session.projectId)) return;
+      const process = checked?.state === 'exited' ? 'exited' : inspected.process;
       if (inspected.terminal) {
         this.terminalId = inspected.terminal.id;
         if (inspected.terminal.kind === 'native' && inspected.terminal.sessionId === this.deps.session().id && inspected.terminal.state !== 'exited') {
@@ -228,7 +236,7 @@ export class ClaudeTerminalBinding {
           if (this.observedTerminalId !== inspected.terminal.id) this.attachTerminal(inspected.terminal.id);
         }
       }
-      if (inspected.process === 'exited' && inspected.terminal?.state === 'exited') {
+      if (process === 'exited' && (checked?.state === 'exited' || inspected.terminal?.state === 'exited' || inspected.frame?.paneDead)) {
         this.terminalExited = true;
         this.started = false;
       }
@@ -238,29 +246,30 @@ export class ClaudeTerminalBinding {
       // and outranks the dialog the CLI draws for that same request, which it alone can answer (see `refreshScreenState`).
       const held = this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol';
       const keepInteraction = held || (this.deps.status().interaction !== undefined && !isClaudeScreenInteraction(this.deps.status().interaction));
-      const screen = inspected.screen;
-      // Active screen polls resolve ambiguous composer output across frames.
-      if (screen && (!screenPolling || screen.kind !== 'composer')) this.deps.observeSurface(screen);
+      const screen = inspected.terminal && process === 'alive' && !held
+        ? this.deps.inspect(inspected.frame, inspected.terminal, { observe: !screenPolling }) : undefined;
+      // Let the active screen poll publish recovery and commit the temporal observation.
+      if (screen && (!screenPolling || inspected.frame && screen.kind !== 'composer')) this.deps.observeSurface(screen);
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
-      if (held || inspected.process === 'exited' || (screen && screen.kind !== 'unknown')) {
-        this.deps.setScreenAttention(!held && inspected.process !== 'exited' && screen?.kind !== 'composer');
+      if (held || process === 'exited' || (screen && screen.kind !== 'unknown')) {
+        this.deps.setScreenAttention(!held && process !== 'exited' && screen?.kind !== 'composer');
       }
-      const interaction = held || (!screen && inspected.process !== 'exited') ? this.deps.status().interaction
+      const interaction = held || (!screen && process !== 'exited') ? this.deps.status().interaction
         : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
-      const requiredAction = held || inspected.process === 'exited' ? undefined
+      const requiredAction = held || process === 'exited' ? undefined
         : screen?.kind === 'terminal' ? screen.requiredAction
           : !screen || screen.kind === 'unknown' ? this.deps.status().requiredAction : undefined;
-      if (inspected.process === 'alive') this.terminalExitNotice = undefined;
-      const exitNotice = inspected.process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
+      if (process === 'alive') this.terminalExitNotice = undefined;
+      const exitNotice = process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
         ? this.terminalExitNotice?.message : undefined;
       const status: NativeStatus = { ...this.deps.status(), notice: inspected.notice ?? exitNotice, noticeLevel: inspected.notice ? 'warning' : exitNotice ? 'error' : undefined, interaction, requiredAction, model: this.deps.status().model ?? this.deps.session().model };
-      if (inspected.process === 'unknown') {
+      if (process === 'unknown') {
         // Neither proof of life nor of exit: the transcript's state stands, with a notice.
         if (this.deps.state().process === 'starting') this.deps.dispatchSignal({ type: 'process', process: 'alive' }, status);
         else this.deps.setStatus(status);
         return;
       }
-      if (inspected.process === 'exited') { this.deps.dispatchSignal({ type: 'process', process: 'exited' }, status); return; }
+      if (process === 'exited') { this.deps.dispatchSignal({ type: 'process', process: 'exited' }, status); return; }
       this.deps.dispatchSignal({ type: 'process', process: 'alive' }, status);
     })();
     this.terminalStatusTask = task;
@@ -505,8 +514,8 @@ export class ClaudeTerminalBinding {
   /** Check the pane and the saved config revision immediately before a destructive relaunch. */
   private async verifyRelaunch(session: Session, terminalId: string, endingBackground: boolean, expectedEpoch?: number): Promise<void> {
     const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-    const frame = terminal?.state === 'running'
-      ? await this.deps.host.terminal.screen(terminalId, { fresh: true }).catch(() => undefined) : undefined;
+    const frame = terminal && terminal.state !== 'exited'
+      ? await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined) : undefined;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     const current = this.deps.host.getSession(session.id);
     let reason = 'binding_changed';
@@ -514,16 +523,16 @@ export class ClaudeTerminalBinding {
     if (terminal && checked?.epoch === terminal.epoch && terminal.kind === 'native' && terminal.sessionId === session.id
       && terminal.projectId === session.projectId && current.terminalId === terminal.id && current.nativeSessionId === this.deps.nativeSessionId
       && current.configRevision === session.configRevision && !this.deps.disposed()) {
-      if (checked.state === 'exited') return;
-      surface = frame === undefined ? inspectClaudeScreen('', terminal, () => false) : this.deps.inspect(frame, terminal);
-      this.deps.observeSurface(surface);
+      if (checked.state === 'exited' || frame?.paneDead) return;
+      surface = this.deps.inspect(frame, terminal);
+      if (frame) this.deps.observeSurface(surface);
       const blocked = this.deps.relaunchBlock(endingBackground, surface);
       if (expectedEpoch !== undefined && expectedEpoch !== terminal.epoch) reason = 'binding_changed';
       else if (!blocked) return;
       else reason = blocked;
     } else if (checked?.state === 'running' && terminalId === this.terminalId && current.terminalId === terminalId
       && checked.kind === 'native' && checked.sessionId === session.id && checked.projectId === session.projectId) {
-      surface = this.deps.inspect('', checked);
+      surface = this.deps.inspect(undefined, checked);
       this.deps.observeSurface(surface);
     }
     this.deps.logSurface('reconfigure', reason, surface);

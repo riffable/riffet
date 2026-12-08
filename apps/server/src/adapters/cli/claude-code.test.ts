@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeScreenBusy, claudeSurface, claudeViewsSubagent } from './claude-code.js';
+import { readSurface } from '@riffet/plugin-api/kit';
+import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeScreenBusy, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
 
 const rule = '─'.repeat(100);
 
@@ -28,6 +29,7 @@ describe('claude code screen markers', () => {
       keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: false,
     });
     expect(claudeSurface(screen(['⏺ Request details', ...wrapped])).foreground).toBe('unknown');
+    expect(claudeSurface(screen(['⏺ Request details', '    A hanging list continuation.'])).foreground).toBe('unknown');
     expect(claudeSurface(screen([error, '', ...wrapped])).foreground).toBe('unknown');
   });
 
@@ -42,6 +44,29 @@ describe('claude code screen markers', () => {
     expect(claudeScreenBusy(withSpinner(['⏺ Static answer line']))).toBe(false);
     expect(claudeScreenBusy(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM']))).toBe(false);
     expect(claudeScreenBusy(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?']))).toBe(false);
+  });
+
+  it('uses physical composer boundaries before trusting a cursor or draft', () => {
+    const read = (rows: string[], cursorX = 2, cursorY = 1) => readSurface(
+      claudeStringFrame(rows.join('\n'), { cursorVisible: true, cursorX, cursorY }),
+      CLAUDE_SURFACE_PROFILE,
+    );
+    const footer = '  ⏵⏵ auto mode on';
+    expect(read([rule, '❯', rule, footer])).toMatchObject({ keyboard: 'main_composer', draft: 'empty' });
+    expect(read(['', '❯', ''], 2, 1)).toMatchObject({ keyboard: 'main_composer', draft: 'empty' });
+    expect(read([`  ${rule}`, '❯', rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
+    expect(read([rule, `❯ ${'x'.repeat(rule.length)}`, rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
+    expect(read([rule, '❯', 'x', rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
+    expect(read([rule, '! ', rule, footer])).toMatchObject({ keyboard: 'terminal_blocker' });
+  });
+
+  it('detects inverse tasks-entry focus across style changes and holds when the hardware cursor disagrees', () => {
+    const screen = pane('❯ ', '\x1b[1;7m1\x1b[38;5;44m shell\x1b[0m');
+    expect(claudeTasksEntryFocused(screen)).toBe(true);
+    expect(claudeTasksEntryFocused(pane('❯ ', '\x1b[38;5;7m1 shell\x1b[0m'))).toBe(false);
+    expect(claudeSurface(screen)).toMatchObject({ keyboard: 'footer', background: 'present' });
+    const frame = claudeStringFrame(screen, { cursorVisible: true, cursorX: 2, cursorY: 4 });
+    expect(readSurface(frame, CLAUDE_SURFACE_PROFILE)).toMatchObject({ keyboard: 'unknown', reason: 'focus_conflict' });
   });
 
   it('does not mistake a quoted prompt character in transcript text for the composer', () => {
@@ -119,6 +144,7 @@ describe('locating the composer', () => {
       const width = [...top].reduce((sum, char) => sum + (/[\u4e00-\u9fff]/.test(char) ? 2 : 1), 0);
       const screen = ['  ● earlier answer', '', top, '❯ ', '─'.repeat(width), '  Opus 5.5 · ctx 12%'].join('\n');
       expect(claudeComposer(screen)).toBe('❯ ');
+      expect(claudeSurface(screen)).toMatchObject({ keyboard: 'main_composer', draft: false });
     }
     // Prose that merely contains a dashed heading is not a composer.
     expect(claudeComposer(['──── Results ─', '> quoted', '', 'text'].join('\n'))).toBeUndefined();

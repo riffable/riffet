@@ -3,7 +3,8 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { claudeSurface, claudeVisibleOutputTail } from '../../adapters/cli/claude-code.js';
+import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
@@ -14,15 +15,13 @@ import { ClaudeSends } from './sends.js';
 import { ClaudeStops } from './stops.js';
 import { ClaudeTerminalBinding } from './binding.js';
 import { ClaudeTranscriptReads } from './transcript-reads.js';
+import type { ClaudeSurfaceReader } from './surface.js';
 
 /** Rows a notice form's cursor may cross to reach its Continue row; the auto-mode setup form has four. */
 const CONFIRM_ROW_STEPS = 12;
 
 /** Transcript and screen polls while somebody watches the session or work is waiting. */
 const SCREEN_POLL_MS = 750;
-
-/** How long an ambiguous output tail must hold still before it counts as static prose. */
-const STATIC_PROSE_SETTLE_MS = 2_000;
 
 /**
  * Claude Code draws its own dialog beside a held hook and closes it once the hook answers. A dialog still
@@ -45,7 +44,8 @@ const BACKGROUND_SCREEN_SETTLE_MS = 5_000;
 const BACKGROUND_SCREEN_MIN_READS = 2;
 
 function releaseScreenReady(surface: ClaudeScreenState): boolean {
-  return surface.keyboard === 'main_composer' && surface.foreground === 'ready' && !surface.draft && surface.background === 'none';
+  return surface.keyboard === 'main_composer' && surface.foreground === 'ready' && surface.background === 'none'
+    && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder');
 }
 
 function screenAnswer(question: NativeInteraction, response: NativeInteractionResponse): ScreenAnswer {
@@ -66,6 +66,7 @@ export interface ClaudeScreenWatchDeps {
   reads: ClaudeTranscriptReads;
   sends: ClaudeSends;
   stops: ClaudeStops;
+  surfaceReader: ClaudeSurfaceReader;
   transcript: ClaudeTranscriptReads;
   disposed(): boolean;
   monitorStarted(): boolean;
@@ -95,7 +96,6 @@ export class ClaudeScreenWatch {
   private readonly questionHooksDue = new Map<string, number>();
   /** Since when consecutive screen reads show no background work while the records still count some. */
   private backgroundScreen?: { since: number; reads: number };
-  private outputTail?: { terminalId: string; epoch: number; line: string; since: number; settled?: boolean };
   /** An automatic check waited for a reading from this terminal. The poll signals recovery once per outage. */
   private releaseScreen?: { runId: string; terminalId: string; epoch: number; state: 'waiting' | 'notified' | 'waiting_after_notification' };
 
@@ -128,10 +128,12 @@ export class ClaudeScreenWatch {
       // An idle conversation nobody watches shows nothing new on its screen; a turn, a hook or a client wakes it.
       if (!this.pollDormant) void this.refreshScreenState().catch(() => undefined);
       // A pick recorded through another route (tools, extensions) shows or drops its waiting notice from here
-      // (`runtime.ts#relaunchControl`); only a conversation with background work can have one.
+      // (`runtime.ts#relaunchControl`).
       void this.deps.binding.applyPendingConfig().catch(() => undefined).finally(() => {
-        if (!this.deps.disposed() && (this.deps.state().background.length || this.deps.status().runtimeControl)) this.deps.setStatus({ ...this.deps.status() });
-      });
+        if (this.deps.disposed()) return;
+        const session = this.deps.host.getSession(this.deps.session().id);
+        if (session.configPending || this.deps.status().runtimeControl) this.deps.setStatus(this.deps.status());
+      }).catch(() => undefined);
       this.deps.checkSilence();
       this.schedulePolling();
     }, dormant ? DORMANT_POLL_MS : SCREEN_POLL_MS);
@@ -153,45 +155,11 @@ export class ClaudeScreenWatch {
     });
   }
 
-  private inspectFrame(screen: string, terminal: TerminalInfo): ClaudeScreenState {
-    return inspectClaudeScreen(screen, terminal, dialog => this.endorsesDialog(dialog), this.hasQuestionHookDue());
-  }
-
-  /** Reuse a settled reading only when the fresh capture and the idle control state still agree. */
-  inspect(screen: string, terminal: TerminalInfo): ClaudeScreenState {
-    const surface = this.inspectFrame(screen, terminal);
-    if (surface.keyboard !== 'main_composer' || surface.foreground !== 'unknown') return surface;
-    const tail = this.outputTail;
-    return tail?.settled && tail.terminalId === surface.terminalId && tail.epoch === surface.epoch
-      && tail.line === claudeVisibleOutputTail(screen) && this.deps.state().mainTurn.kind === 'idle'
-      ? { ...surface, foreground: 'ready' } : surface;
-  }
-
-  private observeForeground(screen: string, surface: ClaudeScreenState): ClaudeScreenState {
-    const line = surface.keyboard === 'main_composer' && surface.foreground === 'unknown' ? claudeVisibleOutputTail(screen) : '';
-    if (!line.trim()) {
-      this.outputTail = undefined;
-      return surface;
-    }
-    const previous = this.outputTail;
-    const { terminalId, epoch } = surface;
-    const now = Date.now();
-    if (previous?.terminalId === terminalId && previous.epoch === epoch) {
-      if (line === previous.line) {
-        // The control view includes both hook state and any open turn in the Journal.
-        if (now - previous.since >= STATIC_PROSE_SETTLE_MS && this.deps.state().mainTurn.kind === 'idle') {
-          previous.settled = true;
-          return { ...surface, foreground: 'ready' };
-        }
-        return surface;
-      }
-      if (line.length > previous.line.length && line.startsWith(previous.line)) {
-        this.outputTail = { terminalId, epoch, line, since: now };
-        return { ...surface, foreground: 'busy' };
-      }
-    }
-    this.outputTail = { terminalId, epoch, line, since: now };
-    return surface;
+  inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, {
+    observe = false, expectedOwnedText, endorsed = (dialog: NativeInteraction) => this.endorsesDialog(dialog),
+  }: { observe?: boolean; expectedOwnedText?: string; endorsed?: (dialog: NativeInteraction) => boolean } = {}): ClaudeScreenState {
+    const current = this.deps.surfaceReader.resolve(frame, terminal, observe, expectedOwnedText);
+    return inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
   }
 
   /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */
@@ -205,22 +173,23 @@ export class ClaudeScreenWatch {
   }
 
   /** The locked capture can reveal an obstacle before the next poll. Hold dispatch until the composer returns. */
-  blocksSend(screen: string, terminal: TerminalInfo): boolean {
+  blocksSend(current: ClaudeScreenState): boolean {
     if (this.screenHeld()) return true;
-    const current = this.inspect(screen, terminal);
     if (current.kind === 'composer') return false;
     this.publishScreen(true, current);
     return true;
   }
 
   /** Follow a committed key through a redraw. Only the shared observer can return a shared card's public id. */
-  afterScreenAnswer(screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined {
+  afterScreenAnswer(screen: string | TerminalSurfaceFrame, terminal: TerminalInfo): NativeInteractionResult | undefined {
     if (this.deps.disposed() || this.deps.binding.terminalId !== terminal.id || this.deps.binding.terminalExited) return;
     if (this.screenHeld()) {
       const interaction = this.deps.status().interaction;
       return interaction ? { status: 'advanced', interaction } : undefined;
     }
-    const current = this.inspect(screen, terminal);
+    const current = typeof screen === 'string'
+      ? inspectClaudeScreen(screen, terminal, dialog => this.endorsesDialog(dialog), this.hasQuestionHookDue())
+      : this.inspect(screen, terminal);
     const interaction = current.kind === 'dialog' ? current.interaction : undefined;
     // Polling releases the gate when the prompt returns. A single inter-page frame can also contain a composer.
     if (current.kind !== 'composer') this.publishScreen(true, current);
@@ -275,14 +244,14 @@ export class ClaudeScreenWatch {
     if (!terminal || terminal.kind !== 'native' || terminal.sessionId !== current.id || terminal.projectId !== current.projectId
       || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
     const pendingScreen = this.releaseScreen;
-    const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
-    if (requireLaterTurn && !screen && !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminalId) {
+    const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
+    if (requireLaterTurn && !frame && !this.deps.disposed() && !this.deps.binding.terminalExited && this.deps.binding.terminalId === terminalId) {
       const previous = this.releaseScreen;
       if (previous?.runId !== run.id || previous.terminalId !== terminalId || previous.epoch !== terminal.epoch) {
         this.releaseScreen = { runId: run.id, terminalId, epoch: terminal.epoch, state: 'waiting' };
       } else if (previous.state === 'notified') this.releaseScreen = { ...previous, state: 'waiting_after_notification' };
     }
-    if (!screen || !releaseScreenReady(this.inspectFrame(screen, terminal))) return false;
+    if (!frame || !releaseScreenReady(this.inspect(frame, terminal))) return false;
     const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
     if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited' || checked.kind !== 'native'
       || checked.sessionId !== current.id || checked.projectId !== current.projectId
@@ -310,33 +279,28 @@ export class ClaudeScreenWatch {
       const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!terminal || terminal.state === 'exited' || !current()) return;
       const pendingScreen = this.releaseScreen;
-      const screen = await this.deps.host.terminal.screen(terminalId).catch(() => undefined);
+      const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
       const checked = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
-      if (!current() || checked?.state !== 'running' || checked.epoch !== terminal.epoch) return;
+      if (!current() || !checked || checked.state === 'exited' || checked.epoch !== terminal.epoch
+        || checked.kind !== 'native' || checked.sessionId !== this.deps.session().id || checked.projectId !== this.deps.session().projectId) return;
+      if (frame?.paneDead) { await this.deps.binding.refreshTerminalStatus(true); return; }
       const pending = pendingScreen === this.releaseScreen && pendingScreen?.terminalId === terminalId
         && pendingScreen.epoch === terminal.epoch ? pendingScreen : undefined;
       // After a wake, only a fresh failure seen by this poll can re-arm it. If the probe's read
       // repeatedly fails while polling succeeds, the dispatcher's retry budget still runs out.
-      if (!screen && pending?.state === 'waiting_after_notification') this.releaseScreen = { ...pending, state: 'waiting' };
-      if (!screen?.trim()) {
-        this.outputTail = undefined;
-        if (pending === undefined) this.deps.observeSurface(this.inspect('', terminal));
-        return;
-      }
+      if (!frame && pending?.state === 'waiting_after_notification') this.releaseScreen = { ...pending, state: 'waiting' };
       const delivered = this.deps.interactions.delivered();
-      let surface = delivered.length ? inspectClaudeScreen(screen, terminal, () => true) : this.inspectFrame(screen, terminal);
-      const blocking = surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal';
-      if (blocking && delivered.length) {
-        // The dialog drawn while the hook was held may take a moment to close; past that it is the CLI asking
-        // again, which the delivered answer can no longer settle and only the screen can answer.
-        if (delivered.some(item => Date.now() - item.candidate!.deliveredAt < REPROMPT_SETTLE_MS)) return;
-        for (const item of delivered) this.deps.interactions.confirmProviderInteraction(item, 'Claude Code asked again in its terminal dialog.', 'uncertain');
-        // A held request can endorse a generic menu. Check again after withdrawing that request.
-        surface = this.inspectFrame(screen, terminal);
+      if (delivered.length) {
+        const surface = this.inspect(frame, terminal, { endorsed: () => true });
+        if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
+          // A terminal dialog can linger while the CLI consumes the answer.
+          if (delivered.some(item => Date.now() - item.candidate!.deliveredAt < REPROMPT_SETTLE_MS)) return;
+          for (const item of delivered) this.deps.interactions.confirmProviderInteraction(item, 'Claude Code asked again in its terminal dialog.', 'uncertain');
+        }
       }
-      surface = this.observeForeground(screen, surface);
+      const surface = this.inspect(frame, terminal, { observe: true });
       this.deps.observeSurface(surface);
-      void this.convergeBackground(screen, surface).catch(() => undefined);
+      void this.convergeBackground(frame?.grid.plainText() ?? '', surface).catch(() => undefined);
       if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
         if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
@@ -361,7 +325,7 @@ export class ClaudeScreenWatch {
         const status = this.deps.status();
         this.deps.setStatus(cleared
           ? { ...status, requiredAction: undefined, ...(isClaudeScreenInteraction(status.interaction) ? { interaction: undefined } : {}) }
-          : status, recheckDelivery);
+          : status, recheckDelivery || cleared && releaseScreenReady(surface));
       }
     })();
     this.screenDialogTask = task;
@@ -422,7 +386,15 @@ export class ClaudeScreenWatch {
     if (!terminalId || this.deps.binding.terminalExited) throw new AppError('TERMINAL_NOT_RUNNING', 'Claude Code is not running', 409);
     const result = await this.deps.host.terminal.withInteraction(terminalId, async control => {
       const terminal = await this.deps.host.terminal.get(terminalId);
-      const initialScreen = await control.screen() ?? '';
+      const readFrame = async () => {
+        const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+        if (!frame) return;
+        const { reading } = this.deps.surfaceReader.resolve(frame, terminal);
+        if (frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated || reading.reason === 'alt_screen' || reading.reason === 'stale_frame' || reading.reason === 'geometry_unknown') return;
+        return frame;
+      };
+      const readScreen = async () => (await readFrame())?.grid.plainText();
+      const initialScreen = await readScreen() ?? '';
       const current = claudeScreenInteraction(initialScreen, terminal);
       if (current?.id !== response.interactionId || current.revision !== response.revision || !this.endorsesDialog(current)) {
         throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s notice changed. Sync the current request before answering.', 409);
@@ -454,7 +426,7 @@ export class ClaudeScreenWatch {
           if (row === undefined || row === 'focused') break;
           await control.keys([row === 'below' ? 'Down' : 'Up']);
           await pause(FOOTER_KEY_MS);
-          screen = await control.screen() ?? '';
+          screen = await readScreen() ?? '';
           if (!stillCurrent(screen)) throw new AppError('NATIVE_INTERACTION_STALE', 'The Claude Code form changed while moving to Continue.', 409);
         }
         const row = parseClaudeScreenDialog(screen)?.confirmRow;
@@ -465,18 +437,18 @@ export class ClaudeScreenWatch {
       this.deps.interactions.saveResponse(response, fingerprint, { status: 'uncertain', message: 'Claude Code has not yet confirmed the notice response.' });
       try {
         if (answer) {
-          const failure = await this.deps.composer.answerScreenQuestion(control, answer, stillCurrent);
+          const failure = await this.deps.composer.answerScreenQuestion({ screen: readScreen, keys: keys => control.keys(keys), paste: (text, submit) => control.paste(text, submit) }, answer, stillCurrent);
           if (failure) return { status: 'uncertain', message: failure } satisfies NativeInteractionResult;
         } else await control.keys([key!]);
         let settled = 0;
         for (let attempt = 0; attempt < 50; attempt++) {
           await new Promise(resolvePause => setTimeout(resolvePause, 60));
-          const screen = await control.screen();
-          if (screen === undefined || claudeScreenInteraction(screen, terminal)?.id === current.id) { settled = 0; continue; }
-          const result = this.afterScreenAnswer(screen, terminal);
+          const frame = await readFrame();
+          if (!frame || claudeScreenInteraction(frame.grid.plainText(), terminal)?.id === current.id) { settled = 0; continue; }
+          const result = this.afterScreenAnswer(frame, terminal);
           if (result?.status === 'completed') {
             if (++settled < 5) continue;
-            if (this.inspect(screen, terminal).kind === 'composer') this.publishScreen(false);
+            if (this.inspect(frame, terminal).kind === 'composer') this.publishScreen(false);
           } else settled = 0;
           if (result) return result;
         }
