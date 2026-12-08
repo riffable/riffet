@@ -66,6 +66,12 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(draft).not.toBe(screen);
     expect(inspectClaudeScreen(draft, terminal, () => false).draft).toBe(true);
   },
+  'composer-recovery-503-wrapped': screen => {
+    atComposer(screen);
+    expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: false,
+    });
+  },
   'composer-static-answer': screen => {
     atComposer(screen);
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', background: 'present' });

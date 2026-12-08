@@ -45,6 +45,8 @@ const TURN_SILENCE_NOTICE = 'Claude Code has shown no activity; check the termin
 /** The runtime action that applies a picked setting at once, ending the background work its relaunch waits on. */
 const APPLY_CONFIG_ACTION = 'apply-config';
 const STARTUP_FAILED_MESSAGE = 'Claude Code startup timed out; check the terminal.';
+const QUEUED_DRAFT_NOTICE = 'Messages are queued until you clear or submit the draft in the Claude Code terminal.';
+const QUEUED_SURFACE_NOTICE = 'Messages are queued until the Claude Code input prompt is ready.';
 
 type SurfaceOperation = 'send' | 'reconfigure' | 'interrupt';
 
@@ -283,10 +285,12 @@ export class ClaudeSessionRuntime {
       transcript: this.transcript,
       disposed: () => this.disposed,
       monitorStarted: () => this.monitorStarted,
+      hasQueuedRun: () => this.hasQueuedRun(),
       nativeTurn: () => this.nativeTurn,
       screenAttention: () => this.screenAttention,
       session: () => this.session,
       state: () => this.controlState(),
+      surface: () => this.boundSurface(),
       status: () => this.current,
       checkSilence: (...args) => this.checkSilence(...args),
       dispatchSignal: (...args) => this.dispatchSignal(...args),
@@ -369,16 +373,24 @@ export class ClaudeSessionRuntime {
     return this.surface?.terminalId === this.binding.terminalId ? this.surface : undefined;
   }
 
+  private hasQueuedRun(): boolean {
+    return this.host.listRuns?.(this.session.id).some(run => run.native?.delivery === 'queued') ?? false;
+  }
+
   private observeSurface(surface: ClaudeScreenState): void {
     const previous = this.surface;
     const { terminalId, epoch, keyboard, foreground, background, draft } = surface;
     this.surface = { terminalId, epoch, keyboard, foreground, background, draft };
-    if (previous?.terminalId === surface.terminalId && previous.epoch === surface.epoch && previous.keyboard === surface.keyboard
-      && previous.foreground === surface.foreground && previous.background === surface.background && previous.draft === surface.draft) return;
+    const changed = previous?.terminalId !== terminalId || previous.epoch !== epoch || previous.keyboard !== keyboard
+      || previous.foreground !== foreground || previous.background !== background || previous.draft !== draft;
     const blocked = this.sendSurfaceBlock(this.surface);
-    if (blocked && this.host.listRuns?.(this.session.id).some(run => run.native?.delivery === 'queued')) this.logSurface('send', blocked);
-    if (!blocked) this.surfaceDecisions.delete('send');
-    this.setStatus(this.current, false, true);
+    // The queue can change while the same obstruction stays on screen.
+    if (!changed && blocked !== 'composer_draft' && blocked !== 'surface_unknown') return;
+    if (changed && blocked && this.hasQueuedRun()) this.logSurface('send', blocked);
+    if (changed && !blocked) this.surfaceDecisions.delete('send');
+    const reopened = changed && keyboard === 'main_composer' && foreground === 'ready' && !draft
+      && Boolean(this.sendSurfaceBlock(previous));
+    this.setStatus(this.current, reopened && this.hasQueuedRun(), changed);
   }
 
   private logSurface(op: SurfaceOperation, reason: string, surface = this.boundSurface()): void {
@@ -581,9 +593,18 @@ export class ClaudeSessionRuntime {
     // So is a notice about one turn, once the next has started.
     const staleTurnNotice = this.turnNotice !== undefined && requestedNotice === this.turnNotice.text && this.turnNotice.turnSeq !== this.turnSeq;
     if (staleTurnNotice) this.turnNotice = undefined;
-    const notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice ? undefined : requestedNotice;
+    let notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice
+      || requestedNotice === QUEUED_DRAFT_NOTICE || requestedNotice === QUEUED_SURFACE_NOTICE ? undefined : requestedNotice;
+    let noticeLevel = notice === undefined ? undefined : requestedLevel;
     const activeTurnId = this.activeTurnId(phase);
     const runtimeControl = this.relaunchControl();
+    if (!notice && !interaction && !rest.requiredAction && !this.screenAttention && !runtimeControl && this.binding.isLive()) {
+      const reason = this.sendSurfaceBlock(this.boundSurface());
+      if ((reason === 'composer_draft' || reason === 'surface_unknown') && this.hasQueuedRun()) {
+        notice = reason === 'composer_draft' ? QUEUED_DRAFT_NOTICE : QUEUED_SURFACE_NOTICE;
+        noticeLevel = 'warning';
+      }
+    }
     let configPending = false;
     try { configPending = Boolean(this.host.getSession(this.session.id).configPending); } catch { /* Deleted session */ }
     if (this.binding.isLive() && configPending) {
@@ -595,7 +616,7 @@ export class ClaudeSessionRuntime {
     const approval = requested.approval ?? this.session.approval;
     const approvalWarning = phase !== 'offline' && this.autoMode?.warning(this.binding.profile, approval);
     // Background work and compaction in progress, independent of the main turn. A CLI that has exited has none: its tasks died with it.
-    const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel: requestedLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
+    const status = this.withActivities({ ...rest, ...(notice !== undefined ? { notice, noticeLevel } : {}), ...(activeTurnId ? { activeTurnId } : {}), phase, transcript: this.transcript.state,
       ...(modelFallback ? { modelFallback } : {}),
       ...(approvalWarning ? { approval, approvalWarning } : {}),
       ...(connection && !(phase !== 'starting' && connection.state === 'failed') ? { connection } : {}), ...((phase === 'busy' || phase === 'attention') ? { activeTurn: this.nativeTurn ?? this.journalTarget() } : {}),

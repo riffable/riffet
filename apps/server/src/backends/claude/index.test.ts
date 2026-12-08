@@ -1834,6 +1834,15 @@ describe('Claude sending into the composer', () => {
     commitDispatchFence: () => ({} as Run),
   });
 
+  const queue = (h: FakeHarness, send: NativeBackendSendRequest) => {
+    h.host.listRuns = () => [{
+      id: send.runId, commandId: send.commandId, sessionId: send.session.id, state: 'queued',
+      prompt: send.input.text, createdAt: '', updatedAt: '',
+      native: { backendId: 'claude', delivery: 'queued', attempt: 0, configRevision: 4, fingerprint: send.input.text,
+        input: send.input, config: send.config },
+    }];
+  };
+
   /**
    * Start one send on a faked clock. The promise is handed back inside an object on purpose: an
    * async function that returns it would adopt it and wait for the receipt the test is about to fake.
@@ -1858,6 +1867,69 @@ describe('Claude sending into the composer', () => {
       await new Promise<void>(resolve => setImmediate(resolve));
     }
   };
+
+  it('rechecks a cold send against growing and then settled wrapped output', async () => {
+    const h = await makeHarness();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      await h.read();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const screen = (tail: string) => `❯ Previous prompt\n\n⏺ A short answer\n  ${tail}\n\n${IDLE_SCREEN.replace('Welcome back\n\n', '')}`;
+      const show = (tail: string) => {
+        const frame = screen(tail);
+        h.control.screens = [frame];
+        h.terminals.screens.set(h.savedTerminalId, frame);
+      };
+      show('A wrapped line');
+      const send = request(h, prompt);
+      await expect(h.adapter.send(h.host, send)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      expect(h.control.pastes).toEqual([]);
+      queue(h, send);
+      await vi.advanceTimersByTimeAsync(750);
+
+      show('A wrapped line that is still growing.');
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
+      expect(h.control.keys).toEqual([]);
+
+      const heard = h.listen();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
+      await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
+      expect(h.control.pastes).toEqual([prompt]);
+      expect(h.control.keys).toEqual([['Enter']]);
+      expect(h.launches).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ['a terminal draft', IDLE_SCREEN.replace('❯ ', '❯ unfinished draft'), /queued.*draft/],
+    ['an unrecognized screen', BARE_SCREEN, /queued.*input prompt/],
+  ])('keeps polling while a queued message waits on %s and clears its notice on recovery', async (_label, blockedScreen, notice) => {
+    const h = await makeHarness({ screen: blockedScreen });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      await h.read();
+      await vi.advanceTimersByTimeAsync(31_000);
+      const status = () => h.adapter.status(h.host, h.getSession());
+      expect(status().notice).toBeUndefined();
+      queue(h, request(h, prompt));
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(notice), noticeLevel: 'warning' });
+      expect(status().requiredAction).toBeUndefined();
+
+      h.terminals.screens.set(h.savedTerminalId, IDLE_SCREEN);
+      await vi.advanceTimersByTimeAsync(750);
+      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+      expect(status().notice).toBeUndefined();
+      expect(status().phase).toBe('idle');
+    } finally { vi.useRealTimers(); }
+  });
 
   it('holds /clear until its owned SessionStart binds the new transcript and keeps the terminal', async () => {
     const h = await makeHarness();

@@ -54,8 +54,8 @@ export function claudePlainScreen(screen: string): string {
   return screen.replace(TERMINAL_ESCAPE, '');
 }
 
-/** The last line before the composer, skipping only known TUI chrome. */
-function composerTail(lines: string[], top: number): string {
+/** Index of the last line before the composer, skipping only known TUI chrome. */
+function composerTailIndex(lines: string[], top: number): number {
   let end = top - 1;
   while (end >= 0) {
     const line = lines[end]!;
@@ -71,16 +71,16 @@ function composerTail(lines: string[], top: number): string {
         continue;
       }
     }
-    return line;
+    return end;
   }
-  return '';
+  return -1;
 }
 
 /** The visible line immediately above the active input box, for comparing successive ambiguous frames. */
 export function claudeVisibleOutputTail(screen: string): string {
   const lines = claudePlainScreen(screen).split(/\r?\n/);
   const bounds = claudeComposerBounds(lines);
-  return bounds ? composerTail(lines, bounds.top).trimEnd() : '';
+  return bounds ? (lines[composerTailIndex(lines, bounds.top)] ?? '').trimEnd() : '';
 }
 
 /** Tests only live chrome beside the current main composer. */
@@ -101,7 +101,8 @@ export function claudeSurface(styled: string): ClaudeSurface {
   const footerLines = bounds ? lines.slice(bounds.bottom + 1) : [];
   const footerVisible = footerLines.some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));
   const background = hasTasks ? 'present' : footerVisible && !subagent && !footer ? 'none' : 'unknown';
-  const tail = bounds ? composerTail(lines, bounds.top) : '';
+  const tailIndex = bounds ? composerTailIndex(lines, bounds.top) : -1;
+  const tail = lines[tailIndex] ?? '';
   const content = bounds ? lines.slice(bounds.top + 1, bounds.bottom).join('\n').replace(/^\s*[❯>!]\s*/, '').trim() : '';
   const placeholderStyle = styled === screen || Boolean(bounds && DIM_ATTRIBUTE.test(styled.split(/\r?\n/).slice(bounds.top + 1, bounds.bottom).join('\n')));
   const recovery = placeholderStyle && content === RECOVERY_PLACEHOLDER && /^⏺ API Error:/m.test(lines.slice(0, bounds?.top).join('\n'));
@@ -110,7 +111,11 @@ export function claudeSurface(styled: string): ClaudeSurface {
   const busy = keyboard === 'main_composer' && (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
     || footerLines.some(line => CLAUDE_CODE_BUSY_PATTERN.test(line)));
   // Wrapped answer prose can sit beside an empty prompt while streaming without a spinner.
-  const ambiguous = /^ {2}[^\s⎿]/.test(tail) && !recovery
+  // A resumed API error has the same indentation but may have lost its resend placeholder.
+  let header = tailIndex;
+  while (header >= 0 && /^ {2}/.test(lines[header]!) && lines[header]!.trim()) header--;
+  const apiError = lines[header]?.startsWith('⏺ API Error:');
+  const ambiguous = /^ {2}[^\s⎿]/.test(tail) && !recovery && !apiError
     && lines.slice(0, bounds?.top).some(line => /^(?:❯|>)\s+\S/.test(line));
   const foreground = busy ? 'busy' : keyboard === 'main_composer' && bounds && !ambiguous ? 'ready' : 'unknown';
   return { keyboard, foreground, background, draft };

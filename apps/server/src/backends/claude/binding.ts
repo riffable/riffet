@@ -197,7 +197,7 @@ export class ClaudeTerminalBinding {
   }
 
   /** Cold monitoring only observes the saved PTY. It never launches or writes to Claude. */
-  async refreshTerminalStatus(force = false): Promise<void> {
+  async refreshTerminalStatus(force = false, screenPolling = false): Promise<void> {
     if (this.deps.disposed() || (this.started && !force)) return;
     if (this.terminalStatusTask) return await this.terminalStatusTask;
     const task = (async () => {
@@ -239,7 +239,8 @@ export class ClaudeTerminalBinding {
       const held = this.deps.interactions.hasPending() || this.deps.status().interaction?.transport === 'protocol';
       const keepInteraction = held || (this.deps.status().interaction !== undefined && !isClaudeScreenInteraction(this.deps.status().interaction));
       const screen = inspected.screen;
-      if (screen) this.deps.observeSurface(screen);
+      // Active screen polls resolve ambiguous composer output across frames.
+      if (screen && (!screenPolling || screen.kind !== 'composer')) this.deps.observeSurface(screen);
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
       if (held || inspected.process === 'exited' || (screen && screen.kind !== 'unknown')) {
         this.deps.setScreenAttention(!held && inspected.process !== 'exited' && screen?.kind !== 'composer');

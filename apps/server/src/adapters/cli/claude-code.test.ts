@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeScreenBusy, claudeViewsSubagent } from './claude-code.js';
+import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeScreenBusy, claudeSurface, claudeViewsSubagent } from './claude-code.js';
 
 const rule = '─'.repeat(100);
 
@@ -18,6 +18,17 @@ describe('claude code screen markers', () => {
 
   it('reads a used composer as ready', () => {
     expect(idle(pane('❯ ', '? for shortcuts'))).toBe(true);
+  });
+
+  it('recognizes only the contiguous wrapped API error beside an empty composer', () => {
+    const screen = (output: string[]) => ['❯ Continue', '', ...output, '', rule, '❯ ', rule, '    Opus 5.5 · ctx 100%'].join('\n');
+    const error = '⏺ API Error: 503 upstream unavailable.';
+    const wrapped = ['  Try again in a moment.', '  Check the configured gateway if the issue persists.'];
+    expect(claudeSurface(screen([error, ...wrapped]))).toEqual({
+      keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: false,
+    });
+    expect(claudeSurface(screen(['⏺ Request details', ...wrapped])).foreground).toBe('unknown');
+    expect(claudeSurface(screen([error, '', ...wrapped])).foreground).toBe('unknown');
   });
 
   it('reads a composer as busy while a turn runs', () => {

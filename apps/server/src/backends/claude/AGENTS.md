@@ -74,6 +74,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 
 - 新会话菜单里找不到 Claude Code：`launch.ts#claudeAvailability` 会在启动探测收到 `ENOENT` 后核对可执行文件是否存在。安装后探测会重新读取可执行文件。
 - 回合一直忙或切换模型被拒时，查看最新 `[claude-surface]` 和当前 pane。前台、键盘归属和存活后台分别核对。
+- 消息被终端画面挡住时，排队期间保持主动轮询。换行的 API 错误旁有空输入框就可发送；普通续行在同一终端和 epoch 内稳定至少两秒、且 hook 和 Journal 均无打开的回合时才判为就绪。终端草稿和未识别的画面会显示排队原因，空输入框恢复后收回提示并唤醒投递。
 - 切换模型或服务商后消息一直排队、会话却空闲：切换要重启 CLI 才生效（`configPending`），重启等主回合和后台任务都结束，期间排队消息被 `apps/server/src/native/lane.ts#admission` 以 `turn_running` 挡住。后台跑着开发服务这类不会自己结束的任务时，`runtime.ts#relaunchControl` 发布「新设置在后台任务结束后生效」和「结束后台任务并应用」（`runtimeControl`），由使用者决定是否结束它们。配置落库后，`index.ts#afterConfigure` 按新 revision 刷新这项动作。
 - 流式草稿与最终答案不一致或出现两份：日志 `live draft differs from its transcript text` 是版面漂移信号，按 `live/screen.ts` 顶部的步骤补录新版本屏幕。
 - 发送长期显示等待确认：主车道确认的 CLI 入队回执由 `lane-read.ts#flush` 同时交给 `sends.ts#settleReceipt`。`absorbed_mid_turn` 给原回执补上活跃回合 ID，等这一回合结束才结算。运行时读盘失败会记录 `runtime transcript read failed` 与偏移。`riffet logs --scope claude` 中的 `paste not shown within the window` 与 `first prompt after dispatch does not read as the message sent`（附 `sentLength`、`hookLength`、`firstDiffOffset`），对应 `composer.ts`、`sends.ts#awaitReceipt` 的粘贴回执等待。
