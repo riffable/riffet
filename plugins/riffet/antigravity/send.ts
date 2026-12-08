@@ -69,9 +69,11 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const sendDiagnostic = (reading: SurfaceReading, extra?: string) =>
   `keyboard=${reading.keyboard}, draft=${reading.draft}, composerChars=${reading.draftText?.length ?? 0}${extra ? `, ${extra}` : ''}`;
 
-const holdsText = (reading: SurfaceReading, text: string, hasImages: boolean) =>
-  editableComposer(reading) && (reading.draft === 'ownedDraft'
-    || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages)));
+const holdsText = (binding: CapturedComposer, text: string, hasImages: boolean) => {
+  const { reading } = binding;
+  return editableComposer(reading) && (reading.draft === 'ownedDraft'
+    || (reading.draftText !== undefined && composerHolds(reading.draftText, text, hasImages, binding)));
+};
 
 async function withdrawBeforeSubmit(
   host: AgentHost,
@@ -98,7 +100,7 @@ async function withdrawBeforeSubmit(
   };
 
   let surface = await read(forText);
-  if (forText && holdsText(surface.reading, forText, hasImages) && !(await abortCheck())) return 'confirmed';
+  if (forText && holdsText(surface, forText, hasImages) && !(await abortCheck())) return 'confirmed';
   if (await abortCheck()) unconfirmed(surface.reading, 'taken');
   if (imageMarks(surface.frame) !== beforeImages) unconfirmed(surface.reading, 'image-leftover');
 
@@ -117,7 +119,7 @@ async function withdrawBeforeSubmit(
   // Wait briefly so a delayed PTY paste does not appear right after we release the send back to the user.
   await pause(WITHDRAW_SETTLE_MS);
   surface = await read(forText);
-  if (forText && holdsText(surface.reading, forText, hasImages) && !(await abortCheck())) return 'confirmed';
+  if (forText && holdsText(surface, forText, hasImages) && !(await abortCheck())) return 'confirmed';
   if ((await abortCheck()) || imageMarks(surface.frame) !== beforeImages) {
     unconfirmed(surface.reading, 'post-settle-changed');
   }
@@ -179,7 +181,7 @@ async function pasteText(
   }
   await control.paste(text, false);
   const observed = await waitFor(
-    async () => holdsText((await read(text)).reading, text, hasImages),
+    async () => holdsText(await read(text), text, hasImages),
     { timeoutMs: PASTE_TEXT_WAIT_MS, intervalMs: PASTE_POLL_MS },
   );
   if (!observed) {
@@ -228,7 +230,7 @@ async function submitComposer(
   const draft = binding.reading.draftText;
   const media = prepared.marks;
   if (!binding.frame || !editableComposer(binding.reading)
-    || (text ? !holdsText(binding.reading, text, hasImages) : draft !== prepared.draft)
+    || (text ? !holdsText(binding, text, hasImages) : draft !== prepared.draft)
     || (hasImages && imageMarks(binding.frame) !== media)) {
     throw host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity did not retain the prepared input before submitting', 409);
   }

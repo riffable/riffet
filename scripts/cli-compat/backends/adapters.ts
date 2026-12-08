@@ -2,6 +2,8 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { runtimeSettings as dshRuntimeSettings } from '../../../apps/server/src/backends/dsh/settings.js';
+import { resolveCliExecutable } from '../../../packages/plugin-api/src/kit/cli-resolve.js';
+import { resolveCursorExecutable } from '../../../plugins/riffet/cursor/cli-driver.js';
 import type { BackendTier, BuiltinCliBackendId } from '../manifest.js';
 import {
   DEFAULT_CLAUDE_TOOLS,
@@ -53,6 +55,11 @@ export interface BackendCompatSpec {
   readonly executableEnvVar?: string;
   readonly defaultModel: string;
   readonly toolMap: BackendToolMap;
+  /** Changes made by this CLI when pasting into its terminal composer. HTTP trim happens first. */
+  readonly pasteNormalization?: {
+    readonly tabs?: { readonly spaces: number; readonly onlyUnfolded?: boolean };
+    readonly trimTrailingNewlines?: boolean;
+  };
   readonly skillFixture?: { directory: string; slashKind: 'skill' | 'command'; slashName: string };
   /** /new needs the main conversation of a continuous member. Regular sessions use /clear. */
   readonly newTopicCommand?: '/new' | '/clear';
@@ -166,6 +173,24 @@ function resolvedExecutable(spec: { defaultCommand: string; executableEnvVar?: s
   return spec.defaultCommand;
 }
 
+const CURSOR_EXECUTABLE = { defaultCommand: 'cursor-agent', executableEnvVar: 'CURSOR_AGENT_CLI' };
+
+/** A launcher that now runs Grok Build stands for the Cursor CLI left beside it, as in the plugin. */
+function cursorExecutable(override?: string): string {
+  return resolveCursorExecutable(resolvedExecutable(CURSOR_EXECUTABLE, override)).executable;
+}
+
+/** The CLI a run of this backend would start, or nothing when this machine has none. */
+export function installedExecutable(spec: Pick<BackendCompatSpec, 'id' | 'defaultCommand' | 'executableEnvVar'>, override?: string): string | undefined {
+  const command = resolvedExecutable(spec, override);
+  if (spec.id === 'cursor') {
+    const cursor = resolveCursorExecutable(command);
+    return cursor.replacedByGrok || !resolveCliExecutable({ command: cursor.executable }).resolved ? undefined : cursor.executable;
+  }
+  const found = resolveCliExecutable({ command });
+  return found.resolved ? found.executable : undefined;
+}
+
 const CLAUDE_MOCK_API_KEY = 'tck-mock-anthropic-key';
 
 export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpec> = {
@@ -177,6 +202,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     defaultCommand: 'claude',
     executableEnvVar: 'CLAUDE_CLI',
     defaultModel: 'claude-mock-4',
+    pasteNormalization: { tabs: { spaces: 4 }, trimTrailingNewlines: true },
     toolMap: CLAUDE_TCK_TOOLS,
     skillFixture: { directory: '.claude/skills', slashKind: 'skill', slashName: 'compat-skill' },
     supportsRestartTakeover: true,
@@ -321,6 +347,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'TRAEX_CLI',
     defaultModel: 'gpt-5-mock',
     toolMap: DEFAULT_TRAEX_TOOLS,
+    newTopicCommand: '/new',
     supportsRestartTakeover: true,
     supportsBackgroundTasks: true,
     supportsSubagents: true,
@@ -551,6 +578,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     defaultCommand: 'agy',
     executableEnvVar: 'ANTIGRAVITY_CLI',
     defaultModel: 'gemini-2.5-mock',
+    pasteNormalization: { tabs: { spaces: 4, onlyUnfolded: true }, trimTrailingNewlines: true },
     toolMap: ANTIGRAVITY_TCK_TOOLS,
     newTopicCommand: '/new',
     requiresPlugin: 'riffet.antigravity',
@@ -608,6 +636,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     executableEnvVar: 'CURSOR_AGENT_CLI',
     // The first model the mock hub lists; Cursor's own `auto` is not one of them.
     defaultModel: 'claude-mock-4',
+    pasteNormalization: { tabs: { spaces: 2 } },
     toolMap: CURSOR_TCK_TOOLS,
     requiresPlugin: 'riffet.cursor',
     supportsRestartTakeover: true,
@@ -620,11 +649,11 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
       await mkdir(configDir, { recursive: true, mode: 0o700 });
       // The CLI reads its HTTP/1 switch here; Riffet itself writes it only for Byte Relay keys.
       await writeFile(join(configDir, 'cli-config.json'), JSON.stringify({ network: { useHttp1ForAgent: true } }), { mode: 0o600 });
-      await prepareCursorOfflineLauncher(sandbox, resolvedExecutable({ defaultCommand: 'cursor-agent', executableEnvVar: 'CURSOR_AGENT_CLI' }, executable));
+      await prepareCursorOfflineLauncher(sandbox, cursorExecutable(executable));
     },
     buildProfilePayload({ mockHub, sandbox, executable, model, profileId, live }) {
       const id = profileId ?? 'compat-cursor';
-      const execPath = resolvedExecutable({ defaultCommand: 'cursor-agent', executableEnvVar: 'CURSOR_AGENT_CLI' }, executable);
+      const execPath = cursorExecutable(executable);
       if (live) {
         return {
           profileId: id,

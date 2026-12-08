@@ -26,6 +26,7 @@ verify:
 ## 外部行为
 
 - 读取的是 Claude Code 的 TUI 屏幕：输入框、页脚 agent 列表与任务入口、Background 任务列表。录制在 `apps/server/src/backends/claude/fixtures/screens/<版本>/`，由 `apps/server/src/backends/claude/screen-fixtures.test.ts` 回放；本目录的 `cli/claude-code.test.ts` 只测函数。
+- Claude 2.1.332 的草稿占满窗格时，顶部横线可能滚出屏幕。此时用底部横线、页脚、正文行的几何位置和光标定位，提交仍由 `ComposerDriver` 核对可见尾部。帧在 Claude 的 `fixtures/frames` 中。
 - CLI 升级后的验证步骤在 `cli/claude-code.ts` 顶部注释，提高 `apps/server/src/backends/claude/launch.ts#CLAUDE_CLI_VERSIONS` 的 `testedThrough`。
 - `cli/claude-code.ts#claudeSurface` 只读单帧。带结束汇总的回答可直接返回 `ready`，单独的 `⏺` 回答需要稳定观测。
 

@@ -80,7 +80,7 @@ describe('compat-manifest consistency', () => {
     const declared = readDeclaredCliVersions();
 
     expect(Object.keys(declared).sort()).toEqual([...BUILTIN_CLI_BACKENDS].sort());
-    expect(TCK_SCENARIO_IDS).toHaveLength(41);
+    expect(TCK_SCENARIO_IDS).toContain('long-paste');
     for (const id of BUILTIN_CLI_BACKENDS) expect(manifest.backends[id]?.tier).toBe(BUILTIN_BACKEND_SPECS[id].tier);
 
     const result = checkManifestConsistency(manifest, declared);

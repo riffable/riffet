@@ -6,6 +6,7 @@ import {
   type BackendCompatSpec,
   type BackendProtocol,
 } from './backends/index.js';
+import { installedExecutable } from './backends/adapters.js';
 import {
   compareVocabulary,
   exportRedactedDriftCandidate,
@@ -69,6 +70,7 @@ function printUsage(): void {
     '  --model <id>             Override model ID',
     '  --live                   Run against live account/gateway instead of MockLlmHub',
     '  --hooks <server|none>    Cursor mock: ask the CLI to run backend-driven hooks like the official server (default) or never, like a gateway',
+    '  --installed-only         Skip a backend whose CLI is not on this machine instead of failing it',
     '  --keep                   Keep sandbox directory on disk after completion',
     '  --timeout <sec>          Per-scenario timeout in seconds (default: 120)',
     '  --write-manifest         Merge scenario verdicts back into compat-manifest.json',
@@ -160,6 +162,7 @@ interface ParsedRunOptions {
   live: boolean;
   cursorHooks?: 'server' | 'none';
   keep: boolean;
+  installedOnly: boolean;
   timeoutSeconds: number;
   writeManifest: boolean;
   exportDriftDir?: string;
@@ -180,6 +183,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
   let live = false;
   let cursorHooks: 'server' | 'none' | undefined;
   let keep = false;
+  let installedOnly = false;
   let timeoutSeconds = 120;
   let writeManifest = false;
   let exportDriftDir: string | undefined;
@@ -233,6 +237,9 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
         i += 1;
         break;
       }
+      case '--installed-only':
+        installedOnly = true;
+        break;
       case '--keep':
         keep = true;
         break;
@@ -273,6 +280,7 @@ function parseRunArgs(args: string[]): ParsedRunOptions {
     model,
     live,
     ...(cursorHooks ? { cursorHooks } : {}),
+    installedOnly,
     keep,
     timeoutSeconds,
     writeManifest,
@@ -394,8 +402,14 @@ async function cmdRun(args: string[]): Promise<number> {
 
   const reports: TckSuiteReport[] = [];
   let hasFailures = false;
+  const skipped: string[] = [];
 
   for (const spec of specs) {
+    if (opts.installedOnly && !installedExecutable(spec, opts.bin)) {
+      console.log(`\nBackend: ${spec.id} — SKIPPED, no ${spec.defaultCommand} on this machine; nothing was verified for it.`);
+      skipped.push(spec.id);
+      continue;
+    }
     const report = await runTckSuite({
       spec,
       scenarios: opts.scenarios,
@@ -441,6 +455,7 @@ async function cmdRun(args: string[]): Promise<number> {
     console.log(`Wrote JSON report to ${opts.outPath}`);
   }
 
+  if (skipped.length) console.log(`\nNot verified on this machine (CLI not installed): ${skipped.join(', ')}`);
   return hasFailures ? 1 : 0;
 }
 

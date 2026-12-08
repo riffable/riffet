@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -23,10 +24,17 @@ import type {
 } from '../../packages/contracts/src/index.js';
 import { CLIENT_FEATURES_HEADER } from '../../packages/contracts/src/protocol.js';
 import { isLiveActivity } from '../../packages/plugin-api/src/kit/activity.js';
-import { parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
+import { parseVersion, versionAtLeast } from '../../packages/plugin-api/src/kit/cli-version.js';
+import { readSurface } from '../../packages/plugin-api/src/kit/surface.js';
 import { createApp } from '../../apps/server/src/app.js';
+import { CLAUDE_SURFACE_PROFILE } from '../../apps/server/src/adapters/cli/claude-code.js';
+import { stripPastedContent } from '../../apps/server/src/backends/claude/rows.js';
 import { listWorkbenchAppServers } from '../../apps/server/src/backends/shared/app-server-daemons.js';
 import type { NativeBackendTraits, NativePrewarmResult } from '../../apps/server/src/backends/types.js';
+import type { TerminalInteractionControl, TerminalService } from '../../apps/server/src/terminal/service.js';
+import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
+import { AGY_SHARED_ROOT_MIN_VERSION } from '../../plugins/riffet/antigravity/protocol.js';
+import { CURSOR_SURFACE_PROFILE, inspectCursorSurface } from '../../plugins/riffet/cursor/native/screen.js';
 import {
   answerChecks,
   laneOutline,
@@ -126,6 +134,7 @@ export interface TckApplicabilityInput {
   supportsSideChat: boolean;
   supportsBackgroundTasks?: boolean;
   supportsSubagents?: boolean;
+  newTopicCommand?: BackendCompatSpec['newTopicCommand'];
 }
 
 export type TckApplicabilityDecision =
@@ -355,10 +364,10 @@ export function evaluateScenarioApplicability(
           }
           break;
         case 'slashClear':
-          if (env.traits.startsNewTopic !== true && env.capabilities.supportsStandingMember !== true) {
+          if (env.newTopicCommand === '/new' ? env.capabilities.supportsStandingMember !== true : env.traits.startsNewTopic !== true) {
             return {
               run: false,
-              verdict: { status: 'not-applicable', note: 'backend does not declare startsNewTopic / /clear' },
+              verdict: { status: 'not-applicable', note: env.newTopicCommand === '/new' ? 'backend does not support standing members' : 'backend does not declare startsNewTopic / /clear' },
             };
           }
           break;
@@ -544,8 +553,428 @@ async function waitForSettle(): Promise<void> {
   await sleep(600);
 }
 
+type TerminalObserver = {
+  matches(id: string): boolean;
+  wrap(control: TerminalInteractionControl, id: string): TerminalInteractionControl;
+};
+const terminalObservers = new WeakMap<TerminalService, {
+  original: TerminalService['withInteraction'];
+  observers: Set<TerminalObserver>;
+}>();
+
+function observeTerminalInteraction(terminal: TerminalService, matches: TerminalObserver['matches'],
+  wrap: TerminalObserver['wrap']): () => void {
+  let watchers = terminalObservers.get(terminal);
+  if (!watchers) {
+    const original = terminal.withInteraction;
+    const observers = new Set<TerminalObserver>();
+    watchers = { original, observers };
+    terminalObservers.set(terminal, watchers);
+    const interact = original.bind(terminal);
+    terminal.withInteraction = (id, task, options) => interact(id, control => {
+      for (const observer of observers) if (observer.matches(id)) control = observer.wrap(control, id);
+      return task(control);
+    }, options);
+  }
+  const observer = { matches, wrap };
+  const { original, observers } = watchers;
+  observers.add(observer);
+  return () => {
+    observers.delete(observer);
+    if (observers.size) return;
+    terminal.withInteraction = original;
+    terminalObservers.delete(terminal);
+  };
+}
+
+const longPasteSurfaces = {
+  claude: CLAUDE_SURFACE_PROFILE,
+  cursor: CURSOR_SURFACE_PROFILE,
+  antigravity: ANTIGRAVITY_SURFACE_PROFILE,
+};
+
+function longPasteCases() {
+  const pattern = 'sample ABC xyz 0123456789 '.repeat(4);
+  const rows = (count: number, width: number) => Array.from({ length: count }, (_, index) =>
+    `${String(index + 1).padStart(4, '0')} ${pattern.slice(0, width - 5)}`);
+  const head = '[TCK:long-paste]';
+  const tail = 'LONG_PASTE_END';
+  const ascii = (size: number) => `${head} ${'abcXYZ123'.repeat(size).slice(0, size - head.length - tail.length - 2)} ${tail}`;
+  const multiline = (count: number, width: number) => rows(count, width).map((line, index) => {
+    if (index === 0) return `${head} ${line.slice(head.length + 1)}`;
+    if (index === count - 1) return `${line.slice(0, -tail.length - 1)} ${tail}`;
+    return line;
+  }).join('\n');
+  return [
+    { shape: 'ascii-600', text: ascii(600) },
+    { shape: 'ascii-3000', text: ascii(3000) },
+    { shape: 'cjk-1500', text: `${head} ${'测试中文，。'.repeat(250)} ${tail}` },
+    { shape: 'two-lines', text: `${head} first line\n${tail}` },
+    { shape: 'three-lines', text: `${head} first line\na second line\n${tail}` },
+    { shape: '40-lines', text: multiline(40, 32) },
+    { shape: '32-kb', text: multiline(400, 80) },
+    { shape: '100-kb', text: multiline(1234, 80) },
+    { shape: 'mixed', text: [head, '', '```ts', '\tconst label = "示例🙂";', '```', '',
+      '/example', '!note', '# heading', '@mention', '> quote', '- item', '───', '全角标点：，。', tail, ''].join('\n') },
+    { shape: 'tab-code-30', text: [head, ...Array.from({ length: 30 }, (_, i) => `	entry := sample(${i})`), tail].join('\n') },
+    { shape: 'inline-tab', text: `${head} label	value ${tail}` },
+    { shape: 'tab-fullwidth', text: `${head} 全角	內容：例	對齊 ${tail}` },
+    { shape: 'long-with-image', text: multiline(40, 48).replace(head, `${head} [TCK:image-attachment]`), image: true },
+  ];
+}
+
+function expectedPaste(spec: BackendCompatSpec, text: string, folded = false): string {
+  let expected = text.trim();
+  const rule = spec.pasteNormalization;
+  if (rule?.trimTrailingNewlines) expected = expected.replace(/\n+$/, '');
+  if (rule?.tabs && (!rule.tabs.onlyUnfolded || !folded)) {
+    expected = expected.replace(/	/g, ' '.repeat(rule.tabs.spaces));
+  }
+  return expected;
+}
+
+function comparePaste(expected: string, actual: string | undefined) {
+  const wanted = Buffer.from(expected);
+  const got = actual === undefined ? undefined : Buffer.from(actual);
+  let firstDifferentByte: number | undefined;
+  if (got && !wanted.equals(got)) {
+    firstDifferentByte = 0;
+    while (firstDifferentByte < wanted.length && wanted[firstDifferentByte] === got[firstDifferentByte]) firstDifferentByte++;
+  }
+  return {
+    ok: got !== undefined && firstDifferentByte === undefined,
+    detail: {
+      expectedBytes: wanted.length,
+      actualBytes: got?.length,
+      expectedSha256: createHash('sha256').update(wanted).digest('hex'),
+      actualSha256: got && createHash('sha256').update(got).digest('hex'),
+      headMatches: actual?.startsWith('[TCK:long-paste]') ?? false,
+      tailMatches: actual?.endsWith(expected.slice(-14)) ?? false,
+      firstDifferentByte,
+    },
+  };
+}
+
+function auditedPaste(ctx: TckContext, text: string, attachmentId?: string): string {
+  if (ctx.spec.id === 'claude' || ctx.spec.id === 'dsh' || ctx.spec.id === 'droid') {
+    text = text.replace(/^(?:<system-reminder>[^]*?<\/system-reminder>\n+)+/, '')
+      .replace(/(?:\n<system-reminder>[^]*?<\/system-reminder>\s*)+$/, '');
+  }
+  if (ctx.spec.id === 'claude') {
+    // Existing conversations can put a blank separator just before the pasted_content block.
+    text = stripPastedContent(text.replace(/^\n{2}(?=<pasted_content(?: id="[^"]+")?>)/, '')
+      .replace(/(<\/pasted_content(?: id="[^"]+")?>)\n$/, '$1'));
+  }
+  if (ctx.spec.id === 'antigravity') text = /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/.exec(text)?.[1] ?? text;
+  if (attachmentId) {
+    if (ctx.spec.id === 'codex' || ctx.spec.id === 'traex') {
+      text = text.replace(/\n<image name=\[Image #\d+\](?: path="[^"\n]+")?>\n<\/image>$/, '');
+    }
+    if (ctx.spec.id === 'dsh') {
+      text = text.replace(/\nImage "red-square\.png" \(sha256:[a-f0-9]{64}\); request preview [^\n]+$/, '');
+    }
+    const separator = text.lastIndexOf('\n\n');
+    if (separator >= 0 && text.slice(separator + 2).endsWith(`/${attachmentId}/red-square.png`)) return text.slice(0, separator);
+  }
+  return text;
+}
+
+interface PasteCase { shape: string; text: string; image?: boolean }
+interface PasteSize { cols: number; rows: number }
+
+function boundaryPasteCases(backend: string, { cols, rows }: PasteSize): PasteCase[] {
+  const head = '[TCK:long-paste]';
+  const tail = 'LONG_PASTE_END';
+  const cases: PasteCase[] = [];
+  for (const [kind, unit, cells] of [['ascii', 'a', 1], ['wide', '字', 2], ['alternating', 'a字', 3]] as const) {
+    const aroundFold = (length: number) => {
+      for (let delta = -3; delta <= 3; delta++) {
+        const count = length + delta - head.length - tail.length;
+        const padding = unit.repeat(count).slice(0, count);
+        cases.push({ shape: `${kind}-fold-${length + delta}`, text: head + padding + tail });
+      }
+    };
+    const editable = cols - (backend === 'cursor' ? 7 : backend === 'claude' ? 4 : 3);
+    const points = [1, 2, 3, 5, 6, 7].map(multiple => cols * multiple);
+    points.push(editable, 6 * editable);
+    const widths = new Set(points.flatMap(point => [-3, -2, -1, 0, 1, 2, 3].map(delta => point + delta)));
+    for (const length of widths) {
+      const count = length - head.length - tail.length;
+      const padding = unit.repeat(Math.floor(count / cells)) + 'x'.repeat(count % cells);
+      cases.push({ shape: `${kind}-wrap-${length}`, text: head + padding + tail });
+    }
+    aroundFold(backend === 'antigravity' ? 1000 : 800);
+  }
+  const counts = new Set(Array.from({ length: 12 }, (_, index) => index + 1));
+  for (const count of backend === 'antigravity' ? [13] : backend === 'claude' ? [4] : [6]) {
+    for (const delta of [-1, 0, 1]) counts.add(count + delta);
+  }
+  for (const count of counts) cases.push({
+    shape: `lines-${count}`,
+    text: count === 1 ? head + tail : [head, ...Array.from({ length: count - 2 }, (_, index) => `entry ${index}`), tail].join('\n'),
+  });
+  for (const [shape, lines] of [
+    ['line-tail-space', [head + ' ', 'next', tail]],
+    ['line-head-space', [head, ' next', tail]],
+    ['blank-lines', [head, '', '', '', '', '', tail]],
+    ['one-character-lines', [head, 'x', '字', 'y', 'z', 'w', tail]],
+  ] as const) cases.push({ shape, text: lines.join('\n') });
+  return cases.map(({ shape, text }, index) => ({
+    shape,
+    text: text.replace(tail, `LONG_PASTE_${(index + (cols === 101 ? 0x200 : 0) + (rows === 40 ? 0x100 : 0)).toString(16).padStart(3, '0')}`),
+  }));
+}
+
+function pasteDraftDetail(frame: Awaited<ReturnType<TerminalService['surfaceFrame']>>, profile: typeof CLAUDE_SURFACE_PROFILE, text: string) {
+  if (!frame) return undefined;
+  const reading = readSurface(frame, profile, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  const draft = reading.draftText;
+  return {
+    cols: frame.cols, rows: frame.rows, keyboard: reading.keyboard, kind: reading.draft, reason: reading.reason,
+    lines: draft?.split('\n').map(line => line.length), bytes: draft === undefined ? undefined : Buffer.byteLength(draft),
+    headVisible: draft?.includes(text.slice(0, 16)), tailVisible: draft?.includes(text.trimEnd().slice(-14)),
+    chip: /\[Pasted text #\d+(?: ([+]?[0-9]+ (?:lines?|chars?)))?\]/i.exec(draft ?? '')?.[0].replace(/#\d+/, '#N'),
+    hiddenRows: frame.grid.plainText().match(/↑ (\d+) more/)?.[1],
+    cursor: frame.cursorVisible ? [frame.cursorX, frame.cursorY] : undefined,
+  };
+}
+
+async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly PasteCase[], uploadId?: string): Promise<Check[]> {
+  const { store, terminal, nativeBackends } = ctx.server.services;
+  const profile = longPasteSurfaces[ctx.spec.id as keyof typeof longPasteSurfaces];
+  const { cols, rows } = size;
+  const checks: Check[] = [];
+  const { session } = await ctx.createSession({ title: `TCK paste ${cols}x${rows} ${cases[0]!.shape}`,
+    ...(cases.some(item => item.image) && ctx.spec.id === 'claude' ? { approval: ctx.spec.approvalModes?.auto } : {}) });
+  let terminalId: string | undefined;
+  let unwatch: (() => void) | undefined;
+  let stopObserving: (() => void) | undefined;
+  let observation: {
+    pasteAt?: number;
+    size?: PasteSize;
+    text?: string;
+    beforeEnter?: ReturnType<typeof pasteDraftDetail>;
+    enterAt?: number;
+    latestDraft?: ReturnType<typeof pasteDraftDetail>;
+  } = {};
+  let remaining: readonly PasteCase[] = [];
+  let setup = false;
+  try {
+    if (profile) {
+      terminalId = (await nativeBackends.ensure(session)).session.terminalId;
+      if (!terminalId) throw new Error('terminal missing');
+      const boundId = terminalId;
+      const viewer = terminal.subscribe(boundId, message => {
+        if (message.type === 'snapshot' || message.type === 'output') viewer.ack(message.data.length);
+      }, { protocol: 4 });
+      unwatch = viewer;
+      const lease = await terminal.claim(boundId, 'tck-paste');
+      try {
+        await terminal.resize(boundId, 'tck-paste', lease.epoch, cols, rows);
+      } finally {
+        await terminal.release(boundId, 'tck-paste', lease.epoch);
+      }
+      await until(async () => {
+        const draft = pasteDraftDetail(await terminal.surfaceFrame(boundId, { fresh: true }), profile, '');
+        return draft?.cols === cols && draft.rows === rows && isEmptyPasteDraft(draft);
+      }, { timeoutMs: Math.min(20_000, ctx.timeoutMs), intervalMs: 150, describe: () => 'empty composer at requested size' });
+      stopObserving = observeTerminalInteraction(terminal, id => id === boundId, control => ({
+        ...control,
+        paste: async (value, submit) => {
+          if (value.includes('[TCK:long-paste]')) {
+            const frame = await control.surfaceFrame?.();
+            if (frame) observation.size = { cols: frame.cols, rows: frame.rows };
+            observation.pasteAt = Date.now();
+            observation.text = value;
+          }
+          await control.paste(value, submit);
+        },
+        surfaceFrame: async () => {
+          const frame = await control.surfaceFrame?.();
+          if (observation.text && !observation.enterAt) {
+            const draft = pasteDraftDetail(frame, profile, observation.text);
+            if (draft && !isEmptyPasteDraft(draft)) observation.latestDraft = draft;
+          }
+          return frame;
+        },
+        keys: async keys => {
+          if (keys.includes('Enter') && observation.text && !observation.enterAt) {
+            observation.enterAt = Date.now();
+            observation.beforeEnter = pasteDraftDetail(await control.surfaceFrame?.(), profile, observation.text);
+          }
+          await control.keys(keys);
+        },
+      }));
+    }
+    setup = true;
+    let priorUserKeys = new Set<string>();
+    for (const { shape, text, image } of cases) {
+      const prefix = `${shape}/${cols}x${rows}`;
+      observation = {};
+      const marker = text.trimEnd().slice(-14);
+      const previousRequest = ctx.mockHub.requests().at(-1)?.id ?? 0;
+      let accepted: Run | undefined;
+      try {
+        accepted = await ctx.sendMessage(session.id, text, image && uploadId ? { attachments: [{ id: uploadId }] } : undefined);
+        // A send that cannot be delivered ends its Run within seconds on its own; this bound only has to
+        // outlast a slow turn on a loaded machine.
+        await ctx.waitForRun(accepted.id, Math.min(ctx.timeoutMs, 60_000));
+      } catch (error) {
+        const stuck = accepted && store.getRun(accepted.id);
+        checks.push({ name: `${prefix} setup and acceptance`, ok: false, detail: {
+          code: isRecord(error) ? error.code : undefined, step: accepted ? 'wait' : 'acceptance',
+          state: stuck?.state, delivery: stuck?.native?.delivery, stage: stuck?.native?.stage,
+        } });
+      }
+      const run = accepted && store.getRun(accepted.id);
+      let draft: ReturnType<typeof pasteDraftDetail>;
+      if (terminalId && profile) {
+        const boundId = terminalId;
+        await until(async () => {
+          draft = pasteDraftDetail(await terminal.surfaceFrame(boundId, { fresh: true }), profile, text);
+          return isEmptyPasteDraft(draft) || undefined;
+        }, { timeoutMs: run?.state === 'completed' ? 8_000 : 800, intervalMs: 150, describe: () => 'empty terminal composer' }).catch(() => undefined);
+      }
+      const requests = ctx.mockHub.requests(req => req.id > previousRequest && req.lastUserText.includes(marker));
+      const first = requests.find(req => req.toolNames.length > 0);
+      const sentAt = run?.native?.timings?.inputSentAt;
+      const detail = {
+        state: run?.state, delivery: run?.native?.delivery, code: run?.native?.diagnostic?.code, stage: run?.native?.stage,
+        phase: nativeBackends.status(session.id).phase,
+        inputSentMs: sentAt !== undefined && run ? sentAt - Date.parse(run.createdAt) : undefined,
+        pasteToEnterMs: observation.pasteAt !== undefined && observation.enterAt !== undefined ? observation.enterAt - observation.pasteAt : undefined,
+        draft, beforeEnter: observation.beforeEnter ?? observation.latestDraft,
+      };
+      checks.push({ name: `${prefix} run completed`, ok: run?.state === 'completed' && sentAt !== undefined, detail });
+      if (profile) checks.push({ name: `${prefix} terminal size at paste`,
+        ok: observation.size?.cols === cols && observation.size.rows === rows, detail: observation.size });
+      const timeline = (await laneRows(ctx.server, session.id)).rows.filter(row => row.kind === 'user');
+      const added = timeline.filter(row => !priorUserKeys.has(row.key));
+      priorUserKeys = new Set(timeline.map(row => row.key));
+      checks.push({ name: `${prefix} one timeline user row`, ok: added.length === 1 && !added[0]?.pending,
+        detail: { count: added.length, pending: added.map(row => row.pending) } });
+      checks.push({ name: `${prefix} mock prompt bytes`,
+        ...comparePaste(expectedPaste(ctx.spec, text, Boolean(observation.beforeEnter?.chip)), first && auditedPaste(ctx, first.lastUserText, image ? uploadId : undefined)) });
+      if (image) checks.push({ name: `${prefix} mock image payload`, ok: requests.some(req => req.hasImage), detail: { requests: requests.length } });
+      checks.push({ name: `${prefix} composer empty`, ok: !profile || isEmptyPasteDraft(draft), detail: draft });
+      if (run?.native?.delivery === 'uncertain' || (run && !TERMINAL_RUN_STATES.has(run.state))) {
+        remaining = cases.slice(cases.findIndex(item => item.shape === shape) + 1);
+        break;
+      }
+    }
+  } catch (error) {
+    if (setup) throw error;
+    for (const { shape } of cases) checks.push({ name: `${shape}/${cols}x${rows} setup`, ok: false,
+      detail: { code: isRecord(error) ? error.code : undefined } });
+  } finally {
+    stopObserving?.();
+    unwatch?.();
+    const archived = await ctx.server.callRaw('PATCH', `/api/sessions/${encodeURIComponent(session.id)}`, { archived: true });
+    if (archived.statusCode !== 200) checks.push({ name: 'released paste session', ok: false, detail: archived.statusCode });
+  }
+  if (remaining.length) checks.push(...await pasteChecks(ctx, size, remaining, uploadId));
+  return checks;
+}
+
+function isEmptyPasteDraft(draft: ReturnType<typeof pasteDraftDetail>): boolean {
+  return draft?.keyboard === 'main_composer' && (draft.kind === 'empty' || draft.kind === 'placeholder');
+}
+
+async function coldCursorPasteChecks(ctx: TckContext, session: Session): Promise<Check[]> {
+  const { store, terminal } = ctx.server.services;
+  const before = store.getSession(session.id);
+  if (!before.terminalId || !before.nativeSessionId) return [{ name: 'Cursor has a chat and pane to resume', ok: false }];
+  const text = longPasteCases().find(item => item.shape === '32-kb')!.text;
+  const previousRequest = ctx.mockHub.requests().at(-1)?.id ?? 0;
+  const proof: {
+    resumed?: boolean; pasteAt?: number; emptyWhileWaiting?: boolean; enterMs?: number;
+    draft?: ReturnType<typeof pasteDraftDetail>; firstEnterVerified?: boolean;
+  } = {};
+  let pendingPaste: (() => Promise<void>) | undefined;
+  let writing: Promise<void> | undefined;
+  const unobserve = observeTerminalInteraction(terminal, id => id !== before.terminalId
+    && store.getSession(session.id).terminalId === id, (control, id) => ({
+    ...control,
+    paste: async (value, submit) => {
+      if (value === text && proof.pasteAt === undefined) {
+        const pid = await terminal.panePid(id);
+        if (!pid || pid <= 1 || pid === process.pid) throw new Error('Cursor CLI has no sandbox pane process');
+        const { stdout } = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'args='], { timeout: 2_000 });
+        const argv = stdout.trim().split(/\s+/);
+        if (!argv.some((arg, index) => arg === '--resume' && argv[index + 1] === before.nativeSessionId)) {
+          throw new Error('Cursor CLI did not resume the sandbox chat');
+        }
+        proof.resumed = true;
+        proof.pasteAt = Date.now();
+        // Withhold the PTY delivery until polling has begun, reproducing a resumed CLI
+        // that cannot process stdin for 1.35 seconds while leaving the CLI and its frames real.
+        pendingPaste = async () => {
+          await sleep(1_350);
+          await control.paste(value, submit);
+        };
+        return;
+      }
+      await control.paste(value, submit);
+    },
+    surfaceFrame: async () => {
+      const frame = await control.surfaceFrame?.();
+      if (pendingPaste && isEmptyPasteDraft(pasteDraftDetail(frame, CURSOR_SURFACE_PROFILE, text))) {
+        proof.emptyWhileWaiting = true;
+        writing = pendingPaste();
+        void writing.catch(() => undefined);
+        pendingPaste = undefined;
+      }
+      return frame;
+    },
+    keys: async keys => {
+      if (keys.includes('Enter') && proof.pasteAt !== undefined && proof.enterMs === undefined) {
+        proof.enterMs = Date.now() - proof.pasteAt;
+        proof.draft = pasteDraftDetail(await control.surfaceFrame?.(), CURSOR_SURFACE_PROFILE, text);
+        proof.firstEnterVerified = proof.draft?.keyboard === 'main_composer' && proof.draft.chip === '[Pasted text #N +400 lines]';
+      }
+      await control.keys(keys);
+    },
+  }));
+  let done: Run;
+  try {
+    await terminal.stop(before.terminalId);
+    await ctx.waitForPhase(session.id, ['offline']);
+    // Open the replacement pane without an argv prompt and send while the resumed CLI starts.
+    await ctx.server.services.nativeBackends.ensure(store.getSession(session.id));
+    done = await ctx.sendAndWait(session.id, text);
+  } finally {
+    unobserve();
+    await writing?.catch(() => undefined);
+  }
+  const after = store.getSession(session.id);
+  const request = ctx.mockHub.requests(req => req.id > previousRequest && req.lastUserText.includes('[TCK:long-paste]') && req.toolNames.length > 0)[0];
+  const draft = after.terminalId && pasteDraftDetail(await terminal.surfaceFrame(after.terminalId, { fresh: true }), CURSOR_SURFACE_PROFILE, text);
+  return [
+    { name: 'Cursor launched a new CLI process with --resume for the same chat',
+      ok: proof.resumed === true && after.nativeSessionId === before.nativeSessionId && after.terminalId !== before.terminalId },
+    { name: 'Cursor waited for a delayed paste chip before Enter',
+      ok: proof.emptyWhileWaiting === true && (proof.enterMs ?? 0) >= 1_300 && proof.firstEnterVerified === true,
+      detail: { pasteToEnterMs: proof.enterMs, emptyWhileWaiting: proof.emptyWhileWaiting, beforeEnter: proof.draft } },
+    { name: 'post-restart long paste completed', ok: done.state === 'completed' && !!done.native?.timings?.inputSentAt,
+      detail: { state: done.state, code: done.native?.diagnostic?.code } },
+    { name: 'post-restart long paste mock prompt bytes', ...comparePaste(expectedPaste(ctx.spec, text), request && auditedPaste(ctx, request.lastUserText)) },
+    { name: 'post-restart long paste composer empty', ok: Boolean(draft && isEmptyPasteDraft(draft)) },
+  ];
+}
+
+async function uploadCompatImage(ctx: TckContext): Promise<{ id: string }> {
+  const upload = await ctx.server.call<{ id: string }>('POST', `/api/projects/${encodeURIComponent(ctx.projectId)}/attachments`, {
+    name: 'red-square.png', mimeType: 'image/png', width: 1, height: 1,
+    dataBase64: readFileSync(ctx.sandbox.imagePath).toString('base64'),
+  });
+  const materialized = join(tmpdir(), 'riffet-attachments', upload.id);
+  assertIsolatedPath(materialized);
+  ctx.sandbox.registerCleanup(() => rm(materialized, { recursive: true, force: true }));
+  return upload;
+}
+
 // ---------------------------------------------------------------------------
-// All 40 Standard TCK Scenarios (aligned 1-to-1 with `TCK_SCENARIO_IDS`)
+// Standard TCK scenarios (aligned 1-to-1 with `TCK_SCENARIO_IDS`)
 // ---------------------------------------------------------------------------
 
 export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
@@ -781,23 +1210,71 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   },
 
   {
+    id: 'long-paste',
+    category: 'basic-rich',
+    title: 'Long prompts reach the model intact at 80 and 101 columns',
+    requires: { mockLlm: true, mockLlmOnly: true },
+    async run(ctx) {
+      const uploaded = await uploadCompatImage(ctx);
+      const checks: Check[] = [];
+      for (const cols of [80, 101]) for (const item of longPasteCases()) {
+        checks.push(...await pasteChecks(ctx, { cols, rows: 24 }, [item], uploaded.id));
+      }
+      return { ok: checks.every(check => check.ok), checks };
+    },
+  },
+
+  {
+    id: 'paste-boundaries',
+    category: 'basic-rich',
+    title: 'Paste across wrap and fold boundaries at 80/101 columns and 24/40 rows',
+    requires: { mockLlm: true, mockLlmOnly: true },
+    async run(ctx) {
+      if (!Object.hasOwn(longPasteSurfaces, ctx.spec.id)) {
+        return { ok: true, status: 'not-applicable', note: 'No interactive composer in this delivery path', checks: [] };
+      }
+      const batches = [80, 101].flatMap(cols => [24, 40].map(rows => {
+        const size = { cols, rows };
+        return { size, cases: boundaryPasteCases(ctx.spec.id, size) };
+      }));
+      const scan = async ({ size, cases }: typeof batches[number]) => {
+        const checks: Check[] = [];
+        // Keep each CLI conversation short so the mock audit stays below the model context limit.
+        for (let i = 0; i < cases.length; i += 24) {
+          checks.push(...await pasteChecks(ctx, size, cases.slice(i, i + 24)));
+        }
+        return checks;
+      };
+      const checks: Check[] = [];
+      if (ctx.spec.id === 'antigravity' && !versionAtLeast(ctx.catalog.cliVersion?.version ?? '', AGY_SHARED_ROOT_MIN_VERSION)) {
+        for (const batch of batches) checks.push(...await scan(batch));
+      } else {
+        if (ctx.spec.id === 'antigravity') {
+          // The first launch creates the plugin's shared directories before the four scans open sessions.
+          const first = batches[0]!;
+          checks.push(...await pasteChecks(ctx, first.size, first.cases.splice(0, 1)));
+        }
+        const results = await Promise.allSettled(batches.map(scan));
+        for (const [index, result] of results.entries()) {
+          if (result.status === 'fulfilled') checks.push(...result.value);
+          else {
+            const { cols, rows } = batches[index]!.size;
+            checks.push({ name: `paste scan ${cols}x${rows} setup`, ok: false,
+              detail: { code: isRecord(result.reason) ? result.reason.code : undefined } });
+          }
+        }
+      }
+      return { ok: checks.every(check => check.ok), checks };
+    },
+  },
+
+  {
     id: 'image-attachment',
     category: 'basic-rich',
     title: 'Image attachment reaches LLM request without silent degradation',
     requires: { mockLlm: true },
     async run(ctx) {
-      const pngBytes = readFileSync(ctx.sandbox.imagePath);
-      const uploaded = await ctx.server.call<{ id: string; path: string }>(
-        'POST',
-        `/api/projects/${encodeURIComponent(ctx.projectId)}/attachments`,
-        {
-          name: 'red-square.png',
-          mimeType: 'image/png',
-          dataBase64: pngBytes.toString('base64'),
-          width: 1,
-          height: 1,
-        },
-      );
+      const uploaded = await uploadCompatImage(ctx);
       const { session } = await ctx.createSession({
         title: 'TCK image-attachment',
         approval: !ctx.live && ctx.spec.id === 'claude' ? ctx.spec.approvalModes?.auto : undefined,
@@ -1645,6 +2122,188 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   },
 
   {
+    id: 'bg-send-after-prose',
+    category: 'subagent-bg',
+    title: 'Send after a prose reply while the background task footer redraws',
+    requires: { mockLlm: true, mockLlmOnly: true, traits: ['subagents', 'backgroundTasks'] },
+    async run(ctx) {
+      if (ctx.spec.id !== 'claude') return { ok: true, status: 'not-applicable', note: 'requires Claude renderer and background Agents', checks: [] };
+      const checks: Check[] = [];
+      const { store, terminal, nativeBackends } = ctx.server.services;
+      const settingsFile = join(ctx.sandbox.cliHome, 'claude', 'settings.json');
+      const settings = readFileSync(settingsFile, 'utf8');
+      for (const tui of ['default', 'fullscreen']) {
+        for (const cols of [173, 80]) {
+          const label = `${tui} ${cols}x42`;
+          ctx.mockHub.gates.reset('subagent-bg:worker');
+          let terminalId: string | undefined;
+          let unwatch: (() => void) | undefined;
+          let closeStatus: (() => void) | undefined;
+          try {
+            // This preference also hides Claude's idle “Waiting for …” line while agents run.
+            await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(settings), tui, showTurnDuration: false }));
+            const { session } = await ctx.createSession({ title: `TCK ${label}`, approval: ctx.spec.approvalModes?.auto });
+            terminalId = (await nativeBackends.ensure(session)).session.terminalId;
+            if (!terminalId) throw new Error('Claude terminal missing');
+            const boundId = terminalId;
+            const viewer = terminal.subscribe(boundId, message => {
+              if (message.type === 'snapshot' || message.type === 'output') viewer.ack(message.data.length);
+            }, { protocol: 4 });
+            unwatch = viewer;
+            const lease = await terminal.claim(boundId, 'tck-bg-prose');
+            try { await terminal.resize(boundId, 'tck-bg-prose', lease.epoch, cols, 42); }
+            finally { await terminal.release(boundId, 'tck-bg-prose', lease.epoch); }
+            const context = { nativeTurnOpen: false, allowPlainPlaceholder: true };
+            const capture = () => terminal.surfaceFrame(boundId, { fresh: true });
+            await until(async () => {
+              const frame = await capture();
+              return frame?.alternateScreen === (tui === 'fullscreen') && frame.cols === cols && frame.rows === 42
+                && readSurface(frame, CLAUDE_SURFACE_PROFILE, context).keyboard === 'main_composer';
+            }, { timeoutMs: 15_000, describe: () => `${label} Claude composer` });
+            const launcher = await ctx.sendAndWait(session.id, '[TCK:bg-send-after-prose]');
+            const { turns } = await laneOutline(ctx.server, session.id);
+            const closed = launcher.state === 'completed' && !turns.some(turn => turn.status === 'running')
+              && !nativeBackends.status(session.id).activeTurn;
+            const footerFrames = new Set<string>();
+            const evidence = await until(async () => {
+              const frame = await capture();
+              if (frame?.coverage !== 'continuous' || frame.quietMs === undefined || frame.quietMs >= 2_000) return;
+              const reading = readSurface(frame, CLAUDE_SURFACE_PROFILE, context);
+              const { status, footer } = reading.zones;
+              if (reading.reason !== 'ambiguous_status' || reading.background !== 'present' || reading.draft !== 'empty'
+                || !status || !footer || frame.grid.rowText(status.bottom - 1)?.trim() !== 'I can take the next request now.') return;
+              const rows = Array.from({ length: footer.bottom - footer.top }, (_, i) => frame.grid.rowText(footer.top + i) ?? '');
+              const workers = rows.filter(row => /Prose worker [12].*tokens/.test(row));
+              if (workers.length !== 2 || !rows.some(row => /\b4 background tasks\b/.test(row))) return;
+              footerFrames.add(workers.join('\n'));
+              if (footerFrames.size >= 3) return { reason: reading.reason, background: reading.background, draft: reading.draft, footerFrames: footerFrames.size };
+            }, { timeoutMs: 8_000, intervalMs: 175, describe: () => `${label} finished prose and redrawing footer` });
+            checks.push({ name: `${label} reproduces the idle screenshot with no open turn`, ok: closed, detail: evidence });
+            const prompt = '[TCK:basic-turn] after background prose';
+            let terminalNotice = false;
+            const checkStatus = (status: NativeStatus) => {
+              terminalNotice ||= status.requiredAction?.target === 'terminal' || /open.*terminal.*queued messages/i.test(status.notice ?? '');
+            };
+            const watcher = nativeBackends.watchControl(session.id, message => {
+              if (message.type === 'status') checkStatus(message.status);
+            });
+            closeStatus = () => watcher.close();
+            const followUp = await ctx.sendMessage(session.id, prompt);
+            const acceptedAt = Date.now();
+            const dispatched = await until(() => {
+              checkStatus(nativeBackends.status(session.id));
+              return store.getRun(followUp.id).native?.timings?.inputSentAt;
+            }, { timeoutMs: 10_000, describe: () => `${label} next message to reach input_sent` }).catch(() => undefined);
+            const done = dispatched ? await ctx.waitForRun(followUp.id) : undefined;
+            const userRows = (await deliveredUserRows(ctx, session.id, prompt)).length;
+            checks.push({ name: `${label} sends once within 10s without prompting for the terminal`, ok: !terminalNotice
+              && dispatched !== undefined && dispatched - acceptedAt <= 10_000 && done?.state === 'completed' && userRows === 1,
+            detail: { terminalNotice, dispatchMs: dispatched === undefined ? null : Math.max(0, dispatched - acceptedAt),
+              state: store.getRun(followUp.id).state, userRows } });
+            if (tui === 'fullscreen' && cols === 173) {
+              const hold = 'bg-prose:foreground';
+              const removeHoldRoute = ctx.mockHub.addRoute(routeByTag('[TCK:bg-prose-foreground]', () => replyText(
+                'This is the first paragraph.\n\nThis is the final paragraph.',
+                { chunkSize: 28, gates: { afterChunk: { index: 1, gate: hold } } },
+              )));
+              const request = '[TCK:basic-turn] after the paused foreground stream';
+              const raceRequest = '[TCK:basic-turn] after the terminal started a turn during dispatch';
+              const acceptedPrompt = '[TCK:bg-prose-foreground] from the terminal';
+              let writesWhileHeld = 0;
+              let racePastes = 0;
+              let raceEntersBeforeRelease = 0;
+              let raceReleased = false;
+              let held = true;
+              ctx.mockHub.gates.reset(hold);
+              const stopObserving = observeTerminalInteraction(terminal, id => id === boundId, control => ({
+                ...control,
+                paste: async (text, submit) => {
+                  if (held && text === request) writesWhileHeld++;
+                  if (text === raceRequest && ++racePastes === 1) {
+                    // The Web dispatch fence is already down. Start a real CLI turn before
+                    // its paste to exercise the window between validating and writing input.
+                    await control.paste(acceptedPrompt, false);
+                    await until(async () => {
+                      const frame = await control.surfaceFrame?.();
+                      return frame && readSurface(frame, CLAUDE_SURFACE_PROFILE, context).draftText === acceptedPrompt;
+                    }, { timeoutMs: 2_500, describe: () => 'terminal prompt visible' });
+                    await control.keys(['Enter']);
+                    await until(async () => {
+                      const frame = await control.surfaceFrame?.();
+                      if (!frame) return;
+                      const reading = readSurface(frame, CLAUDE_SURFACE_PROFILE, context);
+                      return reading.foreground === 'busy' && reading.draft === 'empty';
+                    }, { timeoutMs: 2_500, describe: () => 'terminal prompt started before Web paste' });
+                  }
+                  await control.paste(text, submit);
+                },
+                keys: async keys => {
+                  if (racePastes && !raceReleased && keys.includes('Enter')) raceEntersBeforeRelease++;
+                  await control.keys(keys);
+                },
+              }));
+              try {
+                const foreground = await ctx.sendMessage(session.id, '[TCK:bg-prose-foreground]');
+                await ctx.mockHub.gates.waitUntilReached(hold, ctx.timeoutMs);
+                const queued = await ctx.sendMessage(session.id, request);
+                const busy = await until(async () => {
+                  const frame = await capture();
+                  if (!frame) return;
+                  const reading = readSurface(frame, CLAUDE_SURFACE_PROFILE, context);
+                  if (reading.foreground === 'busy' && reading.background === 'present') return reading;
+                }, { timeoutMs: 6_000, describe: () => 'foreground spinner beside live background workers' });
+                await new Promise(resolve => setTimeout(resolve, 4_500));
+                const prematureRequests = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(request)).length;
+                const prematureSend = store.getRun(queued.id).native?.timings?.inputSentAt;
+                held = false;
+                ctx.mockHub.gates.release(hold);
+                const finished = await ctx.waitForRun(foreground.id);
+                const next = await ctx.waitForRun(queued.id);
+                const requests = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(request)).length;
+                const rows = (await deliveredUserRows(ctx, session.id, request)).length;
+                checks.push({ name: 'fullscreen won’t paste during the paused foreground stream and sends once when it ends',
+                  ok: !writesWhileHeld && !prematureRequests && prematureSend === undefined
+                    && finished.state === 'completed' && next.state === 'completed' && requests === 1 && rows === 1,
+                  detail: { foreground: busy.foreground, background: busy.background, writesWhileHeld, prematureRequests,
+                    sentWhileHeld: prematureSend !== undefined, state: next.state, requests, rows } });
+                ctx.mockHub.gates.reset(hold);
+                const interruptedWrite = await ctx.sendMessage(session.id, raceRequest);
+                await ctx.mockHub.gates.waitUntilReached(hold, ctx.timeoutMs);
+                await new Promise(resolve => setTimeout(resolve, 6_000));
+                const heldRun = store.getRun(interruptedWrite.id);
+                const beforeRelease = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(raceRequest)).length;
+                raceReleased = true;
+                ctx.mockHub.gates.release(hold);
+                const delivered = await ctx.waitForRun(interruptedWrite.id);
+                const raceRequests = ctx.mockHub.requests(req => req.toolNames.length > 0 && req.lastUserText.includes(raceRequest)).length;
+                const raceRows = (await deliveredUserRows(ctx, session.id, raceRequest)).length;
+                checks.push({ name: 'fullscreen resumes one fenced paste after a terminal turn starts during dispatch',
+                  ok: heldRun.native?.delivery === 'dispatching' && !beforeRelease && !raceEntersBeforeRelease
+                    && racePastes === 1 && delivered.state === 'completed' && raceRequests === 1 && raceRows === 1,
+                  detail: { held: heldRun.native?.delivery, beforeRelease, raceEntersBeforeRelease, racePastes,
+                    state: delivered.state, requests: raceRequests, rows: raceRows } });
+              } finally {
+                ctx.mockHub.gates.release(hold);
+                stopObserving();
+                removeHoldRoute();
+              }
+            }
+          } catch (error) {
+            checks.push({ name: label, ok: false, detail: error instanceof Error ? error.message : String(error) });
+          } finally {
+            closeStatus?.();
+            unwatch?.();
+            ctx.mockHub.gates.release('subagent-bg:worker');
+            if (terminalId) await terminal.stop(terminalId).catch(() => undefined);
+            await writeFile(settingsFile, settings);
+          }
+        }
+      }
+      return { ok: checks.every(check => check.ok), checks };
+    },
+  },
+
+  {
     id: 'bg-stop-single-and-multi',
     category: 'subagent-bg',
     title: 'Stopping 1 vs 2 parallel background agent tasks via activity stop API',
@@ -1781,14 +2440,51 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const { session } = await ctx.createSession({ title: 'TCK slash-compact' });
       const r1 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] [TCK:compact-anchor] preserve this constraint');
       const beforeCompactReqs = ctx.mockHub.requests().length;
-      const r2 = await ctx.sendAndWait(session.id, `/${compactCmd}`);
+      const command = `/${compactCmd}`;
+      const terminal = ctx.server.services.terminal;
+      const terminalId = ctx.server.services.store.getSession(session.id).terminalId;
+      let cursorPasted = false;
+      let cursorMenuAtEnter = false;
+      let cursorCommandProven = false;
+      const stopObserving = ctx.spec.id === 'cursor' && terminalId
+        ? observeTerminalInteraction(terminal, id => id === terminalId, control => ({
+            ...control,
+            paste: async (value, submit) => {
+              await control.paste(value, submit);
+              if (value === command && !submit) cursorPasted = true;
+            },
+            surfaceFrame: async () => {
+              const frame = await control.surfaceFrame?.();
+              const surface = cursorPasted && frame ? inspectCursorSurface(frame) : undefined;
+              cursorCommandProven = surface?.selectedCommand === command && surface.reading.draftText === command;
+              return frame;
+            },
+            keys: async keys => {
+              if (cursorPasted && keys.length === 1 && keys[0] === 'Enter') {
+                cursorMenuAtEnter ||= cursorCommandProven;
+              }
+              await control.keys(keys);
+            },
+          })) : undefined;
+      let r2: Run;
+      try {
+        const accepted = await ctx.sendMessage(session.id, command);
+        r2 = await ctx.waitForRun(accepted.id).catch(() => ctx.server.services.store.getRun(accepted.id));
+      } finally {
+        stopObserving?.();
+      }
       const statusAfterCompact = await ctx.waitForPhase(session.id, ['idle', 'offline']);
       const r3 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] post-compact');
       const postCompactReqs = ctx.mockHub.requests().slice(beforeCompactReqs);
 
       const checks: Check[] = [
         { name: 'initial anchored turn completed', ok: r1.state === 'completed', detail: r1.state },
-        { name: `/${compactCmd} turn settled`, ok: TERMINAL_RUN_STATES.has(r2.state), detail: r2.state },
+        { name: `${command} turn settled`, ok: TERMINAL_RUN_STATES.has(r2.state), detail: r2.state },
+        ...(ctx.spec.id === 'cursor' ? [{
+          name: 'Cursor pasted /summarize and submitted the verified command menu',
+          ok: cursorPasted && cursorMenuAtEnter && r2.state === 'completed',
+          detail: { pasted: cursorPasted, menuAtEnter: cursorMenuAtEnter, state: r2.state, code: r2.native?.diagnostic?.code },
+        }] : []),
         { name: 'session returned to idle/offline after compact', ok: statusAfterCompact.phase === 'idle' || statusAfterCompact.phase === 'offline', detail: statusAfterCompact.phase },
         { name: 'compacting activity cleared after compact', ok: !statusAfterCompact.activity?.compacting, detail: statusAfterCompact.activity },
         ...(ctx.live
@@ -1839,7 +2535,36 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         ({ session } = await ctx.createSession({ title: 'TCK slash-clear' }));
         r1 = await ctx.sendAndWait(session.id, first);
       }
-      const r2 = await ctx.sendAndWait(session.id, command);
+      const terminal = ctx.server.services.terminal;
+      const terminalId = ctx.server.services.store.getSession(session.id).terminalId;
+      let cursorPasted = false;
+      let cursorMenuAtEnter = false;
+      let cursorCommandProven = false;
+      const stopObserving = ctx.spec.id === 'cursor' && terminalId
+        ? observeTerminalInteraction(terminal, id => id === terminalId, control => ({
+          ...control,
+          paste: async (value, submit) => {
+            await control.paste(value, submit);
+            cursorPasted ||= value === command && !submit;
+          },
+          surfaceFrame: async () => {
+            const frame = await control.surfaceFrame?.();
+            const surface = cursorPasted && frame ? inspectCursorSurface(frame) : undefined;
+            cursorCommandProven = surface?.selectedCommand === command && surface.reading.draftText === command;
+            return frame;
+          },
+          keys: async keys => {
+            if (cursorPasted && keys.length === 1 && keys[0] === 'Enter') {
+              cursorMenuAtEnter ||= cursorCommandProven;
+            }
+            await control.keys(keys);
+          },
+        })) : undefined;
+      const r2 = await ctx.sendAndWait(session.id, command).finally(() => stopObserving?.());
+      if (ctx.spec.id === 'cursor' && (r2.state !== 'completed' || !cursorMenuAtEnter)) {
+        return { ok: false, checks: [{ name: 'Cursor submitted the verified /clear menu', ok: false,
+          detail: { pasted: cursorPasted, menuAtEnter: cursorMenuAtEnter, state: r2.state, code: r2.native?.diagnostic?.code } }] };
+      }
       const beforeCount = ctx.mockHub.requests().length;
       const r3 = await ctx.sendAndWait(session.id, '[TCK:slash-clear] check new topic');
       await waitForSettle();
@@ -1854,6 +2579,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const checks: Check[] = [
         { name: 'pre-clear turn completed', ok: r1.state === 'completed', detail: r1.state },
         { name: `${command} completed`, ok: r2.state === 'completed', detail: r2.state },
+        ...(ctx.spec.id === 'cursor' ? [{ name: 'Cursor submitted the verified /clear menu', ok: cursorMenuAtEnter }] : []),
         { name: 'post-clear turn completed', ok: r3.state === 'completed', detail: r3.state },
         {
           name: `post-${command} model requests contain no old topic secret`,
@@ -1994,7 +2720,10 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       );
       const resent = resumedStream.frames.filter(f => f.type === 'rows' || f.type === 'snapshot').length;
 
-      const run2 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-restart');
+      const postRestartChecks = !ctx.live && ctx.spec.id === 'cursor'
+        ? await coldCursorPasteChecks(ctx, session)
+        : [{ name: 'post-restart turn completed',
+          ok: (await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-restart')).state === 'completed' }];
 
       const checks: Check[] = [
         { name: 'pre-restart turn completed', ok: run1.state === 'completed', detail: run1.state },
@@ -2013,7 +2742,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           ok: hello?.mode === 'delta' && resent === 0,
           detail: { mode: hello?.mode, resent },
         },
-        { name: 'post-restart turn completed', ok: run2.state === 'completed', detail: run2.state },
+        ...postRestartChecks,
       ];
       return { ok: checks.every(c => c.ok), checks };
     },
@@ -2939,6 +3668,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
       supportsSideChat,
       supportsBackgroundTasks: spec.supportsBackgroundTasks,
       supportsSubagents: spec.supportsSubagents,
+      newTopicCommand: spec.newTopicCommand,
     };
 
     for (const scenario of scenarios) {

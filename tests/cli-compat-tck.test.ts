@@ -372,6 +372,12 @@ describe('TCK scenario registry and 4-state applicability', () => {
       capabilities: { supportsInterrupt: true, supportsTargetedStop: false },
     })).toEqual({ run: false, verdict: { status: 'not-applicable', note: 'capability "supportsTargetedStop" is not supported' } });
 
+    const clearScenario = TCK_SCENARIO_MAP.get('slash-clear')!;
+    const standingOnly = { tier: 'A' as const, live: false, traits: {}, supportsSideChat: false,
+      capabilities: { supportsStandingMember: true } };
+    expect(evaluateScenarioApplicability(clearScenario, standingOnly)).toMatchObject({ run: false });
+    expect(evaluateScenarioApplicability(clearScenario, { ...standingOnly, newTopicCommand: '/new' })).toEqual({ run: true });
+
     // Missing capability -> not-applicable
     expect(
       evaluateScenarioApplicability(steerScenario, {

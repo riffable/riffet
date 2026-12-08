@@ -89,6 +89,31 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
 ];
 
+/**
+ * 真实 CLI + 假 LLM 的投递回归：消息怎么进 CLI、怎么确认、怎么停，只有真实 TUI 能证明。
+ * 改到这些路径的非测试源码时重跑对应后端，共用层重跑全部；不需要凭据。三种 TUI 后端会额外扫描折行和折叠边界。
+ * 场景取 `docs/guide/cli-compat.md` §3.2 里依赖输入框和按键的那几条。
+ */
+const DELIVERY_SCENARIOS = 'basic-turn,multiline-boundary,long-paste,paste-boundaries,image-attachment,slash-compact,slash-clear,busy-queue,interrupt-mid-stream,interrupt-and-send,bg-send-after-prose';
+const DELIVERY_CHECKS: { when: RegExp; backend: string }[] = [
+  { when: /^apps\/server\/src\/(?:backends\/claude\/|adapters\/cli\/claude-code\.ts$)/, backend: 'claude' },
+  { when: /^apps\/server\/src\/backends\/(codex|droid|dsh|pi)\//, backend: '$1' },
+  { when: /^plugins\/riffet\/(antigravity|cursor)\//, backend: '$1' },
+  { when: /^(?:apps\/server\/src\/(?:native|terminal|backends\/shared)\/|apps\/server\/src\/backends\/[^/]+\.ts$|packages\/plugin-api\/src\/kit\/(?:surface|terminal)|scripts\/cli-compat\/)/, backend: 'all' },
+];
+
+function deliveryBackends(files: string[]): string[] {
+  const hit = new Set<string>();
+  for (const file of files) {
+    if (!SOURCE.test(file) || TEST.test(file)) continue;
+    for (const check of DELIVERY_CHECKS) {
+      const match = check.when.exec(file);
+      if (match) hit.add(check.backend === '$1' ? match[1]! : check.backend);
+    }
+  }
+  return hit.has('all') ? ['all'] : [...hit].sort();
+}
+
 type CoChange = { when: string; with: string[]; reason: string };
 type Module = {
   id: string;
@@ -412,6 +437,7 @@ function verify(args: string[]) {
   for (const module of new Set(files.map((file) => moduleOf(modules, file)).filter((m): m is Module => !!m))) module.verify.forEach(add);
   for (const check of GLOBAL_CHECKS) if (files.some((file) => check.when.test(file))) add(check.run);
   for (const check of generatorChecks()) if (files.some((file) => check.watch.some((watch) => touches(file, watch)))) add(check.run);
+  for (const backend of deliveryBackends(files)) add(`pnpm -s cli:compat run ${backend} --installed-only --scenario ${DELIVERY_SCENARIOS}`);
   const related = files.filter((file) => /\.(ts|tsx|mts)$/.test(file) && existsSync(join(root, file)) && !/^(apps\/(macos|mobile))\//.test(file));
   if (related.length) add(`npx vitest related --run --passWithNoTests ${related.map(shellQuote).join(' ')}`);
   const hits = coChangeHits(modules, files);

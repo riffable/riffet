@@ -34,6 +34,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { createHash, randomBytes } = require('node:crypto');
+const { StringDecoder } = require('node:string_decoder');
 
 const RUN = '/agent.v1.AgentService/Run';
 const RUN_SSE = '/agent.v1.AgentService/RunSSE';
@@ -489,6 +490,51 @@ function install(dir, usageDir) {
   });
 }
 
+// Cursor converts each stdin Buffer to text on its own. A PTY read can end mid-character.
+// Keep the stream's Buffer interface while only delivering complete UTF-8 characters.
+function keepStdinPasteTogether(stdin) {
+  if (!stdin.isTTY) return;
+  const decoder = new StringDecoder('utf8');
+  const emit = stdin.emit;
+  let pending = '';
+  let expire;
+  const start = '\x1b[200~';
+  const end = '\x1b[201~';
+  // The tested CLI's paste parser also treats a trailing newline at a read boundary as
+  // a complete line. Give it each bracketed paste in one data event, keeping other keys
+  // on their normal path. The limit bounds an interrupted bracketed paste.
+  const pasteLimit = 512 * 1024;
+  stdin.emit = function (event, ...args) {
+    if (event === 'data' && Buffer.isBuffer(args[0])) {
+      clearTimeout(expire);
+      let text = pending + decoder.write(args[0]);
+      pending = '';
+      const open = text.indexOf(start);
+      if (open >= 0 && text.indexOf(end, open + start.length) < 0) {
+        if (text.length <= pasteLimit) pending = text.slice(open);
+        text = text.slice(0, open);
+      } else {
+        // A marker may itself be split by the PTY. Keep only its incomplete prefix.
+        for (let length = start.length - 1; length >= 2; length--) {
+          if (!text.endsWith(start.slice(0, length))) continue;
+          pending = text.slice(-length);
+          text = text.slice(0, -length);
+          break;
+        }
+      }
+      if (pending) expire = setTimeout(() => { pending = ''; }, 2_000).unref();
+      if (!text) return this.listenerCount(event) > 0;
+      args[0] = Buffer.from(text, 'utf8');
+    } else if (event === 'end') {
+      clearTimeout(expire);
+      const tail = pending ? '' : decoder.end();
+      pending = '';
+      if (tail) emit.call(this, 'data', Buffer.from(tail, 'utf8'));
+    }
+    return emit.call(this, event, ...args);
+  };
+}
+
 (() => {
   const dir = process.env.RIFFET_CURSOR_LIVE;
   const usageDir = process.env.RIFFET_CURSOR_USAGE;
@@ -501,5 +547,8 @@ function install(dir, usageDir) {
   const options = (process.env.NODE_OPTIONS ?? '').replace(/(?:^|\s)(?:--require|-r)[\s=](?:"[^"]*live-tap\.cjs"|\S*live-tap\.cjs)/g, '').trim();
   if (options) process.env.NODE_OPTIONS = options;
   else delete process.env.NODE_OPTIONS;
-  try { install(dir, usageDir); } catch { /* the CLI runs as it would without this module */ }
+  try {
+    keepStdinPasteTogether(process.stdin);
+    install(dir, usageDir);
+  } catch { /* the CLI runs as it would without this module */ }
 })();

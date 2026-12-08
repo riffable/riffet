@@ -2,7 +2,7 @@ import { AppError } from '../../errors.js';
 import { navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer, type SurfaceNavigationOptions,
   type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeStringFrame } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, cellWidth, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
@@ -51,6 +51,8 @@ const PASTE_CHIP = new RegExp(`^${CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.source}$
 const IMAGE_CHIP = /\[Image #\d+\]/g;
 const ATTACHMENT_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 
+const claudePasteText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+
 export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
   | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
 
@@ -62,8 +64,10 @@ function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: st
     if (!expected.startsWith(line, offset)) return undefined;
     offset += line.length;
     if (index === lines.length - 1) break;
-    if (expected[offset] === '\n') {
-      offset++;
+    let afterSpaces = offset;
+    while (expected[afterSpaces] === ' ') afterSpaces++;
+    if (expected[afterSpaces] === '\n') {
+      offset = afterSpaces + 1;
       continue;
     }
     const y = input.top + index;
@@ -195,17 +199,36 @@ export class ComposerDriver {
     const composer = reading.zones.composer;
     if (!composer) return 'composer_missing';
     if (reading.keyboard !== 'main_composer') return 'composer_keyboard';
-    if (reading.draft === 'ownedDraft' && shown !== before) return;
+    const clipped = claudeComposerClipped(composer);
+    const hidden = claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? '');
+    if (!hidden && !clipped && reading.draft === 'ownedDraft' && shown !== before) return;
     if (reading.draft === 'unknown') return 'draft_unreadable';
     if (!shown) return 'draft_empty';
     if (shown === before) return 'draft_unchanged';
     if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
-    const expected = text.replace(/\r\n/g, '\n');
+    const expected = claudePasteText(text);
     if (PASTE_CHIP.test(shown)) {
       const breaks = expected.split('\n').length - 1;
       const chipLines = / \+(\d+) lines?/.exec(shown);
       const matches = chipLines ? breaks > 0 && Number(chipLines[1]) === breaks : breaks === 0 && expected.length > 800;
       return matches ? undefined : 'paste_chip_mismatch';
+    }
+    if (hidden || clipped) {
+      const lines = shown.split('\n');
+      const firstLine = lines[0]!;
+      // The scrolled composer has a counted top edge. Match the whole visible suffix at
+      // the end caret, with enough preceding text to account for the hidden rows.
+      const endY = composer.input.bottom - 1;
+      const endX = composer.input.left + cellWidth(lines.at(-1)!);
+      const endCursor = frame.cursorVisible ? frame.cursorY === endY && frame.cursorX === endX
+        : frame.grid.cell(endX, endY)?.style.inverse;
+      if (!expected.includes('\n') && firstLine.length >= 16 && endCursor) {
+        for (let offset = expected.indexOf(firstLine, hidden); offset >= 0; offset = expected.indexOf(firstLine, offset + 1)) {
+          const remaining = expected.slice(offset);
+          if (wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining) return;
+        }
+      }
+      return 'wrapped_draft_mismatch';
     }
     if (wrappedDraftPrefix(frame.grid, composer, shown, expected) === expected) return;
     if (shown.search(IMAGE_CHIP) === -1) return 'wrapped_draft_mismatch';
@@ -213,7 +236,7 @@ export class ComposerDriver {
   }
 
   ownsDraft(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): boolean {
-    const expected = text.replace(/\r\n/g, '\n');
+    const expected = claudePasteText(text);
     return this.draftPrefix(frame, terminal, expected) === expected;
   }
 
@@ -221,6 +244,7 @@ export class ComposerDriver {
     const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
     const { draft, draftText, keyboard, zones: { composer } } = reading;
     if (keyboard !== 'main_composer') return undefined;
+    if (composer && (claudeComposerClipped(composer) || claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? ''))) return undefined;
     if (draft === 'ownedDraft') return text;
     if (draft === 'foreignDraft' && draftText && composer && !PASTE_CHIP.test(draftText) && draftText.search(IMAGE_CHIP) === -1) {
       return wrappedDraftPrefix(frame.grid, composer, draftText, text);
@@ -287,7 +311,7 @@ export class ComposerDriver {
     beforeWrite?: () => Promise<void>): Promise<TerminalSurfaceFrame | undefined> {
     const read = () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
     let frame = await read();
-    let owned = text.replace(/\r\n/g, '\n');
+    let owned = claudePasteText(text);
     if (!frame || this.draftPrefix(frame, terminal, owned) !== owned) return frame;
     for (let round = 0; round < MAX_WIPE_ROUNDS && frame; round += 1) {
       for (const [key, wait] of [['C-u', 50], ['C-k', 50], ['BSpace', 80]] as const) {

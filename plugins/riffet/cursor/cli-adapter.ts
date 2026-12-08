@@ -103,40 +103,59 @@ export function cursorPromptBarEmpty(screen: string): boolean {
   return bar !== undefined && CURSOR_PROMPT_EMPTY_LINE.test(bar);
 }
 
-/**
- * Whether the prompt bar still holds a prompt that was written into it.
- *
- * The bar keeps the placeholder — `→ Add a follow-up` — while nothing is pending, so text where the
- * placeholder belongs is text the CLI never took. Whitespace is ignored on both sides: the bar
- * re-wraps long drafts to the pane width and places continuation lines (such as attachment paths)
- * below the `→` row. A draft taller than the bar's few rows is scrolled to its end, so the visible
- * rows then show a later stretch of the prompt rather than its opening.
- */
-export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
-  const barLines = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
-  const prompt = text.replace(/\s+/g, '');
-  if (!barLines || !prompt) return false;
-  if (composerWriteBroken(barLines, text)) return false;
-  const firstShown = barLines[0]!.replace(/^\s*→/, '').replace(/\s+/g, '');
-  const fullShown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
-  if (fullShown === prompt) return true;
-  if (prompt.length >= PROMPT_BAR_PROMPT_CHARS && fullShown.includes(prompt.slice(0, PROMPT_BAR_PROMPT_CHARS))) return true;
-  if (firstShown.length >= PROMPT_BAR_PROMPT_CHARS && prompt.includes(firstShown)) return true;
-  if (barLines.slice(1).some(line => {
-    const compact = line.replace(/\s+/g, '');
-    return compact.length >= PROMPT_BAR_PROMPT_CHARS && prompt.includes(compact);
-  })) return true;
-  if (CURSOR_PASTED_TEXT_PLACEHOLDER_PATTERN.test(barLines.join('\n')) && (text.includes('\n') || text.length > 200)) {
-    return true;
-  }
-  if (CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(barLines.join('\n'))) {
-    const lines = text.split(/\r?\n/);
-    if (lines.some(line => ATTACHMENT_PATH_LINE.test(line))) {
-      const own = lines.filter(line => !ATTACHMENT_PATH_LINE.test(line)).join('').replace(/\s+/g, '').slice(0, PROMPT_BAR_PROMPT_CHARS);
-      return own.length === 0 || fullShown.includes(own);
-    }
+/** Cursor's visible text after its bracketed-paste Tab expansion and line-ending conversion. */
+const cursorPasteText = (text: string) => text.replace(/\r\n|\r/g, '\n').replace(/\t/g, '  ');
+
+function cursorDraftRows(bar: readonly string[]): string[] {
+  return [bar[0]!.replace(/^ *→ ?/, ''), ...bar.slice(1).map(line => line.replace(/^ {0,4}/, ''))];
+}
+
+function matchesCursorRows(rows: readonly string[], text: string): boolean {
+  let offset = 0;
+  for (const [index, line] of rows.entries()) {
+    if (!text.startsWith(line, offset)) return false;
+    offset += line.length;
+    if (index === rows.length - 1) return offset === text.length;
+    let afterSpaces = offset;
+    while (text[afterSpaces] === ' ') afterSpaces++;
+    if (text[afterSpaces] === '\n') offset = afterSpaces + 1;
+    else if (!text.startsWith(rows[index + 1]!, offset)) offset = afterSpaces;
   }
   return false;
+}
+
+/** Verify the full visible paste or every physical row of a six-row composer scrolled to its end. */
+export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
+  const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
+  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!) || composerWriteBroken(bar, text)) return false;
+  const expected = cursorPasteText(text);
+  const visible = cursorDraftRows(bar);
+  const normalized = expected.split('\n').map(line => line.trimEnd());
+  const lines = [...visible];
+  while (lines.length > 1 && !lines[0]) lines.shift(); // Cursor can retain unused viewport rows above a short paste.
+  if (lines.join('\n') === normalized.join('\n')) return true;
+  if (matchesCursorRows(lines, expected.trimEnd())) return true;
+  if (bar.length === 6) {
+    if (normalized.length > bar.length && normalized.slice(-bar.length).join('\n') === visible.join('\n')) return true;
+    if (visible[0] && visible.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
+      for (let offset = expected.indexOf(visible[0], 1); offset >= 0; offset = expected.indexOf(visible[0], offset + 1)) {
+        if (matchesCursorRows(visible, expected.slice(offset).trimEnd())) return true;
+      }
+    }
+  }
+  const chip = /^\[Pasted text #\d+ \+(\d+) lines?\]$/i.exec(lines.join('\n'));
+  if (chip && (normalized.length > 1 || expected.length > CURSOR_PASTE_FOLD_CHARS)) {
+    return Number(chip[1]) === normalized.length;
+  }
+  if (CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(lines.join('\n'))) {
+    if (normalized.some(line => ATTACHMENT_PATH_LINE.test(line))) {
+      const own = normalized.filter(line => !ATTACHMENT_PATH_LINE.test(line)).join('').replace(/\s+/g, '');
+      return lines.join('').replace(/\s+/g, '').replace(/\[Image#\d+\]/g, '') === own;
+    }
+  }
+  // Older Cursor versions omit empty continuation rows next to rendered paths.
+  return normalized.some(line => ATTACHMENT_PATH_LINE.test(line))
+    && lines.join('') === normalized.join('');
 }
 
 /**

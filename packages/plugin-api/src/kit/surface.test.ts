@@ -240,7 +240,8 @@ describe('SurfaceTracker', () => {
   });
 
   it('uses continuous quiet time and rejects fresh revisions that the tracker has not observed', () => {
-    const tracker = new SurfaceTracker(profile);
+    // Without background tasks nothing but the foreground explains new output.
+    const tracker = new SurfaceTracker({ ...profile, background: () => 'none' });
     const prose = '  Continuously observed prose';
     const continuous = (time: number, quietMs: number, outputRevision = 1): TerminalSurfaceFrame => ({
       ...at(time, prose), coverage: 'continuous', quietMs, outputRevision, streamId: 'stream',
@@ -250,6 +251,21 @@ describe('SurfaceTracker', () => {
     expect(tracker.observe(continuous(4_000, 2_000)).foreground).toBe('ready');
     expect(tracker.readCurrent(continuous(4_100, 2_100)).foreground).toBe('ready');
     expect(tracker.readCurrent(continuous(4_200, 0, 2)).foreground).toBe('unknown');
+  });
+
+  it('keeps foreground unknown when the pane keeps repainting around unchanged prose', () => {
+    const tracker = new SurfaceTracker(profile);
+    const repainting = (time: number, prose = '  Final answer') => ({
+      ...at(time, prose), coverage: 'continuous' as const, quietMs: 300, outputRevision: time, streamId: 'stream',
+    });
+    tracker.observe(repainting(0));
+    expect(tracker.observe(repainting(2_000)).foreground).toBe('unknown');
+    expect(tracker.observe(repainting(4_000)).foreground).toBe('unknown');
+    expect(tracker.readCurrent(repainting(4_300)).foreground).toBe('unknown');
+    // The answer itself moving restarts the window.
+    expect(tracker.observe(repainting(4_600, '  Final answer grows')).foreground).toBe('busy');
+    expect(tracker.observe(repainting(6_000, '  Final answer grows')).foreground).toBe('unknown');
+    expect(tracker.observe(repainting(9_000, '  Final answer grows')).foreground).toBe('unknown');
   });
 
   it.each([

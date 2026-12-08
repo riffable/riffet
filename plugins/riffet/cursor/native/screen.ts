@@ -164,17 +164,42 @@ function tailRows(grid: CellGrid, end = grid.rows, count = 14): PaneRow[] {
   return tail.reverse();
 }
 
+/**
+ * A draft that starts with `/` swaps the footer for the CLI's command menu, the match the next
+ * Enter runs marked with an arrow:
+ *
+ *     → /summarize
+ *
+ *      → /summarize                Summarize the conversation to reduce context
+ *        /sdk                      Guide users building apps, scripts, CI pipelines, …
+ *
+ * The prompt bar is still the composer; without the footer the menu is what ends it.
+ */
+const SELECTED_COMMAND_ROW = /^ +→ +\/([\w:.-]+)(?: {2,}\S.*)?$/;
+const COMMAND_DRAFT = /^ *→ +(\/[\w:.-]+)(?: +.*)?$/;
+
+/** Find the highlighted command below its draft, including menus with only one result. */
+function commandMenu(tail: readonly string[]): number {
+  const selected = tail.findLastIndex(line => SELECTED_COMMAND_ROW.test(line));
+  if (selected < 1 || tail.slice(selected + 1).some(line => !/^ {4,}\//.test(line))) return -1;
+  const draft = COMMAND_DRAFT.exec(tail[selected - 1]!);
+  const item = SELECTED_COMMAND_ROW.exec(tail[selected]!);
+  return draft && item && `/${item[1]}`.startsWith(draft[1]!) ? selected : -1;
+}
+
 function layout(grid: CellGrid) {
   const tail = tailRows(grid);
   const lines = tail.map(row => row.text);
   const status = statusLine(lines);
   const exitArmed = EXIT_HINT.test(lines.at(-1) ?? '');
-  const afterComposer = exitArmed ? tail.length - 1 : status;
+  const menu = status < 0 && !exitArmed ? commandMenu(lines) : -1;
+  const afterComposer = exitArmed ? tail.length - 1 : menu >= 0 ? menu : status;
   const floor = Math.max(0, afterComposer - 6);
   const bar = afterComposer < 0 ? -1 : tail.slice(floor, afterComposer).findLastIndex(row => PROMPT_BAR.test(row.text));
   const prompt = bar < 0 ? undefined : tail[floor + bar];
   const subview = status < 0 && !exitArmed ? parseSubview(lines) : undefined;
-  return { tail, lines, status, afterComposer, prompt, exitArmed, subview };
+  const selectedCommand = menu >= 0 ? SELECTED_COMMAND_ROW.exec(lines[menu]!)?.[1] : undefined;
+  return { tail, lines, status, afterComposer, prompt, exitArmed, subview, selectedCommand };
 }
 
 function zone(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
@@ -247,6 +272,7 @@ export interface CursorSurface {
   readonly login: boolean;
   readonly feedback: boolean;
   readonly followUpTray: CursorFollowUpTray;
+  readonly selectedCommand?: string;
   /** Physical composer rows, used by Cursor's paste and attachment receipt checks. */
   readonly barLines?: string[];
 }
@@ -264,7 +290,7 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     || reading.reason === 'geometry_unknown' || reading.reason === 'stale_frame') {
     return { reading, state: { phase: 'attention', footer: false }, controls: { exitArmed: false, stoppable: false }, login: false, feedback: false, followUpTray: { kind: 'unknown' } };
   }
-  const { lines, status, exitArmed, subview, prompt } = layout(grid);
+  const { lines, status, exitArmed, subview, prompt, selectedCommand } = layout(grid);
   const { composer } = reading.zones;
   const feedback = lines.slice(-3).some(line => FEEDBACK_PROMPT.test(line));
   const login = status < 0 && lines.some(line => LOGIN_PROMPT.test(line));
@@ -289,7 +315,8 @@ export function inspectCursorSurface(frame: TerminalSurfaceFrame, tracker?: Surf
     if (permission) state.permission = permission;
     if (error) state.error = error;
   }
-  return { reading, state, controls, login, feedback, followUpTray, ...(barLines ? { barLines } : {}) };
+  return { reading, state, controls, login, feedback, followUpTray, ...(barLines ? { barLines } : {}),
+    ...(atComposer && selectedCommand ? { selectedCommand: `/${selectedCommand}` } : {}) };
 }
 
 export function cursorComposerEmpty(surface: CursorSurface): boolean {

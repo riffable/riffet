@@ -251,14 +251,18 @@ export class PaneInspector {
     const expectedCwd = await realpath(this.deps.store.getProject(session.projectId).cwd);
     if (!linked() || Date.now() >= deadline) return undefined;
 
-    await this.deps.runTmux(['has-session', '-t', terminalName(terminalId)], lookupStepTimeout(deadline));
-    if (Date.now() >= deadline) return undefined;
-    const panePid = await this.livePanePid(terminalId, lookupStepTimeout(deadline));
-    if (!panePid || Date.now() >= deadline) return undefined;
+    // Sample the target and its launch marker together. Under reconnect load the three separate
+    // tmux clients could time out individually before using the caller's lookup budget.
+    const pane = await this.deps.runTmux(['list-panes', '-t', terminalName(terminalId), '-F',
+      `#{pane_pid} #{pane_dead} #{${LAUNCH_MARKER_OPTION}}`], Math.max(1, deadline - Date.now())).catch(() => undefined);
+    if (!pane || Date.now() >= deadline || pane.trim().includes('\n')) return undefined;
+    const [pidValue, dead, value] = pane.trim().split(' ');
+    const panePid = Number(pidValue);
+    if (!Number.isSafeInteger(panePid) || panePid < 1 || dead !== '0') return undefined;
+    const marker = value && LAUNCH_MARKER.test(value) ? value : undefined;
     const pids = await this.paneProcessTree(panePid, deadline);
     if (!pids.length || Date.now() >= deadline) return undefined;
 
-    const marker = await this.readLaunchMarker(terminalId, lookupStepTimeout(deadline));
     const found: PaneProcess[] = [];
     for (const pid of pids) {
       if (Date.now() >= deadline) return undefined;
@@ -354,13 +358,6 @@ export class PaneInspector {
       }
     }
     return pending.some(pid => !seen.has(pid)) ? [] : [...seen];
-  }
-
-  private async readLaunchMarker(id: string, timeoutMs: number): Promise<string | undefined> {
-    try {
-      const value = (await this.deps.runTmux(['show-option', '-qv', '-t', terminalName(id), LAUNCH_MARKER_OPTION], timeoutMs)).trim();
-      return LAUNCH_MARKER.test(value) ? value : undefined;
-    } catch { return undefined; }
   }
 }
 

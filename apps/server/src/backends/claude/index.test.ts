@@ -1873,37 +1873,20 @@ describe('Claude sending into the composer', () => {
     }
   };
 
-  it('rechecks a cold send against growing and then settled unrecognized output', async () => {
+  it('sends a cold message into an empty composer under output the profile cannot name', async () => {
     const h = await makeHarness();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {
       await h.read();
       await vi.advanceTimersByTimeAsync(31_000);
-      const screen = (tail: string) => `❯ Previous prompt\n\n${tail}\n\n${IDLE_SCREEN.replace(`${IDLE_STATUS}\n\n`, '')}`;
-      const show = (tail: string) => {
-        const frame = screen(tail);
-        h.control.screens = [frame];
-        h.terminals.screens.set(h.savedTerminalId, frame);
-      };
-      show('An unrecognized line');
+      const frame = `❯ Previous prompt\n\nAn unrecognized line\n\n${IDLE_SCREEN.replace(`${IDLE_STATUS}\n\n`, '')}`;
+      h.control.screens = [frame];
+      h.terminals.screens.set(h.savedTerminalId, frame);
+      // No turn is open and the composer is empty: what the prose above it means does not decide the send.
       const send = request(h, prompt);
-      await expect(h.adapter.send(h.host, send)).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
-      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
-      expect(h.control.pastes).toEqual([]);
       queue(h, send);
       await vi.advanceTimersByTimeAsync(750);
-
-      show('An unrecognized line that is still growing.');
-      await vi.advanceTimersByTimeAsync(750);
-      expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
-      expect(h.control.keys).toEqual([]);
-
-      const heard = h.listen();
-      await vi.advanceTimersByTimeAsync(1_500);
-      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
-      await vi.advanceTimersByTimeAsync(750);
       expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
-      expect(heard).toContainEqual(expect.objectContaining({ type: 'status', recheckDelivery: true }));
       await expect(h.adapter.send(h.host, send)).resolves.toBeUndefined();
       expect(h.control.pastes).toEqual([prompt]);
       expect(h.control.keys).toEqual([['Enter']]);
@@ -1911,13 +1894,13 @@ describe('Claude sending into the composer', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('gives an ambiguous empty composer time to settle before warning about the queue', async () => {
+  it('does not hold the queue at an empty composer under a reply without a summary, however busy the pane', async () => {
     const h = await makeHarness();
     await h.read();
     const raw = IDLE_SCREEN.replace(IDLE_STATUS, '⏺ A reply without a summary');
     h.terminals.screens.set(h.savedTerminalId, raw);
     let frameId = 0;
-    let quietMs = 0;
+    const quietMs = 0;
     h.host.terminal.surfaceFrame = async id => ({ ...surfaceFrameFromString(raw, {
       terminalId: id, paneId: '%7', epoch: 1, frameId: ++frameId, capturedAt: Date.now(),
       cursorVisible: true, cursorX: 2, cursorY: 3, styleAvailable: true,
@@ -1927,19 +1910,13 @@ describe('Claude sending into the composer', () => {
     const status = () => h.adapter.status(h.host, h.getSession());
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      await runtime.refreshScreenState();
-      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
-      expect(status().notice).toBeUndefined();
-      vi.setSystemTime(Date.now() + 2_250);
-      await runtime.refreshScreenState();
-      expect(status().notice).toBeUndefined();
-      vi.setSystemTime(Date.now() + 750);
-      await runtime.refreshScreenState();
-      expect(status().notice).toMatch(/queued.*input prompt/);
-      quietMs = 3_000;
-      await runtime.refreshScreenState();
-      expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
-      expect(status().notice).toBeUndefined();
+      // The pane never goes quiet (background rows repaint every second); the send does not depend on it.
+      for (const elapsed of [0, 2_250, 9_000]) {
+        vi.setSystemTime(Date.now() + elapsed);
+        await runtime.refreshScreenState();
+        expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
+        expect(status().notice).toBeUndefined();
+      }
     } finally { vi.useRealTimers(); }
   });
 

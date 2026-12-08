@@ -139,7 +139,7 @@
         "bg-stop-single-and-multi": { "status": "pass" },
         "bg-shell-stop": { "status": "pass", "note": "activities=1" },
         "slash-compact": { "status": "not-applicable", "note": "backend does not expose compactCommand" },
-        "slash-clear": { "status": "not-applicable", "note": "backend does not declare startsNewTopic / /clear" },
+        "slash-clear": { "status": "pass", "note": "standing member /new isolates the next topic" },
         "configure-idle": { "status": "pass", "note": "switched=approval" },
         "configure-while-bg": { "status": "pass" },
         "restart-idle": { "status": "pass" },

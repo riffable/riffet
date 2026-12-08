@@ -83,22 +83,16 @@ describe('reading whether the cursor prompt bar still holds a written prompt', (
     expect(cursorComposerHoldsPrompt(running, prompt)).toBe(false);
   });
 
-  it('matches on the opening characters, so a bar that wrapped still counts', () => {
-    // A narrow pane shows the first line of the draft and wraps the rest below it.
-    expect(cursorComposerHoldsPrompt(pane(`  → ${prompt.slice(0, 20)}`), prompt)).toBe(true);
+  it('requires the whole draft when the visible composer is shorter than six rows', () => {
+    expect(cursorComposerHoldsPrompt(pane(`  → ${prompt.slice(0, 20)}`), prompt)).toBe(false);
   });
 
   it('sees a draft taller than the bar, which the CLI scrolls to its end', () => {
-    // cursor-agent 2026.10.01 at 182 columns: the bar keeps four rows of a long draft, the last ones.
-    const draft = [
-      '1 发起运行，修改为 发起，搜索修改为图标入口即可。',
-      '2 图一的卡片太素了，表格头加个背景也好啊，太素了可读性就差。',
-      '3 在性能优化中，问题是什么，解法是什么，好好呈现 trace 或者代码逻辑，他就是主题呢？比如你的解法，是不是可以把代码前后 diff，把方案展示出来呢',
-      '',
-      '/var/folders/probe/image.png',
-    ].join('\n');
-    const bar = ['  → 或者代码逻辑，他就是主题呢？比如你的解法，是不是可以把代码前后 diff，把方案展示出来呢', '    /var/folders/probe/image.png'].join('\n');
-    expect(cursorComposerHoldsPrompt(pane(bar), draft)).toBe(true);
+    const tail = ['@mention', '> quote', '- item', '───', '全角标点：，。', 'LONG_PASTE_END'];
+    const draft = ['Draft opening', 'Second line', ...tail].join('\n');
+    const bar = tail.map((line, index) => `${index ? '    ' : '  → '}${line}`);
+    expect(cursorComposerHoldsPrompt(bar, draft)).toBe(true);
+    expect(cursorComposerHoldsPrompt(bar, `${draft} missing tail`)).toBe(false);
     expect(cursorComposerHoldsPrompt(pane('  → Add a follow-up'), draft)).toBe(false);
   });
 

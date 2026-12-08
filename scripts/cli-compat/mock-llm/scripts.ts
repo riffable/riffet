@@ -363,6 +363,8 @@ export function registerTckScripts(
       return replyText(`TCK_MULTILINE_OK lines=${lines.length} hasRule=${hasRule} tail=${lastLine}`);
     }),
 
+    routeByTag('[TCK:long-paste]', () => replyText('TCK_LONG_PASTE_OK'), { priority: 9 }),
+
     // 4. Image attachment audit
     routeByTag('[TCK:image-attachment]', (req) => {
       if (!req.hasImage && (argProfile === 'claude' || argProfile === 'cursor') && !hasToolResultForCurrentTurn(req)) {
@@ -666,6 +668,18 @@ export function registerTckScripts(
       }
       return replyToolCall(subagentCall(req, tools, argProfile, `tck_sub_bg_${req.id}`, 'background_worker',
         '[TCK:subagent-worker] bg=1 run background task', true));
+    }),
+
+    routeByTag('[TCK:bg-send-after-prose]', (req) => {
+      if (hasToolResultForCurrentTurn(req)) {
+        return replyText('The workers are gathering examples in the background.\n\nThe first set is ready for review.\n\nI can take the next request now.');
+      }
+      return replyToolCall([
+        ...[1, 2].map(worker => subagentCall(req, tools, argProfile, `tck_prose_worker_${req.id}_${worker}`,
+          `Prose worker ${worker}`, `[TCK:subagent-worker] bg=1 prose worker=${worker}`, true)),
+        ...[1, 2].map(shell => buildBashToolCall(req, tools, argProfile,
+          `tck_prose_shell_${req.id}_${shell}`, 'sleep 120', { description: `Prose shell ${shell}`, runInBackground: true })),
+      ]);
     }),
 
     // 14c. A turn the Cursor CLI starts itself when a background task ends: it asks the model to report the result.

@@ -80,7 +80,7 @@ export class ClaudeSurfaceObservation {
     if (!changed && blocked !== 'composer_draft' && blocked !== 'surface_unknown' && background !== 'unknown') return;
     if (changed && !decision.allow && this.deps.hasQueuedRun()) this.logSurface('send', decision);
     if (changed && decision.allow) this.surfaceDecisions.delete('send');
-    const reopened = changed && keyboard === 'main_composer' && foreground === 'ready' && !draft
+    const reopened = changed && decision.allow && !decision.defer
       && !this.sendSurfaceAdmission(previous).allow;
     this.deps.setStatus(this.deps.status(), reopened && this.deps.hasQueuedRun(), changed);
   }

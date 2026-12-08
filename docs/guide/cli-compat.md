@@ -96,16 +96,22 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 `cli-sigkill-recovery` 在流式回答期间杀掉 CLI。若投递已确认，检查后继回合只执行一次。若投递仍是 `uncertain`，检查原消息没有重发、后继消息留在队列。状态检查允许继续时，按已核对的队列确认并等待完成。仍无法安全继续时，检查服务拒绝放行，且用户可撤回排队消息。
 
+`long-paste` 在 80 和 101 列验证折行、折叠、约 32 KB 和 100 KB 的多行输入、Tab 缩进、混合字符及长文带图片。预期文本先按 HTTP 入口裁掉首尾空白，再应用后端 spec 中的 `pasteNormalization`。假 LLM 请求的 UTF-8 字节逐一比对。报告记录长度、哈希、首尾匹配、第一处差异、时间线用户行、终端草稿和受理到 `input_sent` 的耗时。
+
+`paste-boundaries` 在 Claude、Cursor 和 Antigravity 上扫描 80/101 列、24/40 行的折行、折叠和可视区边界。改投递、停止、读屏代码后，`pnpm verify` 会在本机已安装的真实 CLI 上重跑这组场景。Cursor 的 `restart-idle` 会新开同一会话的 `--resume` 进程，通过延迟 PTY 写入验证空框轮询期间没有按 Enter。
+
+`bg-send-after-prose` 在 Claude Code 的默认和全屏渲染下分别验证 173×42、80×42。沙盒关闭 `showTurnDuration`，让普通正文直接留在空输入框上方。两个后台 Agent 和两个后台命令保持运行，检查主回合已结束且任务行仍在重画。下一条消息须在受理后 10 秒内写入，期间不能提示打开终端，完成后时间线须只有一条对应用户行。全屏 173×42 还验证两种顺序。一是已有前台回合时，门控释放前不粘贴。二是在投递栅栏和粘贴之间启动终端回合，保留草稿等旧回合结束再提交。两种顺序最后各有一条模型请求和一条用户行。
+
 **场景矩阵（8 大类 + 4 条全局不变量）**：
 
 | 类别 | 场景 ID | 验证内容与关键断言 |
 |---|---|---|
 | 1. 探测与生命周期 | `probe-basic`、`probe-timeout-recovery`、`prewarm-hit-miss` | `--version` 与目录可用；忽略 `SIGTERM` 的假启动器在时限内回收子进程组并重试一次；预热命中与参数变更冷启动 |
-| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
+| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`long-paste`、`paste-boundaries`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、长输入完整送达、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
 | 3. 工具与审批闭环 | `tool-read-bash`、`tool-parallel-ooo`、`tool-malformed-recovery`、`approval-deny`、`approval-allow`、`approval-cancel`、`question-answer`、`mode-switch` | 实时输出与 `runId` 一致；后发先至多工具不误触发 lane rebuild；畸形工具参数可恢复；**磁盘真实校验**（拒绝与审批中取消均不创建文件，允许后文件落盘）；提问选项与自由文本回传模型 |
 | 4. Steer、排队与打断 | `steer-valid`、`steer-stale`、`busy-queue`、`shared-root-no-takeover`、`interrupt-before-first-token`、`interrupt-mid-stream`、`interrupt-during-tool`、`interrupt-and-send` | Barrier 精确卡点；排队消息准确派发一次；Antigravity 一个会话回合进行中时，同一数据根上启动的第二个会话不接管它（不出现 `Resuming N conversation(s) interrupted by server restart`，原回合正常结束）；首字前打断不留孤立占位回复；停止实际发出控制键/RPC 且后续可续聊；区分 `supportsTargetedStop` 真/假契约 |
-| 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |
-| 6. 斜杠、压缩与动态配置 | `slash-compact`、`slash-clear`、`configure-idle`、`configure-while-bg` | `/compact` 保留指令、`/clear` 后请求审计无旧话题；后台运行时切配置触发 `configPending` 与 `runtimeControl` 并可应用 |
+| 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-send-after-prose`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |
+| 6. 斜杠、压缩与动态配置 | `slash-compact`、`slash-clear`、`configure-idle`、`configure-while-bg` | `/compact` 保留指令。普通会话的 `/clear` 或常驻成员主会话的 `/new` 隔离旧话题。后台运行时切配置触发 `configPending` 与 `runtimeControl` 并可应用。 |
 | 7. 重启、故障与跨版本 | `restart-idle`、`restart-mid-turn`、`cli-sigkill-recovery`、`stream-disconnect`、`http-error-recovery`、`cross-version-resume` | 持久目录停服保留终端并接管；运行中重启不丢结局且 Sync v3 `seq`/`generation` 不变；真 TCP 断流后草稿保留/转正；**旧版建会话 → 新版续聊** 保留 `nativeSessionId` 与历史条目 ID |
 | 8. 扩展、MCP 与辅助对话 | `skills-discovery`、`mcp-tools-audit`、`side-chat` | 项目技能同时出现在扩展页与斜杠菜单。Claude 项目夹具放在 `.claude/skills`，Pi 菜单项为 command 类型的 `skill:compat-skill`；假 LLM 审计 MCP 工具挂载与裁剪；`streamDiscussion` 流式问答与取消 |
 

@@ -153,6 +153,11 @@ const COMPOSER_RULE_PATTERN = /^[^\S\n]*[─━]{3,}[^\S\n]*$/;
  * rule characters, so a line of prose that merely starts with dashes is not taken for it.
  */
 const COMPOSER_TOP_PATTERN = /^[^\S\n]*(?:[─━]{3,}(?:[^\S\n]+\S[^\n]*?[^\S\n]+[─━]+)?|[─━]+[^\S\n]+↯[^\S\n]+[─━]+)[^\S\n]*$/;
+const COMPOSER_SCROLL_TOP = /^\s*[─━]+ ↑ ([1-9]\d*) more [─━]+\s*$/;
+
+export function claudeComposerHiddenRows(line: string): number {
+  return Number(COMPOSER_SCROLL_TOP.exec(line)?.[1] ?? 0);
+}
 
 /** Terminal columns a line occupies: East Asian wide and fullwidth characters take two. */
 export function cellWidth(line: string): number {
@@ -181,7 +186,7 @@ function boxedBounds(rows: number, rowText: ScreenRows, width: (y: number) => nu
     const slack = COMPOSER_RULE_PATTERN.test(line) ? 0 : 2;
     if (Math.abs(width(top) - bottomWidth) > slack) continue;
     // The closest matching rule ends the search, including when a later panel has replaced the composer.
-    if (bottom - top < 2 || !/^[^\S\n]*[❯>!]/.test(rowText(top + 1) ?? '')) return undefined;
+    if (bottom - top < 2 || (!claudeComposerHiddenRows(line) && !/^[^\S\n]*[❯>!]/.test(rowText(top + 1) ?? ''))) return undefined;
     return { top, bottom };
   }
   return undefined;
@@ -236,6 +241,14 @@ function locateBoxedComposer(grid: CellGrid): SurfaceComposer | undefined {
   const left = firstContentColumn(grid, bounds.bottom);
   const right = endContentColumn(grid, bounds.bottom);
   if (firstContentColumn(grid, bounds.top) !== left || endContentColumn(grid, bounds.top) !== right) return undefined;
+  if (claudeComposerHiddenRows(grid.rowText(bounds.top) ?? '')) {
+    const inputLeft = left + 2;
+    for (let y = bounds.top + 1; y < bounds.bottom; y++) {
+      if (firstContentColumn(grid, y) < inputLeft || endContentColumn(grid, y) > right) return undefined;
+    }
+    return { ...bounds, bottom: bounds.bottom + 1, left, right,
+      input: { top: bounds.top + 1, bottom: bounds.bottom, left: inputLeft, right } };
+  }
   return composerGeometry(grid, bounds.top, bounds.bottom + 1, bounds.top + 1, bounds.bottom, left, right);
 }
 
@@ -245,8 +258,30 @@ function lastContentRow(grid: CellGrid, end = grid.rows): number {
   return y;
 }
 
+/** A full-screen draft can push the top rule and prompt glyph beyond the captured viewport. */
+function locateClippedComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const footer = lastContentRow(grid);
+  const bottom = footer - 1;
+  if (bottom < grid.rows - 4 || !COMPOSER_RULE_PATTERN.test(grid.rowText(bottom) ?? '')
+    || endContentColumn(grid, bottom) !== grid.cols || firstContentColumn(grid, bottom) !== 0) return;
+  const hint = grid.rowText(footer) ?? '';
+  if (!/\(shift\+tab to cycle\)|\? for shortcuts/.test(hint) && !CLAUDE_EFFORT_BADGE_PATTERN.test(hint)) return;
+  const topPrompt = /^[❯>][^\S\n]/.test(grid.rowText(0) ?? '');
+  for (let y = topPrompt ? 1 : 0; y < bottom - 1; y++) {
+    if (firstContentColumn(grid, y) !== 2 || endContentColumn(grid, y) < grid.cols - 3) return;
+  }
+  if (topPrompt) return composerGeometry(grid, 0, bottom + 1, 0, bottom, 0, grid.cols);
+  if (firstContentColumn(grid, bottom - 1) !== 2) return;
+  return { left: 0, right: grid.cols, top: 0, bottom: bottom + 1,
+    input: { left: 2, right: grid.cols, top: 0, bottom } };
+}
+
+export function claudeComposerClipped(composer: SurfaceComposer): boolean {
+  return composer.top === 0 && composer.input.top === 0 && composer.input.bottom < composer.bottom && !composer.hint;
+}
+
 function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
-  const boxed = locateBoxedComposer(grid);
+  const boxed = locateBoxedComposer(grid) ?? locateClippedComposer(grid);
   if (boxed) return boxed;
   const y = lastContentRow(grid);
   if (!/^[❯>!]$/.test(grid.rowText(y)?.trim() ?? '')) return undefined;
@@ -331,11 +366,11 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
     const prompt = grid.rowText(composer.input.top) ?? '';
     if (controls.footerFocused) return 'footer';
     if (controls.subagent) return 'subagent_composer';
-    if (/^\s*!/.test(prompt)) return 'terminal_blocker';
+    if (!claudeComposerClipped(composer) && !claudeComposerHiddenRows(grid.rowText(composer.top) ?? '') && /^\s*!/.test(prompt)) return 'terminal_blocker';
     return undefined;
   },
   foreground(grid, { composer, status, footer }) {
-    if (!composer || composer.top === composer.input.top) return 'unknown'; // Bare launch prompt without a box.
+    if (!composer || composer.input.bottom === composer.bottom) return 'unknown'; // Bare launch prompt without a box.
     const row = (y: number) => statusRow(grid, y, status?.right);
     const tail = row((status?.bottom ?? 0) - 1);
     if (CLAUDE_SPINNER_LINE_PATTERN.test(tail) || CLAUDE_API_RETRY_LINE_PATTERN.test(tail) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(tail)
@@ -362,7 +397,7 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
     return 'ambiguous';
   },
   background(grid, { composer, footer, overlay }) {
-    if (overlay || !composer || composer.top === composer.input.top) return 'unknown';
+    if (overlay || !composer || composer.input.bottom === composer.bottom) return 'unknown';
     const controls = claudeComposerControls(grid, composer.input.top, footer);
     if (controls.tasksShown || (controls.agents.some(row => row.name === 'main') && controls.agents.some(row => row.name !== 'main'))) return 'present';
     const visible = rowRange(grid, footer).some(line => line.trim() && !CLAUDE_TMUX_NOTICE_PATTERN.test(line) && !CLAUDE_EFFORT_BADGE_PATTERN.test(line));

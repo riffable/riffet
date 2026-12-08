@@ -10,6 +10,7 @@ export const sha = (text: string) => createHash('sha256').update(text).digest('h
 
 const RULE = /^[─━]{8,}[ \t]*$/;
 const PROMPT = /^ *> ?/;
+const HIDDEN_ROWS = /^↑ ([1-9]\d*) more lines?$/;
 const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
@@ -223,19 +224,54 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
   };
 }
 
+/** Each captured row omits blank cells at its right edge, including a word-wrap separator. */
+function matchesVisibleRows(rows: readonly string[], text: string): boolean {
+  let offset = 0;
+  for (const [index, line] of rows.entries()) {
+    if (!text.startsWith(line, offset)) return false;
+    offset += line.length;
+    if (index === rows.length - 1) return offset === text.length;
+    let afterSpaces = offset;
+    while (text[afterSpaces] === ' ') afterSpaces++;
+    if (text[afterSpaces] === '\n') offset = afterSpaces + 1;
+    else if (!text.startsWith(rows[index + 1]!, offset)) offset = afterSpaces;
+  }
+  return false;
+}
+
 /**
  * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
  * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
  * still carries the full text, which `receipts` matches afterwards.
  */
-export const composerHolds = (composer: string, text: string, hasImages = false): boolean => {
-  if (compact(composer) === compact(text)) return true;
-  const rendered = (hasImages ? withoutImageMarks(composer) : composer).trim();
-  if (hasImages && compact(rendered) === compact(text)) return true;
-  const match = PASTE_CHIP.exec(rendered);
-  if (!match) return false;
-  const lines = text.split(/\r?\n/).length;
-  return match[1] ? [lines, lines - 1].includes(Number(match[1])) : [text.length, [...text].length].includes(Number(match[2]));
+export const composerHolds = (composer: string, text: string, hasImages = false,
+  binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }): boolean => {
+  const rendered = hasImages ? withoutImageMarks(composer) : composer;
+  const chip = PASTE_CHIP.exec(rendered);
+  if (chip) {
+    const lines = text.split(/\r?\n/).length;
+    return chip[1] ? Number(chip[1]) === lines : [text.length, [...text].length].includes(Number(chip[2]));
+  }
+  const expected = text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+  const visible = rendered.split('\n');
+  if (matchesVisibleRows(visible, expected.trimEnd())) return true;
+  const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
+  if (hidden && binding) {
+    const { frame, reading: { zones: { composer: zone } } } = binding;
+    if (!frame?.cursorVisible || !zone || frame.cursorY !== zone.input.bottom - 1) return false;
+    for (let x = frame.cursorX; x < zone.input.right; x++) {
+      const cell = frame.grid.cell(x, frame.cursorY);
+      if (cell?.continuation || cell?.char.trim()) return false;
+    }
+    // Agy renders the count above a tail viewport whose height is half the pane.
+    const tail = visible.slice(1);
+    const skipped = Number(hidden[1]);
+    if (tail.length !== Math.floor(frame.rows / 2) || tail[0]!.length < 16 || expected.includes('\n')) return false;
+    for (let offset = expected.indexOf(tail[0]!, skipped); offset >= 0; offset = expected.indexOf(tail[0]!, offset + 1)) {
+      if (matchesVisibleRows(tail, expected.slice(offset))) return true;
+    }
+  }
+  return false;
 };
 
 /**

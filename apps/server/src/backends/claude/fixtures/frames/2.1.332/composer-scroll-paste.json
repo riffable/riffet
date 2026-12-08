@@ -1,0 +1,48 @@
+{
+  "cliVersion": "2.1.332",
+  "scenario": "composer-scroll-paste",
+  "frames": [
+    {
+      "number": 1,
+      "elapsedMs": 0,
+      "cols": 101,
+      "rows": 24,
+      "cursorX": 16,
+      "cursorY": 20,
+      "cursorVisible": true,
+      "alternateScreen": true,
+      "paneInMode": false,
+      "paneDead": false,
+      "coverage": "continuous",
+      "outputRevision": 146,
+      "quietMs": 5052,
+      "lastOutputMs": -5052,
+      "rawLines": [
+        "",
+        " ▐▛███▛█   Claude Code v2.1.332                   ",
+        "▝▜██████▀  claude-mock-4 · API Usage Billing      ",
+        " ▝▝   ▝▝   synthetic project    ",
+        "",
+        "⚠ Model \"claude-mock-4\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or  ",
+        "  see the docs           ",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "                                                                                   ● high · /effort  ",
+        "─── ↑ 1 more ────────────────────────────────────────────────────────────────────────────────────────",
+        "  abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ1  ",
+        "  23abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXY  ",
+        "  Z123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abc  ",
+        "  XYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123a  ",
+        "  bcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ12  ",
+        "  3abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123a                ",
+        "  LONG_PASTE_END                                  ",
+        "─────────────────────────────────────────────────────────────────────────────────────────────────────",
+        "",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)                                                               "
+      ]
+    }
+  ]
+}

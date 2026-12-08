@@ -32,6 +32,7 @@ const dialog = (background: Axes['background'] = 'unknown'): Axes =>
   ({ keyboard: 'dialog', foreground: 'unknown', background, draft: 'unknown' });
 const fixtureAttachment = `/tmp/${'x'.repeat(43)}/riffet-attachments/${'a'.repeat(36)}/red-square.png`;
 const fixtureWideText = '这个会话的示例消息，包含一行中文和一张图片，请回复一个字就结束。'.repeat(4).slice(0, 99);
+const fixtureScrollText = `[TCK:long-paste] ${'abcXYZ123'.repeat(64).slice(0, 568)} LONG_PASTE_END`;
 
 // Expectations describe the visible TUI and the mock turn boundary. A running shell remains visible
 // in its panel, and Claude's explicit interruption notice marks the old foreground turn as stopped.
@@ -57,6 +58,9 @@ const expected: Record<string, Record<string, ExpectedFrame[]>> = {
     'composer-hardware-cursor': [{ axes: main('ready', 'placeholder') }],
     'composer-paste-single': [{ axes: main('ready', 'foreignDraft') }],
     'composer-paste-multi': [{ axes: main('ready', 'foreignDraft') }],
+    'composer-rule-offscreen': [{ axes: main('ready', 'foreignDraft'), expectedPaste: '[TCK:long-paste]' + '字'.repeat(767) + 'LONG_PASTE_113' }],
+    'composer-viewport-clipped': [{ axes: main('ready', 'foreignDraft'), expectedPaste: '字'.repeat(798) + '末' }],
+    'composer-scroll-paste': [{ axes: main('ready', 'foreignDraft'), expectedPaste: fixtureScrollText }],
     'composer-wrap-wide-with-attachment': [{ axes: main('ready', 'foreignDraft'), expectedPaste: `${fixtureWideText}\n\n${fixtureAttachment}` }],
     'composer-wrap-attachment-path': [{ axes: main('ready', 'foreignDraft'), expectedPaste: `Reply OK.\n\n${fixtureAttachment}` }],
     spinner: [busy, busy, busy],

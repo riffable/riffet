@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { decodeSurfaceGrid, navigateSurface, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { cursorComposerHoldsPrompt } from '../cli-adapter.js';
 import { inspectCursorSurface } from './screen.js';
 import { cursorSteerComposerReady, cursorSteerDraftRemainder, cursorSteerWithdrawalGraph, cursorTerminalSteerIdle, dryRunCursorSteer } from './steer-surface.js';
 
@@ -40,6 +41,30 @@ const itemText = (frame: TerminalSurfaceFrame) => {
   if (tray.kind !== 'present' || !tray.items[0]) throw new Error('Fixture has no follow-up item');
   return tray.items[0].text;
 };
+
+test('checks the visible tail of a 600-character pasting draft in the Cursor recording', () => {
+  const draft = `[TCK:long-paste] ${'abcXYZ123'.repeat(64).slice(0, 568)} LONG_PASTE_END`;
+  const surface = inspectCursorSurface(replay(recording('long-paste-80'), 0));
+  expect(surface.reading.keyboard).toBe('main_composer');
+  expect(surface.reading.draftText).not.toContain('[TCK:long-paste]');
+  expect(cursorComposerHoldsPrompt(surface.barLines!, draft)).toBe(true);
+  expect(cursorComposerHoldsPrompt(surface.barLines!, `${draft} missing tail`)).toBe(false);
+});
+
+test('keeps blank physical rows in the scrolled paste viewport', () => {
+  const draft = 'head' + '\n'.repeat(6) + 'long-enough-tail-for-matching';
+  const surface = inspectCursorSurface(replay(recording('paste-blank-rows'), 0));
+  expect(surface.barLines).toHaveLength(6);
+  expect(cursorComposerHoldsPrompt(surface.barLines!, draft)).toBe(true);
+  expect(cursorComposerHoldsPrompt(surface.barLines!, draft.replace('\n\n', '\nanything\n'))).toBe(false);
+});
+
+test('reads /clear above a menu containing a command with argument hints', () => {
+  const surface = inspectCursorSurface(replay(recording('slash-clear-draft'), 0));
+  expect(surface.state.footer).toBe(false);
+  expect(surface.reading.draftText).toBe('/clear');
+  expect(cursorComposerHoldsPrompt(surface.barLines!, '/clear')).toBe(true);
+});
 
 describe('Cursor steer surface recordings', () => {
   test('reads the empty composer, staged draft, wrapped queued item and cleared tray in order', () => {

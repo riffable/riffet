@@ -36,6 +36,8 @@ export const TCK_SCENARIO_IDS = [
   'basic-turn',
   'multi-turn',
   'multiline-boundary',
+  'long-paste',
+  'paste-boundaries',
   'image-attachment',
   'rich-stream',
   // 3. 工具与审批闭环
@@ -59,6 +61,7 @@ export const TCK_SCENARIO_IDS = [
   // 5. Subagent 与后台任务
   'subagent-sync',
   'subagent-bg-unblocked',
+  'bg-send-after-prose',
   'bg-stop-single-and-multi',
   'bg-shell-stop',
   // 6. 斜杠、压缩与动态配置

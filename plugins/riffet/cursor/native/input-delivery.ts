@@ -7,8 +7,7 @@ import type { Watch } from './watch.js';
 
 /**
  * How long the prompt bar is polled for a written prompt. Right after a cold `--resume`, cursor-agent
- * can block its event loop for ~1–1.5 s. Wait for the paste to paint before pressing Enter. After the
- * deadline, the one compatibility press still requires a freshly verified empty composer.
+ * can block its event loop for ~1–1.5 s. Wait for the paste to paint before pressing Enter.
  */
 const CURSOR_SUBMIT_VISIBLE_MS = 3_000;
 /** How long `clearComposerInput` waits for a Ctrl+U/Ctrl+K edit key to visibly take effect on a non-empty bar. */
@@ -28,9 +27,6 @@ const CURSOR_SUBMIT_RECHECK_MS = 200;
  */
 const CURSOR_SUBMIT_RECEIPT_RECHECK_MS = 2_000;
 const CURSOR_SUBMIT_RECEIPT_MS = 12_000;
-/** A write the bar never showed before the first Enter is watched closer and shorter: it either shows up soon or was taken. */
-const CURSOR_SUBMIT_UNSEEN_RECHECK_MS = 500;
-const CURSOR_SUBMIT_UNSEEN_MS = 3_000;
 /** How many extra Enters one written prompt may cost while the bar keeps holding it. */
 const CURSOR_SUBMIT_RESEND_LIMIT = 3;
 /**
@@ -43,6 +39,14 @@ const CURSOR_PASTE_RETRY_MS = 1_500;
 const CURSOR_DISCARD_PRESS_LIMIT = 80;
 
 type ReadControlSurface = () => Promise<CursorSurface | undefined>;
+
+function canSubmitDraft(surface: CursorSurface | undefined, text: string): boolean {
+  if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) return false;
+  if (!text) return true;
+  if (!cursorComposerHoldsPrompt(surface.barLines, text)) return false;
+  // The draft can paint before the native command menu replaces the footer.
+  return text !== '/summarize' && text !== '/clear' || surface.selectedCommand === text;
+}
 
 /**
  * Write, then submit: `paste(text, true)` presses Enter 80 ms after the bytes, and a press that
@@ -60,12 +64,8 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
     if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input could not be verified; the message was not submitted', 409);
     }
-    if (!cursorComposerWriteBroken(surface.barLines, text)) {
-      if (!shown && !cursorComposerEmpty(surface)) {
-        throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input could not be verified; the message was not submitted', 409);
-      }
-      return await submitPaste(control, read, text, shown);
-    }
+    if (shown) return await submitPaste(control, read, text);
+    if (cursorComposerEmpty(surface)) throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not show the pasted message', 409);
     const draft = surface.reading.draftText?.replace(/\s+/g, '');
     const prompt = text.replace(/\s+/g, '');
     // The paste began at an empty, leased composer. Reclaim a visible fragment only when it
@@ -73,10 +73,12 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
     if (!draft || (!prompt.includes(draft) && !/^\[Pastedtext#\d+\+\d+lines?\]$/i.test(draft))) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input changed; the message was not submitted', 409);
     }
-    const after = await discardComposerDraft(control, read, draft);
+    const broken = cursorComposerWriteBroken(surface.barLines, text);
+    const after = await discardComposerDraft(control, read, broken ? draft : prompt);
     // A CLI that left idle ran something on its own (a stray line break in the bytes it got): sent, but not as written.
     if (after === 'left-idle') throw new AppError('NATIVE_INPUT_PARTIAL', 'The CLI started a turn from part of the message', 409);
-    if (after === 'stuck' || attempt >= CURSOR_PASTE_ATTEMPTS) {
+    if (after === 'stuck') throw new AppError('NATIVE_INPUT_PARTIAL', 'Cursor still holds an unverified draft; the message was not submitted', 409);
+    if (!broken || attempt >= CURSOR_PASTE_ATTEMPTS) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI did not receive the whole message; it was not sent', 409);
     }
     await new Promise(resolve => setTimeout(resolve, CURSOR_PASTE_RETRY_MS * attempt));
@@ -115,28 +117,25 @@ async function discardComposerDraft(control: AgentTerminalControl, read: ReadCon
  * never took stays there. `CURSOR_SUBMIT_RESEND_LIMIT` bounds the presses; past that the CLI is
  * left alone and the dispatcher's own confirmation decides the run.
  */
-async function submitPaste(control: AgentTerminalControl, read: ReadControlSurface, text: string, shown: boolean): Promise<void> {
+async function submitPaste(control: AgentTerminalControl, read: ReadControlSurface, text: string): Promise<void> {
   await control.keys(['Enter']);
   if (!text) return;
-  // The bar stays the arbiter for a bounded window: a paste that renders late, or a screen read that fails once, must not
-  // end the send with the prompt sitting in the bar. Enter is pressed again only while the bar shows our own prompt. An
-  // empty bar means the CLI took the prompt only once the bar was seen holding it; before that it may not have drawn it yet.
-  const deadline = Date.now() + (shown ? CURSOR_SUBMIT_RECEIPT_MS : CURSOR_SUBMIT_UNSEEN_MS);
+  // Retry only while a fresh frame still shows the same draft.
+  const deadline = Date.now() + CURSOR_SUBMIT_RECEIPT_MS;
   let presses = 0, wait = CURSOR_SUBMIT_RECHECK_MS;
   for (;;) {
     await new Promise(resolve => setTimeout(resolve, wait));
-    wait = shown ? CURSOR_SUBMIT_RECEIPT_RECHECK_MS : CURSOR_SUBMIT_UNSEEN_RECHECK_MS;
+    wait = CURSOR_SUBMIT_RECEIPT_RECHECK_MS;
     // A read that starts at or after the deadline is the final probe, however late the loop got here.
     const final = Date.now() >= deadline;
     const surface = await read().catch(() => undefined);
     if (surface !== undefined) {
-      if (surface.state.phase === 'idle' && !surface.controls.followUps
-        && surface.barLines && cursorComposerHoldsPrompt(surface.barLines, text)) {
+      if (canSubmitDraft(surface, text)) {
         // Past the last press the CLI is left alone, and the terminal with it; the dispatcher's confirmation decides.
         if (presses >= CURSOR_SUBMIT_RESEND_LIMIT) return;
         presses += 1;
         await control.keys(['Enter']);
-      } else if (shown || presses > 0) return;
+      } else return;
     }
     if (final) return;
   }
@@ -147,7 +146,7 @@ async function waitForComposerText(read: ReadControlSurface, text: string): Prom
   for (;;) {
     const final = Date.now() >= deadline;
     const surface = await read().catch(() => undefined);
-    const shown = Boolean(surface?.barLines && (!text || cursorComposerHoldsPrompt(surface.barLines, text)));
+    const shown = canSubmitDraft(surface, text);
     if (shown || final) return { surface, shown };
     await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS));
   }

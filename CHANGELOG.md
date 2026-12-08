@@ -6,6 +6,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A long message whose draft scrolls out of view in Claude Code's input box is no longer left there as unconfirmed.
+- Long CJK messages sent to Cursor no longer arrive with replacement characters, and a long message that cannot be verified no longer leaves part of its draft in the terminal's input box.
+- A message sent to an idle Claude Code conversation no longer stays queued, asking for the terminal, while background tasks or subagents are running.
+- Slash commands such as `/summarize` sent to a Cursor conversation no longer fail and stay in the terminal's input box.
 - In the input box's `@` menu, the closest match comes first: typing `@codex` puts the Codex Agent above files with similar names, and on an equal match team members and Agents come before sessions, projects, and files (Web).
 - Grok Build is available as an Agent through custom providers that speak Anthropic Messages or OpenAI Responses; it is listed right after Cursor with its own mark, and each provider chooses which of the two APIs it uses. Conversations run in the Grok Build terminal: messages, tool calls and file edits appear in the conversation, prompts typed in the terminal show up too, and stopping cancels the running turn. Each provider gets its own Grok Build configuration directory, so the personal `~/.grok` configuration is not changed. Signing in with a Grok account is not supported yet.
 - A Claude Code turn that was escaped while the request was still retrying, leaving an empty input box and no record, now ends by itself after about half a minute and can be stopped, at any terminal width.

@@ -88,6 +88,8 @@ function fakeExecFile(): void {
       if (tmuxCommand === 'has-session') stdout = '';
       else if (tmuxCommand === 'list-panes' && args.includes('-a')) {
         stdout = `cw-${terminalId.replaceAll('-', '').slice(0, 20)}\t${state.panePid}\t0\t${state.marker ?? ''}\t${state.launchPid ?? ''}\n`;
+      } else if (tmuxCommand === 'list-panes' && args.includes('#{pane_pid} #{pane_dead} #{@riffet-codex-launch}')) {
+        stdout = `${state.panePid} 0 ${state.marker ?? ''}\n`;
       } else if (tmuxCommand === 'list-panes') stdout = `${state.panePid}\n`;
       else if (tmuxCommand === 'set-option') {
         state.marker = args[args.indexOf('@riffet-codex-launch') + 1];

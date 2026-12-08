@@ -441,7 +441,8 @@ export class SurfaceTracker {
     let resolved = reading;
     if (moving && reading.foreground !== 'busy') resolved = { ...reading, foreground: 'busy', reason: moving };
     else if (ambiguousSince !== undefined && !context.nativeTurnOpen
-      && frame.capturedAt - ambiguousSince >= PROSE_SETTLE_MS && quietEnough(frame)) {
+      && frame.capturedAt - ambiguousSince >= PROSE_SETTLE_MS
+      && quietEnough(frame)) {
       resolved = { ...reading, foreground: 'ready', reason: undefined };
     }
 

@@ -321,7 +321,7 @@ export class ClaudeStops {
         if (pressed && Date.now() - pressedAt < INTERRUPT_RESTORE_AFTER_MS) return false;
         // A fast Escape may restore the submitted prompt without writing an interruption row or an idle banner.
         const restoredPromptId = pressed && emptyBeforePress && !hasOutput() ? promptId : undefined;
-        if (!await this.stopIdleScreen(terminalId, restoredPromptId)) {
+        if (!await this.stopIdleScreen(terminalId, restoredPromptId, !!hookEnd)) {
           idleSince = undefined;
           if (alreadyIdle) { alreadyIdle = false; await press(); }
           return false;
@@ -418,7 +418,7 @@ export class ClaudeStops {
   }
 
   /** Used only for an explicitly stopped/persistently ended turn, never to infer ordinary live turn state. */
-  async stopIdleScreen(terminalId: string, restoredPromptId?: string): Promise<boolean> {
+  async stopIdleScreen(terminalId: string, restoredPromptId?: string, turnEnded = false): Promise<boolean> {
     if (!admit({ op: 'interrupt_idle', stage: 'preflight', interactionPending: this.deps.interactions.hasPending(),
       screenAttention: this.deps.screenAttention() }).allow) return false;
     const session = this.deps.host.getSession(this.deps.session().id);
@@ -428,7 +428,7 @@ export class ClaudeStops {
     const frame = await this.deps.surfaceReader.capture(terminal).catch(() => undefined);
     if (!frame) return false;
     const surface = this.deps.inspect(frame, terminal, { endorsed: () => true });
-    const idle = admit({ op: 'interrupt_idle', stage: 'screen', surface }).allow;
+    const idle = admit({ op: 'interrupt_idle', stage: 'screen', surface, turnEnded }).allow;
     const restored = restoredPromptId && surface.kind === 'composer' && surface.foreground !== 'busy'
       && this.deps.sends.restoredInput(frame, terminal, restoredPromptId);
     return idle || Boolean(restored);

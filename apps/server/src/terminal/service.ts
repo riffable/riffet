@@ -6,7 +6,7 @@ import type { NativeBackendId, Project, TerminalAppearance, TerminalGridDiagnost
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { terminalEnvironment } from '../environment.js';
 import { AppError, requireString } from '../errors.js';
-import { exec } from '../exec.js';
+import { ExecError, exec } from '../exec.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
@@ -551,9 +551,18 @@ export class TerminalService {
     this.pasteBuffers.add(id);
     try {
       if (text) {
-        await exec('tmux', ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: text })
-          .catch(() => { throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503); });
-        loaded = true;
+        loaded = true; // A failed tmux reply can still have created the buffer.
+        const load = () => exec('tmux', ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: text });
+        try {
+          await load();
+        } catch (error) {
+          // This operation only stages a private buffer. A retry replaces that buffer before any pane write.
+          if (!(error instanceof ExecError) || (!error.killed && error.code !== 'EAGAIN')) {
+            throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503);
+          }
+          if (transaction) this.assertInteractionCurrent(id, transaction);
+          await load().catch(() => { throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503); });
+        }
         if (transaction) this.beforeInteractionWrite(id, transaction);
         await this.tmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', terminalName(id)]);
         loaded = false;
@@ -570,8 +579,8 @@ export class TerminalService {
       }
     } finally {
       this.invalidateScreen(id);
-      this.pasteBuffers.delete(id);
       if (loaded) await this.tmux(['delete-buffer', '-b', buffer]).catch(() => undefined);
+      this.pasteBuffers.delete(id);
     }
   }
 

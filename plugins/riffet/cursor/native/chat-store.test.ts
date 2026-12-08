@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveSteerToolCall } from '../backend/shell-observation.js';
 import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage, type ChatPart } from './chat-store.js';
-import { CURSOR_SURFACE_PROFILE, cursorFeedbackPrompt, inspectCursorSurface, parseScreen, turnControls } from './screen.js';
+import { CURSOR_SURFACE_PROFILE, cursorFeedbackPrompt, inspectCursorSurface, parseScreen, readLegacyCursorSurface, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
 function varint(value: number): number[] {
@@ -760,6 +760,12 @@ describe('screen status', () => {
     expect(parseScreen(footer('  → Add a follow-up'))).toEqual({ phase: 'idle', footer: true, model: 'Claude Opus 5.5 300K High Fast · MAX', permission: 'Run Everything' });
     const picker = ['    Auto                     Balance', ' →  Composer 2.5             (Tab to modify)', '    Claude Opus 5.5          300K High Fast', ' 1-10 of 40', ' Type to filter • Enter to select • Tab to edit'].join('\n');
     expect(parseScreen(picker)).toEqual({ phase: 'attention', footer: false });
+    // A slash draft swaps the footer for the command menu; the prompt bar above it is still the composer.
+    const menu = readLegacyCursorSurface(['  earlier output', '', '  → /summarize', '', '', '   → /summarize                Summarize the conversation to reduce context', '     /sdk                      Guide users building apps'].join('\n'));
+    expect(menu.state).toEqual({ phase: 'idle', footer: false });
+    expect(menu.barLines).toEqual(['  → /summarize']);
+    // One command-like line under an ordinary draft is not the menu.
+    expect(parseScreen(['  → fix the tests', '', '     /sdk                      Guide users building apps'].join('\n'))).toEqual({ phase: 'attention', footer: false });
     // The box a skipped shell approval opens has the prompt bar's arrow and busy hint but no footer.
     const feedback = ' ┌──────┐\n │ $ printf hi │\n └──────┘\n  → Tell the agent what to do instead (Enter to send, empty to skip, Esc to         ctrl+c to stop\n    cancel)\n';
     expect(parseScreen(feedback).phase).toBe('attention');

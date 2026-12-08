@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readSurface, surfaceFrameFromString, type SurfaceStringOptions } from '@riffet/plugin-api/kit';
 import { ANTIGRAVITY_SURFACE_PROFILE, composerHolds, editableComposer, emptyComposer, wipeComposer } from './composer.js';
@@ -40,6 +41,17 @@ it('keeps indented horizontal rules inside multiline input', () => {
   const body = ['section one', '─'.repeat(40), 'section two', 'TAIL_SENTINEL_99'];
   const prompt = '> ' + body.join('\n  ');
   expect(composerHolds(read(withTasks(prompt)).draftText ?? '', body.join('\n'))).toBe(true);
+});
+
+it.each([
+  ['paste-scroll', '字'.repeat(798) + '末'],
+  ['paste-scroll-tall', '[TCK:long-paste]' + '字'.repeat(967) + 'LONG_PASTE_111'],
+])('verifies the counted scrolled tail at the caret in %s', (name, draft) => {
+  const { frames: [capture] } = JSON.parse(readFileSync(new URL(`./fixtures/frames/${name}.json`, import.meta.url), 'utf8'));
+  const frame = surfaceFrameFromString(capture.rawLines.join('\n'), { ...capture, styleAvailable: true });
+  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE);
+  expect(composerHolds(reading.draftText ?? '', draft, false, { frame, reading })).toBe(true);
+  expect(composerHolds(reading.draftText ?? '', draft + '尾', false, { frame, reading })).toBe(false);
 });
 
 it('rejects non-editable menus/dialogs and aborts wiping mid-sequence on activity without sending C-c', async () => {

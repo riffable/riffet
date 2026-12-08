@@ -27,7 +27,7 @@ const SUBMIT_LATE_TIMEOUT_MS = 3_000;
 
 type SubmitBlock = PasteBlock | 'frame_unavailable' | 'native_turn_open' | 'foreground_busy'
   | 'enter_surface_unknown' | 'route_blocked' | 'interaction_busy';
-type SubmitCheck = (frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, locked: boolean) => boolean;
+type SubmitCheck = (frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo) => SubmitBlock | undefined;
 
 /** How long a send waits for a launch to finish starting before it is refused and queued again. */
 const STARTING_SEND_WAIT_MS = READY_GATE_MS + 5_000;
@@ -203,13 +203,12 @@ export class ClaudeSends {
     let composerBefore: string | undefined;
     let rejected: { reason: SubmitBlock; frame?: TerminalSurfaceFrame } = { reason: 'frame_unavailable' };
     let reported: SubmitBlock | undefined;
-    const check: SubmitCheck = (frame, terminal, locked) => {
+    const check: SubmitCheck = (frame, terminal) => {
       const reason = !frame ? 'frame_unavailable'
         : this.deps.composer.pasteBlock(frame, terminal, pending.text, composerBefore)
-          ?? (locked ? this.enterBlock(frame, terminal, pending) : undefined);
-      if (!reason) return true;
-      rejected = { reason, frame: frame ?? rejected.frame };
-      return false;
+          ?? this.enterBlock(frame, terminal, pending);
+      if (reason) rejected = { reason, frame: frame ?? rejected.frame };
+      return reason;
     };
     const report = (reason?: SubmitBlock, frame?: TerminalSurfaceFrame) => {
       if (reason) rejected = { reason, frame: frame ?? rejected.frame };
@@ -303,7 +302,7 @@ export class ClaudeSends {
           this.recentSends.push(pending);
           if (this.recentSends.length > MAX_RECENT_SENDS) this.recentSends.shift();
           await control.paste(text, false);
-          const entered = await this.deps.composer.submitPaste(control, info, pending, candidate => check(candidate, info, true));
+          const entered = await this.deps.composer.submitPaste(control, info, pending, candidate => !check(candidate, info));
           return { epoch: terminal.epoch, entered };
         });
       });
@@ -339,8 +338,9 @@ export class ClaudeSends {
   /** This path can submit a late paste once; successful submission leaves receipt waiting to the actor. */
   private async submitLate(terminalId: string, epoch: number, pending: PendingSend, check: SubmitCheck,
     report: (reason?: SubmitBlock, frame?: TerminalSurfaceFrame) => void): Promise<void> {
-    const deadline = performance.now() + SUBMIT_LATE_TIMEOUT_MS;
-    while (performance.now() < deadline && !this.deps.disposed()) {
+    let deadline = performance.now() + SUBMIT_LATE_TIMEOUT_MS;
+    const screenTurnDeadline = performance.now() + RECEIPT_TIMEOUT_MS;
+    while (!this.deps.disposed()) {
       await pause(SUBMIT_LATE_POLL_MS);
       checkSendInterrupt(pending);
       if (pending.received || pending.promptSeen) return;
@@ -349,10 +349,20 @@ export class ClaudeSends {
         throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code terminal changed before confirming the paste', 409);
       }
       const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }).catch(() => undefined);
-      if (!check(frame, terminal, false)) {
+      const block = check(frame, terminal);
+      const now = performance.now();
+      // A terminal prompt or task notification can start between our send fence and the actual
+      // paste. Keep the same draft and fence until that turn ends; Enter during it may absorb
+      // the text and render another user row. With only screen evidence the wait stays bounded.
+      if (this.deps.state().mainTurn.kind !== 'idle' || (block === 'foreground_busy' && now < screenTurnDeadline)) {
+        deadline = now + SUBMIT_LATE_TIMEOUT_MS;
+      }
+      if (block) {
         report();
+        if (now >= deadline) break;
         continue;
       }
+      if (now > deadline) break;
       const entered = await this.deps.host.withSessionLock(this.deps.session().id, async () => {
         checkSendInterrupt(pending);
         const session = this.deps.host.getSession(this.deps.session().id);
@@ -363,7 +373,7 @@ export class ClaudeSends {
         }
         return this.deps.host.terminal.withInteraction(terminalId, control =>
           this.deps.composer.submitVisiblePaste(control, info, pending, candidate =>
-            performance.now() <= deadline && check(candidate, info, true)));
+            performance.now() <= deadline && !check(candidate, info)));
       }).catch(error => {
         if (error instanceof AppError && error.code === 'TERMINAL_INTERACTION_BUSY') {
           report('interaction_busy', frame);

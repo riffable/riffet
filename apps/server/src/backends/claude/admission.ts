@@ -20,7 +20,7 @@ type Facts =
       interactionPending?: boolean; screenAttention?: boolean; writeInProgress?: boolean; backgroundCount?: number; endingBackground?: boolean }
   | { op: 'interrupt_key'; surface?: RoutedSurface; allowMainDialog: boolean }
   | { op: 'interrupt_idle'; stage: 'preflight'; interactionPending: boolean; screenAttention: boolean }
-  | { op: 'interrupt_idle'; stage: 'screen'; surface: Surface }
+  | { op: 'interrupt_idle'; stage: 'screen'; surface: Surface; turnEnded?: boolean }
   | { op: 'release_input'; stage: 'state'; interactionPending: boolean; writeInProgress: boolean; backgroundCount?: number }
   | { op: 'release_input'; stage: 'screen'; surface?: Surface }
   | { op: 'clear_input'; surface?: Surface };
@@ -38,6 +38,12 @@ export function admit(facts: Facts): Admission {
   const surface = 'surface' in facts ? facts.surface : undefined;
   const mainComposer = surface?.keyboard === 'main_composer';
   const ready = mainComposer && surface?.foreground === 'ready';
+  const readableComposer = mainComposer && surface?.foreground !== 'busy' && surface?.draftKind !== 'unknown';
+  // A send needs the composer, not a verdict on the prose above it: the hook and Journal say whether a
+  // turn is open (stage `turn`), and input the CLI takes during a turn they missed is queued by the CLI
+  // and settled as `absorbed_mid_turn`. Only a status the CLI itself draws as busy holds a send back.
+  const emptyComposer = readableComposer && !surface?.draft
+    && (surface?.draftKind === 'empty' || surface?.draftKind === 'placeholder');
   switch (facts.op) {
     case 'send':
       switch (facts.stage) {
@@ -52,10 +58,9 @@ export function admit(facts: Facts): Admission {
           if (surface.keyboard === 'unknown' || surface.keyboard === 'dialog' || surface.keyboard === 'terminal_blocker') return blocked('surface_unknown');
           if (!mainComposer) return deferred;
           if (surface.draft) return blocked('composer_draft');
-          return !ready || surface.draftKind === 'unknown' ? blocked('surface_unknown') : allowed;
+          return emptyComposer ? allowed : blocked('surface_unknown');
         case 'paste':
-          if (facts.frame && facts.surface.kind === 'composer' && ready && !surface?.draft
-            && surface?.draftKind !== 'unknown' && !facts.routeBlocked) return allowed;
+          if (facts.frame && facts.surface.kind === 'composer' && emptyComposer && !facts.routeBlocked) return allowed;
           if (surface?.draft) return blocked('composer_draft', facts.frame ? 'interaction' : 'busy');
           if (surface?.foreground === 'busy') return blocked('foreground_busy', 'busy');
           return blocked('surface_unknown', facts.frame ? 'interaction' : 'busy');
@@ -70,29 +75,31 @@ export function admit(facts: Facts): Admission {
       if (facts.writeInProgress) return blocked('write_in_progress', 'busy');
       if (surface?.foreground === 'busy' || facts.nativeTurnOpen) return blocked('foreground_busy', 'busy');
       if (facts.process === 'starting') return blocked('starting', 'busy');
-      if (!ready || surface?.draftKind === 'unknown') return blocked('surface_unknown');
-      if (surface?.draft) return blocked('composer_draft');
+      if (!readableComposer) return blocked('surface_unknown');
       if (!facts.endingBackground) {
         if (surface?.background === 'present' || facts.backgroundCount) return blocked('live_background_work', 'busy');
         if (surface?.background === 'unknown') return blocked('background_unknown');
       }
+      if (surface?.draft) return blocked('composer_draft');
+      if (!ready && !(facts.endingBackground && surface?.background === 'present' && emptyComposer)) return blocked('surface_unknown');
       return allowed;
     case 'interrupt_key':
       return mainComposer || (facts.allowMainDialog && (facts.surface?.kind === 'shared' || facts.surface?.kind === 'dialog'))
         ? allowed : blocked('surface_unknown');
     case 'interrupt_idle':
       if (facts.stage === 'preflight') return facts.interactionPending || facts.screenAttention ? blocked('interaction') : allowed;
-      return ready ? allowed : blocked('surface_unknown');
+      return ready || (facts.turnEnded && emptyComposer) ? allowed : blocked('surface_unknown');
     case 'release_input':
       if (facts.stage === 'state') {
         if (facts.interactionPending) return blocked('interaction');
         if (facts.writeInProgress) return blocked('write_in_progress', 'busy');
         return facts.backgroundCount ? blocked('live_background_work', 'busy') : allowed;
       }
-      if (!ready || surface?.draftKind === 'unknown') return blocked('surface_unknown');
+      if (!readableComposer) return blocked('surface_unknown');
       if (surface?.background !== 'none') return surface?.background === 'present' ? blocked('live_background_work', 'busy') : blocked('background_unknown');
-      return surface.draftKind === 'empty' || surface.draftKind === 'placeholder' ? allowed : blocked('composer_draft');
+      if (!ready) return blocked('surface_unknown');
+      return emptyComposer ? allowed : blocked('composer_draft');
     case 'clear_input':
-      return ready && surface?.draftKind !== 'unknown' ? allowed : blocked('surface_unknown');
+      return readableComposer ? allowed : blocked('surface_unknown');
   }
 }

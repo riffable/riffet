@@ -32,10 +32,12 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 外部行为
 
+- `2026.12.02-5c6ebdc` 的正文按折叠行数、完整草稿或六行可视区中的匹配后缀核对，可视区里的空白行也参与核对。`assets/live-tap.cjs` 在交给 CLI 前合并同一次 bracketed paste 的 TTY 分段，保留完整 UTF-8 字符。CLI 将 Tab 展开成两个空格，粘贴核对仍须匹配整段草稿或完整可视尾部。
+- `/clear` 的命令菜单会把带参数提示的候选项放在选中行下方。输入核对用草稿行和选中项定位菜单，然后核对草稿全文。
 - 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
 - 发消息前用当前聊天和终端租约的 `TerminalSurfaceFrame` 判断能否发送。已确认的空输入栏返回 `null`。已连接的终端画面未知时暂缓投递，持续 8 秒后提示打开终端。识别恢复后自动唤醒队列。
 - 停止区分实际中断、回合已经结束、撤回输入栏草稿。确认中断后立即调用 `onConfirmed`，再清理输入栏。回合已结束时只报告有证据的结局。
-- Cursor `2026.12.02-5c6ebdc` 经网关提供商的双 Enter 可在长 shell 和纯文本中保持原请求。shell 可转后台，stdout 可能在后续任务通知回到模型。末尾的 `enter steer` 帧可能落后于旧回合结束，CLI 可把托盘项发成普通新请求。原生投递默认关闭。在 `<state-dir>/plugin-data/riffet.cursor/native-steer.json` 保存 `{"nativeSteer":{"<提供商 ID>":true}}` 可为该提供商开启，键使用实际提供商 ID，值必须是布尔值。试用过早期版本时，移除 `native-backend-profiles.json` 中临时加入的 `nativeSteer` 字段。结算、队列栅栏和限制见 [STEER](../../../docs/STEER.md#2026-12-08-cursor-原生-steer-分期裁定)。
+- Cursor `2026.12.02-5c6ebdc` 经网关提供商的双 Enter 可在长 shell 和纯文本中保持原请求。shell 可转后台，stdout 可能在后续任务通知回到模型。末尾的 `enter steer` 帧可能落后于旧回合结束，CLI 可把托盘项发成普通新请求。原生投递默认关闭。在 `<state-dir>/plugin-data/riffet.cursor/native-steer.json` 保存 `{"nativeSteer":{"<提供商 ID>":true}}` 可为该提供商开启，键使用实际提供商 ID，值必须是布尔值。结算、队列栅栏和限制见 [STEER](../../../docs/STEER.md#2026-12-08-cursor-原生-steer-分期裁定)。
 - 走屏前要求空主输入框、空托盘、无审批或编辑，按键前重采帧。停止及终端绑定由调用方核对。用户直接附着 tmux 的输入不经过终端服务租约，后续投递必须根据原生结局确认，栅栏之后不能补 Enter 或改走 hook。
 - 已粘贴且尚未尝试首个 Enter 时，只有精确匹配的本次空托盘草稿才能走 `clear-draft`。`2026.12.02-5c6ebdc` 的 `Ctrl+U` 一次清一行，双行必须再核对剩余的精确前缀。CLI 空闲、主输入框和托盘都空、SQLite 无候选后，服务端才把原 Run 排为下一条，并在普通写入栅栏前复核。
 - 确认停止后，Cursor 有时把旧请求的 assistant 步骤留在 SQLite root。可用同请求已持久化的停止或取消结局核对它。已验证构建的空闲终端可用 Esc 撤回精确匹配的单个未提升项，重新取得空输入证据后走普通 fallback，替换消息优先。标记为 `steering` 的项上的 Esc 提示与实际行为不符，继续占住队列。实测与夹具见 [停止后撤回未提升的托盘项](../../../docs/STEER.md#停止后撤回未提升的托盘项)。
@@ -49,6 +51,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 会话提示里的 CLI 报错末尾带着 `hideIcon: true` 之类的字样：CLI 在原因下面打出了对话框选项（v2026.12.02 的套餐外模型报错），`native/screen.ts#cliError` 在第一条 `camelCase: 值` 行前截断；新出现的同类行补进 `native/chat-store.test.ts`「reads the error a failed turn leaves under the footer」的夹具。
 - 停止后（尤其「停止并发送」）下一条消息每 1.5 s 退回一次、3 分钟后报「终端未就绪」，画面却已空闲：被停的回合停在工具结果上，store 的 `awaitingReply` 一直为真，`native/turn-evidence.ts#storeAwaitsReply` 要靠 hook 桥记下的结局或 Run 的结局判定回合已结束。网关不发 stop hook 时只剩 Run：用户停止的 Run（`interrupted` / `stage: 'interrupted'`）和 CLI 中途退出的 Run（`interrupted` / `runtime_exit`）与 `provider_cancelled` 一样算结束；`turn_outcome_unknown` 和 `uncertain` 故意不算，等续接更正。仍卡住时看 `native.diagnostic` 的 `message` 是哪一条 `CLI_BUSY`。
 - 被停止的回合在时间线上显示「已完成」且只有用户行：store 里只有提示、没有任何回复（停在模型首步之前或工具中途、CLI 未写 checkpoint）。`backend/transcript-source.ts` 映射消息时只要 `awaitingReply` 为真（含最后一条是用户提示）就给回合记 `owes`，下一条提示结束它时 `writeEnd` 写 `interrupted`。
+- 斜杠命令报「CLI 未完整收到消息」时，检查草稿与菜单选中项。`/clear` 和 `/summarize` 的草稿有时先于菜单重画出现，`native/input-delivery.ts` 等同名项选中后才按 Enter。菜单边界由 `native/screen.ts#commandMenu` 读取。
 - 拒绝（Skip & tell the agent…）或在批准打开时停止后，会话一直 attention、停止返回 `NATIVE_STOP_UNCONFIRMED`：CLI 把批准换成没有页脚的单行输入框「→ Tell the agent what to do instead」。`native/screen.ts#cursorFeedbackPrompt` 识别它，批准后（`apps/server/src/agent-host/interactions.ts` 的 Cursor 批准分支，正则是同一句的副本）和停止时（`native/interrupt.ts`）各按一次空 Enter 跳过；在这个框里按 Esc 只会退回批准。
 - 网关下回合刚开始点停止报 `NATIVE_STOP_TARGET_CHANGED`：Run 由 live tap 的回执置为 observed，早于服务自己的 tap 监听发布 activeTurn；`native/service.ts#status` 在缓存状态没有 activeTurn 而 tap 显示未停止的回合时同步补上，读者看到 observed 就能看到当前回合。
 - `/clear` 之后第一条消息 30 s 后报 `NATIVE_RECEIPT_TIMEOUT`：新聊天在下一条提示前只有 meta.json，Run 写入时绑到了旧聊天，服务端按聊天 ID 不同跳过回执匹配。`native/service.ts#followClearedChat` 只在本会话写过 `/clear` 后（`Watch.clearedAt`），在 `deliveryTarget` 里按 meta.json 的创建时间改绑到唯一一个没人认领的新聊天；手动在同一目录起的 CLI 不会被认成自己的。
