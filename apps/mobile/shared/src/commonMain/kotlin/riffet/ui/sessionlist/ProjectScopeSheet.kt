@@ -1,5 +1,7 @@
 package riffet.ui.sessionlist
 
+import riffet.ui.pickers.PickerAnchor
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -80,8 +82,10 @@ internal fun ProjectScopeSheet(
     now: Long,
     /** Project id → linked server label when projects from several servers are listed together. */
     serverNames: Map<String, String> = emptyMap(),
+    anchor: PickerAnchor? = null,
+    extras: (@Composable () -> Unit)? = null,
 ) {
-    PickerSheetFrame(onDismiss = onDismiss) {
+    PickerSheetFrame(onDismiss = onDismiss, anchor = anchor) {
         val host = LocalPickerHost.current
         val metrics = LocalInterfaceStyle.current.metrics
         val entries = remember(groups, selectedId) { projectScopeEntries(groups, selectedId) }
@@ -130,23 +134,26 @@ internal fun ProjectScopeSheet(
                 }
             }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = sectioned),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = sectioned && anchor == null),
                 contentPadding = PaddingValues(bottom = metrics.controlInset / 2),
             ) {
                 when {
                     needle.isNotEmpty() -> row("match", matches, false)
                     else -> {
                         item(key = "all") { OptionRow(label = allLabel, selected = selectedId == null, onClick = { pick(null) }) }
-                        item(key = "divider") { Divider() }
+                        if (anchor == null) item(key = "divider") { Divider() }
                         if (!sectioned) row("plain", entries, false)
                         else {
-                            item(key = "recent-label") { SectionLabel(recentLabel, strong = true) }
-                            row("recent", entries.filter { it.lastActivity != null }.take(RecentCount), false)
+                            if (extras == null) {
+                                item(key = "recent-label") { SectionLabel(recentLabel, strong = true) }
+                                row("recent", entries.filter { it.lastActivity != null }.take(RecentCount), false)
+                            }
                             item(key = "every-label") { SectionLabel(everyLabel, strong = true) }
                             row("every", alphabetical, true)
                         }
                     }
                 }
+                if (extras != null && needle.isEmpty()) item(key = "extras") { extras() }
             }
         }
     }

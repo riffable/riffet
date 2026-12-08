@@ -134,12 +134,16 @@ internal val surfaces: RiffetSurfaces
  * [RiffetSurfaces.groupedCard], so [pageColor][riffet.ui.app.pageColor], [Group] and [Notice] pick them up unchanged.
  */
 @Composable
-internal fun GroupedSurfaces(content: @Composable () -> Unit) {
+internal fun GroupedSurfaces(
+    page: Color = surfaces.groupedPage,
+    card: Color = surfaces.groupedCard,
+    content: @Composable () -> Unit,
+) {
     val s = surfaces
     val colors = riffet.ui.theme.LocalRiffetColors.current
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalRiffetSurfaces provides s.copy(page = s.groupedPage, card = s.groupedCard, hairline = s.groupedHairline),
-        riffet.ui.theme.LocalRiffetColors provides colors.copy(bg = s.groupedPage, bgElevated = s.groupedCard),
+        LocalRiffetSurfaces provides s.copy(page = page, card = card, groupedPage = page, groupedCard = card, hairline = s.groupedHairline),
+        riffet.ui.theme.LocalRiffetColors provides colors.copy(bg = page, bgElevated = card),
         content = content,
     )
 }

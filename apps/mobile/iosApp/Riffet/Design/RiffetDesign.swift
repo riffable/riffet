@@ -127,6 +127,20 @@ enum RiffetMetrics {
     static let floatingShadowRadius: CGFloat = 7
     static let floatingShadowY: CGFloat = 4
     static let floatingShadowOpacity: Double = 0.12
+    static let tabletMinWidth: CGFloat = 600
+    static let dockedSidebarMinWidth: CGFloat = 880
+    static let smallWindowHeightThreshold: CGFloat = 480
+    static let sidebarWidth: CGFloat = 320
+    static let detailsWidth: CGFloat = 360
+    static let conversationMinWidth: CGFloat = 560
+    static let readingWidth: CGFloat = 760
+    static let switcherWidth: CGFloat = 360
+    static let pickerWidth: CGFloat = 400
+    static let settingsSheetInset: CGFloat = 40
+    static let settingsSheetMaxWidth: CGFloat = 960
+    static let settingsCategoryWidth: CGFloat = 280
+    static let smallWindowApprovalButtonHeight: CGFloat = 44
+    static let smallWindowApprovalButtonMinWidth: CGFloat = 64
     // END GENERATED metrics
     // The iPhone's own: not part of the shared style.
     static let rowMinHeight: CGFloat = 68
@@ -146,8 +160,6 @@ enum RiffetMetrics {
     /// Between group cards laid out outside a list (a fitted sheet), and from a card to its footnote.
     static let groupGap: CGFloat = 12
     static let footnoteGap: CGFloat = 8
-    /// The conversation column on a wide window (iPad, an unfolded iPhone Duo); narrower windows use their full width.
-    static let readingWidth: CGFloat = 760
     /// A code block's body in a reply, and a tool's command or output: capped, and scrolled inside the
     /// block both ways (lines do not wrap). Android draws the same caps; a block never takes over 65% of
     /// the visible height either.

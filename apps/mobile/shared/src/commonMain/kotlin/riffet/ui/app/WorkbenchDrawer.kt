@@ -1,5 +1,15 @@
 package riffet.ui.app
 
+import androidx.compose.foundation.layout.ColumnScope
+import riffet.ui.design.AdaptiveSwitcherWidth
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.LocalPickerHost
+import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.SectionLabel
+import riffet.ui.pickers.pickerAnchor
+import riffet.ui.sessionlist.relativeTimeLabel
+import riffet.ui.timeline.rememberTickingNow
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -153,6 +163,9 @@ internal fun WorkbenchDrawer(
     onExtensions: () -> Unit,
     operationScope: CoroutineScope,
     connectionOperation: MutableState<String?>,
+    onAddServer: (() -> Unit)? = null,
+    tabletSettings: (() -> Unit)? = null,
+    tabletContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val page = LocalRiffetSurfaces.current.page
     val topInset = LocalPaneTopInset.current
@@ -160,6 +173,34 @@ internal fun WorkbenchDrawer(
     // Not saveable: a reopened drawer starts at the top, not at an offset saved against content that arrives later.
     val scroll = remember { ScrollState(0) }
     val selfName = store?.list?.collectAsState()?.value?.let(::selfServerName)
+    if (tabletContent != null && tabletSettings != null) {
+        Column(Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(topInset))
+            ServerRow(api, selfName, connection, status, onPaired, onRepair, operationScope, connectionOperation,
+                onAddServer = onAddServer, usage = { close ->
+                    if (figures != null) Usage(figures) {
+                        close()
+                        onStats()
+                    }
+                })
+            tabletContent()
+            PaneRow(
+                stringResource(Res.string.settings_title),
+                leading = { PaneIcon(RiffetIcons.Settings) },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (downloadsSupported) PageBarAction(RiffetIcons.Download, stringResource(Res.string.session_downloads), onDownloads)
+                        if (api != null) {
+                            PageBarAction(RiffetIcons.SquareTerminal, stringResource(Res.string.drawer_terminal_sessions), onTerminalSessions)
+                            PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.settings_extensions), onExtensions)
+                        }
+                    }
+                },
+                onClick = tabletSettings,
+            )
+        }
+        return
+    }
     Column(
         Modifier.fillMaxSize().drawBehind {
             // The paper holds through the server line, then fades into the panel over the head's own fade length.
@@ -216,15 +257,18 @@ private fun Favorites(api: RiffetApi, onFavorite: (FolderFavorite) -> Unit) {
         )
     }
     if (favoritesOpen && favorites.isNotEmpty()) PickerOverlay(title = stringResource(Res.string.drawer_favorites), onDismiss = { favoritesOpen = false }) {
-        Group {
-            favorites.forEach { favorite ->
-                GroupRow(
-                    title = favoriteName(favorite),
-                    subtitle = favorite.path,
-                    leading = { PaneIcon(RiffetIcons.Folder) },
-                ) { favoritesOpen = false; onFavorite(favorite) }
-            }
-        }
+        Group { FavoriteRows(favorites) { favoritesOpen = false; onFavorite(it) } }
+    }
+}
+
+@Composable
+private fun FavoriteRows(favorites: List<FolderFavorite>, onFavorite: (FolderFavorite) -> Unit) {
+    favorites.forEach { favorite ->
+        GroupRow(
+            title = favoriteName(favorite),
+            subtitle = favorite.path,
+            leading = { PaneIcon(RiffetIcons.Folder) },
+        ) { onFavorite(favorite) }
     }
 }
 
@@ -402,6 +446,8 @@ private fun ServerRow(
     onRepair: (String) -> Unit,
     operationScope: CoroutineScope,
     connectionOperation: MutableState<String?>,
+    onAddServer: (() -> Unit)? = null,
+    usage: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -433,13 +479,18 @@ private fun ServerRow(
     }
     // Before any server there is no state to show.
     val dot = if (api == null) colors.fg4 else tint
-    val switcher = others.isNotEmpty()
+    val tablet = onAddServer != null
+    val anchor = if (tablet) remember { PickerAnchor() } else null
+    var failedServer by remember(connection, current) { mutableStateOf<String?>(null) }
+    val switcher = tablet || others.isNotEmpty()
     Row(
-        Modifier.fillMaxWidth().padding(top = SidePaneServerTop.dp).heightIn(min = SidePaneServerHeight.dp)
+        Modifier.fillMaxWidth().pickerAnchor(anchor)
+            .padding(top = if (tablet) 0.dp else SidePaneServerTop.dp)
+            .heightIn(min = if (tablet) metrics.barHeight else SidePaneServerHeight.dp)
             .then(if (switcher) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(Res.string.settings_paired_servers)) { picking = true } else Modifier)
             // The dot on the left edge of the cards' row icons, the name right after it; with other servers paired, a small
             // chevron follows the name as on the new-session page's project name.
-            .padding(start = GroupInset + metrics.rowPadding, end = GroupInset + metrics.rowPadding),
+            .padding(horizontal = if (tablet) metrics.pageInset + metrics.controlInset / 3 else GroupInset + metrics.rowPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusDot(dot, SidePaneServerDot.dp)
@@ -455,8 +506,8 @@ private fun ServerRow(
         if (label != null) Text(label, style = type.bodySmall, color = colors.fg3, maxLines = 1, modifier = Modifier.padding(start = metrics.controlInset / 2))
     }
     if (picking && switcher) {
-        PickerOverlay(title = stringResource(Res.string.settings_paired_servers), onDismiss = { picking = false }) {
-            Group {
+        val rows: @Composable () -> Unit = {
+            val now = if (tablet) rememberTickingNow(active = true, intervalMillis = 60_000L) else 0L
                 (listOfNotNull(here) + others).forEach { server ->
                     val isCurrent = server.baseUrl == current
                     val switch: () -> Unit = {
@@ -473,6 +524,7 @@ private fun ServerRow(
                                     picking = false
                                     onRepair(server.baseUrl)
                                 } catch (_: Throwable) {
+                                    if (tablet) failedServer = server.origin
                                     snackbar?.show(getString(Res.string.settings_paired_connect_failed))
                                 } finally {
                                     busy = null
@@ -480,9 +532,14 @@ private fun ServerRow(
                             }
                         }
                     }
+                    val offline = tablet && (failedServer == server.origin || isCurrent && status is ConnectionView.Offline)
+                    val lastOnline = if (isCurrent && status is ConnectionView.Offline) status.syncedAt ?: server.lastUsedAt else server.lastUsedAt
+                    val subtitle = if (offline && lastOnline > 0L) {
+                        stringResource(Res.string.tablet_server_last_online, relativeTimeLabel(lastOnline, now))
+                    } else if (offline) stringResource(Res.string.session_offline) else server.baseUrl
                     GroupRow(
-                        title = (if (isCurrent) selfName else null) ?: server.displayName, subtitle = server.baseUrl,
-                        leading = { EntryMark(RiffetIcons.Monitor, colors.accent) },
+                        title = (if (isCurrent) selfName else null) ?: server.displayName, subtitle = subtitle,
+                        leading = { if (tablet) PaneIcon(RiffetIcons.Monitor) else EntryMark(RiffetIcons.Monitor, colors.accent) },
                         trailing = when {
                             busy == server.origin -> ({ Spinner(size = metrics.smallIconSize) })
                             isCurrent -> ({ Icon(RiffetIcons.Check, null, tint = colors.accent, modifier = Modifier.size(metrics.smallIconSize)) })
@@ -491,7 +548,17 @@ private fun ServerRow(
                         enabled = busy == null, onClick = switch,
                     )
                 }
+        }
+        if (onAddServer != null) {
+            RiffetDropdownMenu(expanded = true, onDismissRequest = { picking = false }, anchor = anchor, panelWidth = AdaptiveSwitcherWidth) {
+                SectionLabel(stringResource(Res.string.settings_group_server), strong = true)
+                rows()
+                PaneRow(stringResource(Res.string.tablet_add_server), leading = { PaneIcon(RiffetIcons.Plus) },
+                    onClick = { picking = false; onAddServer() })
+                usage?.invoke { picking = false }
             }
+        } else PickerOverlay(title = stringResource(Res.string.settings_paired_servers), onDismiss = { picking = false }) {
+            Group { rows() }
         }
     }
 }
@@ -502,4 +569,38 @@ private fun EntryMark(icon: androidx.compose.ui.graphics.vector.ImageVector, tin
     val style = LocalInterfaceStyle.current
     if (style.components.lists.grouped) IconTile(icon, tint)
     else Icon(icon, null, Modifier.size(style.metrics.iconSize), LocalRiffetColors.current.fg2)
+}
+
+
+@Composable
+internal fun TabletSidebarEntries(teamRunning: Int, onNewSession: () -> Unit, onSearch: () -> Unit, onTeam: () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    PaneRow(stringResource(Res.string.session_tab_new), leading = { PaneIcon(RiffetIcons.MessageSquarePlus) }, onClick = onNewSession)
+    PaneRow(stringResource(Res.string.tablet_search), leading = { PaneIcon(RiffetIcons.Search) }, onClick = onSearch)
+    PaneRow(stringResource(Res.string.team_tab), leading = { PaneIcon(RiffetIcons.Users) },
+        trailing = if (teamRunning > 0) ({
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
+                Spinner(size = metrics.smallIconSize * 3 / 4)
+                DrawerValue(teamRunning.toString())
+            }
+        }) else null,
+        onClick = onTeam,
+    )
+}
+
+@Composable
+internal fun WorkbenchProjectShortcuts(api: RiffetApi?, store: SessionStore, onFavorite: (FolderFavorite) -> Unit, onProject: (String) -> Unit) {
+    val host = LocalPickerHost.current
+    val favorites = if (api != null) rememberFolderFavorites(api).byRecentUse else emptyList()
+    if (favorites.isNotEmpty()) {
+        SectionLabel(stringResource(Res.string.drawer_favorites), strong = true)
+        FavoriteRows(favorites) { favorite ->
+            host?.dismiss?.invoke()
+            onFavorite(favorite)
+        }
+    }
+    RecentProjects(store) { project ->
+        host?.dismiss?.invoke()
+        onProject(project)
+    }
 }

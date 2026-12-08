@@ -383,6 +383,7 @@ internal fun PaneIdentity(
     onMore: (() -> Unit)?,
     tint: Color?,
     modifier: Modifier = Modifier,
+    onClose: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -391,7 +392,8 @@ internal fun PaneIdentity(
     val page = LocalRiffetSurfaces.current.page
     val topInset = LocalPaneTopInset.current
     val scroll = rememberScrollState()
-    val controlsTop = paneControlsTop(markSize, metrics.controlHeight)
+    val tablet = LocalTabletPanes.current != null
+    val controlsTop = if (tablet) (metrics.barHeight - metrics.controlHeight) / 2 else paneControlsTop(markSize, metrics.controlHeight)
     val barBottom = topInset + controlsTop + metrics.controlHeight + (metrics.barHeight - metrics.controlHeight).coerceAtLeast(0.dp) / 2
     // The title's lower edge in the scrolled column, written at placement and read while drawing: no recomposition.
     val fold = remember { PaneFoldLine() }
@@ -407,7 +409,7 @@ internal fun PaneIdentity(
                     }
                 },
         ) {
-            Spacer(Modifier.height(topInset + SidePaneHeadTop.dp))
+            Spacer(Modifier.height(topInset + if (tablet) metrics.barHeight + metrics.controlInset / 2 else SidePaneHeadTop.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { mark() }
             Text(title, style = type.barTitle, color = colors.fg, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(start = SidePaneTitleInset.dp, end = SidePaneTitleInset.dp, top = SidePaneTitleTop.dp)
@@ -434,8 +436,9 @@ internal fun PaneIdentity(
                 Text(title, style = type.barTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
         }
-        if (onMore != null) Box(Modifier.align(Alignment.TopEnd).padding(top = topInset + controlsTop, end = metrics.controlInset / 3)) {
-            PageBarAction(RiffetIcons.Ellipsis, stringResource(Res.string.app_more), onMore)
+        if (onMore != null || onClose != null) Row(Modifier.align(Alignment.TopEnd).padding(top = topInset + controlsTop, end = metrics.controlInset / 3)) {
+            if (onMore != null) PageBarAction(RiffetIcons.Ellipsis, stringResource(Res.string.app_more), onMore)
+            if (onClose != null) PageBarAction(RiffetIcons.Close, stringResource(Res.string.details_dismiss), onClose)
         }
     }
 }

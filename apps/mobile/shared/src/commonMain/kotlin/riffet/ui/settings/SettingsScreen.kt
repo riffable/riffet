@@ -49,6 +49,9 @@ import riffet.contracts.NativeBackendId
 import riffet.i18n.L10n
 import riffet.shared.*
 import riffet.ui.app.PageLeaveGuard
+import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet.ui.design.AdaptiveSettingsCategoryWidth
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.app.title
 import riffet.ui.app.PageBackHandler
 import riffet.ui.app.PageHost
@@ -99,6 +102,8 @@ private sealed interface SettingsPageRoute {
     /** One text or list value of a plugin page, edited on its own page. */
     data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
 }
+
+private val LocalSettingsCategoryRoot = compositionLocalOf { false }
 
 @Composable
 internal fun AgentRecoverySettings(
@@ -169,7 +174,13 @@ internal fun SettingsScreen(
     val profilesChanged by rememberUpdatedState(onProfilesChanged)
     val controller = remember(api, projectId) { SettingsController(api, scope, projectId, { settingsSaved(it) }, { profilesChanged() }) }
     val state by controller.state.collectAsState()
-    val pages = remember { PageStack<SettingsPageRoute>(SettingsPageRoute.Home) }
+    val tabletDismiss = LocalTabletSettingsDismiss.current
+    val tablet = tabletDismiss != null
+    val pages = remember {
+        PageStack<SettingsPageRoute>(SettingsPageRoute.Home).apply {
+            if (tablet) push(SettingsPageRoute.Section(SettingsSection.BACKENDS))
+        }
+    }
     val pluginServer = riffet.ui.agents.rememberPluginServer()
     val pluginControllers = remember(pluginServer, scope) { riffet.ui.plugins.PluginPageControllers(pluginServer, scope) }
     val pluginDirectory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
@@ -201,11 +212,16 @@ internal fun SettingsScreen(
     var openChoice by remember { mutableStateOf<SettingsSection?>(null) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    PageHost(pages, modifier) { route, back ->
+    val detail: @Composable (Modifier) -> Unit = { pageModifier ->
+    PageHost(pages, pageModifier) { route, back ->
+        CompositionLocalProvider(LocalSettingsCategoryRoot provides (tablet && route is SettingsPageRoute.Section)) {
         when (route) {
             SettingsPageRoute.Home -> if (searching) SettingsPage(stringResource(Res.string.settings_title), onBack, large = true,
                 search = riffet.ui.app.PageSearch(searchQuery, { searchQuery = it }, stringResource(Res.string.settings_search),
-                    open = true, onClose = { searching = false })) {
+                    open = true, onClose = {
+                        searching = false
+                        if (tablet) pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS))
+                    })) {
                 SettingsSearchResults(searchQuery) { entry ->
                     focusManager.clearFocus()
                     keyboard?.hide()
@@ -213,6 +229,7 @@ internal fun SettingsScreen(
                         searchQuery = ""
                         searching = false
                         openChoice = entry.section
+                        if (tablet) pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS))
                     } else pages.push(SettingsPageRoute.Section(entry.section, entry.id))
                 }
             } else SettingsHomePage(
@@ -326,7 +343,33 @@ internal fun SettingsScreen(
                 onAdd = { pages.push(SettingsPageRoute.Add(route.backend)) },
             )
         }
+        }
     }
+    }
+    if (tabletDismiss != null) {
+        val selected = pages.entries.lastOrNull { it.route is SettingsPageRoute.Section }?.route as? SettingsPageRoute.Section
+        Row(modifier.fillMaxSize()) {
+            Box(Modifier.width(AdaptiveSettingsCategoryWidth).fillMaxHeight()) {
+                SettingsHomePage(
+                    owner, cover, onBack = tabletDismiss,
+                    onOwner = { pages.popToRoot(); pages.push(SettingsPageRoute.Owner) },
+                    onServer = { pages.popToRoot(); pages.push(SettingsPageRoute.Section(SettingsSection.CONNECTION)) },
+                    onSearch = { pages.popToRoot(); searching = true },
+                ) {
+                    SectionList(
+                        themeMode, onThemeModeChange, themes, themeId, cover.server, iconPacks,
+                        openChoice = openChoice, onChoiceOpened = { openChoice = null },
+                        tablet = true, selected = selected?.section,
+                    ) { section ->
+                        searching = false
+                        pages.popToRoot()
+                        pages.push(SettingsPageRoute.Section(section))
+                    }
+                }
+            }
+            detail(Modifier.weight(1f).fillMaxHeight().background(LocalRiffetSurfaces.current.groupedPage))
+        }
+    } else detail(modifier)
 }
 
 @Composable
@@ -387,7 +430,8 @@ internal fun SettingsPage(
         LocalSettingsSearchTarget provides searchTarget,
     ) {
         riffet.ui.design.GroupedSurfaces {
-            riffet.ui.app.ScrollablePage(title, onBack, large, compactTitle = true, navigation = navigation, search = search,
+            val barNavigation = if (LocalSettingsCategoryRoot.current) riffet.ui.app.PageNavigation.NONE else navigation
+            riffet.ui.app.ScrollablePage(title, onBack, large, compactTitle = true, navigation = barNavigation, search = search,
                 refreshing = refreshing, onRefresh = onRefresh, actions = actions, content = content)
         }
     }

@@ -24,6 +24,7 @@ import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerPage
 import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.SheetInset
 import riffet_mobile.shared.generated.resources.*
 
@@ -45,9 +46,10 @@ internal fun ProjectPickerSheet(
     onSelect: (Project?) -> Unit,
     onDismiss: () -> Unit,
     onChooseDirectory: (() -> Unit)? = null,
+    anchor: PickerAnchor? = null,
 ) {
     var browse by remember { mutableStateOf(false) }
-    PickerSheetFrame(onDismiss = { onDismiss(); if (browse) onChooseDirectory?.invoke() }) {
+    PickerSheetFrame(onDismiss = { onDismiss(); if (browse) onChooseDirectory?.invoke() }, anchor = anchor) {
         val host = LocalPickerHost.current
         val metrics = LocalInterfaceStyle.current.metrics
         val searchable = projects.count { it.worktree == null } > SearchThreshold

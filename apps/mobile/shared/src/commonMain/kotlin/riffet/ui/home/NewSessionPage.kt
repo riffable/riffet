@@ -40,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
 import riffet.ui.app.LocalTabContentBottomPadding
+import riffet.ui.app.LocalTabletPanes
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
 import riffet.ui.app.PageBarAction
 import riffet.ui.app.RiffetPageScaffold
 import riffet.ui.app.blockTouchesWhen
@@ -73,7 +76,7 @@ internal class NewSessionPlace(
     /** The project's name, or the brand while there is none; null shows the mark alone (still loading). */
     val title: String?,
     /** Opens the project sheet; null when there is nothing to switch to. */
-    val onTitle: (() -> Unit)?,
+    val onTitle: ((PickerAnchor?) -> Unit)?,
     /** The server's name, or that there is none. */
     val server: String?,
     val online: Boolean,
@@ -109,6 +112,7 @@ internal fun NewSessionPage(
     bottom: @Composable () -> Unit,
 ) {
     val fold = rememberNewSessionFold()
+    val tablet = LocalTabletPanes.current != null
     RiffetPageScaffold(
         modifier = modifier.fillMaxSize(),
         // The scene runs on under the bar: no fill and no material, so the backdrop is not cut at the bar's edge and
@@ -117,7 +121,8 @@ internal fun NewSessionPage(
         topBarTint = { Color.Transparent },
         topBar = { NewSessionTopBar(place, fold, onOpenMenu) },
     ) { insets ->
-        NewSessionStage(insets = insets, scene = { MistScenery(place, fold, insets) }, bottom = bottom)
+        if (tablet) MistScenery(place, fold, insets, centeredDock = bottom)
+        else NewSessionStage(insets = insets, scene = { MistScenery(place, fold, insets) }, bottom = bottom)
     }
 }
 
@@ -127,9 +132,14 @@ private fun NewSessionTopBar(place: NewSessionPlace, fold: NewSessionFold, onOpe
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
     val typography = LocalRiffetTypography.current
+    val anchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
     StyleTopBar(
         background = Color.Transparent,
-        navigation = { PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg) },
+        navigation = {
+            if (LocalTabletPanes.current?.sidebarDocked != true) {
+                PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu, tint = colors.fg)
+            }
+        },
         actions = { Spacer(Modifier.width(metrics.controlHeight)) },
         title = {
             Box(
@@ -140,9 +150,9 @@ private fun NewSessionTopBar(place: NewSessionPlace, fold: NewSessionFold, onOpe
             ) {
                 val title = place.title
                 if (title != null) androidx.compose.foundation.layout.Column(
-                    Modifier.clip(RoundedCornerShape(metrics.controlRadius))
+                    Modifier.pickerAnchor(anchor).clip(RoundedCornerShape(metrics.controlRadius))
                         .clickable(enabled = place.onTitle != null, onClickLabel = stringResource(Res.string.session_switch_project),
-                            role = Role.Button) { place.onTitle?.invoke() }
+                            role = Role.Button) { place.onTitle?.invoke(anchor) }
                         .padding(horizontal = metrics.controlInset / 2),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

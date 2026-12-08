@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.VerticalDivider
@@ -82,6 +83,9 @@ import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
 import riffet.shared.memberSessions
 import riffet.shared.memberOf
+import riffet.shared.memberRowState
+import riffet.shared.MemberRowMark
+import riffet.ui.icons.RiffetIcons
 import riffet.shared.rememberMemberTarget
 import riffet.shared.setTeamMemberPinned
 import riffet.shared.sortTeamMembers
@@ -805,7 +809,7 @@ fun RiffetApp(
 /**
  * The web's `Workbench` on a phone: the 新会话 / 任务 / 设置 tabs with the navigation drawer on the
  * left, and the open session over them with its details as the right drawer. From
- * [TwoPaneMinWidth] the 任务 list and the session sit side by side.
+ * the tablet breakpoint, the workbench docks its navigation and session panes when they fit.
  */
 @Composable
 internal fun Workbench(
@@ -1091,6 +1095,7 @@ internal fun Workbench(
         navigation.detailsOpen = false
         navigation.drawerOpen = true
     }
+    val openTabletMenu: () -> Unit = { navigation.drawerOpen = true }
     val drawerBackTarget = PageBackHandler(enabled = navigation.detailsOpen || navigation.drawerOpen) {
         navigation.backFromOverlay()
     }
@@ -1113,13 +1118,30 @@ internal fun Workbench(
     val homeConfigs = rememberHomeConfigs(api, preferences)
     // The terminal import picker: the project it opens in, or none for every project.
     var importScope by remember { mutableStateOf<ImportScope?>(null) }
-    val sessionList: @Composable (Boolean) -> Unit = { showSelection ->
+    var tabletSettings by remember { mutableStateOf(false) }
+    var tabletSearch by remember { mutableStateOf(false) }
+    var inlineSubagent by remember(active?.id) { mutableStateOf<SubagentTarget?>(null) }
+    val onTabletDetails: () -> Unit = {
+        navigation.detailsOpen = !navigation.detailsOpen
+        if (!navigation.detailsOpen) inlineSubagent = null
+    }
+    val openSubagent: (SubagentTarget, TabletPanes?) -> Unit = { target, panes ->
+        if (panes?.canDockDetails == true) {
+            inlineSubagent = target
+            navigation.drawerOpen = false
+            navigation.detailsOpen = true
+        } else navigation.subagent = target
+    }
+    val sessionList: @Composable (Boolean, Boolean, (@Composable () -> Unit)?) -> Unit = { showSelection, sidebar, projectExtras ->
         SessionList(
             store = store,
             preferences = preferences,
             selectedSessionId = session?.id.takeIf { showSelection },
             scope = navigation.scope,
-            onSelectSession = openSession,
+            onSelectSession = { selected ->
+                if (sidebar) navigation.drawerOpen = false
+                openSession(selected)
+            },
             onOpenHit = { hit -> navigation.request(hit.sessionId, hit.sequence) },
             onNewSession = { project -> navigation.openStart(project.id) },
             onScope = { project ->
@@ -1147,6 +1169,10 @@ internal fun Workbench(
             deletingId = deletion.preparing,
             onOpenApproval = { entry -> navigation.openApproval(entry.serverId, entry.approval.pluginId, entry.approval.id) },
             onApprovalsShown = { navigation.approvalsListed = it },
+            sidebar = sidebar,
+            startSearch = sidebar && tabletSearch,
+            onSearchStarted = { tabletSearch = false },
+            projectExtras = projectExtras,
         )
     }
 
@@ -1154,10 +1180,11 @@ internal fun Workbench(
     // carrying the last session's over. [paned] drops the slide: beside the list it is not a page.
     val sessionPane: @Composable (Session, Boolean, PageBackState?) -> Unit = { open, paned, sessionPage ->
         key(open.id) {
+            val panes = LocalTabletPanes.current
             SwipeBackPage(
                 canGoBack = !navigation.detailsOpen,
                 onBack = navigation::close,
-                mode = if (paned) PageSwipeMode.NONE else PageSwipeMode.FULL,
+                mode = if (paned || panes != null) PageSwipeMode.NONE else PageSwipeMode.FULL,
                 state = sessionPage ?: rememberPageBackState(animateEntrance = !paned),
                 // A leftward swipe in a session opens its details drawer.
                 passLeftward = true,
@@ -1172,9 +1199,10 @@ internal fun Workbench(
                     api = api,
                     controller = controller,
                     context = store.context.collectAsState().value,
-                    onOpenDetails = { navigation.detailsOpen = true },
+                    onOpenDetails = if (panes != null) onTabletDetails else ({ navigation.detailsOpen = true }),
+                    onOpenMenu = if (panes?.sidebarDocked == false) openTabletMenu else null,
                     onOpenSession = openSession,
-                    onOpenSubagent = { target -> navigation.subagent = target },
+                    onOpenSubagent = { target -> openSubagent(target, panes) },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
                     onOpenAgentSettings = if (api != null && open.agent != "chat" && !list.objectServers.containsKey(open.id)) ({
                         launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
@@ -1270,25 +1298,23 @@ internal fun Workbench(
         val overTabs = covering || teamCovering
         // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
         // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
-        SideEffect { tabSwipe.enabled = !rail && !overTabs }
+        SideEffect { tabSwipe.enabled = !layout.tablet && !rail && !overTabs }
         // Hoisted so the tabs under a phone's session can follow its slide (see [coveredBy]).
-        val sessionPage = session?.let { open -> key(open.id, paned) { rememberPageBackState(animateEntrance = !paned) } }
+        val sessionPage = session?.let { open -> key(open.id, paned) { rememberPageBackState(animateEntrance = !paned && !layout.tablet) } }
         val teamPageState = teamPage?.takeIf { team != null && !paned }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
-        SideDrawers(
-            startOpen = navigation.drawerOpen,
-            onStartOpenChange = { open ->
-                if (open) navigation.detailsOpen = false
-                navigation.drawerOpen = open
-            },
-            endOpen = navigation.detailsOpen,
-            onEndOpenChange = { open ->
-                if (open) navigation.drawerOpen = false
-                navigation.detailsOpen = open
-            },
-            endEnabled = active != null || memberEntries != null && onTeamRoot,
-            startEnabled = !overTabs && (rail || onFirstTab),
-            backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
-            startDrawer = {
+        val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
+            navigation.drawerOpen = false
+            scope.launch {
+                try {
+                    navigation.openStart(store.openDirectory(favorite.path).id)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (failure: Throwable) {
+                    snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: cannotUseDirectory)
+                }
+            }
+        }
+        val startDrawer: @Composable () -> Unit = {
                 WorkbenchDrawer(
                     api = api,
                     store = store,
@@ -1300,18 +1326,7 @@ internal fun Workbench(
                         navigation.drawerOpen = false
                         navigation.requestPairing(address)
                     },
-                    onFavorite = { favorite ->
-                        navigation.drawerOpen = false
-                        scope.launch {
-                            try {
-                                navigation.openStart(store.openDirectory(favorite.path).id)
-                            } catch (cancellation: CancellationException) {
-                                throw cancellation
-                            } catch (failure: Throwable) {
-                                snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: cannotUseDirectory)
-                            }
-                        }
-                    },
+                    onFavorite = openDrawerFavorite,
                     onDownloads = {
                         navigation.drawerOpen = false
                         navigation.statsOpen = false
@@ -1336,11 +1351,53 @@ internal fun Workbench(
                     },
                     operationScope = scope,
                     connectionOperation = navigation.connectionOperation,
+                    onAddServer = { navigation.drawerOpen = false; navigation.requestPairing() },
+                    tabletSettings = if (layout.tablet) ({
+                        navigation.drawerOpen = false
+                        tabletSettings = true
+                    }) else null,
+                    tabletContent = if (layout.tablet) ({
+                        TabletSidebarEntries(
+                            teamRunning = remember(team, list.projects, list.sessions, list.objectServers) {
+                                team.orEmpty().count { member -> memberRowState(member, list.projects, list.sessions, team.orEmpty(), list.objectServers).mark == MemberRowMark.RUNNING }
+                            },
+                            onNewSession = { navigation.openStart(null) },
+                            onSearch = { tabletSearch = true },
+                            onTeam = {
+                                navigation.close()
+                                navigation.tab = HomeTab.ASSISTANT
+                                navigation.drawerOpen = false
+                            },
+                        )
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            sessionList(true, true) {
+                                WorkbenchProjectShortcuts(api, store, onFavorite = openDrawerFavorite,
+                                    onProject = { projectId -> navigation.openStart(projectId) })
+                            }
+                        }
+                    }) else null,
                 )
-            },
-            endDrawer = {
+        }
+        val endDrawer: @Composable () -> Unit = {
                 val open = active
-                if (open != null) {
+                val panes = LocalTabletPanes.current
+                val close: (() -> Unit)? = if (panes?.detailsDocked == false) onTabletDetails else null
+                val child = inlineSubagent.takeIf { panes?.detailsDocked == true && open != null }
+                if (child != null && open != null) {
+                    val back = { inlineSubagent = null }
+                    SubagentScreen(
+                        store = store, target = child, project = list.projects.firstOrNull { it.id == open.projectId },
+                        onBack = back, onReturnToSession = back, api = api,
+                        onOpenFile = { path, line ->
+                            navigation.fileTarget = FileTarget(path, line)
+                            navigation.panel = ProjectPanel.FILES
+                        },
+                        onOpenVisualization = { path ->
+                            navigation.fileTarget = FileTarget(path, null, visualization = true)
+                            navigation.panel = ProjectPanel.FILES
+                        },
+                    )
+                } else if (open != null) {
                     SessionDetailsPane(
                         store = store,
                         session = open,
@@ -1361,16 +1418,19 @@ internal fun Workbench(
                         onDelete = if (list.canDeleteSessions && memberEntries == null) ({ deletion.request(open) }) else null,
                         deleteBusy = deletion.preparing != null,
                         onOpenSubagent = { entry ->
-                            navigation.subagent = SubagentTarget(toolCallId = entry.toolCallId, name = entry.name)
+                            openSubagent(SubagentTarget(toolCallId = entry.toolCallId, name = entry.name), panes)
                         },
                         assistant = assistantEntries.takeIf { team == null && open.id == assistantMain?.id },
                         member = memberEntries,
+                        onClose = close,
                     )
                 } else if (memberEntries != null && onTeamRoot) {
-                    MemberPaneStandalone(memberEntries, store)
+                    MemberPaneStandalone(memberEntries, store, onClose = close)
                 }
-            },
-        ) {
+        }
+        val body: @Composable () -> Unit = {
+            val panes = LocalTabletPanes.current
+            val tabletSubagent: (SubagentTarget) -> Unit = { target -> openSubagent(target, panes) }
             Box(Modifier.fillMaxSize()) {
                 // Retain the tabs under a session; covered controls leave the accessibility tree.
                 CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
@@ -1380,7 +1440,7 @@ internal fun Workbench(
                         val tabs = rememberSaveableStateHolder()
                         HomeShell(tab = navigation.tab, onTab = { tabSwipe.select(it.ordinal); navigation.tab = it }, waiting = waiting.tasks + approvalCount, teamWaiting = waiting.team, rail = rail,
                             // Without a team the assistant's composer folds the bar beside it.
-                            dockTab = HomeTab.ASSISTANT.takeIf { !rail && team == null && assistantMain != null },
+                            dockTab = HomeTab.ASSISTANT.takeIf { !layout.tablet && !rail && team == null && assistantMain != null },
                             // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
                             // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
                             mergedTabs = if (rail) emptySet() else buildSet {
@@ -1421,13 +1481,13 @@ internal fun Workbench(
                                     CompositionLocalProvider(LocalPageActive provides active.value, LocalPageInView provides (!coveredOrHidden.value && inView)) {
                                         tabs.SaveableStateProvider(shown.name) {
                                             when (shown) {
-                                                HomeTab.NEW_SESSION -> TabComposerDock(enabled = !rail, merged = true) { ProjectHome(
+                                                HomeTab.NEW_SESSION -> TabComposerDock(enabled = !layout.tablet && !rail, merged = true) { ProjectHome(
                                                     store = store,
                                                     api = api,
                                                     project = homeProject,
                                                     onSelectProject = { navigation.projectId = it.id },
                                                     configs = homeConfigs,
-                                                    onOpenMenu = openMenu,
+                                                    onOpenMenu = if (layout.tablet) openTabletMenu else openMenu,
                                                     onOpenSession = openSession,
                                                     onImportSession = { importScope = ImportScope(homeProject?.id) },
                                                     onOpenTerminal = { id, title -> navigation.terminal = TerminalTarget(id, title) },
@@ -1442,12 +1502,13 @@ internal fun Workbench(
                                                         teamTopicId = picked.id
                                                         teamNewTopic = false
                                                     },
-                                                    onOpenDetails = { navigation.detailsOpen = true },
+                                                    onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                     onOpenSession = openSession,
                                                     onNewMember = { navigation.teamPage = TeamPage.New },
+                                                    onOpenMenu = if (layout.tablet) openTabletMenu else null,
                                                     conversation = { main, header ->
                                                         // A conversation opened over the tabs owns the transcript, so this page waits behind it.
-                                                        if (session == null) TabComposerDock(enabled = !rail, merged = true) { SessionScreen(
+                                                        if (session == null) TabComposerDock(enabled = !layout.tablet && !rail, merged = true) { SessionScreen(
                                                             store = store,
                                                             session = main,
                                                             writeScope = scope,
@@ -1457,9 +1518,9 @@ internal fun Workbench(
                                                             api = api,
                                                             controller = controller,
                                                             context = store.context.collectAsState().value,
-                                                            onOpenDetails = { navigation.detailsOpen = true },
+                                                            onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                             onOpenSession = openSession,
-                                                            onOpenSubagent = { target -> navigation.subagent = target },
+                                                            onOpenSubagent = tabletSubagent,
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, main.title) },
                                                             onOpenAgentSettings = if (api != null && main.agent != "chat" && !list.objectServers.containsKey(main.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(main, launchOnly))
@@ -1512,15 +1573,15 @@ internal fun Workbench(
                                                             session = assistantMain,
                                                             writeScope = scope,
                                                             onBack = openMenu,
-                                                            onOpenMenu = openMenu,
+                                                            onOpenMenu = if (layout.tablet) openTabletMenu else openMenu,
                                                             assistantPacks = assistantSetup.packs.orEmpty(),
                                                             project = assistantProject,
                                                             api = api,
                                                             controller = controller,
                                                             context = store.context.collectAsState().value,
-                                                            onOpenDetails = { navigation.detailsOpen = true },
+                                                            onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                             onOpenSession = openSession,
-                                                            onOpenSubagent = { target -> navigation.subagent = target },
+                                                            onOpenSubagent = tabletSubagent,
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, assistantMain.title) },
                                                             onOpenAgentSettings = if (api != null && assistantMain.agent != "chat" && !list.objectServers.containsKey(assistantMain.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
@@ -1538,7 +1599,7 @@ internal fun Workbench(
                                                         project = assistantProject,
                                                         configs = homeConfigs,
                                                         entries = assistantEntries,
-                                                        onOpenMenu = openMenu,
+                                                        onOpenMenu = if (layout.tablet) openTabletMenu else openMenu,
                                                         onOpenSession = { made ->
                                                             assistantStarted = made
                                                             store.refresh()
@@ -1556,15 +1617,22 @@ internal fun Workbench(
                                                     )
                                                     else -> EmptyPane()
                                                 }
-                                                HomeTab.TASKS -> if (paned) {
+                                                HomeTab.TASKS -> if (layout.tablet) {
+                                                    Box(Modifier.fillMaxSize()) {
+                                                        EmptyPane()
+                                                        if (panes?.sidebarDocked == false) PageBarAction(
+                                                            RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), openTabletMenu,
+                                                        )
+                                                    }
+                                                } else if (paned) {
                                                     AdaptiveSessionPanes(
-                                                        list = { sessionList(true) },
+                                                        list = { sessionList(true, false, null) },
                                                         detail = { if (session != null) sessionPane(session, true, null) else EmptyPane() },
                                                     )
                                                 } else {
-                                                    sessionList(false)
+                                                    sessionList(false, false, null)
                                                 }
-                                                HomeTab.SETTINGS -> CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() }
+                                                HomeTab.SETTINGS -> if (!layout.tablet) CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() }
                                             }
                                         }
                                     }
@@ -1596,9 +1664,45 @@ internal fun Workbench(
                         }
                     }
                 }
-                if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) { sessionPane(session, false, sessionPage) }
+                if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) { sessionPane(session, layout.tablet, sessionPage) }
             }
         }
+        if (layout.tablet) {
+            LaunchedEffect(navigation.tab) {
+                if (navigation.tab == HomeTab.SETTINGS) {
+                    tabletSettings = true
+                    navigation.tab = HomeTab.NEW_SESSION
+                }
+            }
+            TabletWorkbenchPanes(
+                startOpen = navigation.drawerOpen,
+                onStartOpenChange = { navigation.drawerOpen = it },
+                endOpen = navigation.detailsOpen,
+                onEndOpenChange = { navigation.detailsOpen = it; if (!it) inlineSubagent = null },
+                endEnabled = active != null || memberEntries != null && onTeamRoot,
+                startDrawer = startDrawer,
+                endDrawer = endDrawer,
+                content = body,
+            )
+            if (tabletSettings) TabletSettingsSheet(onDismiss = { tabletSettings = false }, content = settings)
+        } else SideDrawers(
+            startOpen = navigation.drawerOpen,
+            onStartOpenChange = { open ->
+                if (open) navigation.detailsOpen = false
+                navigation.drawerOpen = open
+            },
+            endOpen = navigation.detailsOpen,
+            onEndOpenChange = { open ->
+                if (open) navigation.drawerOpen = false
+                navigation.detailsOpen = open
+            },
+            endEnabled = active != null || memberEntries != null && onTeamRoot,
+            startEnabled = !overTabs && (rail || onFirstTab),
+            backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
+            startDrawer = startDrawer,
+            endDrawer = endDrawer,
+            content = body,
+        )
     }
     }
 

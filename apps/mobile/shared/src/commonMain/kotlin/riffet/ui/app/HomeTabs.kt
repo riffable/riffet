@@ -144,14 +144,6 @@ internal fun homeTab(raw: String?): HomeTab = HomeTab.entries.firstOrNull { it.k
 /** The key a stored launch choice stands for: an unrecognized one is the default, 新会话. */
 internal fun homeTabKey(raw: String?): String = homeTab(raw).key
 
-/** From this width the bottom bar becomes a rail at the start edge. */
-internal val RailMinWidth = 600.dp
-
-/** From this width the 任务 list and the open session sit side by side. */
-internal val TwoPaneMinWidth = 840.dp
-
-/** The list pane's width beside a session. */
-
 /**
  * Pages pushed inside a tab (a settings section, say) report here, so the bar shows on the three
  * roots only. The workbench's own pages and the session already cover the bar; this is the one rule
@@ -456,6 +448,10 @@ internal fun HomeShell(
         CompositionLocalProvider(LocalTabChrome provides chrome,
             LocalTabContentBottomPadding provides if (!rail && chrome.pushed == 0) barHeight else 0.dp,
             content = content)
+    }
+    if (LocalTabletPanes.current != null) {
+        Box(Modifier.fillMaxSize().keyboardPadding()) { tabContent() }
+        return
     }
     if (rail) {
         Row(Modifier.fillMaxSize()) {

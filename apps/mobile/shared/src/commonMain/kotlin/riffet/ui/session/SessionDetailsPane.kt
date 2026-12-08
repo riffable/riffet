@@ -149,6 +149,7 @@ internal fun SessionDetailsPane(
     assistant: riffet.ui.assistant.AssistantEntries? = null,
     /** A team member's conversation (docs/TEAM.md): the member heads the panel and its own tiles replace the session's. */
     member: riffet.ui.team.MemberPaneEntries? = null,
+    onClose: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     // A live `session` frame updates the session in place; fall back to the host's copy until then.
@@ -255,6 +256,7 @@ internal fun SessionDetailsPane(
                 mark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member) else PaneAgentMark(backendWire, SidePaneMark.dp) },
                 barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else PaneAgentMark(backendWire, SidePaneBarMark.dp) },
                 onMore = { moreOpen = true },
+                onClose = onClose,
                 tint = if (member != null) riffet.ui.team.memberPaneTint(member.member) else rememberPaneTint(),
                 modifier = Modifier.weight(1f),
             ) {

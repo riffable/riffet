@@ -202,7 +202,7 @@ internal fun SearchRevealAction(state: SearchRevealState, description: String, t
 }
 
 /** What the leading icon of a pushed page does: go back, or (an edit page) cancel. */
-internal enum class PageNavigation { BACK, CLOSE }
+internal enum class PageNavigation { BACK, CLOSE, NONE }
 
 /** The bar of a page with a [PageSearch] open: the field fills the bar, the arrow closes it. */
 @Composable
@@ -270,6 +270,7 @@ internal fun ScrollablePage(
             val largeBarSurface = Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, page)
             val navigationIcon: @Composable () -> Unit = {
                 when {
+                    navigation == PageNavigation.NONE -> Unit
                     menu != null -> PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), menu)
                     navigation == PageNavigation.CLOSE -> PageBarAction(RiffetIcons.Close, stringResource(Res.string.settings_cancel), onBack)
                     else -> PageBarAction(RiffetIcons.ArrowLeft, stringResource(Res.string.app_back), onBack)

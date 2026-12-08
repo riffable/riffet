@@ -80,6 +80,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import riffet.ui.design.SidePaneFadeTop
+import riffet.ui.design.SidePaneFadeBottom
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -228,6 +233,10 @@ fun SessionList(
     /** Told whether approval rows are on the list (none under a project, a search or a state that hides them); false once it leaves. */
     onApprovalsShown: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    sidebar: Boolean = false,
+    startSearch: Boolean = false,
+    onSearchStarted: () -> Unit = {},
+    projectExtras: (@Composable () -> Unit)? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -245,7 +254,7 @@ fun SessionList(
     var layoutName by remember(preferences) {
         mutableStateOf(sidebarLayout(preferences.string(PreferenceKeys.SIDEBAR_LAYOUT)).name)
     }
-    val layout = sidebarLayout(layoutName)
+    val layout = if (sidebar) SidebarLayout.TIME else sidebarLayout(layoutName)
     var collapsedRaw by rememberSaveable { mutableStateOf("") }
     val collapsed = remember(collapsedRaw) { collapsedRaw.split(',').filter { it.isNotEmpty() }.toSet() }
     val trimmedQuery = query.trim()
@@ -278,6 +287,14 @@ fun SessionList(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var requestSearchFocus by remember { mutableStateOf(false) }
+    val projectAnchor = if (sidebar) remember { PickerAnchor() } else null
+    LaunchedEffect(startSearch) {
+        if (startSearch) {
+            requestSearchFocus = true
+            listState.scrollToItem(0)
+            onSearchStarted()
+        }
+    }
     var serverScope by rememberSaveable { mutableStateOf(ServerScopeKind.RELEVANT) }
     var serverScopePeerId by rememberSaveable { mutableStateOf<String?>(null) }
     var serverScopeSheet by remember { mutableStateOf(false) }
@@ -440,6 +457,7 @@ fun SessionList(
                 onArchive = { archived -> onSessionAction(SessionAction.Archive(session, archived)) },
                 onDelete = if (list.canDeleteSessions) ({ onSessionAction(SessionAction.Delete(session)) }) else null,
                 deleteEnabled = deletingId == null,
+                compact = sidebar,
             )
         }
     }
@@ -450,8 +468,8 @@ fun SessionList(
         var firstSection = true
         // What needs you, then what is running: lifted out of every group and band, so neither is
         // ever below the fold. Each keeps the one row the rest of the list uses.
-        val waiting = body.live.filter { it.state == SessionState.WAITING }
-        val running = body.live.filter { it.state != SessionState.WAITING }
+        val waiting = if (sidebar) emptyList() else body.live.filter { it.state == SessionState.WAITING }
+        val running = if (sidebar) emptyList() else body.live.filter { it.state != SessionState.WAITING }
         // A plugin's approvals wait for you too, in the same section and count (plugin-clients.md §5.2).
         val approvals = shownApprovals
         if (waiting.isNotEmpty() || approvals.isNotEmpty()) {
@@ -469,15 +487,16 @@ fun SessionList(
         }
         if (body.pinned.isNotEmpty()) {
             val first = firstSection; firstSection = false
-            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion(), first = first, count = body.pinned.size) }
+            item(key = "section:pinned", contentType = ITEM_SECTION) { SectionLabel(stringResource(Res.string.session_band_pinned), listItemMotion(), first = first, count = body.pinned.size.takeUnless { sidebar }) }
             sessionRows(body.pinned, null)
         }
         if (layout == SidebarLayout.TIME) {
             // No project rows and no collapse state, exactly like the web's time layout.
-            body.buckets.forEach { bucket ->
+            val buckets = if (sidebar && body.live.isNotEmpty()) timeBands(body.live + body.buckets.flatMap { it.sessions }, dayStart) else body.buckets
+            buckets.forEach { bucket ->
                 val first = firstSection; firstSection = false
                 // A translated band label must not replace the lazy item's identity.
-                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion(), first = first, count = bucket.sessions.size) }
+                item(key = "bucket:${timeBucketKey(bucket.sessions.first(), dayStart)}", contentType = ITEM_SECTION) { TimeBucketLabel(bucket, dayStart, listItemMotion(), first = first, count = bucket.sessions.size.takeUnless { sidebar }) }
                 sessionRows(bucket.sessions, null)
             }
         } else {
@@ -682,7 +701,7 @@ fun SessionList(
                         .riffetMaterialSource(key = listState, enabled = riffet.ui.app.pageShowsGlass),
                     contentPadding = PaddingValues(top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + designMetrics.controlInset + LocalTabContentBottomPadding.current),
                 ) {
-                    item(key = ITEM_SEARCH, contentType = ITEM_SEARCH) {
+                    if (!sidebar || searchActive) item(key = ITEM_SEARCH, contentType = ITEM_SEARCH) {
                         SearchReveal(searchReveal) {
                             SearchField(
                                 query = query,
@@ -697,7 +716,10 @@ fun SessionList(
                         }
                     }
                     item(key = ITEM_CHIPS, contentType = ITEM_CHIPS) {
-                        ChipRow(
+                        if (sidebar) Box(Modifier.padding(horizontal = ListEdge, vertical = designMetrics.controlInset / 2)) {
+                            ChipButton(label = scopeName ?: stringResource(Res.string.session_all_projects), active = scopeName != null,
+                                modifier = Modifier.pickerAnchor(projectAnchor), onClick = { scopeSheet = true })
+                        } else ChipRow(
                             items = chips,
                             selected = filterName,
                             onSelect = { filterName = it },
@@ -731,7 +753,18 @@ fun SessionList(
         }
     }
 
-    riffet.ui.app.RiffetPageScaffold(
+    if (sidebar) {
+        val background = LocalRiffetSurfaces.current.page
+        Box(modifier.fillMaxSize()) {
+            body(PaddingValues())
+            Box(Modifier.fillMaxWidth().height(SidePaneFadeTop.dp).align(Alignment.TopCenter)
+                .graphicsLayer { alpha = if (listState.canScrollBackward) 1f else 0f }
+                .background(Brush.verticalGradient(listOf(background, background.copy(alpha = 0f)))))
+            Box(Modifier.fillMaxWidth().height(SidePaneFadeBottom.dp).align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = if (listState.canScrollForward) 1f else 0f }
+                .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))))
+        }
+    } else riffet.ui.app.RiffetPageScaffold(
         modifier = modifier,
         solidTopBar = true,
         topBar = { header() },
@@ -758,6 +791,8 @@ fun SessionList(
             onDismiss = { scopeSheet = false },
             now = now,
             serverNames = projectServerNames,
+            anchor = projectAnchor,
+            extras = projectExtras,
         )
     }
 
@@ -1162,6 +1197,7 @@ internal fun SessionRow(
     /** The 任务 this conversation works on (`Session.workItemId`): its status rides on the mark. */
     task: WorkItemSummary? = null,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val motion = LocalRiffetMotion.current
     val metrics = LocalInterfaceStyle.current.metrics
@@ -1240,13 +1276,15 @@ internal fun SessionRow(
                         menuOpen = true
                     },
                 )
-                .heightIn(min = if (plain) metrics.rowSubtitleHeight else RowHeight)
+                .heightIn(min = if (compact) metrics.rowHeight else if (plain) metrics.rowSubtitleHeight else RowHeight)
                 .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,
-                    vertical = if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
+                    vertical = if (compact) 0.dp else if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
         ) {
-            if (plain) {
+            if (compact) {
+                riffet.ui.agents.AgentGlyph(agent, size = metrics.buttonIconSize, tint = avatarTint(agent, colors), serverId = serverId)
+            } else if (plain) {
                 SessionMark(session, task, running, cutout = container.compositeOver(page), runningLabel = word.orEmpty(), serverId = serverId)
             } else AgentAvatar(
                 backendId = agent,
@@ -1260,7 +1298,7 @@ internal fun SessionRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = session.shownTitle,
-                        style = typography.headline,
+                        style = if (compact) typography.row else typography.headline,
                         fontWeight = if (plain && unseen) FontWeight.Medium else null,
                         color = if (selected) LocalRiffetSurfaces.current.selectedContent else if (archived) colors.fg2 else colors.fg,
                         maxLines = 1,
@@ -1271,15 +1309,22 @@ internal fun SessionRow(
                         Icon(RiffetIcons.Bookmark, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp).alignBy { it.measuredHeight })
                     }
                     if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
-                    if (unseen) {
+                    if (unseen && !compact) {
                         val unread = stringResource(Res.string.session_filter_unread)
                         Box(Modifier.align(Alignment.CenterVertically).size(metrics.controlInset * 2 / 3).background(if (plain) colors.accent else colors.fg, CircleShape).semantics { contentDescription = unread })
                     }
-                    if (time != null) {
+                    if (compact && session.state == SessionState.WAITING && word != null) {
+                        Text(word, style = typography.caption, fontWeight = FontWeight.Medium, color = colors.warning,
+                            maxLines = 1, modifier = Modifier.alignByBaseline())
+                    } else if (compact && running) {
+                        RiffetProgressIndicator(Modifier.align(Alignment.CenterVertically).size(metrics.smallIconSize * 3 / 4),
+                            color = colors.accent, strokeWidth = metrics.hairlineWidth)
+                    } else if (time != null) {
                         Text(text = time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
                 }
-                if (plain) StatusLine(rowStatus(session, task, failedUnseen, now), plainDetail ?: backend, Modifier.padding(top = metrics.hairlineWidth * 2))
+                if (compact) Unit
+                else if (plain) StatusLine(rowStatus(session, task, failedUnseen, now), plainDetail ?: backend, Modifier.padding(top = metrics.hairlineWidth * 2))
                 else Text(
                     text = subtitle,
                     style = typography.subhead,

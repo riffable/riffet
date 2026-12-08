@@ -12,6 +12,14 @@ import riffet.shared.DeviceControl
 import riffet.shared.DisplaySettings
 import riffet.shared.NativeFeature
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import riffet.ui.design.GroupRow
+import riffet.ui.design.GroupTitle
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.shared.appLanguageSupported
 import riffet.shared.supported
 import riffet.ui.icons.IconPackState
@@ -105,6 +113,8 @@ internal fun SectionList(
     /** A choice row a search result landed on: it opens as if tapped, then [onChoiceOpened] clears it. */
     openChoice: SettingsSection? = null,
     onChoiceOpened: () -> Unit = {},
+    tablet: Boolean = false,
+    selected: SettingsSection? = null,
     onSelect: (SettingsSection) -> Unit,
 ) {
     val display = DisplaySettings.shared
@@ -114,7 +124,9 @@ internal fun SectionList(
     val deviceAllowed by DeviceControl.allowed.collectAsState()
     val hasTeam = riffet.ui.app.LocalHasTeam.current
     SettingsSection.entries.filter { it.available }.groupBy { it.group }.forEach { (group, sections) ->
-        SettingsGroup(stringResource(group.title), value = server.takeIf { group.server && connected && it.isNotEmpty() }) {
+        val title = stringResource(group.title)
+        val serverLabel = server.takeIf { group.server && connected && it.isNotEmpty() }
+        val rows: @Composable () -> Unit = {
             sections.forEach { section ->
                 val icon: @Composable () -> Unit = { SettingsRowIcon(section.icon) }
                 when (section) {
@@ -152,11 +164,19 @@ internal fun SectionList(
                             SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
                             else -> ""
                         }
-                        SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
+                        if (tablet) {
+                            val shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.rowRadius)
+                            val modifier = if (selected == section) Modifier.clip(shape).background(LocalRiffetSurfaces.current.rowSelected) else Modifier
+                            GroupRow(section.label, modifier = modifier, leading = icon, onClick = { onSelect(section) })
+                        } else SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
                     }
                 }
             }
         }
+        if (tablet) {
+            GroupTitle(title, value = serverLabel)
+            rows()
+        } else SettingsGroup(title, value = serverLabel, content = rows)
     }
 }
 

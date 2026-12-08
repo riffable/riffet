@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -43,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.roundToInt
 import androidx.compose.ui.window.DialogProperties
+import riffet.ui.design.AdaptiveDetailsWidth
+import riffet.ui.design.AdaptiveSidebarWidth
+import riffet.ui.design.AdaptiveSmallWindowHeightThreshold
+import riffet.ui.design.AdaptiveTabletMinWidth
 
 /** Physical features are window-relative pixels, independent of density and navigation insets. */
 @Immutable
@@ -68,7 +70,7 @@ internal expect fun adaptiveDialogProperties(properties: DialogProperties): Dial
 private val LocalAdaptiveModalTarget = compositionLocalOf<Rect?> { null }
 
 @Immutable
-internal data class AdaptiveWorkbenchLayout(val rail: Boolean, val twoPane: Boolean)
+internal data class AdaptiveWorkbenchLayout(val rail: Boolean, val twoPane: Boolean, val tablet: Boolean)
 
 /**
  * Width belongs to the current window, not the physical display. A resized Pad therefore follows
@@ -85,31 +87,33 @@ internal fun AdaptiveWorkbench(tasks: () -> Boolean, content: @Composable (Adapt
         val fold = separatingFold(window, origin, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val canSplit = fold?.let {
             if (it.vertical) with(density) {
-                maxHeight >= 480.dp && it.bounds.left.toDp() >= 416.dp && (constraints.maxWidth - it.bounds.right).toDp() >= 360.dp
+                maxHeight >= AdaptiveSmallWindowHeightThreshold &&
+                    it.bounds.left.toDp() >= AdaptiveSidebarWidth + 96.dp &&
+                    (constraints.maxWidth - it.bounds.right).toDp() >= AdaptiveDetailsWidth
             } else with(density) {
-                maxWidth >= RailMinWidth && it.bounds.top.toDp() >= 320.dp &&
-                    (constraints.maxHeight - it.bounds.bottom).toDp() >= 320.dp
+                maxWidth >= AdaptiveTabletMinWidth && it.bounds.top.toDp() >= AdaptiveSidebarWidth &&
+                    (constraints.maxHeight - it.bounds.bottom).toDp() >= AdaptiveSidebarWidth
             }
         } ?: false
-        val wide = if (fold != null) canSplit else maxWidth >= TwoPaneMinWidth && maxHeight >= 480.dp
-        val twoPane by remember(wide) { derivedStateOf { wide && latestTasks() } }
+        val twoPane by remember(canSplit) { derivedStateOf { canSplit && latestTasks() } }
         // A single page uses one physical screen segment. Centering it across the hinge would put
         // titles, fields and floating windows in an inaccessible area. Prefer the larger segment.
         val safe = if (fold == null || twoPane) Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
             else largestSegment(fold, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val width = with(density) { safe.width.toDp() }
         val height = with(density) { safe.height.toDp() }
-        val rail = width >= RailMinWidth && height >= 400.dp
+        val rail = fold != null && width >= AdaptiveTabletMinWidth && height >= 400.dp
+        val tablet = fold == null && width >= AdaptiveTabletMinWidth
         Box(Modifier.offset(with(density) { safe.left.toDp() }, with(density) { safe.top.toDp() })
             .width(width).height(height)) {
             CompositionLocalProvider(LocalAdaptiveModalTarget provides safe.translate(origin)) {
-                content(AdaptiveWorkbenchLayout(rail, twoPane))
+                content(AdaptiveWorkbenchLayout(rail, twoPane, tablet))
             }
         }
     }
 }
 
-/** The master/detail seam follows a physical hinge; otherwise the master pane scales on Pad. */
+/** The legacy fold split uses a physical hinge. */
 @Composable
 internal fun AdaptiveSessionPanes(list: @Composable () -> Unit, detail: @Composable () -> Unit) {
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -133,17 +137,13 @@ internal fun AdaptiveSessionPanes(list: @Composable () -> Unit, detail: @Composa
                     AdaptivePaneContent(Modifier.weight(1f).fillMaxSize(), detail)
                 }
             }
-        } else if (fold == null && maxWidth < 681.dp) {
-            // This is the content width after the rail, not the outer 840dp workbench breakpoint.
-            // Retain list/detail as long as their 320dp/360dp minimums and divider still fit.
+        } else if (fold == null) {
             AdaptivePaneContent(Modifier.fillMaxSize(), detail)
         } else {
-            val listWidth = if (fold != null) with(density) { fold.bounds.left.toDp() }.coerceIn(0.dp, maxWidth)
-                else (maxWidth * 0.32f).coerceIn(320.dp, 420.dp)
+            val listWidth = with(density) { fold.bounds.left.toDp() }.coerceIn(0.dp, maxWidth)
             Row(Modifier.fillMaxSize()) {
                 AdaptivePaneContent(Modifier.width(listWidth).fillMaxHeight(), list)
-                if (fold != null) Spacer(Modifier.width(with(density) { fold.bounds.width.toDp() }.coerceAtLeast(0.dp)))
-                else VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.width(with(density) { fold.bounds.width.toDp() }.coerceAtLeast(0.dp)))
                 AdaptivePaneContent(Modifier.weight(1f).fillMaxHeight(), detail)
             }
         }

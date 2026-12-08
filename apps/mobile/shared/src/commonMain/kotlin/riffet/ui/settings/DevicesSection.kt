@@ -1,5 +1,8 @@
 package riffet.ui.settings
 
+import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet_mobile.shared.generated.resources.tablet_this_device
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,7 +76,7 @@ private fun ThisDeviceGroup(platform: DevicePlatform, api: RiffetApi) {
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { if (focused) platform.refresh() }
 
-    SettingsGroup(stringResource(Res.string.settings_device_group)) {
+    SettingsGroup(stringResource(if (LocalTabletSettingsDismiss.current != null) Res.string.tablet_this_device else Res.string.settings_device_group)) {
         SettingsSwitchRow(
             stringResource(Res.string.settings_device_allow),
             failure ?: if (availability == VerificationAvailability.NOT_ENROLLED && !on) {

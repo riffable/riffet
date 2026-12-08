@@ -279,7 +279,7 @@ private fun MemberFootnote(entries: MemberPaneEntries, store: SessionStore) {
  * member's colour), its tiles, conversations and facts; 归档, 置顶成员 and 删除 under ⋯.
  */
 @Composable
-internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStore, modifier: Modifier = Modifier) {
+internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStore, modifier: Modifier = Modifier, onClose: (() -> Unit)? = null) {
     val member = entries.member
     var moreOpen by remember(member.id) { mutableStateOf(false) }
     var deleting by remember(member.id) { mutableStateOf(false) }
@@ -291,6 +291,7 @@ internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStor
             mark = { MemberPaneMark(member) },
             barMark = { MemberPaneMark(member, folded = true) },
             onMore = { moreOpen = true },
+            onClose = onClose,
             tint = memberPaneTint(member),
         ) {
             Spacer(Modifier.height(SidePaneTilesTop.dp))

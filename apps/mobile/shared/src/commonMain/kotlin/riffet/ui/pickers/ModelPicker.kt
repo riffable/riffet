@@ -249,6 +249,7 @@ internal fun ModelPickerPages(
     val title = stringResource(if (agentRow != null) Res.string.pmodel_title_agent else Res.string.pmodel_title)
 
     val host = LocalPickerHost.current
+    val fillList = !LocalAnchoredPicker.current
     // A pick has already been applied by the time this runs; it only lets the sheet leave.
     val dismiss: () -> Unit = { host?.dismiss?.invoke() }
     // Hoisted so the list keeps its scroll position while a parameter's list covers it.
@@ -262,8 +263,8 @@ internal fun ModelPickerPages(
         if (shownParam != null) {
             // A parameter's own list, in the same sheet: header swapped, back returns to the model list.
             PickerPage(
-                title = paramTitle(shownParam),
-                subtitle = optionLabel(shownParam, shownParam.value),
+                title = pickerParamTitle(shownParam),
+                subtitle = pickerOptionLabel(shownParam, shownParam.value),
                 fullHeight = true,
                 onBack = { listParamId = null },
             ) {
@@ -275,10 +276,10 @@ internal fun ModelPickerPages(
                         modifier = Modifier.padding(horizontal = SheetInset, vertical = (metrics.controlInset / 4)),
                     )
                 }
-                LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(modifier = Modifier.weight(1f, fill = fillList).fillMaxWidth()) {
                     items(listValues(shownParam), key = { it.value }) { option ->
                         OptionRow(
-                            label = optionLabel(shownParam, option.value),
+                            label = pickerOptionLabel(shownParam, option.value),
                             selected = option.value == shownParam.value,
                             onClick = {
                                 applyParam(shownParam.id, option.value)
@@ -341,7 +342,7 @@ internal fun ModelPickerPages(
                     val leading = if (reason != null) 1 else 0
                     modelListState.scrollToItem(if (currentIndex >= 0) (leading + currentIndex - 2).coerceAtLeast(0) else 0)
                 }
-                LazyColumn(state = modelListState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(state = modelListState, modifier = Modifier.weight(1f, fill = fillList).fillMaxWidth()) {
                     if (reason != null) item(key = "reason") {
                         Text(
                             text = reason,
@@ -512,7 +513,7 @@ private fun ParamStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             params.forEach { param ->
-                val title = paramTitle(param)
+                val title = pickerParamTitle(param)
                 when (paramKind(param)) {
                     ParamKind.EFFORT, ParamKind.SELECT -> ParamMenuChip(
                         title, listValues(param), param, enabled, { onChange(param.id, it) }, { onOpenList(param.id) },
@@ -549,7 +550,7 @@ private fun ParamMenuChip(
 ) {
     val colors = LocalRiffetColors.current
     var open by remember { mutableStateOf(false) }
-    val label = stringResource(Res.string.pmodel_param_chip, title, optionLabel(param, param.value))
+    val label = stringResource(Res.string.pmodel_param_chip, title, pickerOptionLabel(param, param.value))
     Box {
         ChipButton(label, active = false, enabled = enabled, onClick = {
             if (options.size > 4) onOpenList() else open = true
@@ -557,10 +558,21 @@ private fun ParamMenuChip(
         RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->
                 RiffetMenuItem(onClick = { open = false; onSelect(option.value) }, selected = option.value == param.value, showCheck = true) {
-                    Text(optionLabel(param, option.value), style = RiffetMenuText, color = colors.fg)
+                    Text(pickerOptionLabel(param, option.value), style = RiffetMenuText, color = colors.fg)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun pickerParamTitle(param: ModelParam): String =
+    if (param.id == "context" && paramKind(param) == ParamKind.SELECT) stringResource(Res.string.pmodel_context)
+    else paramTitle(param)
+
+@Composable
+private fun pickerOptionLabel(param: ModelParam, value: String): String {
+    val label = optionLabel(param, value)
+    return if (value == "default" && label.equals("default", ignoreCase = true)) stringResource(Res.string.settings_default) else label
 }
 

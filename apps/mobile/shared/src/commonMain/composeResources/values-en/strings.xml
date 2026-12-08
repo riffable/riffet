@@ -358,4 +358,8 @@
     <string name="settings_code_theme_style">Style</string>
     <string name="settings_code_theme_auto">Follow theme</string>
     <string name="settings_code_theme_monochrome">Monochrome</string>
+    <string name="tablet_search">Search</string>
+    <string name="tablet_add_server">Add server</string>
+    <string name="tablet_server_last_online">Offline · Last online %1$s</string>
+    <string name="tablet_this_device">This tablet</string>
 </resources>

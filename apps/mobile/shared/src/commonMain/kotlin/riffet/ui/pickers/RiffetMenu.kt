@@ -77,6 +77,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -119,6 +123,18 @@ import riffet.ui.theme.LocalRiffetTypography
 /** Where the last popup placement put the panel, for the scale's origin. Written while positioning, read while drawing. */
 private class MenuPlacement { var origin = TransformOrigin(0f, 0f) }
 
+/** A trigger whose panel content is composed outside the trigger's layout. */
+internal class PickerAnchor {
+    var coordinates: LayoutCoordinates? = null
+
+    fun bounds(): IntRect? = coordinates?.takeIf { it.isAttached }?.boundsInWindow()?.let {
+        IntRect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
+    }
+}
+
+internal fun Modifier.pickerAnchor(anchor: PickerAnchor?): Modifier =
+    if (anchor == null) this else onGloballyPositioned { anchor.coordinates = it }
+
 /**
  * An anchored menu: placed below its anchor (above when there is no room), inside the window's safe
  * area and on one side of a separating fold. The panel floats with [floatingShadow]; the popup keeps
@@ -132,6 +148,9 @@ internal fun RiffetDropdownMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, LocalInterfaceStyle.current.metrics.controlInset / 2),
     scrollState: ScrollState = rememberScrollState(),
+    anchor: PickerAnchor? = null,
+    panelWidth: Dp? = null,
+    scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Opened over a page whose keyboard is up, the menu leaves it up: its window does not take focus,
@@ -142,7 +161,7 @@ internal fun RiffetDropdownMenu(
     visible.targetState = expanded
     val window = LocalRiffetWindowInfo.current
     if (visible.currentState || visible.targetState) RiffetMaterialWindow {
-        MenuPopup(visible, onDismissRequest, modifier, offset, scrollState, window, keepKeyboard, content)
+        MenuPopup(visible, onDismissRequest, modifier, offset, scrollState, window, keepKeyboard, anchor, panelWidth, scrollContent, content)
     }
 }
 
@@ -155,6 +174,9 @@ private fun MenuPopup(
     scrollState: ScrollState,
     window: RiffetWindowInfo,
     keepKeyboard: Boolean,
+    anchor: PickerAnchor?,
+    panelWidth: Dp?,
+    scrollContent: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalInterfaceStyle.current
@@ -162,12 +184,13 @@ private fun MenuPopup(
     val motion = LocalRiffetMotion.current
     val menu = style.components.menus
     val surfaces = LocalRiffetSurfaces.current
-    val shape = RoundedCornerShape(metrics.menuRadius)
+    val shape = RoundedCornerShape(if (panelWidth == null) metrics.menuRadius else metrics.groupRadius)
     val density = LocalDensity.current
     // Room for the shadow: its blur on every side, and its drop below.
-    val sideMargin = metrics.floatingShadowRadius
-    val topMargin = (metrics.floatingShadowRadius - metrics.floatingShadowOffset).coerceAtLeast(0.dp)
-    val bottomMargin = metrics.floatingShadowRadius + metrics.floatingShadowOffset
+    val anchoredPanel = panelWidth != null
+    val sideMargin = if (anchoredPanel) metrics.floatingShadowLiftedRadius else metrics.floatingShadowRadius
+    val topMargin = (sideMargin - metrics.floatingShadowOffset).coerceAtLeast(0.dp)
+    val bottomMargin = sideMargin + metrics.floatingShadowOffset
     val side = with(density) { sideMargin.roundToPx() }
     val top = with(density) { topMargin.roundToPx() }
     val bottom = with(density) { bottomMargin.roundToPx() }
@@ -179,18 +202,19 @@ private fun MenuPopup(
     val xOffset = with(density) { offset.x.roundToPx() }
     val yOffset = with(density) { offset.y.roundToPx() }
     val margin = with(density) { metrics.controlInset.roundToPx() * 2 / 3 }
-    val position = remember(window, xOffset, yOffset, margin, side, top, bottom, insetTop, insetBottom) {
+    val position = remember(window, xOffset, yOffset, margin, side, top, bottom, insetTop, insetBottom, anchor) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val trigger = anchor?.bounds() ?: anchorBounds
                 var safe = IntRect(0, insetTop, windowSize.width, windowSize.height - insetBottom)
                 for (fold in window.folds) {
                     if (!fold.separating && !fold.occluding) continue
                     val b = fold.bounds
                     if (fold.vertical && b.left > safe.left && b.right < safe.right && b.bottom > safe.top && b.top < safe.bottom) {
-                        safe = if (anchorBounds.center.x <= b.left) IntRect(safe.left, safe.top, b.left.toInt(), safe.bottom)
+                        safe = if (trigger.center.x <= b.left) IntRect(safe.left, safe.top, b.left.toInt(), safe.bottom)
                             else IntRect(b.right.toInt(), safe.top, safe.right, safe.bottom)
                     } else if (!fold.vertical && b.top > safe.top && b.bottom < safe.bottom && b.right > safe.left && b.left < safe.right) {
-                        safe = if (anchorBounds.center.y <= b.top) IntRect(safe.left, safe.top, safe.right, b.top.toInt())
+                        safe = if (trigger.center.y <= b.top) IntRect(safe.left, safe.top, safe.right, b.top.toInt())
                             else IntRect(safe.left, b.bottom.toInt(), safe.right, safe.bottom)
                     }
                 }
@@ -203,19 +227,19 @@ private fun MenuPopup(
                 val width = (popupContentSize.width - side * 2).coerceAtLeast(0)
                 val height = (popupContentSize.height - top - bottom).coerceAtLeast(0)
                 val signedOffset = if (layoutDirection == LayoutDirection.Ltr) xOffset else -xOffset
-                val startAligned = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left + signedOffset
-                    else anchorBounds.right - width + signedOffset
-                val endAligned = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - width + signedOffset
-                    else anchorBounds.left + signedOffset
+                val startAligned = if (layoutDirection == LayoutDirection.Ltr) trigger.left + signedOffset
+                    else trigger.right - width + signedOffset
+                val endAligned = if (layoutDirection == LayoutDirection.Ltr) trigger.right - width + signedOffset
+                    else trigger.left + signedOffset
                 val maxX = (safe.right - width).coerceAtLeast(safe.left)
                 val x = when { startAligned in safe.left..maxX -> startAligned; endAligned in safe.left..maxX -> endAligned; else -> startAligned.coerceIn(safe.left, maxX) }
-                val below = anchorBounds.bottom + yOffset
-                val above = anchorBounds.top - height - yOffset
+                val below = trigger.bottom + yOffset
+                val above = trigger.top - height - yOffset
                 val maxY = (safe.bottom - height).coerceAtLeast(safe.top)
                 val y = when { below in safe.top..maxY -> below; above in safe.top..maxY -> above; else -> below.coerceIn(safe.top, maxY) }
                 // The panel grows from the anchor's corner nearest to it.
-                val fromEnd = x + width / 2 < anchorBounds.center.x
-                val fromBottom = y + height / 2 < anchorBounds.center.y
+                val fromEnd = x + width / 2 < trigger.center.x
+                val fromBottom = y + height / 2 < trigger.center.y
                 placement.origin = TransformOrigin(
                     if (popupContentSize.width == 0) 0f else (side + if (fromEnd) width else 0).toFloat() / popupContentSize.width,
                     if (popupContentSize.height == 0) 0f else (top + if (fromBottom) height else 0).toFloat() / popupContentSize.height,
@@ -237,7 +261,7 @@ private fun MenuPopup(
             val focusRequester = remember { FocusRequester() }
             val panel = Modifier.layout { measurable, constraints ->
                 val safe = viewport
-                val widthCap = minOf(constraints.maxWidth - side * 2, safe?.width ?: constraints.maxWidth, metrics.menuMaxWidth.roundToPx(), 640.dp.roundToPx())
+                val widthCap = minOf(constraints.maxWidth - side * 2, safe?.width ?: constraints.maxWidth, (panelWidth ?: metrics.menuMaxWidth).roundToPx(), 640.dp.roundToPx())
                     .coerceAtLeast(0)
                 val availableHeight = minOf(constraints.maxHeight - top - bottom, safe?.height ?: constraints.maxHeight).coerceAtLeast(0)
                 val heightCap = minOf(availableHeight, menu.maxHeightDp.dp.roundToPx(), (availableHeight * menu.maxHeightFraction).toInt())
@@ -245,8 +269,8 @@ private fun MenuPopup(
                     minHeight = minOf(constraints.minHeight, heightCap), maxHeight = heightCap))
                 layout(child.width, child.height) { child.placeRelative(0, 0) }
             }.then(modifier)
-                .then(if (style.components.lists.outlinedMenu) Modifier.widthIn(min = metrics.menuMinWidth, max = metrics.menuMaxWidth) else Modifier)
-                .floatingShadow(shape)
+                .then(if (style.components.lists.outlinedMenu && panelWidth == null) Modifier.widthIn(min = metrics.menuMinWidth, max = metrics.menuMaxWidth) else Modifier)
+                .floatingShadow(shape, lifted = anchoredPanel)
                 .clip(shape)
                 .riffetMaterial(MaterialRole.MENU, shape, surfaces.floating).selectableGroup()
                 .onPreviewKeyEvent { event ->
@@ -274,7 +298,9 @@ private fun MenuPopup(
                     }
                     .padding(start = sideMargin, end = sideMargin, top = topMargin, bottom = bottomMargin),
             ) {
-                Column(panel.padding(vertical = metrics.menuGroupGap).width(IntrinsicSize.Max).verticalScroll(scrollState)) {
+                val width = if (panelWidth == null) Modifier.width(IntrinsicSize.Max) else Modifier.width(panelWidth)
+                val scroll = if (scrollContent) Modifier.verticalScroll(scrollState) else Modifier
+                Column(panel.padding(vertical = metrics.menuGroupGap).then(width).then(scroll)) {
                     RiffetMaterialContent { ProvideTextStyle(RiffetMenuText) { content() } }
                 }
             }

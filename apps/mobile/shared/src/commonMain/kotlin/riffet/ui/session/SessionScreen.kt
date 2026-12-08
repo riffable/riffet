@@ -104,6 +104,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
 import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.app.LocalTabletPanes
+import riffet.ui.design.AdaptiveReadingWidth
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
+import riffet.shared.gitBranch
+import androidx.compose.runtime.produceState
 import riffet.ui.composer.Composer
 import riffet.ui.composer.Reveal
 import riffet.ui.composer.FeedbackValue
@@ -282,6 +288,26 @@ fun SessionScreen(
     header: SessionHeader? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
+    val tablet = LocalTabletPanes.current != null
+    val readingWidth = if (tablet) AdaptiveReadingWidth else designMetrics.contentMaxWidth
+    val modelAnchor = if (tablet) remember { PickerAnchor() } else null
+    val projectLine = if (tablet && project != null) {
+        val serverId = store.list.value.objectServers[project.id].orEmpty()
+        val branch by androidx.compose.runtime.key(api, project.id, serverId, project.worktree?.branch) {
+            produceState(project.worktree?.branch) {
+                if (value == null && api != null) {
+                    value = try {
+                        api.forServer(serverId).gitBranch(project.id).branch
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+        listOfNotNull(project.name, branch?.removePrefix("refs/heads/")?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    } else null
     val pageMotion = LocalRiffetPageMotion.current
     val selected by store.selected.collectAsState()
     // A plain local, not `by`: a delegated property cannot be smart-cast, and the failure branch
@@ -763,8 +789,9 @@ fun SessionScreen(
                             resuming = resuming,
                             resumeEnabled = !restartingProfile && serverBadge?.offline != true,
                             serverBadge = serverBadge,
+                            projectLine = projectLine,
                         )
-                        if (LocalInterfaceStyle.current.components.navigation.pageBarLine && !materialBackdropEnabled) HorizontalDivider(color = colors.line)
+                        if (!tablet && LocalInterfaceStyle.current.components.navigation.pageBarLine && !materialBackdropEnabled) HorizontalDivider(color = colors.line)
 
                         WaitingStrip(session = current, roster = roster, status = status, scope = store to current.id, visible = feedbackVisible,
                             cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)
@@ -780,7 +807,7 @@ fun SessionScreen(
                 },
                 bottomBar = {
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
-                    Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = designMetrics.contentMaxWidth).snackbarBottomBar()
+                    Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).snackbarBottomBar()
                         // Inside a tab the bar sits under the composer.
                         .padding(bottom = riffet.ui.app.LocalTabContentBottomPadding.current)) {
                         Reveal(Unit.takeIf { status?.profilePending == true && current.archivedAt == null }) {
@@ -859,6 +886,7 @@ fun SessionScreen(
                                 loading = detail?.catalogLoading == true,
                                 switching = detail?.switching == true,
                                 error = detail?.catalogError != null,
+                                anchorModifier = Modifier.pickerAnchor(modelAnchor),
                             ),
                             // The dock above the input card owns the plan rows the transcript hides.
                             todos = presentation?.todos.orEmpty(),
@@ -1001,7 +1029,7 @@ fun SessionScreen(
                                 tail = shownTail,
                                 onToggleProcess = folds::toggle,
                                 // Lines stay readable on a wide single pane; narrower windows are unchanged.
-                                modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = designMetrics.contentMaxWidth).fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = readingWidth).fillMaxWidth(),
                                 root = project?.cwd,
                                 // Per answer row, already resolved by the presenter: a metrics frame
                                 // re-renders only the rows whose label changed.
@@ -1047,7 +1075,7 @@ fun SessionScreen(
     // its choice and the sheet then leaves on its own, so nothing below closes it by hand.
     sheet?.let { page ->
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }) { shown ->
+        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor) { shown ->
             when (shown) {
                 SessionSheet.Settings -> {
                     // One notice, the most actionable first: a failed restore, why writes are blocked, then a
@@ -1257,14 +1285,27 @@ private fun SessionTopBar(
     resuming: Boolean = false,
     resumeEnabled: Boolean = true,
     serverBadge: riffet.ui.home.ServerBadgeInfo? = null,
+    projectLine: String? = null,
 ) {
     val colors = LocalRiffetColors.current
+    val tablet = LocalTabletPanes.current != null
+    val metrics = LocalInterfaceStyle.current.metrics
     Row(
-        modifier = Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+            .height(if (tablet) metrics.barHeight + metrics.controlInset / 2 else 64.dp)
+            .padding(horizontal = if (tablet) metrics.pageInset else 4.dp)
+            .padding(top = if (tablet) (metrics.barHeight - metrics.controlHeight).coerceAtLeast(0.dp) / 2 else 0.dp),
+        verticalAlignment = if (tablet) Alignment.Top else Alignment.CenterVertically,
     ) {
         if (onOpenMenu != null) PageBarAction(icon = RiffetIcons.Menu, description = stringResource(Res.string.session_open_sidebar), onClick = onOpenMenu, tint = colors.fg)
-        else PageBarAction(icon = RiffetIcons.ArrowLeft, description = stringResource(Res.string.app_back), onClick = onBack, tint = colors.fg)
+        else if (!tablet) PageBarAction(icon = RiffetIcons.ArrowLeft, description = stringResource(Res.string.app_back), onClick = onBack, tint = colors.fg)
+        if (tablet) Column(Modifier.weight(1f).padding(top = metrics.controlInset, start = metrics.controlInset / 2)) {
+            val typography = LocalRiffetTypography.current
+            Text(member?.name ?: session.shownTitle, style = typography.barTitle, color = colors.fg,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!projectLine.isNullOrBlank()) Text(projectLine, style = typography.subhead, color = colors.fg3,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -1312,7 +1353,7 @@ private fun SessionTopBar(
         }
         // Last in the bar: neither the title nor connection/resume controls can move this arrow.
         PageBarAction(
-            icon = RiffetIcons.ChevronRight,
+            icon = if (tablet) RiffetIcons.Info else RiffetIcons.ChevronRight,
             description = stringResource(Res.string.session_info_actions),
             onClick = onOpenDetails,
             tint = colors.fg2,

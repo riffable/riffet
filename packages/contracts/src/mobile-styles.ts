@@ -199,7 +199,7 @@ export const MOBILE_TAB_BAR = { faceInset: 4 } as const;
  * lightness and chroma per mode are [paperLight] / [paperDark]. Chroma scales with the theme accent's chroma.
  */
 export const MOBILE_SETTINGS_COVER = {
-  avatar: 92, avatarFolded: 32, avatarCenter: 54, nameTop: 114, serverTop: 154, listTop: 208,
+  avatar: 92, tabletAvatar: 64, avatarFolded: 32, avatarCenter: 54, nameTop: 114, serverTop: 154, listTop: 208,
   solid: 58, height: 308, fade: 110, collapse: 200, parallax: 0.5,
   serverOut: 0.3, nameOut: 0.45, nameShrink: 0.08, coverOut: 0.35, titleIn: 0.65, titleRise: 8, barIn: 0.5,
   paperLight: [0.91, 0.026], paperDark: [0.245, 0.026],

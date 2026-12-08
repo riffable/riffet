@@ -69,6 +69,9 @@ import riffet.ui.app.LocalPageActive
 import riffet.ui.app.PageBackHandler
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.app.LocalTabletPanes
+import riffet.ui.design.AdaptiveSwitcherWidth
+import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetMaterialContent
@@ -130,6 +133,19 @@ internal fun TeamPanel(
     val motion = LocalRiffetMotion.current
     val metrics = LocalInterfaceStyle.current.metrics
     val surfaces = LocalRiffetSurfaces.current
+    if (LocalTabletPanes.current != null) {
+        RiffetDropdownMenu(expanded = true, onDismissRequest = onDismiss, anchor = anchor.member, panelWidth = AdaptiveSwitcherWidth) {
+            members.forEach { member ->
+                val card = MemberCard(member, MemberRowMark.NONE, member.description, false, null)
+                MemberRow(card, member.id == current.id, now = 0L, dayStart = 0L, switcher = true) {
+                    actions.onSwitch(member, false)
+                    onDismiss()
+                }
+            }
+            NewMemberRow { actions.onNewMember(); onDismiss() }
+        }
+        return
+    }
     val density = LocalDensity.current
     val latestDismiss by rememberUpdatedState(onDismiss)
     val pageActive = LocalPageActive.current
@@ -284,7 +300,7 @@ private fun PanelLabel(text: String, count: Int) {
  * its end. Everything else about the row is the caller's.
  */
 @Composable
-private fun RowScope.AvatarRowText(title: String, time: String?, line: String, lineColor: Color, mark: @Composable () -> Unit = {}) {
+private fun RowScope.AvatarRowText(title: String, time: String?, line: String?, lineColor: Color, mark: @Composable () -> Unit = {}) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
@@ -295,7 +311,7 @@ private fun RowScope.AvatarRowText(title: String, time: String?, line: String, l
                 modifier = Modifier.weight(1f))
             if (time != null) Text(time, style = timeStyle, color = colors.fg3, maxLines = 1)
         }
-        Row(Modifier.padding(top = metrics.hairlineWidth * 2), verticalAlignment = Alignment.CenterVertically,
+        if (line != null) Row(Modifier.padding(top = metrics.hairlineWidth * 2), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset * 2 / 3)) {
             Text(line, style = type.subhead, color = lineColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             mark()
@@ -305,7 +321,7 @@ private fun RowScope.AvatarRowText(title: String, time: String?, line: String, l
 
 /** One member: avatar, name and time; its conversation (`fg2`) or what it is for (`fg3`), running or unread at the end. */
 @Composable
-private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: Long, onClick: () -> Unit) {
+private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: Long, switcher: Boolean = false, onClick: () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val surfaces = LocalRiffetSurfaces.current
@@ -318,7 +334,7 @@ private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: L
     Row(
         Modifier.fillMaxWidth().height(AvatarRowHeight)
             // The current member: the neutral selected fill; the others keep the node with no colour.
-            .background(if (current) surfaces.rowSelected else Color.Transparent)
+            .background(if (current && !switcher) surfaces.rowSelected else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = metrics.pageInset),
         verticalAlignment = Alignment.CenterVertically,
@@ -328,7 +344,7 @@ private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: L
         AvatarRowText(
             title = card.member.name,
             time = time,
-            line = card.line ?: stringResource(Res.string.team_no_sessions),
+            line = if (switcher) card.line?.takeIf(String::isNotBlank) else card.line ?: stringResource(Res.string.team_no_sessions),
             lineColor = if (card.active) colors.fg2 else colors.fg3,
         ) {
             when (card.mark) {
@@ -337,6 +353,7 @@ private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: L
                 else -> Unit
             }
         }
+        if (switcher && current) Icon(RiffetIcons.Check, null, Modifier.size(metrics.smallIconSize), colors.accent)
     }
 }
 

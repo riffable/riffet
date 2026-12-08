@@ -128,6 +128,9 @@ import riffet.ui.pickers.ModelPickerPages
 import riffet.ui.pickers.ModelPanelAgents
 import riffet.ui.design.ChipItem
 import riffet.ui.pickers.PickerSheet
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
+import riffet.ui.app.LocalTabletPanes
 import riffet.ui.pickers.SendSettingRow
 import riffet.ui.pickers.ToolsPickerPage
 import riffet.ui.pickers.extensionsPick
@@ -251,6 +254,7 @@ fun ProjectHome(
     // one. This mirrors the web, where `Workbench` owns the picker for both callers.
     var pickerOpen by remember { mutableStateOf(false) }
     var projectSheet by remember { mutableStateOf(false) }
+    var projectAnchor by remember { mutableStateOf<PickerAnchor?>(null) }
     var serverSheet by remember { mutableStateOf(false) }
     var pickedServerId by rememberSaveable { mutableStateOf("") }
     var binding by remember { mutableStateOf(false) }
@@ -364,10 +368,11 @@ fun ProjectHome(
     val brand = stringResource(Res.string.onboarding_brand)
     val place = when (shown) {
         HomeShown.Composer -> if (needsRemoteDirectory) NewSessionPlace(
-            title = stringResource(Res.string.session_add_directory), onTitle = openPicker,
+            title = stringResource(Res.string.session_add_directory), onTitle = openPicker?.let { open -> { _ -> open() } },
             server = serverName, online = serverOnline, onServer = openServers,
         ) else NewSessionPlace(
-            title = (activeProject ?: last[0])?.name, onTitle = { projectSheet = true },
+            title = (activeProject ?: last[0])?.name,
+            onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
             server = serverName, online = serverOnline, running = running, onServer = openServers,
         )
         HomeShown.Loading -> NewSessionPlace(title = null, onTitle = null, server = null, online = false)
@@ -437,6 +442,7 @@ fun ProjectHome(
                 selectedId = activeProject.id,
                 onSelect = { picked -> if (picked != null && picked.id != activeProject.id) onSelectProject(picked) },
                 onDismiss = { projectSheet = false },
+                anchor = projectAnchor,
                 onChooseDirectory = if (api != null) ({
                     bindError = null
                     pickerOpen = true
@@ -594,6 +600,7 @@ private fun HomeContent(
     val scope = rememberCoroutineScope()
     val pageActive = LocalPageActive.current
     val docked = assistant?.docked
+    val modelAnchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
     val targetApi = remember(api, activeServerId) { api?.forServer(activeServerId.ifEmpty { null }) }
     val remoteServer = activeServerId.isNotEmpty()
 
@@ -899,6 +906,7 @@ private fun HomeContent(
                             onOpen = { sheet = HomeSheet.Model },
                             loading = config.catalogLoading,
                             error = config.catalogError != null,
+                            anchorModifier = Modifier.pickerAnchor(modelAnchor),
                         ),
                         sendEnabled = api != null && target != null && serverUnavailableReason == null && text.isNotBlank() && !uploading && !creating && !config.catalogLoading,
                         sendBusy = creating,
@@ -983,7 +991,7 @@ private fun HomeContent(
         // A pick applies its choice first and the sheet then slides away on its own
         // (`PickerHost.dismiss`), so nothing below closes the sheet by hand.
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }) { shown ->
+        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor) { shown ->
             val back = { sheet = HomeSheet.Settings }
             when (shown) {
                 HomeSheet.Settings -> SendSettingsPage(

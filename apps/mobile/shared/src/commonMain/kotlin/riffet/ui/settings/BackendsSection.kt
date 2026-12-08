@@ -17,6 +17,7 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AppSettingsUpdate
 import riffet.contracts.NativeBackendDefaults
 import riffet.contracts.NativeBackendId
+import riffet.ui.app.LocalTabletSettingsDismiss
 import riffet.ui.app.PageBarAction
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
@@ -204,7 +205,9 @@ internal fun BackendSettingsPage(
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
     val setDefaultMessage = stringResource(Res.string.settings_set_as_default_done)
-    SettingsPage(title, onBack, refreshing = state.profilesLoading.values.any { it }, onRefresh = { backendOrder.forEach { controller.loadProfiles(it) } }) {
+    val tablet = LocalTabletSettingsDismiss.current != null
+    SettingsPage(title, onBack, refreshing = !tablet && state.profilesLoading.values.any { it },
+        onRefresh = { backendOrder.forEach { controller.loadProfiles(it) } }) {
         ControllerMessages(controller)
         if (agentSettings) SettingsGroup("") {
             val current = settings.defaultAgent ?: riffet.contracts.AgentIds.wire(backendOrder.first())
@@ -226,6 +229,7 @@ internal fun BackendSettingsPage(
                 GroupRow(
                     title = backendLabel(backend), value = value, chevron = true,
                     leading = { riffet.ui.icons.AgentMark(mark, size = metrics.iconSize, tint = colors.agentMarkTint(mark) ?: colors.fg) },
+                    trailing = if (tablet && state.profilesLoading[backend] == true) ({ Spinner(size = metrics.smallIconSize) }) else null,
                     onClick = { onOpen(backend) },
                     modifier = Modifier.settingsSearchAnchor(backendLabel(backend)),
                 )
@@ -243,6 +247,7 @@ internal fun BackendSettingsPage(
                     chevron = owner != null,
                     enabled = owner != null,
                     leading = { riffet.ui.agents.AgentGlyph(agent.id, metrics.iconSize, tint = colors.fg) },
+                    trailing = if (tablet && state.agentProfilesLoading[agent.id] == true) ({ Spinner(size = metrics.smallIconSize) }) else null,
                     onClick = { owner?.let { onOpenPlugin(it.id) } },
                     modifier = Modifier.settingsSearchAnchor(agent.label),
                 )

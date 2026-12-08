@@ -358,4 +358,8 @@
     <string name="settings_code_theme_style">风格</string>
     <string name="settings_code_theme_auto">跟随界面主题</string>
     <string name="settings_code_theme_monochrome">极简墨色</string>
+    <string name="tablet_search">搜索</string>
+    <string name="tablet_add_server">添加服务器</string>
+    <string name="tablet_server_last_online">离线 · %1$s在线</string>
+    <string name="tablet_this_device">这台平板</string>
 </resources>

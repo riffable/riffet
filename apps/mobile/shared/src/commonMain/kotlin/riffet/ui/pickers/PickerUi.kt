@@ -98,6 +98,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.window.Popup
+import riffet.ui.design.AdaptivePickerWidth
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.unit.IntRect
@@ -212,6 +213,7 @@ private class SheetExit {
 }
 
 internal val LocalPickerHost = staticCompositionLocalOf<PickerHost?> { null }
+internal val LocalAnchoredPicker = compositionLocalOf { false }
 
 /** False for a page that is only still on screen while it leaves; its back step is not the sheet's. */
 // Flips with every picker page: only its readers recompose.
@@ -230,8 +232,24 @@ private val LocalPickerPageActive = compositionLocalOf { true }
 internal fun PickerSheetFrame(
     onDismiss: () -> Unit,
     navigationPanel: Boolean = true,
+    anchor: PickerAnchor? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (anchor != null) {
+        val host = rememberPickerHost(onDismiss)
+        val active = LocalPageActive.current
+        LaunchedEffect(active) { if (!active) host.dismiss() }
+        CompositionLocalProvider(LocalPickerHost provides host, LocalPickerNavigationPanel provides navigationPanel, LocalAnchoredPicker provides true) {
+            RiffetDropdownMenu(
+                expanded = active,
+                onDismissRequest = onDismiss,
+                anchor = anchor,
+                panelWidth = AdaptivePickerWidth,
+                scrollContent = false,
+            ) { content() }
+        }
+        return
+    }
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val latestDismiss by rememberUpdatedState(onDismiss)
@@ -487,15 +505,16 @@ internal fun PickerPage(
 ) {
     val host = LocalPickerHost.current
     val active = LocalPickerPageActive.current
+    val fixedHeight = fullHeight && !LocalAnchoredPicker.current
     val latestBack by rememberUpdatedState(onBack)
     DisposableEffect(host, active) {
         val step: () -> Unit = { latestBack?.invoke() ?: host?.dismiss?.invoke() ?: Unit }
         if (active) host?.back = step
         onDispose { host?.let { if (it.back === step) it.back = null } }
     }
-    Column(modifier = Modifier.fillMaxWidth().then(if (fullHeight) Modifier.fillMaxHeight() else Modifier)) {
+    Column(modifier = Modifier.fillMaxWidth().then(if (fixedHeight) Modifier.fillMaxHeight() else Modifier)) {
         SheetHeader(title = title, subtitle = subtitle, onDismiss = { host?.dismiss?.invoke() }, onBack = onBack, actions = actions)
-        Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = fullHeight)) { content() }
+        Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = fixedHeight)) { content() }
     }
 }
 
@@ -562,9 +581,10 @@ internal fun <P : Any> PickerSheet(
     page: P,
     onDismiss: () -> Unit,
     depth: (P) -> Int,
+    anchor: PickerAnchor? = null,
     content: @Composable (P) -> Unit,
 ) {
-    PickerSheetFrame(onDismiss) {
+    PickerSheetFrame(onDismiss = onDismiss, anchor = anchor) {
         PickerPages(page = page, depth = depth, modifier = Modifier.weight(1f, fill = false), content = content)
     }
 }

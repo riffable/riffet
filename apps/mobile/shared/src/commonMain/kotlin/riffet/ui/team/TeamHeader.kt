@@ -52,6 +52,9 @@ import riffet.ui.app.PageBarAction
 import riffet.ui.design.ChromeEdgeFade
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.app.LocalTabletPanes
+import riffet.ui.pickers.PickerAnchor
+import riffet.ui.pickers.pickerAnchor
 import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
@@ -59,6 +62,7 @@ import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_info_actions
+import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.team_switch_member
 import riffet_mobile.shared.generated.resources.team_topics
 
@@ -101,6 +105,7 @@ internal fun othersWaiting(states: Map<String, MemberRowState>, currentId: Strin
 /** Where the bar ends, for the members panel that drops from it. Not state: read when the panel opens. */
 internal class TeamHeaderAnchor {
     var coordinates: LayoutCoordinates? = null
+    val member = PickerAnchor()
 }
 
 /**
@@ -130,6 +135,7 @@ internal fun TeamHeader(
     /** A fresh member's topic; null for a continuous member, whose title is its name alone. */
     topic: TopicLine? = null,
     onTopics: () -> Unit = {},
+    onOpenMenu: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -139,6 +145,30 @@ internal fun TeamHeader(
     val waiting = remember(states, current.id) { othersWaiting(states, current.id) }
     val switchLabel = stringResource(Res.string.team_switch_member)
     val topicsLabel = stringResource(Res.string.team_topics)
+    val panes = LocalTabletPanes.current
+    if (panes != null) {
+        Row(Modifier.fillMaxWidth().height(metrics.barHeight).padding(horizontal = metrics.pageInset),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (!panes.sidebarDocked && onOpenMenu != null) {
+                PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), onOpenMenu)
+            }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.pickerAnchor(anchor.member).clickable(role = Role.Button, onClickLabel = switchLabel) { onToggle(!open) }
+                    .height(metrics.controlHeight).padding(horizontal = metrics.controlInset / 2),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
+                    MemberAvatar(current, metrics.iconSlot)
+                    Text(current.name, style = type.barTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(RiffetIcons.ChevronDown, null, Modifier.size(metrics.smallIconSize), colors.fg3)
+                }
+                if (topic?.sheet == true) Text(topic.label, style = type.subhead, color = colors.fg2,
+                    modifier = Modifier.clickable(onClickLabel = topicsLabel, onClick = onTopics).padding(horizontal = metrics.controlInset / 2),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            status()
+            PageBarAction(RiffetIcons.Info, stringResource(Res.string.session_info_actions), onOpenDetails)
+        }
+        return
+    }
     val latestOpen by rememberUpdatedState(open)
     // A pull down on the bar opens the panel, a push up closes it: a third of the bar's height decides.
     val pull = remember { floatArrayOf(0f) }

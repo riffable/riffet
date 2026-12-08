@@ -2,6 +2,7 @@ package riffet.ui.team
 
 import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.runtime.Composable
+import riffet.ui.app.LocalTabletPanes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,6 +59,7 @@ internal fun TeamTab(
     onOpenDetails: () -> Unit,
     onOpenSession: (Session) -> Unit,
     onNewMember: () -> Unit,
+    onOpenMenu: (() -> Unit)? = null,
     conversation: @Composable (Session, SessionHeader) -> Unit,
     page: @Composable (AgentMember, SessionHeader) -> Unit,
 ) {
@@ -78,7 +80,7 @@ internal fun TeamTab(
     val tint = teamTint(rememberMemberHue(current))
     val bar = animatePremultipliedColorAsState(tint.bar, motion.medium(), label = "teamBar")
     val glow = animatePremultipliedColorAsState(tint.glow.takeIf { it.isSpecified } ?: tint.bar.copy(alpha = 0f), motion.medium(), label = "teamGlow")
-    val glass = materialBackdropEnabled
+    val glass = materialBackdropEnabled && LocalTabletPanes.current == null
     val glowShown = rememberUpdatedState(glass)
 
     val newTopicLabel = stringResource(Res.string.team_new_topic)
@@ -91,6 +93,7 @@ internal fun TeamTab(
         onSwitch(current, true)
     }
     val latestDetails = rememberUpdatedState(onOpenDetails)
+    val latestMenu = rememberUpdatedState(onOpenMenu)
     val header = remember {
         SessionHeader(
             tint = { bar.value },
@@ -108,6 +111,7 @@ internal fun TeamTab(
                     status = status,
                     topic = shown.topic,
                     onTopics = { topicsOpen = true },
+                    onOpenMenu = latestMenu.value,
                 )
             },
         )

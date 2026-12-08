@@ -47,6 +47,10 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.MistLight
 import riffet.ui.theme.blurredDisc
 import riffet.ui.theme.mistGlow
+import riffet.ui.app.LocalTabletPanes
+import riffet.ui.design.AdaptiveReadingWidth
+import riffet.ui.pickers.pickerAnchor
+import riffet.ui.pickers.PickerAnchor
 import riffet.ui.theme.visualWorkActive
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_switch_project
@@ -61,18 +65,20 @@ import riffet_mobile.shared.generated.resources.session_switch_project
  * The clock stops while the page is out of sight and under reduced motion.
  */
 @Composable
-internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues) {
+internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues, centeredDock: (@Composable () -> Unit)? = null) {
     val colors = LocalRiffetColors.current
     val dark = LocalRiffetDarkTheme.current
     val lights = remember(colors.accent, dark) { mistGlow(colors.accent, dark) }
     // Light mode lays pale lights over the paper; dark mode adds them up, so the middle brightens.
     val blend = if (dark) BlendMode.Screen else BlendMode.SrcOver
     val clock = rememberAmbientClock()
+    val metrics = LocalInterfaceStyle.current.metrics
     Layout(
         content = {
             lights.forEach { light -> GlowLight(light, blend) }
             LiveBrandMark(modifier = Modifier.fillMaxSize(), fg = colors.fg, accent = colors.accent)
             MistCaption(place, fold)
+            if (centeredDock != null) androidx.compose.foundation.layout.Box { centeredDock() }
         },
     ) { measurables, constraints ->
         val glows = measurables.take(lights.size).mapIndexed { index, light ->
@@ -84,12 +90,16 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
         val caption = measurables[lights.size + 1].measure(Constraints(maxWidth = constraints.maxWidth))
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        val dockWidth = minOf(AdaptiveReadingWidth.roundToPx(), (width - metrics.pageInset.roundToPx() * 2).coerceAtLeast(0))
+        val dock = measurables.getOrNull(lights.size + 2)?.measure(Constraints.fixedWidth(dockWidth))
+        val dockGap = if (dock != null && dock.height > 0) metrics.sectionGap.roundToPx() else 0
         layout(width, height) {
             val folded = fold.value()
             val top = insets.calculateTopPadding().roundToPx()
-            val room = (height - top).coerceAtLeast(0)
+            val bottom = if (dock != null) insets.calculateBottomPadding().roundToPx() else 0
+            val room = (height - top - bottom).coerceAtLeast(0)
             // At rest the mark and the caption are one group centred in the room; folded, the mark alone is.
-            val group = markSize + NewSessionMarkGap.roundToPx() + caption.height
+            val group = markSize + NewSessionMarkGap.roundToPx() + caption.height + dockGap + (dock?.height ?: 0)
             val rest = top + ((room - group) / 2).coerceAtLeast(0) + markSize / 2f
             val centreY = lerp(rest, top + room / 2f, folded)
             val centreX = width / 2f
@@ -123,6 +133,11 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
                 // Gone before the top bar's switcher comes in (FoldHandover), moving up with the mark meanwhile.
                 alpha = (1f - folded / FoldHandover).coerceIn(0f, 1f)
             }
+            if (dock != null) {
+                val restingY = rest + markSize / 2f + NewSessionMarkGap.toPx() + caption.height + dockGap
+                val typingY = (height - bottom - dock.height - metrics.controlInset.roundToPx()).coerceAtLeast(top)
+                dock.place((width - dock.width) / 2, lerp(restingY.coerceAtMost(typingY.toFloat()), typingY.toFloat(), folded).roundToInt())
+            }
         }
     }
 }
@@ -135,6 +150,7 @@ private const val DriftRatio = 0.77
 private fun MistCaption(place: NewSessionPlace, fold: NewSessionFold) {
     val metrics = LocalInterfaceStyle.current.metrics
     val typography = LocalRiffetTypography.current
+    val anchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
     Column(
         Modifier.padding(horizontal = metrics.pageInset).blockTouchesWhen { fold.value() > FoldHandover },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -145,13 +161,17 @@ private fun MistCaption(place: NewSessionPlace, fold: NewSessionFold) {
                 title, chevron = place.onTitle != null, style = typography.largeTitle, chevronSize = metrics.smallIconSize,
                 // A long name steps down to the page title's size, then is cut short.
                 minFontSize = typography.pageTitle.fontSize,
-                modifier = Modifier.clip(RoundedCornerShape(metrics.controlRadius))
+                modifier = Modifier
+                    .pickerAnchor(anchor)
+                    .clip(RoundedCornerShape(metrics.controlRadius))
                     .clickable(enabled = place.onTitle != null, onClickLabel = stringResource(Res.string.session_switch_project),
-                        role = Role.Button) { place.onTitle?.invoke() }
+                        role = Role.Button) { place.onTitle?.invoke(anchor) }
                     .padding(horizontal = metrics.controlInset / 2),
             )
-            Spacer(Modifier.height(NewSessionPlaceGap / 2))
-            NewSessionServerSwitch(place, typography.subhead)
+            if (LocalTabletPanes.current == null) {
+                Spacer(Modifier.height(NewSessionPlaceGap / 2))
+                NewSessionServerSwitch(place, typography.subhead)
+            }
         }
     }
 }

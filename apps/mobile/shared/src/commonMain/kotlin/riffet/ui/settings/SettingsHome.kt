@@ -1,5 +1,9 @@
 package riffet.ui.settings
 
+import androidx.compose.foundation.background
+import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet.ui.design.LocalRiffetSurfaces
+
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +83,7 @@ import riffet.ui.design.SettingsCoverParallax
 import riffet.ui.design.SettingsCoverServerOut
 import riffet.ui.design.SettingsCoverServerTop
 import riffet.ui.design.SettingsCoverSolid
+import riffet.ui.design.SettingsCoverTabletAvatar
 import riffet.ui.design.SettingsCoverTitleIn
 import riffet.ui.design.SettingsCoverTitleRise
 import riffet.ui.home.NewSessionTitle
@@ -127,7 +132,8 @@ internal fun SettingsHomePage(
     val typography = LocalRiffetTypography.current
     CompositionLocalProvider(LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall)) {
         GroupedSurfaces {
-            val page = pageColor()
+            val categoryPane = LocalTabletSettingsDismiss.current != null
+            val page = if (categoryPane) LocalRiffetSurfaces.current.groupedCard else pageColor()
             val paper = rememberCoverPaper()
             RiffetPageScaffold(
                 modifier = Modifier.fillMaxSize().pageBackground(page),
@@ -136,7 +142,7 @@ internal fun SettingsHomePage(
                 topBarTint = { Color.Transparent },
                 topBar = {},
             ) { insets ->
-                CoverBody(insets, paper, page, owner, cover, onBack, onOwner, onServer, onSearch, content)
+                CoverBody(insets, paper, page, owner, cover, categoryPane, onBack, onOwner, onServer, onSearch, content)
             }
         }
     }
@@ -149,6 +155,7 @@ private fun CoverBody(
     page: Color,
     owner: OwnerController,
     cover: SettingsCoverInfo,
+    categoryPane: Boolean,
     onBack: () -> Unit,
     onOwner: () -> Unit,
     onServer: () -> Unit,
@@ -158,32 +165,34 @@ private fun CoverBody(
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     val scroll = rememberScrollState()
-    val fold = remember(scroll) { CoverFold(scroll) }
+    val avatar = if (categoryPane) SettingsCoverTabletAvatar else SettingsCoverAvatar
+    val scale = avatar / SettingsCoverAvatar
+    val fold = remember(scroll, scale) { CoverFold(scroll, scale) }
     val ownerState by owner.state.collectAsState()
     val name = ownerState.owner?.name?.takeIf { it.isNotBlank() } ?: L10n.uiText("owner.title")
     val profile = L10n.uiText("owner.title")
-    Box(Modifier.fillMaxSize()) {
-        Spacer(Modifier.fillMaxSize().coverBackdrop(paper, page, insets, style.barHeight, fold))
+    Box(Modifier.fillMaxSize().then(if (categoryPane) Modifier.background(page) else Modifier)) {
+        Spacer(Modifier.fillMaxSize().coverBackdrop(paper, page, insets, style.barHeight, scale, fold))
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = metrics.contentMaxWidth).fillMaxWidth().verticalScroll(scroll)
                     .padding(insets)
                     .padding(start = metrics.pageInset, end = metrics.pageInset, bottom = metrics.sectionGap + LocalTabContentBottomPadding.current),
             ) {
-                CoverHead(name, profile, cover, style.barHeight, fold, onOwner, onServer)
+                CoverHead(name, profile, cover, style.barHeight, scale, categoryPane, fold, onOwner, onServer)
                 content()
             }
         }
         Spacer(Modifier.fillMaxSize().coverBar(page, insets, style.barHeight, fold))
         CoverTopBar(insets, fold, onBack, onSearch)
-        CoverAvatar(owner, ownerState.owner, profile, insets, style.barHeight, fold, onOwner)
+        CoverAvatar(owner, ownerState.owner, profile, insets, style.barHeight, avatar, scale, fold, onOwner)
     }
 }
 
 /** How far the cover has folded, 0 at rest and 1 once the page has scrolled [SettingsCoverCollapse]. Read while placing or drawing. */
-private class CoverFold(private val scroll: ScrollState) {
+private class CoverFold(private val scroll: ScrollState, private val scale: Float) {
     val scrolled: Int get() = scroll.value
-    fun value(density: Float): Float = (scroll.value / (SettingsCoverCollapse * density)).coerceIn(0f, 1f)
+    fun value(density: Float): Float = (scrolled / (SettingsCoverCollapse * scale * density)).coerceIn(0f, 1f)
 }
 
 /** 0 → 1 between [from] and [to], eased at both ends. */
@@ -204,6 +213,8 @@ private fun CoverHead(
     profile: String,
     cover: SettingsCoverInfo,
     barHeight: Dp,
+    scale: Float,
+    categoryPane: Boolean,
     fold: CoverFold,
     onOwner: () -> Unit,
     onServer: () -> Unit,
@@ -212,13 +223,13 @@ private fun CoverHead(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     Box(
-        Modifier.fillMaxWidth().height(barHeight + SettingsCoverListTop.dp - metrics.sectionGap)
+        Modifier.fillMaxWidth().height(barHeight + (SettingsCoverListTop * scale).dp - metrics.sectionGap)
             .clickable(interactionSource = null, indication = null, onClickLabel = profile, role = Role.Button, onClick = onOwner),
     ) {
         NewSessionTitle(
-            name, chevron = false, style = typography.largeTitle, chevronSize = metrics.smallIconSize,
+            name, chevron = false, style = if (categoryPane) typography.pageTitle else typography.largeTitle, chevronSize = metrics.smallIconSize,
             minFontSize = typography.pageTitle.fontSize,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = barHeight + SettingsCoverNameTop.dp)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = barHeight + (SettingsCoverNameTop * scale).dp)
                 .graphicsLayer {
                     val t = fold.value(density)
                     alpha = 1f - ease(0f, SettingsCoverNameOut, t)
@@ -227,7 +238,7 @@ private fun CoverHead(
                 },
         )
         if (cover.server.isNotEmpty()) Row(
-            Modifier.align(Alignment.TopCenter).padding(top = barHeight + SettingsCoverServerTop.dp)
+            Modifier.align(Alignment.TopCenter).padding(top = barHeight + (SettingsCoverServerTop * scale).dp)
                 .graphicsLayer { alpha = 1f - ease(0f, SettingsCoverServerOut, fold.value(density)) }
                 .clip(RoundedCornerShape(metrics.controlRadius))
                 .clickable(onClick = onServer, role = Role.Button)
@@ -249,11 +260,13 @@ private fun CoverTopBar(insets: PaddingValues, fold: CoverFold, onBack: () -> Un
     val metrics = style.metrics
     val colors = LocalRiffetColors.current
     val menu = LocalTabMenu.current
+    val dismiss = LocalTabletSettingsDismiss.current
     Row(
         Modifier.fillMaxWidth().padding(top = insets.calculateTopPadding()).height(style.barHeight).padding(horizontal = BarEdge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (menu != null) PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), menu, tint = colors.fg)
+        if (dismiss != null) PageBarAction(RiffetIcons.Close, stringResource(Res.string.details_dismiss), dismiss, tint = colors.fg)
+        else if (menu != null) PageBarAction(RiffetIcons.Menu, stringResource(Res.string.session_open_sidebar), menu, tint = colors.fg)
         else PageBarAction(RiffetIcons.ArrowLeft, stringResource(Res.string.app_back), onBack, tint = colors.fg)
         Text(
             stringResource(Res.string.settings_title), style = LocalRiffetTypography.current.pageTitle, color = colors.fg,
@@ -285,12 +298,14 @@ private fun CoverAvatar(
     profile: String,
     insets: PaddingValues,
     barHeight: Dp,
+    avatarSize: Float,
+    coverScale: Float,
     fold: CoverFold,
     onOwner: () -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val reduced = rememberReducedMotion()
-    val full = SettingsCoverAvatar.dp
+    val full = avatarSize.dp
     Box(
         Modifier.layout { measurable, constraints ->
             val size = full.roundToPx()
@@ -301,10 +316,10 @@ private fun CoverAvatar(
                 val bar = barHeight.toPx()
                 val width = constraints.maxWidth.toFloat()
                 val fromX = width / 2f
-                val fromY = top + bar + SettingsCoverAvatarCenter.dp.toPx()
+                val fromY = top + bar + (SettingsCoverAvatarCenter * coverScale).dp.toPx()
                 val toX = width - BarEdge.toPx() - metrics.controlHeight.toPx() * 1.5f
                 val toY = top + bar / 2f
-                val folded = SettingsCoverAvatarFolded / SettingsCoverAvatar
+                val folded = SettingsCoverAvatarFolded / avatarSize
                 val x: Float
                 val y: Float
                 val scale: Float
@@ -370,22 +385,22 @@ private const val ReferenceAccentChroma = 0.12f
  * The paper and its soft lower edge. The paper gradient is cached by size and colour; scrolling moves the paper
  * and its edge.
  */
-private fun Modifier.coverBackdrop(paper: Color, page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold): Modifier =
+private fun Modifier.coverBackdrop(paper: Color, page: Color, insets: PaddingValues, barHeight: Dp, scale: Float, fold: CoverFold): Modifier =
     drawWithCache {
         val d = density
         val width = size.width
         val barBottom = insets.calculateTopPadding().toPx() + barHeight.toPx()
-        val coverBottom = barBottom + SettingsCoverHeight * d
+        val coverBottom = barBottom + SettingsCoverHeight * scale * d
         val fill = Brush.verticalGradient(
             *paperStops(paper, page),
-            startY = barBottom + SettingsCoverSolid * d,
+            startY = barBottom + SettingsCoverSolid * scale * d,
             endY = coverBottom,
         )
         onDrawBehind {
             val t = fold.value(d)
             val shift = fold.scrolled * SettingsCoverParallax
             val visible = lerp(coverBottom, barBottom, t)
-            val edge = SettingsCoverFade * d * (1f - t)
+            val edge = SettingsCoverFade * scale * d * (1f - t)
             translate(0f, -shift) { drawRect(fill, size = Size(width, coverBottom)) }
             // The whole cover fades into the page as it folds; it leaves no colour on the bar.
             val gone = ease(SettingsCoverCoverOut, 1f, t)

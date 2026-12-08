@@ -211,6 +211,7 @@ class ComposerSettings(
      * third ink, then a chevron. Null keeps the model alone.
      */
     val agent: String? = null,
+    val anchorModifier: Modifier = Modifier,
 )
 
 /** A message to quote into the draft; [token] lets the same text be quoted twice. */
@@ -479,7 +480,7 @@ fun Composer(
             onSend = { submit() },
             onQueue = if (store.prefersSteerWhileRunning()) ({ submit(enqueue = true) }) else null,
             sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && store.prefersSteerWhileRunning()) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
-            allowCompact = true,
+            allowCompact = riffet.ui.app.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,
             sessionCandidates = if (supportsSessionReferences) sessionList.sessions else emptyList(),
@@ -1087,7 +1088,7 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
     val style = LocalInterfaceStyle.current
     val ink = if (!settings.enabled) LocalRiffetSurfaces.current.disabledContent else colors.fg2
     Row(
-        modifier = modifier
+        modifier = modifier.then(settings.anchorModifier)
             .heightIn(min = metrics.controlHeight)
             .clip(RoundedCornerShape(style.controlRadius))
             .clickable(enabled = settings.enabled, onClickLabel = stringResource(Res.string.composer_send_settings), role = Role.Button, onClick = settings.onOpen)

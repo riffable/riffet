@@ -5,44 +5,47 @@ import riffet.contracts.ModelDailyQuota
 import riffet.contracts.ModelQuota
 import riffet.contracts.ModelStatus
 import riffet.contracts.UsageWindow
+import riffet.i18n.L10n
 import riffet.ui.timeline.platformNowMillis
 import riffet.ui.timeline.platformUtcOffsetMillis
 
-/* Account usage, quota and load as the model pickers phrase them; shared by every client. English in every locale, like the Git panel. */
+/* Account usage, quota and load as the native clients phrase them. */
 
 enum class LoadTone { DANGER, WARNING, MUTED }
 
 fun windowName(minutes: Int?): String = when {
-    minutes == null || minutes == 0 -> "Quota"
-    minutes == 300 -> "5h"
-    minutes == 1440 -> "Daily"
-    minutes == 10080 -> "Weekly"
-    minutes in 40320..44640 -> "Monthly"
-    minutes % 60 == 0 -> "${minutes / 60}h"
-    else -> "${minutes}m"
+    minutes == null || minutes == 0 -> L10n.uiText("usage.windowQuota")
+    minutes == 1440 -> L10n.uiText("usage.windowDaily")
+    minutes == 10080 -> L10n.uiText("usage.windowWeekly")
+    minutes in 40320..44640 -> L10n.uiText("usage.windowMonthly")
+    minutes % 60 == 0 -> L10n.uiText("usage.windowHours", minutes / 60)
+    else -> L10n.uiText("usage.windowMinutes", minutes)
 }
 
-private val WEEKDAYS = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+private val WEEKDAY_KEYS = arrayOf(
+    "usage.sunday", "usage.monday", "usage.tuesday", "usage.wednesday",
+    "usage.thursday", "usage.friday", "usage.saturday",
+)
 
 /** When a window resets: relative within a day, weekday + clock within 6 days, date + clock beyond. */
 fun resetLabel(iso: String?, now: Long = platformNowMillis(), offsetOf: (Long) -> Long = ::platformUtcOffsetMillis): String? {
     val at = iso?.let(::parseIsoMillis) ?: return null
     val left = at - now
-    if (left <= 0) return "Resets soon"
+    if (left <= 0) return L10n.uiText("usage.resetSoon")
     val mins = maxOf(1L, (left + 30_000) / 60_000)
-    if (mins < 60) return "Resets in $mins min"
+    if (mins < 60) return L10n.uiText("usage.resetInMinutes", mins)
     val hrs = (left + 1_800_000) / 3_600_000
-    if (hrs < 24) return "Resets in $hrs hr"
+    if (hrs < 24) return L10n.uiText("usage.resetInHours", hrs)
     val local = at + offsetOf(at)
     val days = local.floorDiv(86_400_000L)
     val minuteOfDay = local.mod(86_400_000L) / 60_000L
     val clock = "${(minuteOfDay / 60).toString().padStart(2, '0')}:${(minuteOfDay % 60).toString().padStart(2, '0')}"
     if (left < 6 * 86_400_000L) {
-        val weekday = WEEKDAYS[(days + 4).mod(7)]
-        return "Resets $weekday $clock"
+        val weekday = L10n.uiText(WEEKDAY_KEYS[(days + 4).mod(7)])
+        return L10n.uiText("usage.resetOnWeekday", weekday, clock)
     }
     val (_, month, day) = civilFromDays(days)
-    return "Resets $month/$day $clock"
+    return L10n.uiText("usage.resetOnDate", month, day, clock)
 }
 
 /** Above 100% the provider queues requests, which is what a reader needs to see. */
@@ -111,7 +114,18 @@ fun planName(account: AccountUsage): String? =
 fun tightestWindow(account: AccountUsage): UsageWindow? = account.windows.maxByOrNull { it.usedPercent }
 
 /** A window's share left on one line, `5h 33% left`. */
-fun windowLeftLabel(window: UsageWindow): String = "${windowName(window.windowMinutes)} ${remainingPercent(window.usedPercent)}% left"
+fun windowLeftLabel(window: UsageWindow): String {
+    val minutes = window.windowMinutes
+    val left = remainingPercent(window.usedPercent)
+    return when {
+        minutes == null || minutes == 0 -> L10n.uiText("usage.left", left)
+        minutes == 1440 -> L10n.uiText("usage.dailyLeft", left)
+        minutes == 10080 -> L10n.uiText("usage.weeklyLeft", left)
+        minutes in 40320..44640 -> L10n.uiText("usage.monthlyLeft", left)
+        minutes % 60 == 0 -> L10n.uiText("usage.hoursLeft", minutes / 60, left)
+        else -> L10n.uiText("usage.minutesLeft", minutes, left)
+    }
+}
 
 /** Below this share left, a window turns to warning; at none it is danger. */
 const val LOW_QUOTA_LEFT = 20
@@ -128,7 +142,7 @@ fun accountSummary(account: AccountUsage, now: Long = platformNowMillis(), offse
 
 private fun windowSummary(window: UsageWindow, now: Long, offsetOf: (Long) -> Long): String =
     listOfNotNull(
-        "${windowName(window.windowMinutes)}: ${remainingPercent(window.usedPercent)}% left",
+        L10n.uiText("usage.windowSummary", windowName(window.windowMinutes), remainingPercent(window.usedPercent)),
         resetLabel(window.resetsAt, now, offsetOf),
     ).joinToString(" · ")
 
