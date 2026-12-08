@@ -42,11 +42,18 @@ async function startPluginServers(runtime: Runtime, control: Control): Promise<v
   }
   const capture = () => runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame, expectedOwnedText: '/mcp' });
   const read = async () => (await capture()).reading;
+  const composerSlash = async () => {
+    const { frame: current, reading } = await capture();
+    if (!current || current.paneInMode || current.paneDead || current.truncated || !reading.zones.composer) return false;
+    const { input } = reading.zones.composer;
+    const lines: string[] = [];
+    for (let y = input.top; y < input.bottom; y++) {
+      lines.push((current.grid.rowText(y) ?? '').slice(y === input.top ? input.left : reading.zones.composer.continuationLeft ?? input.left, input.right));
+    }
+    return lines.join('\n').trim() === '/mcp';
+  };
   await control.paste('/mcp', false);
-  if (!(await until(async () => {
-    const current = await read();
-    return editableComposer(current) && current.draft === 'ownedDraft';
-  }, MCP_VIEW_WAIT_MS))) {
+  if (!(await until(composerSlash, MCP_VIEW_WAIT_MS))) {
     await wipeComposer(control, read, undefined, eraseOwnedPaste('/mcp', false));
     throw runtime.host.error('AGY_INPUT_UNCONFIRMED', 'Antigravity has not confirmed the pasted input', 409);
   }

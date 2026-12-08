@@ -87,8 +87,10 @@ function cellClass(cell: Cell | undefined): string {
 }
 
 function rowSkeleton(grid: CellGrid, cols: number, rows: number): z.infer<typeof layoutSchema>['skeleton'] {
+  let end = rows;
+  while (end > MAX_ROWS && !(grid.rowText(end - 1) ?? '').trim()) end--;
   const skeleton = [];
-  for (let row = Math.max(0, rows - MAX_ROWS); row < rows; row++) {
+  for (let row = Math.max(0, end - MAX_ROWS); row < end; row++) {
     let cells = '';
     let styles = '';
     let hasStyle = false;

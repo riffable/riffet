@@ -266,14 +266,18 @@ function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): S
 }
 
 export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
-  supportedBuffers: ['normal'],
+  supportedBuffers: ['normal', 'alternate'],
   locateComposer,
   locateStatus,
   locateOverlay,
   allowSoftwareCursor: true,
-  placeholderStyles: ['inverse_then_dim', 'dim'],
+  placeholderStyles: ['inverse_then_dim', 'dim', 'muted_fg'],
   plainPlaceholder: (text, grid, zones) => SUGGESTION_PLACEHOLDER.test(text)
     || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(grid.rowText(zones.status?.top ?? -1) ?? '')),
+  unstyledPlaceholder: (text, grid, zones, frame) => Boolean(frame.cursorVisible && zones.composer
+    && frame.cursorX === zones.composer.input.left && frame.cursorY === zones.composer.input.top
+    && (SUGGESTION_PLACEHOLDER.test(text)
+      || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(grid.rowText(zones.status?.top ?? -1) ?? '')))),
   isOpaqueDraft: text => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(text) || CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(text),
   keyboard(grid, { composer, footer }) {
     if (!composer) return undefined;

@@ -266,8 +266,10 @@ export const CURSOR_SURFACE_PROFILE: TuiSurfaceProfile = {
     return tailRows(grid).some(row => row.y >= footer.top && /^\s*\d+ tasks?\b/.test(row.text)) ? 'present' : 'none';
   },
   allowSoftwareCursor: true,
+  focusWithoutCursor: true,
   placeholderStyles: ['dim', 'inverse_then_dim'],
   plainPlaceholder: text => EMPTY_PROMPT.test(text),
+  unstyledPlaceholder: text => EMPTY_PROMPT.test(text),
   isOpaqueDraft: text => /\[(?:Pasted text|Image) #\d+\b/i.test(text),
 };
 

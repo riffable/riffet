@@ -17,7 +17,7 @@ import { type LaneWriter, type TurnEndStatus } from '../../journal/ingest.js';
 import { canSettleCompaction, ClaudeActivities, readTaskOutputTail, type ClaudeActivitiesState } from './activity.js';
 import { type ClaudeSubagentMeta as SubagentMeta } from './subagents.js';
 import { mapRow, type ClaudeTask, type MapperState, type ToolCall } from './row-mapper.js';
-import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, leadingRowType, MAPPED_TYPES, parseRow, promptIdOf, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
+import { claudeApiFailure, claudePromptKey, claudeRowOwesStep, claudeRowSignals, imageSnapshotFile, isClearCommandRow, isTranscriptOnly, leadingRowType, MAPPED_TYPES, parseRow, promptIdOf, rowText, subagentSettles, subagentWake, type ClaudeRow } from './rows.js';
 import type { ClaudeTranscriptSource } from './transcript-source.js';
 
 export const READ_CHUNK = 1024 * 1024;
@@ -547,9 +547,12 @@ export class LaneRead {
       }
     }
     this.meter?.add(row, visible);
+    const wasOpen = Boolean(this.turn?.open);
     this.place(visible, activities, uuid, at, start);
-    // `/clear` is recorded in the new transcript and has no Stop or duration row of its own.
-    if (clear && m.turnId !== before) this.end('completed', at);
+    // `/clear` and transcript-only rows (e.g. a resumed task-notification) never run a model turn.
+    if ((clear && m.turnId !== before) || (!wasOpen && isTranscriptOnly(row) && this.turn?.open && this.turn.a === 1)) {
+      this.end('completed', at);
+    }
     for (const signal of signals) {
       const turn = this.turn;
       if (!turn?.open) break;

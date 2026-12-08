@@ -66,8 +66,12 @@ export interface TuiSurfaceProfile {
   foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
   background?(grid: CellGrid, zones: SurfaceZones): Background;
   readonly allowSoftwareCursor?: boolean;
-  readonly placeholderStyles?: readonly ('dim' | 'inverse_then_dim')[];
+  /** Profile whose TUI hides the hardware cursor and may omit SGR inverse on an empty/initial composer. */
+  readonly focusWithoutCursor?: boolean;
+  readonly placeholderStyles?: readonly ('dim' | 'inverse_then_dim' | 'muted_fg')[];
   plainPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones): boolean;
+  /** Exact CLI placeholder text that may be rendered in unstyled cells even on styled captures. */
+  unstyledPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones, frame: TerminalSurfaceFrame): boolean;
   /** A UI token such as a collapsed paste chip that may be styled but represents existing input. */
   isOpaqueDraft?(text: string): boolean;
 }
@@ -149,7 +153,7 @@ function softwareCursor(grid: CellGrid, composer: SurfaceComposer): Point | 'con
   return cursor;
 }
 
-function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, software: Point | 'conflict' | undefined): SurfaceReason | undefined {
+function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, software: Point | 'conflict' | undefined, profile: TuiSurfaceProfile): SurfaceReason | undefined {
   if (software === 'conflict') return 'focus_conflict';
   if (frame.cursorVisible) {
     const hardware = { x: frame.cursorX, y: frame.cursorY };
@@ -157,7 +161,7 @@ function composerFocus(frame: TerminalSurfaceFrame, composer: SurfaceComposer, s
     if (!cursorInInput(frame, composer) || frame.grid.cell(hardware.x, hardware.y)?.continuation) return 'focus_unknown';
     return undefined;
   }
-  if (software || (composer.legacyFocus && STRING_FRAME in frame)) return undefined;
+  if (software || profile.focusWithoutCursor || (composer.legacyFocus && STRING_FRAME in frame)) return undefined;
   return 'focus_unknown';
 }
 
@@ -165,14 +169,19 @@ function dimHint(cells: readonly Cell[], profile: TuiSurfaceProfile): boolean {
   const first = cells[0];
   if (!first || /^\s$/u.test(first.char)) return false;
   const dim = (cell: Cell) => cell.style.dim && !cell.style.inverse && !cell.style.bold && !cell.style.underline;
+  const mutedFg = (cell: Cell) => !cell.style.inverse && !cell.style.bold && !cell.style.underline && cell.style.bg === 'default'
+    && (cell.style.fg === 'default' ? /^\s$/u.test(cell.char)
+      : cell.style.fg.kind === 'indexed' && (cell.style.fg.value === 8 || (cell.style.fg.value >= 240 && cell.style.fg.value <= 250)));
   if (profile.placeholderStyles?.includes('dim') && cells.every(dim)) return true;
+  if (profile.placeholderStyles?.includes('muted_fg') && cells.every(mutedFg)) return true;
   return Boolean(profile.placeholderStyles?.includes('inverse_then_dim') && first.width === 1
     && first.style.inverse && !first.style.bold && !first.style.underline
     && cells.length > 1 && cells.slice(1).every(dim));
 }
 
-function readDraft(grid: CellGrid, zones: SurfaceZones, profile: TuiSurfaceProfile, context: SurfaceObservationContext, cursor?: Point):
+function readDraft(frame: TerminalSurfaceFrame, zones: SurfaceZones, profile: TuiSurfaceProfile, context: SurfaceObservationContext, cursor?: Point):
   Pick<SurfaceReading, 'draft' | 'draftText'> {
+  const { grid } = frame;
   const composer = zones.composer;
   if (!composer) return { draft: 'unknown' };
   const { input, hint } = composer;
@@ -195,8 +204,10 @@ function readDraft(grid: CellGrid, zones: SurfaceZones, profile: TuiSurfaceProfi
   if (!draftText.trim() && lines.length === 1 && cursorAtStart) return { draft: 'empty', draftText };
   const opaque = profile.isOpaqueDraft?.(draftText);
   if (!opaque && cursorAtStart && lines.length === 1 && hint?.y === input.top && hint.x === input.left
-      && (styledHint || (!grid.styleAvailable && context.allowPlainPlaceholder
-        && profile.plainPlaceholder?.(draftText, grid, zones)))) return { draft: 'placeholder', draftText };
+      && (styledHint
+        || profile.unstyledPlaceholder?.(draftText, grid, zones, frame)
+        || (!grid.styleAvailable && context.allowPlainPlaceholder
+          && profile.plainPlaceholder?.(draftText, grid, zones)))) return { draft: 'placeholder', draftText };
   if (!opaque && draftText.length && draftText === context.expectedOwnedText?.replace(/\r\n/g, '\n')) {
     return { draft: 'ownedDraft', draftText };
   }
@@ -226,7 +237,7 @@ export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProf
   const software = composer && profile.allowSoftwareCursor && grid.styleAvailable ? softwareCursor(grid, composer) : undefined;
   const hardware = composer && frame.cursorVisible && cursorInInput(frame, composer) ? { x: frame.cursorX, y: frame.cursorY } : undefined;
   const cursor = frame.cursorVisible ? hardware : software === 'conflict' ? undefined : software;
-  const draft = readDraft(grid, zones, profile, context, cursor);
+  const draft = readDraft(frame, zones, profile, context, cursor);
   if (composer && draft.draft === 'unknown') return unresolved('geometry_unknown', 'unknown', zones);
   let keyboard: KeyboardOwner = 'unknown';
   let reason: SurfaceReason | undefined;
@@ -236,7 +247,7 @@ export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProf
   } else if (namedKeyboard === 'unknown') reason = 'focus_conflict';
   else if (!composer) reason = 'missing_composer';
   else {
-    reason = composerFocus(frame, composer, software);
+    reason = composerFocus(frame, composer, software, profile);
     if (!reason) {
       keyboard = namedKeyboard ?? composer.kind ?? 'main_composer';
       if (keyboard === 'subagent_composer') reason = keyboard;

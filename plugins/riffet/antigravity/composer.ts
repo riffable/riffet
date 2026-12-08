@@ -13,7 +13,7 @@ const PROMPT = /^ *> ?/;
 const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
-const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b|\besc to cancel\b/i;
+const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b/i;
 const band = (grid: CellGrid, top: number, bottom: number): SurfaceZone => ({ left: 0, right: grid.cols, top, bottom });
 
 function rules(grid: CellGrid): number[] {
@@ -86,8 +86,10 @@ export const ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile = {
     return lastRule !== undefined && taskBlock(grid, composer.bottom, lastRule) ? 'present' : 'none';
   },
   allowSoftwareCursor: true,
-  placeholderStyles: ['dim', 'inverse_then_dim'],
+  placeholderStyles: ['dim', 'inverse_then_dim', 'muted_fg'],
   plainPlaceholder: text => MODE_HINT.test(text),
+  unstyledPlaceholder: (text, _grid, zones, frame) => Boolean(frame.cursorVisible && zones.composer
+    && frame.cursorX === zones.composer.input.left && frame.cursorY === zones.composer.input.top && MODE_HINT.test(text)),
   isOpaqueDraft: text => PASTE_CHIP.test(text) || hasImageMark(text),
 };
 
@@ -96,7 +98,14 @@ export function choiceOpen(frame: TerminalSurfaceFrame, { zones }: SurfaceReadin
 }
 
 export function escapeClosesOverlay(frame: TerminalSurfaceFrame | undefined, { zones }: SurfaceReading): boolean {
-  return Boolean(zones.overlay && /\besc to cancel\b/i.test(frame?.grid.rowText(zones.overlay.top) ?? ''));
+  if (!frame) return false;
+  for (const zone of [zones.overlay, zones.footer]) {
+    if (!zone) continue;
+    for (let y = zone.top; y < zone.bottom; y++) {
+      if (/\besc to cancel\b/i.test(frame.grid.rowText(y) ?? '')) return true;
+    }
+  }
+  return false;
 }
 
 export const editableComposer = (reading: SurfaceReading) => reading.keyboard === 'main_composer';
