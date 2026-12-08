@@ -3,7 +3,7 @@ import type {
   AgentTerminalView, AgentTranscript, AgentTranscriptBatch, AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
 import { basename } from 'node:path';
-import { sourceProtocols } from '@riffet/plugin-api/kit';
+import { sourceProtocols, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeBackendId, NativeInteractionResult, NativeStatus, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
@@ -641,6 +641,14 @@ export class PluginBackendDriver implements NativeBackendDriver {
       }
       return info;
     };
+    const readOwnSurface = async (terminalId: string, capture: () => Promise<TerminalSurfaceFrame | undefined> | undefined) => {
+      if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
+      ownTerminal(terminalId);
+      const frame = await capture();
+      if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
+      ownTerminal(terminalId);
+      return frame;
+    };
     /** Another agent's reservation is refused; a terminal that is not a reservation (any more) is left to the terminal service, which says the reservation is stale. */
     const ownReservation = (terminalId: string): void => {
       const info = native.findTerminal?.(terminalId);
@@ -827,10 +835,23 @@ export class PluginBackendDriver implements NativeBackendDriver {
         },
         get: async terminalId => { ownTerminal(terminalId); return handle(await native.terminal.get(terminalId)); },
         screen: async (terminalId, options) => { ownTerminal(terminalId); return native.terminal.screen(terminalId, options); },
+        surfaceFrame: async (terminalId, options) => readOwnSurface(terminalId, () => native.terminal.surfaceFrame?.(terminalId, options)),
         paste: async (terminalId, text, submit) => { ownTerminal(terminalId); await native.terminal.paste(terminalId, text, submit); },
         sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); await native.terminal.sendKeys(terminalId, keys); },
         stop: async terminalId => { ownTerminal(terminalId); await native.terminal.stop(terminalId); },
-        interact: async (terminalId, task, options) => { ownTerminal(terminalId); return native.terminal.withInteraction(terminalId, task, options); },
+        interact: async (terminalId, task, options) => {
+          ownTerminal(terminalId);
+          return native.terminal.withInteraction(terminalId, control => {
+            const capture = control.surfaceFrame?.bind(control);
+            if (!capture) return task(control);
+            return task({
+              screen: control.screen.bind(control),
+              keys: control.keys.bind(control),
+              paste: control.paste.bind(control),
+              surfaceFrame: () => readOwnSurface(terminalId, capture),
+            });
+          }, options);
+        },
         observe: (terminalId, callback) => {
           ownTerminal(terminalId);
           return native.terminal.observe(terminalId, observation => callback(observation.type === 'state' ? { ...observation, terminal: terminalView(observation.terminal) } : observation));

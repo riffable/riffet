@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Plugin } from '@riffet/plugin-api';
 import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentDispatchHold, type AgentEvent, type AgentHost, type AgentInterruptOutcome, type AgentTraits } from '@riffet/plugin-api/experimental/agent';
+import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeWorkbenchEvent, Run } from '../../../../packages/contracts/src/index.js';
 import { SessionLock } from '../agent-host/session-lock.js';
 import { PluginRegistry } from '../plugins/registry.js';
@@ -348,6 +349,30 @@ describe('an Agent backend from a plugin', () => {
     await expect(host.terminals.get('foreign-terminal')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
     expect(() => host.terminals.observe('foreign-terminal', () => undefined)).toThrow(expect.objectContaining({ code: 'AGENT_SESSION_FOREIGN' }));
     await expect(host.terminals.interact('foreign-reservation', async () => undefined)).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+
+    // The existing plugin can still read strings through a host without frame support.
+    service.host.terminal.screen = vi.fn(async () => 'hello');
+    await expect(host.terminals.screen('own-terminal', { fresh: true })).resolves.toBe('hello');
+    await expect(host.terminals.surfaceFrame!('own-terminal')).resolves.toBeUndefined();
+    const frame: TerminalSurfaceFrame = {
+      terminalId: 'own-terminal', paneId: '%1', epoch: 0, frameId: 1, capturedAt: 1,
+      coverage: 'detached', cols: 80, rows: 24, cursorX: 5, cursorY: 0, cursorVisible: true,
+      alternateScreen: false, paneInMode: false, paneDead: false,
+      grid: decodeSurfaceGrid(['hello'], { cols: 80, rows: 24, styled: true, maxCells: 1920 }),
+    };
+    const surfaceFrame = vi.fn(async () => frame);
+    service.host.terminal.surfaceFrame = surfaceFrame;
+    service.host.terminal.withInteraction = async (_id, task) => task({
+      screen: async () => '\u001b[1mhello',
+      surfaceFrame: async () => frame,
+      keys: async () => {},
+      paste: async () => {},
+    });
+    await expect(host.terminals.surfaceFrame!('own-terminal', { fresh: true })).resolves.toBe(frame);
+    await expect(host.terminals.surfaceFrame!('foreign-terminal')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN', statusCode: 403 });
+    expect(surfaceFrame).toHaveBeenCalledExactlyOnceWith('own-terminal', { fresh: true });
+    await expect(host.terminals.interact('own-terminal', control => control.surfaceFrame!())).resolves.toBe(frame);
+    await expect(host.terminals.interact('own-terminal', control => control.screen({ styled: true }))).resolves.toBe('\u001b[1mhello');
 
     // A reservation is reachable by its own agent only; the list is narrowed the same way.
     await expect(host.terminals.releaseReservation('foreign-reservation', 'owner')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });

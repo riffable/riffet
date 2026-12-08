@@ -5,6 +5,7 @@ import { exec, ExecError } from '../exec.js';
 import type { Store } from '../store.js';
 import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { parsePsCommandLine } from './ps-argv.js';
+import { SurfaceFrameCache } from './surface-frame.js';
 import { OuterTerminalState } from './protocol-state.js';
 import {
   HISTORY_CAPTURE_BYTES, HISTORY_TAIL_SLACK, isWarmupTerminal, LAUNCH_MARKER, LAUNCH_MARKER_OPTION,
@@ -17,6 +18,7 @@ export interface PaneInspectorDeps {
   store: Store;
   runtime: Map<string, TerminalRuntime>;
   ready: Promise<void>;
+  surfaceGeneration(id: string): number | undefined;
   ensureRestored(id: string): Promise<void>;
   paneFeatures(): Promise<boolean>;
   tmux(args: string[]): Promise<string>;
@@ -26,7 +28,18 @@ export interface PaneInspectorDeps {
 export class PaneInspector {
   private launchRecordRead?: { at: number; read: Promise<Map<string, PaneLaunchRecord> | undefined> };
 
-  constructor(private readonly deps: PaneInspectorDeps) {}
+  readonly surfaceFrames: SurfaceFrameCache;
+
+  constructor(private readonly deps: PaneInspectorDeps) {
+    this.surfaceFrames = new SurfaceFrameCache(id => {
+      const generation = deps.surfaceGeneration(id);
+      const info = deps.store.findTerminal(id);
+      if (generation === undefined || !info || info.state === 'exited') return undefined;
+      const runtime = deps.runtime.get(id);
+      const key = [info.epoch, runtime?.streamId, runtime?.outputRevision, runtime?.coverageRevision, generation].join('/');
+      return { epoch: info.epoch, runtime, key };
+    }, deps.runTmux);
+  }
 
   invalidateLaunchRecords(): void {
     this.launchRecordRead = undefined;

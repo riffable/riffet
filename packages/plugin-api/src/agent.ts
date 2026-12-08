@@ -28,6 +28,7 @@ import type {
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
 } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
+import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 
 export const AGENT_PROTOCOL_VERSION = 1;
@@ -793,6 +794,8 @@ export type AgentTerminalObservation =
 export interface AgentTerminalControl {
   /** `styled` keeps the SGR sequences, for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
+  /** Captures a fresh pane surface while the interaction holds the terminal. */
+  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
   keys(keys: string[]): Promise<void>;
   paste(text: string, submit: boolean): Promise<void>;
 }
@@ -828,6 +831,8 @@ export interface AgentTerminals {
   launch(sessionId: string, spec: AgentLaunchSpec): Promise<AgentTerminalHandle>;
   get(terminalId: string): Promise<AgentTerminalHandle>;
   screen(terminalId: string, options?: { fresh?: boolean }): Promise<string | undefined>;
+  /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
+  surfaceFrame?(terminalId: string, options?: { fresh?: boolean }): Promise<TerminalSurfaceFrame | undefined>;
   paste(terminalId: string, text: string, submit: boolean): Promise<void>;
   sendKeys(terminalId: string, keys: string[]): Promise<void>;
   stop(terminalId: string): Promise<void>;

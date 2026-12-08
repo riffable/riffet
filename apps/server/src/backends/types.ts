@@ -16,7 +16,7 @@ import type { CliVersionRange } from './shared/cli-version.js';
 export type NativeTerminalControls = Pick<TerminalService,
   'get' | 'screen' | 'paste' | 'sendKeys' | 'stop' | 'observe' | 'subscribe' | 'withInteraction' | 'panePid'
   | 'createWarmup' | 'claimWarmup' | 'extendWarmup' | 'listWarmups' | 'stopWarmup'>
-  & Partial<Pick<TerminalService, 'inspectPane' | 'paneLaunchMarker' | 'adoptPaneLaunch' | 'tail'>>;
+  & Partial<Pick<TerminalService, 'surfaceFrame' | 'inspectPane' | 'paneLaunchMarker' | 'adoptPaneLaunch' | 'tail'>>;
 
 /** Server-only profile settings. Keep secrets and provider command details out of HTTP responses. */
 export interface NativeBackendProfileConfig extends NativeBackendProfile {

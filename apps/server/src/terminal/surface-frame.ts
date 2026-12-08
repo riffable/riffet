@@ -1,0 +1,151 @@
+import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import { unescapeOctal } from './control.js';
+import { SCREEN_CACHE_MS, surfaceFrameTiming, terminalName, type TerminalRuntime } from './shared.js';
+
+const FRAME_FORMAT = '#{pane_id} #{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{pane_in_mode} #{pane_dead}';
+const CAPTURE_BYTES = 2 * 1024 * 1024;
+const CONCURRENT_CAPTURES = 4;
+const MAX_PENDING_PANES = 68;
+const CACHED_FRAMES = 8;
+const CACHE_BYTES = 8 * 1024 * 1024;
+
+export interface SurfaceSource {
+  epoch: number;
+  runtime?: TerminalRuntime;
+  /** Scoped to one terminal. Includes stream, received output, coverage and local mutation generations. */
+  key: string;
+}
+
+type RunTmux = (args: string[], timeout: number, env: undefined, maxBuffer: number) => Promise<string>;
+
+async function captureSurfaceFrame(id: string, source: SurfaceSource, runTmux: RunTmux, nextId: () => number): Promise<TerminalSurfaceFrame | undefined> {
+  const { runtime, epoch } = source;
+  const target = runtime?.pane ?? terminalName(id);
+  const capture = ['capture-pane', '-p', '-e', '-C', '-N', '-t', target];
+  let timing: ReturnType<typeof surfaceFrameTiming> | undefined;
+  let header: string;
+  let lines: Buffer[] | string[];
+  if (runtime) {
+    const command = `display-message -p -t ${target} '${FRAME_FORMAT}' ; ${capture.join(' ')}`;
+    const [meta, contents] = await runtime.control.request(command, 2, () => { timing = surfaceFrameTiming(runtime); }, CAPTURE_BYTES);
+    if (meta?.length !== 1 || !contents || !timing) return undefined;
+    header = meta[0]!.toString('ascii');
+    lines = contents;
+  } else {
+    const output = await runTmux(['display-message', '-p', '-t', target, FRAME_FORMAT, ';', ...capture], 5000, undefined, CAPTURE_BYTES);
+    timing = surfaceFrameTiming();
+    const split = output.indexOf('\n');
+    if (split < 0 || !output.endsWith('\n')) return undefined;
+    header = output.slice(0, split);
+    lines = output.slice(split + 1, -1).split('\n');
+  }
+
+  const fields = /^(%\d+) (\d+) (\d+) (\d+) (\d+) ([01]) ([01]) (\d+) ([01])$/.exec(header);
+  if (!fields) return undefined;
+  const [, paneId, width, height, x, y, visible, alternate, mode, dead] = fields;
+  const cols = Number(width), rows = Number(height), cursorX = Number(x), cursorY = Number(y);
+  // At the right margin tmux can report x == width while a wrap is pending.
+  if (!paneId || (runtime && paneId !== runtime.pane) || !Number.isSafeInteger(cols) || !Number.isSafeInteger(rows)
+    || cols < 1 || rows < 1 || cursorX > cols || cursorY >= rows || lines.length > rows) return undefined;
+  const raw = lines.map(line => unescapeOctal(typeof line === 'string' ? Buffer.from(line) : line).toString('utf8'));
+  const grid = decodeSurfaceGrid(raw, { cols, rows, styled: true });
+  return Object.freeze({
+    terminalId: id, paneId, epoch, ...(runtime ? { streamId: runtime.streamId } : {}), frameId: nextId(), ...timing,
+    cols, rows, cursorX, cursorY, cursorVisible: visible === '1', alternateScreen: alternate === '1',
+    paneInMode: mode !== '0', paneDead: dead === '1', ...(grid.truncated ? { truncated: true } : {}), grid,
+  });
+}
+
+/** Cache accounting includes UTF-16 text, a full column map and a style/color allowance per run. */
+function cacheCharge(frame: TerminalSurfaceFrame): number {
+  let bytes = 256;
+  for (let y = 0; y < frame.rows; y++) {
+    const text = frame.grid.rowText(y);
+    if (text === undefined) break;
+    bytes += 128 + text.length * 2 + (frame.cols + 1) * 4 + frame.grid.styledRuns(y).length * 192;
+  }
+  return bytes;
+}
+
+/** Owns only short-lived captures. A queued read resolves its source again before it samples tmux. */
+export class SurfaceFrameCache {
+  private readonly cached = new Map<string, { key: string; at: number; bytes: number; frame: TerminalSurfaceFrame }>();
+  private readonly pending = new Map<string, { key: string; task: Promise<TerminalSurfaceFrame | undefined> }>();
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+  private lastId = 0;
+
+  constructor(
+    private readonly source: (id: string) => SurfaceSource | undefined,
+    private readonly runTmux: RunTmux,
+  ) {}
+
+  readonly registration = {
+    name: 'terminal-surface-frames',
+    stats: () => ({ count: this.cached.size, bytes: this.cachedBytes(), limitBytes: CACHE_BYTES }),
+    trim: () => this.cached.clear(),
+  };
+
+  private cachedBytes(): number {
+    let bytes = 0;
+    for (const entry of this.cached.values()) bytes += entry.bytes;
+    return bytes;
+  }
+
+  async read(id: string, fresh: boolean): Promise<TerminalSurfaceFrame | undefined> {
+    const initial = this.source(id);
+    if (!initial) return undefined;
+    let source: SurfaceSource | undefined = initial;
+    for (;;) {
+      if (!source || source.epoch !== initial.epoch || source.runtime !== initial.runtime) return undefined;
+      const entry = this.cached.get(id);
+      if (!fresh && entry?.key === source.key && performance.now() - entry.at < SCREEN_CACHE_MS) return entry.frame;
+      const pending = this.pending.get(id);
+      if (pending) {
+        if (!fresh && pending.key === source.key) return pending.task;
+        await pending.task;
+        source = this.source(id);
+        continue;
+      }
+      if (this.pending.size >= MAX_PENDING_PANES) return undefined;
+      const task = this.capture(id, source).finally(() => this.pending.delete(id));
+      this.pending.set(id, { key: source.key, task });
+      return task;
+    }
+  }
+
+  private remember(id: string, key: string, at: number, frame: TerminalSurfaceFrame): void {
+    this.cached.delete(id);
+    const bytes = cacheCharge(frame);
+    if (bytes > CACHE_BYTES) return;
+    let used = this.cachedBytes();
+    for (const [oldId, entry] of this.cached) {
+      if (this.cached.size < CACHED_FRAMES && used + bytes <= CACHE_BYTES) break;
+      this.cached.delete(oldId);
+      used -= entry.bytes;
+    }
+    this.cached.set(id, { key, at, bytes, frame });
+  }
+
+  private async capture(id: string, source: SurfaceSource): Promise<TerminalSurfaceFrame | undefined> {
+    if (this.active === CONCURRENT_CAPTURES) await new Promise<void>(resolve => this.waiters.push(resolve));
+    else this.active++;
+    try {
+      const current = this.source(id);
+      if (!current || current.runtime !== source.runtime || current.epoch !== source.epoch) return undefined;
+      const at = performance.now();
+      const frame = await captureSurfaceFrame(id, current, this.runTmux, () => ++this.lastId);
+      const after = this.source(id);
+      if (!frame || !after || after.epoch !== current.epoch || after.runtime !== current.runtime) return undefined;
+      if (current.key === after.key) this.remember(id, after.key, at, frame);
+      return frame;
+    } catch {
+      // A missing pane, unsupported capture flags or a failed/oversized detached reply supplies no evidence.
+      return undefined;
+    } finally {
+      const next = this.waiters.shift();
+      if (next) next();
+      else this.active--;
+    }
+  }
+}

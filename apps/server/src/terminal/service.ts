@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { NativeBackendId, Project, TerminalAppearance, TerminalGridDiagnostics, TerminalInfo, TerminalProfile, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { terminalEnvironment } from '../environment.js';
 import { AppError, requireString } from '../errors.js';
 import { exec } from '../exec.js';
@@ -62,6 +63,8 @@ export class TerminalService {
   private readonly pasteBuffers = new Set<string>();
   private readonly screenReads = new Map<string, ScreenRead>();
   private readonly screenGenerations = new Map<string, number>();
+  /** Counts overlapping tmux mutations that do not use the external mutation or paste locks. */
+  private readonly surfaceMutations = new Map<string, number>();
   private readonly operationWaiters = new Map<string, Set<() => void>>();
   private readonly stopping = new Set<string>();
   private shuttingDown = false;
@@ -91,6 +94,8 @@ export class TerminalService {
       store,
       runtime: this.runtime,
       ready: this.ready,
+      surfaceGeneration: id => this.shuttingDown || this.stopping.has(id) || this.surfaceMutations.has(id)
+        || this.externalMutations.has(id) || this.pasteBuffers.has(id) ? undefined : this.screenGenerations.get(id) ?? 0,
       ensureRestored: id => this.ensureRestored(id),
       paneFeatures: () => this.paneFeatures(),
       tmux: args => this.tmux(args),
@@ -110,7 +115,6 @@ export class TerminalService {
       stopping: this.stopping,
       isShuttingDown: () => this.shuttingDown,
       hasExclusiveOperation: id => this.hasExclusiveOperation(id),
-      invalidateScreen: id => this.invalidateScreen(id),
       ensureRestored: id => this.ensureRestored(id),
       assertTmuxVersion: () => this.assertTmuxVersion(),
       ensureModernServerOptions: () => this.ensureModernServerOptions(),
@@ -375,7 +379,7 @@ export class TerminalService {
   }
 
   private async resizeWindow(id: string, cols: number, rows: number): Promise<void> {
-    await this.tmux(['resize-window', '-t', terminalName(id), '-x', String(cols), '-y', String(rows)]);
+    await this.mutateSurface(id, ['resize-window', '-t', terminalName(id), '-x', String(cols), '-y', String(rows)]);
   }
 
   async claim(id: string, clientId: string, takeover = false): Promise<TerminalInfo> {
@@ -409,6 +413,12 @@ export class TerminalService {
       return result;
     };
     const control: TerminalInteractionControl = {
+      surfaceFrame: () => step(async () => {
+        this.assertInteractionCurrent(id, transaction);
+        const frame = await this.surfaceFrame(id, { fresh: true });
+        this.assertInteractionCurrent(id, transaction);
+        return frame;
+      }),
       screen: options => step(async () => {
         this.assertInteractionCurrent(id, transaction);
         const result = options?.styled
@@ -419,8 +429,10 @@ export class TerminalService {
       }),
       keys: keys => step(async () => {
         this.assertInteractionCurrent(id, transaction);
-        try { if (keys.length) { this.beforeInteractionWrite(id, transaction); await this.tmux(['send-keys', '-t', terminalName(id), ...keys]); } }
-        finally { this.invalidateScreen(id); }
+        if (keys.length) {
+          this.beforeInteractionWrite(id, transaction);
+          await this.mutateSurface(id, ['send-keys', '-t', terminalName(id), ...keys]);
+        } else this.invalidateScreen(id);
         this.assertInteractionCurrent(id, transaction);
       }),
       paste: (text, submit) => step(async () => {
@@ -477,7 +489,6 @@ export class TerminalService {
     const attached = this.runtime.get(id);
     if (!attached) throw new AppError('TERMINAL_DETACHED', 'Terminal is reconnecting; resize was not applied', 409);
     await this.resizeWindow(id, cols, rows);
-    this.invalidateScreen(id);
     const updated = this.store.updateTerminal(id, { cols, rows });
     this.streams.emit(id, { type: 'state', terminal: updated });
     this.streams.scheduleSnapshot(id);
@@ -602,6 +613,24 @@ export class TerminalService {
     return text;
   }
 
+  /** Observes the visible pane without attaching or renewing a viewer lease. */
+  surfaceFrame(id: string, options: { fresh?: boolean } = {}): Promise<TerminalSurfaceFrame | undefined> {
+    return this.inspector.surfaceFrames.read(id, options.fresh === true);
+  }
+
+  get surfaceFrameCache() { return this.inspector.surfaceFrames.registration; }
+
+  private async mutateSurface(id: string, args: string[]): Promise<void> {
+    this.surfaceMutations.set(id, (this.surfaceMutations.get(id) ?? 0) + 1);
+    try { await this.tmux(args); }
+    finally {
+      const remaining = this.surfaceMutations.get(id)! - 1;
+      if (remaining) this.surfaceMutations.set(id, remaining);
+      else this.surfaceMutations.delete(id);
+      this.invalidateScreen(id);
+    }
+  }
+
   private invalidateScreen(id: string): void {
     this.screenGenerations.set(id, (this.screenGenerations.get(id) ?? 0) + 1);
     this.screenReads.delete(id);
@@ -678,6 +707,7 @@ export class TerminalService {
 
   async closeAll(): Promise<void> {
     this.shuttingDown = true;
+    this.surfaceFrameCache.trim();
     await Promise.allSettled([this.paneLaunches, ...this.liveCreations.values(), ...this.restorations.values(), ...this.finalizations.values()]);
     const attachedIds = new Set(this.runtime.keys());
     for (const [id, attached] of this.runtime) {

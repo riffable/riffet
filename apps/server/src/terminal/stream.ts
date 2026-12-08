@@ -15,7 +15,7 @@ import {
   appearanceCommands, ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
   HISTORY_CAPTURE_BYTES, IDLE_DETACH_DEFAULT_MS, isAgentTerminal, isWarmupTerminal, MAX_UNACKED_CHARS,
   observationFor, OutputTail, parsePaneExitCode, REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS,
-  RESEED_MAX_WAIT_MS, SEED_RETRY_MAX_MS, SEED_RETRY_MS, SNAPSHOT_OUTPUT_QUIET_MS, STARTUP_SCAN_LINES,
+  RESEED_MAX_WAIT_MS, SEED_RETRY_MAX_MS, SEED_RETRY_MS, setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS, STARTUP_SCAN_LINES,
   terminalName, warmupOf,
   type TerminalBehaviour, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
   type TerminalSubscription, type Viewer,
@@ -39,7 +39,6 @@ export interface TerminalStreamDeps {
   stopping: Set<string>;
   isShuttingDown(): boolean;
   hasExclusiveOperation(id: string): boolean;
-  invalidateScreen(id: string): void;
   ensureRestored(id: string): Promise<void>;
   assertTmuxVersion(): Promise<void>;
   ensureModernServerOptions(): Promise<void>;
@@ -137,7 +136,7 @@ export class TerminalStream {
   }
 
   /** Bring viewers to the pane's present state with one seed (`seed.ts`). */
-  seedViewers(id: string, viewers: Iterable<Viewer>, options: { resume?: boolean; attempt?: number } = {}): void {
+  seedViewers(id: string, viewers: Iterable<Viewer>, options: { resume?: () => void; attempt?: number } = {}): void {
     const runtime = this.deps.runtime.get(id);
     const targets = [...viewers].filter(viewer => !viewer.closed);
     if (!runtime || !targets.length || this.deps.isShuttingDown()) return;
@@ -155,6 +154,7 @@ export class TerminalStream {
     const line = (options.resume ? `refresh-client -A '${runtime.pane}:continue' ; ` : '') + seedLine(runtime.pane);
     runtime.control.request(line, SEED_BLOCKS + (options.resume ? 1 : 0), all => {
       if (this.deps.runtime.get(id) !== runtime) return;
+      options.resume?.();
       this.flushOutput(id, runtime);
       const blocks = all.slice(all.length - SEED_BLOCKS);
       const seeds = new Map<boolean, Seed | undefined>();
@@ -195,7 +195,6 @@ export class TerminalStream {
     if (cols === info.cols && rows === info.rows) return;
     void this.deps.resizeWindow(id, cols, rows).then(() => {
       if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) return;
-      this.deps.invalidateScreen(id);
       this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, { cols, rows }) });
     }).catch(() => undefined);
   }
@@ -216,14 +215,46 @@ export class TerminalStream {
     ])).trim();
     if (!/^%\d+$/.test(pane)) throw new AppError('TMUX_COMMAND_FAILED', 'tmux could not complete the terminal operation', 503);
     if (this.deps.isShuttingDown() || this.deps.runtime.has(info.id)) return;
+    let ready = false;
+    let paused = false;
+    const isCurrentPane = (from: string) => from === pane && this.deps.runtime.get(info.id) === runtime;
+    const resumeCoverage = () => {
+      paused = false;
+      runtime.outputBacklogged = false;
+      setContinuousCoverage(runtime, ready);
+    };
     const control: ControlClient = new ControlClient(this.deps.socketPath, name, {
       output: (from, data) => { if (from === pane) this.queueOutput(info.id, runtime, data); },
+      receivedOutput: (from, ageMs) => {
+        if (!isCurrentPane(from)) return;
+        runtime.outputRevision += 1;
+        runtime.lastReceivedByteMono = performance.now();
+        runtime.lastReceivedByteAt = Date.now();
+        if (ageMs !== 0 && ready && !paused) {
+          runtime.outputBacklogged = true;
+          setContinuousCoverage(runtime, false);
+        }
+      },
+      ready: () => {
+        if (!isCurrentPane(pane)) return;
+        ready = true;
+        setContinuousCoverage(runtime, !paused);
+      },
+      resumed: from => { if (isCurrentPane(from)) resumeCoverage(); },
       pause: from => {
-        if (from !== pane || this.deps.runtime.get(info.id) !== runtime) return;
+        if (!isCurrentPane(from)) return;
+        paused = true;
+        runtime.outputBacklogged = false;
+        runtime.continuousSinceMono = undefined;
+        const pauseRevision = ++runtime.coverageRevision;
+        // Older tmux versions can put %continue inside the refresh reply's block.
+        const resume = () => {
+          if (isCurrentPane(pane) && runtime.coverageRevision === pauseRevision) resumeCoverage();
+        };
         this.flushOutput(info.id, runtime);
         const viewers = [...this.deps.listeners.get(info.id) ?? []];
-        if (viewers.length) this.seedViewers(info.id, viewers, { resume: true });
-        else void control.request(`refresh-client -A '${pane}:continue'`).catch(() => undefined);
+        if (viewers.length) this.seedViewers(info.id, viewers, { resume });
+        else void control.request(`refresh-client -A '${pane}:continue'`, 1, resume).catch(() => undefined);
       },
       windowRenamed: renamed => {
         if (this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
@@ -235,7 +266,26 @@ export class TerminalStream {
       cwd: existsSync(project.cwd) ? project.cwd : homedir(),
       env: this.deps.tmuxProcessEnv(),
     });
-    const runtime: TerminalRuntime = { terminalId: info.id, kind: info.kind, ...this.behaviourOf(info), control, pane, sequence: 0, streamId: randomUUID(), modes: new OuterTerminalState(), paneTitle: info.kind === 'shell' ? size.paneTitle : settledPaneTitle(size.paneTitle), output: new OutputTail(), pending: [], lastOutputAt: Date.now(), attachedAt: Date.now(), snapshotGeneration: 0 };
+    const now = Date.now();
+    const runtime: TerminalRuntime = {
+      terminalId: info.id,
+      kind: info.kind,
+      ...this.behaviourOf(info),
+      control,
+      pane,
+      sequence: 0,
+      streamId: randomUUID(),
+      modes: new OuterTerminalState(),
+      paneTitle: info.kind === 'shell' ? size.paneTitle : settledPaneTitle(size.paneTitle),
+      output: new OutputTail(),
+      pending: [],
+      lastOutputAt: now,
+      outputRevision: 0,
+      outputBacklogged: false,
+      coverageRevision: 0,
+      attachedAt: now,
+      snapshotGeneration: 0,
+    };
     this.deps.runtime.set(info.id, runtime);
     const current = this.deps.store.getTerminal(info.id);
     const updated = this.deps.store.updateTerminal(info.id, { state: 'running', ownerId: undefined, epoch: current.epoch + 1 });
@@ -278,6 +328,8 @@ export class TerminalStream {
 
   private async onAttachExit(id: string, runtime: TerminalRuntime): Promise<void> {
     if (this.deps.runtime.get(id) !== runtime) return;
+    runtime.outputBacklogged = false;
+    setContinuousCoverage(runtime, false);
     clearTimeout(runtime.shellTitleTimer);
     runtime.shellTitleTimer = undefined;
     runtime.snapshotGeneration += 1;

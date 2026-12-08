@@ -3,6 +3,7 @@ import type {
   NativeBackendId, TerminalAppearance, TerminalInfo, TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
+import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
 import { exec, ExecError } from '../exec.js';
@@ -116,6 +117,7 @@ export type TerminalObserver = (observation: TerminalObservation) => void;
 export interface TerminalInteractionControl {
   /** `styled` keeps the SGR sequences (`capture-pane -e`): for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
+  surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
   keys(keys: string[]): Promise<void>;
   paste(text: string, submit: boolean): Promise<void>;
 }
@@ -137,6 +139,16 @@ export interface TerminalRuntime {
   /** Output decoded in one read of the control stream, delivered together (see `flushOutput`). */
   pending: string[];
   lastOutputAt: number;
+  /** Raw byte accounting precedes UTF-8 decoding and viewer batching. */
+  outputRevision: number;
+  lastReceivedByteMono?: number;
+  lastReceivedByteAt?: number;
+  /** Undefined while the control stream has a known gap. */
+  continuousSinceMono?: number;
+  /** An aged output notification interrupted timing. The next ordered capture can start a new window. */
+  outputBacklogged: boolean;
+  /** Invalidates timing evidence on a coverage transition, even without new bytes. */
+  coverageRevision: number;
   attachedAt: number;
   snapshotGeneration: number;
   /** When a pending resize reseed stops waiting for quiet. */
@@ -145,6 +157,31 @@ export interface TerminalRuntime {
   behaviour?: TerminalBehaviour;
   /** Once ready, transcript text must never be reinterpreted as a startup failure. */
   agentReady?: boolean;
+}
+
+type SurfaceFrameTiming = Pick<TerminalSurfaceFrame, 'capturedAt' | 'outputRevision' | 'lastOutputAt' | 'coverage' | 'quietMs'>;
+
+export function setContinuousCoverage(runtime: TerminalRuntime, continuous: boolean): void {
+  if (continuous === (runtime.continuousSinceMono !== undefined)) return;
+  runtime.continuousSinceMono = continuous ? performance.now() : undefined;
+  runtime.coverageRevision += 1;
+}
+
+/** Stamp the capture reply before the next control notification is parsed. */
+export function surfaceFrameTiming(runtime?: TerminalRuntime): SurfaceFrameTiming {
+  const capturedAt = Date.now();
+  if (!runtime) return { capturedAt, coverage: 'detached' };
+  const { outputRevision, lastReceivedByteAt: lastOutputAt, continuousSinceMono, lastReceivedByteMono } = runtime;
+  if (continuousSinceMono === undefined) {
+    if (runtime.outputBacklogged) {
+      // The ordered reply has passed the aged output. Start a new window here, after stamping the gap.
+      runtime.outputBacklogged = false;
+      setContinuousCoverage(runtime, true);
+    }
+    return { capturedAt, outputRevision, lastOutputAt, coverage: 'gap' };
+  }
+  const quietFrom = Math.max(continuousSinceMono, lastReceivedByteMono ?? continuousSinceMono);
+  return { capturedAt, outputRevision, lastOutputAt, coverage: 'continuous', quietMs: Math.max(0, performance.now() - quietFrom) };
 }
 
 export interface InteractionTransaction {
