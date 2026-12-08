@@ -1,16 +1,16 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowLeft, IconAtSign, IconChevronRight, IconFileText, IconFolder, IconSlash } from '@/components/icons';
-import type { FileEntry, Session } from '@contracts';
+import type { Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Spinner } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
-import { isSessionReference, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { isSessionReference, type PromptContextReference } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cn } from '@/lib/utils';
 import { MemberAvatar } from '../team/MemberAvatar';
 import type { SlashCommand } from './model';
-import type { AgentMentionCandidate } from './agentMentions';
+import type { MentionGroup } from './mentionMenu';
 import type { Trigger } from './useComposerTrigger';
 
 export function ComposerTriggerMenu({
@@ -36,10 +36,7 @@ export function ComposerTriggerMenu({
   setHighlight,
   choose,
   browseInto,
-  files,
-  agentRows,
-  sessionFiles,
-  projectRows,
+  mentionGroups,
   references,
   referenceSessions,
 }: {
@@ -65,16 +62,14 @@ export function ComposerTriggerMenu({
   setHighlight: (index: number) => void;
   choose: (index: number) => void;
   browseInto: (projectId: string | undefined) => void;
-  files: FileEntry[];
-  agentRows: AgentMentionCandidate[];
-  sessionFiles: { session: Session; project: string; score: number }[];
-  projectRows: ProjectRecord[];
+  mentionGroups: MentionGroup[];
   references: PromptContextReference[];
   referenceSessions?: Session[];
 }) {
   const { t } = useLingui();
-  const memberRows = agentRows.filter(item => Boolean(item.member));
-  const backendRows = agentRows.filter(item => !item.member);
+  const groupLabel = (kind: MentionGroup['kind']) => kind === 'file' ? t`文件` : kind === 'member' ? t`团队成员` : kind === 'agent' ? 'Agent' : kind === 'session' ? t`会话` : t({ message: '项目', context: 'mention-projects' });
+  // A lone file list (no sessions on offer) needs no heading: the menu's own title already says files.
+  const groupHeadings = sessionMentions || mentionGroups.length > 1;
   const slashBaseOffset = unknownSlashFirst ? 1 : 0;
   const unknownSlashIndex = unknownSlashFirst ? 0 : slashItems.length;
   const unknownSlashRow = trigger.type === 'slash' && unknownSlashCommand ? (
@@ -116,61 +111,57 @@ export function ComposerTriggerMenu({
           );
         })}
         {!unknownSlashFirst && unknownSlashRow}
-        {trigger.type === 'mention' && files.length > 0 && sessionMentions && <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4"><Trans>文件</Trans></div>}
-        {trigger.type === 'mention' && files.map((file, index) => (
-          <button key={file.path} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={(event) => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 md:h-8 rounded-menu-item px-2 text-left text-sm', index === highlight && 'bg-hover')}>
-            <IconFileText className="size-3.5 shrink-0 text-fg-3" />
-            <span className="max-w-[50%] shrink-0 truncate text-fg">{file.name}</span>
-            <span className="min-w-0 truncate font-mono text-2xs text-fg-3">{file.path}</span>
-          </button>
+        {trigger.type === 'mention' && mentionGroups.map(group => (
+          <div key={group.kind} role="group" aria-label={groupLabel(group.kind)}>
+            {groupHeadings && <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">{groupLabel(group.kind)}</div>}
+            {group.rows.map((row, itemIndex) => {
+              const index = group.start + itemIndex;
+              const option = (key: string, children: ReactNode, blocked = false) => (
+                <button key={key} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} disabled={blocked} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm disabled:opacity-50 md:h-8', index === highlight && 'bg-hover')}>
+                  {children}
+                </button>
+              );
+              switch (row.kind) {
+                case 'file':
+                  return option(`file:${row.file.path}`, <>
+                    <IconFileText className="size-3.5 shrink-0 text-fg-3" />
+                    <span className="max-w-[50%] shrink-0 truncate text-fg">{row.file.name}</span>
+                    <span className="min-w-0 truncate font-mono text-2xs text-fg-3">{row.file.path}</span>
+                  </>);
+                case 'member': {
+                  const member = row.agent.member!;
+                  return option(`member:${member.id}`, <>
+                    <MemberAvatar member={member} size={18} className="shrink-0" />
+                    <span className="shrink-0 truncate text-fg">{row.agent.label}</span>
+                    {member.description && <span className="min-w-0 flex-1 truncate text-2xs text-fg-3">{member.description}</span>}
+                  </>);
+                }
+                case 'agent':
+                  return option(`agent:${row.agent.backendId}`, <>
+                    <AgentLogo backend={row.agent.backendId} size={14} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate text-fg">{row.agent.label}</span>
+                  </>);
+                case 'session': {
+                  const item = row.session;
+                  const selected = references.some(reference => isSessionReference(reference) && reference.sessionId === item.id);
+                  const blocked = !selected && references.filter(isSessionReference).length >= 5;
+                  return option(`session:${item.id}`, <>
+                    <AgentLogo backend={sessionBackend(item)} size={14} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate text-fg">{item.title}</span>
+                    <span className="max-w-[45%] truncate text-2xs text-fg-3">{[browsing ? '' : row.project, backendLabel(sessionBackend(item)), item.archivedAt ? t`已归档` : '', referenceSessions?.some(other => other.id !== item.id && other.title === item.title) ? item.id.slice(0, 8) : ''].filter(Boolean).join(' · ')}</span>
+                  </>, blocked);
+                }
+                case 'project':
+                  return <Tip key={`project:${row.project.id}`} label={row.project.cwd}>{option(`project:${row.project.id}`, <>
+                    <IconFolder className="size-3.5 shrink-0 text-fg-3" />
+                    <span className="min-w-0 flex-1 truncate text-fg">{row.project.name}</span>
+                    <IconChevronRight className="size-3.5 shrink-0 text-fg-3" />
+                  </>)}</Tip>;
+              }
+            })}
+          </div>
         ))}
-        {trigger.type === 'mention' && memberRows.length > 0 && <div role="group" aria-label={t`团队成员`}>
-          <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4"><Trans>团队成员</Trans></div>
-          {memberRows.map((item, itemIndex) => {
-            const index = files.length + itemIndex;
-            const member = item.member!;
-            return <button key={`member:${member.id}`} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
-              <MemberAvatar member={member} size={18} className="shrink-0" />
-              <span className="shrink-0 truncate text-fg">{item.label}</span>
-              {member.description && <span className="min-w-0 flex-1 truncate text-2xs text-fg-3">{member.description}</span>}
-            </button>;
-          })}
-        </div>}
-        {trigger.type === 'mention' && backendRows.length > 0 && <div role="group" aria-label="Agent">
-          <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">Agent</div>
-          {backendRows.map((item, itemIndex) => {
-            const index = files.length + memberRows.length + itemIndex;
-            return <button key={item.backendId} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
-              <AgentLogo backend={item.backendId} size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-fg">{item.label}</span>
-            </button>;
-          })}
-        </div>}
-        {trigger.type === 'mention' && sessionFiles.length > 0 && <div role="group" aria-label={t`会话`}>
-          <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4"><Trans>会话</Trans></div>
-          {sessionFiles.map(({ session: item, project }, itemIndex) => {
-            const index = files.length + agentRows.length + itemIndex;
-            const selected = references.some(reference => isSessionReference(reference) && reference.sessionId === item.id);
-            const blocked = !selected && references.filter(isSessionReference).length >= 5;
-            return <button key={item.id} id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} disabled={blocked} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm disabled:opacity-50 md:h-8', index === highlight && 'bg-hover')}>
-              <AgentLogo backend={sessionBackend(item)} size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-fg">{item.title}</span>
-              <span className="max-w-[45%] truncate text-2xs text-fg-3">{[browsing ? '' : project, backendLabel(sessionBackend(item)), item.archivedAt ? t`已归档` : '', referenceSessions?.some(other => other.id !== item.id && other.title === item.title) ? item.id.slice(0, 8) : ''].filter(Boolean).join(' · ')}</span>
-            </button>;
-          })}
-        </div>}
-        {trigger.type === 'mention' && projectRows.length > 0 && <div role="group" aria-label={t({ message: '项目', context: 'mention-projects' })}>
-          <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-fg-4">{t({ message: '项目', context: 'mention-projects' })}</div>
-          {projectRows.map((item, itemIndex) => {
-            const index = files.length + agentRows.length + sessionFiles.length + itemIndex;
-            return <Tip key={item.id} label={item.cwd}><button id={optionId(index)} type="button" tabIndex={-1} role="option" aria-selected={index === highlight} onPointerMove={() => setHighlight(index)} onMouseDown={event => { event.preventDefault(); choose(index); }} className={cn('flex h-11 w-full items-center gap-2 rounded-menu-item px-2 text-left text-sm md:h-8', index === highlight && 'bg-hover')}>
-              <IconFolder className="size-3.5 shrink-0 text-fg-3" />
-              <span className="min-w-0 flex-1 truncate text-fg">{item.name}</span>
-              <IconChevronRight className="size-3.5 shrink-0 text-fg-3" />
-            </button></Tip>;
-          })}
-        </div>}
-        {trigger.type === 'mention' && !files.length && !agentRows.length && !sessionFiles.length && !projectRows.length && trigger.query && <div className="px-2 py-3 text-sm text-fg-3">{searching ? t`搜索中…` : browsing ? t`没有匹配的会话` : sessionMentions ? t`没有匹配的会话或文件` : t`没有匹配的文件`}</div>}
+        {trigger.type === 'mention' && !mentionGroups.length && trigger.query && <div className="px-2 py-3 text-sm text-fg-3">{searching ? t`搜索中…` : browsing ? t`没有匹配的会话` : sessionMentions ? t`没有匹配的会话或文件` : t`没有匹配的文件`}</div>}
       </div>
     </div>
   );

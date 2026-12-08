@@ -200,11 +200,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     browsingName,
     searching,
     showSearching,
-    files,
     agentCandidates,
-    agentRows,
-    sessionFiles,
-    projectRows,
+    mentionGroups,
+    mentionRows,
     slashGroups,
     slashItems,
     invokedSlashRanges,
@@ -668,10 +666,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       setHighlight={setHighlight}
       choose={choose}
       browseInto={browseInto}
-      files={files}
-      agentRows={agentRows}
-      sessionFiles={sessionFiles}
-      projectRows={projectRows}
+      mentionGroups={mentionGroups}
       references={references}
       referenceSessions={props.referenceSessions}
     />
@@ -779,12 +774,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 browsing,
                 trigger,
                 browseInto,
-                projectRowsCount: projectRows.length,
+                projectHighlighted: trigger?.type === 'mention' && mentionRows[highlight]?.kind === 'project',
                 highlight,
                 setHighlight,
-                filesCount: files.length,
-                agentRowsCount: agentRows.length,
-                sessionFilesCount: sessionFiles.length,
                 menuLength,
                 choose,
                 agentMentions: props.agentMentions,
