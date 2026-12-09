@@ -18,10 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RadialGradientShader
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
@@ -31,10 +34,12 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import org.jetbrains.compose.resources.stringResource
 import riffet.ui.app.blockTouchesWhen
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.MistGlowBreath
+import riffet.ui.design.MistGlowClearance
 import riffet.ui.design.MistGlowFoldedScale
 import riffet.ui.design.NewSessionMarkFoldedSize
 import riffet.ui.design.NewSessionMarkGap
@@ -46,6 +51,7 @@ import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.MistLight
 import riffet.ui.theme.blurredDisc
+import riffet.ui.theme.dither
 import riffet.ui.theme.mistGlow
 import riffet.ui.app.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
@@ -57,15 +63,24 @@ import riffet_mobile.shared.generated.resources.session_switch_project
 
 /*
  * 雾面 (docs/design/system/mobile.md §9.13): the mark in the middle of the page, the project and its server under
- * it, and behind the mark a soft glow of the theme's accent and its two neighbouring hues.
+ * it, and round the page's edges four soft lights of the theme's accent and its neighbouring hues. None sits behind
+ * the mark: wherever a light drifts, it is pushed back out of a circle round the mark.
  *
- * Each light is one radial gradient whose stops follow a Gaussian-blurred disc, so it fades to nothing without a
- * blur pass or an offscreen buffer, and without rings. The lights breathe and drift on one clock that only their
- * layers read: a frame changes layer properties and draws nothing new, recomposes nothing and measures nothing.
- * The clock stops while the page is out of sight and under reduced motion.
+ * Each light is one radial gradient whose stops follow a Gaussian-blurred disc, drawn with a dithered paint, so it
+ * fades to nothing without a blur pass or an offscreen buffer, and without rings; its layer presses it into an
+ * ellipse. The lights breathe and drift on one clock that only their layers read: a frame changes layer properties
+ * and draws nothing new, recomposes nothing and measures nothing. The clock stops while the page is out of sight and
+ * under reduced motion.
  */
 @Composable
-internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: PaddingValues, centeredDock: (@Composable () -> Unit)? = null) {
+internal fun MistScenery(
+    place: NewSessionPlace,
+    fold: NewSessionFold,
+    insets: PaddingValues,
+    centeredDock: (@Composable () -> Unit)? = null,
+    /** How far the page runs on below the scene, in px, read while placing; the lights spread over the whole page. */
+    below: () -> Int = { 0 },
+) {
     val colors = LocalRiffetColors.current
     val dark = LocalRiffetDarkTheme.current
     val lights = remember(colors.accent, dark) { mistGlow(colors.accent, dark) }
@@ -73,6 +88,7 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
     val blend = if (dark) BlendMode.Screen else BlendMode.SrcOver
     val clock = rememberAmbientClock()
     val metrics = LocalInterfaceStyle.current.metrics
+    val field = remember { MistField() }
     Layout(
         content = {
             lights.forEach { light -> GlowLight(light, blend) }
@@ -80,9 +96,15 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
             MistCaption(place, fold)
             if (centeredDock != null) androidx.compose.foundation.layout.Box { centeredDock() }
         },
+        // The lights reach past the scene, but only over its own page: down to the page's bottom (behind the composer
+        // and, on a phone, under the system bars the page covers), never sideways under a docked pane, whose material
+        // would blur them again on every frame.
+        modifier = Modifier.drawWithContent {
+            clipRect(0f, 0f, size.width, size.height + below()) { this@drawWithContent.drawContent() }
+        },
     ) { measurables, constraints ->
         val glows = measurables.take(lights.size).mapIndexed { index, light ->
-            val extent = lights[index].recipe.extent().dp.roundToPx()
+            val extent = (2f * lights[index].recipe.extentRadius()).dp.roundToPx()
             light.measure(Constraints.fixed(extent, extent))
         }
         val markSize = NewSessionMarkSize.roundToPx()
@@ -104,22 +126,44 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
             val centreY = lerp(rest, top + room / 2f, folded)
             val centreX = width / 2f
             val markScale = lerp(1f, NewSessionMarkFoldedSize / NewSessionMarkSize, folded)
+            // The field is the page, from the scene's top to the page's bottom at rest; the keyboard takes off it
+            // what it lifts the composer, so the lights press into the room above the composer. Size and drift shrink
+            // with the fold.
+            val pageBelow = below()
+            if (folded == 0f) field.restBelow = pageBelow
+            val fieldHeight = height + (field.restBelow.takeIf { it >= 0 } ?: pageBelow)
             val glowScale = lerp(1f, MistGlowFoldedScale, folded)
+            val keepOff = (NewSessionMarkSize / 2 + MistGlowClearance).toPx()
             glows.forEachIndexed { index, placeable ->
-                val recipe = lights[index].recipe
-                val x = centreX + recipe.dx.dp.toPx() * glowScale - placeable.width / 2f
-                val y = centreY + recipe.dy.dp.toPx() * glowScale - placeable.height / 2f
-                placeable.placeWithLayer(x.roundToInt(), y.roundToInt()) {
+                val light = lights[index]
+                val recipe = light.recipe
+                val homeX = recipe.x * width
+                val homeY = recipe.y * fieldHeight
+                val driftX = recipe.driftX.dp.toPx() * glowScale
+                val driftY = recipe.driftY.dp.toPx() * glowScale
+                // The longest half-axis of the disc (not its blur) plus the mark and a margin: the mark never sits
+                // inside a light's disc, let alone at its centre.
+                val clear = recipe.radius.dp.toPx() * maxOf(recipe.scaleX, recipe.scaleY) * glowScale + keepOff
+                placeable.placeWithLayer(0, 0) {
                     val seconds = clock.seconds()
                     // Each light on its own slow figure (x and y at different periods), never in step with another.
-                    val drift = 2 * PI * seconds / recipe.driftPeriod
-                    translationX = (recipe.driftX.dp.toPx() * sin(drift + index) * glowScale).toFloat()
-                    translationY = (recipe.driftY.dp.toPx() * sin(drift * DriftRatio + index * 2) * glowScale).toFloat()
-                    scaleX = glowScale
-                    scaleY = glowScale
+                    var x = homeX + (driftX * sin(2 * PI * seconds / recipe.driftPeriodX + index)).toFloat()
+                    var y = homeY + (driftY * sin(2 * PI * seconds / recipe.driftPeriodY + index * 2)).toFloat()
+                    val dx = x - centreX
+                    val dy = y - centreY
+                    val distance = sqrt(dx * dx + dy * dy)
+                    if (distance < clear && distance > 0f) {
+                        x = centreX + dx / distance * clear
+                        y = centreY + dy / distance * clear
+                    }
+                    translationX = x - placeable.width / 2f
+                    translationY = y - placeable.height / 2f
+                    scaleX = recipe.scaleX * glowScale
+                    scaleY = recipe.scaleY * glowScale
+                    rotationZ = recipe.rotation
                     val breath = 0.5 - 0.5 * cos(2 * PI * seconds / recipe.breathPeriod + index * 2)
-                    alpha = (recipe.opacity * (1 - MistGlowBreath * breath)).toFloat()
-                    // One draw per layer: the alpha goes on it, no offscreen buffer for a 500 dp light.
+                    alpha = (light.opacity * (1 - MistGlowBreath * breath)).toFloat()
+                    // One draw per layer: the alpha goes on it, no offscreen buffer for a 900 dp light.
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
             }
@@ -142,8 +186,13 @@ internal fun MistScenery(place: NewSessionPlace, fold: NewSessionFold, insets: P
     }
 }
 
-/** The ratio between a light's vertical and horizontal drift periods: a slow, open figure rather than a line. */
-private const val DriftRatio = 0.77
+/**
+ * How far the page ran on below the scene when the keyboard was down. Written and read while placing only; a plain
+ * field, so it never invalidates anything.
+ */
+private class MistField {
+    var restBelow = -1
+}
 
 /** The project (title, ⌄) and 「● server · N 个运行中」 under the mark. */
 @Composable
@@ -176,24 +225,29 @@ private fun MistCaption(place: NewSessionPlace, fold: NewSessionFold) {
     }
 }
 
-/** One light: its gradient is recorded once at its size; the clock only moves and fades its layer. */
+/**
+ * One light: its gradient is recorded once at its size, with a dithered paint so the long shallow fall shows no 8-bit
+ * steps; the clock only moves, turns and fades its layer.
+ */
 @Composable
 private fun GlowLight(light: MistLight, blend: BlendMode) {
     Spacer(
         Modifier.drawWithCache {
             val radius = size.minDimension / 2f
             val recipe = light.recipe
-            val stops = blurredDisc(light.color, recipe.size / 2f / recipe.extentRadius(), recipe.blur / recipe.extentRadius())
+            val stops = blurredDisc(light.color, recipe.radius / recipe.extentRadius(), recipe.blur / recipe.extentRadius())
             val middle = Offset(size.width / 2f, size.height / 2f)
-            val brush = Brush.radialGradient(*stops, center = middle, radius = radius)
-            onDrawBehind { drawCircle(brush, radius = radius, center = middle, blendMode = blend) }
+            val paint = Paint().dither().apply {
+                shader = RadialGradientShader(middle, radius, stops.map { it.second }, stops.map { it.first })
+                blendMode = blend
+            }
+            onDrawBehind { drawIntoCanvas { it.drawCircle(middle, radius, paint) } }
         },
     )
 }
 
 /** How far a light reaches from its centre, in dp: its disc and three blur radii, past which nothing is left. */
-private fun riffet.ui.design.MistGlowRecipe.extentRadius(): Float = size / 2f + 3f * blur
-private fun riffet.ui.design.MistGlowRecipe.extent(): Float = 2f * extentRadius()
+private fun riffet.ui.design.MistGlowRecipe.extentRadius(): Float = radius + 3f * blur
 
 private fun lerp(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
 

@@ -67,7 +67,7 @@ internal fun UnconnectedWorkbench(
                 }
                 ?: Modifier
         }
-        AdaptivePaneContent(viewport) {
+        AdaptivePaneContent(viewport, clip = layout.tabletop != null || layout.book != null) {
         SideDrawers(
             startOpen = navigation.drawerOpen,
             onStartOpenChange = { open -> navigation.drawerOpen = open },

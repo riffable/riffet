@@ -144,19 +144,25 @@ internal val NewSessionMarkGap = 22.dp
 internal val NewSessionPlaceGap = 6.dp
 internal val NewSessionFoldDistance = 160.dp
 internal const val MistGlowBreath = 0.18f
-internal const val MistGlowFoldedScale = 0.66f
+internal const val MistGlowFoldedScale = 0.8f
+internal val MistGlowClearance = 16.dp
+internal const val MistGlowGreyFloor = 0.3f
+internal const val MistGlowWarmHueFrom = 15f
+internal const val MistGlowWarmHueTo = 100f
+internal const val MistGlowWarmOpacity = 0.75f
+internal const val MistGlowWarmChroma = 1.25f
+internal val MistGlowWarmHueShifts = floatArrayOf(-18f, -30f, 8f, -12f)
 internal val MistGlowLight = listOf(
-    MistGlowRecipe(dx = 0f, dy = 14f, size = 236f, blur = 50f, opacity = 0.55f, lightness = 0.9f, chroma = 0.05f, hueShift = 0f, driftX = 30f, driftY = 22f, driftPeriod = 32f, breathPeriod = 9f),
-    MistGlowRecipe(dx = -46f, dy = -22f, size = 150f, blur = 42f, opacity = 0.42f, lightness = 0.89f, chroma = 0.055f, hueShift = 28f, driftX = 36f, driftY = 26f, driftPeriod = 26f, breathPeriod = 7.5f),
-    MistGlowRecipe(dx = 52f, dy = 30f, size = 134f, blur = 40f, opacity = 0.42f, lightness = 0.91f, chroma = 0.05f, hueShift = -32f, driftX = 34f, driftY = 28f, driftPeriod = 38f, breathPeriod = 10.5f),
-    MistGlowRecipe(dx = 0f, dy = -4f, size = 110f, blur = 26f, opacity = 0.95f, lightness = 1f, chroma = 0f, hueShift = 0f, driftX = 14f, driftY = 10f, driftPeriod = 24f, breathPeriod = 8.5f),
+    MistGlowRecipe(x = 0.08f, y = 0.13f, radius = 150f, blur = 105f, scaleX = 1.25f, scaleY = 0.9f, rotation = 20f, lightness = 0.895f, chroma = 0.05f, hueShift = 0f, opacity = 0.8f, driftX = 22f, driftY = 16f, driftPeriodX = 34f, driftPeriodY = 27f, breathPeriod = 10f),
+    MistGlowRecipe(x = 0.94f, y = 0.72f, radius = 165f, blur = 110f, scaleX = 1.2f, scaleY = 0.85f, rotation = -15f, lightness = 0.905f, chroma = 0.05f, hueShift = -32f, opacity = 0.7f, driftX = 20f, driftY = 18f, driftPeriodX = 38f, driftPeriodY = 30f, breathPeriod = 11f),
+    MistGlowRecipe(x = 1f, y = 0.34f, radius = 100f, blur = 80f, scaleX = 0.9f, scaleY = 1.1f, rotation = 0f, lightness = 0.91f, chroma = 0.05f, hueShift = 28f, opacity = 0.66f, driftX = 14f, driftY = 24f, driftPeriodX = 29f, driftPeriodY = 36f, breathPeriod = 8.5f),
+    MistGlowRecipe(x = 0.04f, y = 0.6f, radius = 90f, blur = 75f, scaleX = 1f, scaleY = 1.15f, rotation = 0f, lightness = 0.915f, chroma = 0.045f, hueShift = 12f, opacity = 0.46f, driftX = 12f, driftY = 20f, driftPeriodX = 31f, driftPeriodY = 40f, breathPeriod = 9.5f),
 )
 internal val MistGlowDark = listOf(
-    MistGlowRecipe(dx = 0f, dy = 12f, size = 240f, blur = 52f, opacity = 0.85f, lightness = 0.3f, chroma = 0.07f, hueShift = 0f, driftX = 30f, driftY = 22f, driftPeriod = 32f, breathPeriod = 9f),
-    MistGlowRecipe(dx = -50f, dy = -22f, size = 150f, blur = 42f, opacity = 0.5f, lightness = 0.36f, chroma = 0.09f, hueShift = 28f, driftX = 36f, driftY = 26f, driftPeriod = 26f, breathPeriod = 7.5f),
-    MistGlowRecipe(dx = 54f, dy = 30f, size = 136f, blur = 40f, opacity = 0.45f, lightness = 0.38f, chroma = 0.08f, hueShift = -32f, driftX = 34f, driftY = 28f, driftPeriod = 38f, breathPeriod = 10.5f),
-    MistGlowRecipe(dx = 0f, dy = -2f, size = 120f, blur = 32f, opacity = 0.6f, lightness = 0.44f, chroma = 0.09f, hueShift = 0f, driftX = 20f, driftY = 16f, driftPeriod = 30f, breathPeriod = 8.5f),
-    MistGlowRecipe(dx = 0f, dy = -6f, size = 60f, blur = 20f, opacity = 0.3f, lightness = 0.56f, chroma = 0.08f, hueShift = 0f, driftX = 12f, driftY = 10f, driftPeriod = 22f, breathPeriod = 11f),
+    MistGlowRecipe(x = 0.08f, y = 0.13f, radius = 150f, blur = 105f, scaleX = 1.25f, scaleY = 0.9f, rotation = 20f, lightness = 0.4f, chroma = 0.1f, hueShift = 0f, opacity = 0.62f, driftX = 22f, driftY = 16f, driftPeriodX = 34f, driftPeriodY = 27f, breathPeriod = 10f),
+    MistGlowRecipe(x = 0.94f, y = 0.72f, radius = 165f, blur = 110f, scaleX = 1.2f, scaleY = 0.85f, rotation = -15f, lightness = 0.4f, chroma = 0.095f, hueShift = -32f, opacity = 0.55f, driftX = 20f, driftY = 18f, driftPeriodX = 38f, driftPeriodY = 30f, breathPeriod = 11f),
+    MistGlowRecipe(x = 1f, y = 0.34f, radius = 100f, blur = 80f, scaleX = 0.9f, scaleY = 1.1f, rotation = 0f, lightness = 0.42f, chroma = 0.1f, hueShift = 28f, opacity = 0.5f, driftX = 14f, driftY = 24f, driftPeriodX = 29f, driftPeriodY = 36f, breathPeriod = 8.5f),
+    MistGlowRecipe(x = 0.04f, y = 0.6f, radius = 90f, blur = 75f, scaleX = 1f, scaleY = 1.15f, rotation = 0f, lightness = 0.4f, chroma = 0.09f, hueShift = 12f, opacity = 0.4f, driftX = 12f, driftY = 20f, driftPeriodX = 31f, driftPeriodY = 40f, breathPeriod = 9.5f),
 )
 internal const val TabBarFaceInset = 4f
 internal const val SettingsCoverAvatar = 92f

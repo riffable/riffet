@@ -145,39 +145,55 @@ export const MOBILE_NEW_SESSION = {
 } as const satisfies Record<string, number>;
 
 /**
- * One light of the 雾面 glow behind the mark: a disc of [size] dp, [blur] dp of Gaussian blur, its centre
- * ([dx], [dy]) dp off the mark's; its colour is the theme accent's hue turned by [hueShift] degrees at
- * OKLCH [lightness] and [chroma] (lightness 1, chroma 0 is white). It breathes over [breathPeriod] s and
- * drifts [driftX] × [driftY] dp over [driftPeriod] s.
+ * One light of the 雾面 colour field: a disc of [radius] dp blurred by a Gaussian of [blur] dp, pressed into an
+ * ellipse by [scaleX] × [scaleY] and turned [rotation] degrees. Its centre sits at ([x], [y]) of the page: [x] of the
+ * page's width, [y] of the field's height (the page's height at rest; the keyboard takes off it what it lifts the
+ * composer). Its colour is the theme accent's hue turned by [hueShift] degrees at OKLCH [lightness] and [chroma].
+ * It breathes over [breathPeriod] s and drifts [driftX] dp across over [driftPeriodX] s and [driftY] dp up and
+ * down over [driftPeriodY] s.
  */
 export interface MistGlowLayer {
-  dx: number; dy: number; size: number; blur: number; opacity: number;
-  lightness: number; chroma: number; hueShift: number;
-  driftX: number; driftY: number; driftPeriod: number; breathPeriod: number;
+  x: number; y: number; radius: number; blur: number; scaleX: number; scaleY: number; rotation: number;
+  lightness: number; chroma: number; hueShift: number; opacity: number;
+  driftX: number; driftY: number; driftPeriodX: number; driftPeriodY: number; breathPeriod: number;
 }
 
 /**
- * 雾面 (DECISIONS.md 2026-12-06「新会话页的首页风格」): three low-chroma lights from the accent and its two
- * neighbouring hues, a white core in light mode and a screen-blended bright core in dark mode. Each light's
- * opacity breathes by [breath]; the keyboard shrinks the glow to [foldedScale].
+ * 雾面 (DECISIONS.md 2026-12-08「新会话页的雾面改为环境光」): four lights spread round the page's edges, none behind
+ * the mark; light mode lays them over the paper, dark mode adds them up (screen). Each light's opacity breathes by
+ * [breath]. Wherever a light drifts, its centre stays its own longest half-axis plus the mark's radius plus
+ * [clearance] dp from the mark's centre. The keyboard shrinks the lights and their drift to [foldedScale]. A
+ * near-grey accent keeps [greyFloor] of the opacity at no chroma. In dark mode a warm accent (hue between
+ * [warmDark].hueFrom and hueTo) takes [warmDark].hueShifts in place of the layers' own, and its opacity and
+ * chroma times [warmDark].opacity and chroma: low-lightness orange reads as brown otherwise.
  */
 export const MOBILE_MIST_GLOW = {
   breath: 0.18,
-  foldedScale: 0.66,
+  foldedScale: 0.8,
+  clearance: 16,
+  greyFloor: 0.3,
+  warmDark: { hueFrom: 15, hueTo: 100, opacity: 0.75, chroma: 1.25, hueShifts: [-18, -30, 8, -12] },
   light: [
-    { dx: 0, dy: 14, size: 236, blur: 50, opacity: 0.55, lightness: 0.9, chroma: 0.05, hueShift: 0, driftX: 30, driftY: 22, driftPeriod: 32, breathPeriod: 9 },
-    { dx: -46, dy: -22, size: 150, blur: 42, opacity: 0.42, lightness: 0.89, chroma: 0.055, hueShift: 28, driftX: 36, driftY: 26, driftPeriod: 26, breathPeriod: 7.5 },
-    { dx: 52, dy: 30, size: 134, blur: 40, opacity: 0.42, lightness: 0.91, chroma: 0.05, hueShift: -32, driftX: 34, driftY: 28, driftPeriod: 38, breathPeriod: 10.5 },
-    { dx: 0, dy: -4, size: 110, blur: 26, opacity: 0.95, lightness: 1, chroma: 0, hueShift: 0, driftX: 14, driftY: 10, driftPeriod: 24, breathPeriod: 8.5 },
+    // Upper left: the accent itself, the largest.
+    { x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.895, chroma: 0.05, hueShift: 0, opacity: 0.8, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10 },
+    // Lower right, by the composer.
+    { x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.905, chroma: 0.05, hueShift: -32, opacity: 0.7, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11 },
+    // On the right edge, above the middle.
+    { x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.91, chroma: 0.05, hueShift: 28, opacity: 0.66, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5 },
+    // Lower left: the smallest and palest.
+    { x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.915, chroma: 0.045, hueShift: 12, opacity: 0.46, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5 },
   ],
   dark: [
-    { dx: 0, dy: 12, size: 240, blur: 52, opacity: 0.85, lightness: 0.3, chroma: 0.07, hueShift: 0, driftX: 30, driftY: 22, driftPeriod: 32, breathPeriod: 9 },
-    { dx: -50, dy: -22, size: 150, blur: 42, opacity: 0.5, lightness: 0.36, chroma: 0.09, hueShift: 28, driftX: 36, driftY: 26, driftPeriod: 26, breathPeriod: 7.5 },
-    { dx: 54, dy: 30, size: 136, blur: 40, opacity: 0.45, lightness: 0.38, chroma: 0.08, hueShift: -32, driftX: 34, driftY: 28, driftPeriod: 38, breathPeriod: 10.5 },
-    { dx: 0, dy: -2, size: 120, blur: 32, opacity: 0.6, lightness: 0.44, chroma: 0.09, hueShift: 0, driftX: 20, driftY: 16, driftPeriod: 30, breathPeriod: 8.5 },
-    { dx: 0, dy: -6, size: 60, blur: 20, opacity: 0.3, lightness: 0.56, chroma: 0.08, hueShift: 0, driftX: 12, driftY: 10, driftPeriod: 22, breathPeriod: 11 },
+    { x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.4, chroma: 0.1, hueShift: 0, opacity: 0.62, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10 },
+    { x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.4, chroma: 0.095, hueShift: -32, opacity: 0.55, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11 },
+    { x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.42, chroma: 0.1, hueShift: 28, opacity: 0.5, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5 },
+    { x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.4, chroma: 0.09, hueShift: 12, opacity: 0.4, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5 },
   ],
-} as const satisfies { breath: number; foldedScale: number; light: readonly MistGlowLayer[]; dark: readonly MistGlowLayer[] };
+} as const satisfies {
+  breath: number; foldedScale: number; clearance: number; greyFloor: number;
+  warmDark: { hueFrom: number; hueTo: number; opacity: number; chroma: number; hueShifts: readonly number[] };
+  light: readonly MistGlowLayer[]; dark: readonly MistGlowLayer[];
+};
 
 /**
  * The Android tab bar (mobile.md §1.1): the selected tab's face sits [faceInset] inside the panel on every side. Merged

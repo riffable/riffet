@@ -21,6 +21,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
@@ -118,10 +119,19 @@ internal fun AdaptiveWorkbench(content: @Composable (AdaptiveWorkbenchLayout) ->
 }
 
 @Composable
-internal fun AdaptivePaneContent(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun AdaptivePaneContent(
+    modifier: Modifier,
+    /**
+     * Cut what is drawn at the pane's edge: a pane beside a hinge. A whole window leaves it off, so pages still draw
+     * under the system bars (`coverSystemBars`) as they do in the connected workbench.
+     */
+    clip: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     var bounds by remember { mutableStateOf<Rect?>(null) }
     val window = LocalRiffetWindowInfo.current
-    Box(modifier.trackForFolds(window) { bounds = it.boundsInWindow() }.clipToBounds()) {
+    // The same node either way (a posture change only flips the flag), so the chain keeps its structure.
+    Box(modifier.trackForFolds(window) { bounds = it.boundsInWindow() }.graphicsLayer { this.clip = clip }) {
         CompositionLocalProvider(LocalAdaptiveModalTarget provides (bounds ?: LocalAdaptiveModalTarget.current), content = content)
     }
 }

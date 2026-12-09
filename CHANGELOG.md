@@ -25,6 +25,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Claude Code queued messages and settings can proceed after the terminal has been idle for a while and the previous request has no recorded outcome. Queued messages also get a brief grace period while the prompt settles.
 - Claude Code messages queued behind background task notifications keep the correct delivery receipt. When a new prompt takes over before Claude records the previous turn’s outcome, that request shows as Unconfirmed.
 - The inline Agent terminal on desktop Web now uses a down chevron for its collapse button.
+- On Android, the new-session page no longer has a glow behind the horse: soft light in the theme colour now sits round the edges of the page and drifts slowly, staying clear of the horse.
 - Android side panels are square and no longer draw a line or a glass edge against the page.
 - Sheets and panels on Android no longer jump the last few pixels as they finish opening; neither do a page sliding back after a cancelled swipe, the tab bar, the tab and segment highlights, or the pull-down search.
 - Android stays smoother with many conversations: tabs and pages under an open conversation no longer redraw on every list update, the conversation list updates faster with thousands of conversations, and running indicators turn in steps, so the screen is no longer redrawn at its full refresh rate while a conversation runs. The Material loading spinner is now a turning open arc.

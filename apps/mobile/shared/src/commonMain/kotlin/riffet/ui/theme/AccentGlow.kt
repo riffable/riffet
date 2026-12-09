@@ -2,6 +2,7 @@ package riffet.ui.theme
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -12,29 +13,41 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import riffet.ui.design.MistGlowDark
+import riffet.ui.design.MistGlowGreyFloor
 import riffet.ui.design.MistGlowLight
 import riffet.ui.design.MistGlowRecipe
+import riffet.ui.design.MistGlowWarmChroma
+import riffet.ui.design.MistGlowWarmHueFrom
+import riffet.ui.design.MistGlowWarmHueShifts
+import riffet.ui.design.MistGlowWarmHueTo
+import riffet.ui.design.MistGlowWarmOpacity
 
 /**
- * A light of the 雾面 glow with its colour resolved: the recipe's OKLCH lightness and chroma on the theme
- * accent's hue, turned by the recipe's hue shift (docs/design/system/mobile.md §9.13).
+ * A light of the 雾面 colour field with its colour and opacity resolved: the recipe's OKLCH lightness and chroma on
+ * the theme accent's hue, turned by its hue shift (docs/design/system/mobile.md §9.13).
  */
 @Immutable
-internal class MistLight(val color: Color, val recipe: MistGlowRecipe)
+internal class MistLight(val color: Color, val opacity: Float, val recipe: MistGlowRecipe)
 
 /** The accent chroma the recipe's chroma is written for (the default cobalt); a greyer accent tints less. */
 private const val ReferenceChroma = 0.12f
 
 /**
- * The 雾面 glow for [accent]: the accent's own hue and its two neighbours, at low chroma. The colours follow
- * the theme only (no time of day); a near-grey accent scales the chroma down with its own, so a grey theme
- * gets a grey glow instead of a hue it does not have.
+ * The 雾面 lights for [accent]: the accent's own hue and its neighbours. The colours follow the theme only (no time
+ * of day). A near-grey accent scales the chroma down with its own and the opacity with it, to [MistGlowGreyFloor]
+ * at no chroma, so a grey theme gets a faint grey field rather than grey patches. In dark mode a warm accent turns
+ * its lights towards red and lays them thinner and more saturated: dim orange is brown.
  */
 internal fun mistGlow(accent: Color, dark: Boolean): List<MistLight> {
     val (_, chroma, hue) = accent.toOklch()
     val tint = (chroma / ReferenceChroma).coerceIn(0f, 1f)
-    return (if (dark) MistGlowDark else MistGlowLight).map { recipe ->
-        MistLight(oklch(recipe.lightness, recipe.chroma * tint, hue + recipe.hueShift), recipe)
+    val fade = MistGlowGreyFloor + (1f - MistGlowGreyFloor) * tint
+    val warm = dark && hue > MistGlowWarmHueFrom && hue < MistGlowWarmHueTo
+    return (if (dark) MistGlowDark else MistGlowLight).mapIndexed { index, recipe ->
+        val shift = if (warm) MistGlowWarmHueShifts[index] else recipe.hueShift
+        val lightChroma = recipe.chroma * (if (warm) MistGlowWarmChroma else 1f) * tint
+        val opacity = recipe.opacity * (if (warm) MistGlowWarmOpacity else 1f) * fade
+        MistLight(oklch(recipe.lightness, lightChroma, hue + shift), opacity, recipe)
     }
 }
 
@@ -112,8 +125,11 @@ internal fun blurredDisc(color: Color, disc: Float, sigma: Float): Array<Pair<Fl
     }
 }
 
-/** Enough stops that the curve reads smooth across a 500 dp light. */
-private const val SoftLightStops = 24
+/**
+ * Enough stops that the curve has no visible kinks across a light 900 dp wide: 24 left rings on the 雾面 lights.
+ * The 8-bit steps of so shallow a gradient are broken up by dithering the paint ([dither]), not by more stops.
+ */
+private const val SoftLightStops = 96
 
 /** Abramowitz and Stegun 7.1.26: the error function to within 1.5e-7. */
 private fun erf(x: Float): Float {
@@ -123,3 +139,6 @@ private fun erf(x: Float): Float {
     val poly = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f))))
     return sign * (1f - poly * exp(-a * a))
 }
+
+/** Turns on dithering: a light's alpha falls by less than one 8-bit step over many pixels, which bands otherwise. */
+internal expect fun Paint.dither(): Paint

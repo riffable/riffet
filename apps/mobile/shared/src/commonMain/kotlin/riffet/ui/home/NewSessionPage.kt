@@ -122,7 +122,7 @@ internal fun NewSessionPage(
         topBar = { NewSessionTopBar(place, fold, onOpenMenu) },
     ) { insets ->
         if (tablet) MistScenery(place, fold, insets, centeredDock = bottom)
-        else NewSessionStage(insets = insets, scene = { MistScenery(place, fold, insets) }, bottom = bottom)
+        else NewSessionStage(insets = insets, scene = { below -> MistScenery(place, fold, insets, below = below) }, bottom = bottom)
     }
 }
 
@@ -170,14 +170,18 @@ internal const val FoldHandover = 0.4f
 /**
  * The scene and, docked under it, the composer. The composer is measured at the width alone and the scene at the
  * room the composer leaves, so a keyboard frame (the page's height) re-places them without measuring their text.
+ * The scene learns how far the page runs on below it (its lights spread over the whole page) while placing.
  */
 @Composable
-private fun NewSessionStage(insets: PaddingValues, scene: @Composable () -> Unit, bottom: @Composable () -> Unit) {
+private fun NewSessionStage(insets: PaddingValues, scene: @Composable (below: () -> Int) -> Unit, bottom: @Composable () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     val tabBar = LocalTabContentBottomPadding.current
     val windowHeight = LocalWindowInfo.current.containerSize.height
     val merged = riffet.ui.app.LocalTabDockMerge.current != null
-    Layout(contents = listOf(scene, bottom), modifier = Modifier.fillMaxSize()) { (sceneParts, bottomParts), constraints ->
+    // Written while measuring, read by the scene while placing: never state, so it invalidates nothing.
+    val below = remember { IntArray(1) }
+    val sceneContent = remember(scene) { @Composable { scene { below[0] } } }
+    Layout(contents = listOf(sceneContent, bottom), modifier = Modifier.fillMaxSize()) { (sceneParts, bottomParts), constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val inset = metrics.pageInset.roundToPx()
@@ -185,8 +189,9 @@ private fun NewSessionStage(insets: PaddingValues, scene: @Composable () -> Unit
         val docked = bottomParts.map { it.measure(Constraints(minWidth = inner, maxWidth = inner, maxHeight = maxOf(windowHeight, height))) }
         val dockHeight = docked.maxOfOrNull { it.height } ?: 0
         // Merged with the tab bar (mobile.md §1.1) the dock stands right on it; otherwise a small gap above it.
-        val below = (insets.calculateBottomPadding() + tabBar + if (merged) 0.dp else metrics.controlInset / 2).roundToPx()
-        val dockTop = (height - below - dockHeight).coerceAtLeast(0)
+        val gap = (insets.calculateBottomPadding() + tabBar + if (merged) 0.dp else metrics.controlInset / 2).roundToPx()
+        val dockTop = (height - gap - dockHeight).coerceAtLeast(0)
+        below[0] = height - dockTop
         val scenes = sceneParts.map { it.measure(Constraints.fixed(width, dockTop)) }
         layout(width, height) {
             scenes.forEach { it.place(0, 0) }

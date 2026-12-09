@@ -73,6 +73,8 @@ for (const [style, values] of Object.entries(MOBILE_STYLE_DIMENSIONS)) within(`M
 within('MOBILE_IPHONE_DIMENSIONS', MOBILE_IPHONE_DIMENSIONS, THEME_DIMENSION_BOUNDS);
 within('IOS_NATIVE_OVERRIDES', IOS_NATIVE_OVERRIDES.dimensions, THEME_DIMENSION_BOUNDS);
 for (const [label, values] of Object.entries({ MOBILE_MOTION, MOBILE_SHARED_MOTION, MOBILE_RIFFET_MOTION })) within(label, values, THEME_MOTION_BOUNDS);
+// The warm hue shifts replace the dark layers' own, one for one.
+if (MOBILE_MIST_GLOW.warmDark.hueShifts.length !== MOBILE_MIST_GLOW.dark.length) throw new Error('gen:tokens: MOBILE_MIST_GLOW.warmDark.hueShifts needs one shift per dark layer');
 
 const kd = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 const kf = (n: number) => `${n}f`;
@@ -129,6 +131,9 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     ...Object.entries(MOBILE_NEW_SESSION).map(([name, value]) => `internal val NewSession${kUpper(name)} = ${value}.dp`),
     `internal const val MistGlowBreath = ${kf(MOBILE_MIST_GLOW.breath)}`,
     `internal const val MistGlowFoldedScale = ${kf(MOBILE_MIST_GLOW.foldedScale)}`,
+    `internal val MistGlowClearance = ${MOBILE_MIST_GLOW.clearance}.dp`,
+    `internal const val MistGlowGreyFloor = ${kf(MOBILE_MIST_GLOW.greyFloor)}`,
+    ...kNumbers('MistGlowWarm', MOBILE_MIST_GLOW.warmDark),
     ...kGlow('MistGlowLight', MOBILE_MIST_GLOW.light),
     ...kGlow('MistGlowDark', MOBILE_MIST_GLOW.dark),
     ...kNumbers('TabBar', MOBILE_TAB_BAR),
