@@ -1,4 +1,4 @@
-import { AppError } from '@riffet/plugin-api/kit';
+import { AppError, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { CursorPort } from '../host-port.js';
 import { captureCursorControl, cursorComposerEmpty, inspectCursorSurface } from './screen.js';
 import { strictInputHandle } from './strict-input-handle.js';
@@ -101,25 +101,43 @@ export function rowOf(rows: readonly PagerRow[], target: TaskTarget): number | u
   return place >= 0 && peers.length === same.length ? same[place] : undefined;
 }
 
-async function until<T>(capture: () => ReturnType<typeof captureCursorControl>, read: (screen: string) => T | undefined, timeoutMs: number): Promise<{ value?: T; screen?: string }> {
+function sameFrameBinding(before: TerminalSurfaceFrame, after: TerminalSurfaceFrame): boolean {
+  return after.terminalId === before.terminalId && after.paneId === before.paneId && after.epoch === before.epoch
+    && after.streamId === before.streamId && after.alternateScreen === before.alternateScreen
+    && after.cols === before.cols && after.rows === before.rows;
+}
+
+async function until<T>(
+  capture: () => ReturnType<typeof captureCursorControl>,
+  read: (screen: string, frame: TerminalSurfaceFrame) => T | undefined,
+  timeoutMs: number,
+  binding?: TerminalSurfaceFrame,
+  afterFrameId?: number,
+): Promise<{ value?: T; screen?: string; frame?: TerminalSurfaceFrame }> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const frame = await capture();
-    if (!frame || frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated || frame.alternateScreen) {
+    if (!frame || frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated || frame.alternateScreen
+      || (binding && !sameFrameBinding(binding, frame))) {
       throw new AppError('CLI_BUSY', 'The CLI screen could not be verified', 409);
     }
+    if (afterFrameId !== undefined && frame.frameId <= afterFrameId) {
+      if (Date.now() >= deadline) return { frame, screen: frame.grid.plainText() };
+      await new Promise<void>(resolve => setTimeout(resolve, POLL_MS));
+      continue;
+    }
     const screen = frame.grid.plainText();
-    const value = read(screen);
-    if (value !== undefined) return { value, screen };
-    if (Date.now() >= deadline) return { screen };
+    const value = read(screen, frame);
+    if (value !== undefined) return { value, screen, frame };
+    if (Date.now() >= deadline) return { screen, frame };
     await new Promise<void>(resolve => setTimeout(resolve, POLL_MS));
   }
 }
 
 /**
  * Ends one background task through the CLI's task list, with the pane to itself. Refuses (nothing typed) while a
- * browser controls the terminal, a dialog or a draft is up, or the footer has no task count; never presses `k`
- * before the selected row is the target.
+ * browser controls the terminal, a dialog or a draft is up, or the footer has no task count; navigates one key at a
+ * time with fresh atomic frames and never presses `k` before the selected row is verified as the target.
  */
 export async function stopTask(port: CursorPort, sessionId: string, terminalId: string, target: TaskTarget): Promise<void> {
   await port.terminals.interact(terminalId, async raw => {
@@ -141,31 +159,51 @@ export async function stopTask(port: CursorPort, sessionId: string, terminalId: 
     let listOpen = false;
     try {
       await control.keys(['Down']);
-      if ((await until(capture, shown => lines(shown).some(line => PILL_FOCUSED.test(line)) || undefined, STEP_TIMEOUT_MS)).value === undefined) {
+      const focused = await until(capture, shown => lines(shown).some(line => PILL_FOCUSED.test(line)) || undefined, STEP_TIMEOUT_MS, frame, frame.frameId);
+      if (focused.value === undefined) {
         throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not open its task list', 502);
       }
       await control.keys(['Enter']);
       listOpen = true;
       // The list opens empty and fills on its next poll (every 500 ms); an empty list only counts once that has passed.
-      const opened = await until(capture, shown => { const next = parsePager(shown); return next?.rows.length ? next : undefined; }, STEP_TIMEOUT_MS);
-      if (!opened.value) {
+      const opened = await until(capture, shown => { const next = parsePager(shown); return next?.rows.length ? next : undefined; }, STEP_TIMEOUT_MS, frame, focused.frame?.frameId);
+      if (!opened.value || !opened.frame) {
         throw opened.screen && parsePager(opened.screen) ? new AppError('ACTIVITY_ENDED', 'The CLI lists no running background task', 409) : new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not open its task list', 502);
       }
       let pager = opened.value;
-      const place = rowOf(pager.rows, target);
-      if (place === undefined) throw new AppError('ACTIVITY_ENDED', 'The CLI no longer lists this task', 409);
-      const selected = pager.rows.findIndex(row => row.selected);
-      if (selected < 0) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list shows no selection', 502);
-      if (place !== selected) {
-        await control.keys(Array.from({ length: Math.abs(place - selected) }, () => place > selected ? 'Down' : 'Up'));
+      let currentFrame = opened.frame;
+      // Closed-loop single-key navigation: re-read the frame and recompute the target row after every arrow key so
+      // a task exiting mid-navigation can never shift the selection onto the wrong row before `k`.
+      const maxMoves = Math.max(pager.rows.length * 2, 16);
+      for (let step = 0; step <= maxMoves; step++) {
+        const place = rowOf(pager.rows, target);
+        if (place === undefined) throw new AppError('ACTIVITY_ENDED', 'The CLI no longer lists this task', 409);
+        const selected = pager.rows.findIndex(row => row.selected);
+        if (selected < 0) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list shows no selection', 502);
+        if (place === selected) break;
+        if (step === maxMoves) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list did not select this task', 502);
+        const key = place > selected ? 'Down' : 'Up';
+        const previousTitle = pager.rows[selected]?.title;
+        await control.keys([key]);
         const moved = await until(capture, shown => {
           const next = parsePager(shown);
-          return next && next.rows.findIndex(row => row.selected) === place ? next : undefined;
-        }, STEP_TIMEOUT_MS);
-        if (!moved.value) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list did not select this task', 502);
+          if (!next) return undefined;
+          const nextSelected = next.rows.findIndex(row => row.selected);
+          if (nextSelected < 0) return undefined;
+          return nextSelected !== selected || next.rows[nextSelected]?.title !== previousTitle || next.count !== pager.count ? next : undefined;
+        }, STEP_TIMEOUT_MS, frame, currentFrame.frameId);
+        if (!moved.value || !moved.frame) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list did not select this task', 502);
         pager = moved.value;
+        currentFrame = moved.frame;
       }
-      const row = pager.rows[place];
+      // Recapture once right before committing `k` to verify the focused row still uniquely matches the target.
+      const finalCheck = await until(capture, shown => parsePager(shown), STEP_TIMEOUT_MS, frame);
+      if (!finalCheck.value || !finalCheck.frame) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI task list closed before stopping this task', 502);
+      pager = finalCheck.value;
+      currentFrame = finalCheck.frame;
+      const finalPlace = rowOf(pager.rows, target);
+      const finalSelected = pager.rows.findIndex(row => row.selected);
+      const row = finalPlace !== undefined && finalPlace === finalSelected ? pager.rows[finalPlace] : undefined;
       if (!row || !listedAs(row.title, target.titles) || !pager.canKill) {
         throw new AppError(pager.canKill ? 'ACTIVITY_ENDED' : 'ACTIVITY_NOT_STOPPABLE', pager.canKill ? 'The CLI no longer lists this task' : 'The CLI cannot stop this task', 409);
       }
@@ -174,14 +212,14 @@ export async function stopTask(port: CursorPort, sessionId: string, terminalId: 
       const gone = await until(capture, shown => {
         const next = parsePager(shown);
         return next && next.count < before ? true : undefined;
-      }, SETTLE_TIMEOUT_MS);
+      }, SETTLE_TIMEOUT_MS, frame, currentFrame.frameId);
       if (!gone.value) throw new AppError('ACTIVITY_STOP_FAILED', 'The CLI did not end this task', 502);
     } finally {
       if (listOpen) {
-        const current = await until(capture, shown => Boolean(parsePager(shown)), 0).catch(() => undefined);
+        const current = await until(capture, shown => Boolean(parsePager(shown)), 0, frame).catch(() => undefined);
         if (current?.value) {
           await control.keys(['Escape']).catch(() => undefined);
-          await until(capture, shown => parsePager(shown) ? undefined : true, STEP_TIMEOUT_MS).catch(() => undefined);
+          await until(capture, shown => parsePager(shown) ? undefined : true, STEP_TIMEOUT_MS, frame).catch(() => undefined);
         }
       }
     }

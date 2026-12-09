@@ -8,7 +8,7 @@ import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
 import { pause } from './launch.js';
 import type { ClaudeSurfaceReader } from './surface.js';
-import { CLAUDE_FREE_TEXT_LABEL, CLAUDE_NAVIGATION_GRAPH, readClaudeQuestion, type ClaudeNavigationNode } from './surface-navigation.js';
+import { CLAUDE_FORM_NAVIGATION_GRAPH, CLAUDE_FREE_TEXT_LABEL, CLAUDE_NAVIGATION_GRAPH, readClaudeQuestion, type ClaudeNavigationNode } from './surface-navigation.js';
 
 const MAX_WIPE_ROUNDS = 12;
 const INTERACTION_RETRY_MS = 4_000;
@@ -21,8 +21,6 @@ const SUBMIT_VISIBLE_TIMEOUT_MS = 2_000;
 const SUBMIT_POLL_MS = 60;
 /** How many tasks one stop works through the CLI's "Background" list. */
 const MAX_BACKGROUND_STOPS = 12;
-/** Used by screen-watch while its Continue form still uses legacy navigation. */
-export const FOOTER_KEY_MS = 350;
 
 export interface PendingSend {
   commandId: string;
@@ -327,6 +325,39 @@ export class ComposerDriver {
       }
     }
     return frame;
+  }
+
+  /** Move a form's focus to its Continue row via closed-loop frame navigation before confirming. */
+  async focusConfirmRow(
+    control: TerminalInteractionControl,
+    terminal: TerminalInfo,
+    stillCurrent: (frame: string) => boolean,
+    maxSteps = 12,
+  ): Promise<void> {
+    const capture = async () => {
+      const frame = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
+      if (!frame) return undefined;
+      const { reading } = this.deps.surfaceReader.resolve(frame, terminal);
+      if (frame.paneInMode || frame.paneDead || frame.truncated || frame.grid.truncated
+        || reading.reason === 'alt_screen' || reading.reason === 'stale_frame' || reading.reason === 'geometry_unknown') return undefined;
+      return frame;
+    };
+    const result = await navigateSurface({
+      graph: CLAUDE_FORM_NAVIGATION_GRAPH,
+      version: await this.deps.cliVersion?.(terminal.id),
+      target: { node: 'confirm-focused' },
+      capture,
+      press: key => control.keys([key]),
+      maxSteps,
+      validate: (_state, frame) => {
+        if (!stillCurrent(frame.grid.plainText())) {
+          throw new AppError('NATIVE_INTERACTION_STALE', 'The Claude Code form changed while moving to Continue.', 409);
+        }
+      },
+    });
+    if (result.status === 'reached') return;
+    if (result.status === 'stopped' && result.reason === 'validation_failed' && result.error instanceof AppError) throw result.error;
+    throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused.', 409);
   }
 
   /** Move to the answer label, recheck the dialog and send Enter once. */

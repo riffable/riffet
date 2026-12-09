@@ -3,7 +3,7 @@ import {
   type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
 import { CLAUDE_SURFACE_PROFILE, claudeBackgroundControls, claudeComposerControls } from '../../adapters/cli/claude-code.js';
-import { parseClaudeScreenQuestion } from './screen-dialog.js';
+import { parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
 import { CLAUDE_CLI_VERSIONS } from './launch.js';
 
 export type ClaudeNavigationNode = 'main' | 'tasks-entry' | 'agent-list' | 'subagent'
@@ -130,3 +130,23 @@ const edges: readonly Edge[] = [
 ];
 
 export const CLAUDE_NAVIGATION_GRAPH: SurfaceNavigationGraph<ClaudeNavigationNode> = { nodes, edges };
+
+export type ClaudeConfirmFormNode = 'confirm-below' | 'confirm-above' | 'confirm-focused';
+
+function readConfirmForm(frame: TerminalSurfaceFrame): ClaudeConfirmFormNode | undefined {
+  const row = parseClaudeScreenDialog(frame.grid.plainText())?.confirmRow;
+  return row === 'below' ? 'confirm-below' : row === 'above' ? 'confirm-above' : row === 'focused' ? 'confirm-focused' : undefined;
+}
+
+/** Closed-loop navigation for Claude Code forms whose Continue row must be focused before Enter. */
+export const CLAUDE_FORM_NAVIGATION_GRAPH: SurfaceNavigationGraph<ClaudeConfirmFormNode> = {
+  nodes: {
+    'confirm-below': frame => (readConfirmForm(frame) === 'confirm-below' ? {} : undefined),
+    'confirm-above': frame => (readConfirmForm(frame) === 'confirm-above' ? {} : undefined),
+    'confirm-focused': frame => (readConfirmForm(frame) === 'confirm-focused' ? {} : undefined),
+  },
+  edges: [
+    { id: 'form-down', from: 'confirm-below', key: 'Down', to: ['confirm-below', 'confirm-focused'], kind: 'navigate', versions },
+    { id: 'form-up', from: 'confirm-above', key: 'Up', to: ['confirm-above', 'confirm-focused'], kind: 'navigate', versions },
+  ],
+};

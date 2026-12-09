@@ -9,8 +9,8 @@ import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
-import { inspectClaudeScreen, pause, screenDialogEndorsed, type ClaudeScreenState } from './launch.js';
-import { ComposerDriver, FOOTER_KEY_MS, type ScreenAnswer } from './composer.js';
+import { inspectClaudeScreen, screenDialogEndorsed, type ClaudeScreenState } from './launch.js';
+import { ComposerDriver, type ScreenAnswer } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ClaudeSends } from './sends.js';
 import type { ClaudeStops } from './stops.js';
@@ -565,17 +565,10 @@ export class ClaudeScreenWatch {
       const stillCurrent = (frame: string) => !this.deps.interactions.hasPending() && this.endorsesDialog(current)
         && claudeScreenInteraction(frame, terminal)?.id === current.id;
       if (!answer && response.action === 'continue') {
-        let screen = initialScreen;
-        for (let step = 0; step < CONFIRM_ROW_STEPS; step++) {
-          const row = parseClaudeScreenDialog(screen)?.confirmRow;
-          if (row === undefined || row === 'focused') break;
-          await control.keys([row === 'below' ? 'Down' : 'Up']);
-          await pause(FOOTER_KEY_MS);
-          screen = await readScreen() ?? '';
-          if (!stillCurrent(screen)) throw new AppError('NATIVE_INTERACTION_STALE', 'The Claude Code form changed while moving to Continue.', 409);
+        const row = parseClaudeScreenDialog(initialScreen)?.confirmRow;
+        if (row !== undefined && row !== 'focused') {
+          await this.deps.composer.focusConfirmRow(control, terminal, stillCurrent, CONFIRM_ROW_STEPS);
         }
-        const row = parseClaudeScreenDialog(screen)?.confirmRow;
-        if (row !== undefined && row !== 'focused') throw new AppError('NATIVE_INTERACTION_STALE', 'Claude Code’s Continue row could not be focused.', 409);
       }
       // The terminal write can succeed before its acknowledgement or the following read fails.
       // Persist the fence first so retrying this request can never press the key twice.

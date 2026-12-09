@@ -8,7 +8,7 @@ import { matchesOtherValue, parseDialog, type DialogScreen } from './interaction
 
 type Control = Parameters<Parameters<TerminalService['withInteraction']>[1]>[0];
 /** The part of the terminal service that reads and answers dialogs. */
-export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInteraction'>;
+export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInteraction'> & Partial<Pick<TerminalService, 'surfaceFrame'>>;
 /** Re-evaluated at the mutation boundary; protocol/policy changes do not take the terminal lock. */
 export type NativeInteractionGuard = (interaction: NativeInteraction) => boolean | Promise<boolean>;
 export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => NativeInteractionResult | undefined;
@@ -78,11 +78,29 @@ export class NativeInteractions {
     return previous.promise;
   }
 
+  private async captureScreen(info: Pick<TerminalInfo, 'id' | 'epoch'>, control?: Control): Promise<string | undefined> {
+    if (control?.surfaceFrame) {
+      const frame = await control.surfaceFrame();
+      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch
+        || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated
+        || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) return undefined;
+      return frame.grid.plainText();
+    }
+    if (!control && this.terminal.surfaceFrame) {
+      const frame = await this.terminal.surfaceFrame(info.id, { fresh: true });
+      if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch
+        || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated
+        || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) return undefined;
+      return frame.grid.plainText();
+    }
+    return control ? await control.screen() : await this.terminal.screen(info.id);
+  }
+
   async current(session: Session): Promise<NativeInteraction | null> {
     if (!session.terminalId || session.archivedAt) return null;
     const info = await this.terminal.get(session.terminalId);
     if (info.state !== 'running') return null;
-    return (await this.read(await this.terminal.screen(info.id), info))?.interaction ?? null;
+    return (await this.read(await this.captureScreen(info), info))?.interaction ?? null;
   }
 
   respond(session: Session, input: NativeInteractionResponse, guard?: NativeInteractionGuard, followup?: ScreenAnswerFollowup): Promise<NativeInteractionResult> {
@@ -116,7 +134,7 @@ export class NativeInteractions {
       this.active.add(terminalId);
       try {
         const info = await this.terminal.get(terminalId);
-        let current = await this.read(await control.screen(), info);
+        let current = await this.read(await this.captureScreen(info, control), info);
         if (!current || current.interaction.id !== input.interactionId || current.interaction.revision !== input.revision) throw stale();
         if (!current.interaction.actions.some(action => action.id === input.action)) throw new AppError('INVALID_INTERACTION_ACTION', 'The current interaction does not support this action');
         const identity = current.interaction.id;
@@ -205,7 +223,7 @@ export class NativeInteractions {
           let gone = 0, feedbackSent = false;
           for (let attempt = 0; attempt < 50; attempt++) {
             await pause();
-            const screen = await control.screen();
+            const screen = await this.captureScreen(info, control);
             const next = await this.read(screen, info);
             if (next && next.interaction.id !== identity) {
               if (!guard || await guard(next.interaction)) return { status: 'advanced', interaction: next.interaction };
@@ -243,11 +261,11 @@ export class NativeInteractions {
     });
   }
 
-  private async currentFromControl(control: Control, info: TerminalInfo) { return this.read(await control.screen(), info); }
+  private async currentFromControl(control: Control, info: TerminalInfo) { return this.read(await this.captureScreen(info, control), info); }
 
   private async changed(control: Control, info: TerminalInfo, identity: string, predicate: (screen: DialogScreen) => boolean): Promise<DialogScreen> {
     for (let attempt = 0; attempt < 40; attempt++) {
-      const parsed = await this.read(await control.screen(), info);
+      const parsed = await this.read(await this.captureScreen(info, control), info);
       if (!parsed) { await pause(); continue; }
       if (parsed.interaction.id !== identity) throw stale();
       if (predicate(parsed)) return parsed;
