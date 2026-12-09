@@ -118,6 +118,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
 }) {
   const { t } = useLingui();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
+  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string>();
   const errorRef = useRef(onError);
   errorRef.current = onError;
@@ -144,13 +145,17 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   const selection = parseSelection(selectionValue);
   const model = currentModels.some((item) => item.id === (grouped ? composeChoice(profileId!, selection.model) : selection.model)) ? selection.model : undefined;
   const params = useMemo(() => catalogParams(catalog, model ?? '', selection.params), [catalog, model, selectionValue]);
+  const configured = (updated: Session) => {
+    if (updated.configPending) setOpen(false);
+    onSessionChanged(updated);
+  };
 
   const apply = (value: string) => {
     if (!value) return;
     setPicked(value);
     onSwitchingChange(true);
     void api.nativeSetModel(sessionId, value)
-      .then((updated) => { onSessionChanged(updated); onRememberModel?.(updated.model ?? value); })
+      .then((updated) => { configured(updated); onRememberModel?.(updated.model ?? value); })
       .catch((error) => { setPicked(undefined); errorRef.current(errorMessage(error, t`无法切换模型`)); })
       .finally(() => { onSwitchingChange(false); });
   };
@@ -158,7 +163,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   const switchProfile = (target: NativeProfileContinuation, value: string) => {
     onSwitchingChange(true);
     void api.nativeSwitchProfile(sessionId, target.profile.id, value)
-      .then(onSessionChanged)
+      .then(configured)
       .catch((error) => { errorRef.current(errorMessage(error, t`无法切换模型`)); })
       .finally(() => { onSwitchingChange(false); });
   };
@@ -174,6 +179,8 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   return (
     <Tip label={disabled ? blockedReason : undefined}><div className="flex min-w-0 items-end">
       <ModelPicker
+        open={open}
+        onOpenChange={setOpen}
         inlineParams={mobile}
         paramsInTrigger
         side="top"
