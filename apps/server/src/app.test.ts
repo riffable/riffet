@@ -43,7 +43,7 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   // Tests pass a nonexistent CLI path to isolate from the host; keep the plugin agent backends enabled unless overridden.
   if (!plugins) await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' }, 'riffet.antigravity': { enablement: 'on' } } }), { mode: 0o600 });
   if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
-  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
+  const { app, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
   cleanups.push(async () => {
     if (previousClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previousClaudeDir;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
@@ -60,7 +60,7 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
     method, url, headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
     ...(payload === undefined ? {} : { payload: payload as object }),
   });
-  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
+  return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
 }
 
 describe('plugin agent run progress', () => {
@@ -3544,6 +3544,23 @@ describe('folder favorites', () => {
     expect(store.listFolderFavorites(project.id)).toEqual([]);
     expect((await call('PATCH', `/api/folder-favorites/${created.id}`, { used: true })).statusCode).toBe(404);
     expect((await call('GET', `/api/folder-favorites?projectId=${project.id}`)).statusCode).toBe(404);
+  });
+
+  it('marks session message notices read in bulk while leaving active waiting notices intact', async () => {
+    const { call, notices, projectDir } = await boot();
+    const project = (await call('POST', '/api/projects', { cwd: projectDir })).json() as { id: string };
+    const session = (await call('POST', '/api/sessions', { projectId: project.id, kind: 'native', backendId: 'claude' })).json() as { id: string };
+    notices.add({ sessionId: session.id, body: 'First note', source: 'agent' });
+    notices.add({ sessionId: session.id, body: 'Second note', source: 'wakeup' });
+    notices.upsert(`call-waiting:${session.id}`, { sessionId: session.id, body: 'Codex 在等你确认', source: 'agent', kind: 'waiting' });
+
+    const res = await call('POST', '/api/inbox/notices/read-session', { sessionId: session.id });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ count: 2 });
+
+    const listed = (await call('GET', '/api/inbox/notices')).json() as { notices: Array<{ body: string; kind?: string; readAt?: string }> };
+    expect(listed.notices.filter(n => n.kind !== 'waiting').every(n => Boolean(n.readAt))).toBe(true);
+    expect(listed.notices.find(n => n.kind === 'waiting')?.readAt).toBeUndefined();
   });
 });
 

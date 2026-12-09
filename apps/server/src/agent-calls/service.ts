@@ -4,7 +4,7 @@ import {
   AGENT_CALL_BUDGET, isStandingMemberBackend,
   type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember, type AssistantSettings,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
-  type NativeRunInput, type Project, type Run, type Session, type SessionTitleSource,
+  type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
@@ -51,11 +51,17 @@ export interface AgentCallDeps {
   worktree(projectId: string): Promise<Project>;
   cancel(sessionId: string, runId: string): void;
   interruptRun(sessionId: string, runId: string): Promise<void>;
-  notify(input: { sessionId: string; title?: string; body: string }): void;
+  notify(input: { sessionId: string; title?: string; body: string; senderName?: string; key?: string; kind?: 'message' | 'waiting' }): void;
+  resolveNotice?(key: string): void;
+  pruneNotices?(predicate: (notice: RiffetNotice) => boolean): void;
   /** The name an Agent is shown by. */
   label(backendId: NativeBackendId): string;
   log?(message: string, fields: Record<string, unknown>): void;
 }
+
+const CALL_WAITING_PREFIX = 'call-waiting:';
+const callWaitingKey = (calleeId: string) => `${CALL_WAITING_PREFIX}${calleeId}`;
+const LEGACY_WAITING_BODY = / 在等你确认$/;
 
 type Settled = 'ended' | 'input' | 'timeout' | 'disconnected' | 'superseded' | 'aborted';
 
@@ -64,8 +70,6 @@ export class AgentCallService {
   private readonly directory: AgentDirectory;
   private readonly results: CallResults;
   private readonly off: Array<() => void> = [];
-  /** Called conversations waiting on the owner that the caller was told about, so it is said once per wait. */
-  private readonly told = new Set<string>();
   /** The call being opened for each caller, which the next one waits for. */
   private readonly opening = new Map<string, Promise<void>>();
   private readonly stopping = new Map<string, Promise<TurnResult>>();
@@ -110,7 +114,11 @@ export class AgentCallService {
   }
 
   /** Forgets the turns of deleted conversations. */
-  forget(sessionIds: readonly string[]): void { this.calls.forget(sessionIds); }
+  forget(sessionIds: readonly string[]): void {
+    this.calls.forget(sessionIds);
+    for (const id of sessionIds) this.deps.resolveNotice?.(callWaitingKey(id));
+    this.schedule();
+  }
 
   /**
    * The note a message's @-mentioned Agents add to what its Agent is sent (§3), after the session references'.
@@ -552,11 +560,37 @@ export class AgentCallService {
     setImmediate(() => { void this.deliverOwed().finally(() => { this.checking = false; if (this.recheck) { this.recheck = false; this.schedule(); } }); });
   }
 
+  private callerSenderName(caller: Session): string | undefined {
+    const member = this.directory.callerMember(caller);
+    if (member?.name) return member.name;
+    const title = (caller.displayTitle ?? caller.title).trim();
+    return title || undefined;
+  }
+
+  private reconcileWaitingNotices(waitingCallees: ReadonlySet<string>): void {
+    this.deps.pruneNotices?.(notice => {
+      if (notice.key?.startsWith(CALL_WAITING_PREFIX)) {
+        return !waitingCallees.has(notice.key.slice(CALL_WAITING_PREFIX.length));
+      }
+      // Clean up legacy unkeyed waiting alerts (`sessionId: caller.id`, `body: "<Agent> 在等你确认"`).
+      return !notice.key && notice.source === 'agent' && LEGACY_WAITING_BODY.test(notice.body);
+    });
+  }
+
   private async deliverOwed(): Promise<void> {
     const { store } = this.deps;
-    for (const turn of this.calls.pending()) {
+    const pending = this.calls.pending();
+    const waitingCallees = new Set<string>();
+    const readyTurns: Array<{ turn: CallTurnRow; caller: Session; callee: Session }> = [];
+    for (const turn of pending) {
       if (this.closed) return;
-      if (this.stopping.has(turn.runId)) continue;
+      if (this.stopping.has(turn.runId)) {
+        try {
+          const callee = store.getSession(turn.callId);
+          if (!callee.archivedAt && callee.state === 'waiting') waitingCallees.add(callee.id);
+        } catch { /* callee deleted */ }
+        continue;
+      }
       try {
         let run: Run;
         try { run = store.getRun(turn.runId); } catch { this.calls.deliver(turn.runId, new Date().toISOString()); continue; }
@@ -564,14 +598,32 @@ export class AgentCallService {
         try { caller = store.getSession(turn.callerSessionId); } catch { this.calls.deliver(turn.runId, new Date().toISOString()); continue; }
         const callee = store.getSession(turn.callId);
         if (!resultReady(run)) {
-          if (callee.state === 'waiting' && !this.told.has(turn.runId)) {
-            this.told.add(turn.runId);
-            this.deps.notify({ sessionId: caller.id, title: callee.displayTitle ?? callee.title, body: `${this.results.agentName(callee)} 在等你确认` });
-          } else if (callee.state !== 'waiting') this.told.delete(turn.runId);
+          if (callee.state === 'waiting' && !callee.archivedAt) {
+            waitingCallees.add(callee.id);
+            const senderName = this.callerSenderName(caller);
+            this.deps.notify({
+              sessionId: callee.id,
+              title: callee.displayTitle ?? callee.title,
+              body: `${this.results.agentName(callee)} 在等你确认`,
+              ...(senderName ? { senderName } : {}),
+              key: callWaitingKey(callee.id),
+              kind: 'waiting',
+            });
+          }
           continue;
         }
-        this.told.delete(turn.runId);
         if (caller.archivedAt) { this.calls.deliver(turn.runId, new Date().toISOString()); continue; }
+        readyTurns.push({ turn, caller, callee });
+      } catch (error) {
+        this.deps.log?.('agent call: could not hand back an answer', { runId: turn.runId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    this.reconcileWaitingNotices(waitingCallees);
+
+    for (const { turn, caller, callee } of readyTurns) {
+      if (this.closed) return;
+      if (this.stopping.has(turn.runId)) continue;
+      try {
         // Sent once the caller is idle, so it cannot have taken the answer with agent_wait meanwhile; checked again after
         // reading the answer, which waits for the timeline. Marked after sending: the command id makes a resend a no-op,
         // and a failure or restart in between sends it again rather than never.

@@ -562,7 +562,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const onAssistantMain = Boolean(assistantMain && session?.id === assistantMain.id);
   useEffect(() => { if (onAssistantMain) settingsStore.syncAssistantTimeZone(); }, [onAssistantMain, settings.assistant?.timeZone]);
   const { inboxAlerts, inboxUnreadCount, openNoticeFromAlert, markNoticeReadFromAlert, dismissInboxAlert, onUserMenuOpenChange } = useInboxAlerts({
-    sessions, teamMembers, inboxOpen, anyPageOpen, selectedSessionId, activeMember, notifications: settings.notifications, openSessionById, openPage,
+    sessions, teamMembers, inboxOpen, anyPageOpen, settingsOpen, selectedSessionId, activeMember, notifications: settings.notifications, openSessionById, openPage,
   });
   const tasksAttentionCount = useMemo(() => (workItemSummaries ? countWorkItemInbox(workItemSummaries, sessions) : 0), [workItemSummaries, sessions]);
   /** 开始 on a 任务: its first conversation, with its assignee's defaults, while the reader stays on the board. */

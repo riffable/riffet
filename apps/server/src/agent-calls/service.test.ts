@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { AgentMember, AgentMention, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, Run, Session, TimelineRow } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { NoticeLog } from '../riffet-mcp/notices.js';
 import { registerAgentCallRoutes } from '../routes/agent-calls.js';
 import { SESSION_TITLE_LIMIT } from '../session-title.js';
 import { Store } from '../store.js';
@@ -33,6 +34,7 @@ function harness(members: AgentMember[] = [], options: {
   worktreePath?: string;
 } = {}) {
   const store = new Store(':memory:');
+  const notices = new NoticeLog(store);
   const project = store.createProject('/tmp/agent-calls', 'Example');
   const answers = new Map<string, string>();
   const progress = new Map<string, TimelineRow[]>();
@@ -45,7 +47,7 @@ function harness(members: AgentMember[] = [], options: {
     store.transitionNativeRun(runId, ['observed'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
     store.updateSession(sessionId, { state: 'idle' });
   });
-  const service = new AgentCallService({
+  const deps: AgentCallDeps = {
     store,
     team: () => ({ list: () => members, find: id => members.find(item => item.id === id) }),
     timeline: {
@@ -83,9 +85,15 @@ function harness(members: AgentMember[] = [], options: {
     },
     cancel,
     interruptRun,
-    notify: () => {},
+    notify: input => {
+      if (input.key) notices.upsert(input.key, { ...input, source: 'agent' });
+      else notices.add({ ...input, source: 'agent' });
+    },
+    resolveNotice: key => { notices.removeByKey(key); },
+    pruneNotices: predicate => { notices.removeWhere(predicate); },
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
-  });
+  };
+  const service = new AgentCallService(deps);
   /** A conversation of the owner's whose first message mentions `agents`; its turn has ended. */
   const caller = (agents?: AgentMention[], agentMemberId?: string, backendId: NativeBackendId = 'claude'): Session => {
     const { session, run } = store.createNativeSubmission(crypto.randomUUID(), { projectId: project.id, title: 'Caller', backendId, ...(agentMemberId ? { agentMemberId } : {}) }, crypto.randomUUID(), { ...text('look at this'), ...(agents ? { agents } : {}) });
@@ -98,7 +106,7 @@ function harness(members: AgentMember[] = [], options: {
     store.updateSession(run.sessionId, { state: 'running' });
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-  return { store, project, service, caller, finish, start, settle, messages, cancel, interruptRun, progress };
+  return { store, notices, deps, project, service, caller, finish, start, settle, messages, cancel, interruptRun, progress };
 }
 
 let open: ReturnType<typeof harness> | undefined;
@@ -755,5 +763,61 @@ describe('AgentCallService', () => {
     expect(session.title).toBe(`${prompt.slice(0, SESSION_TITLE_LIMIT)}…`);
     expect(session.titleSource).toBe('prompt');
     expect(h.store.firstUserMessage(session)).toBe(prompt);
+  });
+
+  it('targets waiting alerts at the callee, deduplicates across restarts, and withdraws them once handled', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    // Seed a legacy unkeyed waiting alert that should be swept once reconciled.
+    h.notices.add({ sessionId: caller.id, title: 'Old Call', body: 'Codex 在等你确认', source: 'agent' });
+    h.notices.add({ sessionId: caller.id, title: 'Note', body: 'Ordinary notice', source: 'agent' });
+
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review change', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.start(run);
+    h.store.updateSession(call, { state: 'waiting' });
+
+    await vi.waitFor(() => {
+      const waiting = h.notices.listAll().filter(item => item.kind === 'waiting');
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]).toMatchObject({
+        sessionId: call,
+        senderName: 'Caller',
+        title: 'review change',
+        body: 'Codex 在等你确认',
+        key: `call-waiting:${call}`,
+        kind: 'waiting',
+      });
+    });
+    expect(h.notices.listAll().map(item => item.body)).toEqual(['Codex 在等你确认', 'Ordinary notice']);
+
+    // Mark the waiting notice read, then simulate a server restart while the callee is still waiting.
+    const firstId = h.notices.listAll().find(item => item.kind === 'waiting')!.id;
+    h.notices.markRead(firstId);
+    h.service.close();
+    const restarted = new AgentCallService(h.deps);
+    try {
+      await h.settle();
+      const waiting = h.notices.listAll().filter(item => item.kind === 'waiting');
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]!.id).toBe(firstId);
+      expect(waiting[0]!.readAt).toBeTruthy();
+
+      // markSessionRead for normal messages must not accidentally consume waiting prompts unless asked.
+      expect(h.notices.markSessionRead(caller.id)).toBe(1);
+      expect(h.notices.listAll().find(item => item.body === 'Ordinary notice')?.readAt).toBeTruthy();
+
+      // Leaving `waiting` (resumed -> finished) removes the waiting notice automatically.
+      h.store.updateSession(call, { state: 'running' });
+      await vi.waitFor(() => {
+        expect(h.notices.listAll().filter(item => item.kind === 'waiting')).toHaveLength(0);
+      });
+      h.finish(run, 'Done');
+      h.store.updateSession(call, { state: 'idle' });
+      await h.settle();
+      expect(h.notices.listAll().map(item => item.body)).toEqual(['Ordinary notice']);
+    } finally {
+      restarted.close();
+    }
   });
 });

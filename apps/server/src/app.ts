@@ -659,7 +659,9 @@ export async function createApp(options: AppOptions = {}) {
     worktree:projectId=>orchestration.callWorktree(projectId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
     interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
-    notify:input=>{notices.add({...input,source:'agent'});},
+    notify:input=>{if(input.key)notices.upsert(input.key,{...input,source:'agent'});else notices.add({...input,source:'agent'});},
+    resolveNotice:key=>{notices.removeByKey(key);},
+    pruneNotices:predicate=>{notices.removeWhere(predicate);},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
@@ -827,7 +829,7 @@ export async function createApp(options: AppOptions = {}) {
   // What an agent tells the owner with notify_user, or a wake-up's notice, reaches their phone too; a background run
   // pushes its own, and records whether it went out (docs/ASSISTANT.md §7.1).
   const stopNoticePush=notices.subscribe(notice=>{
-    if(addingForRun)return;
+    if(addingForRun||notice.kind==='waiting')return;
     void push.notice(notice.sessionId,[notice.title,notice.body].filter(Boolean).join(' · '),`notice-${notice.id}`).catch(()=>undefined);
   });
   assistantRuns=runs;

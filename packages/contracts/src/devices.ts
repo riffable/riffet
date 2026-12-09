@@ -50,6 +50,10 @@ export interface RiffetNotice {
   readAt?: string;
   /** Optional display name of the sender (e.g. team member name or plugin name). */
   senderName?: string;
+  /** Optional idempotency key for stateful notices that update/withdraw instead of duplicating. */
+  key?: string;
+  /** `message` stays in history after read; `waiting` represents an active confirmation prompt resolved once handled. */
+  kind?: 'message' | 'waiting';
 }
 
 export interface InboxNoticeList { notices: RiffetNotice[] }

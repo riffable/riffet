@@ -44,6 +44,11 @@ export function registerPluginApprovalRoutes(app: FastifyInstance, deps: RouteDe
     return { notice: enrichNotice(updated) };
   });
   app.post('/api/inbox/notices/read-all', async () => ({ count: notices.markAllRead() }));
+  app.post<{ Body: { sessionId?: unknown; includeWaiting?: unknown } }>('/api/inbox/notices/read-session', async (request) => {
+    const sessionId = typeof request.body?.sessionId === 'string' ? request.body.sessionId.trim() : '';
+    if (!sessionId || sessionId.length > 200) throw new AppError('INVALID_ARGUMENT', 'sessionId is required');
+    return { count: notices.markSessionRead(sessionId, { includeWaiting: request.body?.includeWaiting === true }) };
+  });
   app.delete<{ Params: { id: string } }>('/api/inbox/notices/:id', async (request) => {
     if (!notices.remove(request.params.id)) throw new AppError('NOTICE_NOT_FOUND', 'Notice not found', 404);
     return { ok: true };

@@ -37,7 +37,7 @@ export interface WorkbenchHandlers {
   quoteInProject: (projectId: string, reference: PromptContextReference) => boolean;
 }
 
-const SEEN_REPORT_DELAY_MS = 1000;
+export const SEEN_REPORT_DELAY_MS = 1000;
 
 /** One workbench's state, split by what changes together. */
 export function createWorkbenchStores() {

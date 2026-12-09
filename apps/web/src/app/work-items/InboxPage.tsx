@@ -156,7 +156,11 @@ export function InboxPage({
                   key={notice.id}
                   notice={notice}
                   onOpenSession={onOpenSession}
-                  onMarkRead={() => void inboxStore.markNoticeRead(notice.id)}
+                  onMarkRead={() => {
+                    if (notice.kind !== 'waiting' && notice.sessionId) void inboxStore.markSessionNoticesRead(notice.sessionId);
+                    else void inboxStore.markNoticeRead(notice.id);
+                  }}
+                  onMarkSingleRead={() => void inboxStore.markNoticeRead(notice.id)}
                   onDelete={() => void inboxStore.deleteNotice(notice.id)}
                 />
               ))}
@@ -169,11 +173,12 @@ export function InboxPage({
 }
 
 function NoticeRow({
-  notice, onOpenSession, onMarkRead, onDelete,
+  notice, onOpenSession, onMarkRead, onMarkSingleRead, onDelete,
 }: {
   notice: RiffetNotice;
   onOpenSession: (sessionId: string) => void;
   onMarkRead: () => void;
+  onMarkSingleRead: () => void;
   onDelete: () => void;
 }) {
   const { t } = useLingui();
@@ -206,7 +211,7 @@ function NoticeRow({
             </Button>
           )}
           {unread && (
-            <Button size="xs" variant="quiet" onClick={onMarkRead}>
+            <Button size="xs" variant="quiet" onClick={onMarkSingleRead}>
               <IconCheck />
               <Trans>标为已读</Trans>
             </Button>

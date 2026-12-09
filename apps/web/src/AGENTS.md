@@ -35,6 +35,7 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 - Web 各处的 Agent 图标通过 `components/AgentLogo.tsx` 显示，配色与新建会话输入框一致。
 - 通过 `sync/` 的 SSE 协议 v3 消费服务端折叠时间线，经 `lib/api.ts` 与本机及互联服务器通信。
 - 插件管理、提供商设置和模型菜单经 `lib/usage-store.ts` 共用额度读数。按服务器、后端和档案订阅，项目和会话切换不重复存同一账号的读数。档案连接变化时清掉对应读数，互联服务器移除时释放该服务器的副本。
+- `app/useInboxAlerts.ts` 对 `origin.kind === 'call'` 的通知按 `senderName` 保留调用方头像，仅在查看 `callee`（而非 `caller` 或连续成员主会话）时抑制浮层；前台可见且聚焦停留查看某会话时通过 `approvalsStore.markSessionNoticesRead` 批量消费该会话的未读留言型通知，活跃的 `kind: 'waiting'` 提醒留待确认解除后由服务端撤回。
 
 ## 排障
 

@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentMember, RiffetNotice, Session } from '@contracts';
 import { plainMarkdownText } from '@/lib/markdown-preview';
 import type { NavPage } from './state/navStore';
-import { useApprovals, useStores } from './state/stores';
+import { SEEN_REPORT_DELAY_MS, useApprovals, useStores } from './state/stores';
 import type { InboxAlertItem } from './work-items/InboxAlertDock';
 
 function resolveNoticeMember(notice: RiffetNotice, sessions: readonly Session[], members: readonly AgentMember[]): AgentMember | undefined {
   const active = members.filter((item) => !item.archivedAt);
   const source = notice.sessionId ? sessions.find((item) => item.id === notice.sessionId) : undefined;
+  if (source?.origin?.kind === 'call') {
+    // A call's waiting alert carries the caller as `senderName`; keep the caller's member avatar when a team member placed the call.
+    return notice.senderName ? active.find((item) => item.name === notice.senderName) : undefined;
+  }
   if (source?.agentMemberId) {
     const byId = active.find((item) => item.id === source.agentMemberId);
     if (byId) return byId;
@@ -28,11 +32,12 @@ function resolveNoticeMember(notice: RiffetNotice, sessions: readonly Session[],
  * notifications. An alert goes away once read, resolved or deleted, and when the reader enters the
  * inbox or the conversation it is about.
  */
-export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, selectedSessionId, activeMember, notifications, openSessionById, openPage }: {
+export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, settingsOpen, selectedSessionId, activeMember, notifications, openSessionById, openPage }: {
   sessions: Session[];
   teamMembers: AgentMember[];
   inboxOpen: boolean;
   anyPageOpen: boolean;
+  settingsOpen: boolean;
   selectedSessionId: string;
   activeMember: AgentMember | undefined;
   notifications: boolean | undefined;
@@ -48,9 +53,17 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
   const seenInboxRef = useRef<Set<string> | undefined>(undefined);
 
   const openNoticeFromAlert = useCallback((notice: RiffetNotice) => {
-    if (!notice.readAt) void approvalsStore.markNoticeRead(notice.id);
-    if (notice.sessionId) openSessionById(notice.sessionId);
-    else openPage('inbox');
+    if (notice.sessionId) {
+      if (notice.kind === 'waiting') {
+        if (!notice.readAt) void approvalsStore.markNoticeRead(notice.id);
+      } else {
+        void approvalsStore.markSessionNoticesRead(notice.sessionId);
+      }
+      openSessionById(notice.sessionId);
+    } else {
+      if (!notice.readAt) void approvalsStore.markNoticeRead(notice.id);
+      openPage('inbox');
+    }
   }, [approvalsStore, openSessionById, openPage]);
 
   const markNoticeReadFromAlert = useCallback((notice: RiffetNotice) => {
@@ -69,7 +82,9 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
     if (inboxOpen) return true;
     if (anyPageOpen) return false;
     if (selectedSessionId && notice.sessionId === selectedSessionId) return true;
-    if (activeMember && activeMember.sessionMode === 'continuous' && member && activeMember.id === member.id) return true;
+    if (activeMember && activeMember.sessionMode === 'continuous' && member && activeMember.id === member.id) {
+      if (!notice.sessionId || notice.sessionId === activeMember.mainSessionId) return true;
+    }
     return false;
   }, [inboxOpen, anyPageOpen, selectedSessionId, activeMember]);
 
@@ -166,6 +181,34 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
       return next.length === current.length ? current : next;
     });
   }, [inboxOpen, isViewingNotice]);
+
+  // Consume unread message notices for the active conversation once the window is visible and focused.
+  const hasUnreadSessionMessage = useMemo(
+    () => Boolean(selectedSessionId) && inboxNotices.some((item) => !item.readAt && item.kind !== 'waiting' && item.sessionId === selectedSessionId),
+    [inboxNotices, selectedSessionId],
+  );
+  useEffect(() => {
+    if (!approvalsLoaded || !hasUnreadSessionMessage || !selectedSessionId || inboxOpen || anyPageOpen || settingsOpen) return;
+    let timer: number | undefined;
+    const canConsume = () => document.visibilityState === 'visible' && document.hasFocus();
+    const schedule = () => {
+      if (timer !== undefined || !canConsume()) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (!canConsume()) return;
+        void approvalsStore.markSessionNoticesRead(selectedSessionId);
+      }, SEEN_REPORT_DELAY_MS);
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    window.addEventListener('focus', schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+      window.removeEventListener('focus', schedule);
+    };
+  }, [approvalsLoaded, hasUnreadSessionMessage, selectedSessionId, inboxOpen, anyPageOpen, settingsOpen, approvalsStore]);
+
   const unreadNoticeCount = useMemo(() => inboxNotices.filter((item) => !item.readAt).length, [inboxNotices]);
   const inboxUnreadCount = inboxQuestions.length + approvalsList.length + unreadNoticeCount;
 

@@ -745,6 +745,7 @@ export const api = {
   answerInboxQuestion: (id: string, body: { text: string; commandId: string }) => request<{ question: SessionQuestion }>(`/api/inbox/questions/${encodeURIComponent(id)}/answer`, json('POST', body)),
   markInboxNoticeRead: (id: string) => request<{ notice: RiffetNotice }>(`/api/inbox/notices/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllInboxNoticesRead: () => request<{ count: number }>('/api/inbox/notices/read-all', { method: 'POST' }),
+  markSessionInboxNoticesRead: (sessionId: string, includeWaiting = false) => request<{ count: number }>('/api/inbox/notices/read-session', json('POST', { sessionId, ...(includeWaiting ? { includeWaiting: true } : {}) })),
   deleteInboxNotice: (id: string) => request<{ ok: true }>(`/api/inbox/notices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Idempotent on the client-generated `id`. */
   createWorkItem: (body: WorkItemCreate) => request<WorkItem>('/api/work-items', json('POST', body)),

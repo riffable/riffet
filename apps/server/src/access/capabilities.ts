@@ -125,6 +125,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/inbox', prefix: true, methods: READ, access: 'read' },
   { path: '/api/inbox/notices/:id/read', methods: ['POST'], access: 'read' },
   { path: '/api/inbox/notices/read-all', methods: ['POST'], access: 'read' },
+  { path: '/api/inbox/notices/read-session', methods: ['POST'], access: 'read' },
   { path: '/api/inbox', prefix: true, access: 'chat' },
   { path: '/api/auxiliary-models', prefix: true, methods: READ, access: 'read' },
   { path: '/api/auxiliary-models', prefix: true, access: 'admin' },
