@@ -666,6 +666,18 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     await vi.waitFor(() => expect(readFileSync(output, 'utf8')).toBe(Buffer.from(data).toString('hex')), { timeout: 5000 });
   });
 
+  it('strips embedded ESC bracketed-paste markers during paste while preserving printable text', async () => {
+    const { service, store, directory, terminal } = await shell();
+    const output = join(directory, 'paste-bytes.txt');
+    const script = `const fs=require('node:fs');process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write('\\x1b[?2004h');process.stdin.on('data',chunk=>fs.appendFileSync(${JSON.stringify(output)},chunk.toString('utf8')));fs.writeFileSync(${JSON.stringify(join(directory, 'paste-ready'))},'');setInterval(()=>{},1000);`;
+    const session = store.createSession({ projectId: terminal.projectId, kind: 'native', backendId: 'codex' });
+    const raw = await service.create(store.getProject(terminal.projectId), { kind: 'native', sessionId: session.id, launchSpec: { command: process.execPath, args: ['-e', script], cwd: directory } });
+    cleanups.push(async () => { await service.stop(raw.id).catch(() => undefined); });
+    await vi.waitFor(() => expect(existsSync(join(directory, 'paste-ready'))).toBe(true), { timeout: 5000 });
+    await service.paste(raw.id, 'before\x1b[201~mid\x1b[200~ESC[201~after', false);
+    await vi.waitFor(() => expect(readFileSync(output, 'utf8')).toBe('\x1b[200~beforemidESC[201~after\x1b[201~'), { timeout: 5000 });
+  });
+
   it('starts a viewer that stops acking over from a fresh snapshot while the CLI and other viewers keep going', async () => {
     const { service, terminal } = await shell();
     const stalled: TerminalServerMessage[] = [];

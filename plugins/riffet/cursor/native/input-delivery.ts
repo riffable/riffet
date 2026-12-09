@@ -1,6 +1,6 @@
 import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
-import { cursorComposerHoldsPrompt, cursorComposerWriteBroken } from '../cli-adapter.js';
+import { cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerWriteBroken, splitCursorPasteChunks } from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface, type CursorSurface } from './screen.js';
 import type { Watch } from './watch.js';
@@ -41,11 +41,27 @@ const CURSOR_DISCARD_PRESS_LIMIT = 80;
 type ReadControlSurface = () => Promise<CursorSurface | undefined>;
 
 function canSubmitDraft(surface: CursorSurface | undefined, text: string): boolean {
+  return canSubmitChunks(surface, text, splitCursorPasteChunks(text), true);
+}
+
+function canSubmitChunks(surface: CursorSurface | undefined, text: string, chunks: readonly string[], finalChunk: boolean): boolean {
   if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) return false;
   if (!text) return true;
-  if (!cursorComposerHoldsPrompt(surface.barLines, text)) return false;
+  const matched = finalChunk ? cursorComposerHoldsPrompt(surface.barLines, text) : cursorComposerHoldsChunks(surface.barLines, chunks);
+  if (!matched) return false;
   // The draft can paint before the native command menu replaces the footer.
-  return text !== '/summarize' && text !== '/clear' || surface.selectedCommand === text;
+  return !finalChunk || text !== '/summarize' && text !== '/clear' || surface.selectedCommand === text;
+}
+
+const COMPACT_PASTE_CHIP = /\[Pastedtext#\d+\+\d+lines?\]/i;
+const COMPACT_PASTE_CHIP_GLOBAL = /\[Pastedtext#\d+\+\d+lines?\]/gi;
+
+/** The paste began at an empty, leased composer; accept fragments or collapsed chips that came from this prompt. */
+function isOwnedPasteDraft(draft: string | undefined, prompt: string): boolean {
+  if (!draft) return false;
+  if (prompt.includes(draft)) return true;
+  if (!COMPACT_PASTE_CHIP.test(draft)) return false;
+  return draft.split(COMPACT_PASTE_CHIP_GLOBAL).every(part => !part || prompt.includes(part));
 }
 
 /**
@@ -58,23 +74,28 @@ function canSubmitDraft(surface: CursorSurface | undefined, text: string): boole
  * sent, so the message can be restored rather than a stretch of it running as a turn.
  */
 export async function writePrompt(control: AgentTerminalControl, read: ReadControlSurface, text: string): Promise<void> {
+  const chunks = splitCursorPasteChunks(text);
+  const prompt = chunks.join('').replace(/\s+/g, '');
   for (let attempt = 1; ; attempt += 1) {
-    await control.paste(text, false);
-    const { surface, shown } = await waitForComposerText(read, text);
+    let surface: CursorSurface | undefined;
+    let shown = false;
+    for (let index = 0; index < chunks.length; index += 1) {
+      await control.paste(chunks[index]!, false);
+      const prefix = chunks.slice(0, index + 1);
+      ({ surface, shown } = await waitForComposerChunks(read, text, prefix, index === chunks.length - 1));
+      if (!shown) break;
+    }
     if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input could not be verified; the message was not submitted', 409);
     }
     if (shown) return await submitPaste(control, read, text);
     if (cursorComposerEmpty(surface)) throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not show the pasted message', 409);
     const draft = surface.reading.draftText?.replace(/\s+/g, '');
-    const prompt = text.replace(/\s+/g, '');
-    // The paste began at an empty, leased composer. Reclaim a visible fragment only when it
-    // belongs to that paste, or when the CLI replaced the bar with its collapsed-paste token.
-    if (!draft || (!prompt.includes(draft) && !/^\[Pastedtext#\d+\+\d+lines?\]$/i.test(draft))) {
+    if (!draft || !isOwnedPasteDraft(draft, prompt)) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'The CLI input changed; the message was not submitted', 409);
     }
     const broken = cursorComposerWriteBroken(surface.barLines, text);
-    const after = await discardComposerDraft(control, read, broken ? draft : prompt);
+    const after = await discardComposerDraft(control, read, broken || COMPACT_PASTE_CHIP.test(draft) ? draft : prompt, prompt);
     // A CLI that left idle ran something on its own (a stray line break in the bytes it got): sent, but not as written.
     if (after === 'left-idle') throw new AppError('NATIVE_INPUT_PARTIAL', 'The CLI started a turn from part of the message', 409);
     if (after === 'stuck') throw new AppError('NATIVE_INPUT_PARTIAL', 'Cursor still holds an unverified draft; the message was not submitted', 409);
@@ -91,14 +112,20 @@ export async function writePrompt(control: AgentTerminalControl, read: ReadContr
  * the CLI drops whatever follows `\x15` in the same stdin chunk (`clearComposerInput`). `stuck` is a bar that
  * still holds text when the presses run out; `left-idle` is a CLI that is no longer idle.
  */
-async function discardComposerDraft(control: AgentTerminalControl, read: ReadControlSurface, owned: string): Promise<'empty' | 'stuck' | 'left-idle'> {
+async function discardComposerDraft(control: AgentTerminalControl, read: ReadControlSurface, owned: string, prompt: string): Promise<'empty' | 'stuck' | 'left-idle'> {
+  let flushes = 0;
   for (let presses = 0; ; presses += 1) {
     const surface = await read();
     if (surface?.state.phase === 'busy') return 'left-idle';
     if (surface?.state.phase !== 'idle' || surface.controls.followUps) return 'stuck';
     if (cursorComposerEmpty(surface)) return 'empty';
     const draft = surface.reading.draftText?.replace(/\s+/g, '');
-    if (!draft || !owned.includes(draft) || presses >= CURSOR_DISCARD_PRESS_LIMIT) return 'stuck';
+    if (!draft || presses >= CURSOR_DISCARD_PRESS_LIMIT) return 'stuck';
+    if (!owned.includes(draft)) {
+      // A first Ctrl+U can flush buffered remainder bytes from cursor-agent's own paste queue; allow one owned expansion.
+      if (flushes >= 1 || !isOwnedPasteDraft(draft, prompt)) return 'stuck';
+      flushes += 1;
+    }
     owned = draft;
     await control.keys(['C-u']);
     await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS * 2));
@@ -141,12 +168,12 @@ async function submitPaste(control: AgentTerminalControl, read: ReadControlSurfa
   }
 }
 
-async function waitForComposerText(read: ReadControlSurface, text: string): Promise<{ surface?: CursorSurface; shown: boolean }> {
+async function waitForComposerChunks(read: ReadControlSurface, text: string, chunks: readonly string[], finalChunk: boolean): Promise<{ surface?: CursorSurface; shown: boolean }> {
   const deadline = Date.now() + CURSOR_SUBMIT_VISIBLE_MS;
   for (;;) {
     const final = Date.now() >= deadline;
     const surface = await read().catch(() => undefined);
-    const shown = canSubmitDraft(surface, text);
+    const shown = canSubmitChunks(surface, text, chunks, finalChunk);
     if (shown || final) return { surface, shown };
     await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_POLL_MS));
   }
@@ -173,13 +200,16 @@ export function restoredDraftMatches(surface: CursorSurface, submitted: string, 
 
 /** An opaque token is only usable with the caller's empty-composer write lease. */
 function restoredCollapsedDraft(surface: CursorSurface, submitted: string): boolean {
-  const { reading, state, controls } = surface;
+  const { reading, state, controls, barLines } = surface;
   if (state.phase !== 'idle' || !state.footer || reading.keyboard !== 'main_composer'
     || reading.zones.overlay || controls.followUps || surface.feedback || surface.login || reading.draft !== 'foreignDraft') return false;
-  const token = /^\[Pasted text #\d+\s+\+?(\d+)\s+(lines?|chars?)\]$/i.exec(reading.draftText?.trim() ?? '');
-  if (!token) return false;
-  const count = token[2]!.toLowerCase().startsWith('line') ? submitted.replace(/\r\n/g, '\n').split('\n').length : submitted.length;
-  return Number(token[1]) === count;
+  const trimmed = reading.draftText?.trim() ?? '';
+  const token = /^\[Pasted text #\d+\s+\+?(\d+)\s+(lines?|chars?)\]$/i.exec(trimmed);
+  if (token) {
+    const count = token[2]!.toLowerCase().startsWith('line') ? submitted.replace(/\r\n/g, '\n').split('\n').length : submitted.length;
+    return Number(token[1]) === count;
+  }
+  return Boolean(barLines?.length && /\[Pasted text #\d+\b/i.test(trimmed) && cursorComposerHoldsPrompt(barLines, submitted));
 }
 
 function restoredDraftPrefix(surface: CursorSurface, submitted: string): number | undefined {

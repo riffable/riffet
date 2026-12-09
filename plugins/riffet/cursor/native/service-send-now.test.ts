@@ -236,6 +236,56 @@ describe('NativeService.deliver', () => {
     expect(cli.sent).toEqual([folded]);
   }, 15_000);
 
+  it('pastes prompts containing bare [201~ tokens in verified chunks and recovers when Ctrl+U flushes a second chip', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli);
+    const head = Array.from({ length: 64 }, (_, i) => `line ${i + 1} ${'x'.repeat(16)}`).join('\n') + ' ESC';
+    const tail = '[201~ end\n' + Array.from({ length: 78 }, (_, i) => `line ${i + 65} ${'y'.repeat(16)}`).join('\n');
+    const prompt = head + tail;
+    const pasted: string[] = [];
+    let chipId = 0;
+    host.control!.paste = async (chunk: string) => {
+      pasted.push(chunk);
+      chipId += 1;
+      cli.bar += `[Pasted text #${chipId} +${chunk.split('\n').length} lines]`;
+    };
+    await service.deliver(session, prompt, () => {});
+    expect(pasted).toHaveLength(2);
+    expect(pasted.join('')).toBe(prompt);
+    expect(pasted.every(chunk => !/\[20[01]~/.test(chunk))).toBe(true);
+    expect(cli.sent).toEqual(['[Pasted text #1 +64 lines][Pasted text #2 +79 lines]']);
+
+    // If a CLI buffers a remainder chunk and flushes it into a second chip on the first Ctrl+U,
+    // discardComposerDraft clears the expanded owned draft on the next Ctrl+U and retries cleanly.
+    const flushCli = new FakeCursorCli();
+    const retry = harness(flushCli);
+    let attempts = 0;
+    let bufferedChip = false;
+    retry.host.control!.paste = async (chunk: string) => {
+      attempts += 1;
+      if (attempts === 1) {
+        flushCli.bar = '[Pasted text #1 +30 lines]';
+        bufferedChip = true;
+      } else {
+        flushCli.bar += `[Pasted text #${attempts} +${chunk.split('\n').length} lines]`;
+      }
+    };
+    const origPress = flushCli.press.bind(flushCli);
+    flushCli.press = (key: string) => {
+      if (key === 'C-u' && bufferedChip) {
+        flushCli.keys.push(key);
+        bufferedChip = false;
+        flushCli.bar += '[Pasted text #2 +79 lines]';
+        return;
+      }
+      origPress(key);
+    };
+    await retry.service.deliver(retry.session, prompt, () => {});
+    expect(attempts).toBe(3);
+    expect(flushCli.keys.filter(k => k === 'C-u').length).toBeGreaterThanOrEqual(2);
+    expect(flushCli.sent).toEqual(['[Pasted text #2 +64 lines][Pasted text #3 +79 lines]']);
+  }, 15_000);
+
   it('refuses locked input from a foreign epoch even if the legacy screen looks idle', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli);

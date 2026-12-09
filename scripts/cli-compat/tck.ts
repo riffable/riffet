@@ -627,6 +627,7 @@ function longPasteCases() {
     { shape: 'tab-code-30', text: [head, ...Array.from({ length: 30 }, (_, i) => `	entry := sample(${i})`), tail].join('\n') },
     { shape: 'inline-tab', text: `${head} label	value ${tail}` },
     { shape: 'tab-fullwidth', text: `${head} 全角	內容：例	對齊 ${tail}` },
+    { shape: 'bare-paste-marker', text: [head, ...rows(40, 32), 'strip `ESC[201~` and `ESC[200~` in paste', ...rows(40, 32), tail].join('\n') },
     { shape: 'long-with-image', text: multiline(40, 48).replace(head, `${head} [TCK:image-attachment]`), image: true },
   ];
 }

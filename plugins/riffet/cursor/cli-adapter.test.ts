@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsPrompt, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN } from './cli-adapter.js';
+import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, splitCursorPasteChunks } from './cli-adapter.js';
 
 describe('cursor-agent adapter', () => {
   it('slugs the project directory the way the CLI does', () => {
@@ -117,5 +117,32 @@ describe('reading whether the cursor prompt bar still holds a written prompt', (
     // Shown whole as text (a CLI that stops folding), its ending is in view.
     expect(cursorComposerWriteBroken(pane('  → - 规则 59：阅读面与概览面分治，面与底永远差一步。\n    </riffet-member>\n    也做减法，然后 review 本次改动，提交'), seeded)).toBe(false);
     expect(cursorComposerWriteBroken(pane('  → Add a follow-up'), seeded)).toBe(false);
+  });
+
+  it('splits bare bracketed-paste tokens and verifies multi-chip segmented pastes', () => {
+    const part1 = Array.from({ length: 64 }, (_, i) => `row ${i + 1}: ${'a'.repeat(16)}`).join('\n') + ' `ESC';
+    const part2 = '[201~` tail\n' + Array.from({ length: 78 }, (_, i) => `row ${i + 65}: ${'b'.repeat(16)}`).join('\n');
+    const promptWithToken = part1 + part2;
+    const chunks = splitCursorPasteChunks(promptWithToken);
+    expect(chunks).toHaveLength(2);
+    expect(chunks.join('')).toBe(promptWithToken);
+    expect(chunks.every(chunk => !/\[20[01]~/.test(chunk))).toBe(true);
+    expect(splitCursorPasteChunks('[\x1b[201~201~')).toEqual(['[', '201~']);
+
+    expect(cursorComposerHoldsChunks(pane('  → [Pasted text #1 +64 lines]'), [chunks[0]!])).toBe(true);
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +64 lines]'), promptWithToken)).toBe(false);
+    expect(cursorComposerWriteBroken(pane('  → [Pasted text #1 +64 lines]'), promptWithToken)).toBe(true);
+    expect(cursorComposerWriteBroken(pane('  → [Pasted text #1 +64 lines][Pasted text #2 +79 lines]'), promptWithToken)).toBe(false);
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +64 lines][Pasted text #2 +79 lines]'), promptWithToken)).toBe(true);
+    // Wrapped across composer rows on a narrow terminal.
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +64 lines][Pasted text #2\n    +79 lines]'), promptWithToken)).toBe(true);
+    // Short prompt split into two literal chunks appears concatenated identically.
+    const shortPrompt = 'strip `ESC[201~` and `ESC[200~` in mux';
+    expect(splitCursorPasteChunks(shortPrompt)).toEqual(['strip `ESC[', '201~` and `ESC[', '200~` in mux']);
+    expect(cursorComposerHoldsPrompt(pane(`  → ${shortPrompt}`), shortPrompt)).toBe(true);
+    // Mixed folded chip + short literal tail.
+    const mixed = `${part1}[201~ short tail`;
+    expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +64 lines]201~ short tail'), mixed)).toBe(true);
+    expect(cursorComposerWriteBroken(pane('  → [Pasted text #1 +64 lines]'), mixed)).toBe(true);
   });
 });

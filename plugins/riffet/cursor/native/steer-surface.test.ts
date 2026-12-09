@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { decodeSurfaceGrid, navigateSurface, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { cursorComposerHoldsPrompt } from '../cli-adapter.js';
 import { inspectCursorSurface } from './screen.js';
-import { cursorSteerComposerReady, cursorSteerDraftRemainder, cursorSteerWithdrawalGraph, cursorTerminalSteerIdle, dryRunCursorSteer } from './steer-surface.js';
+import { cursorSteerComposerReady, cursorSteerDraftRemainder, cursorSteerTextReadable, cursorSteerWithdrawalGraph, cursorTerminalSteerIdle, dryRunCursorSteer } from './steer-surface.js';
 
 const build = '2026.12.02-5c6ebdc';
 type RecordedFrame = Omit<TerminalSurfaceFrame, 'terminalId' | 'paneId' | 'epoch' | 'frameId' | 'capturedAt' | 'grid'> & {
@@ -64,6 +64,12 @@ test('reads /clear above a menu containing a command with argument hints', () =>
   expect(surface.state.footer).toBe(false);
   expect(surface.reading.draftText).toBe('/clear');
   expect(cursorComposerHoldsPrompt(surface.barLines!, '/clear')).toBe(true);
+});
+
+test('rejects bare bracketed-paste markers from terminal steer text', () => {
+  expect(cursorSteerTextReadable('strip ESC[201~ in paste')).toBe(false);
+  expect(cursorSteerTextReadable('strip ESC[200~ in paste')).toBe(false);
+  expect(cursorSteerTextReadable('ordinary follow-up text')).toBe(true);
 });
 
 describe('Cursor steer surface recordings', () => {

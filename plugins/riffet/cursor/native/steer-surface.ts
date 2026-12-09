@@ -44,7 +44,7 @@ export function cursorTerminalSteerIdle(frame: TerminalSurfaceFrame): boolean {
 
 /** Repeated, leading and trailing spaces are not recoverable from display padding. */
 export function cursorSteerTextReadable(text: string): boolean {
-  return Boolean(text && text === text.trim() && !/[\p{Cc}\p{Cf}]|[^\S ]| {2}/u.test(text));
+  return Boolean(text && text === text.trim() && !/[\p{Cc}\p{Cf}]|[^\S ]| {2}/u.test(text) && !/\[20[01]~/.test(text));
 }
 
 function matchesLines(lines: readonly string[], text: string): boolean {

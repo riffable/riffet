@@ -547,14 +547,17 @@ export class TerminalService {
   private async pasteToTerminal(id: string, text: string, submit: boolean, transaction?: InteractionTransaction): Promise<void> {
     if (typeof text !== 'string' || text.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     if (transaction) this.assertInteractionCurrent(id, transaction);
+    // tmux `paste-buffer -p` wraps the payload in ESC[200~ … ESC[201~ without sanitizing embedded
+    // markers; strip real ESC-prefixed paste delimiters so text cannot break out of bracketed paste.
+    const payload = text.replace(/\x1b\[20[01]~/g, '');
     const buffer = `${terminalName(id)}-paste`;
     let loaded = false;
     if (this.pasteBuffers.has(id)) throw this.interactionBusy();
     this.pasteBuffers.add(id);
     try {
-      if (text) {
+      if (payload) {
         loaded = true; // A failed tmux reply can still have created the buffer.
-        const load = () => exec(tmuxExecutable(), ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: text });
+        const load = () => exec(tmuxExecutable(), ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: payload });
         try {
           await load();
         } catch (error) {
@@ -571,7 +574,7 @@ export class TerminalService {
         if (transaction) this.assertInteractionCurrent(id, transaction);
       }
       if (submit) {
-        if (text) {
+        if (payload) {
           await new Promise((wait) => setTimeout(wait, 80));
           if (transaction) this.assertInteractionCurrent(id, transaction);
         }

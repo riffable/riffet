@@ -60,6 +60,9 @@ export const CURSOR_AGENT_READY_PATTERN = /→\s+(?:Add a follow-up|Plan, search
 const CURSOR_PROMPT_EMPTY_LINE = /^\s*→\s+(?:Add a follow-up(?:\s+—\s+\/plan to review and build)?|Plan, search, build anything)(?:\s+ctrl\+c to stop)?\s*$/;
 const CURSOR_IMAGE_PLACEHOLDER_PATTERN = /\[Image #\d+\]/;
 const CURSOR_PASTED_TEXT_PLACEHOLDER_PATTERN = /\[Pasted text #\d+(?:\s+\+\d+\s+lines?)?\]/i;
+const CURSOR_PASTED_TEXT_CHIP_GLOBAL = /\[Pasted text #\d+\s+\+(\d+)\s+lines?\]/gi;
+const ESC_PASTE_MARKER = /\x1b\[20[01]~/g;
+const CURSOR_BARE_PASTE_MARKER = /\[20[01]~/g;
 const ATTACHMENT_PATH_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 // The footer prints the active model and a running percentage while a turn is in flight. The
 // `ctrl+c to stop` hint is appended on busy frames and is a stable marker across versions.
@@ -104,7 +107,35 @@ export function cursorPromptBarEmpty(screen: string): boolean {
 }
 
 /** Cursor's visible text after its bracketed-paste Tab expansion and line-ending conversion. */
-const cursorPasteText = (text: string) => text.replace(/\r\n|\r/g, '\n').replace(/\t/g, '  ');
+const cursorPasteText = (text: string) => text.replace(ESC_PASTE_MARKER, '').replace(/\r\n|\r/g, '\n').replace(/\t/g, '  ');
+
+/**
+ * cursor-agent's text input hook (`use-text-input`) matches bare `[200~` and `[201~` (without a
+ * leading ESC) as bracketed-paste boundaries. Splitting right after `[` keeps every pasted chunk
+ * free of those tokens while preserving the exact prompt when Cursor concatenates the chunks.
+ */
+export function splitCursorPasteChunks(text: string): string[] {
+  const sanitized = text.replace(ESC_PASTE_MARKER, '');
+  const chunks: string[] = [];
+  let start = 0;
+  for (const match of sanitized.matchAll(CURSOR_BARE_PASTE_MARKER)) {
+    const splitAt = match.index + 1;
+    chunks.push(sanitized.slice(start, splitAt));
+    start = splitAt;
+  }
+  if (start < sanitized.length || !chunks.length) chunks.push(sanitized.slice(start));
+  return chunks;
+}
+
+function chunkLineCounts(chunk: string): number[] {
+  const crlf = chunk.split(/\r\n|\r|\n/).length;
+  const raw = chunk.split(/\r|\n/).length;
+  return crlf === raw ? [crlf] : [crlf, raw];
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function cursorDraftRows(bar: readonly string[]): string[] {
   return [bar[0]!.replace(/^ *→ ?/, ''), ...bar.slice(1).map(line => line.replace(/^ {0,4}/, ''))];
@@ -124,10 +155,19 @@ function matchesCursorRows(rows: readonly string[], text: string): boolean {
   return false;
 }
 
-/** Verify the full visible paste or every physical row of a six-row composer scrolled to its end. */
-export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
-  const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
-  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!) || composerWriteBroken(bar, text)) return false;
+function matchesScrolledTail(bar: readonly string[], visible: readonly string[], expected: string): boolean {
+  if (bar.length !== 6) return false;
+  const normalized = expected.split('\n').map(line => line.trimEnd());
+  if (normalized.length > bar.length && normalized.slice(-bar.length).join('\n') === visible.join('\n')) return true;
+  if (visible[0] && visible.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
+    for (let offset = expected.indexOf(visible[0], 1); offset >= 0; offset = expected.indexOf(visible[0], offset + 1)) {
+      if (matchesCursorRows(visible, expected.slice(offset).trimEnd())) return true;
+    }
+  }
+  return false;
+}
+
+function singleChunkMatchesBar(bar: readonly string[], text: string): boolean {
   const expected = cursorPasteText(text);
   const visible = cursorDraftRows(bar);
   const normalized = expected.split('\n').map(line => line.trimEnd());
@@ -135,17 +175,10 @@ export function cursorComposerHoldsPrompt(screen: string | readonly string[], te
   while (lines.length > 1 && !lines[0]) lines.shift(); // Cursor can retain unused viewport rows above a short paste.
   if (lines.join('\n') === normalized.join('\n')) return true;
   if (matchesCursorRows(lines, expected.trimEnd())) return true;
-  if (bar.length === 6) {
-    if (normalized.length > bar.length && normalized.slice(-bar.length).join('\n') === visible.join('\n')) return true;
-    if (visible[0] && visible.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
-      for (let offset = expected.indexOf(visible[0], 1); offset >= 0; offset = expected.indexOf(visible[0], offset + 1)) {
-        if (matchesCursorRows(visible, expected.slice(offset).trimEnd())) return true;
-      }
-    }
-  }
+  if (matchesScrolledTail(bar, visible, expected)) return true;
   const chip = /^\[Pasted text #\d+ \+(\d+) lines?\]$/i.exec(lines.join('\n'));
   if (chip && (normalized.length > 1 || expected.length > CURSOR_PASTE_FOLD_CHARS)) {
-    return Number(chip[1]) === normalized.length;
+    return chunkLineCounts(text).includes(Number(chip[1]));
   }
   if (CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(lines.join('\n'))) {
     if (normalized.some(line => ATTACHMENT_PATH_LINE.test(line))) {
@@ -156,6 +189,54 @@ export function cursorComposerHoldsPrompt(screen: string | readonly string[], te
   // Older Cursor versions omit empty continuation rows next to rendered paths.
   return normalized.some(line => ATTACHMENT_PATH_LINE.test(line))
     && lines.join('') === normalized.join('');
+}
+
+function composerMatchesChunks(bar: readonly string[], chunks: readonly string[]): boolean {
+  if (!bar.length || !chunks.length || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!)) return false;
+  if (chunks.length === 1) return singleChunkMatchesBar(bar, chunks[0]!);
+  if (!chunks.some(chunk => cursorPasteText(chunk).length > CURSOR_PASTE_FOLD_CHARS)
+    && singleChunkMatchesBar(bar, chunks.join(''))) return true;
+  const visible = cursorDraftRows(bar);
+  const lines = [...visible];
+  while (lines.length > 1 && !lines[0]) lines.shift();
+  const hasImages = CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(lines.join('\n'))
+    && chunks.some(chunk => cursorPasteText(chunk).split('\n').some(line => ATTACHMENT_PATH_LINE.test(line)));
+  const compact = (hasImages ? lines.join('').replace(/\[Image#\d+\]/g, '') : lines.join('')).replace(/\s+/g, '');
+  const parts: Array<{ kind: 'chip'; lines: number[] } | { kind: 'text'; value: string; lines: number[] }> = [];
+  for (const chunk of chunks) {
+    const value = cursorPasteText(chunk);
+    const counts = chunkLineCounts(chunk);
+    if (value.length > CURSOR_PASTE_FOLD_CHARS) parts.push({ kind: 'chip', lines: counts });
+    else if (value) parts.push({ kind: 'text', value, lines: counts });
+  }
+  if (!parts.length) return false;
+  const fragments = parts.map(part => {
+    const chip = `\\[Pastedtext#\\d+\\+(?:${part.lines.join('|')})lines?\\]`;
+    if (part.kind === 'chip') return chip;
+    const text = hasImages
+      ? part.value.split('\n').filter(line => !ATTACHMENT_PATH_LINE.test(line)).join('\n')
+      : part.value;
+    const literal = escapeRegExp(text.replace(/\s+/g, ''));
+    return part.value.includes('\n') ? `(?:${literal}|${chip})` : literal;
+  });
+  if (new RegExp(`^${fragments.join('')}$`, 'i').test(compact)) return true;
+  const last = parts.at(-1);
+  return last?.kind === 'text' ? matchesScrolledTail(bar, visible, last.value) : false;
+}
+
+/** Verify the composer holds an ordered prefix of segmented paste chunks. */
+export function cursorComposerHoldsChunks(screen: string | readonly string[], chunks: readonly string[]): boolean {
+  const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
+  if (!bar?.length || !chunks.some(chunk => chunk.trim()) || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!)) return false;
+  if (chunks.length === 1 && composerWriteBroken(bar, chunks[0]!)) return false;
+  return composerMatchesChunks(bar, chunks);
+}
+
+/** Verify the full visible paste or every physical row of a six-row composer scrolled to its end. */
+export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
+  const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
+  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!) || composerWriteBroken(bar, text)) return false;
+  return composerMatchesChunks(bar, splitCursorPasteChunks(text));
 }
 
 /**
@@ -179,16 +260,24 @@ const CURSOR_PASTE_FOLD_CHARS = 800;
 function composerWriteBroken(barLines: readonly string[], text: string): boolean {
   const bar = barLines.join('\n');
   if (CURSOR_PROMPT_EMPTY_LINE.test(barLines[0]!)) return false;
+  const chunks = splitCursorPasteChunks(text);
+  if (chunks.length > 1) {
+    if (composerMatchesChunks(barLines, chunks)) return false;
+    if ([...bar.matchAll(CURSOR_PASTED_TEXT_CHIP_GLOBAL)].length > 0) return true;
+    if (!chunks.some(chunk => cursorPasteText(chunk).length > CURSOR_PASTE_FOLD_CHARS)) return false;
+    const shown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
+    return !shown.includes(cursorPasteText(chunks.at(-1)!).replace(/\s+/g, '').slice(-PROMPT_BAR_PROMPT_CHARS));
+  }
   const folded = /\[Pasted text #\d+\s+\+(\d+)\s+lines?\]/i.exec(bar);
   if (folded) {
     // tmux sends line feeds as carriage returns; a CRLF pair may reach the CLI as one break or two.
-    const shown = Number(folded[1]);
-    return shown !== text.split(/\r\n|\r|\n/).length && shown !== text.split(/\r|\n/).length;
+    return !chunkLineCounts(chunks[0]!).includes(Number(folded[1]));
   }
   if (CURSOR_PASTED_TEXT_PLACEHOLDER_PATTERN.test(bar) || CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(bar)) return false;
-  if (text.replace(/\t/g, '  ').length <= CURSOR_PASTE_FOLD_CHARS) return false;
+  const expected = cursorPasteText(chunks[0]!);
+  if (expected.length <= CURSOR_PASTE_FOLD_CHARS) return false;
   const shown = [barLines[0]!.replace(/^\s*→/, ''), ...barLines.slice(1)].join('').replace(/\s+/g, '');
-  return !shown.includes(text.replace(/\s+/g, '').slice(-PROMPT_BAR_PROMPT_CHARS));
+  return !shown.includes(expected.replace(/\s+/g, '').slice(-PROMPT_BAR_PROMPT_CHARS));
 }
 
 /** The single source of truth for how the Cursor plugin launches cursor-agent. */

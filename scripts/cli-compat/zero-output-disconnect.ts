@@ -92,7 +92,8 @@ export const zeroOutputDisconnect: TckScenarioDefinition = {
           requestId: randomUUID(), commandId: run.commandId,
         });
         if (accepted.statusCode === 202) {
-          done = await ctx.waitForRun(run.id, boundStopLimit + 5_000).catch(() => store.getRun(run.id));
+          await ctx.waitForRun(run.id, boundStopLimit + 5_000).catch(() => undefined);
+          done = store.getRun(run.id);
           stopElapsedMs = Date.now() - stopAt;
           stoppedOnReconnect = ['failed', 'interrupted'].includes(done.state) && stopElapsedMs <= boundStopLimit + 5_000;
         }
