@@ -3,6 +3,7 @@ import type { NativeStatus, SessionControlSnapshot } from '@contracts';
 import type { FeedbackMessage } from '@/components/ui/feedback-notice';
 import { HAN } from '@/lib/errors';
 import { presentFailure } from '../session/failurePresentation';
+import { nativeTaskOutcome } from '../session/delivery';
 import type { connectionNoticeState } from '../session/transcriptLoad';
 import type { useSessionSync } from '../session/useSessionSync';
 import type { SessionView } from '../state/navStore';
@@ -38,10 +39,13 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
 }) {
   const { t } = useLingui();
   const activeTurn = native.control?.activeTurn;
+  const runOwns = (message: string | undefined) => Boolean(message && native.runs.some(run => run.native
+    && (run.error === message || run.native.diagnostic?.message === message)
+    && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || nativeTaskOutcome(run))));
   // A send owns what its launch did: its row shows the failure and the way back, so the conversation does not
   // say it again (one place per failure, DECISIONS 2026-11-12). The row is there before the launch, so nothing flashes.
   const sendOwnsLaunch = Boolean(native.control?.inbox.some(entry => entry.kind === 'message'));
-  const failureNotice = !live && !sendOwnsLaunch ? sessionError : undefined;
+  const failureNotice = !live && !sendOwnsLaunch && !runOwns(sessionError) ? sessionError : undefined;
   // A reason in English is the CLI's or the server's diagnostic: the row says what happened, the reason sits behind 详情.
   const failureMessage = failureNotice === undefined ? undefined
     : HAN.test(failureNotice) ? { text: failureNotice } : { text: t`${backendLabel} 无法启动`, detail: failureNotice };
@@ -60,7 +64,7 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
     if ((connectionNotice === 'failed' && !providerFailureOwnedByAction) || connectionNotice === 'conflict') {
       const connectionCopy = connectionNotice === 'conflict' ? t`连接冲突` : t`连接已断开`;
       const connectionDetail = native.status.connection?.message;
-      if ((connectionNotice === 'conflict' || connectionDetail || mobileViewport) && (!historyNotice || historyNotice !== connectionDetail)) {
+      if (!runOwns(connectionDetail) && (connectionNotice === 'conflict' || connectionDetail || mobileViewport) && (!historyNotice || historyNotice !== connectionDetail)) {
         // The backend's reason is an untranslated diagnostic: the notice says what happened, the reason sits behind 详情.
         banners.push({ id: `connection:${connectionDetail || connectionCopy}`, tone: 'warning', text: connectionCopy, ...(connectionDetail ? { detail: connectionDetail } : {}) });
         if (connectionDetail) displayedNotices.add(connectionDetail);
@@ -72,8 +76,9 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
     }
   }
   // During startup an info notice can explain a long wait. Other info goes in the header's info.
-  const startupNotice = phase === 'starting' && !archived && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
-  const infoNotice = !startupNotice && native.status.noticeLevel === 'info' ? native.status.notice : undefined;
+  const statusNotice = runOwns(native.status.notice) ? undefined : native.status.notice;
+  const startupNotice = phase === 'starting' && !archived && native.status.noticeLevel === 'info' ? statusNotice : undefined;
+  const infoNotice = !startupNotice && native.status.noticeLevel === 'info' ? statusNotice : undefined;
   // Status arrives ahead of control. Avoid creating the floating mirror while the same turn's
   // new retry details are on their way to the progress row.
   const statusProgress = native.status.turnProgress;
@@ -83,7 +88,7 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
   // only when the detailed reason is already visible in its connection or history owner.
   const sessionNotices = [
     { text: failureNotice, tone: 'danger' as const },
-    { text: native.status.noticeLevel === 'info' || (native.status.noticeLevel === 'warning' && native.status.notice === retryDiagnostic) ? undefined : native.status.notice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
+    { text: native.status.noticeLevel === 'info' || (native.status.noticeLevel === 'warning' && statusNotice === retryDiagnostic) ? undefined : statusNotice, tone: native.status.noticeLevel === 'error' ? 'danger' as const : 'warning' as const },
   ].filter((notice): notice is typeof notice & { text: string } => {
     if (!notice.text || displayedNotices.has(notice.text)) return false;
     displayedNotices.add(notice.text);

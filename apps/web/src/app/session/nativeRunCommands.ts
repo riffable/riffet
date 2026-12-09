@@ -6,7 +6,7 @@ import { api, HttpError, messageContext, restoreContext, listNativeSendRequests,
 import { onSessionCommand } from '@/lib/session-commands';
 import { errorMessage, newId } from '@/lib/utils';
 import { toast } from '@/lib/toast';
-import { inQueue, nativeTaskOutcome } from './delivery';
+import { inQueue } from './delivery';
 import { canRestoreUnsentRun } from './model';
 import { isUncertainRequest, mergeRun, optimisticRun, settleQueuedSource } from './nativeOutbox';
 import { setRunActionPending, updateRuns, type NativeSessionLatest, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
@@ -444,7 +444,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         const match = matches.find(item => item.sessionId === session.id && item.commandId === run.commandId)
           ?? store.get().runs.find(item => item.sessionId === session.id && item.commandId === run.commandId && item.native && item.native.fingerprint !== 'client-pending');
         // Absence never permits a new identity or a second editable draft.
-        if (!match) { toast.info(i18n._(msg`仍无法确认当前状态`)); return; }
+        if (!match) return;
         accepted = match;
         removeNativeSendRequest(session.id, run.commandId);
         updateRun(accepted);
@@ -453,10 +453,6 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       if (tracking.sessionId !== session.id) return;
       updateRun(result.run);
       setRecoveries(current => ({ ...current, [result.run.id]: result }));
-      const checked = store.get().runs.find(item => item.id === result.run.id) ?? result.run;
-      if (!result.canContinue && !checked.native?.queueReleasedAt && (checked.native?.delivery === 'uncertain' || checked.native?.stage === 'acknowledged' || nativeTaskOutcome(checked) === 'unknown')) {
-        toast.info(i18n._(msg`仍无法确认当前状态`));
-      }
     } catch (error) {
       if (tracking.sessionId === session.id) latest.current.onError(errorMessage(error, i18n._(msg`无法检查状态，请稍后重试`)));
     } finally {

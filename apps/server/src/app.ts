@@ -579,7 +579,7 @@ export async function createApp(options: AppOptions = {}) {
       const session=store.getSession(sessionId);
       const binding=session.terminalId?store.findTerminal(session.terminalId):undefined;
       return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:store.listUnfinishedNativeRuns(sessionId),capabilities:controlCapabilities(session),
-        stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
+        blockage:dispatch.blockage(session,status),stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
     }catch{return undefined;}
   },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.

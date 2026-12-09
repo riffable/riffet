@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON } from '@contracts';
 import { IconCircleAlert, IconCircleCheck, IconCopy, IconSmartphone, IconInfo, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState, ShimmerText, Spinner } from '@/components/ui/controls';
@@ -11,6 +12,7 @@ import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { Chapter, Family, Specimen } from '../specimen';
+import { BlockageNotice } from '../../terminal/BlockageNotice';
 
 const TONES = ['neutral', 'accent', 'warning', 'danger'] as const;
 
@@ -74,6 +76,27 @@ export function FeedbackChapter() {
         </Specimen>
         <Specimen name={t`无图标`} prop="icon={null}">
           <div className="w-full max-w-sm"><Notice tone="neutral" icon={null}>{t`这段历史来自导入的终端会话。`}</Notice></div>
+        </Specimen>
+        <Specimen name={t`会话阻塞`} wide>
+          <div className="grid w-full max-w-xl gap-2">
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'config', operation: 'send', reason: SESSION_BLOCKAGE_REASON.sendWaitingForConfig, since: '2026-12-09T00:00:00.000Z',
+              context: { cause: 'live_background_work' },
+              actions: [{ kind: APPLY_CONFIG_ACTION, token: 'specimen' }, { kind: DISCARD_PENDING_CONFIG_ACTION.id, token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'release', operation: 'release_input', reason: SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed, since: '2026-12-09T00:00:00.000Z',
+              target: { runId: 'specimen' }, actions: [{ kind: 'end-runtime', token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'handoff', operation: 'release_input', reason: SESSION_BLOCKAGE_REASON.stopHeldByTerminal, since: '2026-12-09T00:00:00.000Z',
+              actions: [{ kind: 'return-after-terminal-exit', token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'stop', operation: 'stop', reason: SESSION_BLOCKAGE_REASON.stopWaitingForCli, since: '2026-12-09T00:00:00.000Z',
+              deadline: '2026-12-09T00:00:10.000Z', actions: [],
+            }} />
+          </div>
         </Specimen>
       </Family>
       <Family title="FeedbackNotice">

@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
+import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice';
@@ -25,15 +25,13 @@ import { useWakeLock } from '@/lib/wake-lock';
 import type { HeaderSlots } from '../Header';
 import { Composer, type ComposerProps } from '../session/Composer';
 import { TerminalHoldBar } from '../session/TerminalHoldBar';
-import { ComposerDock } from '../session/ComposerDock';
 import { RunnerDock } from '@/components/runner/RunnerDock';
-import { PlanDock } from '../work-items/PlanDock';
 import { pickerBlockReason } from '../session/pickers';
 import { useSessionTranscript } from '../session/useSessionTranscript';
 import type { SlashCommand } from '../session/model';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
-import { MemberRunDetailDialog, MemberRunReportsDock, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
+import { MemberRunDetailDialog, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
 import { ContentColumn, SESSION_SPLIT_READING_MIN, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
 import { SessionMarksContext, useSessionMarks } from '../session/marks';
@@ -71,10 +69,11 @@ import { useNativeSessionHeader, type NativeSessionDialog } from './nativeSessio
 import { useSessionLineage } from './nativeSessionLineage';
 import { useNativeSessionNotices } from './nativeSessionNotices';
 import { useNativeLiveOutputs } from './nativeSessionOutputs';
-import { inboxActionsByRun, turnActiveBeforeStatus } from './nativeSessionState';
+import { turnActiveBeforeStatus } from './nativeSessionState';
 import { ComposerSlotContext, SessionComposerSlot, useViewDotsShift } from './nativeSessionViews';
 import { useNativeConfigSwitch } from './useNativeConfigSwitch';
-import { useFollowUpDock, useQueuedRunControls, type RestoreDraft } from './useNativeQueue';
+import { useSessionBlockage } from './BlockageNotice';
+import { useNativeQueueDock, type RestoreDraft } from './useNativeQueue';
 import { useNativeSendCommands } from './useNativeSendCommands';
 import { useNativeLifecycle, useTurnAction } from './useNativeSessionActions';
 import { useTerminalDrawer } from './useTerminalDrawer';
@@ -88,6 +87,7 @@ interface Props {
   initialRun?: Run;
   catalog: ModelInfo[];
   continuations?: NativeProfileContinuation[];
+  catalogProfiles?: NativeBackendProfile[];
   backendCapabilities?: NativeBackendCapabilities;
   catalogLoading: boolean;
   catalogError: string;
@@ -149,7 +149,7 @@ const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 /** Same conversations in the same order, as far as a list of them re-renders. */
 const sameIds = (left: readonly Session[], right: readonly Session[]) => left.length === right.length && left.every((item, index) => item === right[index]);
 
-export function NativeSession({ session, initialRun, catalog, continuations, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
+export function NativeSession({ session, initialRun, catalog, continuations, catalogProfiles, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
   const { t } = useLingui();
   const mobileViewport = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const recipientAlive = useRef(true);
@@ -241,6 +241,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   useComposerQuotes(session.id, quote);
   const [dialog, setDialog] = useState<NativeSessionDialog>();
   const phase = native.status.phase;
+  const blockage = session.archivedAt ? undefined : native.control?.blockage;
   const connectionState = native.status.connection?.state;
   const connectionNotice = connectionNoticeState(connectionState, native.connected, native.statusKnown);
   const awaitingRequiredAction = phase === 'attention' && Boolean(native.status.requiredAction);
@@ -256,7 +257,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const backendLabel = labelOf(backendId);
   const interaction = native.status.interaction;
   const recognizedInteraction = Boolean(interaction && interaction.actions.length > 0);
-  const requiredAction = !session.archivedAt && !recognizedInteraction ? native.status.requiredAction : undefined;
+  const requiredAction = !session.archivedAt && !recognizedInteraction
+    && !(blockage && native.status.requiredAction?.reason === 'terminal') ? native.status.requiredAction : undefined;
   const requiredActionLabel = requiredAction?.reason === 'setup' ? t`需要完成 ${backendLabel} 首次设置`
     : requiredAction?.reason === 'login' ? t`需要登录 ${backendLabel}`
     : requiredAction?.reason === 'trust' ? t`需要确认工作区信任`
@@ -277,14 +279,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     && !nativeRunInProgress
     && !native.sending
     && !interaction;
-  const unknownAttention = !silentConfigBoot && phase === 'attention' && !recognizedInteraction && !knownRequiredAction;
-  const profiles = backends.find((entry) => entry.backendId === backendId)?.profiles ?? [];
+  const unknownAttention = !blockage && !silentConfigBoot && phase === 'attention' && !recognizedInteraction && !knownRequiredAction;
+  const listedProfiles = backends.find((entry) => entry.backendId === backendId)?.profiles;
+  const profiles = catalogProfiles?.length && (Boolean(serverOfObject(session.id)) || !listedProfiles?.length)
+    ? catalogProfiles
+    : (listedProfiles ?? catalogProfiles ?? []);
   // A legacy conversation without a binding must not be labelled with a newly chosen default.
   const providerLabel = (session.backendProfileId
     ? profiles.find((profile) => profile.id === session.backendProfileId)
     : profiles.length === 1 ? profiles[0] : undefined)?.name;
   const runtimeControl = native.status.runtimeControl;
-  const { runtimeActionPending, runRuntimeAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
+  const { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
     session, connected: native.connected, runtimeControl, catalog, backendId, onReopen, onSessionChanged, onTerminalChanged, retryConnection: native.retryConnection, onError,
   });
   const slash = useSlashCatalog(backendId, { sessionId: session.id });
@@ -314,6 +319,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const compacting = Boolean(native.status.activity?.compacting);
   const activeTurn = native.control?.activeTurn;
   const stoppingTurn = native.interrupting || activeTurn?.phase === 'stopping';
+  const stopStatusInDock = blockage?.operation === 'stop';
   // The page the reader is on should not sleep mid-turn. Same `working` the rest of this view
   // renders from, so a lock can never outlive the spinner it belongs to.
   useWakeLock(working);
@@ -386,6 +392,17 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
 
   const archived = Boolean(session.archivedAt);
   const held = Boolean(session.terminalHold);
+  const checkBlockedRun = useCallback((runId: string) => {
+    const run = native.runs.find(candidate => candidate.id === runId);
+    if (run) void native.checkNativeRun(run);
+  }, [native.runs, native.checkNativeRun]);
+  const { blockageNotice, noticeRunId, waitingForConfig, configOwnsTerminalNotice, configWaitRunId, revision: settingsRevision } = useSessionBlockage({
+    session, backendId, status: native.status, blockage, working, onRestart: restartBackend,
+    disabled: serverOffline || !native.connected || switchingConfig || switchingModel || restartingBackend,
+    pendingAction: pendingRuntimeAction, onAction: runBlockageAction, onLegacyAction: runRuntimeAction,
+    onCheck: backendCapabilities?.supportsRecovery ? checkBlockedRun : undefined, waitingOnTerminal: knownRequiredAction?.reason === 'terminal',
+    onOpenTerminal: supportsTerminal && terminalLive && !drawer ? openTerminal : undefined, terminalToken: terminal && `${terminal.id}:${terminal.epoch}`,
+  });
   const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (run.native?.delivery === 'queued' && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
   const acceptedRunPreparing = native.runs.some((run) => ['queued', 'running'].includes(run.state) && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''));
   const starting = reopening || (!silentConfigBoot && phase === 'starting') || (!connectionNotice && phase === 'offline' && (session.state === 'starting' || acceptedRunPreparing));
@@ -399,7 +416,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     blocked: Boolean(interaction) || archived || starting || switchingConfig || switchingModel,
     uncertain: native.hasUncertainSubmission,
   });
-  const submitIntent = queueOverride === runningTargetKey ? 'queue' : preferredSubmitIntent;
+  const submitIntent = session.configPending || waitingForConfig || queueOverride === runningTargetKey ? 'queue' : preferredSubmitIntent;
   const steerUnavailable = submitIntent === 'steer' && (native.control
     ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission || Boolean(interaction)
     : !backendCapabilities?.supportsSteer || !native.status.activeTurn || native.hasUncertainSubmission || Boolean(interaction));
@@ -455,7 +472,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const latest = useRef({ switchNativeView });
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
-  const { handingBack, dockRuns, sendQueuedNowById, steerQueuedById, editQueued, removeQueued } = useQueuedRunControls({ native, queuedRuns, recipientAlive, onRestoreDraft: setRestoreDraft });
   const { stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
     native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
@@ -476,58 +492,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     || working || compacting || Boolean(interaction)
     || !native.connected || Boolean(connectionState && connectionState !== 'connected')
     || native.sending || native.interrupting || native.hasUnknownSubmission;
-  const { sending, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer } = native;
-  const queuedPending = useCallback((runId: string) => archived || !native.connected || Boolean(!awaitingRequiredAction && connectionState && connectionState !== 'connected') || starting || sending || interrupting || hasUnknownSubmission || runActionIds.has(runId) || hasPendingQueuedSteer(runId) || handingBack?.run.id === runId,
-    [archived, native.connected, awaitingRequiredAction, connectionState, starting, sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer, handingBack]);
-  const steerDisabled = !native.connected || Boolean(connectionState && connectionState !== 'connected') || switchingConfig || switchingModel
-    || (native.control ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission
-      : phase !== 'busy' || Boolean(interaction) || native.hasUncertainSubmission);
-  const inboxActions = useMemo(() => inboxActionsByRun(native.control, native.runs), [native.control, native.runs]);
-  const canSteerQueued = native.control
-    ? native.control.capabilities.canSteer && Boolean(native.control.activeTurn?.canSteer)
-    : Boolean(backendCapabilities?.supportsSteer && native.status.activeTurn);
-  const canSendQueuedNow = native.control
-    ? native.control.capabilities.canSendNow
-    : Boolean(backendCapabilities?.supportsTargetedStop);
-  const heldQueue = native.control ? native.control.held : native.status.queue?.held;
-  const queueUnconfirmed = heldQueue?.reason === 'unconfirmed';
-  const unconfirmedRunId = queueUnconfirmed ? heldQueue?.runId : undefined;
-  const revealUnconfirmed = useCallback(() => { if (unconfirmedRunId) transcriptScrollRef.current?.revealRun(unconfirmedRunId); }, [unconfirmedRunId]);
-  /** The queue card is on screen, closing included: the composer card keeps its seam until the card has gone. */
-  const [queueShown, setQueueShown] = useState(false);
-  const { followUpList, sendLater } = useFollowUpDock({
-    sessionId: session.id, archived, held, serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, findSession, recipientAlive, onRestoreDraft: setRestoreDraft, onError,
+  const { dock, queueShown, sendLater } = useNativeQueueDock({
+    session, native, queuedRuns, starting, switching: switchingConfig || switchingModel, goal, todoEntries, working, serverOffline,
+    sendDisabledReason: serverAvailability.sendDisabledReason, assistant, planInAside: layout.plan === 'aside', memberRuns, blockageNotice: held ? undefined : blockageNotice, waitingForConfig, configWaitRunId,
+    findSession, onOpenSession, onError, recipientAlive, onRestoreDraft: setRestoreDraft, transcriptScrollRef, backendCapabilities,
   });
-  const planDockEnabled = assistant || Boolean(session.agentMemberId);
-  const dock = useMemo(() => (
-    <ComposerDock
-      planInAside={layout.plan === 'aside'}
-      goal={goal}
-      todos={todoEntries}
-      runs={dockRuns}
-      running={working}
-      offline={serverOffline}
-      unconfirmed={queueUnconfirmed}
-      onRevealUnconfirmed={unconfirmedRunId ? revealUnconfirmed : undefined}
-      pending={queuedPending}
-      onSteerQueued={inboxActions || canSteerQueued ? steerQueuedById : undefined}
-      steerDisabled={steerDisabled}
-      steerUnlisted={inboxActions ? canSteerQueued : undefined}
-      onSendQueuedNow={inboxActions || canSendQueuedNow ? sendQueuedNowById : undefined}
-      sendUnlisted={inboxActions ? canSendQueuedNow : undefined}
-      inboxActions={inboxActions}
-      onEditQueued={editQueued}
-      onRemoveQueued={removeQueued}
-      onQueueShown={setQueueShown}
-      followUps={followUpList}
-      plans={(planDockEnabled || memberRuns.length > 0) ? (
-        <div className="flex flex-col gap-2 empty:hidden">
-          {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
-          {planDockEnabled && <PlanDock sessionId={session.id} />}
-        </div>
-      ) : undefined}
-    />
-    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, layout.plan, goal, todoEntries, dockRuns, working, serverOffline, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
   const remoteSession = Boolean(serverOfObject(session.id));
   const { modelFallback = native.status.modelFallback, modeFallback } = effective;
   const fallbackActualLabel = modelFallback ? displayModelLabel(modelFallback.model, catalog) : undefined;
@@ -560,7 +529,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
   const header = useNativeSessionHeader({
     renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
-    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog,
+    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, stop, switchView, setDialog,
     view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
@@ -610,6 +579,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     draftKey: session.id,
     enterBehavior: enterBehavior,
     mobileSettingsPrefix: approvalSummary,
+    settingsDismissRevision: waitingForConfig ? settingsRevision ?? 0 : undefined,
     mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
     submitDisabled: serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
@@ -639,9 +609,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     onReferencesChange: onReferencesChange,
     running: working,
     backgroundCount: backgroundCount,
-    onStop: canStopStartingRun || canStopLive || native.interrupting ? stop : undefined,
+    // A stop that could not be confirmed has its way out in the notice; a second stop has nothing to act on.
+    onStop: blockage?.operation !== 'release_input' && (canStopStartingRun || canStopLive || native.interrupting || stopStatusInDock) ? stop : undefined,
     stopWhileSubmitting: canStopStartingRun,
-    stopping: native.interrupting,
+    stopping: native.interrupting || stopStatusInDock, stopStatusInDock,
     stopDisabled: archived || held || native.interrupting || (!canStopStartingRun && (!canStopLive || !live && !native.status.activeTurn)),
     submitIntent: submitIntent,
     onSubmit: submit,
@@ -751,7 +722,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           onFind={native.findInLane}
           onLoadPlace={native.loadPlace}
           onExpandRow={native.expandRow}
-          onOpenTerminal={supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
+          onOpenTerminal={!blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
           onRetryNativeRun={run => native.retryNativeRun(run, assistantMain ? workbenchAppearanceConnection : undefined)}
           onCheckNativeRun={backendCapabilities?.supportsRecovery ? native.checkNativeRun : undefined}
           nativeRecoveries={native.recoveries}
@@ -778,8 +749,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
           onQuote={archived || held ? undefined : quote}
           lead={lineage}
           runActionPending={runActionPending}
+          noticeRunId={held ? undefined : noticeRunId}
           focus={discussionFocus ?? focus}
-          progress={stoppingTurn || showWorking
+          progress={!stopStatusInDock && blockage?.operation !== 'release_input' && (stoppingTurn || showWorking)
             ? <WorkingIndicator
                 startedAt={stoppingTurn || sendingTurn ? undefined : workingSince}
                 outputRate={stoppingTurn || sendingTurn || !workingInTimeline ? undefined : native.status.outputRate}
@@ -858,7 +830,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
 
       <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1')}>
         <FeedbackNotice scope={feedbackScope} tone="warning"
-          message={knownRequiredAction && requiredActionLabel}
+          message={!configOwnsTerminalNotice && knownRequiredAction && requiredActionLabel}
           renderMessage={message => <>
             {requiredActionDiagnostic ? <FailureDetails text={message.text} detail={requiredActionDiagnostic} /> : message.text}
             {requiredActionDetail && <div>{requiredActionDetail}</div>}
@@ -891,7 +863,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             onQuoteConsumed={consumeQuote}
           />
         </div>
-        {held && <TerminalHoldBar session={session} />}
+        {held && (blockageNotice ?? <TerminalHoldBar session={session} />)}
 
         {/* In the column's bottom padding, so the composer, its menus and its popovers keep their room. */}
       </ContentColumn>

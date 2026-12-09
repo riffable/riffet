@@ -402,10 +402,16 @@ async function waitFor<T>(read: () => T | undefined, timeoutMs = 2_000): Promise
  * A setting picked in a client: the driver records it, the service writes it to the session, and the
  * idle CLI is relaunched for it once the picks stop.
  */
-async function pick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile): Promise<Awaited<ReturnType<ClaudeBackendAdapter["configure"]>>> {
-  const launched = h.launches.length;
+async function commitPick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile) {
   const result = await h.adapter.configure(h.host, h.getSession(), profile, patch);
-  h.store.update(result);
+  h.store.update({ ...result, configRevision: (h.getSession().configRevision ?? 0) + 1 });
+  h.adapter.afterConfigure(h.host, h.getSession(), profile);
+  return result;
+}
+
+async function pick(h: FakeHarness, patch: { model?: string; approval?: string }, profile: NativeBackendProfileConfig = h.profile) {
+  const launched = h.launches.length;
+  const result = await commitPick(h, patch, profile);
   await waitFor(() => (h.launches.length > launched ? true : undefined), CLAUDE_CONFIG_SETTLE_MS + 3_000);
   return result;
 }
@@ -597,7 +603,7 @@ describe('Claude configure against a CLI this process did not launch', () => {
     const h = await makeHarness();
     await h.attachColdRuntime('idle');
     for (const model of ['opus', 'opus[effort=high]', 'opus[effort=low]']) {
-      h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model }));
+      await commitPick(h, { model });
       expect(h.launches).toHaveLength(0);
     }
     expect(h.getSession().configPending).toBe(true);
@@ -721,7 +727,8 @@ describe('Claude configure against a CLI this process did not launch', () => {
 
     const result = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus', approval: 'plan' });
 
-    expect(result).toEqual({ model: 'opus', approval: 'plan' });
+    expect(result).toEqual({ model: 'opus', approval: 'plan', configPending: true });
+    expect(h.getSession().configPending).toBeUndefined();
     h.store.update(result);
     await expect(h.open({ takeover: true })).rejects.toMatchObject({ code: 'CLI_BUSY' });
     expect(h.launches).toHaveLength(0);
@@ -736,7 +743,8 @@ describe('Claude configure against a CLI this process did not launch', () => {
 
     const result = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' });
 
-    expect(result).toEqual({ model: 'opus' });
+    expect(result).toEqual({ model: 'opus', configPending: true });
+    expect(h.getSession().configPending).toBeUndefined();
     expect(h.terminals.stopped).toEqual([]);
   });
 });
@@ -878,10 +886,9 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     await h.open();
     await h.deliverSessionStart('default');
     await startBackgroundAgent(h);
-    const configured = await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' });
+    await commitPick(h, { model: 'haiku' });
     const oldControl = h.adapter.status(h.host, h.getSession()).runtimeControl;
-    h.store.update({ ...configured, configRevision: (h.getSession().configRevision ?? 0) + 1 });
-    h.adapter.afterConfigure(h.host, h.getSession());
+    await commitPick(h, { model: 'opus' });
     const control = h.adapter.status(h.host, h.getSession()).runtimeControl;
     expect(control?.notice?.action?.id).toBe('apply-config');
     expect(control?.revision).not.toBe(oldControl?.revision);
@@ -1232,7 +1239,7 @@ describe('Claude context meter from the status line', () => {
     expect(h.getSession().model).toBe('claude-opus-5-5[effort=high,fast=true]');
 
     // Switching the session to the fallback model or another concrete model clears the fallback warning.
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'claude-opus-5' }));
+    await commitPick(h, { model: 'claude-opus-5' });
     expect(h.adapter.status(h.host, h.getSession()).modelFallback).toBeUndefined();
 
     // Explicit `model_refusal_fallback` row preserves the explanation even after SessionStart / transcript refresh.
@@ -1650,7 +1657,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     const hot = await makeHarness();
     await startIdle(hot);
     await hot.deliver({ hook_event_name: 'UserPromptSubmit', session_id: hot.getSession().nativeSessionId, permission_mode: 'default', prompt: 'work' });
-    hot.store.update(await hot.adapter.configure(hot.host, hot.getSession(), hot.profile, { approval: 'plan' }));
+    await commitPick(hot, { approval: 'plan' });
     await hot.deliver({ hook_event_name: 'PostToolUse', session_id: hot.getSession().nativeSessionId, permission_mode: 'default', tool_name: 'Bash', tool_use_id: 'old-tool' });
     expect(hot.getSession()).toMatchObject({ approval: 'plan', configPending: true });
     expect(hot.launches).toHaveLength(1);
@@ -1659,7 +1666,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     expect(flagValue(hot.launches.at(-1)!.args, '--permission-mode')).toBe('plan');
     await hot.deliverSessionStart('plan');
     const stops = hot.terminals.stopped.length;
-    hot.store.update(await hot.adapter.configure(hot.host, hot.getSession(), hot.profile, { approval: 'plan' }));
+    await commitPick(hot, { approval: 'plan' });
     expect(hot.launches).toHaveLength(2);
     expect(hot.terminals.stopped).toHaveLength(stops);
 
@@ -1787,7 +1794,7 @@ describe('Claude following the permission mode its own CLI reports', () => {
     const h = await makeHarness();
     await startIdle(h);
     const hold = h.holdNextLaunch();
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    await commitPick(h, { model: 'opus' });
     await hold.started;
     const before = h.store.patches.length;
 
@@ -2925,7 +2932,8 @@ describe('Claude sending while background work is tracked', () => {
     h.store.update({ configPending: true });
     await poll();
     expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
-    expect(status().notice).toMatch(/background|terminal/i);
+    expect(status().runtimeControl?.notice?.label?.en).toMatch(/background|terminal/i);
+    expect(status().runtimeControl?.notice?.action).toBeUndefined();
     expect(h.launches).toHaveLength(1);
 
     heard.length = 0;
@@ -3125,7 +3133,7 @@ describe('Claude sending while background work is tracked', () => {
     // A shell alone leaves the main composer available.
     expect(h.adapter.dispatchHold(h.getSession())).toBeNull();
     const launches = h.launches.length;
-    h.store.update(await h.adapter.configure(h.host, h.getSession(), h.profile, { model: 'opus' }));
+    await commitPick(h, { model: 'opus' });
     expect(h.getSession().configPending).toBe(true);
     const status = () => h.adapter.status(h.host, h.getSession());
     if (liveShell) {

@@ -96,6 +96,8 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 `cli-sigkill-recovery` 在流式回答期间杀掉 CLI。若投递已确认，检查后继回合只执行一次。若投递仍是 `uncertain`，检查原消息没有重发、后继消息留在队列。状态检查允许继续时，按已核对的队列确认并等待完成。仍无法安全继续时，检查服务拒绝放行，且用户可撤回排队消息。
 
+`turn-error-settles` 注入模型错误，核对同一 Run 的结算、错误文本和后续输入。Cursor 同时发送图片并记录 101×40 的报错画面。`stop-always-releases` 在已失败的回合核对停止回执，再挂起另一会话所属的 CLI，检查强制停止、队列顺序、恢复后的原生会话 ID，以及模型没有再次执行旧回合。
+
 `long-paste` 在 80 和 101 列验证折行、折叠、约 32 KB 和 100 KB 的多行输入、Tab 缩进、混合字符及长文带图片。预期文本先按 HTTP 入口裁掉首尾空白，再应用后端 spec 中的 `pasteNormalization`。假 LLM 请求的 UTF-8 字节逐一比对。报告记录长度、哈希、首尾匹配、第一处差异、时间线用户行、终端草稿和受理到 `input_sent` 的耗时。
 
 `paste-boundaries` 在 Claude、Cursor 和 Antigravity 上扫描 80/101 列、24/40 行的折行、折叠和可视区边界。改投递、停止、读屏代码后，`pnpm verify` 会在本机已安装的真实 CLI 上重跑这组场景。Cursor 的 `restart-idle` 会新开同一会话的 `--resume` 进程，通过延迟 PTY 写入验证空框轮询期间没有按 Enter。

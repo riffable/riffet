@@ -502,10 +502,6 @@ msgstr ""
 msgid "仅含部分历史"
 msgstr ""
 
-#: src/app/session/nativeRunCommands.ts
-msgid "仍无法确认当前状态"
-msgstr ""
-
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr ""
@@ -2544,6 +2540,10 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "等待当前步骤结束"
+msgstr ""
+
+#: src/app/session/ComposerDock.tsx
+msgid "等待新设置生效后发送"
 msgstr ""
 
 #: src/app/session/TimelineBlocks.tsx

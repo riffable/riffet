@@ -5,6 +5,7 @@ import type {
   NativeContext, NativeInteraction, NativeJob, NativeInteractionResponse, NativeInteractionResult, NativeStopRequest, NativeWorkbenchEvent,
   NativeBackendProfilesResponse, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeTurnTarget, Project, Run, Session, SessionState, TerminalInfo, WorkbenchEvent,
 } from '../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError, isNativeOperationDeferred, sessionInTerminal } from '../errors.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -105,6 +106,7 @@ export class NativeBackendService {
   readonly catalog: BackendCatalog;
   readonly admin: BackendAdmin;
   private readonly sessionProfiles = new Map<string, { driver: NativeBackendDriver; profile: NativeBackendProfileConfig }>();
+  private readonly runtimeRetirements = new Map<string, Promise<void>>();
   private readonly terminalDialogs: TerminalDialogObserver;
   private readonly watches: WatchHub;
   private readonly dispatchDeps: dispatchOps.DispatchDeps;
@@ -254,6 +256,7 @@ export class NativeBackendService {
   }
 
   private async resolve(session: Session, requestedProfileId?: string): Promise<{ driver: NativeBackendDriver; profile: NativeBackendProfileConfig }> {
+    if (this.runtimeRetirements.has(session.id)) throw new AppError('CLI_BUSY', 'The previous CLI is still being closed', 409);
     const backendId = this.backendId(session);
     const cached = this.sessionProfiles.get(session.id);
     const selectedProfileId = requestedProfileId ?? session.backendProfileId;
@@ -361,7 +364,7 @@ export class NativeBackendService {
       }
       this.watches.scheduleWatchRelease(current.id);
       const terminal = opened.terminalId ? await this.options.terminal.get(opened.terminalId).catch(() => undefined) : undefined;
-      return { ...opened, status: this.watches.withOutputRate(current.id, status), session: current, ...(terminal ? { terminal } : {}) };
+      return { ...opened, status: this.watches.withOutputRate(current.id, status, current), session: current, ...(terminal ? { terminal } : {}) };
     });
   }
 
@@ -564,12 +567,14 @@ export class NativeBackendService {
     }
   }
 
+  configWait(session: Session) { return this.registry.get(backendIdOf(session))?.configWait?.(session); }
+
   status(sessionId: string): NativeStatus {
     const stored = this.options.store.getSession(sessionId);
     const session = this.catalog.currentSession(stored);
     const selected = session !== stored ? this.resolveSync(session) : this.sessionProfiles.get(sessionId);
     if (!selected) return this.watches.withOutputRate(sessionId, { phase: 'offline' });
-    return this.watches.withOutputRate(sessionId, this.terminalDialogs.merge(session, selected.driver.status(this.host, session, selected.profile)));
+    return this.watches.withOutputRate(sessionId, this.terminalDialogs.merge(session, selected.driver.status(this.host, session, selected.profile)), session);
   }
 
   async capabilities(session: Session) {
@@ -621,13 +626,39 @@ export class NativeBackendService {
   configure(session: Session, request: { model?: string; mode?: string; approval?: string; backendProfileId?: string }): Promise<Session> {
     return dispatchOps.configure(this.dispatchDeps, session, request);
   }
+  discardPendingConfig(session: Session): Session {
+    return dispatchOps.discardPendingConfig(this.dispatchDeps, session);
+  }
   models(session: Session): Promise<ModelInfo[]> { return dispatchOps.models(this.dispatchDeps, session); }
   forkNativeSession(source: Session, targetProject: Project, target: { backendId?: NativeBackendId; backendProfileId?: string }, options: { upToRunId?: string; upToNativeTurnId?: string; upToNativeMessageId?: string } = {}) {
     return dispatchOps.forkNativeSession(this.dispatchDeps, source, targetProject, target, options);
   }
 
-  async dispose(sessionId: string): Promise<void> {
-    await this.ingest?.retire(sessionId);
+  /** Called under the dispatcher's session lock, after it validated the runtime binding. */
+  async terminateRuntime(session: Session): Promise<void> {
+    let work = this.runtimeRetirements.get(session.id);
+    if (!work) {
+      work = this.retireRuntime(session).finally(() => this.runtimeRetirements.delete(session.id));
+      this.runtimeRetirements.set(session.id, work);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([work, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI shutdown has not been confirmed', 409)),
+          SERVER_BUDGET.nativeStopShutdownMs);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  private async retireRuntime(session: Session): Promise<void> {
+    if (this.options.store.getSession(session.id).terminalHold) throw sessionInTerminal();
+    const terminal = session.terminalId ? this.options.store.findTerminal(session.terminalId) : undefined;
+    if (terminal && terminal.state !== 'exited') await this.options.terminal.stop(terminal.id, terminal.epoch);
+    await this.dispose(session.id, true);
+  }
+
+  async dispose(sessionId: string, forced = false): Promise<void> {
+    if (!forced) await this.ingest?.retire(sessionId);
     this.watches.disposeSession(sessionId);
     let session: Session | undefined;
     try { session = this.options.store.getSession(sessionId); } catch { /* a deleted conversation binds nothing */ }
@@ -636,9 +667,16 @@ export class NativeBackendService {
     // A loaded driver releases the process it actually serves. The saved address is for cleanup
     // after a service restart, when nobody has reconnected to that process yet.
     const address = driver?.appServerRuntime?.(sessionId)?.process ? undefined : session?.nativeRuntime?.address;
-    await driver?.dispose?.(this.host, sessionId);
+    if (forced && driver?.terminateRuntime && session) await driver.terminateRuntime(this.host, session);
+    else await driver?.dispose?.(this.host, sessionId);
     this.sessionProfiles.delete(sessionId);
-    if (address) await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
+    if (address) {
+      const stop = stopWorkbenchAppServerAt(address, appServerCredentialDirs());
+      await (forced ? stop : stop.catch(() => undefined));
+    }
+    // The final transcript can depend on the very process that failed to answer Stop.
+    // End its transport first so an in-flight read cannot postpone forced shutdown.
+    if (forced) await this.ingest?.retire(sessionId);
   }
 
   quiesce(): void {

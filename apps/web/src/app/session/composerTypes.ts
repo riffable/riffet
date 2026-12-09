@@ -148,6 +148,7 @@ export interface ComposerProps {
   running?: boolean;
   onStop?: () => void;
   stopping?: boolean;
+  stopStatusInDock?: boolean;
   stopWhileSubmitting?: boolean;
   stopDisabled?: boolean;
   /** Background agents still working while the main turn is idle. */
@@ -162,6 +163,8 @@ export interface ComposerProps {
   onQuoteConsumed?: (quote: NonNullable<ComposerProps['quote']>) => void;
   /** Dock cards rendered directly above the input card (todos, outgoing queue). */
   dock?: ReactNode;
+  /** A new deferred selection dismisses the mobile settings sheet to reveal its feedback. */
+  settingsDismissRevision?: number;
   /** Delivery and other blocking feedback must remain reachable in fullscreen editing. */
   feedback?: ReactNode;
   /** Whether the last dock card is attached to the input card and squares off its top edge. */

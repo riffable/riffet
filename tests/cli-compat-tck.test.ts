@@ -158,9 +158,9 @@ describe('compat sandbox isolation and fixtures', () => {
 });
 
 describe('backend compat specs', () => {
-  it('covers all 8 built-in CLI backends and supports external plugin backends', () => {
+  it('covers the recorded CLI backends, Grok, and external plugin backends', () => {
     const specs = listBackendCompatSpecs();
-    expect(specs.map(s => s.id)).toEqual([...BUILTIN_CLI_BACKENDS]);
+    expect(specs.map(s => s.id)).toEqual([...BUILTIN_CLI_BACKENDS, 'riffet.grok']);
     expect(BUILTIN_BACKEND_SPECS.antigravity.requiresPlugin).toBe('riffet.antigravity');
     expect(BUILTIN_BACKEND_SPECS.cursor.requiresPlugin).toBe('riffet.cursor');
     expect(BUILTIN_BACKEND_SPECS.cursor.tier).toBe('C');

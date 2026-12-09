@@ -38,6 +38,15 @@ export interface NativeInterruptOptions {
   onConfirmed?: (outcome: NativeInterruptOutcome) => void;
   /** Check additional evidence from the driver's live status before it writes. */
   checkTarget?: (status: NativeStatus, allowEnded: boolean) => void;
+  /** Invalidates a soft attempt before another key or protocol stop can be written. */
+  signal?: AbortSignal;
+}
+
+/** Live evidence for the actor to describe a pending configuration. The driver validates the apply token. */
+export interface NativeConfigWait {
+  cause: string;
+  apply?: { token: string; backgroundTasks: number; taskNames: string };
+  needsTerminal: boolean;
 }
 
 /** A backend's project config files: an `id` is the driver's own token for a file, and one it does not know fails `CONFIG_NOT_FOUND` (404). */
@@ -336,6 +345,8 @@ export interface NativeBackendConfigurePatch {
 }
 
 export interface NativeBackendConfigureResult extends NativeBackendConfigurePatch {
+  /** Commit the pending status and the new selection in the same revision. */
+  configPending?: boolean;
   nativeSessionId?: string;
   terminalId?: string;
 }
@@ -746,6 +757,8 @@ export interface NativeBackendDriver {
    * the lock. Must not write to the terminal, claim a stop, or start a runtime.
    */
   requestInterrupt?(host: NativeBackendHost, session: Session): void;
+  /** End an owned process that ordinary session disposal leaves alive. */
+  terminateRuntime?(host: NativeBackendHost, session: Session): Promise<void>;
   /** Read-only proof that this exact input cannot still run from a native queue or composer. */
   canReleaseInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean>;
   withdrawUnconfirmedInput?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run, beforeWrite: () => void): Promise<boolean>;
@@ -840,6 +853,7 @@ export interface NativeBackendDriver {
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
   /** Provider-owned admission evidence. null means its pending relaunch can proceed; undefined uses status defaults. */
   dispatchHold?(session: Session, host?: NativeBackendHost): AgentDispatchHold;
+  configWait?(session: Session): NativeConfigWait | undefined;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */

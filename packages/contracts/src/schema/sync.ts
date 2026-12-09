@@ -385,6 +385,17 @@ export const InboxEntrySchema = z.object({
   actions: z.array(InboxActionSchema),
 });
 
+const SessionBlockageSchema = z.object({
+  id: z.string(),
+  operation: z.enum(['send', 'stop', 'reconfigure', 'release_input']),
+  reason: z.string(),
+  since: z.iso.datetime(),
+  deadline: z.iso.datetime().optional(),
+  target: z.object({ runId: z.string().optional(), stopRequestId: z.string().optional(), configRevision: z.string().optional(), nativeTurnId: z.string().optional() }).optional(),
+  context: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+  actions: z.array(z.object({ kind: z.string(), token: z.string() })),
+}).refine(blockage => blockage.deadline !== undefined || blockage.actions.length > 0, 'An unbounded blockage must offer an action');
+
 export const SessionControlSnapshotSchema = z.object({
   requiredAction: NativeRequiredActionSchema.optional(),
   revision: z.number(),
@@ -397,6 +408,7 @@ export const SessionControlSnapshotSchema = z.object({
   terminalBinding: z.object({ terminalId: z.string(), terminalEpoch: z.number() }).optional(),
   inbox: z.array(InboxEntrySchema),
   held: QueueHeldSchema.optional(),
+  blockage: SessionBlockageSchema.nullable().optional(),
   capabilities: z.object({ canStop: z.boolean(), canSteer: z.boolean(), canSendNow: z.boolean() }),
   interaction: NativeInteractionSchema.nullable(),
   activity: StatusActivitySchema,

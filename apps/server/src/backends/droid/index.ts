@@ -270,6 +270,10 @@ export class DroidBackendAdapter implements NativeBackendDriver {
     await getDroidRuntime(host).dispose(sessionId);
   }
 
+  async terminateRuntime(host: NativeBackendHost, session: Session): Promise<void> {
+    await getDroidRuntime(host).dispose(session.id, true);
+  }
+
   async close(host: NativeBackendHost): Promise<void> {
     for (const stop of [...this.externalFollows]) stop();
     this.externalFollows.clear();

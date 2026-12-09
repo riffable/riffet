@@ -178,9 +178,11 @@ function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot
   return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
 }
 
-export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
   stopShown?: boolean;
+  /** The notice above the composer states this run's unknown outcome and offers the check. */
+  outcomeInNotice?: boolean;
   /** Same-turn agent output already follows this prompt, proving the CLI received it. */
   hasTurnOutput?: boolean;
   /** The transcript's bottom `WorkingIndicator` is already showing this prompt's sending/resuming state. */
@@ -303,11 +305,11 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
         </div>
       )}
       {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
-      {taskOutcome && run && (!failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
+      {taskOutcome && run && (outcomeInNotice && taskOutcome === 'unknown' ? Boolean(continueAction || deliveryError) : !failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
         <div className="flex flex-wrap items-center gap-3">
-          {!failureShown && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
-          {taskOutcome === 'unknown' && openTerminal}
-          {taskOutcome === 'unknown' && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
+          {!failureShown && !(outcomeInNotice && taskOutcome === 'unknown') && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
+          {taskOutcome === 'unknown' && !outcomeInNotice && openTerminal}
+          {taskOutcome === 'unknown' && !outcomeInNotice && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {continueAction}
           {deliveryError && <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg')}><Trans>查看详情</Trans></button>}
         </div>

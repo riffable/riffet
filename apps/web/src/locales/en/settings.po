@@ -1540,6 +1540,10 @@ msgstr "A failure in a conversation: the reason is visible, diagnostics are coll
 msgid "会话间距"
 msgstr "Session spacing"
 
+#: src/app/design/components/FeedbackChapter.tsx
+msgid "会话阻塞"
+msgstr "Session blockages"
+
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "会话页"
 msgstr "Conversation page"

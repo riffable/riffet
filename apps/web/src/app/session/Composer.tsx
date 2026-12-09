@@ -81,6 +81,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     setMobileSettingsOpen(false);
   }, [projectId, fileMentions, sessionMentions]);
+  const settingsDismissRevision = props.settingsDismissRevision;
+  useEffect(() => {
+    if (settingsDismissRevision !== undefined) setMobileSettingsOpen(false);
+  }, [settingsDismissRevision]);
   const [viewportHeight, setViewportHeight] = useState(() => typeof window === 'undefined' ? 0 : window.visualViewport?.height ?? window.innerHeight);
   /**
    * Fullscreen editing (§4). The state only decides layout and the draft's cap — the card, the draft
@@ -909,6 +913,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 <ComposerActionButton
                   showStop={showStop}
                   stopping={props.stopping}
+                  stopStatusInDock={props.stopStatusInDock}
                   running={running}
                   effectiveStopDisabled={effectiveStopDisabled}
                   submitting={submitting}

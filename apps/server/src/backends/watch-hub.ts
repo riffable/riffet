@@ -4,7 +4,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import { NATIVE_STARTUP_SLOW_NOTICE } from '../../../../packages/contracts/src/native.js';
+import { DISCARD_PENDING_CONFIG_ACTION, NATIVE_STARTUP_SLOW_NOTICE } from '../../../../packages/contracts/src/native.js';
 import { activityOfEvent, summarizeActivities } from '../journal/activity.js';
 import type { JournalFeed } from '../journal/feed.js';
 import { OutputRateTracker } from '../metrics/output-rate.js';
@@ -324,7 +324,7 @@ export class WatchHub {
         let selected: { driver: NativeBackendDriver; profile: NativeBackendProfileConfig } | undefined;
         try {
           selected = current !== stored ? this.deps.resolveSync(current) : this.watches.get(sessionId) ?? this.deps.resolveSync(current);
-          return this.withOutputRate(sessionId, this.deps.terminalDialogs.merge(current, selected.driver.status(this.deps.host(), current, selected.profile)));
+          return this.withOutputRate(sessionId, this.deps.terminalDialogs.merge(current, selected.driver.status(this.deps.host(), current, selected.profile)), current);
         } catch (error) {
           const reason = error instanceof Error ? error.message : 'Native backend status is unavailable';
           return this.withOutputRate(sessionId, { phase: 'offline', connection: { state: 'failed', message: selected ? safeBackendReason(reason, selected.profile) : reason.slice(0, 1000) } });
@@ -469,7 +469,7 @@ export class WatchHub {
   }
 
   withOutputRate(sessionId: string, status: NativeStatus, session?: Session): NativeStatus {
-    const decorated = this.withJournalActivity(sessionId, this.withStartupNotice(sessionId, status));
+    const decorated = this.withConfigActions(this.withJournalActivity(sessionId, this.withStartupNotice(sessionId, status)), session);
     const entry = this.outputRates.get(sessionId);
     if (!entry) return { ...decorated, outputRate: EMPTY_OUTPUT_RATE };
     if (entry.binding !== this.outputRateBinding(sessionId, session)) {
@@ -477,6 +477,18 @@ export class WatchHub {
       return { ...decorated, outputRate: EMPTY_OUTPUT_RATE };
     }
     return { ...decorated, outputRate: entry.tracker.sample() };
+  }
+
+  private withConfigActions(status: NativeStatus, session?: Session): NativeStatus {
+    if (!session?.configPending) return status;
+    const control = status.runtimeControl;
+    const offered = control?.actions?.some(action => action.id === DISCARD_PENDING_CONFIG_ACTION.id);
+    const allow = !session.terminalHold && (offered || control?.owner !== 'claude' && status.phase !== 'busy' && status.phase !== 'starting')
+      && Boolean(this.deps.store.pendingNativeConfigBase(session));
+    if (Boolean(offered) === allow) return status;
+    const actions = control?.actions?.filter(action => action.id !== DISCARD_PENDING_CONFIG_ACTION.id) ?? [];
+    if (allow) actions.push(DISCARD_PENDING_CONFIG_ACTION);
+    return { ...status, runtimeControl: { ...(control ?? { owner: 'riffet', revision: String(session.configRevision ?? 0) }), actions } };
   }
 
   private withStartupNotice(sessionId: string, status: NativeStatus): NativeStatus {

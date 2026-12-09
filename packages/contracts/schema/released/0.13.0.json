@@ -2428,6 +2428,10 @@
               "nativeInputBoundary": {
                 "type": "string"
               },
+              "inputReleaseProofRequired": {
+                "type": "boolean",
+                "const": true
+              },
               "queueReleasedAt": {
                 "type": "string"
               },
@@ -2967,6 +2971,10 @@
                   },
                   "nativeInputBoundary": {
                     "type": "string"
+                  },
+                  "inputReleaseProofRequired": {
+                    "type": "boolean",
+                    "const": true
                   },
                   "queueReleasedAt": {
                     "type": "string"
@@ -4894,6 +4902,10 @@
                         "nativeInputBoundary": {
                           "type": "string"
                         },
+                        "inputReleaseProofRequired": {
+                          "type": "boolean",
+                          "const": true
+                        },
                         "queueReleasedAt": {
                           "type": "string"
                         },
@@ -5899,6 +5911,101 @@
                     },
                     "required": [
                       "reason"
+                    ]
+                  },
+                  "blockage": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "send",
+                              "stop",
+                              "reconfigure",
+                              "release_input"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "deadline": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "target": {
+                            "type": "object",
+                            "properties": {
+                              "runId": {
+                                "type": "string"
+                              },
+                              "stopRequestId": {
+                                "type": "string"
+                              },
+                              "configRevision": {
+                                "type": "string"
+                              },
+                              "nativeTurnId": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "context": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "token": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "token"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "operation",
+                          "reason",
+                          "since",
+                          "actions"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "capabilities": {
@@ -11095,6 +11202,10 @@
                         "nativeInputBoundary": {
                           "type": "string"
                         },
+                        "inputReleaseProofRequired": {
+                          "type": "boolean",
+                          "const": true
+                        },
                         "queueReleasedAt": {
                           "type": "string"
                         },
@@ -11626,6 +11737,10 @@
                       },
                       "nativeInputBoundary": {
                         "type": "string"
+                      },
+                      "inputReleaseProofRequired": {
+                        "type": "boolean",
+                        "const": true
                       },
                       "queueReleasedAt": {
                         "type": "string"
@@ -13290,6 +13405,101 @@
                     },
                     "required": [
                       "reason"
+                    ]
+                  },
+                  "blockage": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "send",
+                              "stop",
+                              "reconfigure",
+                              "release_input"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "deadline": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "target": {
+                            "type": "object",
+                            "properties": {
+                              "runId": {
+                                "type": "string"
+                              },
+                              "stopRequestId": {
+                                "type": "string"
+                              },
+                              "configRevision": {
+                                "type": "string"
+                              },
+                              "nativeTurnId": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "context": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "token": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "token"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "operation",
+                          "reason",
+                          "since",
+                          "actions"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "capabilities": {

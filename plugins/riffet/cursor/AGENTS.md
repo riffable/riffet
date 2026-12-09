@@ -44,6 +44,8 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 排障
 
+- 底栏下的错误先于聊天存储回显出现时，`native/pane-status.ts#readPane` 以完整恢复草稿核对该错误属于本条消息。回合失败后，`native/service.ts#clearFailedDraft` 在同一终端租约下清理这份草稿；存在用户控制权、草稿被编辑或已跟随新回合时会保留草稿。
+
 - `Missed: external` 或转录漏行/乱序：先核对 `native/chat-store.ts` 解码与 `backend/transcript-source.ts` 增量位点，跑 `npx vitest run plugins/riffet/cursor`。
 - 终端长期显示需要处理时，`riffet doctor` 可查看结构样本编号。日志只记录判定原因、屏幕尺寸和区域坐标。
 - 插件加载或边界报错：运行 `pnpm check:plugins` 检查导出与清单声明。

@@ -94,6 +94,7 @@ export class Watch {
    * through later turns, including one whose busy frames fell between captures.
    */
   cliError: { text: string; paneBusyAt: number; chatId?: string; turn?: string } | undefined;
+  clearedFailedDraft?: string;
   /** The same turn's normal prompt and store root must stay idle together before they can settle it. */
   idleTurn: { nativeSessionId: string; terminalId: string; rootId: string; activeTurnId?: string; error?: string; since: number } | undefined;
   /** When this conversation wrote `/clear` to its CLI; only then may a chat with no store yet be taken as its own. */

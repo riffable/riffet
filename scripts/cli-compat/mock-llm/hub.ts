@@ -71,7 +71,16 @@ const TITLE_JSON_RE = /\bjson\b|\bisNewTopic\b|\{\s*"title"/i;
 const PROBE_SYSTEM_RE = /\b(?:connectivity|health\s*check|quota\s*check|warmup|preflight)\b/i;
 const SUGGESTION_SYSTEM_RE = /\b(?:prompt\s+suggestion|follow-up\s+suggestions|next\s+user\s+prompt|suggest\s+next)\b/i;
 
+export function grokAuxiliaryKind(req: NormalizedRequest): 'title' | 'suggestion' | undefined {
+  if (req.toolNames.length === 1 && req.toolNames[0] === 'session_title') return 'title';
+  if (!req.toolNames.length && req.system.startsWith('You predict the next line the USER will type into their coding agent.')) return 'suggestion';
+  return undefined;
+}
+
 function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
+  const grok = grokAuxiliaryKind(req);
+  if (grok === 'suggestion') return replyText('NONE');
+  if (grok === 'title') return replyToolCall([{ id: `title_${req.id}`, name: 'session_title', arguments: { title: 'Compat session' } }]);
   if (!req.toolNames.length && req.lastUserText.startsWith('<first_message>')
     && req.lastUserText.endsWith('Reply with only the session title for the message above.')) return replyText('Compat session');
   const sys = req.system;

@@ -11,6 +11,7 @@ import { redactSensitiveText } from '../../auxiliary/gateway.js';
 import { ActivityLedger, withActivity } from '../../journal/activity.js';
 import { firstHumanMessage, firstMessageTitlePatch, providerTitlePatch } from '../../session-title.js';
 import { childHasExited, waitForExit } from '../shared/child-process.js';
+import { stopProcessGroup } from '../shared/codex-app-server.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, NativeDispatchBinding } from '../types.js';
 import { droidUserEventId, projectDroidMessage, projectDroidTurnEnd, type DroidAttachmentInfo } from './events.js';
 import { findDroidTranscript, readDroidSessionSettings, readDroidTranscript, type DroidTranscript } from './history.js';
@@ -336,7 +337,7 @@ export class DroidRuntime {
     return result;
   }
 
-  async dispose(sessionId: string): Promise<void> {
+  async dispose(sessionId: string, forced = false): Promise<void> {
     const state = this.conversations.get(sessionId);
     if (!state) return;
     this.conversations.delete(sessionId);
@@ -347,7 +348,7 @@ export class DroidRuntime {
     state.subagentTimer = undefined;
     state.listeners.clear();
     state.wakers.clear();
-    if (state.proc) await this.stop(state, state.proc);
+    if (state.proc) await this.stop(state, state.proc, forced);
   }
 
   async close(): Promise<void> {
@@ -474,7 +475,7 @@ export class DroidRuntime {
         throw error;
       }
     }
-    const child = spawnDroid(state.profile, cwd, settingsFile);
+    const child = spawnDroid(state.profile, cwd, settingsFile, process.platform !== 'win32');
     const eventHost = this.eventHost();
     const proc: DroidProcess = {
       child,
@@ -652,12 +653,16 @@ export class DroidRuntime {
       .catch(() => undefined);
   }
 
-  private stop(state: DroidConversation, proc: DroidProcess): Promise<void> {
+  private stop(state: DroidConversation, proc: DroidProcess, forced = false): Promise<void> {
     return proc.stopTask ??= (async () => {
       try {
         if (proc.exited) return;
         proc.stopping = true;
         for (const pending of state.pending.splice(0)) pending.resolve(cancelResult(pending));
+        if (forced && process.platform !== 'win32' && proc.child.pid) {
+          await stopProcessGroup(proc.child.pid);
+          return;
+        }
         await proc.rpc.request('droid.close_session', {}, { timeoutMs: 2_000 }).catch(() => undefined);
         proc.child.stdin?.end();
         if (await waitForExit(proc.child, 2_000)) return;

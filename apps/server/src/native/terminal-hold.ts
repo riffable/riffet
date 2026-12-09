@@ -68,7 +68,7 @@ export class TerminalHolds {
       const token = randomBytes(24).toString('base64url');
       const updated = this.deps.store.transaction(() => {
         this.deps.store.setSetting(SECRET_PREFIX + sessionId, { token } satisfies HoldSecret);
-        return this.deps.store.updateSession(sessionId, { terminalHold: { since: new Date().toISOString() } });
+        return this.publish(sessionId, { since: new Date().toISOString() });
       });
       this.follow(updated);
       this.schedule();
@@ -110,7 +110,7 @@ export class TerminalHolds {
       if (!startedAt || !processAlive(pid)) throw new AppError('INVALID_PID', 'No such process', 409);
       return this.deps.store.transaction(() => {
         this.deps.store.setSetting(SECRET_PREFIX + sessionId, { ...secret, startedAt } satisfies HoldSecret);
-        return this.deps.store.updateSession(sessionId, { terminalHold: { ...session.terminalHold!, pid } });
+        return this.publish(sessionId, { ...session.terminalHold!, pid });
       });
     });
   }
@@ -119,9 +119,10 @@ export class TerminalHolds {
    * Ends the hold. A terminal CLI still running, or one `riffet resume` is still starting, ends it only
    * with `force`: otherwise there would be a second writer. `force` stops that exact process.
    */
-  async release(sessionId: string, options: { force?: boolean } = {}): Promise<Session> {
+  async release(sessionId: string, options: { force?: boolean; verify?: (session: Session) => void } = {}): Promise<Session> {
     return this.deps.runtime.withSession(sessionId, async () => {
       const session = this.deps.store.getSession(sessionId);
+      options.verify?.(session);
       const hold = session.terminalHold;
       if (!hold) return session;
       if (await this.occupied(session)) {
@@ -163,8 +164,14 @@ export class TerminalHolds {
     this.unfollow(sessionId);
     return this.deps.store.transaction(() => {
       this.deps.store.deleteSetting(SECRET_PREFIX + sessionId);
-      return this.deps.store.updateSession(sessionId, { terminalHold: undefined });
+      return this.publish(sessionId, undefined);
     });
+  }
+
+  private publish(sessionId: string, terminalHold: Session['terminalHold']): Session {
+    const session = this.deps.store.updateSession(sessionId, { terminalHold });
+    this.deps.store.appendEvent(sessionId, 'session', { session });
+    return session;
   }
 
   private unfollow(sessionId: string): void {

@@ -185,10 +185,13 @@ function useLeavingRows(runs: Run[]): { run: Run; leaving: boolean }[] {
   return rows;
 }
 
-export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
+export function QueueDock({ runs, running, offline, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendNow, onSteer, steerDisabled, onEdit, onRemove, inboxActions, steerUnlisted, sendUnlisted }: {
   runs: Run[];
   running: boolean;
   offline?: boolean;
+  waitingForConfig?: boolean;
+  /** The run named by the blockage; null means no queued run is held by it. */
+  configWaitRunId?: string | null;
   /** An earlier message whose delivery is unconfirmed holds the queue; it is settled on that message. */
   unconfirmed?: boolean;
   /** Scroll to that message, where it is checked. */
@@ -227,8 +230,8 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
     const attachments = run.native?.input.attachmentIds.slice(0, 3) ?? [];
     const listed = inboxActions?.get(run.id);
     // A listed action is the server's decision, so the local phase guess does not disable it.
-    const steerOn = offersQueueAction(listed, 'steer', steerUnlisted ?? Boolean(onSteer));
-    const sendOn = offersQueueAction(listed, 'send_now', sendUnlisted ?? Boolean(onSendNow));
+    const steerOn = !waitingForConfig && offersQueueAction(listed, 'steer', steerUnlisted ?? Boolean(onSteer));
+    const sendOn = !waitingForConfig && offersQueueAction(listed, 'send_now', sendUnlisted ?? Boolean(onSendNow));
     const serverSteer = Boolean(listed?.includes('steer'));
     const serverSend = Boolean(listed?.includes('send_now'));
     const steerLocked = blocked || Boolean(steerDisabled) || (serverSteer ? false : !running);
@@ -246,6 +249,7 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
           </span>}
           <div className="min-w-0 flex-1">
             <span className="block text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
+            {waitingForConfig && (configWaitRunId === undefined || configWaitRunId === run.id) && <span className="block text-xs text-fg-3"><Trans>等待新设置生效后发送</Trans></span>}
             {steerFellBack(run) && <span role="status" className="block text-2xs text-fg-3"><Trans>改为下一条消息</Trans></span>}
           </div>
         </div>
@@ -277,7 +281,9 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
       <Collapse open={expandable}>
         <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={cn('flex h-11 w-full items-center gap-2 px-1 text-left md:h-8', !expandable && queueExit)}>
           <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg"><Trans>{count ?? runs.length} 条排队消息</Trans></span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg"><Trans>{count ?? runs.length} 条排队消息</Trans>
+            {waitingForConfig && configWaitRunId !== null && expandable && !open && <span className="block text-xs font-normal text-fg-3"><Trans>等待新设置生效后发送</Trans></span>}
+          </span>
           <IconChevronDown className={cn('size-3.5 shrink-0 text-fg-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)]', open && 'rotate-180')} />
         </button>
       </Collapse>
@@ -292,7 +298,7 @@ export function QueueDock({ runs, running, offline, unconfirmed, onRevealUnconfi
 }
 
 /** Everything rendered above the composer card, in dock order: the goal, the todos, then the queue. */
-export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
+export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, blockageNotice, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
   /** The session's side column lists the goal and todos whenever it is on screen, so these stand down then. */
   planInAside?: boolean;
   goal?: SessionGoal;
@@ -300,6 +306,10 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   runs?: Run[];
   running: boolean;
   offline?: boolean;
+  blockageNotice?: ReactNode;
+  waitingForConfig?: boolean;
+  /** The run named by the blockage; null means no queued run is held by it. */
+  configWaitRunId?: string | null;
   unconfirmed?: boolean;
   onRevealUnconfirmed?: () => void;
   pending?: (runId: string) => boolean;
@@ -333,12 +343,15 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   const queueRef = useCallback((element: HTMLDivElement | null) => onQueueShown?.(Boolean(element)), [onQueueShown]);
   // Each card carries the space below it, so the space leaves with the card instead of after it.
   return (
+    <>
+    {blockageNotice && <div className="pb-1.5">{blockageNotice}</div>}
     <div className="flex max-h-[min(calc(var(--app-height,100dvh)*0.22),180px)] flex-col overflow-y-auto md:max-h-none md:overflow-visible">
       {plans && <div className="empty:hidden [&>*]:mb-1.5">{plans}</div>}
       <Collapse open={Boolean(showGoal)}>{heldGoal && <div className="pb-1.5"><GoalDock goal={heldGoal} /></div>}</Collapse>
       <Collapse open={Boolean(showTodos)}>{heldTodos && <div className="pb-1.5"><TodoDock entries={heldTodos} running={running} /></div>}</Collapse>
       <Collapse open={Boolean(followUps)}>{heldFollowUps && <div className="pb-1.5">{heldFollowUps}</div>}</Collapse>
-      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={onSendQueuedNow} onSteer={onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
+      <Collapse open={queue.length > 0}>{heldQueue && <div ref={queueRef} className={cn(!queue.length && queueExit)} inert={!queue.length}><QueueDock runs={queue.length ? queue : heldQueue} running={running} offline={offline} waitingForConfig={waitingForConfig} configWaitRunId={configWaitRunId} unconfirmed={unconfirmed} onRevealUnconfirmed={onRevealUnconfirmed} pending={pending} onSendNow={waitingForConfig ? undefined : onSendQueuedNow} onSteer={waitingForConfig ? undefined : onSteerQueued} steerDisabled={steerDisabled} onEdit={onEditQueued} onRemove={onRemoveQueued} inboxActions={inboxActions} steerUnlisted={steerUnlisted} sendUnlisted={sendUnlisted} /></div>}</Collapse>
     </div>
+    </>
   );
 });

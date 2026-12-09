@@ -102,6 +102,10 @@ msgstr "Interrupt process (SIGINT)"
 msgid "交接会话…"
 msgstr "Hand off conversation…"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "交还给工作台"
+msgstr "Return to the workbench"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "从预设新建终端"
 msgstr "New terminal from profile"
@@ -123,10 +127,15 @@ msgstr "Sends Ctrl+C to the terminal. The agent CLI stops the current task and m
 msgid "会话已归档"
 msgstr "Session archived"
 
+#: src/app/terminal/useNativeSessionActions.ts
+msgid "会话状态已变化，操作未执行"
+msgstr "The conversation changed before this action could run"
+
 #: src/app/terminal/nativeSessionViews.tsx
 msgid "会话视图"
 msgstr "Session views"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "停止中"
 msgstr "Stopping"
@@ -134,6 +143,10 @@ msgstr "Stopping"
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "停止任务"
 msgstr "Stop task"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "先用原设置"
+msgstr "Keep current settings"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "关闭{label}"
@@ -319,6 +332,7 @@ msgstr "Resume session"
 msgid "打开"
 msgstr "Open"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "打开终端"
@@ -346,6 +360,43 @@ msgstr "Collapse terminal"
 msgid "新建终端"
 msgstr "New terminal"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在 Agent 启动后生效"
+msgstr "New settings take effect after the agent starts"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在后台任务结束后生效"
+msgstr "New settings take effect after background tasks finish"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在当前交互完成后生效"
+msgstr "New settings take effect after the current interaction"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在当前操作结束后生效"
+msgstr "New settings take effect after the current operation"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在本回合结束后生效"
+msgstr "New settings take effect after this turn"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置尚未生效"
+msgstr "New settings are pending"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置等待终端输入就绪"
+msgstr "New settings are waiting for the terminal prompt"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置等待终端重新连接"
+msgstr "New settings are waiting for the terminal to reconnect"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置随下一条消息生效"
+msgstr "New settings take effect with the next message"
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "新配置将在后端重启后生效"
 msgstr "New settings take effect after the backend restarts"
@@ -381,6 +432,10 @@ msgstr "Couldn't rewind the code"
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
 msgstr "Couldn't update skills & tools"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "无法确认上一条消息已停止"
+msgstr "Couldn't confirm the last message stopped"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "无法粘贴附件"
@@ -431,6 +486,10 @@ msgstr "Find"
 msgid "查找内容"
 msgstr "Search term"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "检查状态"
+msgstr "Check status"
+
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "正则表达式"
 msgstr "Use regular expression"
@@ -475,6 +534,10 @@ msgstr "No models available"
 msgid "没有运行中的终端"
 msgstr "No running terminals"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "消息暂时无法发送"
+msgstr "The message can’t be sent yet"
+
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr "Handed off from {parentAgentLabel}"
@@ -483,9 +546,17 @@ msgstr "Handed off from {parentAgentLabel}"
 msgid "空格"
 msgstr "Space"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待上一条消息结束"
+msgstr "Waiting for the last message to finish"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待交互"
 msgstr "Waiting for interaction"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待会话进程确认停止"
+msgstr "Waiting for the session process to confirm it stopped"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgctxt "terminal-awaiting-confirmation"
@@ -521,9 +592,37 @@ msgstr "The terminal is reconnecting; try again in a moment."
 msgid "终端运行在服务器，关闭浏览器后仍会保留。"
 msgstr "Terminals run on the server and stay open after you close the browser."
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端进程退出后才能交还会话"
+msgstr "The session can return after the terminal process exits"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端里有未发送的草稿，新设置尚未生效"
+msgstr "An unsent terminal draft is holding up the new settings"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端里的后台任务状态尚未确认"
+msgstr "Background tasks in the terminal need to be checked"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "终端面板"
 msgstr "Terminal panel"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束会话进程"
+msgstr "End session process"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束会话进程？"
+msgstr "End the session process?"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换"
+msgstr "End background tasks and switch"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换？"
+msgstr "End background tasks and switch?"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "继续发送 {count} 条消息"
@@ -595,6 +694,10 @@ msgstr "Back to chat"
 msgid "还原"
 msgstr "Revert"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "这会结束该会话 CLI 内的后台任务和子 Agent"
+msgstr "This ends background tasks and subagents in this session’s CLI"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "连接中"
@@ -624,6 +727,15 @@ msgstr "Select model"
 msgid "释放控制权"
 msgstr "Release control"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务"
+msgstr "Restarting ends all background tasks in this terminal"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务，已识别 {count} 个"
+msgstr "Restarting ends all background tasks in this terminal ({count} identified)"
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用"

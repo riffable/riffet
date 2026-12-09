@@ -4,8 +4,9 @@ import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
-import type { CursorLive } from './live.js';
+import { cursorLiveTurnIs, type CursorLive } from './live.js';
 import { cursorComposerEmpty, inspectCursorSurface } from './screen.js';
+import { restoredDraftMatches } from './input-delivery.js';
 import type { Transcript } from './transcript.js';
 import { cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
 import type { NativeTurnObserver } from './turn-observer.js';
@@ -91,14 +92,24 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     if (configBoot) context.configs.endBoot(session.id);
   }
   const effectiveFooter = configBoot && !readyFooter ? false : footer;
-  const effectiveParsedPhase = configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
+  const turnId = watch.chat?.turnId();
+  const turnRun = nativeSessionId && turnId
+    ? context.port.runsOfTurn(session.id, nativeSessionId, turnId).find(run => !run.intent) : undefined;
+  // A request can paint its error and restore the prompt before the store publishes the new root.
+  // The exact restored input identifies the error even if its text is the same as on the last turn.
+  const submitted = turnRun?.renderedText;
+  const restored = cliError && frame && submitted && watch.chat === chat ? inspectCursorSurface(frame) : undefined;
+  const ownedError = restored && submitted && restoredDraftMatches(restored, submitted) ? cliError : undefined;
+  const effectiveParsedPhase = ownedError ? 'idle'
+    : configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
   if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();
   if (cliError !== watch.cliError?.text) watch.cliError = cliError
     ? { text: cliError, paneBusyAt: watch.paneBusyAt, chatId: chat?.chatId, turn: screenTurn } : undefined;
   const error = watch.cliError;
-  const currentError = error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
-    && error.turn === (watch.chat?.turnId() ?? watch.chat?.rootId) ? error.text : undefined;
-  const turnId = watch.chat?.turnId();
+  const currentError = ownedError ?? (error?.paneBusyAt === watch.paneBusyAt && error.chatId === watch.chat?.chatId
+    && error.turn === (watch.chat?.turnId() ?? watch.chat?.rootId) ? error.text : undefined);
+  if (currentError && turnId && liveStep && cursorLiveTurnIs(liveStep, turnId)
+    && turnRun?.state === 'failed' && turnRun.stage === 'provider_failed') context.turns.noteStopped(session.id, liveStep.step);
   const outcomeKnown = Boolean(effectiveParsedPhase === 'idle' && turnId && nativeSessionId && watch.chat?.chatId === nativeSessionId
     && context.observer()?.recordedOutcome?.(session.id, { nativeSessionId, turnId }));
   // A stop already confirmed this pane idle. The step file it left unsealed is not a hidden turn.
@@ -119,7 +130,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
     : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
   const explained = Boolean(interaction || login || feedback || subview);
-  const unresolved = reading.foreground === 'unknown' && !explained;
+  const unresolved = reading.foreground === 'unknown' && !explained && !ownedError;
   // Only a tracked config relaunch has the longer startup deadline. A terminal mode that
   // intercepts keys still uses the shared deadline while the relaunched CLI is coming up.
   const monitorUnknown = unresolved && (!(configBoot && booting)
@@ -145,7 +156,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     }
   }
   if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
-  else if (currentError && phase === 'idle') {
+  else if (currentError && phase === 'idle' && !turnRun) {
     // A model outside the plan fails the same way again until the model changes.
     const next = MODEL_NOT_IN_PLAN.test(currentError) ? '换一个可用的模型后，发送「继续」可以让它接着做。' : '发送「继续」可以让它接着做。';
     startupNotice = `Cursor CLI 报错，上一轮已中断：${currentError.replace(/[.。]\s*$/, '')}。${next}`;
@@ -180,7 +191,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     dispatchHold,
     notice: startupNotice,
     noticeLevel: startupNoticeLevel,
-    ...(idle ? { idlePane: { terminalId: info.id, error: currentError, outcomeKnown } } : {}),
+    ...(idle ? { idlePane: { terminalId: info.id, epoch: info.epoch, error: currentError, outcomeKnown } } : {}),
     observedApproval: adoptableApproval(effectiveFooter, parsed.permission),
   };
 }

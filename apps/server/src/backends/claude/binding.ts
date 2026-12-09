@@ -173,7 +173,7 @@ export class ClaudeTerminalBinding {
    * dev server started in the background never ends by itself); the main turn and a dialog still hold it, and
    * what stops it is the caller's to report.
    */
-  async applyPendingConfig(now = false, expectedEpoch?: number): Promise<void> {
+  async applyPendingConfig(now = false, expectedEpoch?: number, confirmBackground?: () => boolean): Promise<void> {
     if (this.deps.disposed() || this.configuring || this.startTask || (!now && (Date.now() < this.configSettlesAt || !this.deps.idleForRelaunch()))
       || !this.deps.host.getSession(this.deps.session().id).configPending) return;
     this.configuring = true;
@@ -182,7 +182,7 @@ export class ClaudeTerminalBinding {
         const current = this.deps.host.getSession(this.deps.session().id);
         if (this.deps.disposed() || current.archivedAt || !current.configPending) return;
         if (!now && !this.deps.idleForRelaunch()) return;
-        const opened = this.started || now ? await this.reconfigure(current, this.profile, now, expectedEpoch) : await this.start();
+        const opened = this.started || now ? await this.reconfigure(current, this.profile, now, expectedEpoch, confirmBackground) : await this.start();
         if (this.deps.disposed()) return;
         // A pick that landed while this relaunch ran is still waiting for one of its own.
         const latest = this.deps.host.getSession(current.id);
@@ -487,7 +487,7 @@ export class ClaudeTerminalBinding {
   /** The profile the next launch uses; a CLI already running keeps its own until it is relaunched. */
   useProfile(profile: NativeBackendProfileConfig): void { this.profile = profile; }
 
-  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false, expectedEpoch?: number): Promise<{ nativeSessionId: string; terminalId?: string }> {
+  async reconfigure(next: Session, profile: NativeBackendProfileConfig = this.profile, endingBackground = false, expectedEpoch?: number, confirmBackground?: () => boolean): Promise<{ nativeSessionId: string; terminalId?: string }> {
     if (this.deps.disposed()) throw new AppError('CLAUDE_RUNTIME_DISPOSED', 'Claude runtime has been closed', 503);
     // A repeated selection is harmless even while work runs. Compare the applied launch settings,
     // not just the record: the latter can already contain a switch waiting for this turn to end.
@@ -496,6 +496,9 @@ export class ClaudeTerminalBinding {
     }
     await validateModelSelection(profile, selectedModel(next, profile));
     if (this.terminalId && !this.terminalExited) await this.verifyRelaunch(next, this.terminalId, endingBackground, expectedEpoch);
+    if (confirmBackground && !confirmBackground()) {
+      throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'Background tasks changed; review them before switching', 409);
+    }
     this.profile = profile;
     if (this.terminalId) {
       const terminalId = this.terminalId;

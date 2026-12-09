@@ -59,6 +59,27 @@ export interface NativeStopState {
   replacementRunId?: string;
 }
 
+export const SESSION_BLOCKAGE_REASON = {
+  pendingConfig: 'config_pending',
+  sendWaitingForConfig: 'send_waiting_for_config',
+  stopWaitingForCli: 'stop_waiting_for_cli',
+  stopReleaseUnconfirmed: 'stop_release_unconfirmed',
+  stopHeldByTerminal: 'stop_held_by_terminal',
+} as const;
+
+/** The current reason a session operation is waiting. Unbounded waits must offer an action. */
+export interface SessionBlockage {
+  id: string;
+  operation: 'send' | 'stop' | 'reconfigure' | 'release_input';
+  /** See `SESSION_BLOCKAGE_REASON`. Readers can receive further codes. */
+  reason: string;
+  since: string;
+  deadline?: string;
+  target?: { runId?: string; stopRequestId?: string; configRevision?: string; nativeTurnId?: string };
+  context?: Record<string, string | number>;
+  actions: { kind: string; token: string }[];
+}
+
 export interface SessionControlSnapshot {
   /** Monotonic per stream. Clients drop a frame whose revision went backwards. */
   revision: number;
@@ -72,6 +93,8 @@ export interface SessionControlSnapshot {
   inbox: readonly InboxEntry[];
   /** Why the queue is held. The same value `NativeDispatcher.queue` reports. */
   held?: NativeQueue['held'];
+  /** Absent on older servers and unmigrated backends. `null` clears a previous blockage. */
+  blockage?: SessionBlockage | null;
   capabilities: {
     canStop: boolean;
     canSteer: boolean;

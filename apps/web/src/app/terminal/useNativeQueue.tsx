@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { t } from '@lingui/core/macro';
-import type { Attachment, Automation, Run, Session } from '@contracts';
+import type { AssistantRunSummary, Attachment, Automation, NativeBackendCapabilities, Run, Session, SessionGoal } from '@contracts';
 import { api, HttpError, isSessionReference, restoreContext, type PromptContextReference } from '@/lib/api';
 import { sessionBackend } from '@/lib/backends';
 import { FollowUpList, scheduleFollowUp, useSessionFollowUps } from '../automations/SendLater';
+import { ComposerDock } from '../session/ComposerDock';
+import { MemberRunReportsDock } from '../session/MemberBackgroundRuns';
+import { PlanDock } from '../work-items/PlanDock';
+import { inboxActionsByRun } from './nativeSessionState';
+import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { ComposerProps } from '../session/Composer';
 import type { PendingUpload } from '../session/composerAttachmentIntake';
 import type { useSessionSync } from '../session/useSessionSync';
@@ -124,4 +129,102 @@ export function useFollowUpDock({ sessionId, archived, held, serverOffline, send
     return ok;
   }, [sessionId, followUps.refresh, serverOffline, sendDisabledReason, onError]);
   return { followUpList, sendLater };
+}
+
+/** Composes the native session queue and dispatches its actions against the latest session sync. */
+export function useNativeQueueDock({
+  session, native, queuedRuns, starting, switching, goal, todoEntries, working, serverOffline, sendDisabledReason,
+  assistant, planInAside, memberRuns, blockageNotice, waitingForConfig, configWaitRunId, findSession, onOpenSession, onError, recipientAlive, onRestoreDraft,
+  transcriptScrollRef, backendCapabilities,
+}: {
+  session: Session;
+  native: NativeSync;
+  queuedRuns: Run[];
+  starting: boolean;
+  switching: boolean;
+  goal?: SessionGoal;
+  todoEntries?: Record<string, unknown>[];
+  working: boolean;
+  serverOffline: boolean;
+  sendDisabledReason: string;
+  assistant: boolean;
+  planInAside: boolean;
+  memberRuns: readonly AssistantRunSummary[];
+  blockageNotice?: ReactNode;
+  waitingForConfig: boolean;
+  configWaitRunId?: string | null;
+  findSession?: (id: string) => Session | undefined;
+  onOpenSession?: (id: string) => void;
+  onError: (message: string) => void;
+  recipientAlive: RefObject<boolean>;
+  onRestoreDraft: (draft: RestoreDraft) => void;
+  transcriptScrollRef: RefObject<TranscriptScrollHandle | null>;
+  backendCapabilities?: NativeBackendCapabilities;
+}) {
+  const { phase, requiredAction, connection } = native.status;
+  const connectionState = connection?.state;
+  const awaitingRequiredAction = phase === 'attention' && Boolean(requiredAction);
+  const archived = Boolean(session.archivedAt);
+  const held = Boolean(session.terminalHold);
+  const { handingBack, dockRuns, sendQueuedNowById, steerQueuedById, editQueued, removeQueued } = useQueuedRunControls({
+    native, queuedRuns, recipientAlive, onRestoreDraft,
+  });
+  const { sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer } = native;
+  const queuedPending = useCallback((runId: string) => archived || !native.connected || Boolean(!awaitingRequiredAction && connectionState && connectionState !== 'connected') || starting || sending || interrupting || hasUnknownSubmission || runActionIds.has(runId) || hasPendingQueuedSteer(runId) || handingBack?.run.id === runId,
+    [archived, native.connected, awaitingRequiredAction, connectionState, starting, sending, interrupting, hasUnknownSubmission, runActionIds, hasPendingQueuedSteer, handingBack]);
+  const steerDisabled = !native.connected || Boolean(connectionState && connectionState !== 'connected') || switching
+    || (native.control ? !native.control.activeTurn?.canSteer || native.hasUncertainSubmission
+      : phase !== 'busy' || Boolean(native.status.interaction) || native.hasUncertainSubmission);
+  const inboxActions = useMemo(() => inboxActionsByRun(native.control, native.runs), [native.control, native.runs]);
+  const canSteerQueued = native.control
+    ? native.control.capabilities.canSteer && Boolean(native.control.activeTurn?.canSteer)
+    : Boolean(backendCapabilities?.supportsSteer && native.status.activeTurn);
+  const canSendQueuedNow = native.control
+    ? native.control.capabilities.canSendNow
+    : Boolean(backendCapabilities?.supportsTargetedStop);
+  const heldQueue = native.control ? native.control.held : native.status.queue?.held;
+  const blockage = native.control?.blockage;
+  const queueUnconfirmed = heldQueue?.reason === 'unconfirmed'
+    && !(blockage?.operation === 'release_input' && blockage.target?.runId === heldQueue.runId);
+  const unconfirmedRunId = queueUnconfirmed ? heldQueue?.runId : undefined;
+  const revealUnconfirmed = useCallback(() => { if (unconfirmedRunId) transcriptScrollRef.current?.revealRun(unconfirmedRunId); }, [unconfirmedRunId, transcriptScrollRef]);
+  /** The queue card is on screen, closing included: the composer card keeps its seam until the card has gone. */
+  const [queueShown, setQueueShown] = useState(false);
+  const { followUpList, sendLater } = useFollowUpDock({
+    sessionId: session.id, archived, held, serverOffline, sendDisabledReason, findSession, recipientAlive, onRestoreDraft, onError,
+  });
+  const planDockEnabled = assistant || Boolean(session.agentMemberId);
+  const dock = useMemo(() => (
+    <ComposerDock
+      planInAside={planInAside}
+      goal={goal}
+      todos={todoEntries}
+      runs={dockRuns}
+      running={working}
+      offline={serverOffline}
+      blockageNotice={blockageNotice}
+      waitingForConfig={waitingForConfig}
+      configWaitRunId={configWaitRunId}
+      unconfirmed={queueUnconfirmed}
+      onRevealUnconfirmed={unconfirmedRunId ? revealUnconfirmed : undefined}
+      pending={queuedPending}
+      onSteerQueued={inboxActions || canSteerQueued ? steerQueuedById : undefined}
+      steerDisabled={steerDisabled}
+      steerUnlisted={inboxActions ? canSteerQueued : undefined}
+      onSendQueuedNow={inboxActions || canSendQueuedNow ? sendQueuedNowById : undefined}
+      sendUnlisted={inboxActions ? canSendQueuedNow : undefined}
+      inboxActions={inboxActions}
+      onEditQueued={editQueued}
+      onRemoveQueued={removeQueued}
+      onQueueShown={setQueueShown}
+      followUps={followUpList}
+      plans={(planDockEnabled || memberRuns.length > 0) ? (
+        <div className="flex flex-col gap-2 empty:hidden">
+          {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
+          {planDockEnabled && <PlanDock sessionId={session.id} />}
+        </div>
+      ) : undefined}
+    />
+    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, planInAside, goal, todoEntries, dockRuns, working, serverOffline, blockageNotice, waitingForConfig, configWaitRunId, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
+  return { dock, queueShown, sendLater };
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AppError } from '../../errors.js';
 import { recordCompatSignal } from '../../compat-signals.js';
 import type { NativeActivity, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeModelFallback, NativeRuntimeActionRequest, NativeRuntimeControl, NativeStatus, NativeTurnTarget, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
+import { APPLY_CONFIG_ACTION } from '../../../../../packages/contracts/src/native.js';
 import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { isVerifiedCliVersion, type CliVersionRange } from '../shared/cli-version.js';
@@ -30,7 +31,8 @@ import { ClaudeTranscriptReads } from './transcript-reads.js';
 import { ClaudeScreenWatch } from './screen-watch.js';
 import { ClaudeHookRoutes } from './hook-routes.js';
 import { ClaudeSurfaceReader } from './surface.js';
-import { admit } from './admission.js';
+import { admit, type AdmissionRejection } from './admission.js';
+import { relaunchControl } from './config-control.js';
 import { ClaudeSurfaceObservation } from './surface-observation.js';
 
 export { QUICK_EXIT_MS, QUICK_EXIT_LIMIT } from './launch-guard.js';
@@ -44,15 +46,12 @@ const SCREEN_CONVERGENCE_VERSIONS: CliVersionRange = { minimum: '2.1.302', teste
  */
 const TURN_SILENCE_MS = 30 * 60_000;
 const TURN_SILENCE_NOTICE = 'Claude Code has shown no activity; check the terminal.';
-/** The runtime action that applies a picked setting at once, ending the background work its relaunch waits on. */
-const APPLY_CONFIG_ACTION = 'apply-config';
 const STARTUP_FAILED_MESSAGE = 'Claude Code startup timed out; check the terminal.';
 const QUEUED_DRAFT_NOTICE = 'Messages are queued until you clear or submit the draft in the Claude Code terminal.';
 const QUEUED_SURFACE_NOTICE = 'Messages are queued until the Claude Code input prompt is ready.';
 /** The SurfaceTracker's 2 s prose settlement window plus one screen poll. */
 const QUEUED_SURFACE_GRACE_MS = 2_750;
 const QUEUED_TERMINAL_NOTICE = 'Open the Claude Code terminal to let queued messages continue.';
-const CONFIG_BACKGROUND_NOTICE = 'Check the Claude Code terminal for background tasks before applying the new settings.';
 const SURFACE_TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } satisfies NonNullable<NativeStatus['requiredAction']>;
 
 export class ClaudeSessionRuntime {
@@ -434,34 +433,34 @@ export class ClaudeSessionRuntime {
     return decision.defer ? undefined : null;
   }
 
-  /**
-   * A picked setting whose relaunch only background work holds back: the reader is told, and offered to apply it
-   * now. Messages queued meanwhile wait for the relaunch (`native/lane.ts#admission`), so without this a background
-   * task that never ends (a dev server) would hold them with nothing on screen saying why.
-   */
-  private relaunchControl(): NativeRuntimeControl | undefined {
-    let config: Session;
-    try { config = this.host.getSession(this.session.id); } catch { return undefined; }
-    if (!config.configPending) return undefined;
+  private relaunchControl(config: Session, reason: AdmissionRejection['reason']) {
+    const canEnd = reason === 'live_background_work' && this.relaunchAdmission(true).allow;
+    const surface = this.surfaceObservation.boundSurface();
+    return relaunchControl({
+      reason, canEnd, tasks: canEnd ? this.controlState().background : [],
+      terminalId: this.binding.terminalId, epoch: surface?.epoch, revision: config.configRevision,
+      needsTerminal: reason === 'background_unknown' || reason === 'composer_draft' || reason === 'surface_unknown' && Boolean(surface?.escalationReady),
+    });
+  }
+
+  configWait(config: Session) {
     const decision = this.relaunchAdmission();
-    if (decision.allow || decision.reason !== 'live_background_work') return undefined;
-    return {
-      owner: backendId, revision: `${APPLY_CONFIG_ACTION}:${this.binding.terminalId ?? ''}:${this.surfaceObservation.boundSurface()?.epoch ?? ''}:${config.configRevision ?? 0}`,
-      notice: {
-        tone: 'neutral',
-        label: { 'zh-Hans': '新设置在后台任务结束后生效', en: 'New settings apply once background tasks finish' },
-        action: { id: APPLY_CONFIG_ACTION, label: { 'zh-Hans': '结束后台任务并应用', en: 'End background tasks and apply' } },
-      },
-    };
+    return !this.isLive() || decision.allow ? undefined : this.relaunchControl(config, decision.reason).wait;
   }
 
   async runtimeAction(request: NativeRuntimeActionRequest): Promise<void> {
     await this.host.withSessionLock(this.session.id, async () => {
-      const control = this.relaunchControl();
-      if (request.action !== APPLY_CONFIG_ACTION || !control || request.revision !== control.revision) {
+      const stillCurrent = () => {
+        const session = this.host.getSession(this.session.id);
+        const decision = this.relaunchAdmission();
+        if (session.archivedAt || session.terminalHold || !session.configPending || decision.allow || decision.reason !== 'live_background_work') return false;
+        const { legacy: control } = this.relaunchControl(session, decision.reason);
+        return control.notice?.action?.id === request.action && request.revision === control.revision;
+      };
+      if (request.action !== APPLY_CONFIG_ACTION || !stillCurrent()) {
         throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The new settings were already applied or can no longer be applied this way', 409);
       }
-      try { await this.binding.applyPendingConfig(true, this.surfaceObservation.boundSurface()?.epoch); }
+      try { await this.binding.applyPendingConfig(true, this.surfaceObservation.boundSurface()?.epoch, stillCurrent); }
       finally { this.setStatus({ ...this.current }); }
     });
   }
@@ -586,16 +585,17 @@ export class ClaudeSessionRuntime {
     if (staleTurnNotice) this.turnNotice = undefined;
     let notice = (requestedNotice === TURN_SILENCE_NOTICE && !this.silenceNoticed) || staleTurnNotice
       || requestedNotice === QUEUED_DRAFT_NOTICE || requestedNotice === QUEUED_SURFACE_NOTICE
-      || requestedNotice === QUEUED_TERMINAL_NOTICE || requestedNotice === CONFIG_BACKGROUND_NOTICE ? undefined : requestedNotice;
+      || requestedNotice === QUEUED_TERMINAL_NOTICE ? undefined : requestedNotice;
     let noticeLevel = notice === undefined ? undefined : requestedLevel;
     const activeTurnId = this.activeTurnId(phase);
-    const runtimeControl = this.relaunchControl();
-    let configPending = false;
-    try { configPending = Boolean(this.host.getSession(this.session.id).configPending); } catch { /* Deleted session */ }
+    let config: Session | undefined;
+    try { config = this.host.getSession(this.session.id); } catch { /* Deleted session */ }
     const surface = this.surfaceObservation.boundSurface();
     const live = this.binding.isLive() && phase !== 'offline';
-    const configDecision = live && configPending ? this.relaunchAdmission() : undefined;
+    const configDecision = live && config?.configPending ? this.relaunchAdmission() : undefined;
     const configBlock = configDecision?.allow === false ? configDecision.reason : undefined;
+    const configControl = config && configBlock ? this.relaunchControl(config, configBlock) : undefined;
+    const runtimeControl = configControl?.legacy;
     const sendDecision = this.surfaceObservation.sendSurfaceAdmission(surface);
     const sendBlock = sendDecision.allow ? undefined : sendDecision.reason;
     const queued = live && (sendBlock === 'composer_draft' || sendBlock === 'surface_unknown') && this.hasQueuedRun();
@@ -603,10 +603,10 @@ export class ClaudeSessionRuntime {
       && (surface.draftKind === 'empty' || surface.draftKind === 'placeholder')
       && (surface.reason === 'ambiguous_status' || surface.reason === 'foreground_unknown')
       && surface.unknownSince !== undefined && Date.now() - surface.unknownSince < QUEUED_SURFACE_GRACE_MS;
-    const surfaceNotice = configBlock === 'background_unknown' ? CONFIG_BACKGROUND_NOTICE
-      : queued && surface?.escalationReady && sendBlock === 'surface_unknown' && !this.nativeTurnOpen() ? QUEUED_TERMINAL_NOTICE : undefined;
+    const configNeedsTerminal = configControl?.wait.needsTerminal;
+    const surfaceNotice = !runtimeControl && queued && surface?.escalationReady && sendBlock === 'surface_unknown' && !this.nativeTurnOpen() ? QUEUED_TERMINAL_NOTICE : undefined;
     const existingAction = requestedAction === SURFACE_TERMINAL_ACTION ? undefined : requestedAction;
-    const requiredAction = existingAction ?? (!interaction && surfaceNotice ? SURFACE_TERMINAL_ACTION : undefined);
+    const requiredAction = existingAction ?? (!interaction && (surfaceNotice || configNeedsTerminal) ? SURFACE_TERMINAL_ACTION : undefined);
     if (!notice && !interaction && !existingAction) {
       if (surfaceNotice) {
         notice = surfaceNotice;

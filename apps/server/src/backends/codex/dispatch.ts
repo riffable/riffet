@@ -312,6 +312,12 @@ export class CodexDispatch {
         && this.ctx.settings.approvalReadRevision === permissionObservation) {
         this.ctx.refreshStatus({ approval: undefined });
       }
+      if (!activeTurnId && this.ctx.flavor.id === 'codex') {
+        const session = this.ctx.host.getSession(this.ctx.sessionId);
+        if (session.configPending && session.backendProfileId === session.nativeRuntime?.profileId) {
+          this.ctx.log.emit({ type: 'session', session: this.ctx.host.updateSession(this.ctx.sessionId, { configPending: false }) });
+        }
+      }
       if (!activeTurnId && this.ctx.flavor.id === 'traex' && Object.hasOwn(params, 'approvalPolicy')) {
         if (this.ctx.host.getSession(this.ctx.sessionId).configPending) {
           this.ctx.log.emit({ type: 'session', session: this.ctx.host.updateSession(this.ctx.sessionId, { configPending: false }) });

@@ -1,4 +1,8 @@
 import { isAssistantBackend } from '../../../../packages/contracts/src/assistant-choice.js';
+import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
+import { SESSION_BLOCKAGE_REASON, type SessionBlockage } from '../../../../packages/contracts/src/control.js';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION } from '../../../../packages/contracts/src/native.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus, NativeStopRequest, NativeWorkbenchEvent, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
@@ -132,6 +136,7 @@ export class SessionActor {
   private lastStatusIdle = false;
   private checkRunStop?: () => void;
   private shuttingDown = false;
+  private configBlockageIdentity?: Pick<SessionBlockage, 'id' | 'since'>;
   private readonly traced: DispatchTrace | undefined;
   /** The phase last announced through `host.phaseChanged`. */
   private announcedPhase: SessionPhase = 'idle';
@@ -195,7 +200,8 @@ export class SessionActor {
       openDelivery: (run, armed) => this.openDelivery(run, armed),
       recoverDelivery: (runId, initial, options, error) => this.recoverDelivery(runId, initial, options, error),
       observeSnapshot: (id, result) => this.observeSnapshot(id, result),
-      confirmationMs: this.options.confirmationMs ?? INPUT_CONFIRMATION_MS,
+      confirmationMs: this.options.confirmationMs ?? SERVER_BUDGET.nativeStopBindMs,
+      clock: this.options.clock,
       watchRunStopProgress: check => {
         const unsubscribe = this.store.subscribe(sessionId, check);
         this.checkRunStop = check;
@@ -228,6 +234,105 @@ export class SessionActor {
 
   queue(status: NativeStatus): NativeQueue {
     return queueOf(this.admission(this.sessionId, this.store.listUnfinishedNativeRuns(this.sessionId), status));
+  }
+
+  get hasConfigBlockage(): boolean { return this.configBlockageIdentity !== undefined; }
+
+  inputReleaseBlockage(session: Session): SessionBlockage | null {
+    if (session.id !== this.sessionId || session.archivedAt || session.kind !== 'native') return null;
+    const hold = session.terminalHold;
+    const run = hold ? this.store.listRecentNativeRuns(session.id).find(run => run.native?.diagnostic?.code === 'SESSION_IN_TERMINAL'
+      && run.native.diagnostic.at >= hold.since)
+      : this.store.listUnfinishedNativeRuns(session.id).find(run => run.state === 'interrupted'
+        && run.native?.stage === 'stop_unconfirmed' && run.native.delivery === 'uncertain' && !run.native.queueReleasedAt);
+    const since = hold?.since ?? run?.native?.diagnostic?.at;
+    if (!since) return null;
+    const terminal = session.terminalId && this.store.findTerminal(session.terminalId);
+    const token = createHash('sha256').update(JSON.stringify([session.id, run?.id, since,
+      run?.native?.nativeTurnId, session.nativeSessionId, session.nativeRuntime, session.terminalId,
+      terminal ? terminal.epoch : undefined, hold?.since, hold?.pid])).digest('base64url');
+    const canRetire = !hold && run?.native && this.native.terminateRuntime && run.native.nativeSessionId === session.nativeSessionId
+      && (!run.native.terminalId || run.native.terminalId === session.terminalId
+        || this.store.findTerminal(run.native.terminalId)?.state === 'exited');
+    return {
+      id: `${session.id}:release-input:${hold?.since ?? run?.id}`, since, operation: 'release_input',
+      reason: hold ? SESSION_BLOCKAGE_REASON.stopHeldByTerminal : SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed,
+      ...(run ? { target: { runId: run.id, ...(run.native?.nativeTurnId ? { nativeTurnId: run.native.nativeTurnId } : {}) } } : {}),
+      actions: [{ kind: hold ? 'return-after-terminal-exit' : canRetire ? 'end-runtime' : 'check-status', token }],
+    };
+  }
+
+  assertInputReleaseAction(session: Session, runId: string | undefined, kind: string, token: string): SessionBlockage {
+    const blockage = this.inputReleaseBlockage(session);
+    if (!blockage || runId !== undefined && blockage.target?.runId !== runId
+      || !blockage.actions.some(action => action.kind === kind && action.token === token)) {
+      throw new AppError('NATIVE_INPUT_RELEASE_CHANGED', 'The conversation changed. Review the current release action.', 409);
+    }
+    return blockage;
+  }
+
+  async endRuntimeForRelease(runId: string, token: string): Promise<Run> {
+    if (this.worker || this.interrupting || this.recoveryActive) throw new AppError('NATIVE_RECOVERY_BUSY', 'Wait for the current action before releasing input', 409);
+    this.recoveryActive = true;
+    try {
+      return await this.runtime.withSession(this.sessionId, async () => {
+        const session = this.store.getSession(this.sessionId);
+        this.assertInputReleaseAction(session, runId, 'end-runtime', token);
+        if (this.host.workspaceReserved(session)) throw this.host.workspaceBusy();
+        await this.native.terminateRuntime!(session);
+        const run = this.store.getRun(runId);
+        const message = 'Riffet ended the CLI and released the input queue.';
+        const released = this.store.transaction(() => {
+          const released = this.store.transitionNativeRun(runId, [run.native!.delivery], {
+            queueReleasedAt: new Date().toISOString(),
+            diagnostic: { code: 'NATIVE_STOP_FORCED', message, at: new Date().toISOString() },
+            timings: { ...run.native?.timings, interruptedAt: run.native?.timings?.interruptedAt ?? now() },
+          }, { error: message, errorRef: undefined });
+          this.store.updateSession(session.id, { terminalId: undefined, nativeRuntime: undefined, state: 'idle' });
+          return released ?? run;
+        });
+        return released;
+      });
+    } finally {
+      this.recoveryActive = false;
+      this.host.phaseChanged?.(this.sessionId);
+      this.step();
+    }
+  }
+
+  configBlockage(session: Session, status: NativeStatus): SessionBlockage | null {
+    if (session.id !== this.sessionId || !session.configPending || session.archivedAt || session.terminalHold) {
+      this.configBlockageIdentity = undefined;
+      return null;
+    }
+    const configRevision = String(session.configRevision ?? 0);
+    const wait = this.native.configWait?.(session);
+    const actions: SessionBlockage['actions'] = [];
+    if (wait?.apply) actions.push({ kind: APPLY_CONFIG_ACTION, token: wait.apply.token });
+    if (this.store.pendingNativeConfigBase(session)) actions.push({ kind: DISCARD_PENDING_CONFIG_ACTION.id, token: configRevision });
+    if (session.terminalId && (wait?.needsTerminal || !actions.length)) {
+      const terminal = this.store.findTerminal(session.terminalId);
+      if (terminal && terminal.state !== 'exited') actions.push({ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` });
+    }
+    if (!actions.length) {
+      this.configBlockageIdentity = undefined;
+      return null;
+    }
+    const id = `${session.id}:config:${configRevision}`;
+    const identity = this.configBlockageIdentity?.id === id ? this.configBlockageIdentity : { id, since: new Date().toISOString() };
+    this.configBlockageIdentity = identity;
+    const admission = this.admission(session.id, this.store.listUnfinishedNativeRuns(session.id), status);
+    const runId = admission.waitsForConfig ? admission.next?.id : undefined;
+    const blockage: SessionBlockage = {
+      ...identity,
+      operation: runId ? 'send' : 'reconfigure',
+      reason: runId ? SESSION_BLOCKAGE_REASON.sendWaitingForConfig : SESSION_BLOCKAGE_REASON.pendingConfig,
+      target: { configRevision, ...(runId ? { runId } : {}) },
+      ...(wait ? { context: { cause: wait.cause, ...(wait.apply ? { backgroundTasks: wait.apply.backgroundTasks, taskNames: wait.apply.taskNames } : {}) } } : {}),
+      actions,
+    };
+    assert(blockage.deadline || blockage.actions.length, 'An unbounded blockage must offer an action');
+    return blockage;
   }
 
   kick(): void {

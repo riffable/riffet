@@ -502,10 +502,6 @@ msgstr "Only question and answer text is saved; tool records and attachment cont
 msgid "仅含部分历史"
 msgstr "Partial history"
 
-#: src/app/session/nativeRunCommands.ts
-msgid "仍无法确认当前状态"
-msgstr "Still unable to confirm the current status"
-
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr "Start another conversation from here"
@@ -2545,6 +2541,10 @@ msgstr "Waiting"
 #: src/app/session/Timeline.tsx
 msgid "等待当前步骤结束"
 msgstr "Waiting for this step to finish"
+
+#: src/app/session/ComposerDock.tsx
+msgid "等待新设置生效后发送"
+msgstr "Queued until the new settings take effect"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "等待本轮结束"

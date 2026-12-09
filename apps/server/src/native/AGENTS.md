@@ -30,6 +30,7 @@ verify:
 - 判定窗口（回执确认、空闲收敛、CLI 忙的退避、`lane.ts#nextLook` 的调度时刻）一律用 `options.clock.elapsedSince`，不直接用 `Date.now()` 差值：睡眠或事件循环卡住之后墙钟差值会让所有窗口同时到期（T9）。测试不传 `clock` 时退回墙钟。
 - 回合的 checkpoint 与消息同时发出，不等待它；checkpoint 只保留能证明早于回合认领时间的内容，宁可拒绝恢复也不还原回合自己的改动（`dispatch.ts#NativeDispatcher` 内的 `beforeTurn`）。
 - `SessionActor` 的处理函数不嵌套：处理一条消息期间到达的消息排在它后面。处理函数内部要应用自己读到的观测时调 `apply`，不调 `observe`，否则会被排到当前消息之后。
+- `session-actor.ts#configBlockage` 的五问：`SessionActor` 首次观察待应用配置时创建，只有该 actor 写快照；按会话 ID 与配置 revision 索引；配置收敛或会话移交时清空，最后一个订阅和队列工作结束后随 actor 释放；晚到的状态重新读取当前配置和投递门控，旧动作由原会话锁内的版本校验拒绝。
 - 会话所处阶段（`trace.ts#SessionPhase`）由未完结的 run 与在途操作推导，不单独存储：`runs` 表是跨重启的唯一依据。
 - 客户端看到的位置（`control.ts#placementOf`）与调度（`lane.ts#admission`）回答的是两件事：后者是「现在能不能派发」，前者是「这条消息是不是排在别的东西后面」。下一条消息被服务端接手后，挡住它的只是它自己的进展（worker 已接手在等会话锁、被 CLI 拒绝后的退避、为它拉起的 CLI 仍在 `starting`）时，它留在内容区（docs/DISPATCH-ARCHITECTURE.md A6）。不要为了改显示去改 `admission` 的 `held`：`heldByProvider` 靠不带 `runId` 的 `turn_running` 决定是否按间隔重读状态。
 - 队列只被后端状态挡住时（不是我们发起的回合、对话框），调度器按 `intervalMs` 自己再读状态（`lane.ts#heldByProvider`），不依赖后端一定会推送「空闲」。
@@ -43,15 +44,15 @@ verify:
 - Web 停止请求用 `delivery=stream`。会话 actor 先存 `requestId` 回执，再在 `control.stops` 发布进行中的请求和近期结局。重连可重放原请求，超过流窗口的结局仍能从 SQLite 回执取回。提前停止只等该 `commandId` 自己的 Run 和回合绑定，写入栅栏前可撤回，终端 epoch 或目标回合变化就作废。已尝试停止的具名回合可先收到 Journal 的中断结局，驱动随后再确认。受理的替换消息只在停止确认后放行。
 
 - 主会话的无参 `/new` 可以由驱动在启动 CLI 前结算。驱动确认话题为空后先提交发送栅栏，调度器再完成 Run；已有对话的请求继续走原有启动和投递流程。
-
 - 驱动用 `phase: attention` 和 `requiredAction` 报告已经识别的启动设置、登录或信任提示。队列等到驱动重新报告就绪，期间可编辑或取消原消息。启动设置本身没有可中断的前台回合；完成设置后按原发送记录恢复投递。
-
 - 输入：各驱动的 `AgentBackend` 回传的事件与状态（`dispatch.ts#DispatchObservation`），以及终端画面。画面录制在 `apps/server/src/backends/claude/fixtures/screens/`，CLI 升级后的重录见 docs/guide/aif.md §5.4；dispatch 本身没有独立录制，用 `dispatch.test.ts` 的场景，以及 `dispatch.property.test.ts`：模拟的 CLI 加随机交错（命令、CLI 事件、迟到或缺失的状态推送、异步步骤的完成与失败、时钟、重启），检查至多一次写入、回合隔离、停止后必结算、静止后无残留。改调度逻辑后用 `RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=<n>` 多跑几个种子。
 - 无命令 ID 的 CLI 回执用 `packages/contracts/src/prompt-match.ts#samePromptText` 匹配发出的提示词。规整空白后，只有 `U+FFFD` 所在位置允许字符差异，且模糊匹配至少需要一个相同的非空白字符。服务端和时间线共用此规则。
 - 客户端能力来自请求头 `CLIENT_FEATURES_HEADER`；EventSource 与 WebSocket 不能带头，只有 GET 流接受 `?features=`（`client-features.ts#registerSessionVisibilityHook`）。
 - 内存与压力读取 `ps`、`sysctl kern.memorystatus_vm_pressure_level`、`/proc/pressure/memory`（`agent-processes.ts#memoryPressure`），读不到按 `normal`。
 
 ## 排障
+
+- 同一个具名回合的软停止用完时间后，`actor-interrupt-execution.ts#performInterrupt` 在会话锁中复核绑定并释放原运行时。强制停止的 Run 写入 `NATIVE_STOP_FORCED`，同时保留原生会话 ID 供后续队列恢复。
 
 - 历史 Codex 会话空闲后还有进程时，查巡检的 `subscribed` 保留条件。控制 watch 释放和转写跟随结束后，以 runtime 报告的最近使用时间计算空闲期。持久 socket 地址可以仍指向上一次写入的进程。
 - 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。

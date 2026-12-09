@@ -78,6 +78,8 @@ export interface BackendCompatSpec {
   readonly completionStartsTurn?: boolean;
   /** Scenarios the offline mode cannot express for this backend, with the reason; they are reported `not-applicable`. */
   readonly mockNotApplicable?: Readonly<Record<string, string>>;
+  /** Error text exposed by the persisted outcome of a model-rejected turn. */
+  readonly turnErrorEvidence?: 'reason-only';
   /** Backend-specific approval mode identifiers for approval vs auto-run scenarios. */
   readonly approvalModes?: {
     readonly ask?: string;
@@ -92,7 +94,7 @@ export interface BackendCompatSpec {
 }
 
 export interface ExternalPluginBackendOptions {
-  pluginDir: string;
+  pluginDir?: string;
   label?: string;
   tier?: BackendTier;
   protocol?: BackendProtocol;
@@ -494,6 +496,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
     label: 'Factory Droid',
     tier: 'A',
     protocol: 'anthropic-messages',
+    turnErrorEvidence: 'reason-only',
     defaultCommand: 'droid',
     executableEnvVar: 'DROID_CLI',
     defaultModel: 'custom:claude-mock-4',

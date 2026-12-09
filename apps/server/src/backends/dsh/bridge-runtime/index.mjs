@@ -313,8 +313,19 @@ async function openSession(params) {
       const selected = durableSelection(persisted, fallback)
       const sessionId = SessionId(nativeSessionId)
       const agentOptions = selected
+      const stoppedCommands = new Set(Array.isArray(params.stoppedCommands) ? params.stoppedCommands : [])
       const handle = persisted
-        ? await runtimeContext.agents.resume({ resumeSessionId: sessionId, agentOptions })
+        ? await runtimeContext.agents.resume({
+          resumeSessionId: sessionId,
+          agentOptions,
+          ...(stoppedCommands.size ? { setup: (_ctx, agent) => {
+            // Resume starts driving the durable inbox as soon as the agent is published.
+            // Remove only workbench inputs whose own CLI was forcibly stopped.
+            for (const message of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
+              if (stoppedCommands.has(message.source?.rpcId)) agent.inbox.remove(message.id)
+            }
+          } } : {}),
+        })
         : await runtimeContext.agents.create({ sessionId, meta: { cwd: requiredString(params.cwd, 'cwd') }, agentOptions })
       const selection = { current: selected, assembled: undefined }
       installModelSelection(handle.agent.ctx, selection)

@@ -9,7 +9,7 @@ import {
 import { GROK_ENV_MANAGED, hasAuth, open } from './launch.js';
 import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
 import { interrupt } from './control.js';
-import { attach, detach, turnLog, type Hub } from './runtime.js';
+import { attach, detach, exited, turnLog, type Hub } from './runtime.js';
 import { grokReady, grokStartupError } from './screen.js';
 import { send } from './send.js';
 import { GrokTranscriptSource, readGrokHistory } from './transcript.js';
@@ -180,9 +180,13 @@ export class GrokBackend implements AgentBackend {
 
   async stop(host: AgentHost, id: string): Promise<void> {
     const terminalId = host.view.session(id)?.terminalId;
-    detach(this.hub, id);
-    this.hub.logs.delete(id);
+    const runtime = this.hub.runtimes.get(id);
     if (terminalId) await host.terminals.stop(terminalId);
+    // Core forced shutdown closes the pane before disposal. Finish the previous
+    // launch's hook log even when its polling callback never saw the pane exit.
+    if (runtime && runtime.launch.terminalId === terminalId) await exited(this.hub, runtime);
+    else detach(this.hub, id);
+    this.hub.logs.delete(id);
   }
 
   /** Never ends a pane: Grok keeps running while Riffet restarts. */

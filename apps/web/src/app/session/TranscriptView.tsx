@@ -121,6 +121,8 @@ interface Props {
   /** Adds a selection to the conversation's composer as a quote. */
   onQuote?: (quote: string) => void;
   runActionPending?: (run: Run) => boolean;
+  /** The run whose unknown outcome the notice above the composer already states. */
+  noticeRunId?: string;
   /** Measured output speed per run, keyed by the run id a turn key refers to. */
   metricsByRun?: Map<string, RunMetrics>;
   /**
@@ -137,7 +139,7 @@ interface Props {
   progress?: ReactNode;
 }
 
-export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
+export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
@@ -849,6 +851,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
         highlighted={highlight === row.key}
         reveal={reveal?.row === row.key ? reveal : undefined}
         actionPending={row.type === 'item' && row.item.kind === 'user' && row.item.run ? runActionPending?.(row.item.run) ?? false : false}
+        outcomeInNotice={noticeRunId !== undefined && row.type === 'item' && row.item.kind === 'user' && row.item.run?.id === noticeRunId}
         suppressHeldFooter={suppressHeldFooter || row.key !== heldFooter}
         latestTurn={latestRows?.includes(row) ?? false}
         footerPinned={row === rowsAll.at(-1)}

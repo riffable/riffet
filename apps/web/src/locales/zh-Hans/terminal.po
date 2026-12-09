@@ -102,6 +102,10 @@ msgstr "中断进程 (SIGINT)"
 msgid "交接会话…"
 msgstr "交接会话…"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "交还给工作台"
+msgstr "交还给工作台"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "从预设新建终端"
 msgstr "从预设新建终端"
@@ -123,10 +127,15 @@ msgstr "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能�
 msgid "会话已归档"
 msgstr "会话已归档"
 
+#: src/app/terminal/useNativeSessionActions.ts
+msgid "会话状态已变化，操作未执行"
+msgstr "会话状态已变化，操作未执行"
+
 #: src/app/terminal/nativeSessionViews.tsx
 msgid "会话视图"
 msgstr "会话视图"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "停止中"
 msgstr "停止中"
@@ -134,6 +143,10 @@ msgstr "停止中"
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "停止任务"
 msgstr "停止任务"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "先用原设置"
+msgstr "先用原设置"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "关闭{label}"
@@ -319,6 +332,7 @@ msgstr "恢复会话"
 msgid "打开"
 msgstr "打开"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "打开终端"
@@ -346,6 +360,43 @@ msgstr "收起终端"
 msgid "新建终端"
 msgstr "新建终端"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在 Agent 启动后生效"
+msgstr "新设置在 Agent 启动后生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在后台任务结束后生效"
+msgstr "新设置在后台任务结束后生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在当前交互完成后生效"
+msgstr "新设置在当前交互完成后生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在当前操作结束后生效"
+msgstr "新设置在当前操作结束后生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置在本回合结束后生效"
+msgstr "新设置在本回合结束后生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置尚未生效"
+msgstr "新设置尚未生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置等待终端输入就绪"
+msgstr "新设置等待终端输入就绪"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置等待终端重新连接"
+msgstr "新设置等待终端重新连接"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "新设置随下一条消息生效"
+msgstr "新设置随下一条消息生效"
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "新配置将在后端重启后生效"
 msgstr "新配置将在后端重启后生效"
@@ -381,6 +432,10 @@ msgstr "无法回退代码"
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
 msgstr "无法更新技能与工具"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "无法确认上一条消息已停止"
+msgstr "无法确认上一条消息已停止"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "无法粘贴附件"
@@ -431,6 +486,10 @@ msgstr "查找"
 msgid "查找内容"
 msgstr "查找内容"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "检查状态"
+msgstr "检查状态"
+
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "正则表达式"
 msgstr "正则表达式"
@@ -475,6 +534,10 @@ msgstr "没有可用模型"
 msgid "没有运行中的终端"
 msgstr "没有运行中的终端"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "消息暂时无法发送"
+msgstr "消息暂时无法发送"
+
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr "由 {parentAgentLabel} 交接自"
@@ -483,9 +546,17 @@ msgstr "由 {parentAgentLabel} 交接自"
 msgid "空格"
 msgstr "空格"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待上一条消息结束"
+msgstr "等待上一条消息结束"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待交互"
 msgstr "等待交互"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "等待会话进程确认停止"
+msgstr "等待会话进程确认停止"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgctxt "terminal-awaiting-confirmation"
@@ -521,9 +592,37 @@ msgstr "终端正在重连，请稍后再试。"
 msgid "终端运行在服务器，关闭浏览器后仍会保留。"
 msgstr "终端运行在服务器，关闭浏览器后仍会保留。"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端进程退出后才能交还会话"
+msgstr "终端进程退出后才能交还会话"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端里有未发送的草稿，新设置尚未生效"
+msgstr "终端里有未发送的草稿，新设置尚未生效"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "终端里的后台任务状态尚未确认"
+msgstr "终端里的后台任务状态尚未确认"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "终端面板"
 msgstr "终端面板"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束会话进程"
+msgstr "结束会话进程"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束会话进程？"
+msgstr "结束会话进程？"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换"
+msgstr "结束后台任务并切换"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "结束后台任务并切换？"
+msgstr "结束后台任务并切换？"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "继续发送 {count} 条消息"
@@ -595,6 +694,10 @@ msgstr "返回对话"
 msgid "还原"
 msgstr "还原"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "这会结束该会话 CLI 内的后台任务和子 Agent"
+msgstr "这会结束该会话 CLI 内的后台任务和子 Agent"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "连接中"
@@ -624,6 +727,15 @@ msgstr "选择模型"
 msgid "释放控制权"
 msgstr "释放控制权"
 
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务"
+msgstr "重启会结束这个终端的全部后台任务"
+
+#: src/app/terminal/BlockageNotice.tsx
+msgid "重启会结束这个终端的全部后台任务，已识别 {count} 个"
+msgstr "重启会结束这个终端的全部后台任务，已识别 {count} 个"
+
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用"

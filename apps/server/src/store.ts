@@ -30,7 +30,7 @@ import * as runsApi from './store/runs.js';
 import {
   ACTIVE_SESSION_STATES, clientTitleSource, deepFreeze, DELETED_PREFIX,
   fingerprint, normalizeNativeConfig, normalizedNativeSessionInput, now,
-  SESSION_SETTING_PREFIXES, SESSION_SNAPSHOT_PRUNE_EVERY, SESSION_SNAPSHOTS_KEPT,
+  PENDING_NATIVE_CONFIG_PREFIX, SESSION_SETTING_PREFIXES, SESSION_SNAPSHOT_PRUNE_EVERY, SESSION_SNAPSHOTS_KEPT,
   sessionDeleted, type DeletedSession, type MessageSearchHit, type StoredFolderFavorite, type StorePort,
 } from './store/shared.js';
 import * as workspaceRecords from './store/workspace-records.js';
@@ -571,6 +571,11 @@ export class Store {
     return (this.sql("SELECT id FROM sessions WHERE json_extract(json,'$.state')='waiting' AND json_extract(json,'$.archivedAt') IS NULL").all() as { id: string }[]).map(row => row.id);
   }
   listSessions(): IdentifiedSession[] { return this.allSessions().sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt)); }
+  pendingNativeConfigBase(session: Session) {
+    if (!session.configPending || session.archivedAt) return undefined;
+    const previous = this.getSetting<Pick<Session, 'model' | 'mode' | 'approval' | 'backendProfileId' | 'toolGroups' | 'extensionsOff'> | undefined>(`${PENDING_NATIVE_CONFIG_PREFIX}${session.id}`, undefined);
+    return previous && (['model', 'mode', 'approval', 'backendProfileId'] as const).some(key => previous[key] !== session[key]) ? previous : undefined;
+  }
   updateSession(id: string, patch: Partial<Session>): IdentifiedSession {
     return this.transaction(() => {
       const current = this.getSession(id);
@@ -583,6 +588,12 @@ export class Store {
       const restored = Boolean(current.archivedAt) && Object.prototype.hasOwnProperty.call(patch, 'archivedAt') && patch.archivedAt === undefined;
       if (item.kind === 'native' && !item.archivedAt && (identityChanged || restored)) {
         this.assertNativeIdentityAvailable(item, id, id);
+      }
+      if (item.kind === 'native' && item.configPending && !current.configPending) {
+        const { model, mode, approval, backendProfileId, nativeRuntime, toolGroups, extensionsOff } = current;
+        this.setSetting(`${PENDING_NATIVE_CONFIG_PREFIX}${id}`, { model, mode, approval, backendProfileId: backendProfileId ?? nativeRuntime?.profileId, toolGroups, extensionsOff });
+      } else if (current.configPending && !item.configPending) {
+        this.deleteSetting(`${PENDING_NATIVE_CONFIG_PREFIX}${id}`);
       }
       this.replace('sessions', id, item);
       if (retiresInputsOnIdRotation(item.backendId) && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId

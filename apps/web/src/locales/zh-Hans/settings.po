@@ -1540,6 +1540,10 @@ msgstr "会话里的失败：原因可见，诊断折叠"
 msgid "会话间距"
 msgstr "会话间距"
 
+#: src/app/design/components/FeedbackChapter.tsx
+msgid "会话阻塞"
+msgstr "会话阻塞"
+
 #: src/app/design/patterns/PagesChapter.tsx
 msgid "会话页"
 msgstr "会话页"

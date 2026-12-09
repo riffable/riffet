@@ -6,12 +6,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, parseInput, requireString } from '../errors.js';
 import { NativeRunStopRequestSchema, NativeStopRequestSchema } from '../../../../packages/contracts/src/schema/run.js';
 import { NativeRuntimeActionRequestSchema } from '../../../../packages/contracts/src/schema/sync.js';
+import { DISCARD_PENDING_CONFIG_ACTION } from '../../../../packages/contracts/src/native.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { NativeRunStopRequest, NativeStopRequest, NativeTurnTarget, Run, Session, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import type { StopAccepted } from '../native/actor-interrupt.js';
 import { readStopReceipt } from '../native/stop-receipt.js';
-import { defaultBackendForClient, requireBackendVisibleToClient } from '../native/client-features.js';
-import { configureNative as configureNativeSession, type NativeConfigurePatch } from '../native/configure.js';
+import { defaultBackendForClient, requireBackendVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
+import { configureNative as configureNativeSession, discardPendingNativeConfig, type NativeConfigurePatch } from '../native/configure.js';
 import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { memoryPressure, type MemoryPressure } from '../native/agent-processes.js';
 import { NATIVE_MODEL_LIMIT } from '../session-identity.js';
@@ -74,7 +75,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
       ? parseInput(NativeRunStopRequestSchema,request.body,'NATIVE_STOP_TARGET_REQUIRED')
       : parseInput(NativeStopRequestSchema,request.body,'NATIVE_STOP_TARGET_REQUIRED');
     if(request.query.delivery==='stream'){
-      await requireStopSupport(session,stop,'commandId' in stop);
+      await requireStopSupport(session,stop,false);
       await stopResponse(true,accepted=>dispatch.interrupt(session.id,stop,accepted));
       reply.code(202);return {accepted:true,requestId:stop.requestId};
     }
@@ -82,7 +83,12 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     return {interrupted:true,...(run?{run}:{})};
   });
   app.post<{Params:{id:string};Body:unknown}>('/api/sessions/:id/native/runtime-control',async(request)=>{
-    await nativeBackends.runtimeAction(request.params.id,parseInput(NativeRuntimeActionRequestSchema,request.body,'INVALID_RUNTIME_CONTROL'));
+    const control=parseInput(NativeRuntimeActionRequestSchema,request.body,'INVALID_RUNTIME_CONTROL');
+    if(control.action===DISCARD_PENDING_CONFIG_ACTION.id){
+      const session=await discardPendingNativeConfig({store,dispatch,sessionLock,sessionCommands,nativeBackends},request.params.id,control.revision);
+      return {ok:true,session};
+    }
+    await nativeBackends.runtimeAction(request.params.id,control);
     return {ok:true};
   });
   app.post<{Params:{id:string};Body:NativeMessageBody}>('/api/sessions/:id/native/send',async(request,reply)=>{
@@ -235,7 +241,12 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
   app.post<{Params:{id:string;runId:string}}>('/api/sessions/:id/native/runs/:runId/check',async(request)=>{
     return dispatch.check(request.params.id,request.params.runId);
   });
-  app.post<{Params:{id:string;runId:string};Body:{outcome?:string;queuedRunIds?:unknown}}>('/api/sessions/:id/native/runs/:runId/resolve',async(request)=>{
+  app.post<{Params:{id:string;runId:string};Body:{outcome?:string;queuedRunIds?:unknown;token?:unknown}}>('/api/sessions/:id/native/runs/:runId/resolve',async(request)=>{
+    if(request.body?.outcome==='end-runtime'){
+      const session=store.getSession(request.params.id);
+      requireSessionVisibleToClient(request.headers,session,id=>store.getProject(id));
+      return dispatch.endRuntimeForRelease(session.id,request.params.runId,requireString(request.body.token,'token',200));
+    }
     if(request.body?.outcome!=='continue')throw new AppError('NATIVE_RECOVERY_REQUIRED','Check the message status before continuing',409);
     const ids=request.body.queuedRunIds;
     if(!Array.isArray(ids)||ids.length>1000||ids.some(id=>typeof id!=='string'||!id||id.length>200)||new Set(ids).size!==ids.length)throw new AppError('INVALID_INPUT','queuedRunIds must identify the reviewed queue');

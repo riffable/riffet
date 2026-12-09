@@ -65,6 +65,7 @@ export class DispatchFeed {
       withdrawUnconfirmedInput: (session, run, beforeWrite) => service.withdrawUnconfirmedInput(session, run, beforeWrite),
       status: sessionId => service.status(sessionId),
       dispatchHold: session => service.dispatchHold(session),
+      configWait: session => service.configWait(session),
       settleBeforeLaunch: (session, run, fence) => service.settleBeforeLaunch(session, run, fence),
       sendRun: (session, run, fence, options) => service.sendRun(session, run, fence, options),
       supportsSteer: session => service.supportsSteer(session),
@@ -73,6 +74,7 @@ export class DispatchFeed {
       supportsSendNow: session => service.supportsSendNow(session),
       commitDispatchFence: (runId, binding) => service.commitDispatchFence(runId, binding),
       requestInterrupt: sessionId => service.requestInterrupt(sessionId),
+      terminateRuntime: session => service.terminateRuntime(session),
       interrupt: (session, options) => service.interrupt(typeof session === 'string' ? session : session.id, options),
       endTurn: async (sessionId, turnId, status, at, error) => {
         await service.endTurn(sessionId, turnId, status, at, error);

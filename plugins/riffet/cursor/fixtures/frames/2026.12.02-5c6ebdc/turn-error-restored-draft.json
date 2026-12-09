@@ -1,0 +1,23 @@
+{
+  "scenario": "turn-error-restored-draft",
+  "synthetic": true,
+  "cols": 101,
+  "rows": 40,
+  "submitted": "Inspect the sample image.\n\n/tmp/riffet-attachments/sample/preview.png",
+  "lines": [
+    "  Cursor Agent",
+    "",
+    "  → Inspect the sample image.",
+    "",
+    "    /tmp/riffet-attachments/sample/",
+    "    preview.png",
+    "",
+    "  Claude Mock 4 1M Extra High · MAX                                      Run Everything",
+    "  ~/project · main",
+    "",
+    "  Error: Model unavailable for this account",
+    "  Select an included model to continue.",
+    "  hideIcon: true",
+    "  hideKeybindings: true"
+  ]
+}

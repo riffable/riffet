@@ -36,6 +36,7 @@ export { GateRegistry } from './gates.js';
 
 export {
   AUXILIARY_DEFAULT_PRIORITY,
+  grokAuxiliaryKind,
   MockLlmHub,
   replyDisconnect,
   replyError,

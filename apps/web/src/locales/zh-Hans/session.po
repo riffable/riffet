@@ -502,10 +502,6 @@ msgstr "仅保存提问和回答文字，不含工具记录和附件内容"
 msgid "仅含部分历史"
 msgstr "仅含部分历史"
 
-#: src/app/session/nativeRunCommands.ts
-msgid "仍无法确认当前状态"
-msgstr "仍无法确认当前状态"
-
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr "从此处另开会话"
@@ -2545,6 +2541,10 @@ msgstr "等待处理"
 #: src/app/session/Timeline.tsx
 msgid "等待当前步骤结束"
 msgstr "等待当前步骤结束"
+
+#: src/app/session/ComposerDock.tsx
+msgid "等待新设置生效后发送"
+msgstr "等待新设置生效后发送"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "等待本轮结束"

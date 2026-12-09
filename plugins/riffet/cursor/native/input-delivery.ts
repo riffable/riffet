@@ -165,18 +165,54 @@ export async function leaveSubview(control: AgentTerminalControl, read: ReadCont
   }
 }
 
+/** Cursor folds filenames and text at the pane width. Require the complete visible input. */
+export function restoredDraftMatches(surface: CursorSurface, submitted: string): boolean {
+  return restoredDraftPrefix(surface, submitted) === submitted.trim().length;
+}
+
+function restoredDraftPrefix(surface: CursorSurface, submitted: string): number | undefined {
+  const { reading, state, controls } = surface;
+  const text = reading.draftText;
+  if (state.phase !== 'idle' || !state.footer || reading.keyboard !== 'main_composer'
+    || reading.zones.overlay || controls.followUps || surface.feedback || surface.login
+    || reading.draft !== 'foreignDraft' || !text || /\[(?:Pasted text|Image) #\d+\b/i.test(text)) return;
+  const original = submitted.trim();
+  let remaining = original;
+  for (const line of text.split('\n')) {
+    const row = line.trim();
+    if (!remaining.startsWith(row)) return;
+    remaining = remaining.slice(row.length).trimStart();
+  }
+  return original.length - remaining.length;
+}
+
+/** A multi-line paste may take more than one edit. Each next edit needs a shorter prefix of the owned draft. */
+export async function clearRestoredDraft(control: AgentTerminalControl, read: ReadControlSurface, initial: CursorSurface,
+  submitted: string, beforeWrite: () => void): Promise<boolean> {
+  if (!restoredDraftMatches(initial, submitted)) return false;
+  let surface = initial;
+  let previous = submitted.trim().length + 1;
+  for (let remaining = initial.barLines?.length ?? 1; remaining > 0; remaining--) {
+    if (cursorComposerEmpty(surface)) return true;
+    const prefix = restoredDraftPrefix(surface, submitted);
+    if (!prefix || prefix >= previous) return false;
+    previous = prefix;
+    if (await clearComposerInput(control, read, surface, beforeWrite)) return true;
+    const after = await read();
+    const next = after && restoredDraftPrefix(after, submitted);
+    if (!after || !next || next >= previous) return false;
+    // A line wipe can leave the cursor after an empty newline. Delete across that
+    // boundary, then check the remaining input again before pressing another key.
+    beforeWrite();
+    await control.keys(['BSpace']);
+    surface = await waitForClearStep(read, after, CURSOR_CLEAR_WAIT_MS) ?? after;
+  }
+  return cursorComposerEmpty(surface);
+}
+
 /**
- * The web composer owns a complete prompt, never a suffix of a restored CLI draft.
- *
- * When the prompt bar already shows cursor-agent's empty placeholder, send no editing keys at all:
- * cursor-agent's Ctrl+U handler matches `e.startsWith("\u0015")` and returns early, discarding any
- * trailing bytes in the same stdin chunk. During a brief event-loop stall (such as ~1–1.5 s right
- * after cold `--resume`), an unnecessary `C-u` sits unread in the PTY buffer and coalesces with the
- * subsequent bracketed paste, silently dropping the entire prompt.
- *
- * When a draft is present (or the placeholder is unrecognized), send `C-u` then `C-k` as separate
- * writes and poll for the bar to repaint between them (bounded, never failing closed with
- * `CLI_INPUT_NOT_EMPTY`) so `\x15` is consumed before the paste is written.
+ * Send editing keys only while a draft is present. Cursor can drop a paste that reaches its
+ * stalled event loop in the same input chunk as Ctrl+U. Wait for repaint between editing keys.
  */
 export async function clearComposerInput(control: AgentTerminalControl, read: ReadControlSurface, initial: CursorSurface, beforeWrite?: () => void | Promise<void>): Promise<boolean> {
   const notIdle = () => new AppError('CLI_BUSY', 'The CLI input is not ready yet', 409);

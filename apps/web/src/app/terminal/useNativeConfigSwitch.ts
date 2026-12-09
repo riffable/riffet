@@ -26,7 +26,7 @@ export function useNativeConfigSwitch({ session, reportedApproval, defaultApprov
   const [switchingModel, setSwitchingModel] = useState(false);
   const [configRelaunching, setConfigRelaunching] = useState(false);
   const [configSwitchSeq, setConfigSwitchSeq] = useState(0);
-  const prevConfigPending = useRef(Boolean(session.configPending));
+  const prevConfig = useRef({ id: session.id, pending: session.configPending, revision: session.configRevision });
   // The session record holds both user picks and modes adopted from the CLI's own footer/hooks;
   // during a restart or deferred switch `native.status.approval` still carries the pre-switch pane.
   const savedApproval = pickedApproval ?? session.approval;
@@ -36,15 +36,16 @@ export function useNativeConfigSwitch({ session, reportedApproval, defaultApprov
   useEffect(() => { setPickedApproval(undefined); }, [session.id, session.approval]);
   const mode = pickedMode ?? session.mode;
   useEffect(() => { setPickedMode(undefined); }, [session.id, session.mode]);
-  useEffect(() => { prevConfigPending.current = Boolean(session.configPending); setConfigRelaunching(false); }, [session.id]);
   useEffect(() => {
-    const pending = Boolean(session.configPending);
-    if (prevConfigPending.current && !pending && !nativeRunInProgress && !sending) {
+    const previous = prevConfig.current;
+    prevConfig.current = { id: session.id, pending: session.configPending, revision: session.configRevision };
+    if (previous.id !== session.id || previous.pending && !session.configPending && previous.revision !== session.configRevision) {
+      setConfigRelaunching(false);
+    } else if (previous.pending && !session.configPending && !nativeRunInProgress && !sending) {
       setConfigRelaunching(true);
       setConfigSwitchSeq((seq) => seq + 1);
     }
-    prevConfigPending.current = pending;
-  }, [session.configPending, nativeRunInProgress, sending]);
+  }, [session.id, session.configPending, session.configRevision, nativeRunInProgress, sending]);
   useEffect(() => {
     if (!configRelaunching) return;
     if (nativeRunInProgress || sending || Boolean(interaction)) {

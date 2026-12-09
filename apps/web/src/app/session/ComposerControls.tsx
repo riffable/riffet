@@ -135,6 +135,7 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
 export interface ComposerActionButtonProps {
   showStop: boolean;
   stopping?: boolean;
+  stopStatusInDock?: boolean;
   running?: boolean;
   effectiveStopDisabled: boolean;
   submitting: boolean;
@@ -154,6 +155,7 @@ export function ComposerActionButton(props: ComposerActionButtonProps) {
   const {
     showStop,
     stopping,
+    stopStatusInDock,
     running,
     effectiveStopDisabled,
     submitting,
@@ -168,10 +170,11 @@ export function ComposerActionButton(props: ComposerActionButtonProps) {
     onSubmit,
   } = props;
 
+  const stopLabel = stopping && !stopStatusInDock ? t`正在停止` : running || stopStatusInDock ? t`停止` : t`停止后台任务`;
   const actionButton = (
     <button
       type="button"
-      aria-label={showStop ? stopping ? t`正在停止` : running ? t`停止` : t`停止后台任务` : scheduledAt ? t`定时发送` : submitIntent === 'steer' ? t`补充到当前任务` : running ? t`排队发送` : t`发送`}
+      aria-label={showStop ? stopLabel : scheduledAt ? t`定时发送` : submitIntent === 'steer' ? t`补充到当前任务` : running ? t`排队发送` : t`发送`}
       aria-busy={showStop && stopping || undefined}
       disabled={showStop ? stopping || effectiveStopDisabled || submitting : !canSubmit}
       onClick={showStop ? onStop : onSubmit}
@@ -181,7 +184,7 @@ export function ComposerActionButton(props: ComposerActionButtonProps) {
         showStop ? 'bg-primary text-primary-fg hover:bg-primary-hover disabled:opacity-50' : 'bg-primary text-primary-fg hover:bg-primary-hover disabled:bg-fg/[0.08] disabled:text-fg-4',
       )}
     >
-      {showStop ? stopping ? <Spinner className="size-4 text-current" /> : <IconSquare className="size-3 fill-current" /> : submitting ? <Spinner className="size-4 text-current" /> : <IconArrowUp className="size-4" strokeWidth={2.4} />}
+      {showStop ? stopping && !stopStatusInDock ? <Spinner className="size-4 text-current" /> : <IconSquare className="size-3 fill-current" /> : submitting ? <Spinner className="size-4 text-current" /> : <IconArrowUp className="size-4" strokeWidth={2.4} />}
     </button>
   );
 
@@ -195,7 +198,7 @@ export function ComposerActionButton(props: ComposerActionButtonProps) {
 
   return (
     <Tip
-      label={showStop ? stopping ? t`正在停止` : running ? t`停止` : t`停止后台任务` : scheduledAt ? t`定时发送 (${formatWhen(scheduledAt.toISOString())})` : submitIntent === 'steer' ? t`补充到当前任务` : running ? t`加入队列` : t`发送`}
+      label={showStop ? stopLabel : scheduledAt ? t`定时发送 (${formatWhen(scheduledAt.toISOString())})` : submitIntent === 'steer' ? t`补充到当前任务` : running ? t`加入队列` : t`发送`}
       kbd={showStop ? undefined : primaryEnterHint(keyBehavior)}
     >
       {actionButton}

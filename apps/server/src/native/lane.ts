@@ -35,7 +35,7 @@ export interface LaneFacts {
 }
 
 export type QueueHold = NonNullable<NativeQueue['held']>;
-export interface Admission { next?: Run; held?: QueueHold }
+export interface Admission { next?: Run; held?: QueueHold; waitsForConfig?: true }
 
 const IN_FLIGHT = new Set(['preparing', 'dispatching', 'input_sent', 'observed', 'uncertain']);
 
@@ -78,7 +78,7 @@ function nextQueued(runs: readonly Run[]): Run | undefined {
 export function admission(facts: LaneFacts): Admission {
   const { runs, status, steerTurnSettled } = facts;
   const next = nextQueued(runs);
-  const held = (reason: QueueHold['reason'], runId?: string): Admission => ({ ...(next ? { next } : {}), held: { reason, ...(runId ? { runId } : {}) } });
+  const held = (reason: QueueHold['reason'], runId?: string, waitsForConfig?: boolean): Admission => ({ ...(next ? { next } : {}), held: { reason, ...(runId ? { runId } : {}) }, ...(waitsForConfig ? { waitsForConfig: true } : {}) });
   // An unknown delivery is named before anything else: it is the one hold the user has to settle, and
   // clients read "an unconfirmed message holds the conversation" from it (`holdsUnconfirmed`).
   const unconfirmed = runs.find(run => holdsUnconfirmed(run, status, steerTurnSettled));
@@ -97,8 +97,8 @@ export function admission(facts: LaneFacts): Admission {
   const earlier = holding[0];
   if (earlier) return held(earlier.native!.delivery === 'observed' ? 'turn_running' : 'sending', earlier.id);
   if (facts.sending) return held('sending');
-  if (status?.phase === 'attention') return held('attention');
-  if (facts.providerHold) return held(facts.providerHold);
+  if (status?.phase === 'attention') return held('attention', undefined, facts.pendingRelaunch && Boolean(facts.providerHold));
+  if (facts.providerHold) return held(facts.providerHold, undefined, facts.pendingRelaunch);
   // Released history does not waive the provider's current execution boundary,
   // but an offline CLI must still be admitted so the worker can launch or reconnect it.
   const verifiedRelaunch = facts.pendingRelaunch && facts.providerHold === null;
@@ -108,7 +108,7 @@ export function admission(facts: LaneFacts): Admission {
   // The relaunch that applies a pending config waits for the CLI's turn and background work to finish; admitting the
   // message now would only have the backend refuse it (CLI_BUSY) and put it back, over and over.
   if (facts.pendingRelaunch && facts.providerHold !== null && status?.phase !== 'offline'
-    && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) return held('turn_running');
+    && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) return held('turn_running', undefined, true);
   if (status?.phase === 'starting' && facts.waitsWhileStarting) return held('turn_running');
   if (next && facts.retryAt(next.id) > facts.now) return held('retrying');
   return next ? { next } : {};

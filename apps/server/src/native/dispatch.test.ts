@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import type { NativeDeliveryState, NativeStatus, NativeWorkbenchEvent, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import { SessionControlSnapshotSchema } from '../../../../packages/contracts/src/schema/sync.js';
 import { AppError } from '../errors.js';
 import { Store } from '../store.js';
 import { NativeDispatcher, type DispatchObservation, type NativeDispatcherBackend } from './dispatch.js';
@@ -478,6 +479,33 @@ describe('NativeDispatcher durable delivery', () => {
     expect(store.getRun(run.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', attempt: 0 } });
     expect(runtime.ensureCalls).toEqual([]);
     expect(send.queue(session.id, backend.status(session.id)).held?.reason).toBe('turn_running');
+  });
+
+  it('carries one actionable configuration blockage from configure to the waiting send and clears it on resolution', async () => {
+    const { store, createSession, workspace, makeRuntime } = setup();
+    const session = store.bumpConfig(createSession().id, { configPending: true, model: 'alternate' });
+    const backend = Object.assign(new FakeNative(store), {
+      traits: () => ({ relaunchesForPendingConfig: true }), dispatchHold: () => 'turn_running' as const,
+    });
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    const off = dispatcher.watchPhase(session.id, () => {});
+    const status: NativeStatus = { phase: 'idle' };
+    try {
+      const configuring = dispatcher.blockage(session, status);
+      const run = store.acceptNativeRun(session.id, 'after-config', input('wait for settings'), config, session.configRevision);
+      const sending = dispatcher.blockage(session, status);
+      expect(configuring).toMatchObject({ operation: 'reconfigure', reason: 'config_pending' });
+      expect(sending).toMatchObject({ id: configuring?.id, since: configuring?.since, operation: 'send', reason: 'send_waiting_for_config',
+        target: { runId: run.id, configRevision: String(session.configRevision) }, actions: [{ kind: 'discard-pending-config', token: String(session.configRevision) }] });
+      const schema = SessionControlSnapshotSchema.shape.blockage;
+      expect(schema.safeParse(sending).success).toBe(true);
+      expect(schema.safeParse({ ...sending, actions: [] }).success).toBe(false);
+      expect(dispatcher.blockage(store.updateSession(session.id, { configPending: false }), status)).toBeNull();
+    } finally {
+      off();
+      await dispatcher.close();
+      store.close();
+    }
   });
 
   it.each(['turn_running', 'attention', null] as const)('uses Claude’s current relaunch hold over journal activity (%s)', async initialHold => {
@@ -2482,6 +2510,110 @@ describe('message recovery and targeted stop', () => {
       }
       expect(await dispatcher.interrupt(session.id, stop)).toEqual(settled);
       expect(backend.interruptCalls).toBe(1);
+    } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it.each(['pending', 'acknowledged'])('retires the stopped runtime before dispatching to a new one (%s soft stop)', async softStop => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'original', 'work');
+    seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    const oldSoft = deferred();
+    const teardown = deferred();
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
+    backend.argvInitialPrompt = false;
+    backend.interruptOperation = () => softStop === 'pending' ? oldSoft.promise : Promise.resolve();
+    const terminateRuntime = vi.fn(async () => {
+      await teardown.promise;
+      backend.setStatus(session.id, { phase: 'idle' });
+    });
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const stop = dispatcher.interrupt(session.id, { requestId: 'stop', commandId: run.commandId }, () => {});
+      void stop.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(backend.interruptCalls).toBe(1);
+      const queued = accept(session.id, 'next', 'after stop');
+      dispatcher.kick(session.id);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(terminateRuntime).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: session.id }));
+      expect(store.getRun(queued.id).native?.delivery).toBe('queued');
+      expect(backend.writes).toEqual([]);
+      teardown.resolve();
+      await expect(stop).resolves.toMatchObject({ id: run.id, state: 'interrupted', native: { diagnostic: { code: 'NATIVE_STOP_FORCED' } } });
+      expect(store.getSession(session.id).nativeSessionId).toBe('chat');
+      oldSoft.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      vi.useRealTimers();
+      await until(() => backend.writes.length > 0, 'the queued input to reach the new runtime');
+      expect(backend.writes.map(write => write.text)).toEqual(['after stop']);
+      expect(streamedStops(store, session.id)).toMatchObject([{ requestId: 'stop', state: 'stopped' }]);
+    } finally {
+      teardown.resolve();
+      oldSoft.resolve();
+      vi.useRealTimers();
+      await dispatcher.close();
+      store.close();
+    }
+  });
+
+  it('releases a stopped Run while leaving a user-held terminal alone', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'original', 'work');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    store.updateSession(session.id, { terminalHold: { since: new Date().toISOString() } });
+    const terminateRuntime = vi.fn();
+    const backend = Object.assign(new FakeNative(store), { terminateRuntime });
+    const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
+    try {
+      const held = dispatcher.blockage(store.getSession(session.id), { phase: 'idle' });
+      expect(held).toMatchObject({ operation: 'release_input', reason: 'stop_held_by_terminal', actions: [{ kind: 'return-after-terminal-exit' }] });
+      expect(held?.target).toBeUndefined();
+      await expect(dispatcher.interrupt(session.id, { requestId: 'stop', commandId: run.commandId }, () => {}))
+        .resolves.toMatchObject({ id: run.id, state: 'interrupted', native: { diagnostic: { code: 'SESSION_IN_TERMINAL' } } });
+      expect(streamedStops(store, session.id)).toMatchObject([{ requestId: 'stop', state: 'stopped' }]);
+      expect(store.getSession(session.id).terminalId).toBe(delivered.native?.terminalId);
+      const blocked = dispatcher.blockage(store.getSession(session.id), { phase: 'idle' });
+      expect(blocked).toMatchObject({ id: held?.id, operation: 'release_input', reason: 'stop_held_by_terminal',
+        target: { runId: run.id }, actions: [{ kind: 'return-after-terminal-exit', token: expect.any(String) }] });
+      expect(() => dispatcher.assertTerminalInputRelease(store.getSession(session.id), blocked!.actions[0].token)).not.toThrow();
+      expect(backend.interruptCalls).toBe(0);
+      expect(terminateRuntime).not.toHaveBeenCalled();
+    } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it('versions the explicit runtime shutdown after a streamed stop could not retire its CLI', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'original', 'work');
+    const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
+    backend.interruptOperation = () => Promise.reject(new Error('stop unconfirmed'));
+    const terminateRuntime = vi.fn().mockRejectedValueOnce(new Error('shutdown unconfirmed')).mockResolvedValue(undefined);
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    try {
+      await expect(dispatcher.interrupt(session.id, { requestId: 'stop', commandId: run.commandId }, () => {}))
+        .rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+      expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain' } });
+      const blockage = () => dispatcher.blockage(store.getSession(session.id), backend.currentStatus);
+      const old = blockage();
+      expect(old).toMatchObject({ operation: 'release_input', reason: 'stop_release_unconfirmed', actions: [{ kind: 'end-runtime' }] });
+      store.updateTerminal(delivered.native!.terminalId!, { epoch: 9 });
+      await expect(dispatcher.endRuntimeForRelease(session.id, run.id, old!.actions[0].token)).rejects.toMatchObject({ code: 'NATIVE_INPUT_RELEASE_CHANGED' });
+      expect(terminateRuntime).toHaveBeenCalledTimes(1);
+      await expect(dispatcher.endRuntimeForRelease(session.id, run.id, blockage()!.actions[0].token)).resolves.toMatchObject({
+        id: run.id, state: 'interrupted', native: { queueReleasedAt: expect.any(String), diagnostic: { code: 'NATIVE_STOP_FORCED' } },
+      });
+      expect(terminateRuntime).toHaveBeenCalledTimes(2);
+      expect(store.getSession(session.id)).toMatchObject({ nativeSessionId: 'chat' });
+      expect(blockage()).toBeNull();
     } finally { await dispatcher.close(); store.close(); }
   });
 

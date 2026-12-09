@@ -254,6 +254,22 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
+  /** Max time for a bound soft stop before the dispatcher retires its runtime. */
+  nativeSoftStopMs: 15_000,
+  /** Max time to bind a stop identified by the submitted command. */
+  nativeStopBindMs: 30_000,
+  /** Time an accepted stop can wait to enter the session lock. */
+  nativeStopLockMs: 10_000,
+  /** Time to discover whether the driver takes a named soft-stop command. */
+  nativeStopTargetCheckMs: 5_000,
+  /** Time to prove the owned CLI and its observation transport were retired. */
+  nativeStopShutdownMs: 22_000,
+  /** Time before a confirmed stop reports that its Journal write still needs reconciliation. */
+  nativeStopJournalMs: 5_000,
+  /** One OS lookup of an owned terminal process or its descendants. */
+  nativeStopProcessLookupMs: 2_000,
+  /** Allow the OS to report the demise of the hard-stopped terminal processes. */
+  nativeStopProcessExitMs: 3_000,
   /** Candidates examined between event-loop yields during title backfill. */
   titleBackfillBatchSize: 32,
   /** Delay before another background batch while interactive work holds the event loop. */

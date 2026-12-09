@@ -18,7 +18,7 @@ import type {
   NativeBackendOpenResult, NativeBackendTraits, NativeControlMessage,
   NativeDriverExtensions, NativeDriverStored,
 } from '../types.js';
-import { canonicalDshModelValue, closeDshProfileRuntimes, disposeDshSession, dshPermission, getDshProfileRuntime, nativeDshSessionId, probeDshCli, validateDshNativeSessionId } from './runtime.js';
+import { canonicalDshModelValue, closeDshProfileRuntimes, disposeDshSession, dshPermission, findDshSessionRuntime, getDshProfileRuntime, nativeDshSessionId, probeDshCli, validateDshNativeSessionId } from './runtime.js';
 import { DSH_CLI_VERSIONS } from './settings.js';
 
 const BACKEND_ID: NativeBackendId = 'dsh';
@@ -169,7 +169,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
 
   async openOrResume(host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<NativeBackendOpenResult> {
     return await host.withSessionLock(session.id, async () => {
-      const runtime = getDshProfileRuntime(profile, host);
+      const runtime = getDshProfileRuntime(profile, host, session.id);
       const opened = await runtime.open(session, project, profile);
       const current = host.setNativeSessionId(session.id, opened.nativeSessionId);
       return { nativeSessionId: current.nativeSessionId ?? opened.nativeSessionId, status: opened.status };
@@ -180,7 +180,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
     await host.withSessionLock(request.session.id, async () => {
       const payload = await materializePrompt(host, request.input);
       if (host.isRunCancelled(request.runId)) return;
-      const runtime = getDshProfileRuntime(request.profile, host);
+      const runtime = getDshProfileRuntime(request.profile, host, request.session.id);
       const session = host.getSession(request.session.id);
       const opened = await runtime.open(session, request.project, request.profile);
       const current = host.setNativeSessionId(session.id, opened.nativeSessionId);
@@ -204,17 +204,17 @@ export class DshBackendAdapter implements NativeBackendDriver {
     if (!session.nativeSessionId) return;
     await host.withSessionLock(session.id, async () => {
       options?.beforeWrite?.();
-      await getDshProfileRuntime(profile, host).interrupt(session, options?.beforeWrite);
+      await getDshProfileRuntime(profile, host, session.id).interrupt(session, options?.beforeWrite);
     });
   }
 
   async stopActivity(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, activityId: string): Promise<NativeActivity> {
-    return await getDshProfileRuntime(profile, host).stopActivity(session, activityId);
+    return await getDshProfileRuntime(profile, host, session.id).stopActivity(session, activityId);
   }
 
   async respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
     return await host.withSessionLock(session.id, async () => {
-      return await getDshProfileRuntime(profile, host).respond(session, response);
+      return await getDshProfileRuntime(profile, host, session.id).respond(session, response);
     });
   }
 
@@ -224,7 +224,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
         throw new AppError('NATIVE_MODE_UNSUPPORTED', 'DeepSeek Harness only supports Agent mode.', 400);
       }
       const normalizedPatch = patch.model === undefined ? patch : { ...patch, model: this.normalizeModel(patch.model, profile) };
-      const runtime = getDshProfileRuntime(profile, host);
+      const runtime = getDshProfileRuntime(profile, host, session.id);
       // DSH installs a selection on a live agent, so a conversation that is not open is resumed
       // first — the order DSH's own session controller uses (`resolveAgent` before `selectModel`).
       // Without it the change only reached the workbench's record, and DSH's own state reported the
@@ -277,7 +277,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
 
   /** DSH's stored session log, read in place (see `journal-source.ts`); building or pulling it starts nothing. */
   transcript(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): TranscriptSource {
-    const runtime = getDshProfileRuntime(profile, host);
+    const runtime = getDshProfileRuntime(profile, host, session.id);
     return new DshTranscriptSource({
       sessionId: session.id,
       nativeSessionId: () => nativeDshSessionId(host.getSession(session.id)),
@@ -294,19 +294,23 @@ export class DshBackendAdapter implements NativeBackendDriver {
   }
 
   interaction(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeInteraction | undefined {
-    return getDshProfileRuntime(profile, host).interaction(session);
+    return findDshSessionRuntime(profile, host, session.id)?.interaction(session);
   }
 
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus {
-    return getDshProfileRuntime(profile, host).status(session);
+    return findDshSessionRuntime(profile, host, session.id)?.status(session) ?? { phase: 'offline' };
   }
 
   subscribe(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void {
-    return getDshProfileRuntime(profile, host).subscribe(session, host.getProject(session.projectId), profile, listener);
+    return getDshProfileRuntime(profile, host, session.id).subscribe(session, host.getProject(session.projectId), profile, listener);
   }
 
   async dispose(_host: NativeBackendHost, sessionId: string): Promise<void> {
     await disposeDshSession(_host, sessionId);
+  }
+
+  async terminateRuntime(host: NativeBackendHost, session: Session): Promise<void> {
+    await disposeDshSession(host, session.id, true);
   }
 
   async close(host: NativeBackendHost): Promise<void> {

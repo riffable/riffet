@@ -5,6 +5,8 @@ import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { NativeBackendTraits, NativeControlMessage, NativeDispatchBinding, NativeInterruptOptions, NativeInterruptOutcome } from '../backends/types.js';
+import type { NativeConfigWait } from '../backends/types.js';
+import type { SessionBlockage } from '../../../../packages/contracts/src/control.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
@@ -48,6 +50,7 @@ export interface NativeDispatcherBackend {
   withdrawUnconfirmedInput?(session: Session, run: Run, beforeWrite: () => void): Promise<boolean>;
   status(sessionId: string): NativeStatus;
   dispatchHold?(session: Session): 'attention' | 'turn_running' | null | undefined;
+  configWait?(session: Session): NativeConfigWait | undefined;
   /** Whether a driver is bound to the session; without it every session counts as possibly live. */
   hasRuntime?(sessionId: string): boolean;
   settleBeforeLaunch?(session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run): Promise<void | { settled: true }>;
@@ -67,6 +70,8 @@ export interface NativeDispatcherBackend {
   deliverNow?(session: Session, text: string, beforeWrite: DeliverFence): Promise<void>;
   /** Release an in-flight send's receipt wait before Stop needs the same session lock. */
   requestInterrupt?(sessionId: string): void;
+  /** Stop the owned runtime while the actor holds the session lock. Keep the provider conversation. */
+  terminateRuntime?(session: Session): Promise<void>;
   interrupt(session: string | Session, options?: NativeInterruptOptions): Promise<NativeInterruptOutcome | void>;
   /** Journal `meta.turn_ended` for a turn a confirmed stop just closed, without waiting for the CLI's own hook. */
   endTurn?(sessionId: string, turnId: string, status: 'interrupted' | 'completed' | 'failed' | 'cancelled', at: string, error?: string): Promise<void>;
@@ -250,8 +255,35 @@ export class NativeDispatcher {
     listeners.add(listener);
     return () => {
       listeners!.delete(listener);
-      if (!listeners!.size && this.phaseListeners.get(sessionId) === listeners) this.phaseListeners.delete(sessionId);
+      if (!listeners!.size && this.phaseListeners.get(sessionId) === listeners) {
+        this.phaseListeners.delete(sessionId);
+        const actor = this.actors.get(sessionId);
+        if (actor?.hasConfigBlockage) actor.settle();
+      }
     };
+  }
+
+  blockage(session: Session, status: NativeStatus): SessionBlockage | null | undefined {
+    const releaseActor = this.actors.get(session.id);
+    const holdActor = !releaseActor && !this.closed && session.terminalHold ? this.actor(session.id) : undefined;
+    const releasing = (releaseActor ?? holdActor)?.inputReleaseBlockage(session);
+    if (holdActor && !this.phaseListeners.has(session.id)) holdActor.settle();
+    if (releasing) return releasing;
+    if (!this.traits(session.backendId).relaunchesForPendingConfig) return session.kind === 'native' ? null : undefined;
+    const actor = this.actors.get(session.id);
+    if (actor) {
+      const wasBlocked = actor.hasConfigBlockage;
+      const blockage = actor.configBlockage(session, status);
+      if (wasBlocked && !actor.hasConfigBlockage) actor.settle();
+      return blockage;
+    }
+    if (!this.closed && session.configPending && !session.archivedAt && !session.terminalHold && this.phaseListeners.has(session.id)) {
+      const observed = this.actor(session.id);
+      const blockage = observed.configBlockage(session, status);
+      if (!blockage) observed.settle();
+      return blockage;
+    }
+    return null;
   }
 
   /** Where the conversation's queue stands, for clients (`NativeStatus.queue`), read against the status it goes out with. */
@@ -382,6 +414,15 @@ export class NativeDispatcher {
     return Promise.resolve(actor.continue(sessionId, runId, queuedRunIds)).finally(() => this.settleActor(sessionId, actor));
   }
 
+  assertTerminalInputRelease(session: Session, token: string): void {
+    this.actor(session.id).assertInputReleaseAction(session, undefined, 'return-after-terminal-exit', token);
+  }
+
+  endRuntimeForRelease(sessionId: string, runId: string, token: string): Promise<Run> {
+    const actor = this.actor(sessionId);
+    return actor.endRuntimeForRelease(runId, token).finally(() => this.settleActor(sessionId, actor));
+  }
+
   /**
    * Stop the in-flight CLI turn and, when requested, accept its replacement before the dispatch
    * fence is released. This makes the stop receipt and follow-up acceptance one ordered action:
@@ -434,6 +475,7 @@ export class NativeDispatcher {
   /** Drop a conversation that has finished, so its observer and timer do not stay for the life of the process. */
   private evict(sessionId: string, actor: SessionActor): void {
     if (this.closed || this.actors.get(sessionId) !== actor || !actor.isIdle()) return;
+    if (actor.hasConfigBlockage && this.phaseListeners.has(sessionId)) return;
     this.actors.delete(sessionId);
     void actor.shutdown();
   }

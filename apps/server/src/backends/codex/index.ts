@@ -610,6 +610,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       if (patch.model !== undefined) resolved.model = patch.model;
       if (patch.mode !== undefined) resolved.mode = collaborationModeOf(patch.mode) ?? 'default';
       if (patch.approval !== undefined) resolved.approval = normalizePermission(patch.approval, this.flavor.id);
+      let returningToActiveProfile = false;
       if (this.id === 'codex') {
         const current = host.getSession(session.id);
         const actualId = runtime?.launchProfile.id ?? current.nativeRuntime?.profileId ?? current.backendProfileId;
@@ -623,7 +624,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
           host.updateSession(session.id, { configPending: true, nativeRuntime: { ...current.nativeRuntime, profileId: actualId } });
           return resolved;
         }
-        if (current.configPending && actualId === profile.id) {
+        if (current.configPending && actualId === profile.id && current.backendProfileId !== profile.id) {
+          returningToActiveProfile = true;
           host.updateSession(session.id, { configPending: false });
           this.profileSwitchFailures.delete(session.id);
         }
@@ -637,7 +639,8 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       // caller records it, and the next open/send rebuilds the runtime from that record.
       // Codex defers changes during a turn because it configures through resume. TRAE's dedicated
       // settings setter safely updates subsequent turns and the attached TUI while a turn runs.
-      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.id === 'traex' || runtime.status.phase !== 'busy')) {
+      const turnInProgress = Boolean(runtime?.activeTurnId || runtime?.status.phase === 'busy');
+      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.id === 'traex' || !turnInProgress)) {
         const current = host.getSession(session.id);
         const effective = await runtime.applyThreadConfig({
           model: patch.model ?? current.model,
@@ -648,11 +651,12 @@ export class CodexBackendAdapter implements NativeBackendDriver {
           if (effective.approval !== undefined) resolved.approval = effective.approval;
           if (effective.mode !== undefined) resolved.mode = effective.mode;
         }
-        if (this.flavor.id === 'traex' && host.getSession(session.id).configPending) host.updateSession(session.id, { configPending: false });
+        if (current.configPending) host.updateSession(session.id, { configPending: false });
         resolved.nativeSessionId = runtime.nativeSessionId;
         if (runtime.terminalId) resolved.terminalId = runtime.terminalId;
-      } else if (this.flavor.id === 'traex' && patch.approval !== undefined) {
-        // Remember an offline permission switch so reconnecting cannot adopt the old native mode.
+      } else if ((this.flavor.id === 'codex' && turnInProgress && !returningToActiveProfile && Object.entries(resolved).some(([key, value]) => session[key as keyof Session] !== value))
+        || (this.flavor.id === 'traex' && patch.approval !== undefined)) {
+        // Codex will apply this at the next turn, while an offline TRAE permission must survive reconnect.
         host.updateSession(session.id, { configPending: true });
       }
       return resolved;

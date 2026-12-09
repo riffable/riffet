@@ -318,7 +318,7 @@ export const api = {
   externalSessionDirectories: (params: { backendId?: string; nonInteractive?: boolean; refresh?: boolean } = {}, signal?: AbortSignal) => request<{ directories: ExternalSessionDirectory[]; backends?: NativeBackendId[] }>(`/api/external-sessions/directories${queryString(params)}`, { signal }),
   importExternalSession: (body: { backendId: NativeBackendId; backendProfileId?: string; nativeSessionId: string }) => request<{ session: Session; created: boolean }>('/api/external-sessions/import', json('POST', body)),
   /** Takes the conversation back from a terminal; `force` first stops the CLI still running there. */
-  releaseTerminalHold: async (sessionId: string, force = false) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${force ? '?force=1' : ''}`, json('DELETE'))).session,
+  releaseTerminalHold: async (sessionId: string, force = false, releaseToken?: string) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${queryString({ force: force ? '1' : undefined, releaseToken })}`, json('DELETE'))).session,
   sessions: () => request<Session[]>('/api/sessions'),
   sessionsIfChanged: (etag?: string) => requestList<Session[]>('/api/sessions', etag, timeout()),
   /** Only the sessions changed after [since] (docs/LIST-SYNC.md); [etag] still turns an unchanged list into a 304. */
@@ -348,6 +348,7 @@ export const api = {
   cancelNativeRun: (id: string, runId: string, requestId?: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/cancel${requestId ? '?delivery=stream' : ''}`, json('POST', requestId ? { requestId } : undefined)),
   checkNativeRun: (id: string, runId: string) => request<NativeRunRecovery>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/check`, json('POST')),
   resolveNativeRun: (id: string, runId: string, queuedRunIds: string[]) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/resolve`, json('POST', { outcome: 'continue', queuedRunIds })),
+  endNativeRuntimeForRelease: (id: string, runId: string, token: string) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/resolve`, json('POST', { outcome: 'end-runtime', token })),
   /** Conversation search: questions from the stored runs, answers from the server's message index. */
   searchMessages: (q: string, signal?: AbortSignal, sessionId?: string) => {
     const params = new URLSearchParams({ q });
@@ -361,7 +362,7 @@ export const api = {
   nativeKeys: (id: string, keys: string[]) => request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/native/keys`, json('POST', { keys })),
   /** Restarts the CLI with another approval mode (`--force` / `--auto-review`), resuming the chat. */
   nativeSetApproval: (id: string, approval: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/approval`, json('POST', { approval })),
-  nativeRuntimeAction: (id: string, body: NativeRuntimeActionRequest) => request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/native/runtime-control`, json('POST', body)),
+  nativeRuntimeAction: (id: string, body: NativeRuntimeActionRequest) => request<{ ok: true; session?: Session }>(`/api/sessions/${encodeURIComponent(id)}/native/runtime-control`, json('POST', body)),
   nativeSetMode: (id: string, mode: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/native/mode`, json('POST', { mode })),
   /** The CLI's own model list (from `--list-models`), so the picker needs no terminal interaction. */
   nativeModels: (id: string) => request<Array<{ value: string; name: string }>>(`/api/sessions/${encodeURIComponent(id)}/native/models`),

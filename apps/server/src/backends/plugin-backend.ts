@@ -2,6 +2,7 @@ import type {
   AgentBackend, AgentContext, AgentControlMessage, AgentDelivery, AgentDispatchBinding, AgentDispatchHold, AgentEvent, AgentHost, AgentInterruptOutcome, AgentProfile, AgentReservation, AgentRunRef, AgentSessionView,
   AgentTerminalView, AgentTranscript, AgentTranscriptBatch, AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename } from 'node:path';
 import { sourceProtocols, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeBackendId, NativeInteractionResult, NativeStatus, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
@@ -300,7 +301,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   private readonly statuses = new Map<string, NativeStatus>();
   /** Per call of `open`, `send` and `interrupt`: the core's own closures the plugin reaches through `AgentHost`. */
   private readonly spawnGuards = new Map<string, (() => void | Promise<void>) | undefined>();
-  private readonly stopGuards = new Map<string, (allowEnded?: boolean) => void>();
+  private readonly stopGuard = new AsyncLocalStorage<{ sessionId: string; check?: (allowEnded?: boolean) => void; signal?: AbortSignal }>();
   private readonly fences = new Map<string, (binding?: NativeDispatchBinding) => Run>();
   /** The fence of a steer the plugin deferred to the Agent's next boundary: kept for its one commit. */
   private readonly deferredFences = new Map<string, (binding?: NativeDispatchBinding) => Run>();
@@ -467,27 +468,25 @@ export class PluginBackendDriver implements NativeBackendDriver {
   }
 
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
-    // Same window as interrupt: `host.checkStopTarget` sees the guard for the whole write, then it is gone.
-    const guard = request.now ? request.beforeWrite : undefined;
-    if (guard) this.stopGuards.set(request.session.id, guard);
-    try {
+    const send = async (): Promise<void | { settled: true }> => {
       const delivery = await this.delivered(host, request, () => this.backend.send(this.hostFor(host), { ...this.sendRequest(request), ...(request.now ? { now: true } : {}) }));
       if (delivery && 'state' in delivery && delivery.state === 'settled') return { settled: true };
-    } finally { if (guard) this.stopGuards.delete(request.session.id); }
+    };
+    return request.now && request.beforeWrite
+      ? this.stopGuard.run({ sessionId: request.session.id, check: request.beforeWrite }, send) : send();
   }
 
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<NativeInterruptOutcome | void> {
     if (!this.backend.interrupt) throw new AppError('NATIVE_STOP_UNSUPPORTED', `${this.label} cannot stop a running turn from here`, 409);
-    if (options?.beforeWrite) this.stopGuards.set(session.id, options.beforeWrite);
-    try {
+    return this.stopGuard.run({ sessionId: session.id, check: options?.beforeWrite, signal: options?.signal }, async () => {
       const { onConfirmed } = options ?? {};
-      const outcome = await this.backend.interrupt(this.hostFor(host), this.context(host, session, profile), {
+      const outcome = await this.backend.interrupt!(this.hostFor(host), this.context(host, session, profile), {
         ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
         ...(options?.expectedStop ? { expectedStop: options.expectedStop } : {}),
         ...(onConfirmed ? { onConfirmed: (confirmed: AgentInterruptOutcome) => onConfirmed(interruptOutcome(confirmed)) } : {}),
       });
       if (outcome !== undefined) return interruptOutcome(outcome);
-    } finally { this.stopGuards.delete(session.id); }
+    });
   }
 
   dispatchHold(session: Session, host?: NativeBackendHost): AgentDispatchHold {
@@ -791,7 +790,11 @@ export class PluginBackendDriver implements NativeBackendDriver {
         });
       },
       beforeSpawn: async id => { own(id); await this.spawnGuards.get(id)?.(); },
-      checkStopTarget: async (id, allowEnded) => { own(id); this.stopGuards.get(id)?.(allowEnded); },
+      checkStopTarget: async (id, allowEnded) => {
+        own(id);
+        const guard = this.stopGuard.getStore();
+        if (guard?.sessionId === id) guard.check?.(allowEnded);
+      },
       isRunCancelled: async runId => {
         const sessionId = runSession(runId);
         // As the core reads it: a run that is not stored counts as cancelled. Another agent's run is not answered.
@@ -848,19 +851,20 @@ export class PluginBackendDriver implements NativeBackendDriver {
         ...(native.terminal.surfaceFrame && {
           surfaceFrame: (terminalId, options) => readOwnSurface(terminalId, () => native.terminal.surfaceFrame?.(terminalId, options)),
         }),
-        paste: async (terminalId, text, submit) => { ownTerminal(terminalId); await native.terminal.paste(terminalId, text, submit); },
-        sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); await native.terminal.sendKeys(terminalId, keys); },
-        stop: async terminalId => { ownTerminal(terminalId); await native.terminal.stop(terminalId); },
+        paste: async (terminalId, text, submit) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.paste(terminalId, text, submit); },
+        sendKeys: async (terminalId, keys) => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.sendKeys(terminalId, keys); },
+        stop: async terminalId => { ownTerminal(terminalId); this.stopGuard.getStore()?.signal?.throwIfAborted(); await native.terminal.stop(terminalId); },
         interact: async (terminalId, task, options) => {
           ownTerminal(terminalId);
+          const signal = this.stopGuard.getStore()?.signal;
           return native.terminal.withInteraction(terminalId, control => {
             const capture = control.surfaceFrame?.bind(control);
-            if (!capture) return task(control);
+            if (!capture && !signal) return task(control);
             return task({
               screen: control.screen.bind(control),
-              keys: control.keys.bind(control),
-              paste: control.paste.bind(control),
-              surfaceFrame: () => readOwnSurface(terminalId, capture),
+              keys: (...args) => { signal?.throwIfAborted(); return control.keys(...args); },
+              paste: (...args) => { signal?.throwIfAborted(); return control.paste(...args); },
+              ...(capture ? { surfaceFrame: () => readOwnSurface(terminalId, capture) } : {}),
             });
           }, options);
         },

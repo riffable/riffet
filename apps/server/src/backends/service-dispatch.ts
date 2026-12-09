@@ -275,13 +275,17 @@ export async function interrupt(deps: DispatchDeps, sessionId: string, options?:
   const session = deps.catalog.currentSession(deps.store.getSession(sessionId));
   const { driver, profile } = await deps.resolve(session);
   const outcome = await deps.runtime.withSession(session.id, () => {
-    const { expectedStop, checkTarget, ...params } = options ?? {};
-    const beforeWrite = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
+    const { expectedStop, checkTarget, signal, ...params } = options ?? {};
+    const check = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
+    const beforeWrite = check || signal ? (allowEnded?: boolean) => {
+      signal?.throwIfAborted();
+      check?.(allowEnded);
+    } : undefined;
     beforeWrite?.(driver.traits?.statusFromJournalTurns ?? false);
     return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile,
-      expectedStop ? { ...params, expectedStop, beforeWrite } : options && params);
+      options && { ...params, ...(expectedStop ? { expectedStop } : {}), beforeWrite, signal });
   });
-  if (session.nativeSessionId || session.terminalId) deps.bindProfile(session, driver, profile);
+  if (!options?.signal?.aborted && (session.nativeSessionId || session.terminalId)) deps.bindProfile(session, driver, profile);
   return outcome;
 }
 
@@ -318,6 +322,7 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
     ...(result.model !== undefined ? { model: result.model } : {}),
     ...(result.mode !== undefined ? { mode: result.mode } : {}),
     ...(result.approval !== undefined ? { approval: result.approval } : {}),
+    ...(result.configPending !== undefined ? { configPending: result.configPending } : {}),
     ...(result.nativeSessionId ? { nativeSessionId: result.nativeSessionId } : {}),
     ...(result.terminalId ? { terminalId: result.terminalId } : {}),
   };
@@ -331,12 +336,30 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
     deps.store.appendEvent(session.id, 'session', { session: updated });
   }
   try { driver.afterConfigure?.(deps.host, updated, profile); } catch { /* retried by later session activity */ }
+  if (updated.configPending) deps.watches.publishStatus(session.id, driver, profile);
   return updated;
 }
 
 export async function models(deps: DispatchDeps, session: Session): Promise<ModelInfo[]> {
   const { driver, profile } = await deps.resolve(session);
   return curateModels(await deps.catalog.listModels(driver, deps.store.getProject(session.projectId), profile, session), profile, session, modelNormalizer(driver, profile));
+}
+
+/** The CLI already has these settings. Put the saved selection back without configuring the driver. */
+export function discardPendingConfig(deps: DispatchDeps, session: Session): Session {
+  const base = deps.store.pendingNativeConfigBase(session);
+  if (!base) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The previous settings are no longer available', 409);
+  const { toolGroups, extensionsOff, model, mode, approval, backendProfileId } = base;
+  const configPending = JSON.stringify([toolGroups, extensionsOff]) !== JSON.stringify([session.toolGroups, session.extensionsOff]);
+  const selection = { model, mode, approval, backendProfileId };
+  const { driver, profile } = deps.resolveSync({ ...session, ...selection });
+  const updated = deps.store.bumpConfig(session.id, { ...selection, configPending });
+  deps.bindProfile(updated, driver, profile);
+  const watch = deps.watches.watches.get(session.id);
+  if (watch) watch.profile = profile;
+  deps.store.appendEvent(session.id, 'session', { session: updated });
+  try { driver.afterConfigure?.(deps.host, updated, profile); } catch { /* retried by later session activity */ }
+  return updated;
 }
 
 export async function forkNativeSession(

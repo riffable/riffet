@@ -561,29 +561,24 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       // terminal, carries it (see `prepareExistingTerminal`).
       if (!runtime?.isLive()) {
         runtime?.useProfile(profile);
-        if (session.terminalId && (switching || Object.entries(patch).some(([key, value]) => session[key as keyof typeof patch] !== value))) {
-          host.updateSession(session.id, { configPending: true });
-        }
-        runtime?.refreshStatus();
-        return { ...patch };
+        const pending = session.terminalId && (switching || Object.entries(patch).some(([key, value]) => session[key as keyof typeof patch] !== value));
+        return pending ? { ...patch, configPending: true } : { ...patch };
       }
       // The running CLI changes only by a relaunch. Doing it here held the picker for a whole stop and
       // `--resume`, once per click; the change is recorded instead and applied once the picks stop
       // (`deferConfig`), or by the next send, whichever comes first.
       runtime.useProfile(profile);
-      if (runtime.launchedMatches({ ...session, ...patch })) {
-        if (session.configPending) host.updateSession(session.id, { configPending: false });
-      } else {
-        host.updateSession(session.id, { configPending: true });
-        runtime.deferConfig();
-        await runtime.refreshScreenState();
-      }
-      return { ...patch };
+      const pending = !runtime.launchedMatches({ ...session, ...patch });
+      if (pending) await runtime.refreshScreenState();
+      return pending || session.configPending ? { ...patch, configPending: pending } : { ...patch };
     });
   }
 
-  afterConfigure(_host: NativeBackendHost, session: Session): void {
-    this.runtimes.get(session.id)?.refreshStatus();
+  afterConfigure(_host: NativeBackendHost, session: Session, profile?: NativeBackendProfileConfig): void {
+    const runtime = this.runtimes.get(session.id);
+    if (profile) runtime?.useProfile(profile);
+    if (session.configPending) runtime?.deferConfig();
+    else runtime?.refreshStatus();
   }
 
   invalidateModels(): void { gatewayCatalogs.clear(); }
@@ -755,6 +750,8 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     if (runtime) return runtime.dispatchHold(Boolean(session.configPending));
     if (session.configPending && session.terminalId && session.nativeSessionId) return 'attention';
   }
+
+  configWait(session: Session) { return this.runtimes.get(session.id)?.configWait(session); }
 
   status(_host: NativeBackendHost, session: Session): NativeStatus {
     if (this.clearing.has(session.id)) return { phase: 'starting' };

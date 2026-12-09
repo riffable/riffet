@@ -309,7 +309,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       const phase = status.phase;
       const before = previousPhase;
       previousPhase = phase;
-      if (!before || before === phase || phase !== 'attention') return;
+      if (!before || before === phase || phase !== 'attention' || sync.store.get().control?.blockage) return;
       const title = latest.current.title;
       notify(status.requiredAction ? t`「${title}」需要你处理`
         : status.interaction ? t`「${title}」需要你在网页中选择` : t`「${title}」需要你在终端里操作`);

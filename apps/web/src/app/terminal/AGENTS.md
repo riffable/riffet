@@ -34,6 +34,7 @@ co-change:
 ## 外部行为
 
 - 终端流经 WebSocket 与服务端 `apps/server/src/terminal/` 通信；会话流经 `apps/web/src/app/session/useSessionSync.ts` 消费同步协议 v3。
+- `BlockageNotice.tsx` 从 `SessionControlSnapshot.blockage` 展示配置、停止和交还输入权。过期动作刷新会话流；提示带结束会话进程时，未知结果的检查并入提示，否则留在消息下方。配置延后时关闭选择器，`ComposerDock` 按阻塞的 Run 说明排队原因。
 
 ## 排障
 

@@ -38,6 +38,7 @@ verify:
 - 额度在 30 秒内复用服务端缓存。`wait=1` 在缓存过期后等待同一趟上游读取，默认调用可在陈旧期内先返回旧值。`refresh=1` 跳过新鲜期，复用在途读取。普通驱动保留项目与全局缓存隔离。
 
 - App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。
+- Droid 的回合结束记录可带 `reason` 和 `resultKind`。1.21.1 的模型拒绝给出 `error` 或 `model_request_rejected`，对应 Run 显示协议原因；结束记录没有附原始模型错误。
 - Pi 的项目初次信任报告待操作，终端确认后恢复原队列。Droid 启动时收到 RPC 未授权会保留发送失败与提供商入口。profile 或环境变量 `FACTORY_API_KEY` 设有密钥时提示检查提供商凭据，否则提示在终端登录 Droid 或设置密钥。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
 
 - DSH 和 Droid 的斜杠技能分别来自原生 `runtime/skills` 和 `droid.list_skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。Droid 同时读取 `.factory/skills`、`.agents/skills` 和 `.agent/skills`。

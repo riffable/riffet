@@ -213,7 +213,7 @@ export function drain(hub: Hub, runtime: Runtime): Promise<void> {
 }
 
 /** The terminal is gone: the turns still open ended with it. */
-async function exited(hub: Hub, runtime: Runtime): Promise<void> {
+export async function exited(hub: Hub, runtime: Runtime): Promise<void> {
   await drain(hub, runtime);
   const message = 'The Grok Build CLI exited during the turn';
   for (const turn of runtime.log.open()) {

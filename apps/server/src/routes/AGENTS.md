@@ -33,6 +33,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 - `GET /api/terminals` 和 `/api/bootstrap` 的终端字段共用 `terminal.listSnapshot()`，只列活跃终端，排除预热终端。已退出记录仍可按 id 读取。
 - 外部输入是 Web、Mac、iOS、Android 客户端的 HTTP、SSE 与 WebSocket 请求，以及带 `?features=` 的 EventSource（不能设头）。
+- `POST /api/sessions/:id/native/runtime-control` 遇到 `discard-pending-config` 时在会话锁内校验配置 revision，恢复存下的原设置并返回会话记录。其他动作继续交给驱动。
 - 契约来源是 `packages/contracts/src/`。`pnpm gen:contracts` 生成 JSON Schema 快照到 `packages/contracts/schema/released/<版本>.json`，`pnpm gen:contracts:check` 在 CI 里要求相对最新快照只增不破；破坏性变更需要 `pnpm version:bump` 后重新生成。
 - 服务端忽略未知的输入字段，所以新增可选字段对旧客户端是安全的；删字段或改类型不是。
 - 调用列表的 ETag 取自实际响应，包含进行中的最新进展。路由先校验调用方会话的可见性，再处理条件请求。

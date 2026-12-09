@@ -4194,6 +4194,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4316,6 +4317,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4438,6 +4440,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4560,6 +4563,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4682,6 +4686,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4804,6 +4809,7 @@
       "baselineSequence": 1,
       "renderedText": "text",
       "nativeInputBoundary": "text",
+      "inputReleaseProofRequired": true,
       "queueReleasedAt": "text",
       "diagnostic": {
         "code": "text",
@@ -4933,6 +4939,7 @@
         "baselineSequence": 1,
         "renderedText": "text",
         "nativeInputBoundary": "text",
+        "inputReleaseProofRequired": true,
         "queueReleasedAt": "text",
         "diagnostic": {
           "code": "text",
@@ -5394,6 +5401,7 @@
           "baselineSequence": 1,
           "renderedText": "text",
           "nativeInputBoundary": "text",
+          "inputReleaseProofRequired": true,
           "queueReleasedAt": "text",
           "diagnostic": {
             "code": "text",
@@ -5624,6 +5632,28 @@
       "held": {
         "reason": "turn_running",
         "runId": "text"
+      },
+      "blockage": {
+        "id": "text",
+        "operation": "send",
+        "reason": "text",
+        "since": "text",
+        "deadline": "text",
+        "target": {
+          "runId": "text",
+          "stopRequestId": "text",
+          "configRevision": "text",
+          "nativeTurnId": "text"
+        },
+        "context": {
+          "key": "text"
+        },
+        "actions": [
+          {
+            "kind": "text",
+            "token": "text"
+          }
+        ]
       },
       "capabilities": {
         "canStop": true,
@@ -6229,6 +6259,7 @@
           "baselineSequence": 1,
           "renderedText": "text",
           "nativeInputBoundary": "text",
+          "inputReleaseProofRequired": true,
           "queueReleasedAt": "text",
           "diagnostic": {
             "code": "text",
@@ -6355,6 +6386,7 @@
         "baselineSequence": 1,
         "renderedText": "text",
         "nativeInputBoundary": "text",
+        "inputReleaseProofRequired": true,
         "queueReleasedAt": "text",
         "diagnostic": {
           "code": "text",
@@ -6740,6 +6772,28 @@
       "held": {
         "reason": "turn_running",
         "runId": "text"
+      },
+      "blockage": {
+        "id": "text",
+        "operation": "send",
+        "reason": "text",
+        "since": "text",
+        "deadline": "text",
+        "target": {
+          "runId": "text",
+          "stopRequestId": "text",
+          "configRevision": "text",
+          "nativeTurnId": "text"
+        },
+        "context": {
+          "key": "text"
+        },
+        "actions": [
+          {
+            "kind": "text",
+            "token": "text"
+          }
+        ]
       },
       "capabilities": {
         "canStop": true,

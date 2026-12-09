@@ -1,4 +1,5 @@
 import { surfaceFrameFromString, UNKNOWN_ESCALATION_MS } from '@riffet/plugin-api/kit';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -265,6 +266,53 @@ it('waits for a continuously idle Cursor prompt before settling the same turn', 
     expect(stopped).toMatchObject({ turnId: 'successor', rootId: 'incomplete-tool-root', error: undefined });
     expect(stillStopped()).toBe(true);
     expect(watch.status.phase).toBe('idle');
+  } finally {
+    watch.close();
+    vi.useRealTimers();
+  }
+});
+
+it('uses the restored prompt to assign a pane error that appeared before the store acknowledged the turn', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('../fixtures/frames/2026.12.02-5c6ebdc/turn-error-restored-draft.json', import.meta.url), 'utf8')) as { lines: string[]; submitted: string };
+  const { service, session, host } = harness(fixture.lines.join('\n'));
+  const watch = new Watch(session.id);
+  const chat = new Transcript(session.nativeSessionId!, '/tmp/riffet-test-unused/store.db', session.id);
+  chat.status = 'ok';
+  chat.rootId = 'before-echo';
+  chat.events = [{ type: 'user_message', nativeId: 'prompt', sessionId: session.id, sequence: 1, data: {}, createdAt: '' }];
+  const turn = vi.spyOn(chat, 'turnId').mockReturnValue('earlier');
+  vi.spyOn(chat, 'answered').mockReturnValue(false);
+  vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
+  watch.chat = chat;
+  const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
+  service.useTurnObserver({ answered, activeTurn: () => undefined, offline: vi.fn() });
+  const poll = (clock: number) => {
+    vi.setSystemTime(new Date(clock));
+    return (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    await poll(1000);
+    turn.mockReturnValue('failed-request');
+    chat.rootId = 'after-echo';
+    host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
+      nativeTurnId: 'failed-request', renderedText: fixture.submitted });
+    await poll(1400);
+    await poll(4400);
+    expect(watch.status).toMatchObject({ phase: 'idle' });
+    expect(watch.status.requiredAction).toBeUndefined();
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ id: session.id }), expect.objectContaining({
+      turnId: 'failed-request', error: 'Model unavailable for this account Select an included model to continue.',
+    }), expect.any(Function));
+    expect(answered.mock.lastCall?.[2]()).toBe(true);
+
+    Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
+    const keys = vi.fn(async () => { host.screen = idleScreen; });
+    host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
+    await poll(4600);
+    expect(keys).toHaveBeenCalledWith(['C-u']);
+    await poll(4900);
+    expect(watch.paneDispatch?.hold).toBeNull();
   } finally {
     watch.close();
     vi.useRealTimers();

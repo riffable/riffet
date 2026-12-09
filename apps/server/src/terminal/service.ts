@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { NativeBackendId, Project, TerminalAppearance, TerminalGridDiagnostics, TerminalInfo, TerminalProfile, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { terminalEnvironment } from '../environment.js';
 import { AppError, requireString } from '../errors.js';
 import { ExecError, exec } from '../exec.js';
@@ -675,15 +676,16 @@ export class TerminalService {
     return updated;
   }
 
-  async stop(id: string): Promise<void> {
+  async stop(id: string, expectedEpoch?: number): Promise<void> {
     await this.ensureRestored(id);
-    await this.stopRestored(id);
+    await this.stopRestored(id, undefined, expectedEpoch);
   }
 
-  private async stopRestored(id: string, expectedWarmupOwner?: string): Promise<boolean> {
+  private async stopRestored(id: string, expectedWarmupOwner?: string, expectedEpoch?: number): Promise<boolean> {
     const info = this.store.getTerminal(id);
     if (expectedWarmupOwner !== undefined && (!isWarmupTerminal(info) || info.warmup.ownerToken !== expectedWarmupOwner)) return false;
     if (info.state === 'exited') return false;
+    if (expectedEpoch !== undefined && info.epoch !== expectedEpoch) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The terminal lease changed before shutdown', 409);
     if (this.stopping.has(id)) throw this.interactionBusy();
     this.stopping.add(id);
     const pendingSnapshot = this.snapshotTimers.get(id);
@@ -693,9 +695,14 @@ export class TerminalService {
     if (attached) attached.snapshotGeneration += 1;
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
-      const panePid = await this.inspector.livePanePid(id, 2000);
-      await this.killSession(id);
-      if (panePid) await stopProcessGroup(panePid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
+      if (expectedEpoch !== undefined) {
+        await this.forceStopPane(id);
+        await this.killSession(id);
+      } else {
+        const panePid = await this.inspector.livePanePid(id, 2000);
+        await this.killSession(id);
+        if (panePid) await stopProcessGroup(panePid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
+      }
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);
@@ -997,6 +1004,50 @@ export class TerminalService {
       if (tmuxTargetMissing(error)) return;
       throw error;
     }
+  }
+
+  private async forceStopPane(id: string): Promise<void> {
+    const livePid = async () => {
+      try {
+        const [pid, dead] = (await this.runTmux(['list-panes', '-t', terminalName(id), '-F', '#{pane_pid} #{pane_dead}'],
+          SERVER_BUDGET.nativeStopProcessLookupMs)).trim().split(' ');
+        return dead === '0' && Number(pid) > 1 ? Number(pid) : undefined;
+      } catch (error) {
+        if (tmuxTargetMissing(error)) return undefined;
+        throw error;
+      }
+    };
+    const root = await livePid();
+    if (root === undefined) return;
+    // Some CLIs launch a model transport in a separate job-control group. Capture
+    // descendants while the pane still owns them and before tmux can deliver HUP/CONT.
+    const { stdout } = await exec('ps', ['-eo', 'pid=,ppid=,stat='], { timeout: SERVER_BUDGET.nativeStopProcessLookupMs });
+    const children = new Map<number, number[]>();
+    for (const line of stdout.trim().split('\n')) {
+      const [pid, parent, state] = line.trim().split(/\s+/);
+      if (state?.startsWith('Z') || Number(pid) <= 1) continue;
+      const siblings = children.get(Number(parent)) ?? [];
+      siblings.push(Number(pid));
+      children.set(Number(parent), siblings);
+    }
+    const pids = [root];
+    for (let i = 0; i < pids.length; i++) pids.push(...(children.get(pids[i]) ?? []));
+    if (await livePid() !== root) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The CLI process changed before shutdown', 409);
+    for (const pid of pids.reverse()) {
+      try { process.kill(pid, 'SIGKILL'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+    }
+    const deadline = Date.now() + SERVER_BUDGET.nativeStopProcessExitMs;
+    while (Date.now() < deadline) {
+      const remaining = await exec('ps', ['-o', 'stat=', '-p', pids.join(',')], { timeout: Math.max(1, deadline - Date.now()) })
+        .then(result => result.stdout, error => {
+          if (error instanceof ExecError && error.code === 1) return error.stdout;
+          throw error;
+        });
+      if (!remaining.split(/\s+/).some(state => state && !state.startsWith('Z'))) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI processes did not exit after shutdown', 409);
   }
 
   private async tmux(args: string[]): Promise<string> {

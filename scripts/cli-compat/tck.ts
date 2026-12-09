@@ -23,6 +23,8 @@ import type {
   TimelineRow,
 } from '../../packages/contracts/src/index.js';
 import { CLIENT_FEATURES_HEADER } from '../../packages/contracts/src/protocol.js';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION } from '../../packages/contracts/src/native.js';
+import { SESSION_BLOCKAGE_REASON } from '../../packages/contracts/src/control.js';
 import { isLiveActivity } from '../../packages/plugin-api/src/kit/activity.js';
 import { parseVersion, versionAtLeast } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { readSurface } from '../../packages/plugin-api/src/kit/surface.js';
@@ -32,6 +34,8 @@ import { stripPastedContent } from '../../apps/server/src/backends/claude/rows.j
 import { listWorkbenchAppServers } from '../../apps/server/src/backends/shared/app-server-daemons.js';
 import type { NativeBackendTraits, NativePrewarmResult } from '../../apps/server/src/backends/types.js';
 import type { TerminalInteractionControl, TerminalService } from '../../apps/server/src/terminal/service.js';
+import { readStopReceipt, streamedStops } from '../../apps/server/src/native/stop-receipt.js';
+import { SERVER_BUDGET } from '../../packages/contracts/src/budgets.js';
 import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
 import { AGY_SHARED_ROOT_MIN_VERSION } from '../../plugins/riffet/antigravity/protocol.js';
 import { CURSOR_SURFACE_PROFILE, inspectCursorSurface } from '../../plugins/riffet/cursor/native/screen.js';
@@ -49,7 +53,7 @@ import {
 import type { BackendCompatSpec } from './backends/adapters.js';
 import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
-import { currentTurnToolResults, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
+import { currentTurnToolResults, grokAuxiliaryKind, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
 import {
   applyIsolatedProcessEnv,
   assertIsolatedPath,
@@ -1908,9 +1912,259 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
       const checks: Check[] = [
         { name: 'mid-stream run entered interrupted/cancelled state', ok: INTERRUPTED_RUN_STATES.has(done1.state), detail: done1.state },
+        { name: 'mid-stream stop was confirmed without ending the CLI', ok: done1.native?.diagnostic?.code !== 'NATIVE_STOP_FORCED',
+          detail: done1.native?.diagnostic?.code },
         { name: 'follow-up turn completed cleanly', ok: run2.state === 'completed', detail: run2.state },
       ];
       return { ok: checks.every(c => c.ok), checks };
+    },
+  },
+
+  {
+    id: 'turn-error-settles',
+    category: 'restart-fault-upgrade',
+    title: 'A bound turn fails with its CLI error and releases the composer',
+    requires: { mockLlm: true, mockLlmOnly: true },
+    async run(ctx) {
+      const { session } = await ctx.createSession({ title: 'TCK turn-error-settles' });
+      const input = '[TCK:turn-error-settles] Inspect this sample image.';
+      const image = ctx.spec.id === 'cursor' ? await uploadCompatImage(ctx) : undefined;
+      const { terminal: terminals, nativeBackends } = ctx.server.services;
+      let cursorTerminal: string | undefined;
+      if (image) {
+        cursorTerminal = (await nativeBackends.ensure(session)).session.terminalId;
+        if (!cursorTerminal) throw new Error('Cursor terminal missing');
+        const lease = await terminals.claim(cursorTerminal, 'tck-turn-error');
+        try { await terminals.resize(cursorTerminal, 'tck-turn-error', lease.epoch, 101, 40); }
+        finally { await terminals.release(cursorTerminal, 'tck-turn-error', lease.epoch); }
+      }
+      const original = await ctx.sendMessage(session.id, input, image ? { attachments: [image] } : undefined);
+      await until(() => ctx.mockHub.requests(request => request.lastUserText.includes(input)).length > 0,
+        { timeoutMs: ctx.timeoutMs, describe: () => 'the mock model to receive the faulting request' });
+      const cursorError = cursorTerminal && await until(async () => {
+        const frame = await terminals.surfaceFrame(cursorTerminal, { fresh: true });
+        const surface = frame && inspectCursorSurface(frame);
+        if (!frame || !surface?.state.error || surface.state.phase !== 'idle') return undefined;
+        const pane = Array.from({ length: frame.rows }, (_, row) => frame.grid.rowText(row) ?? '').join('\n');
+        await writeFile(join(ctx.sandbox.stateDir, 'turn-error-cursor-pane.txt'), pane + '\n');
+        return { error: surface.state.error, draft: surface.reading.draft, cols: frame.cols, rows: frame.rows };
+      }, { timeoutMs: ctx.timeoutMs, describe: () => 'the Cursor CLI to display the error and return to its composer' });
+      const run = await ctx.waitForRun(original.id, 7_000);
+      const status = await ctx.waitForPhase(session.id, ['idle', 'offline'], 6_000);
+      const current = ctx.server.services.store.getSession(session.id);
+      const terminal = current.terminalId;
+      if (ctx.spec.id === 'cursor' && terminal) await until(async () => {
+        const frame = await ctx.server.services.terminal.surfaceFrame(terminal, { fresh: true });
+        return frame && ['empty', 'placeholder'].includes(inspectCursorSurface(frame).reading.draft);
+      }, { timeoutMs: 6_000, describe: () => 'the restored Cursor draft to clear' });
+      const next = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-failed-turn');
+      const reasonOnly = ctx.spec.turnErrorEvidence === 'reason-only';
+      const reportedError = cursorError ? run.error?.includes(cursorError.error) === true
+        : reasonOnly ? ['Droid ended this turn without completing it (error).', 'The model ended this turn (model_request_rejected).'].includes(run.error ?? '')
+        : /model unavailable/i.test(run.error ?? '');
+      const checks: Check[] = [
+        { name: reasonOnly ? 'the bound run failed with the protocol reason' : 'the bound run failed with the model error',
+          ok: run.state === 'failed' && !!run.native?.nativeTurnId && reportedError
+          && !/hideIcon|hideKeybindings/.test(run.error ?? ''), detail: { state: run.state, error: run.error } },
+        // Cursor can return the failed input as a draft or leave an empty composer. Either way the error
+        // needs to be visible, and the probe above requires an empty composer before the follow-up.
+        ...(cursorError ? [{ name: 'Cursor painted the error and returned to its composer', ok: cursorError.cols === 101 && cursorError.rows === 40
+          && ['foreignDraft', 'empty', 'placeholder'].includes(cursorError.draft), detail: cursorError }] : []),
+        { name: 'the conversation returned to idle with no terminal action', ok: current.state === 'idle'
+          && !status.requiredAction && !status.activeTurn, detail: { session: current.state, phase: status.phase } },
+        { name: 'the next turn completed', ok: next.state === 'completed', detail: next.state },
+      ];
+      return { ok: checks.every(check => check.ok), checks };
+    },
+  },
+
+  {
+    id: 'stop-always-releases',
+    category: 'steer-interrupt',
+    title: 'Stop settles an ended turn and a frozen CLI, without replaying its input',
+    requires: { mockLlm: true, mockLlmOnly: true, capabilities: ['supportsInterrupt'] },
+    async run(ctx) {
+      const store = ctx.server.services.store;
+      const endCheck: Check = { name: 'stopping a failed run immediately returns already ended', ok: false };
+      try {
+        const { session } = await ctx.createSession({ title: 'TCK stop an ended turn' });
+        const fault = await ctx.sendAndWait(session.id, '[TCK:turn-error-settles] ended before stop', { timeoutMs: 45_000 });
+        const request = { requestId: randomUUID(), commandId: fault.commandId };
+        const accepted = await ctx.server.callRaw('POST', '/api/sessions/' + session.id + '/cancel?delivery=stream', request);
+        const ended = streamedStops(store, session.id).find(receipt => receipt.requestId === request.requestId);
+        endCheck.ok = accepted.statusCode === 202 && fault.state === 'failed' && ended?.state === 'already_ended';
+        endCheck.detail = { code: accepted.statusCode, state: ended?.state };
+      } catch (error) { endCheck.detail = error instanceof Error ? error.message : String(error); }
+
+      const { session } = await ctx.createSession({ title: 'TCK stop-always-releases' });
+      const cancel = '/api/sessions/' + session.id + '/cancel?delivery=stream';
+      const receiptFor = (id: string) => streamedStops(store, session.id).find(receipt => receipt.requestId === id);
+
+      const previous = await directCliPids(ctx);
+      const gate = randomUUID();
+      const original = '[TCK:stop-always-releases] ' + gate;
+      const followup = '[TCK:basic-turn] queued after stop ' + gate;
+      const evidence: Array<Record<string, unknown>> = [];
+      const record = (event: string, detail: Record<string, unknown>) => evidence.push({ at: Date.now(), event, ...detail });
+      const { terminal } = ctx.server.services;
+      // macOS ignores SIGSTOP for the pane's controlling session leader. A supervisor that
+      // holds only stdio lets the real CLI inherit the exact TTY while remaining stoppable.
+      const supervisor = join(ctx.sandbox.stateDir, 'stop-probe.cjs');
+      await writeFile(supervisor, `const { spawn } = require('node:child_process');
+const [command, ...args] = process.argv.slice(2);
+for (const signal of ['SIGINT', 'SIGQUIT', 'SIGTSTP']) process.on(signal, () => {});
+const cli = spawn(command, args, { stdio: 'inherit' });
+cli.on('error', () => process.exit(1));
+cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
+`);
+      const create = terminal.create;
+      let supervisedTerminal: string | undefined;
+      terminal.create = async (project, input) => {
+        const spec = input?.sessionId === session.id ? input.launchSpec : undefined;
+        const supervise = spec && !supervisedTerminal && !['codex', 'traex'].includes(ctx.spec.id);
+        const result = await create.call(terminal, project, supervise ? { ...input,
+          launchSpec: { ...spec, command: process.execPath, args: [supervisor, spec.command, ...spec.args] },
+        } : input);
+        if (supervise) supervisedTerminal = result.id;
+        if (spec) record('launch', { terminalId: result.id, resume: spec.args.includes('--resume'), supervised: Boolean(supervise) });
+        return result;
+      };
+      const ownsTerminal = (id: string) => store.findTerminal(id)?.sessionId === session.id;
+      const unobserve = observeTerminalInteraction(terminal, ownsTerminal, (control, terminalId) => ({
+        ...control,
+        paste: async (value, submit) => {
+          const sent = value === original ? 'original' : value === followup ? 'followup' : 'other';
+          record('paste', { terminalId, sent, bytes: Buffer.byteLength(value), submit,
+            ...(sent !== 'other' ? { hex: Buffer.from(value).toString('hex') } : {}) });
+          return control.paste(value, submit);
+        },
+        keys: async keys => {
+          record('keys', { terminalId, keys });
+          return control.keys(keys);
+        },
+      }));
+      const sendKeys = terminal.sendKeys;
+      terminal.sendKeys = async (id, keys) => {
+        if (ownsTerminal(id)) record('keys', { terminalId: id, keys });
+        return sendKeys.call(terminal, id, keys);
+      };
+      const originalExecutions: number[] = [];
+      let executionTools: string[] = [];
+      const removeRoute = ctx.mockHub.addRoute(routeByTag(original, request => {
+        if (request.lastUserText.includes(followup)) return replyText('TCK_STOP_CONTEXT');
+        originalExecutions.push(request.id);
+        if (originalExecutions.length === 1) executionTools = [...request.toolNames];
+        record('model-original', { requestId: request.id, assistantTurns: request.assistantTurns,
+          prefixLength: request.lastUserText.indexOf(original), textLength: request.lastUserText.length,
+          tools: request.toolNames.length,
+          exactUserMessage: request.messages.some(message => message.role === 'user' && message.text.trim() === original) });
+        return replyText('TCK_STOP_GATE', { chunkSize: 4, gates: { beforeFirstToken: gate } });
+      }));
+      ctx.sandbox.registerCleanup(removeRoute);
+      let target: number | undefined;
+      let suspended: number[] = [];
+      let exited = false;
+      try {
+        const run = await ctx.sendMessage(session.id, original);
+        let states: Array<{ pid: number; state: string }> = [];
+        try {
+          await ctx.mockHub.gates.waitUntilReached(gate, ctx.timeoutMs);
+          await until(() => store.getRun(run.id).native?.delivery === 'observed',
+            { timeoutMs: ctx.timeoutMs, describe: () => 'the gated turn to bind before suspending the CLI' });
+          target = await findCliSignalTarget(ctx, session.id, previous);
+          if (!target || Math.abs(target) <= 1 || Math.abs(target) === process.pid) throw new Error('No unique session-owned CLI signal target');
+          if (target > 0 && !store.getSession(session.id).terminalId) {
+            const { stdout } = await execFileAsync('ps', ['-o', 'pgid=', '-p', String(target)], { timeout: 3_000 });
+            if (Number(stdout.trim()) === target) target = -target;
+          }
+          const isSupervisor = supervisedTerminal && store.getSession(session.id).terminalId === supervisedTerminal;
+          suspended = (await signalTargetProcesses(target)).filter(pid => !isSupervisor || pid !== target);
+          if (!suspended.length) throw new Error('The CLI process was not found under its terminal supervisor');
+          await until(async () => {
+            if (target! < 0) {
+              try { process.kill(target!, 'SIGSTOP'); }
+              catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+            }
+            for (const pid of suspended) {
+              try { process.kill(pid, 'SIGSTOP'); }
+              catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+            }
+            states = await cliProcessStates(suspended);
+            return states.some(({ state }) => state.startsWith('T')) && states.every(({ state }) => /^[TZ]/.test(state));
+          }, { timeoutMs: 3_000, intervalMs: 40, describe: () => 'the session-owned CLI processes to suspend' });
+          record('suspended', { target, states, originalExecutions: originalExecutions.length });
+        } catch (error) {
+          return { ok: false, checks: [endCheck, { name: 'scenario preparation: verified the CLI suspension', ok: false,
+            detail: { target, selected: suspended, states, error: String(error) } }] };
+        }
+        const beforeSuspend = originalExecutions.length;
+        const originalNativeSessionId = store.getSession(session.id).nativeSessionId;
+        const request = { requestId: randomUUID(), commandId: run.commandId };
+        const stopRequestedAt = Date.now();
+        record('stop-request', {});
+        const accepted = await ctx.server.callRaw('POST', cancel, request);
+        const queued = await ctx.sendMessage(session.id, followup);
+        const whileStopping = store.getRun(queued.id).native?.delivery === 'queued'
+          && !ctx.mockHub.requests(req => req.lastUserText.includes(followup)).length;
+        const limit = SERVER_BUDGET.nativeStopLockMs + SERVER_BUDGET.nativeStopTargetCheckMs + SERVER_BUDGET.nativeSoftStopMs
+          + SERVER_BUDGET.nativeStopShutdownMs + SERVER_BUDGET.nativeStopJournalMs;
+        const [, receipt] = await Promise.all([ctx.waitForRun(run.id, limit), until(() => {
+          const current = receiptFor(request.requestId);
+          return current?.state !== 'pending' ? current : undefined;
+        }, { timeoutMs: limit, describe: () => 'the stop receipt to resolve' })]);
+        const stopElapsedMs = Date.now() - stopRequestedAt;
+        const stopped = store.getRun(run.id);
+        record('stop-result', { state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
+          error: readStopReceipt(store, session.id, request)?.error });
+        exited = await until(async () => (await cliProcessStates(suspended)).every(({ state }) => state.startsWith('Z')),
+          { timeoutMs: 3_000, describe: () => 'the suspended CLI processes to exit' }).catch(() => false);
+        const afterStop = originalExecutions.length;
+        const finished = await ctx.waitForRun(queued.id).catch(async error => {
+          const id = store.getSession(session.id).terminalId;
+          if (id) {
+            const pane = await terminal.screen(id, { fresh: true }).catch(() => undefined);
+            if (pane) await writeFile(join(ctx.sandbox.stateDir, 'stop-followup-pane.txt'), pane);
+          }
+          throw error;
+        });
+        const followupRequests = ctx.mockHub.requests(req => req.lastUserText.includes(followup) && !grokAuxiliaryKind(req));
+        // Grok may call the model for metadata or suggestions around an accepted message. The
+        // queued command should enter the tool-equipped conversation path exactly once.
+        const followups = ctx.spec.id === 'riffet.grok'
+          ? followupRequests.filter(req => req.toolNames.length === executionTools.length && executionTools.every(name => req.toolNames.includes(name)))
+          : followupRequests;
+        for (const req of followupRequests) evidence.push({ at: req.receivedAt, event: 'model-followup',
+          requestId: req.id, tools: req.toolNames.length, main: followups.includes(req) });
+        const interruptedAt = stopped.native?.timings?.interruptedAt;
+        const checks: Check[] = [
+          endCheck,
+          { name: 'the frozen runtime exited and the run was forcibly interrupted within the stop window', ok: accepted.statusCode === 202
+            && exited && stopElapsedMs <= limit && stopped.state === 'interrupted' && receipt.state === 'stopped'
+            && stopped.native?.diagnostic?.code === 'NATIVE_STOP_FORCED',
+            detail: { exited, state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code, stopElapsedMs, limit } },
+          { name: 'the queued message waited for stop and completed on the resumed runtime', ok: whileStopping && finished.state === 'completed'
+            && Boolean(originalNativeSessionId) && store.getSession(session.id).nativeSessionId === originalNativeSessionId
+            && followups.length === 1 && interruptedAt !== undefined && followups[0].receivedAt >= interruptedAt,
+            detail: { whileStopping, state: finished.state, followups: followups.length, followupRequests: followupRequests.length,
+              resumed: store.getSession(session.id).nativeSessionId === originalNativeSessionId } },
+          { name: 'the model did not execute the original turn again', ok: beforeSuspend > 0 && beforeSuspend === afterStop && afterStop === originalExecutions.length,
+            detail: { beforeSuspend, afterStop, afterResume: originalExecutions.length,
+              requestsMentioningOriginal: ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(original)).length } },
+        ];
+        return { ok: checks.every(check => check.ok), checks };
+      } finally {
+        if (!exited) for (const pid of suspended) try { process.kill(pid, 'SIGCONT'); } catch { /* stopped process already exited */ }
+        ctx.mockHub.gates.release(gate);
+        unobserve();
+        terminal.create = create;
+        terminal.sendKeys = sendKeys;
+        for (const req of ctx.mockHub.requests(req => req.lastUserText.includes(original) || req.lastUserText.includes(followup))) {
+          const auxiliary = grokAuxiliaryKind(req);
+          if (auxiliary) evidence.push({ at: req.receivedAt, event: 'model-auxiliary', auxiliary, requestId: req.id });
+        }
+        evidence.sort((a, b) => Number(a.at) - Number(b.at));
+        await writeFile(join(ctx.sandbox.stateDir, 'stop-runtime-evidence.json'), JSON.stringify(evidence, null, 2) + '\n');
+      }
     },
   },
 
@@ -2627,9 +2881,75 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   {
     id: 'configure-while-bg',
     category: 'slash-config',
-    title: 'Reconfiguration during background activity surfaces runtimeControl or defers safely',
+    title: 'Reconfiguration during background activity surfaces a blockage or defers safely',
     requires: { mockLlm: true, mockLlmOnly: true, traits: ['backgroundTasks'], capabilities: ['supportsModelSelection'] },
     async run(ctx) {
+      if (ctx.spec.id === 'claude') {
+        const { store } = ctx.server.services;
+        const checks: Check[] = [];
+        const switchedModel = 'claude-mock-4-alternate';
+        for (const keep of [true, false]) {
+          const path = keep ? 'keep' : 'apply';
+          ctx.mockHub.gates.reset('subagent-bg:worker');
+          try {
+            const { session, stream } = await ctx.createSession({ title: `TCK configure-while-bg (${path})`, approval: ctx.spec.approvalModes?.auto });
+            const route = `/api/sessions/${session.id}/native`;
+            const currentBlockage = () => stream.frames.findLast(frame => frame.type === 'control' || frame.type === 'hello')?.control?.blockage;
+            const launched = await ctx.sendAndWait(session.id, '[TCK:subagent-bg-unblocked]');
+            await waitForRunningWorkers(ctx, session.id);
+            const original = store.getSession(session.id);
+            const configured = await ctx.server.call<Session>('POST', `${route}/configure`, { model: switchedModel });
+            const configurationBlockage = await until(() => {
+              const current = currentBlockage();
+              return current?.operation === 'reconfigure' && current.target?.configRevision === String(configured.configRevision ?? 0)
+                && current.actions.some(action => action.kind === APPLY_CONFIG_ACTION) ? current : undefined;
+            }, { timeoutMs: 10_000, describe: () => 'the reconfigure blockage in the control snapshot' });
+            checks.push({ name: `${path}: reports the background blocker and both actions`,
+              ok: launched.state === 'completed' && configured.configPending === true && configurationBlockage.reason === SESSION_BLOCKAGE_REASON.pendingConfig
+                && configurationBlockage.context?.cause === 'live_background_work' && Boolean(configurationBlockage.context.taskNames)
+                && configurationBlockage.actions.some(action => action.kind === DISCARD_PENDING_CONFIG_ACTION.id), detail: configurationBlockage });
+            const input = `[TCK:basic-turn] queued while configuration waits (${path})`;
+            const modelRequests = () => ctx.mockHub.requests(req => req.lastUserText.includes(input));
+            const requestsBeforeSend = ctx.mockHub.requests().length;
+            const accepted = await ctx.sendMessage(session.id, input);
+            const sendBlockage = await until(() => {
+              const current = currentBlockage();
+              return current?.operation === 'send' && current.target?.runId === accepted.id ? current : undefined;
+            }, { timeoutMs: 10_000, describe: () => 'the send blockage naming the queued message' });
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            const held = store.getRun(accepted.id);
+            const requestsWhileWaiting = ctx.mockHub.requests().length - requestsBeforeSend;
+            checks.push({ name: `${path}: accepted message stays queued without reaching the model`,
+              ok: held.native?.delivery === 'queued' && requestsWhileWaiting === 0 && sendBlockage.id === configurationBlockage.id
+                && sendBlockage.since === configurationBlockage.since && sendBlockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForConfig
+                && sendBlockage.target?.configRevision === String(configured.configRevision ?? 0), detail: { sendBlockage, requestsWhileWaiting } });
+            const action = sendBlockage.actions.find(candidate => candidate.kind === (keep ? DISCARD_PENDING_CONFIG_ACTION.id : APPLY_CONFIG_ACTION));
+            if (!action) throw new Error('The send blockage did not offer the requested action');
+            if (keep) {
+              const stale = await ctx.server.callRaw('POST', `${route}/runtime-control`, { action: DISCARD_PENDING_CONFIG_ACTION.id, revision: String(original.configRevision ?? 0) });
+              const restored = await ctx.server.call<{ session: Session }>('POST', `${route}/runtime-control`, { action: action.kind, revision: action.token });
+              checks.push({ name: 'keep: restores the original selection and keeps the CLI running', ok: stale.statusCode === 409
+                && !restored.session.configPending && restored.session.model === original.model
+                && restored.session.terminalId === original.terminalId && (restored.session.configRevision ?? 0) > (configured.configRevision ?? 0), detail: stale.statusCode });
+            } else {
+              await ctx.server.call('POST', `${route}/runtime-control`, { action: action.kind, revision: action.token });
+            }
+            await until(() => currentBlockage() === null, { timeoutMs: 10_000, describe: () => 'the resolved blockage to clear from the control snapshot' });
+            const repeated = await ctx.server.callRaw('POST', `${route}/runtime-control`, { action: action.kind, revision: action.token });
+            checks.push({ name: `${path}: clears the blockage and rejects the spent action token`, ok: repeated.statusCode === 409, detail: repeated.statusCode });
+            const finished = await ctx.waitForRun(accepted.id);
+            const settled = store.getSession(session.id);
+            const expectedModel = keep ? launched.native?.resolvedConfig?.model : switchedModel;
+            const models = modelRequests().map(req => req.model);
+            checks.push({ name: `${path}: queued message completes using the effective model`, ok: finished.state === 'completed' && !settled.configPending
+              && Boolean(expectedModel) && finished.native?.resolvedConfig?.model === expectedModel && models.includes(expectedModel!),
+              detail: { state: finished.state, expectedModel, resolved: finished.native?.resolvedConfig?.model, models } });
+          } finally {
+            ctx.mockHub.gates.release('subagent-bg:worker');
+          }
+        }
+        return { ok: checks.every(check => check.ok), checks };
+      }
       ctx.mockHub.gates.reset('subagent-bg:worker');
       const { session } = await ctx.createSession({
         title: 'TCK configure-while-bg',
@@ -2652,7 +2972,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
 
         await ctx.server.call('POST', `/api/sessions/${encodeURIComponent(session.id)}/native/configure`, patch);
         const st = ctx.server.services.nativeBackends.status(session.id);
-        const rcAction = st.runtimeControl?.notice?.action ?? st.runtimeControl?.actions?.[0];
+        const rcAction = st.runtimeControl?.notice?.action;
         if (st.runtimeControl && rcAction) {
           const res = await ctx.server.callRaw(
             'POST',
@@ -2673,13 +2993,41 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const beforeRequest = ctx.mockHub.requests().length;
       const after = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-bg-config');
       checks.push({ name: 'post-reconfigure turn completed', ok: after.state === 'completed', detail: after.state });
-      const afterConfig = after.native?.config;
+      const afterConfig = after.native?.resolvedConfig ?? after.native?.config;
       checks.push({ name: 'follow-up run used the requested configuration',
         ok: Boolean(afterConfig && Object.entries(patch).every(([key, value]) => afterConfig[key as keyof typeof afterConfig] === value)),
         detail: afterConfig });
       if (patch.model) {
         const models = ctx.mockHub.requests().slice(beforeRequest).filter(req => req.toolNames.length && req.lastUserText.includes('[TCK:basic-turn] after-bg-config')).map(req => req.model);
         checks.push({ name: 'follow-up reached the selected model', ok: models.includes(patch.model), detail: models });
+      }
+      if (ctx.spec.id === 'codex' && alternateModel && session.model) {
+        const gate = 'configure-while-bg:foreground';
+        const input = '[TCK:configure-while-bg-foreground]';
+        const followUp = '[TCK:basic-turn] after-foreground-config';
+        const unroute = ctx.mockHub.addRoute(routeByTag(input, () => replyText('TCK_CONFIG_FOREGROUND', {
+          chunkSize: 4, gates: { afterChunk: { index: 1, gate } },
+        })));
+        const { store, nativeBackends } = ctx.server.services;
+        try {
+          const active = await ctx.sendMessage(session.id, input);
+          await ctx.mockHub.gates.waitUntilReached(gate, ctx.timeoutMs);
+          await ctx.waitForObserved(active.id);
+          const change = await ctx.server.call<Session>('POST', `/api/sessions/${session.id}/native/configure`, { model: session.model });
+          const queued = await ctx.sendMessage(session.id, followUp);
+          checks.push({ name: 'foreground configuration is deferred without a stop or keep action', ok: change.configPending === true
+            && !nativeBackends.status(session.id).runtimeControl?.actions?.some(action => action.id === DISCARD_PENDING_CONFIG_ACTION.id)
+            && store.getRun(queued.id).native?.delivery === 'queued'
+            && ctx.mockHub.requests(req => req.lastUserText.includes(followUp)).length === 0 });
+          ctx.mockHub.gates.release(gate);
+          const [original, finished] = await Promise.all([ctx.waitForRun(active.id), ctx.waitForRun(queued.id)]);
+          checks.push({ name: 'Codex keeps the active turn and starts the queued turn with the new model', ok: original.state === 'completed'
+            && finished.state === 'completed' && finished.native?.resolvedConfig?.model === session.model && !store.getSession(session.id).configPending,
+            detail: { original: original.state, queued: finished.state, model: finished.native?.resolvedConfig?.model } });
+        } finally {
+          ctx.mockHub.gates.release(gate);
+          unroute();
+        }
       }
       return { ok: checks.every(c => c.ok), checks };
     },
@@ -3279,12 +3627,36 @@ async function findCliSignalTarget(ctx: TckContext, sessionId: string, previousP
 }
 
 async function directCliPids(ctx: TckContext): Promise<number[]> {
-  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,command='], { timeout: 5_000 });
+  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,command='], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 });
   return stdout.split(/\r?\n/).flatMap(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!match || Number(match[2]) !== process.pid) return [];
     if (!match[3].includes(ctx.bin ?? ctx.spec.defaultCommand)) return [];
     return [Number(match[1])];
+  });
+}
+
+/** Includes subprocesses with a different job-control group from the pane launcher. */
+async function signalTargetProcesses(target: number): Promise<number[]> {
+  const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,pgid='], { timeout: 3_000 });
+  const processes = stdout.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
+  const matching = new Set(processes.filter(([pid, , group]) => target < 0 ? group === -target : pid === target).map(([pid]) => pid));
+  while (target > 0) {
+    const count = matching.size;
+    for (const [pid, parent] of processes) if (matching.has(parent)) matching.add(pid);
+    if (matching.size === count) break;
+  }
+  if (!matching.size || matching.has(1) || matching.has(process.pid)) throw new Error('No isolated CLI processes to suspend');
+  return [...matching];
+}
+
+async function cliProcessStates(pids: number[]): Promise<Array<{ pid: number; state: string }>> {
+  if (!pids.length) return [];
+  const wanted = new Set(pids);
+  const { stdout } = await execFileAsync('ps', ['-ax', '-o', 'pid=,stat='], { timeout: 3_000 });
+  return stdout.trim().split('\n').flatMap(line => {
+    const [pid, state] = line.trim().split(/\s+/);
+    return state && wanted.has(Number(pid)) ? [{ pid: Number(pid), state }] : [];
   });
 }
 

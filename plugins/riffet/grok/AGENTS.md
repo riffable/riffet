@@ -33,6 +33,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 ## 外部行为
 
 - 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。
+- 关闭终端后结算该次启动留下的开放回合，再允许新输入续聊。强停时即使轮询没有看到 pane 退出，也用同一退出处理补齐 hook 日志。
 - 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录里有 Grok 的登录文件 auth.json。
 - 发送：空闲且输入栏为空时括号粘贴 + Enter；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。
 - 不支持（P2 起）：审批作答、回合中改模型、流式文本、子 Agent、`/clear` 换绑（只记警告）、预热、图片与媒体附件。

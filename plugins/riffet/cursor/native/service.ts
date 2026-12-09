@@ -19,7 +19,7 @@ import {
   STATE_SWEEP_MS, stateForPhase, jobPayload, latestTranscriptActivity, type Listener, type ParentTranscriptBatch,
 } from './watch.js';
 import { openPaths } from './open-stores.js';
-import { assertNotWaitingForLogin, clearComposerInput, leaveSubview, waitForPrompt, writePrompt } from './input-delivery.js';
+import { assertNotWaitingForLogin, clearComposerInput, clearRestoredDraft, leaveSubview, restoredDraftMatches, waitForPrompt, writePrompt } from './input-delivery.js';
 import { confirmInterrupt, type InterruptOptions } from './interrupt.js';
 import { stopTask, type TaskTarget } from './task-stop.js';
 import { CursorModelCache } from './model-cache.js';
@@ -798,6 +798,7 @@ export class NativeService {
     const activeTurn = status.phase !== 'offline' ? this.turnObserver?.activeTurn(session) : undefined;
     if (!activeTurn && status.phase === 'busy') this.turnObserver?.unnamedBusy?.(session);
     this.turns.observeSettledTurn(watch, session, idlePane, activeTurn?.turnId);
+    if (idlePane?.error) await this.clearFailedDraft(watch, session, idlePane);
     const next: NativeStatus = {
       ...status,
       ...(activeTurn ? { activeTurn } : {}),
@@ -817,6 +818,34 @@ export class NativeService {
     if (observedApproval) this.followApproval(watch, session, observedApproval);
     // The tick knows the phase, which is exactly what a deferred switch waits for.
     this.configs.schedulePending(session);
+  }
+
+  private async clearFailedDraft(watch: Watch, session: AgentSessionView, pane: IdlePane): Promise<void> {
+    const turnId = watch.chat?.turnId();
+    const nativeSessionId = session.nativeSessionId;
+    if (!turnId || !nativeSessionId || session.terminalHold) return;
+    const run = this.port.runsOfTurn(session.id, nativeSessionId, turnId).find(run => !run.intent);
+    if (run?.state !== 'failed' || run.stage !== 'provider_failed' || !run.renderedText || watch.clearedFailedDraft === run.id) return;
+    const stillOwned = () => {
+      const current = this.port.getSession(session.id);
+      const terminal = this.port.findTerminal(pane.terminalId);
+      return !watch.closed && !current.terminalHold && !current.archivedAt
+        && current.nativeSessionId === nativeSessionId && current.terminalId === pane.terminalId
+        && watch.chat?.turnId() === turnId && terminal?.state === 'running' && terminal.epoch === pane.epoch && !terminal.ownerId
+        && !this.turnObserver?.activeTurn(current);
+    };
+    if (!stillOwned()) return;
+    await this.port.terminals.interact(pane.terminalId, async raw => {
+      const control = strictInputHandle(raw);
+      const terminal = await this.port.terminals.get(pane.terminalId);
+      const read = () => readCursorControl(control, terminal);
+      const surface = await read();
+      if (!surface || surface.state.error !== pane.error || !restoredDraftMatches(surface, run.renderedText!) || !stillOwned()) return;
+      const cleared = await clearRestoredDraft(control, read, surface, run.renderedText!, () => {
+        if (!stillOwned()) throw new AppError('CLI_BUSY', 'The terminal owner changed', 409);
+      });
+      if (cleared) watch.clearedFailedDraft = run.id;
+    }).catch(() => undefined);
   }
 
   /**

@@ -1,7 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { ModelInfo, NativeBackendId, NativeRuntimeAction, NativeStatus, Session, TerminalInfo } from '@contracts';
+import type { ModelInfo, NativeBackendId, NativeRuntimeAction, NativeStatus, Session, SessionBlockage, TerminalInfo } from '@contracts';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION } from '@contracts';
 import { api, type ForkSessionResult } from '@/lib/api';
+import { HttpError } from '@/lib/errors';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage, newId } from '@/lib/utils';
@@ -26,19 +28,35 @@ export function useNativeLifecycle({ session, connected, runtimeControl, catalog
 }) {
   const { t } = useLingui();
   const [repairingNativeModel, setRepairingNativeModel] = useState(false);
-  const [runtimeActionPendingSession, setRuntimeActionPendingSession] = useState<string>();
-  const runtimeActionPending = runtimeActionPendingSession === session.id;
-  const runRuntimeAction = useCallback(async (action: NativeRuntimeAction) => {
-    if (!connected || runtimeActionPending || !runtimeControl) return;
-    setRuntimeActionPendingSession(session.id);
+  const [runtimeAction, setRuntimeAction] = useState<{ sessionId: string; action: string }>();
+  const pendingRuntimeAction = runtimeAction?.sessionId === session.id ? runtimeAction.action : undefined;
+  const performAction = useCallback(async (kind: string, token: string, runId?: string, fromBlockage = false) => {
+    if (!connected || pendingRuntimeAction) return;
+    const pending = { sessionId: session.id, action: kind };
+    setRuntimeAction(pending);
     try {
-      await api.nativeRuntimeAction(session.id, { action: action.id, revision: runtimeControl.revision });
+      if (kind === 'end-runtime' && runId) await api.endNativeRuntimeForRelease(session.id, runId, token);
+      else if (kind === 'return-after-terminal-exit') onSessionChanged(await api.releaseTerminalHold(session.id, false, token));
+      else {
+        const result = await api.nativeRuntimeAction(session.id, { action: kind, revision: token });
+        if (result.session) onSessionChanged(result.session);
+      }
     } catch (error) {
-      onError(errorMessage(error));
+      if (fromBlockage && error instanceof HttpError && error.status === 409) retryConnection();
+      else {
+        const configAction = kind === APPLY_CONFIG_ACTION || kind === DISCARD_PENDING_CONFIG_ACTION.id;
+        onError(configAction && error instanceof HttpError && (error.code === 'RUNTIME_CONTROL_UNAVAILABLE' || error.code === 'NATIVE_CONFIG_CHANGED')
+          ? t`会话状态已变化，操作未执行` : errorMessage(error));
+      }
     } finally {
-      setRuntimeActionPendingSession((current) => current === session.id ? undefined : current);
+      setRuntimeAction(current => current === pending ? undefined : current);
     }
-  }, [session.id, connected, runtimeActionPending, runtimeControl, onError]);
+  }, [session.id, connected, pendingRuntimeAction, retryConnection, onSessionChanged, onError, t]);
+  const runRuntimeAction = useCallback(async (action: Pick<NativeRuntimeAction, 'id'>, revision = runtimeControl?.revision) => {
+    if (revision !== undefined) await performAction(action.id, revision);
+  }, [performAction, runtimeControl?.revision]);
+  const runBlockageAction = useCallback((blockage: SessionBlockage, action: SessionBlockage['actions'][number]) =>
+    performAction(action.kind, action.token, blockage.target?.runId, true), [performAction]);
   const [restartingBackend, setRestartingBackend] = useState(false);
   const restartBackend = useCallback(async () => {
     const binding = session.nativeRuntime;
@@ -72,7 +90,7 @@ export function useNativeLifecycle({ session, connected, runtimeControl, catalog
       setRepairingNativeModel(false);
     }
   }, [needsNativeNormalization, correctedNativeSelection, onReopen, session.id, onSessionChanged, onError, t]);
-  return { runtimeActionPending, runRuntimeAction, restartingBackend, restartBackend, repairingNativeModel, reopen };
+  return { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen };
 }
 
 /**

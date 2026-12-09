@@ -11,6 +11,7 @@ export interface ControlSnapshotInput {
   status: NativeStatus;
   /** `NativeDispatcher.queue` for this status. */
   queue: NativeQueue;
+  blockage?: SessionControlSnapshot['blockage'];
   /** Unfinished runs, plus any recent failure that may still need a decision. */
   runs: readonly Run[];
   capabilities?: { supportsInterrupt?: boolean; supportsTargetedStop?: boolean; supportsSteer?: boolean };
@@ -222,6 +223,7 @@ export function buildSessionControlSnapshot(input: ControlSnapshotInput): Sessio
     ...(input.terminalBinding ? { terminalBinding: input.terminalBinding } : {}),
     inbox,
     ...(queue.held ? { held: queue.held } : {}),
+    ...(input.blockage !== undefined ? { blockage: input.blockage } : {}),
     capabilities: {
       canStop: activeTurn?.canStop ?? false,
       canSteer: activeTurn?.canSteer ?? false,

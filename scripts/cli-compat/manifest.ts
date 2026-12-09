@@ -56,6 +56,7 @@ export const TCK_SCENARIO_IDS = [
   'shared-root-no-takeover',
   'interrupt-before-first-token',
   'interrupt-mid-stream',
+  'stop-always-releases',
   'interrupt-during-tool',
   'interrupt-and-send',
   // 5. Subagent 与后台任务
@@ -75,6 +76,7 @@ export const TCK_SCENARIO_IDS = [
   'cli-sigkill-recovery',
   'stream-disconnect',
   'http-error-recovery',
+  'turn-error-settles',
   'cross-version-resume',
   // 8. 扩展、MCP 与辅助对话
   'skills-discovery',

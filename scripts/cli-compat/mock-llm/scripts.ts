@@ -759,6 +759,11 @@ export function registerTckScripts(
       return replyText(`TCK_DISCONNECT_RECOVERED attempt=${attempt}`);
     }),
 
+    routeByTag('[TCK:turn-error-settles]', req => replyError(
+      req.protocol === 'cursor-agent' ? 403 : 400,
+      'Model unavailable for this test account. Select an included model.',
+    )),
+
     // 19. HTTP 429 / 500 error recovery
     routeByTag('[TCK:http-error-recovery]', (req) => {
       const status = req.lastUserText.includes('status=500') ? 500 : 429;

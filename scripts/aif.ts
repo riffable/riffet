@@ -94,11 +94,11 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
  * 改到这些路径的非测试源码时重跑对应后端，共用层重跑全部；不需要凭据。三种 TUI 后端会额外扫描折行和折叠边界。
  * 场景取 `docs/guide/cli-compat.md` §3.2 里依赖输入框和按键的那几条。
  */
-const DELIVERY_SCENARIOS = 'basic-turn,multiline-boundary,long-paste,paste-boundaries,image-attachment,slash-compact,slash-clear,busy-queue,interrupt-mid-stream,interrupt-and-send,bg-send-after-prose';
+const DELIVERY_SCENARIOS = 'basic-turn,multiline-boundary,long-paste,paste-boundaries,image-attachment,slash-compact,slash-clear,busy-queue,interrupt-mid-stream,interrupt-and-send,bg-send-after-prose,configure-while-bg,turn-error-settles,stop-always-releases';
 const DELIVERY_CHECKS: { when: RegExp; backend: string }[] = [
   { when: /^apps\/server\/src\/(?:backends\/claude\/|adapters\/cli\/claude-code\.ts$)/, backend: 'claude' },
   { when: /^apps\/server\/src\/backends\/(codex|droid|dsh|pi)\//, backend: '$1' },
-  { when: /^plugins\/riffet\/(antigravity|cursor)\//, backend: '$1' },
+  { when: /^plugins\/riffet\/(antigravity|cursor|grok)\//, backend: '$1' },
   { when: /^(?:apps\/server\/src\/(?:native|terminal|backends\/shared)\/|apps\/server\/src\/backends\/[^/]+\.ts$|packages\/plugin-api\/src\/kit\/(?:surface|terminal)|scripts\/cli-compat\/)/, backend: 'all' },
 ];
 

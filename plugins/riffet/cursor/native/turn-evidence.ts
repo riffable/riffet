@@ -16,7 +16,7 @@ export const cursorTurns = new KeyedTurnTrackers<object>();
 const ANSWERED_SETTLE_MS = 3_000;
 
 /** An idle pane with a painted footer, as one status pass read it. */
-export interface IdlePane { terminalId: string; error?: string; outcomeKnown: boolean }
+export interface IdlePane { terminalId: string; epoch: number; error?: string; outcomeKnown: boolean }
 
 /** The id the store files a live step's turn under: the re-sent request once the store holds the prompt under it (T7). */
 export function liveStoreTurn(step: CursorLiveStep, chat: { turnId(): string | undefined } | undefined): string {
@@ -30,8 +30,8 @@ export function liveStoreTurn(step: CursorLiveStep, chat: { turnId(): string | u
  */
 export class CursorTurnEvidence {
   /**
-   * Live-step id abandoned by a confirmed stop. An idle pane must not treat that unsealed stream as
-   * still working; a later step id is a new turn and is not ignored.
+   * Live-step id left behind by a verified stop or pane failure. The stream may still be
+   * unsealed. A later step belongs to the next turn.
    */
   private readonly stoppedLiveSteps = new Map<string, string>();
 
@@ -109,7 +109,7 @@ export class CursorTurnEvidence {
     // Layer 1 (docs/TURN-LIFECYCLE.md §4.6): the stream of the turn the store has reached says whether it is over.
     const live = session.nativeSessionId ? this.deps.live?.read(session.nativeSessionId) : undefined;
     const protocol = this.protocolTurn(chat, live);
-    if (protocol?.ended !== undefined) {
+    if (protocol?.ended !== undefined && !idlePane?.error) {
       watch.idleTurn = undefined;
       this.settleEndedTurn(watch, session, protocol, activeTurnId);
       return;
@@ -121,11 +121,11 @@ export class CursorTurnEvidence {
       return;
     }
     if (!idlePane || !chat || chat.status !== 'ok' || !rootId || !chat.events.length || chat.chatId !== session.nativeSessionId
-      || session.state === 'cancelling' || (turnId && activeTurnId && turnId !== activeTurnId)) {
+      || (session.state === 'cancelling' && !idlePane.error) || (turnId && activeTurnId && turnId !== activeTurnId)) {
       watch.idleTurn = undefined;
       return;
     }
-    const { terminalId, error, outcomeKnown } = idlePane;
+    const { terminalId, epoch, error, outcomeKnown } = idlePane;
     const canSettle = () => Boolean(error || outcomeKnown || chat.answered());
     if (!canSettle()) {
       watch.idleTurn = undefined;
@@ -145,7 +145,7 @@ export class CursorTurnEvidence {
       if (watch.closed || watch.idleTurn !== idle || watch.chat !== chat || chat.status !== 'ok'
         || chat.rootId !== rootId || chat.turnId() !== turnId || paneBusyAt !== watch.paneBusyAt
         || lastActivityAt !== chat.lastActivityAt || !canSettle()) return false;
-      return this.stillBound(session.id, nativeSessionId, terminalId);
+      return this.stillBound(session.id, nativeSessionId, terminalId, epoch, Boolean(error));
     });
   }
 
@@ -174,11 +174,11 @@ export class CursorTurnEvidence {
   }
 
   /** The conversation still follows this chat in this live terminal. */
-  private stillBound(sessionId: string, nativeSessionId: string, terminalId: string): boolean {
+  private stillBound(sessionId: string, nativeSessionId: string, terminalId: string, epoch?: number, failed = false): boolean {
     const current = this.deps.port.getSession(sessionId);
     const terminal = this.deps.port.findTerminal(terminalId);
-    return !current.archivedAt && current.state !== 'cancelling'
+    return !current.archivedAt && (failed || current.state !== 'cancelling')
       && current.nativeSessionId === nativeSessionId && current.terminalId === terminalId
-      && terminal !== undefined && terminal.state !== 'exited';
+      && terminal !== undefined && terminal.state !== 'exited' && (epoch === undefined || terminal.epoch === epoch);
   }
 }

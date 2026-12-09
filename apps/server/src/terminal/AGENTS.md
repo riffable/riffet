@@ -43,6 +43,8 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 
 ## 排障
 
+- 强制结束会话时，`service.ts#TerminalService.stop` 接收停止请求核对过的终端 epoch。租约已经换手时保留当前 pane，回收进程组出现错误时将错误返回给会话调度器。
+
 - 终端没有出现在工作台列表时，先查 `GET /api/terminals/:id` 的状态。列表只取运行和分离的终端，已退出记录仍可按 id 读取。
 - 终端创建报 `TMUX_COMMAND_FAILED` 或 `TMUX_TOO_OLD`：先看 `service.ts#assertTmuxVersion` 的版本，缺任务目录会先报目录不存在，再看 tmux。
 - 重连后历史重复或错位：检查 `stream.ts#sendSnapshot` 的 `sequence`、`streamId` 与客户端 ack，再看是否触发了 `MAX_UNACKED_CHARS` 重新种状态。

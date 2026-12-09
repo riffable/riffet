@@ -407,7 +407,7 @@ export class ExecutionAdapter {
   }
 
   /** Persist the ends a legacy backend confirmed before changing Runs or admitting its replacement. */
-  async endInterruptedTurns(sessionId: string, targets: Map<string, NativeDeliveryState>, stop?: NativeStopRequest, fallbackTurnId?: string): Promise<void> {
+  async endInterruptedTurns(sessionId: string, targets: Map<string, NativeDeliveryState>, stop?: NativeStopRequest, fallbackTurnId?: string, error?: string): Promise<void> {
     if (!this.native.endTurn) return;
     const turnIds = new Set<string>();
     const nativeSessionId = stop?.nativeSessionId ?? this.store.getSession(sessionId).nativeSessionId;
@@ -425,7 +425,7 @@ export class ExecutionAdapter {
         const owner = this.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId).find(run => !run.native?.intent);
         if (owner && (owner.state === 'completed' || owner.state === 'failed')) continue;
       }
-      await this.endTurn(sessionId, turnId, 'interrupted');
+      await this.endTurn(sessionId, turnId, 'interrupted', error);
     }
   }
 
