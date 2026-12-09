@@ -343,7 +343,7 @@ struct ConversationView: View {
             sendEnabled: catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live,
             fullscreen: fullscreen,
             onSend: { interrupt in Task { await send(interrupt: interrupt, state: state) } },
-            onStop: state.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt() } } : nil,
+            onStop: workbench.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt(sessionID: session.id) } } : nil,
             upload: { file in try await workbench.upload(file, projectId: session.projectId) }
         ) {
             if !quickChat {
@@ -727,7 +727,6 @@ struct ConversationState {
     let label: String
     let supportsTerminal: Bool
     let status: ConversationStatus
-    let canStop: Bool
     let notice: String?
     let noticeLevel: String?
     let historyWarning: String?
@@ -779,11 +778,6 @@ struct ConversationState {
         self.status = status
         let sendOwnsLaunch = workbench.control?.inbox.contains { $0.kind == "message" } == true
         self.sendOwnsLaunch = sendOwnsLaunch
-        if let control = workbench.control {
-            canStop = !status.archived && status.live && control.activeTurn?.canStop == true
-        } else {
-            canStop = !status.archived && status.live && capabilities?.supportsInterrupt == true && !status.starting
-        }
         var historyWarning: String?
         if native?.history?.state == "error" {
             historyWarning = native?.history?.message ?? String(localized: "历史同步失败")
@@ -1056,7 +1050,7 @@ struct ComposerDocks: View {
             }
             ForEach(recoveryOnly ? [] : workbench.queued, id: \.id) { run in
                 // A send still submitting has no run on the server to act on yet.
-                let blocked = workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control)
+                let blocked = workbench.sendState.interrupting || workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control)
                 let governed = workbench.control != nil
                 let showSteer = governed ? allows("steer", on: run) : (supportsSteer && workbench.status?.activeTurn != nil)
                 let showSendNow = governed ? allows("send_now", on: run) && workbench.control?.activeTurn?.canStop == true && supportsTargetedStop : supportsTargetedStop
@@ -1066,6 +1060,9 @@ struct ComposerDocks: View {
                     Image(icon: "clock").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
                     Text(run.prompt).lineLimit(1).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
                     Spacer(minLength: Space.sm)
+                    if let label = TimelineFormatKt.steerFallbackLabel(run: run) {
+                        Text(label).lineLimit(1).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                    }
                     HStack(spacing: 0) {
                         if showSteer {
                             Button {

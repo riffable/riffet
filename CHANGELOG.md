@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Android, iPhone, and Mac can now stop a message as it starts and show stop progress until the server reports the outcome. Follow-ups show when they are waiting for the current step, awaiting receipt, or moved to the next turn.
 - After a standing Antigravity member starts a new topic, the next message no longer stays queued.
 - A conversation no longer stays in "starting" when its CLI exits before the terminal control connection attaches; the startup error is kept.
 - Model chats return to idle after `/clear` and can be archived automatically under the retention setting.

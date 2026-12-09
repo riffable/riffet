@@ -85,6 +85,7 @@ internal data class StoreState(
     /** Automatic redials spent on the open session's history failing to sync. */
     val historyRetries: Int = 0,
     val send: ComposerSendState = ComposerSendState(),
+    val stopRequestId: String? = null,
     /** Command ids whose POST has not answered yet: absent from a `runs` frame they are pending, not lost. */
     val inFlight: Set<String> = emptySet(),
     /** Queued runs a steer is converting; their rows are locked until the steer settles. */
@@ -93,6 +94,11 @@ internal data class StoreState(
     /** Activities whose stop was requested: shown as stopping until the server's own state says otherwise. */
     val stoppingActivities: Set<String> = emptySet(),
 ) {
+    val stopInProgress: Boolean
+        get() = send.interrupting || stopRequestId != null || control?.stops?.any { it.state == "pending" } == true
+
+    fun composerState(): ComposerSendState = send.copy(interrupting = stopInProgress)
+
     fun toOpenSession(): OpenSessionState = OpenSessionState(
         sessionId = sessionId,
         selected = selected,
@@ -107,7 +113,8 @@ internal data class StoreState(
         connection = connection,
         epoch = epoch,
         loaded = loaded,
-        sendState = send,
+        sendState = composerState(),
+        canStopStartingRun = startingStopRun() != null,
         history = history,
         loadingHistory = loadingHistory,
         historyError = historyError,

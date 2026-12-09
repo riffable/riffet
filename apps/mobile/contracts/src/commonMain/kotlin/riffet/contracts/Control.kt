@@ -65,6 +65,19 @@ data class SessionControlCapabilities(
 )
 
 @Serializable
+data class NativeStopState(
+    val requestId: String,
+    val state: String,
+    val commandId: String? = null,
+    val runId: String? = null,
+    val turnId: String? = null,
+    val replacementRunId: String? = null,
+)
+
+@Serializable
+data class TerminalBinding(val terminalId: String, val terminalEpoch: Long)
+
+@Serializable
 data class SessionControlSnapshot(
     /** Monotonic per stream. A client drops a frame whose revision went backwards. A hello starts it over. */
     val revision: Long,
@@ -93,4 +106,6 @@ data class SessionControlSnapshot(
     val profilePending: Boolean? = null,
     val transcript: String? = null,
     val requiredAction: NativeRequiredAction? = null,
+    val terminalBinding: TerminalBinding? = null,
+    val stops: List<NativeStopState>? = null,
 )

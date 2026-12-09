@@ -45,6 +45,8 @@ import riffet.core.TimelineItem
 import riffet.ui.composer.InMemoryOutboxStore
 import riffet.ui.composer.OutboxEntry
 import riffet.ui.composer.NativeSessionCreationOutbox
+import riffet.ui.composer.NativeSendOutbox
+import riffet.shared.NativeStopRequest
 import riffet.ui.state.SERVER_TOO_OLD_REASON
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
@@ -138,6 +140,46 @@ class SessionSyncTest {
         assertNull(store.control.value?.activeTurn)
         assertEquals(emptyList(), store.queued.value)
         assertEquals(emptyList(), store.actionsForQueued("r1", "c1"))
+    }
+
+    @Test
+    fun durableStopsSettleFromHelloOnColdOpenOrRedial(): Unit = runBlocking {
+        for (result in listOf("stopped", "input_retracted", "already_ended", "unconfirmed", "rejected", "future_state")) {
+            val durable = InMemoryOutboxStore()
+            val outbox = NativeSendOutbox(durable)
+            val original = outbox.persistStop("s1", NativeStopRequest("stop-id", "thread", "turn"), streamed = true)
+            val request = CompletableDeferred<Unit>()
+            val dials = java.util.concurrent.atomic.AtomicInteger()
+            // A producer may drop the first HTTP answer. A cold open with an empty receipt window
+            // replays that exact stop, and the next hello brings the result without a control delta.
+            val server = serve { call ->
+                when (call.path) {
+                    "/api/v3/sessions/s1/sync" -> {
+                        val dial = dials.incrementAndGet()
+                        val stops = if (dial == 1) "[]" else """[{"requestId":"stop-id","state":"$result"}]"""
+                        val control = controlSnapshotJson(revision = dial.toLong()).dropLast(1) + ""","stops":$stops}"""
+                        sseOpen(hello("g$dial", control = control), snapshot("g$dial", 1, row("start", 1, 1)))
+                    }
+                    "/api/sessions/s1/cancel" -> {
+                        assertEquals("stream", call.query["delivery"])
+                        assertEquals(original, outbox.pendingInterrupt("s1"))
+                        request.complete(Unit)
+                        json("""{"accepted":true,"requestId":"stop-id"}""", 202)
+                    }
+                    else -> json("{}", 404)
+                }
+            }
+            val store = store(server, outbox = durable)
+            store.select(session)
+            withTimeout(5_000) { request.await() }
+            assertTrue(store.sendState.value.interrupting)
+            store.retry()
+            withTimeout(5_000) { store.control.first { it?.stops?.singleOrNull()?.state == result } }
+            val settled = withTimeout(5_000) { store.sendState.first { !it.interrupting } }
+            assertEquals(result in listOf("unconfirmed", "rejected", "future_state"), settled.error != null, result)
+            assertNull(outbox.pendingInterrupt("s1"))
+            assertEquals(1, server.requests.count { it.path.endsWith("/cancel") })
+        }
     }
 
     @Test

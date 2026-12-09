@@ -29,6 +29,8 @@ KMP `:client` 会话同步运行时、列表同步、本地缓存与窗口化状
 
 - 消费服务端同步协议 v3（`docs/SYNC-V3.md`）并向三端原生界面输出统一状态流。
 
+- 停止请求的 HTTP 202 只表示受理。已打开会话的控制帧和重连 hello 按会话 ID 与请求 ID 结算，快照缺少回执时由 Outbox 保留原请求。
+
 ## 排障
 
 - 原生端时间线停更或分页错位：先核对 `SessionSync.kt#RowWindow` 与服务端 `timeline_heads` 的 `generation`/`epoch`。

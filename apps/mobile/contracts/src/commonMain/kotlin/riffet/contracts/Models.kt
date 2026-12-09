@@ -650,6 +650,9 @@ enum class OutputRateState(val wire: String) {
 data class NativeTurnTarget(val nativeSessionId: String, val turnId: String)
 
 @Serializable
+data class NativeRunStopRequest(val requestId: String, val commandId: String)
+
+@Serializable
 data class NativeActiveTurn(val nativeSessionId: String, val turnId: String, val ownerRunId: String? = null) {
     fun target(): NativeTurnTarget = NativeTurnTarget(nativeSessionId, turnId)
 }

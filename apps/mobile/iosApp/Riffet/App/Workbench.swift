@@ -50,6 +50,7 @@ final class Workbench {
     private(set) var working = false
     private(set) var interaction: NativeInteraction?
     private(set) var waitingSessionID: String?
+    private(set) var canStopStartingRun = false
     private(set) var sendState = ComposerSendState(sending: false, interrupting: false, pendingRunIds: [], error: nil, notice: nil)
     private(set) var connection: RiffetConnectionState = RiffetConnectionStateIdle.shared
     /// What the open conversation shows about its connection (docs/MOBILE.md「连接状态」).
@@ -217,6 +218,7 @@ final class Workbench {
         if state.control != control { control = state.control }
         if state.working != working { working = state.working }
         if state.interaction != interaction { interaction = state.interaction }
+        if state.canStopStartingRun != canStopStartingRun { canStopStartingRun = state.canStopStartingRun }
         if state.sendState != sendState { sendState = state.sendState }
         if (state.connection as? NSObject)?.isEqual(connection) != true { connection = state.connection }
     }
@@ -323,6 +325,13 @@ final class Workbench {
     }
     func perform(_ action: () async throws -> Void) async {
         do { try await action(); error = nil } catch is CancellationError {} catch { self.error = error.riffetMessage }
+    }
+    func interrupt(sessionID: String) async {
+        do {
+            try await store.interrupt(sessionId: sessionID)
+        } catch is CancellationError {} catch {
+            if selected?.id == sessionID { self.error = error.riffetMessage }
+        }
     }
     func send(_ text: String, attachments: [Attachment], interrupt: Bool = false, context: [PromptContextReference] = [], enqueue: Bool = false, onStored: (() -> Void)? = nil) async -> Bool {
         do { return try await (enqueue ? store.enqueue(text: text, attachments: attachments, context: context, onStored: onStored) : store.send(text: text, attachments: attachments, context: context, interrupt: interrupt, onStored: onStored)).boolValue }

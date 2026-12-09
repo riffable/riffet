@@ -281,7 +281,8 @@ class SessionStore(
         interactions = interactions,
         defaultSteerTarget = ::defaultSteerTarget,
     )
-    val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.send }
+    val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.composerState() }
+    val canStopStartingRun: StateFlow<Boolean> = Projection(core.state) { it.startingStopRun() != null }
 
     private val _listsPushed = MutableStateFlow(false)
 
@@ -366,6 +367,7 @@ class SessionStore(
         hooks = SyncHooks(
             pendingEntries = { composer.pendingEntries(it) },
             upsertEntries = { composer.upsertEntries(it) },
+            observeStops = composer::observeStops,
             applySession = { applySession(it) },
             signedOut = { signedOut() },
             unauthenticated = _unauthenticated,
@@ -1137,7 +1139,10 @@ class SessionStore(
 
     /** Stops the CLI's current turn, as the web's stop button does. */
     @Throws(Exception::class)
-    suspend fun interrupt(): Boolean = composer.interrupt()
+    suspend fun interrupt(sessionId: String) {
+        // Every active-conversation failure is reported through the composer state.
+        composer.interrupt(sessionId)
+    }
 
     @Throws(Exception::class)
     suspend fun interruptFor(sessionId: String): Boolean = composer.interruptFor(sessionId)

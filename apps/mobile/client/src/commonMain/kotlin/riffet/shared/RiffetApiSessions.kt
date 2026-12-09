@@ -7,6 +7,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -18,6 +20,7 @@ import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.NativeInteractionResult
 import riffet.contracts.NativeModelOption
+import riffet.contracts.NativeRunStopRequest
 import riffet.contracts.RiffetJson
 import riffet.contracts.Run
 import riffet.contracts.Session
@@ -113,11 +116,26 @@ suspend fun RiffetApi.nativeInterruptAndSend(id: String, body: NativeMessageInpu
     return post("/api/sessions/${id.enc()}/native/interrupt-and-send", wireBody(body)).decode()
 }
 
-/** Interrupts whatever the session's CLI is doing, as the web's stop button does. */
-@Throws(Exception::class)
-suspend fun RiffetApi.interruptSession(id: String, stop: NativeStopRequest) {
-    post("/api/sessions/${id.enc()}/cancel", wireBody(stop))
-}
+@Serializable
+internal data class StopResponse(
+    val accepted: Boolean = false,
+    val requestId: String? = null,
+    val interrupted: Boolean = false,
+    val run: Run? = null,
+)
+
+internal suspend fun RiffetApi.interruptSession(
+    id: String,
+    stop: NativeStopRequest,
+    streamed: Boolean,
+): StopResponse = interruptSession(id, wireBody(stop), streamed)
+
+internal suspend fun RiffetApi.interruptSession(id: String, stop: NativeRunStopRequest): StopResponse =
+    interruptSession(id, wireBody(stop), streamed = true)
+
+private suspend fun RiffetApi.interruptSession(id: String, body: JsonElement, streamed: Boolean): StopResponse =
+    request(HttpMethod.Post, "/api/sessions/${id.enc()}/cancel",
+        query = if (streamed) listOf("delivery" to "stream") else emptyList(), body = body).decode()
 
 /**
  * Asks the server to stop a system activity (a background task). The server answers with the new

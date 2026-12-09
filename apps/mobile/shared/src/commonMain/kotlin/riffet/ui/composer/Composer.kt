@@ -272,6 +272,7 @@ fun Composer(
     val queued by store.queued.collectAsState()
     val uncertain by store.uncertain.collectAsState()
     val sendState by store.sendState.collectAsState()
+    val canStopStartingRun by store.canStopStartingRun.collectAsState()
     val connection by store.connection.collectAsState()
     val connectionView by store.connectionView.collectAsState()
     // Catching up still sends (an uncertain result is the outbox's); only a server known to be gone does not.
@@ -410,6 +411,10 @@ fun Composer(
     val governed = control != null
     val turnCanStop = control?.activeTurn?.canStop == true
     val turnCanSteer = control?.activeTurn?.canSteer == true
+    val stopAvailable = canStopStartingRun || turnCanStop ||
+        (supportsInterrupt && (background > 0 || !governed && working))
+    val stopEnabled = !serverOffline && connection is RiffetConnectionState.Live &&
+        stopAvailable && !sendState.interrupting && (!sendState.sending || control?.stops != null)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -478,11 +483,11 @@ fun Composer(
             },
             onAttach = if (picker.available) ({ picker.launch() }) else null,
             settings = settings,
-            running = working || (governed && turnCanStop),
+            running = working || turnCanStop || canStopStartingRun,
             background = background,
-            onStop = if (sendState.interrupting || (governed && (turnCanStop || (background > 0 && supportsInterrupt))) || (!governed && supportsInterrupt)) ({ scope.launch { store.interrupt() } }) else null,
+            onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
-            stopEnabled = connected && !busy && (if (governed) turnCanStop || (background > 0 && supportsInterrupt) else (working || background > 0) && supportsInterrupt),
+            stopEnabled = stopEnabled,
             sendEnabled = connected && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
             sendBusy = sendState.sending,
             onSend = { submit() },
@@ -1169,7 +1174,7 @@ internal fun ComposerCard(
                 Spacer(Modifier.width(metrics.controlInset * 2 / 3))
                 // Send and stop trade places with a quick scale and fade, not a cut.
                 AnimatedContent(
-                    targetState = stoppable && (stopping || text.isBlank()) && onStop != null,
+                    targetState = stoppable && (stopping || text.isBlank() || sendBusy && stopEnabled) && onStop != null,
                     transitionSpec = { motion.popIn() togetherWith motion.popOut() using null },
                     label = "sendOrStop",
                 ) { showStop ->
@@ -1541,6 +1546,9 @@ private fun QueueDock(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        riffet.ui.timeline.steerFallbackLabel(run)?.let { label ->
+                            Text(text = label, style = typography.caption, color = colors.fg3, maxLines = 1)
+                        }
                         if (showSteer && onSteer != null) {
                             IconAction(RiffetIcons.Steer, stringResource(Res.string.composer_steer_action), enabled = !blocked && (actions != null || running && steerEnabled), onClick = { onSteer(run) }, size = 44.dp)
                         } else if (showSendNow) {

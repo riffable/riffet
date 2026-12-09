@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import riffet.contracts.RiffetJson
+import riffet.contracts.NativeRunStopRequest
 import riffet.shared.NativeStopRequest
 import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSteerInput
@@ -56,6 +57,7 @@ data class OutboxEntry(
     val version: Int = 1,
     /** Definitive local rejection retained until its content is restored; never replayed. */
     val failure: String? = null,
+    val runStop: NativeRunStopRequest? = null,
 ) {
     /** Replay selects only the original payload; it never reads current session configuration. */
     fun steerInput(): NativeSteerInput {
@@ -124,15 +126,24 @@ class NativeSendOutbox(private val store: OutboxStore) {
         }.sortedBy { it.createdAt }
 
     private fun isStopOperation(entry: OutboxEntry): Boolean =
-        entry.version in 3..4 && entry.body.text.isEmpty() && entry.body.stop?.requestId == entry.body.commandId
+        entry.body.text.isEmpty() && when (entry.version) {
+            3, 4 -> entry.body.stop?.requestId == entry.body.commandId
+            5 -> (entry.runStop?.requestId ?: entry.body.stop?.requestId) == entry.body.commandId
+            else -> false
+        }
 
     /** Stop operations share the durable store but never project as user messages. */
-    fun pendingStop(sessionId: String): NativeStopRequest? =
-        store.list(sessionId).filter { isStopOperation(it) && it.version == 3 }.maxByOrNull { it.createdAt }?.body?.stop
+    internal fun pendingInterrupt(sessionId: String): OutboxEntry? =
+        store.list(sessionId).filter { isStopOperation(it) && it.version != 4 }.maxByOrNull { it.createdAt }
 
-    fun persistStop(sessionId: String, stop: NativeStopRequest) {
-        store.save(OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(), version = 3))
-    }
+    fun pendingStop(sessionId: String): NativeStopRequest? = pendingInterrupt(sessionId)?.body?.stop
+
+    fun persistStop(sessionId: String, stop: NativeStopRequest, streamed: Boolean = false): OutboxEntry =
+        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(),
+            version = if (streamed) 5 else 3).also(store::save)
+
+    internal fun persistStop(sessionId: String, stop: NativeRunStopRequest): OutboxEntry =
+        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, ""), isoUtcNow(), version = 5, runStop = stop).also(store::save)
 
     fun removeStop(sessionId: String, stop: NativeStopRequest) = store.remove(sessionId, stop.requestId)
 

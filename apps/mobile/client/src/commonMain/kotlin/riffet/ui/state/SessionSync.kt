@@ -46,6 +46,7 @@ import riffet.contracts.RunState
 import riffet.contracts.STREAM_QUEUE_BYTES
 import riffet.contracts.STREAM_QUEUE_FRAMES
 import riffet.contracts.Session
+import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SyncFrame
 import riffet.contracts.SyncLane
 import riffet.contracts.SyncMode
@@ -115,6 +116,7 @@ internal class SyncHooks(
     val reached: () -> Unit = {},
     /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
     val failed: () -> Unit = {},
+    val observeStops: (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
 )
 
 /** What the list's background prefetch asks of the v3 device copy (see [SessionLists]). */
@@ -419,6 +421,7 @@ internal class SessionSync(
                         context = frame.context?.let { measuredContext(state.selected, state.sessionId, it) } ?: state.context,
                     )
                 }
+                if (core.value.dial == token) hooks.observeStops(lane.sessionId, frame.control, true)
                 pruneMetrics(frame.runs)
                 _liveActivities.value = frame.activities
                 _outline.value = SyncOutlineState(frame.outline.turnCount, frame.outline.turns)
@@ -483,9 +486,19 @@ internal class SessionSync(
                 if (runId != null && aggregate != null) hooks.liveMetrics.update { it + (runId to aggregate) }
             }
             is SyncFrame.SessionUpdate -> hooks.applySession(frame.session)
-            is SyncFrame.Control -> core.reduceDial(token) { state ->
-                val held = state.control
-                if (held != null && frame.control.revision < held.revision) state else state.copy(control = frame.control)
+            is SyncFrame.Control -> {
+                val previous = core.value.control?.stops
+                core.reduceDial(token) { state ->
+                    val held = state.control
+                    if (held != null && frame.control.revision < held.revision) state else state.copy(control = frame.control)
+                }
+                val state = core.value
+                if (state.dial == token && state.control === frame.control && previous != frame.control.stops) {
+                    val id = state.stopRequestId
+                    val missing = id != null && previous?.any { it.requestId == id && it.state == "pending" } == true &&
+                        frame.control.stops?.none { it.requestId == id } == true
+                    hooks.observeStops(lane.sessionId, frame.control, missing)
+                }
             }
             is SyncFrame.Error, is SyncFrame.CaughtUp -> Unit
             is SyncFrame.Unknown -> if (frame.type == HEARTBEAT && lock.withLock { lane.rows.heartbeat() } && core.value.cachedAt != null) caughtUp(token, lane)

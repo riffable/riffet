@@ -54,17 +54,18 @@ struct ConversationComposer: View {
     private var hasContent: Bool { !draft.text.isEmpty || !draft.attachments.isEmpty || !draft.references.isEmpty || !draft.pendingFiles.isEmpty }
     /// Focused or holding a draft the card grows its footer; otherwise it stays one line.
     private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree || padLayout.isTablet || modelPanel }
-    /// A control snapshot is the only stop permission. Without one, the catalog and a live background task still offer it.
     private var canStopTurn: Bool {
-        if let control = workbench.control { return workbench.isConnected && control.activeTurn?.canStop == true }
-        return supportsInterrupt
+        workbench.canStopStartingRun || (workbench.control.map { $0.activeTurn?.canStop == true } ?? (supportsInterrupt && workbench.working))
+    }
+    private var stopAvailable: Bool { canStopTurn || supportsInterrupt && workbench.backgroundSubagents > 0 }
+    private var canStop: Bool {
+        !archived && session.terminalHold == nil && workbench.isConnected &&
+            workbench.serverBadge(for: session.id)?.offline != true &&
+            stopAvailable && !workbench.sendState.interrupting &&
+            (!workbench.sendState.sending || workbench.control?.stops != nil)
     }
     private var showsStop: Bool {
-        if workbench.control != nil {
-            let canStopBackground = supportsInterrupt && workbench.backgroundSubagents > 0
-            return workbench.sendState.interrupting || ((canStopTurn || canStopBackground) && !draft.canSend)
-        }
-        return supportsInterrupt && (workbench.sendState.interrupting || (workbench.working || workbench.backgroundSubagents > 0) && !draft.canSend)
+        workbench.sendState.interrupting || (stopAvailable && (!draft.canSend || workbench.sendState.sending && canStop))
     }
     private var placeholder: String {
         if draft.text.isEmpty && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
@@ -105,7 +106,7 @@ struct ConversationComposer: View {
         .focusedSceneValue(\.workbenchSend,
             canSend ? { send(interrupt: false) } : nil)
         .focusedSceneValue(\.workbenchInterrupt,
-            !busy && (canStopTurn || supportsInterrupt && workbench.backgroundSubagents > 0) ? stop : nil)
+            canStop ? stop : nil)
         .onChange(of: draft.text) { old, value in draft.trimMention(from: old, to: value); updateMenu(value) }
         .onChange(of: focused) { _, now in if !now { draft.dropBlankText() } }
         .onAppear { draft.dropBlankText() }
@@ -232,8 +233,8 @@ struct ConversationComposer: View {
                     .accessibilityLabel(sendLabel).accessibilityIdentifier("sendMessage")
                     .contextMenu {
                         if defaultSendSteers { Button("加入队列") { send(interrupt: false, enqueue: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating) }
+                        if canStopTurn { Button("停止当前任务", action: stop).disabled(!canStop) }
                         if workbench.working && canStopTurn {
-                            Button("停止当前任务") { Task { await workbench.perform { _ = try await workbench.store.interrupt() } } }.disabled(busy)
                             Button("停止并发送") { send(interrupt: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating)
                         }
                     }
@@ -241,18 +242,21 @@ struct ConversationComposer: View {
         }
     }
     private func stop() {
-        Task { await workbench.perform { _ = try await workbench.store.interrupt() } }
+        Task { await workbench.interrupt(sessionID: session.id) }
     }
 
     private var stopButton: some View {
         Group {
             if workbench.sendState.interrupting { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else {
-                RiffetSendButton(enabled: false, stop: true, action: stop)
-                    .disabled(busy)
+                RiffetSendButton(enabled: canStop, stop: true, action: stop)
+                    .disabled(!canStop)
             }
         }
-        .accessibilityLabel(workbench.sendState.interrupting ? "停止中" : workbench.working ? "停止当前任务" : "停止后台任务").accessibilityIdentifier("stopTask")
+        .accessibilityLabel(workbench.sendState.interrupting ? String(localized: "停止中", bundle: .riffet)
+                            : canStopTurn ? String(localized: "停止当前任务", bundle: .riffet)
+                            : String(localized: "停止后台任务", bundle: .riffet))
+        .accessibilityIdentifier("stopTask")
     }
     /// A footer tool's symbol: the plus and the mic.
     private func toolGlyph(_ name: String) -> some View {

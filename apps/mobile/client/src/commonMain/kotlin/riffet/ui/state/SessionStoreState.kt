@@ -164,6 +164,7 @@ data class OpenSessionState(
     val cachedAt: Long? = null,
     val context: NativeContext? = null,
     val subagents: List<StoredSubagent> = emptyList(),
+    val canStopStartingRun: Boolean = false,
 ) {
     /** Foreground stop the server allows. Null when no snapshot has arrived. */
     val canStop: Boolean? get() = control?.let { it.activeTurn?.canStop == true }

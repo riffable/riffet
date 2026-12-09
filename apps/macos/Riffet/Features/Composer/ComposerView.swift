@@ -476,7 +476,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     /// circle stays (docs/design/macos-native.md 1.3).
     private var actionButton: some View {
         let interrupting = sendState?.interrupting == true
-        let stopping = onStop != nil && (interrupting || (working || background > 0) && !hasText)
+        let stopping = onStop != nil && (interrupting || !hasText || sendState?.sending == true)
         return Button { if stopping { onStop?() } else { onSend(false) } } label: {
             ZStack {
                 Group {
@@ -494,20 +494,22 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
         .buttonStyle(ComposerActionButtonStyle())
         .disabled(stopping
-            ? sendState?.sending == true || interrupting
+            ? interrupting
             : !sendEnabled || !model.canSend || model.schedulingLater || sendState?.sending == true || interrupting)
         .help(stopping
-            ? (interrupting ? String(localized: "停止中") : working ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
+            ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
             : working && onStop != nil ? String(localized: "\(features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "排队发送")) (\(sendKey))；⇧⌘↩ 停止并发送") : String(localized: "发送 (\(sendKey))"))
         .accessibilityLabel(stopping
-            ? (interrupting ? String(localized: "停止中") : working ? String(localized: "停止当前任务") : String(localized: "停止后台任务"))
+            ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务") : String(localized: "停止后台任务"))
             : working ? (features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "加入发送队列")) : String(localized: "发送消息"))
         .contextMenu {
-            if !stopping, working {
+            if !stopping {
                 if let enqueue = features.enqueue { Button("加入队列", action: enqueue).disabled(!sendEnabled || !model.canSend) }
                 if let onStop {
-                    Button("停止当前任务", action: onStop).disabled(sendState?.sending == true || interrupting)
-                    Button("停止并发送") { onSend(true) }.disabled(!model.canSend || sendState?.sending == true || interrupting)
+                    Button("停止当前任务", action: onStop).disabled(interrupting)
+                    if working {
+                        Button("停止并发送") { onSend(true) }.disabled(!model.canSend || sendState?.sending == true || interrupting)
+                    }
                 }
             }
         }

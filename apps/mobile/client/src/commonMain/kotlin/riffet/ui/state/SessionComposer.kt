@@ -2,9 +2,12 @@ package riffet.ui.state
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import riffet.cache.SyncWindow
 import riffet.contracts.AgentMention
 import riffet.contracts.SyncFrame
@@ -21,6 +24,10 @@ import riffet.contracts.NativeRunConfig
 import riffet.contracts.NativeRunContextReference
 import riffet.contracts.NativeRunDetails
 import riffet.contracts.NativeRunInput
+import riffet.contracts.NativeRunStopRequest
+import riffet.contracts.NativeStatusPhase
+import riffet.contracts.NativeStopState
+import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.NativeTurnTarget
 import riffet.contracts.Run
 import riffet.contracts.RunState
@@ -212,7 +219,7 @@ internal class SessionComposer(
         if (opened.sessionId != session.id || (expectedSessionId != null && expectedSessionId != session.id)) return@async false
         val prompt = text.trim()
         if (prompt.isEmpty()) return@async false
-        if (opened.send.sending || opened.send.interrupting) return@async false
+        if (opened.send.sending || opened.stopInProgress) return@async false
         if (hasUnknownSubmission()) {
             core.updateSend(epoch) { it.copy(notice = L10n.uiText("composer.error.unknownResult")) }
             return@async false
@@ -220,7 +227,7 @@ internal class SessionComposer(
 
         // One transition claims the composer: a second submit sees `sending` and is refused.
         val claimed = core.tryUpdate { state ->
-            if (state.epoch != epoch || state.send.sending || state.send.interrupting) null
+            if (state.epoch != epoch || state.send.sending || state.stopInProgress) null
             else state.copy(send = state.send.copy(sending = !interrupt, interrupting = interrupt, error = null, notice = null))
         }
         if (!claimed) return@async false
@@ -301,7 +308,7 @@ internal class SessionComposer(
             core.updateSend(epoch) { it.copy(error = errorText(error, L10n.uiText("composer.error.sendIncomplete"))) }
             false
         } finally {
-            core.updateSend(epoch) { it.copy(sending = false, interrupting = false) }
+            core.updateSend(epoch) { it.copy(sending = false, interrupting = it.interrupting && !interrupt) }
             syncSteerSources(epoch, session.id)
         }
     }.await()
@@ -313,7 +320,7 @@ internal class SessionComposer(
         if (opened.sessionId != session.id) return@async false
         val current = opened.runs.firstOrNull { it.id == run.id } ?: return@async false
         if (!inQueue(current, opened.control) || run.id in opened.steerSources) return@async false
-        if (core.value.send.sending || core.value.send.interrupting) return@async false
+        if (core.value.send.sending || core.value.stopInProgress) return@async false
         if (hasUnknownSubmission()) return@async false
         markRunPending(epoch, run.id, true)
         core.updateSend(epoch) { it.copy(interrupting = true, error = null, notice = null) }
@@ -347,50 +354,198 @@ internal class SessionComposer(
     }.await()
 
     suspend fun interruptFor(sessionId: String): Boolean {
-        if (core.value.sessionId == sessionId) return interrupt()
-        val hello = withTimeout(10_000) {
-            api.syncStream(sessionId, "main", SyncWindow.MAC.copy(snapshotRows = 1), null).flow().first { it is SyncFrame.Hello } as SyncFrame.Hello
-        }
+        if (core.value.sessionId == sessionId) return interrupt(sessionId)
+        val hello = withTimeout(10_000) { readStopSnapshot(sessionId) }
         val isolated = StateStore()
         isolated.update { it.copy(sessionId = sessionId, selected = hello.session, status = hello.status) }
         return SessionComposer(api, scope, outbox, isolated, list, SessionInteractions(api, isolated)).interrupt()
     }
 
-    suspend fun interrupt(): Boolean = scope.async {
+    suspend fun interrupt(expectedSessionId: String? = core.value.sessionId): Boolean = scope.async(start = CoroutineStart.UNDISPATCHED) {
         val opened = core.value
         val session = opened.selected ?: return@async false
         val epoch = opened.epoch
-        if (opened.sessionId != session.id) return@async false
+        if (session.id != expectedSessionId || opened.sessionId != session.id || opened.stopInProgress) return@async false
+
+        val streamed = opened.control?.stops != null
+        if (!streamed) return@async interruptLegacy(opened, session)
+        if (opened.connection !is RiffetConnectionState.Live) {
+            core.updateSend(epoch) { it.copy(error = L10n.uiText("composer.error.stop")) }
+            return@async false
+        }
+        val previous = outbox.pendingInterrupt(session.id)
+        val starting = opened.startingStopRun()
+        val active = opened.control?.activeTurn
+        if (previous == null && starting == null && active?.canStop != true && (opened.status?.activity?.background ?: 0) == 0) {
+            if (opened.isWorking()) core.updateSend(epoch) { it.copy(error = L10n.uiText("composer.error.stopTargetMissing")) }
+            return@async false
+        }
+        val id = previous?.body?.commandId ?: newClientId()
+        if (!claimStreamStop(opened, id)) return@async false
+        try {
+            val entry = if (previous?.version == 5) previous else {
+                val stop = previous?.body?.stop ?: if (starting == null) stopTarget(opened, id, useControl = true) else null
+                if (core.value.epoch != epoch) return@async false
+                if (stop != null) outbox.persistStop(session.id, stop, streamed = true)
+                else if (starting != null) outbox.persistStop(session.id, NativeRunStopRequest(id, starting.commandId))
+                else error(L10n.uiText("composer.error.stopTargetMissing"))
+            }
+            return@async postStreamStop(entry, checkOnLoss = true)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            finishStop(session.id, id, errorText(error, L10n.uiText("composer.error.stop")))
+            false
+        } finally {
+            core.setInFlight(id, false)
+        }
+    }.await()
+
+    private suspend fun interruptLegacy(opened: StoreState, session: Session): Boolean {
+        val epoch = opened.epoch
         val claimed = core.tryUpdate { state ->
-            if (state.epoch != epoch || state.send.sending || state.send.interrupting) null
+            if (state.epoch != epoch || state.send.sending || state.stopInProgress) null
             else state.copy(send = state.send.copy(interrupting = true, error = null, notice = null))
         }
-        if (!claimed) return@async false
+        if (!claimed) return false
         log("interrupt ${shortId(session.id)}")
-        val previous = outbox.pendingStop(session.id)
         var stop: NativeStopRequest? = null
         try {
-            // An unconfirmed request must keep its identity even if terminal control moved. The
-            // server uses its receipt to decide whether that exact stop completed or can recover.
-            stop = previous ?: stopTarget(opened) ?: error(L10n.uiText("composer.error.stopTargetMissing"))
-            if (core.value.epoch != epoch) return@async false
+            val previous = outbox.pendingInterrupt(session.id)
+            // Command-targeted requests cannot be downgraded to a stop of the current turn.
+            if (previous?.runStop != null) error(stopUnconfirmed())
+            stop = previous?.body?.stop ?: stopTarget(opened) ?: error(L10n.uiText("composer.error.stopTargetMissing"))
+            if (core.value.epoch != epoch) return false
             outbox.persistStop(session.id, stop)
             requireInterrupt(session.id)
-            if (core.value.epoch != epoch) return@async false
-            api.interruptSession(session.id, stop)
+            if (core.value.epoch != epoch) return false
+            val result = api.interruptSession(session.id, stop, streamed = false)
             outbox.removeStop(session.id, stop)
-            true
+            result.run?.let { run ->
+                if (run.sessionId == session.id) core.reduce(epoch) { it.upsertRun(run) }
+            }
+            return true
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
             log("interrupt failed ${error::class.simpleName}: ${error.message}")
             if (!isUncertain(error) && stop != null) outbox.removeStop(session.id, stop)
-            if (core.value.epoch == epoch) core.updateSend(epoch) { it.copy(error = errorText(error, L10n.uiText("composer.error.stop"))) }
-            false
+            core.updateSend(epoch) { it.copy(error = errorText(error, L10n.uiText("composer.error.stop"))) }
+            return false
         } finally {
             core.updateSend(epoch) { it.copy(interrupting = false) }
         }
-    }.await()
+    }
+
+    private fun claimStreamStop(opened: StoreState, id: String): Boolean = core.tryUpdate { state ->
+        if (state.epoch != opened.epoch || state.stopInProgress || id in state.inFlight) null
+        else state.copy(stopRequestId = id, inFlight = state.inFlight + id,
+            send = state.send.copy(error = null, notice = null))
+    }
+
+    /** A hello can recover an operation whose original HTTP request outlived the lane or process. */
+    fun observeStops(sessionId: String, snapshot: SessionControlSnapshot?, reconcileMissing: Boolean) {
+        if (!reconcileMissing && snapshot?.stops.isNullOrEmpty()) return
+        val entry = outbox.pendingInterrupt(sessionId)?.takeIf { it.version == 5 } ?: return
+        val id = entry.body.commandId
+        val opened = core.value
+        if (opened.sessionId != sessionId) return
+        val receipt = snapshot?.stops?.firstOrNull { it.requestId == id }
+        if (receipt != null) {
+            core.reduce(opened.epoch) { it.copy(stopRequestId = id) }
+            applyStopReceipt(sessionId, receipt)
+        } else if (reconcileMissing && snapshot?.stops != null) {
+            if (id in opened.inFlight) {
+                core.reduce(opened.epoch) { it.copy(stopRequestId = id) }
+            } else if (core.tryUpdate { state ->
+                    if (state.epoch != opened.epoch || id in state.inFlight || state.send.interrupting ||
+                        (state.stopRequestId != null && state.stopRequestId != id)) null
+                    else state.copy(stopRequestId = id, inFlight = state.inFlight + id)
+                }) {
+                scope.launch {
+                    try {
+                        postStreamStop(entry, checkOnLoss = false)
+                    } finally {
+                        core.setInFlight(id, false)
+                    }
+                }
+            }
+        } else if (reconcileMissing) {
+            core.reduce(opened.epoch) { it.copy(stopRequestId = id) }
+            finishStop(sessionId, id, stopUnconfirmed(), forget = false)
+        }
+    }
+
+    private suspend fun postStreamStop(entry: OutboxEntry, checkOnLoss: Boolean): Boolean {
+        val sessionId = entry.sessionId
+        val id = entry.body.commandId
+        if (outbox.pendingInterrupt(sessionId)?.body?.commandId != id) return true
+        try {
+            val result = entry.runStop?.let { api.interruptSession(sessionId, it) }
+                ?: api.interruptSession(sessionId, requireNotNull(entry.body.stop), streamed = true)
+            if (result.accepted && result.requestId == id) return true
+            if (result.interrupted) {
+                finishStop(sessionId, id, run = result.run)
+                return true
+            }
+            error(stopUnconfirmed())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            if (outbox.pendingInterrupt(sessionId)?.body?.commandId != id) return true
+            val uncertain = isUncertain(error) && (error as? RiffetHttpException)?.code != "NATIVE_STOP_UNCONFIRMED"
+            if (uncertain && checkOnLoss) {
+                var snapshot = core.value.takeIf { it.sessionId == sessionId }?.control
+                var receipt = snapshot?.stops?.firstOrNull { it.requestId == id }
+                if (receipt == null) {
+                    snapshot = try {
+                        withTimeoutOrNull(10_000) { readStopSnapshot(sessionId).control }
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Exception) {
+                        null
+                    }
+                    receipt = snapshot?.stops?.firstOrNull { it.requestId == id }
+                }
+                if (outbox.pendingInterrupt(sessionId)?.body?.commandId != id) return true
+                if (receipt != null) {
+                    applyStopReceipt(sessionId, receipt)
+                    return true
+                }
+                if (snapshot?.stops != null) return postStreamStop(entry, checkOnLoss = false)
+            }
+            finishStop(sessionId, id, if (uncertain) stopUnconfirmed() else errorText(error, L10n.uiText("composer.error.stop")), forget = !uncertain)
+            return false
+        }
+    }
+
+    private suspend fun readStopSnapshot(sessionId: String): SyncFrame.Hello =
+        api.syncStream(sessionId, "main", SyncWindow.MAC.copy(snapshotRows = 1), null).flow()
+            .first { it is SyncFrame.Hello && it.session.id == sessionId } as SyncFrame.Hello
+
+    private fun applyStopReceipt(sessionId: String, receipt: NativeStopState) {
+        val message = when (receipt.state) {
+            "pending" -> return
+            "stopped", "input_retracted", "already_ended" -> null
+            "rejected" -> L10n.uiText("composer.error.stop")
+            else -> stopUnconfirmed()
+        }
+        finishStop(sessionId, receipt.requestId, message)
+    }
+
+    private fun finishStop(sessionId: String, id: String, message: String? = null, run: Run? = null, forget: Boolean = true) {
+        if (forget) outbox.remove(sessionId, id)
+        core.update { state ->
+            if (state.sessionId != sessionId || state.stopRequestId != id) state
+            else {
+                val settled = state.copy(stopRequestId = null, send = state.send.copy(error = message))
+                if (run?.sessionId == sessionId) settled.upsertRun(run) else settled
+            }
+        }
+    }
+
+    private fun stopUnconfirmed(): String =
+        L10n.errorText("NATIVE_STOP_UNCONFIRMED") ?: L10n.uiText("composer.error.stop")
 
     suspend fun cancelRun(run: Run): Boolean = scope.async {
         val opened = core.value
@@ -596,16 +751,23 @@ internal class SessionComposer(
         }
     }.await()
 
-    private suspend fun stopTarget(state: StoreState): NativeStopRequest? {
+    private suspend fun stopTarget(
+        state: StoreState,
+        requestId: String = newClientId(),
+        useControl: Boolean = false,
+    ): NativeStopRequest? {
         val session = state.selected ?: return null
-        val turn = state.status?.activeTurn?.target()
-        val nativeSessionId = turn?.nativeSessionId ?: session.nativeSessionId ?: session.cursorSessionId ?: return null
-        val terminal = session.terminalId?.let { api.terminal(it) }
-        // A Run's terminal epoch records its send, not today's control lease. Claim/release changes
-        // that epoch without changing the provider turn, so use the terminal's current identity.
+        val active = state.control?.activeTurn
+        val turn = if (useControl) active?.nativeTurnId else state.status?.activeTurn?.turnId
+        val nativeSessionId = (if (useControl) active?.nativeSessionId else state.status?.activeTurn?.nativeSessionId)
+            ?: session.nativeSessionId ?: session.cursorSessionId ?: return null
+        val binding = state.control?.terminalBinding?.takeIf { useControl }
+        if (binding != null) return NativeStopRequest(requestId, nativeSessionId, turn, binding.terminalId, binding.terminalEpoch)
+        val terminal = session.terminalId?.let { api.forServer(api.targetServerId ?: api.serverOf(session.id)).terminal(it) }
+        // A Run's epoch records the send. The stop needs the current terminal lease.
         if (terminal != null && (terminal.sessionId != session.id || terminal.projectId != session.projectId ||
                 terminal.state != TerminalState.RUNNING)) return null
-        return NativeStopRequest(newClientId(), nativeSessionId, turnId = turn?.turnId,
+        return NativeStopRequest(requestId, nativeSessionId, turnId = turn,
             terminalId = terminal?.id, terminalEpoch = terminal?.epoch)
     }
 
@@ -705,6 +867,30 @@ internal class SessionComposer(
 
     private fun errorText(error: Throwable, fallback: String): String =
         error.message?.takeIf { it.isNotBlank() } ?: fallback
+}
+
+/** The foreground input may still belong to a local Run, before the provider names its turn. */
+internal fun StoreState.startingStopRun(): Run? {
+    val control = control ?: return null
+    if (control.stops == null) return null
+    val active = control.activeTurn
+    return runs.firstOrNull { run ->
+        val native = run.native ?: return@firstOrNull false
+        if (run.sessionId != sessionId || native.intent != null || native.queueReleasedAt != null ||
+            (run.state != RunState.QUEUED && run.state != RunState.RUNNING)) return@firstOrNull false
+        if (active?.nativeTurnId != null && native.nativeTurnId == active.nativeTurnId) return@firstOrNull false
+        val inbox = control.inbox.firstOrNull { it.commandId == run.commandId }
+        if (inbox?.placement == "queued") return@firstOrNull false
+        when (native.delivery) {
+            NativeDeliveryState.QUEUED ->
+                (active == null || active.phase == "starting" && active.nativeTurnId == null) &&
+                    status?.phase != NativeStatusPhase.BUSY && status?.phase != NativeStatusPhase.ATTENTION &&
+                    (native.stage == HTTP_PENDING || run.commandId == createdReceipts[run.sessionId]?.commandId || inbox?.placement == "sending")
+            NativeDeliveryState.PREPARING, NativeDeliveryState.DISPATCHING,
+            NativeDeliveryState.INPUT_SENT, NativeDeliveryState.OBSERVED -> true
+            else -> false
+        }
+    }
 }
 
 /** The optimistic stage values `useNativeSession.ts` writes; they are not a wire enum. */

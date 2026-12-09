@@ -116,7 +116,9 @@ internal object UiText {
         "notice.exitCode" to "退出码 {0}",
 
         // Delivery and steering
-        "delivery.steer.waitingReceipt" to "发送中",
+        "delivery.steer.waitingBoundary" to "等待当前步骤结束",
+        "delivery.steer.waitingReceipt" to "等待送达确认",
+        "delivery.steer.fallback" to "改为下一条消息",
         "delivery.steer.sending" to "发送中",
         "delivery.steer.sent" to "补充",
         "delivery.steer.statusUnknown" to "暂时无法确认是否已发送",
@@ -487,7 +489,9 @@ internal object UiText {
         "notice.exitCode" to "Exit code {0}",
 
         // Delivery and steering
-        "delivery.steer.waitingReceipt" to "Sending",
+        "delivery.steer.waitingBoundary" to "Waiting for this step to finish",
+        "delivery.steer.waitingReceipt" to "Awaiting receipt",
+        "delivery.steer.fallback" to "Moved to the next turn",
         "delivery.steer.sending" to "Sending",
         "delivery.steer.sent" to "Follow-up",
         "delivery.steer.statusUnknown" to "Unable to confirm whether this message was sent",

@@ -243,7 +243,9 @@ struct WorkbenchView: View {
             showInspector: { tab in workbench.showInspector(tab) },
             toggleInspectorMaximized: { workbench.toggleInspectorMaximized() },
             openPalette: { workbench.sidebar.searchRequested = .commands },
-            interrupt: { Task { await workbench.interrupt() } },
+            interrupt: workbench.canStop ? workbench.selected.map { session in
+                { Task { await workbench.interrupt(sessionID: session.id) } }
+            } : nil,
             refresh: { workbench.refresh() },
             toggleSidebar: { toggleSidebar() },
             openPage: { page in workbench.page = page },
@@ -1444,7 +1446,7 @@ struct WorkbenchActions {
     let showInspector: (InspectorTab) -> Void
     let toggleInspectorMaximized: () -> Void
     let openPalette: () -> Void
-    let interrupt: () -> Void
+    let interrupt: (() -> Void)?
     let refresh: () -> Void
     let toggleSidebar: () -> Void
     let openPage: (WorkbenchPage) -> Void
@@ -1578,7 +1580,8 @@ struct RiffetCommands: Commands {
         PluginKeybindingMenu(run: actions?.pluginCommands)
         // 会话: actions on the open conversation only.
         CommandMenu("会话") {
-            Button("中断") { actions?.interrupt() }.shortcut(.interrupt)
+            Button("中断") { actions?.interrupt?() }.shortcut(.interrupt)
+                .disabled(actions?.interrupt == nil)
             Divider()
             Button("在新窗口中打开") { actions?.openInWindow?() }
                 .shortcut(.openInNewWindow)

@@ -284,6 +284,9 @@ private struct QueueDockCard: View {
                 if showLead { Image(systemName: "bubble.left").riffetFont(.caption).foregroundStyle(palette.fg4) }
                 Text(run.prompt).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let label = TimelineFormatKt.steerFallbackLabel(run: run) {
+                    Text(label).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
             }
             .padding(.leading, RiffetMetrics.groupInset)
             .padding(.trailing, hasActions ? RiffetMetrics.floatingGap : RiffetMetrics.groupInset)
@@ -319,7 +322,7 @@ private struct QueueDockCard: View {
         }
         .frame(minHeight: RiffetMetrics.hitTarget)
         .riffetFont(.caption).foregroundStyle(palette.fg3)
-        .disabled(workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control))
+        .disabled(workbench.sendState.interrupting || workbench.sendState.pendingRunIds.contains(run.id) || !SendPhaseKt.inQueue(run: run, control: workbench.control))
     }
 
     private func steer(_ run: Run) {

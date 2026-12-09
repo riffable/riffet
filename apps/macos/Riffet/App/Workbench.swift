@@ -131,6 +131,7 @@ final class Workbench {
     private(set) var uncertain: [Run] = []
     private(set) var working = false
     private(set) var interaction: NativeInteraction?
+    private var canStopStartingRun = false
     private(set) var sendState = ComposerSendState(sending: false, interrupting: false, pendingRunIds: [], error: nil, notice: nil)
     private(set) var connection: RiffetConnectionState = RiffetConnectionStateIdle.shared
     private(set) var configurationError: String?
@@ -449,6 +450,7 @@ final class Workbench {
             if role == .main { PerfMonitor.shared.streaming = state.working }
         }
         if state.interaction != interaction { interaction = state.interaction }
+        if state.canStopStartingRun != canStopStartingRun { canStopStartingRun = state.canStopStartingRun }
         if state.sendState != sendState { sendState = state.sendState }
 
         let connection = state.connection
@@ -1218,8 +1220,23 @@ final class Workbench {
         showInspector(.files)
     }
 
-    func interrupt() async {
-        _ = try? await store.interrupt()
+    var canStop: Bool {
+        guard let selected, selected.archivedAt == nil, selected.terminalHold == nil,
+              connection is RiffetConnectionStateLive, !sendState.interrupting else { return false }
+        if let control {
+            return (!sendState.sending || control.stops != nil) &&
+                (canStopStartingRun || control.activeTurn?.canStop == true)
+        }
+        return !sendState.sending && working && status?.phase != .starting &&
+            catalogs.cached(for: selected)?.capabilities.supportsInterrupt == true
+    }
+
+    func interrupt(sessionID: String) async {
+        do {
+            try await store.interrupt(sessionId: sessionID)
+        } catch is CancellationError {} catch {
+            if selected?.id == sessionID { configurationError = error.riffetMessage }
+        }
     }
 
     /// Asks the server to stop a background task. The store marks it stopping at once and takes the mark

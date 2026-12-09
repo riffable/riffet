@@ -223,6 +223,15 @@ fun formatDurationMs(millis: Long): String = formatElapsed(millis / 1_000L)
  * ---------------------------------------------------------------------------------------------
  */
 
+fun steerFallbackLabel(run: Run): String? {
+    val native = run.native ?: return null
+    if (native.intent == "steer" || (native.stage != "steer_fallback" && native.timings?.get("fallbackAt") == null)) return null
+    return when (native.delivery) {
+        NativeDeliveryState.UNCERTAIN, NativeDeliveryState.FAILED, NativeDeliveryState.CANCELLED -> null
+        else -> L10n.uiText("delivery.steer.fallback")
+    }
+}
+
 /** Message progress is silent after receipt; execution uncertainty never becomes a failed send. */
 /**
  * What a prompt says about its delivery. A turn stopped after the prompt arrived is the turn's
@@ -243,10 +252,21 @@ fun deliveryLabel(run: Run?, stopShown: Boolean, hasTurnOutput: Boolean): String
         || native.delivery == NativeDeliveryState.OBSERVED
         || native.stage == "provider_failed"
         || native.stage == "turn_outcome_unknown"
+    steerFallbackLabel(run)?.let { return it }
     return when (native.delivery) {
         NativeDeliveryState.QUEUED -> if (received) null else L10n.uiText("delivery.sending")
-        NativeDeliveryState.PREPARING, NativeDeliveryState.DISPATCHING -> if (received) null else L10n.uiText("delivery.sending")
-        NativeDeliveryState.INPUT_SENT -> if (received || run.state == RunState.COMPLETED) null else L10n.uiText("delivery.sending")
+        NativeDeliveryState.PREPARING -> when {
+            received -> null
+            isSteer && native.stage == "steer_waiting_boundary" -> L10n.uiText("delivery.steer.waitingBoundary")
+            else -> L10n.uiText("delivery.sending")
+        }
+        NativeDeliveryState.DISPATCHING -> if (received) null else L10n.uiText("delivery.sending")
+        NativeDeliveryState.INPUT_SENT -> when {
+            isSteer && native.stage == "steer_confirmation" ->
+                if (native.nativeMessageId != null || native.timings?.get("observedAt") != null) null else L10n.uiText("delivery.steer.waitingReceipt")
+            received || run.state == RunState.COMPLETED -> null
+            else -> L10n.uiText("delivery.sending")
+        }
         NativeDeliveryState.OBSERVED -> if (native.intent == "steer") L10n.uiText("delivery.steer.sent") else null
         NativeDeliveryState.UNCERTAIN -> L10n.uiText("delivery.unconfirmed")
         NativeDeliveryState.FAILED -> L10n.uiText(if (native.nativeMessageId != null || native.stage == "provider_failed") "delivery.sentTurnFailed" else "delivery.sendFailed")
