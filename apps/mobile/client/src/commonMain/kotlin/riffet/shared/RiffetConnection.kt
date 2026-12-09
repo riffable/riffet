@@ -46,9 +46,13 @@ class RiffetConnection(
         state.servers.any { it.origin == state.activeOrigin }
     }
 
-    /** Neither probing nor pairing sends any saved credential to the entered address. */
+    /**
+     * The server at [serverBaseUrl] itself. Neither probing nor pairing sends any saved credential to the entered address,
+     * and a route saved for that origin is not followed: an address a pairing tries must answer on its own, or an old
+     * origin whose route moved elsewhere gets paired and then is never reached.
+     */
     fun probe(serverBaseUrl: String): RiffetApi =
-        RiffetApi(http = http, baseUrl = serverBaseUrl.trim().trimEnd('/'), config = config, parseContext = parseContext)
+        RiffetApi(http = http, baseUrl = serverBaseUrl.trim().trimEnd('/'), config = config, parseContext = parseContext, direct = true)
 
     private fun authenticated(serverBaseUrl: String): RiffetApi {
         val base = serverBaseUrl.trim().trimEnd('/')
@@ -97,7 +101,9 @@ class RiffetConnection(
         for (credential in pending) {
             val fingerprint = http.proveDevice(credential.route ?: credential.baseUrl, credential.token)?.tlsFingerprint ?: continue
             TransportPins.put(credential.origin, fingerprint)
-            val answers = runCatching { withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { probe(credential.baseUrl).authStatus(); true } == true }.getOrDefault(false)
+            // Asked where its requests now go, over the route, so the pin is tried where it will be used.
+            val routed = RiffetApi(http = http, baseUrl = credential.baseUrl, config = config, parseContext = parseContext)
+            val answers = runCatching { withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { routed.authStatus(); true } == true }.getOrDefault(false)
             pairingChanges.withLock {
                 val state = tokens.pairings()
                 val current = state.servers.firstOrNull { it.origin == credential.origin && it.token == credential.token }
@@ -208,7 +214,11 @@ class RiffetConnection(
             .filter { runCatching { Url(it).protocol.name == scheme }.getOrDefault(false) }
         val known = usable(listOf(reached, current.baseUrl) + current.alternates)
         val prove: suspend (String) -> Boolean = { http.provesDevice(it, current.token) }
-        val discovered: suspend () -> String? = { firstProven(usable(candidates()) - known.toSet(), prove) }
+        val discovered: suspend () -> String? = {
+            val urls = usable(candidates()) - known.toSet()
+            AppLog.log("reach", "discovered ${urls.joinToString().ifEmpty { "nothing" }}")
+            firstProven(urls, prove)
+        }
         val found = when (val first = firstProven(known, prove)) {
             null -> discovered() ?: return false
             // A `.local` name answers only while it resolves to an address the server listens on, and mDNS often
@@ -251,8 +261,13 @@ class RiffetConnection(
         val urls = payload.baseUrls
         // A QR that names the server's certificate pairs over TLS: every address it lists is that server's.
         payload.fingerprint?.let { fingerprint -> urls.mapNotNull(::serverOrigin).forEach { TransportPins.put(it, fingerprint) } }
+        AppLog.log("pair", "addresses ${urls.joinToString()} tls=${payload.fingerprint != null}")
         val base = if (urls.size == 1) payload.baseUrl else firstReachable(urls)
-            ?: throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered"))
+        if (base == null) {
+            AppLog.log("pair", "no address answered")
+            throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered"))
+        }
+        AppLog.log("pair", "pairing at $base")
         return pair(base, payload.code, deviceInfo.deviceName, payload.name, alternates = urls - base, tlsFingerprint = payload.fingerprint)
     }
 

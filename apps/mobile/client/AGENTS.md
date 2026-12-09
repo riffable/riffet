@@ -37,5 +37,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 - 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
 - 日志里反复出现 `Failed to connect to <名字>.local/[IPv6]`：mDNS 有时只给 IPv6，而服务端多半只监听 IPv4。`RiffetConnection.reach` 在只有 `.local` 名字能证明时，会再比一轮本网络发现的地址，把线路换到具体 IP；仍停在 `.local` 上时，看发现结果是否为空（iOS 传入的候选为空）。
+- 扫码配对成功、随后一直连不上，保存的源是 Mac 在别的网络上的旧地址：配对探测（`RiffetConnection.probe`）必须直连，不能经 `ServerRoutes`。旧配对给该源存过线路时，经线路的探测会替一个本网络不可达的地址应答，新凭据却不带线路。应用日志 `[pair]` 记有二维码里的地址和最终选中的地址。
+- 换网络后 `reach` 一直报 `no address answered`，`[reach] discovered` 里却有 Mac 的地址：Mac 在 mDNS 上通告所有网卡的地址（VPN、代理的虚拟网卡），本网络往往只能连通其中一个，所以发现结果要带上 `DiscoveredServer.hosts` 的每个地址，不能只取第一个。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
 - 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。

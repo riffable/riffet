@@ -70,6 +70,8 @@ class RiffetApi(
     /** Explicit linked peer id (`docs/SERVER-LINKS.md`); null routes entry or auto-located objects. */
     val targetServerId: String? = null,
     internal val locator: ObjectServerLocator = ObjectServerLocator(),
+    /** Sent to [baseUrl] itself even when its origin has a saved route ([ServerRoutes]): what answers is at this address. */
+    internal val direct: Boolean = false,
 ) {
     /** Current app colours for the next terminal process; existing processes retain theirs. */
     @Volatile var terminalAppearance: TerminalAppearance? = null
@@ -86,6 +88,7 @@ class RiffetApi(
             parseContext = parseContext,
             targetServerId = normalized,
             locator = locator,
+            direct = direct,
         ).also { it.terminalAppearance = terminalAppearance }
     }
 
@@ -285,6 +288,7 @@ class RiffetApi(
 
     private fun HttpRequestBuilder.configure(method: HttpMethod, token: String?, query: List<Pair<String, String>>, body: JsonElement?) {
         this.method = method
+        if (direct) attributes.put(DirectRoute, Unit)
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         header(FeaturesHeader, negotiatedFeatures)
         pluginCapabilities(config)

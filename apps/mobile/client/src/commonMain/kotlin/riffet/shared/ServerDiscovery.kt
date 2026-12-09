@@ -25,7 +25,10 @@ interface ServerDiscovery {
 /**
  * One advertised Riffet server. [host] is what a URL would embed (an IPv6 literal keeps its
  * brackets); [port] is the port the server actually listens on, not an assumed default.
+ * [hosts] is every address the service resolved to, [host] first: a Mac answers mDNS with the
+ * addresses of all its interfaces (a VPN, a proxy's virtual interface), and often only one of them
+ * is reachable from this network.
  */
-data class DiscoveredServer(val name: String, val host: String, val port: Int)
+data class DiscoveredServer(val name: String, val host: String, val port: Int, val hosts: List<String> = listOf(host))
 
 expect fun createServerDiscovery(): ServerDiscovery

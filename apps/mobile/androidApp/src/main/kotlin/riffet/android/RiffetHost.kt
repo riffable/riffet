@@ -469,7 +469,7 @@ object RiffetHost {
             timelineCache = next,
             listCache = ListCache(createLocalFiles(), api.baseUrl),
             // Every known address at once, then the ones mDNS finds on this network.
-            probe = { connection.reach { discovery.discover().map { "http://${it.host}:${it.port}" } } },
+            probe = { connection.reach { discovery.discover().flatMap { server -> server.hosts.map { "http://$it:${server.port}" } } } },
         )
         if (networkLost) store.reachability.network(available = false)
         if (networkBlocked) store.reachability.paused()

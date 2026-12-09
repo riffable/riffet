@@ -11,6 +11,7 @@ beforeEach(() => {
     en0: [{ address: '192.168.1.20', internal: false }, { address: 'fe80::1%en0', internal: false }, { address: '2001:db8::20', internal: false }],
     en8: [{ address: '10.0.0.20', internal: false }],
     en11: [{ address: '169.254.1.20', internal: false }],
+    utun8: [{ address: '198.18.0.1', internal: false }],
   });
 });
 
@@ -37,6 +38,12 @@ describe('connection addresses follow the actual listener', () => {
     const result = connectionAddresses({ bindHost: '0.0.0.0', port: 4337, scheme: 'http', authority: '10.0.0.20:4337' });
     expect(result.hosts).toEqual(['10.0.0.20', '192.168.1.20', 'studio.local']);
     expect(result.baseUrl).toBe('http://10.0.0.20:4337');
+  });
+
+  it('puts a literal address before a name the browser reached the listener by', () => {
+    const result = connectionAddresses({ bindHost: '0.0.0.0', port: 4337, scheme: 'http', authority: 'Old-Name.local:4337' });
+    expect(result.hosts).toEqual(['192.168.1.20', '10.0.0.20', 'studio.local', 'old-name.local']);
+    expect(result.baseUrl).toBe('http://192.168.1.20:4337');
   });
 
   it('preserves an allowlisted TLS front door without assigning its port to LAN interfaces', () => {
