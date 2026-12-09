@@ -1363,6 +1363,10 @@ msgstr "Merged into the original project"
 msgid "已启用摘要 · {0} tok"
 msgstr "Summary active · {0} tok"
 
+#: src/app/session/agentCalls.tsx
+msgid "已回复"
+msgstr "Replied"
+
 #: src/app/session/TurnProcess.tsx
 msgid "已处理"
 msgstr "Processed"

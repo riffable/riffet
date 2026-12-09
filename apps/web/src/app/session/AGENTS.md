@@ -57,7 +57,7 @@ co-change:
 - 工作台返回会话时，`TranscriptView.tsx#TranscriptView` 按本次访问的行 ID 和视口偏移恢复阅读位置，从调用行离开时优先恢复那一行。复用 `useTranscriptScroll.ts#useTranscriptScroll` 和已有的分页定位。过程分组可按已挂载的行或虚拟列表位置定位。恢复后的目标继续作为阅读锚点，直到用户接管滚动，避免延迟展开的过程块移动调用行。访问记录只保留可序列化的坐标。
 
 - 同一调用的多次后台任务通知中，只有最近一条能读取启动行上的输出。`TimelineTools.tsx#TaskNotificationRow` 按 `blobRef` 重置已加载的全文，较早通知展开时显示它自己的内容。
-- 调用行仅在页面可见且调用进行中或等待数据时轮询。 `agentCalls.tsx#AgentCallsProvider` 对当前会话保存 ETag，收到 304 时复用原列表。一条调用变化时，其他调用行保留原对象。
+- 调用行仅在页面可见且调用进行中或等待数据时轮询。 `agentCalls.tsx#AgentCallsProvider` 对当前会话保存 ETag，收到 304 时复用原列表。一条调用变化时，其他调用行保留原对象。`agentToolName` 兼容无前缀的裸工具名（如 Cursor 的 `agent_call`、`agent_wait`），`parsedCallOutput` 同步解析嵌套在 `data.content` 的 ACP 工具输出；带回终态结果的 `agent_wait` 单独成行展示回答首行并可分屏打开被调用会话。
 - 过程块默认在回合结束收起（用户可在 `viewPrefs.ts#setProcessFoldTiming` 切换为发送下一条时收起）；进行中的过程块标题只显示「处理中」不重复计时，回合计时统一由末尾 `WorkingIndicator` 承担；界面规则见 `docs/design/system/surfaces.md` §1.4 与 `docs/design/DECISIONS.md`。
 - 同一回合内若某条 `final_answer` 之后还有非 `activity` / 非 `task_notification` / 非未收件 steer 的后续工作，`transcriptRows.ts#transcriptTurns` 将回合的 `held`/`shown` 页脚归属移交到后续工作末尾，避免 `WorkingIndicator` 夹在中间回复和尾部过程块之间。
 - 「等待本轮结束」和「正在重试」取各会话自己的 `control.activeTurn.progress`，在前台转录末尾显示，两种进度都隐藏输出速度。重试的原始诊断跟随该行，主会话抑制重复的浮动警告。断线清掉细进度，等新连接的控制快照再显示。待操作与交互优先显示。

@@ -22,15 +22,42 @@ import { activeToolStates, toolView } from './toolView';
  * `agent_call` is drawn as in the caller's transcript, leading to the called conversation.
  */
 
-const TOOL = /^(?:mcp__riffet__|riffet\s*[·.:/]\s*)(agent_(?:call|wait|stop|list))$/;
+const PREFIXED_TOOL = /^(?:mcp__riffet__|riffet\s*[·.:/]\s*)(agent_(?:call|wait|stop|list))$/;
+const BARE_TOOL = /^(agent_(?:call|wait|stop|list))$/;
+const TERMINAL_CALL_STATES = new Set(['completed', 'failed', 'cancelled']);
+
+function matchesBareAgentInput(name: 'agent_call' | 'agent_wait' | 'agent_stop' | 'agent_list', data: Record<string, unknown>): boolean {
+  const rawInput = data.rawInput ?? data.input;
+  if (!isRecord(rawInput) || Object.keys(rawInput).length === 0) return true;
+  if (name === 'agent_call') return typeof rawInput.prompt === 'string' || typeof rawInput.agent === 'string' || typeof rawInput.call === 'string';
+  if (name === 'agent_wait' || name === 'agent_stop') return typeof rawInput.call === 'string';
+  return rawInput.agent === undefined || typeof rawInput.agent === 'string';
+}
 
 /** Which of Riffet's agent tools a tool row is, by the name its CLI reports it under. */
 export function agentToolName(data: Record<string, unknown>): 'agent_call' | 'agent_wait' | 'agent_stop' | 'agent_list' | undefined {
   for (const key of ['toolName', 'name', 'title'] as const) {
-    const match = str(data[key])?.trim().match(TOOL);
-    if (match) return match[1] as 'agent_call';
+    const value = str(data[key])?.trim();
+    if (!value) continue;
+    const prefixed = value.match(PREFIXED_TOOL);
+    if (prefixed) return prefixed[1] as 'agent_call' | 'agent_wait' | 'agent_stop' | 'agent_list';
+    const bare = value.match(BARE_TOOL);
+    if (bare) {
+      const name = bare[1] as 'agent_call' | 'agent_wait' | 'agent_stop' | 'agent_list';
+      if (matchesBareAgentInput(name, data)) return name;
+    }
   }
   return undefined;
+}
+
+/** Whether a tool row should render standalone as an Agent call / delivered result row outside `ToolRun`. */
+export function isAgentCallRow(data: Record<string, unknown>): boolean {
+  const name = agentToolName(data);
+  if (name === 'agent_call') return true;
+  if (name !== 'agent_wait') return false;
+  const output = parsedCallOutput(data);
+  const state = str(output?.state);
+  return state !== undefined && TERMINAL_CALL_STATES.has(state);
 }
 
 interface CallsIndex {
@@ -144,16 +171,70 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
   return <AgentCallsContext.Provider value={value}>{children}</AgentCallsContext.Provider>;
 }
 
+function extractOutputText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(item => {
+      if (!isRecord(item)) return '';
+      if (typeof item.text === 'string') return item.text;
+      if (isRecord(item.content) && typeof item.content.text === 'string') return item.content.text;
+      return '';
+    }).join('');
+  }
+  if (isRecord(value)) {
+    if (Array.isArray(value.content)) return extractOutputText(value.content);
+    if (isRecord(value.content) && typeof value.content.text === 'string') return value.content.text;
+  }
+  return '';
+}
+
+function parseJsonStringField(text: string, field: string): string | undefined {
+  const match = new RegExp(`"${field}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(text);
+  if (!match) return undefined;
+  try { return JSON.parse(`"${match[1]}"`) as string; } catch { return match[1]; }
+}
+
+function parseCallJsonPrefix(text: string): Record<string, unknown> | undefined {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith('{')) return undefined;
+  const call = parseJsonStringField(trimmed, 'call');
+  const state = parseJsonStringField(trimmed, 'state');
+  if (!call && !state) return undefined;
+  const agent = parseJsonStringField(trimmed, 'agent');
+  const model = parseJsonStringField(trimmed, 'model');
+  let answer = parseJsonStringField(trimmed, 'answer');
+  if (answer === undefined) {
+    const answerMatch = /"answer"\s*:\s*"((?:\\.|[^"\\]){1,512})/.exec(trimmed);
+    if (answerMatch) {
+      const raw = answerMatch[1]!.replace(/\\$/, '');
+      try { answer = JSON.parse(`"${raw}"`) as string; } catch { answer = raw.replace(/\\n/g, '\n'); }
+    }
+  }
+  return {
+    ...(call ? { call } : {}),
+    ...(state ? { state } : {}),
+    ...(agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+    ...(answer ? { answer } : {}),
+  };
+}
+
 function parsedOutput(rawOutput: unknown): Record<string, unknown> | undefined {
   if (isRecord(rawOutput)) {
     if (isRecord(rawOutput.structuredContent)) return rawOutput.structuredContent;
     if (typeof rawOutput.call === 'string') return rawOutput;
   }
-  const text = typeof rawOutput === 'string' ? rawOutput
-    : Array.isArray(rawOutput) ? rawOutput.map(item => isRecord(item) && typeof item.text === 'string' ? item.text : '').join('')
-      : isRecord(rawOutput) && Array.isArray(rawOutput.content) ? rawOutput.content.map(item => isRecord(item) && typeof item.text === 'string' ? item.text : '').join('') : '';
-  try { const parsed = JSON.parse(text) as unknown; return isRecord(parsed) ? parsed : undefined; } catch { return undefined; }
+  const text = extractOutputText(rawOutput);
+  if (!text) return undefined;
+  try { const parsed = JSON.parse(text) as unknown; return isRecord(parsed) ? parsed : undefined; }
+  catch { return parseCallJsonPrefix(text); }
 }
+
+export function parsedCallOutput(data: Record<string, unknown>): Record<string, unknown> | undefined {
+  return parsedOutput(data.rawOutput ?? data.output) ?? parsedOutput(data.content);
+}
+
+const firstReadableLine = (text: string) => text.split('\n').map(line => line.replace(/[`*_#>]/g, '').trim()).find(Boolean);
 
 /** What a call runs on, as the model menu's trigger says it: the model's name, then its effort and Fast. */
 function modelLine(call: AgentCall, projectId: string): string | undefined {
@@ -166,12 +247,13 @@ function modelLine(call: AgentCall, projectId: string): string | undefined {
   return [cleanLabel(info.name), tags.effort, tags.fast && 'Fast', tags.max && 'MAX'].filter(Boolean).join(' ');
 }
 
-/** An `agent_call` in the caller's transcript: who was asked, what, and how it is going; it opens the called conversation. */
+/** An `agent_call` or settled `agent_wait` in the caller's transcript: who was asked or replied, and how it is going; it opens the called conversation. */
 export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: Extract<TimelineItem, { kind: 'tool' }>; stale?: boolean }) {
   const source = useContext(AgentCallsContext);
   const view = useMemo(() => toolView(item.event), [item.event]);
+  const tool = agentToolName(item.event.data);
   const input = isRecord(view.rawInput) ? view.rawInput : undefined;
-  const output = useMemo(() => parsedOutput(view.rawOutput), [view.rawOutput]);
+  const output = useMemo(() => parsedCallOutput(item.event.data), [item.event.data]);
   const reportedCallId = str(output?.call) ?? str(input?.call);
   const prompt = str(input?.prompt)?.trim();
   const rowActive = activeToolStates.has(view.status) && !stale;
@@ -189,12 +271,13 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     refresh?.();
     if (rowActive) return watchMissing?.();
   }, [missing, refresh, watchMissing, reportedCallId, rowActive]);
-  return <AgentCallCard itemKey={item.key} call={call} input={input} output={output} status={view.status}
+  return <AgentCallCard itemKey={item.key} kind={tool === 'agent_wait' ? 'wait' : 'call'} call={call} input={input} output={output} status={view.status}
     rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} />;
 });
 
-const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output, status, rowActive, current, projectId, open }: {
+const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open }: {
   itemKey: string;
+  kind: 'call' | 'wait';
   call?: AgentCall;
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
@@ -205,7 +288,10 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output
   open?: (id: string) => void;
 }) {
   const { t } = useLingui();
-  const state = call?.state ?? (rowActive ? 'working' : str(output?.state) as AgentCall['state'] | undefined ?? (status === 'failed' ? 'failed' : 'completed'));
+  const outputState = str(output?.state) as AgentCall['state'] | undefined;
+  const state = kind === 'wait'
+    ? (outputState ?? (status === 'failed' ? 'failed' : 'completed'))
+    : (call?.state ?? (rowActive ? 'working' : outputState ?? (status === 'failed' ? 'failed' : 'completed')));
   const running = state === 'working';
   const teamMembers = useLists((state) => state.teamMembers);
   const rawAgent = str(input?.agent);
@@ -213,12 +299,22 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output
   const memberId = call?.memberId ?? rawMemberId;
   const member = memberId ? teamMembers.find(item => item.id === memberId) : undefined;
   const backend = call?.backendId ?? (!rawMemberId ? (rawAgent?.split('/')[0] as NativeBackendId | undefined) : undefined);
-  // A follow-up names what it asked this time; the call's own title is its first request.
-  const title = str(input?.prompt)?.split('\n').map(line => line.trim()).find(Boolean) ?? call?.title ?? t`调用 Agent`;
+  // A follow-up names what it asked this time; a settled wait previews the reply; fallback is the call's title.
+  const answerPreview = kind === 'wait' ? firstReadableLine(str(output?.answer) ?? '') : undefined;
+  const title = kind === 'wait'
+    ? (answerPreview ?? call?.title ?? t`调用 Agent`)
+    : (str(input?.prompt)?.split('\n').map(line => line.trim()).find(Boolean) ?? call?.title ?? t`调用 Agent`);
   const runsOn = call && projectId !== undefined ? modelLine(call, projectId) : undefined;
-  const actorName = member?.name ?? call?.memberName ?? (backend ? backendLabel(backend) : 'Agent');
+  const actorName = member?.name ?? call?.memberName ?? (backend ? backendLabel(backend) : undefined) ?? str(output?.agent) ?? 'Agent';
   const name = [actorName, runsOn].filter(Boolean).join(' · ');
-  const latest = running && call?.latest ? call.latest : undefined;
+  const latest = kind === 'call' && running && call?.latest ? call.latest : undefined;
+  const statusBadge = state === 'input-required'
+    ? <span className="text-xs text-warning">{t`等你确认`}</span>
+    : state === 'cancelled'
+      ? <span className="text-xs text-fg-4">{t`已停止`}</span>
+      : kind === 'wait' && state === 'completed'
+        ? <span className="text-xs text-fg-4">{t`已回复`}</span>
+        : undefined;
   return (
     <div data-agent-call={call && itemKey} className="flex min-w-0 flex-col">
       <Disclosure
@@ -226,11 +322,11 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output
         opensPage={Boolean(call && open)}
         current={current}
         expandable={false}
-        icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <Spinner className="size-3.5" />}
+        icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
         title={title}
         detail={name}
         inline={state === 'failed' ? <RowOutcome failed /> : undefined}
-        status={state === 'input-required' ? <span className="text-xs text-warning">{t`等你确认`}</span> : state === 'cancelled' ? <span className="text-xs text-fg-4">{t`已停止`}</span> : undefined}
+        status={statusBadge}
         open={false}
         onToggle={() => { if (call) open?.(call.id); }}
       />

@@ -1363,6 +1363,10 @@ msgstr ""
 msgid "已启用摘要 · {0} tok"
 msgstr ""
 
+#: src/app/session/agentCalls.tsx
+msgid "已回复"
+msgstr ""
+
 #: src/app/session/TurnProcess.tsx
 msgid "已处理"
 msgstr ""

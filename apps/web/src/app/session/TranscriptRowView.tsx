@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { truncationOf } from '@/sync/rows';
 import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityRow } from './Activities';
-import { AgentCallRow, agentToolName } from './agentCalls';
+import { AgentCallRow, isAgentCallRow } from './agentCalls';
 import { MarkSourceContext } from './marks';
 import { timelineItemTime, type TimelineItem } from './model';
 import { RememberedScope, RememberedValues, useRemembered } from './rememberedState';
@@ -40,7 +40,7 @@ const enter = 'animate-in fade-in-0 duration-[var(--duration-slow)] ease-[var(--
 
 /** Delegations stand on their own inside the process rather than joining tools; so does a call of another Agent (docs/AGENT-CALLS.md). */
 function isToolRunItem(item: TimelineItem | undefined): item is Extract<TimelineItem, { kind: 'tool' }> {
-  return item?.kind === 'tool' && toolKind(item.event) !== 'agent' && agentToolName(item.event.data) !== 'agent_call';
+  return item?.kind === 'tool' && toolKind(item.event) !== 'agent' && !isAgentCallRow(item.event.data);
 }
 
 /**
@@ -523,7 +523,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
             }
             let inner: ReactNode = null;
             switch (item.kind) {
-              case 'tool': inner = agentToolName(item.event.data) === 'agent_call' ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={truncationControl(item, context.onExpandRow)} />; break;
+              case 'tool': inner = isAgentCallRow(item.event.data) ? <AgentCallRow item={item} stale={!running} /> : <ToolRow item={item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={truncationControl(item, context.onExpandRow)} />; break;
               case 'thought': inner = <ThoughtRow text={item.text} channel={item.channel} running={running && itemIndex === lastOutputIndex} />; break;
               case 'assistant': inner = <AssistantMessage text={item.text} showActions={false} streaming={running && itemIndex === lastOutputIndex} mark={markTargetOf(item, row.runId)} />; break;
               case 'plan': inner = <PlanBlock entries={item.entries} />; break;

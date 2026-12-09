@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Cursor conversations no longer truncate prompts containing literal `[200~` or `[201~` text or leave half-pasted chips stuck in the composer. When a later turn starts or finishes in the terminal with an empty composer and tray, unconfirmed queues release automatically without waiting for the running turn to finish; the composer blockage banner now shows check progress, switches directly to Continue when releasable, refreshes stale queue state, and offers terminal/process exits when a partial paste leaves a draft behind.
+- Agent calls reported with bare tool names (such as Cursor's `agent_call` and `agent_wait`) now render as standalone call rows on Web, and `agent_wait` calls that bring back a finished reply appear on their own line with the reply preview and click-to-split navigation instead of folding into generic tool rows.
 - Changing permission or model on a live Codex conversation no longer fails before the first message or leaves the permission picker warning that the active permission still matches the previous setting.
 - Factory Droid is now a built-in plugin that starts disabled. Enable Droid in Plugins to run sessions. Saved conversation history remains readable.
 - On iPhone, tapping or holding voice input for the first time no longer keeps the bar loading or makes the app stop responding after granting microphone permission, and voice input errors stay visible with Retry and Discard after you lift your finger.
