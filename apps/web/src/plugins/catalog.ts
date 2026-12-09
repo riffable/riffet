@@ -176,7 +176,8 @@ export function buildCatalog({ descriptors, plugins, pending, icons, renderers, 
           id: view.id, pluginId: descriptor.id, active: descriptor.active, activateOnView: descriptor.activation?.events.includes('view'), activationState: descriptor.activation?.state, unavailable: !compatible || Boolean(view.requires?.some(capability => !WEB_VIEW_CAPABILITIES.has(capability))), location, instances: view.instances,
           ...(render ? { render } : {}),
           title: localizedText(view.title, [locale]) ?? view.id,
-          icon: plugins.get(descriptor.id)?.icons?.[view.id] ?? icons?.[view.id] ?? 'square-terminal',
+          // With no web icon declared (an `sfSymbol` alone is the Mac's), the generic glyph: the terminal's would read as the host's own Terminal.
+          icon: plugins.get(descriptor.id)?.icons?.[view.id] ?? icons?.[view.id] ?? 'wrench',
           // A bundled entry that names its icon keeps it; otherwise the declared outline is drawn.
           ...(view.icon?.svg && !plugins.get(descriptor.id)?.icons?.[view.id] && !icons?.[view.id] ? { iconSvg: true } : {}),
           ...(view.when ? { when: view.when } : {}),
@@ -215,7 +216,7 @@ export function buildSettingsPages({ descriptors, plugins, pending, icons, local
         id: view.id, pluginId: descriptor.id, active: descriptor.active, activateOnView: descriptor.activation?.events.includes('view'), activationState: descriptor.activation?.state, location: 'settings', instances: view.instances,
         ...(component ? { render: { kind: 'plugin', component, ...(entry?.access ? { access: entry.access } : {}) } as const } : {}),
         title: localizedText(view.title, [locale]) ?? view.id,
-        icon: entry?.icons?.[view.id] ?? icons?.[view.id] ?? 'square-terminal',
+        icon: entry?.icons?.[view.id] ?? icons?.[view.id] ?? 'wrench',
         ...(view.when ? { when: view.when } : {}),
       });
     }

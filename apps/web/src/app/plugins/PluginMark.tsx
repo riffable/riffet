@@ -33,7 +33,7 @@ export function PluginMark({ plugin, name }: { plugin: PluginDescriptor; name: s
   const locations = GROUP_LOCATIONS[group];
   const view = locations && declared?.views?.find(item => item.locations.some(location => locations.includes(location)));
   const known = view && knownViewIcon(view.id);
-  if (view && (known || view.icon?.svg)) { const Icon = viewIcon({ id: view.id, icon: known ?? 'square-terminal', iconSvg: !known && Boolean(view.icon?.svg) }); return <Frame><Icon /></Frame>; }
+  if (view && (known || view.icon?.svg)) { const Icon = viewIcon({ id: view.id, icon: known ?? 'wrench', iconSvg: !known && Boolean(view.icon?.svg) }); return <Frame><Icon /></Frame>; }
   const command = group === 'sessions' ? declared?.commands?.find(item => item.menus?.length && item.icon) : undefined;
   if (command) { const Icon = commandIcon(command.icon); return <Frame><Icon /></Frame>; }
   return <NameMark name={name} />;

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Plugin views that declare no web icon now show a generic icon instead of the terminal icon, so they no longer look like Terminal in the Studio tool bars.
 - Conversations on iPhone are easier to read: text is at the system reading size, inline code no longer sits on a grey box, and each tool call is one quiet line that opens in place and settles without a jump. Code uses JetBrains Mono, as on Web and Mac; addresses, paths and branch names use the regular font.
 - Inline code that only looks like a file name, such as `Change.Updated`, is no longer shown as a file link (iPhone, Mac).
 - Android and Mac say above the composer what is holding a conversation and offer a way out: keep the current settings, end background tasks and switch, check status, end the conversation's process, or hand the conversation back. Queued messages say they are waiting for the new settings, and the same cause is no longer reported twice.
