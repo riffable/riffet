@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON, type NativeRuntimeAction, type NativeRuntimeControl, type NativeStatus, type Session, type SessionBlockage } from '@contracts';
+import { IconCircleAlert, IconInfo } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { confirmDialog } from '@/lib/dialogs';
@@ -10,9 +11,13 @@ type Action = SessionBlockage['actions'][number];
 
 function NoticeLayout({ label, actions, danger }: { label: string; actions?: ReactNode; danger?: boolean }) {
   return (
-    <Notice tone={danger ? 'danger' : 'neutral'}>
+    <Notice tone={danger ? 'danger' : 'neutral'} icon={null}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span>{label}</span>
+        {/* The glyph travels with the label: beside taller buttons the label is centred in the row, and the glyph with it. */}
+        <span className="flex items-start gap-2.5">
+          <span className="flex h-5 shrink-0 items-center">{danger ? <IconCircleAlert className="size-4 text-danger" /> : <IconInfo className="size-4 text-fg-3" />}</span>
+          {label}
+        </span>
         {actions && <div className="flex flex-wrap gap-1.5 max-md:[&_button]:min-h-11">{actions}</div>}
       </div>
     </Notice>

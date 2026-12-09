@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The icon in a notice now lines up with its text, including when the notice carries buttons (Web).
 - When an agent process does not respond to a stop, Riffet ends that conversation's CLI process within a time limit and resumes the conversation. Queued messages are then sent, and messages already delivered are not sent again.
 - When a stop cannot be confirmed or the terminal holds the conversation, the reason appears above the composer with a way to end the conversation's process or hand the conversation back. One conversation problem is reported in one place (Web).
 - When a change of model, mode, permission, or provider is deferred by background tasks, the reason appears above the composer. You can end the background tasks and switch, or keep the current settings. Queued messages say they are waiting for the new settings (Web, Claude Code).

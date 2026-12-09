@@ -26,7 +26,8 @@ export function Notice({ tone = 'neutral', icon, action, children, className, ro
   role?: 'status' | 'alert';
 }) {
   const Glyph = tone === 'warning' ? IconTriangleAlert : tone === 'danger' ? IconCircleAlert : IconInfo;
-  const glyph = icon === undefined ? <Glyph className={cn('size-4 shrink-0', tones[tone].icon)} /> : icon;
+  // The glyph sits in a box one text line tall, so it centres on the first line however many follow.
+  const glyph = icon === undefined ? <span className="flex h-5 shrink-0 items-center"><Glyph className={cn('size-4', tones[tone].icon)} /></span> : icon;
   return (
     <div role={role ?? (tone === 'danger' ? 'alert' : 'status')} className={cn('flex items-start gap-2.5 rounded-container px-3.5 py-2.5 text-sm text-fg-2', tones[tone].surface, className)}>
       {glyph}
