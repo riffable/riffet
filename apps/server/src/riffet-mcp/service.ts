@@ -41,6 +41,7 @@ export interface AgentCallTools {
   agentCall(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
   agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
   agentStop(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  agentRead(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 const wakeupView = (item: RiffetWakeup) => ({ id: item.id, dueAt: item.dueAt, note: item.note, status: item.status, ...(item.firedAt ? { firedAt: item.firedAt } : {}), ...(item.error ? { error: item.error } : {}) });
@@ -557,7 +558,9 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
           case 'agent_list': return textResult(await calls.agentList(session, args));
           case 'agent_call': return textResult(await calls.agentCall(session, args, signal));
           case 'agent_wait': return textResult(await calls.agentWait(session, args, signal));
-          default: return textResult(await calls.agentStop(session, args));
+          case 'agent_stop': return textResult(await calls.agentStop(session, args));
+          case 'agent_read': return textResult(await calls.agentRead(session, args));
+          default: return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
         }
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);

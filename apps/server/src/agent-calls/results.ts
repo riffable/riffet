@@ -1,5 +1,5 @@
 import {
-  AGENT_CALL_BUDGET, type AgentCall, type AgentCallState, type Run, type Session, type TimelineRow, type TurnOutlineV3,
+  AGENT_CALL_BUDGET, type AgentCall, type AgentCallMode, type AgentCallState, type Run, type Session, type TimelineRow, type TurnOutlineV3,
 } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { AgentCallDeps } from './service.js';
@@ -16,12 +16,17 @@ export type CallResultsDeps = Pick<AgentCallDeps, 'store' | 'timeline' | 'team' 
 /** What a tool call hands back about one turn. */
 export interface TurnResult extends Record<string, unknown> {
   call: string;
+  runId?: string;
   agent: string;
   /** The model selection the called conversation runs on (`model[effort=high]`), when one was set. */
   model?: string;
   state: AgentCallState;
   answer?: string;
+  answerTruncated?: boolean;
+  totalChars?: number;
+  nextOffset?: number;
   error?: string;
+  branch?: string;
   worktreePath?: string;
   note?: string;
 }
@@ -32,7 +37,45 @@ export const firstLine = (text: string, max: number) => {
   const line = text.split('\n').map(item => item.trim()).find(Boolean) ?? '';
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
-const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}\n\n[Riffet：回答超过 ${max} 个字符，后面的部分在被调用的会话里；需要时用 agent_call 续问。]` : text;
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** Slices up to `maxChars` UTF-16 code units from `offset` without splitting a surrogate pair. */
+export function sliceWindow(text: string, offset: number, maxChars: number): { text: string; start: number; nextOffset?: number } {
+  let start = Math.max(0, Math.min(offset, text.length));
+  if (start > 0 && start < text.length && isLowSurrogate(text.charCodeAt(start)) && isHighSurrogate(text.charCodeAt(start - 1))) {
+    start--;
+  }
+  if (start >= text.length || maxChars <= 0) return { text: '', start };
+  let end = Math.min(text.length, start + maxChars);
+  if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end))) {
+    if (end - start > 1) end--;
+    else end++;
+  }
+  return {
+    text: text.slice(start, end),
+    start,
+    ...(end < text.length ? { nextOffset: end } : {}),
+  };
+}
+
+function clipAnswer(text: string, max: number, ref: { call: string; runId: string }): {
+  answer: string;
+  truncated: boolean;
+  totalChars: number;
+  nextOffset?: number;
+} {
+  if (text.length <= max) return { answer: text, truncated: false, totalChars: text.length };
+  const page = sliceWindow(text, 0, max);
+  const nextOffset = page.nextOffset ?? page.text.length;
+  return {
+    answer: `${page.text}\n\n[Riffet：回答共 ${text.length} 个字符，已返回前 ${page.text.length} 个字符；剩余部分请用 agent_read（call: ${JSON.stringify(ref.call)}, runId: ${JSON.stringify(ref.runId)}, offset: ${nextOffset}）分页读取，无需再用 agent_call 续问。]`,
+    truncated: true,
+    totalChars: text.length,
+    nextOffset,
+  };
+}
 
 /** The message that hands a turn's result back to a caller that stopped waiting for it (§4.1). */
 export function deliveryText(result: TurnResult, options?: { resumed?: boolean }): string {
@@ -56,14 +99,48 @@ export class CallResults {
     if (run && !resultReady(run)) return undefined;
     const state = run ? turnState(run, session) : 'failed';
     const answer = run ? this.answer(session.id, run.id) : '';
+    const clipped = answer && run ? clipAnswer(answer, AGENT_CALL_BUDGET.answerChars, { call: session.id, runId: run.id }) : undefined;
     const project = turn.mode === 'work' ? this.deps.store.getProject(session.projectId) : undefined;
     return {
-      call: session.id, agent, ...(session.model ? { model: session.model } : {}), state,
-      ...(answer ? { answer: clip(answer, AGENT_CALL_BUDGET.answerChars) } : {}),
+      call: session.id,
+      ...(run ? { runId: run.id } : {}),
+      agent, ...(session.model ? { model: session.model } : {}), state,
+      ...(clipped ? {
+        answer: clipped.answer,
+        ...(clipped.truncated ? { answerTruncated: true, totalChars: clipped.totalChars, nextOffset: clipped.nextOffset } : {}),
+      } : {}),
       ...(state === 'failed' ? { error: run?.error ?? `The turn ended ${run?.state ?? 'without a record'}` }
         : state === 'cancelled' && run?.error ? { error: run.error } : {}),
       ...(project?.worktree ? {
         branch: project.worktree.branch, worktreePath: project.cwd,
+        note: `The changes are on branch ${project.worktree.branch}. Resolve relative file links in the answer against worktreePath.`,
+      } : {}),
+    };
+  }
+
+  /** One paged slice of a settled turn's full answer (`agent_read`). */
+  answerPage(session: Session, run: Run, mode: AgentCallMode, offset: number, limit: number): Record<string, unknown> {
+    const agent = this.agentName(session);
+    const state = turnState(run, session);
+    const answer = this.answer(session.id, run.id);
+    const page = sliceWindow(answer, offset, limit);
+    const project = mode === 'work' ? this.deps.store.getProject(session.projectId) : undefined;
+    return {
+      call: session.id,
+      runId: run.id,
+      agent,
+      ...(session.model ? { model: session.model } : {}),
+      state,
+      totalChars: answer.length,
+      offset: page.start,
+      chars: page.text.length,
+      answer: page.text,
+      hasMore: page.nextOffset !== undefined,
+      ...(page.nextOffset !== undefined ? { nextOffset: page.nextOffset } : {}),
+      ...(state === 'failed' && !answer ? { error: run.error ?? `The turn ended ${run.state}` } : {}),
+      ...(project?.worktree ? {
+        branch: project.worktree.branch,
+        worktreePath: project.cwd,
         note: `The changes are on branch ${project.worktree.branch}. Resolve relative file links in the answer against worktreePath.`,
       } : {}),
     };

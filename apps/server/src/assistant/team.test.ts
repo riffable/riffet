@@ -346,7 +346,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect((clearedLinkRes.json() as AgentMember).toolGroups).toBeUndefined();
     expect(server.store.getSession(personalSession.id).toolGroups).toBeUndefined();
 
-    // A called member conversation (depth 1) never receives agent_call.
+    // A called member conversation (depth 1) never receives agent_call or agent_read.
     const calledQaSession = server.store.createSession({
       projectId: repoProject.id,
       agentMemberId: qa.id,
@@ -355,7 +355,9 @@ describe('team members (docs/TEAM.md)', () => {
       backendId: 'claude',
       title: '来自理财分析的咨询',
     });
-    expect(await mcpToolsOf(server, calledQaSession.id)).not.toContain('agent_call');
+    const calledQaTools = await mcpToolsOf(server, calledQaSession.id);
+    expect(calledQaTools).not.toContain('agent_call');
+    expect(calledQaTools).not.toContain('agent_read');
 
     // Default member cannot be deleted, while custom members can.
     const delDefault = await server.call('DELETE', `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}`);
@@ -712,6 +714,48 @@ describe('team members (docs/TEAM.md)', () => {
     const memberSessionsRes = await server.call('GET', `/api/team/members/${release.id}/sessions`);
     expect(memberSessionsRes.statusCode).toBe(200);
     expect((memberSessionsRes.json() as { sessions: Array<{ id: string }> }).sessions.map(s => s.id)).toContain(callSessionId);
+
+    // Calling agent_read over MCP while the called turn is still working returns CALL_BUSY, then pages once completed.
+    const busyRead = (await mcp('tools/call', { name: 'agent_read', arguments: { call: callSessionId } })).json() as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(busyRead.result.isError).toBe(true);
+    expect(busyRead.result.content[0]!.text).toContain('CALL_BUSY');
+
+    const calledRun = server.store.listRuns(callSessionId)[0]!;
+    const writer = server.ingest.writer(callSessionId);
+    const nowIso = new Date().toISOString();
+    const longReply = `${'X'.repeat(24_000)}TAIL-PART`;
+    writer.turnStarted('turn-1', nowIso, calledRun.id);
+    writer.commit({
+      cursor: 'c1',
+      events: [{
+        nativeId: 'msg-1',
+        type: 'agent_message_chunk',
+        data: { content: { type: 'text', text: longReply }, phase: 'final_answer' },
+        nativeTurnId: 'turn-1',
+        runId: calledRun.id,
+        sessionId: callSessionId,
+        sequence: 0,
+        createdAt: nowIso,
+      }],
+    });
+    writer.turnEnded('turn-1', 'completed', nowIso);
+    server.store.updateRun(calledRun.id, { state: 'completed' });
+    server.store.updateSession(callSessionId, { state: 'idle' });
+
+    const pagedRead = (await mcp('tools/call', {
+      name: 'agent_read',
+      arguments: { call: callSessionId, runId: calledRun.id, offset: 24_000 },
+    })).json() as {
+      result: { isError?: boolean; structuredContent: { answer: string; hasMore: boolean; totalChars: number } };
+    };
+    expect(pagedRead.result.isError).toBeUndefined();
+    expect(pagedRead.result.structuredContent).toMatchObject({
+      answer: 'TAIL-PART',
+      hasMore: false,
+      totalChars: longReply.length,
+    });
   });
 
   it('allows a continuous member to start independent topic sessions without replacing its main session', async () => {

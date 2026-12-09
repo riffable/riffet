@@ -11,7 +11,7 @@ import type { NativeSessionRequest } from '../native/session-input.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
 import type { TimelineService } from '../timeline/service.js';
-import { booleanArg, stringArg, waitArg } from './arguments.js';
+import { booleanArg, intArg, stringArg, waitArg } from './arguments.js';
 import { DeliveryCoordinator, type ForegroundLease } from './delivery.js';
 import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parseMemberValue } from './directory.js';
 import { CallResults, runOf, type TurnResult } from './results.js';
@@ -171,6 +171,7 @@ export class AgentCallService {
       agent: call.memberId ? memberValue(call.memberId) : agentValue(call.backendId, call.backendProfileId),
       ...(call.memberName ? { memberName: call.memberName } : {}),
       title: call.title, mode: call.mode, state: call.state, turns: call.turns.length,
+      ...(call.turns.at(-1)?.runId ? { latestRunId: call.turns.at(-1)!.runId } : {}),
       ...(call.model ? { model: call.model } : {}),
     }));
   }
@@ -212,6 +213,40 @@ export class AgentCallService {
     const turn = this.calls.turns(session.id).at(-1);
     if (!turn) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
     return await this.stop(turn, session, { abandonedByCallerTool: true });
+  }
+
+  async agentRead(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireCaller(caller);
+    const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
+    const requestedRunId = stringArg(args, 'runId', 200, false)?.trim();
+    const offset = intArg(args, 'offset', 0, Number.MAX_SAFE_INTEGER) ?? 0;
+    const limit = intArg(args, 'limit', 1, AGENT_CALL_BUDGET.readMaxChars) ?? AGENT_CALL_BUDGET.readDefaultChars;
+    const turns = this.calls.turns(session.id).filter(turn => !turn.byServer);
+    if (!turns.length) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
+    let turn: CallTurnRow;
+    let targetRunId: string;
+    if (requestedRunId) {
+      const matched = turns.find(item => item.activeRunId === requestedRunId || item.deliveredRunId === requestedRunId || item.runId === requestedRunId);
+      if (!matched) throw new AppError('CALL_NOT_FOUND', `No turn ${requestedRunId} in call ${session.id}`, 404);
+      turn = matched;
+      targetRunId = requestedRunId;
+    } else {
+      turn = turns.at(-1)!;
+      targetRunId = turn.activeRunId;
+    }
+    const run = runOf(this.deps.store, targetRunId);
+    if (!run) throw new AppError('CALL_NOT_FOUND', 'This call turn has no run record', 404);
+    if (!resultReady(run)) {
+      throw new AppError(
+        'CALL_BUSY',
+        session.state === 'waiting'
+          ? 'This call is waiting for user input; agent_wait for it before reading its answer'
+          : 'This call is still working; agent_wait for it before reading its answer',
+        409,
+      );
+    }
+    await this.deps.timeline.ready(session.id, 'main');
+    return this.results.answerPage(session, run, turn.mode, offset, limit);
   }
 
   // ---- Admission & Calls ---------------------------------------------------------------------
@@ -510,7 +545,7 @@ export class AgentCallService {
         : usedWorktree
           ? `你在单独的 worktree 里工作（${project.worktree?.branch ? `分支 ${project.worktree.branch}，` : ''}${project.cwd}），可以修改文件；它不含调用方尚未提交的改动。完成后说明改了哪些文件、怎样验证，文件链接使用这个 worktree 的绝对路径。`
           : `你在当前项目目录里工作（${project.cwd}），可以修改文件；避免与调用方同时改动同一处。完成后说明改了哪些文件、怎样验证。`;
-    return `[Riffet 调用] ${who}通过 Riffet 把下面的请求交给你。你最后的回答会原样交还给它，用户也看得到这段对话。${how}\n\n${prompt}`;
+    return `[Riffet 调用] ${who}通过 Riffet 把下面的请求交给你。你最后的回答会交还给它（单次直接回传上限 ${AGENT_CALL_BUDGET.answerChars} 字符，超出部分会被截断并由调用方用分页工具读取；如无必要尽量凝练重点，内容确实需要完整展开时可正常写全），用户也看得到这段对话。${how}\n\n${prompt}`;
   }
 
   /**

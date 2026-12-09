@@ -1074,4 +1074,108 @@ describe('AgentCallService', () => {
     await h.settle();
     expect(h.messages).toHaveLength(0);
   });
+
+  it('tells both caller and callee about the 24000-char ceiling upfront and pages truncated answers via agent_read', async () => {
+    const worktreePath = '/tmp/paged-call-worktree';
+    const h = open = harness([], { worktreePath });
+    const caller = h.caller([{ backendId: 'codex' }]);
+
+    // Upfront disclosure: caller's @mention note and callee's initial brief both state the answerChars limit.
+    const callerRun = h.store.listRuns(caller.id)[0]!;
+    const renderedCaller = await h.service.render(callerRun, callerRun.native!.input);
+    expect(renderedCaller.text).toContain('24000');
+    expect(renderedCaller.text).toContain('agent_read');
+
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'audit all gates', mode: 'work', worktree: true, wait: 0 });
+    const firstRun = h.store.listRuns(call)[0]!;
+    expect(firstRun.prompt).toContain('24000');
+    expect(firstRun.prompt).toContain('分页工具');
+
+    // Busy turn cannot be read yet.
+    await expect(h.service.agentRead(caller, { call })).rejects.toMatchObject({ code: 'CALL_BUSY' });
+
+    // Place a surrogate pair (😀) straddling the 24,000-char boundary to verify UTF-16 pair safety across clip + paging.
+    const head = `${'A'.repeat(23_999)}😀`;
+    const middle = 'B'.repeat(23_998);
+    const tail = 'C'.repeat(5_000);
+    const fullAnswer = `${head}${middle}${tail}`;
+    h.finish(firstRun, fullAnswer);
+
+    // Waiting returns truncated first slice plus structured pagination metadata and an agent_read hint.
+    const firstPage = await h.service.agentWait(caller, { call, wait: 1 });
+    expect(firstPage).toMatchObject({
+      call,
+      runId: firstRun.id,
+      state: 'completed',
+      answerTruncated: true,
+      totalChars: fullAnswer.length,
+      nextOffset: 23_999,
+      worktreePath,
+    });
+    expect(firstPage.answer).toContain('agent_read');
+    expect(firstPage.answer).toContain(`offset: 23999`);
+    expect(firstPage.answer?.startsWith('A'.repeat(23_999))).toBe(true);
+    expect(firstPage.answer).not.toContain('\ufffd');
+
+    // Page 2 and Page 3 reconstruct the remainder losslessly without splitting surrogate pairs.
+    await expect(h.service.agentRead(caller, { call, offset: firstPage.nextOffset, limit: 1 })).resolves.toMatchObject({
+      offset: 23_999,
+      chars: 2,
+      answer: '😀',
+      nextOffset: 24_001,
+      hasMore: true,
+    });
+    const secondPage = await h.service.agentRead(caller, { call, offset: firstPage.nextOffset, limit: 24_000 });
+    expect(secondPage).toMatchObject({
+      call,
+      runId: firstRun.id,
+      totalChars: fullAnswer.length,
+      offset: 23_999,
+      chars: 24_000,
+      hasMore: true,
+      nextOffset: 47_999,
+      worktreePath,
+    });
+    expect((secondPage.answer as string).startsWith('😀')).toBe(true);
+
+    const thirdPage = await h.service.agentRead(caller, { call, offset: secondPage.nextOffset, limit: 24_000 });
+    expect(thirdPage).toMatchObject({
+      call,
+      runId: firstRun.id,
+      totalChars: fullAnswer.length,
+      offset: 47_999,
+      hasMore: false,
+    });
+    expect(thirdPage.nextOffset).toBeUndefined();
+    const reassembled = `${'A'.repeat(23_999)}${secondPage.answer as string}${thirdPage.answer as string}`;
+    expect(reassembled).toBe(fullAnswer);
+
+    // Starting a follow-up turn does not block reading the earlier finished turn by runId, and background delivery also points to agent_read.
+    h.store.updateSession(call, { state: 'idle' });
+    await h.service.agentCall(caller, { call, prompt: 'follow up', wait: 0 });
+    const secondRun = h.store.listRuns(call)[1]!;
+    await expect(h.service.agentRead(caller, { call })).rejects.toMatchObject({ code: 'CALL_BUSY' });
+    await expect(h.service.agentRead(caller, { call, runId: firstRun.id, offset: 47_999 })).resolves.toMatchObject({
+      runId: firstRun.id,
+      answer: tail,
+      hasMore: false,
+    });
+
+    // Finish turn 2 in background with >24k answer and check delivered message hints at agent_read.
+    const secondAnswer = 'D'.repeat(25_000);
+    h.finish(secondRun, secondAnswer);
+    await h.settle();
+    const delivered = h.messages.find(item => item.commandId === `call-${secondRun.id}`);
+    expect(delivered?.text).toContain('agent_read');
+    expect(delivered?.text).toContain(secondRun.id);
+
+    // Out-of-bounds offset, invalid arguments, and foreign/called-session isolation.
+    await expect(h.service.agentRead(caller, { call, offset: 99_999 })).resolves.toMatchObject({ offset: 25_000, chars: 0, answer: '', hasMore: false });
+    await expect(h.service.agentRead(caller, { call, offset: -1 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(h.service.agentRead(caller, { call, limit: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const stranger = h.caller([{ backendId: 'codex' }]);
+    await expect(h.service.agentRead(stranger, { call })).rejects.toMatchObject({ code: 'CALL_NOT_FOUND' });
+    const called = h.store.getSession(call);
+    await expect(h.service.agentRead(called, { call })).rejects.toMatchObject({ code: 'TOOL_NOT_AVAILABLE' });
+  });
 });

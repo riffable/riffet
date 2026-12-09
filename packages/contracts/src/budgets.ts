@@ -751,6 +751,9 @@ export const AGENT_CALL_BUDGET = {
   promptChars: 100_000,
   /** Longest answer handed back; the rest stays in the called conversation. */
   answerChars: 24_000,
+  /** Default and maximum characters returned by one `agent_read` page. */
+  readDefaultChars: 24_000,
+  readMaxChars: 48_000,
   /** How long `agent_list` waits on one provider's model list or quota before leaving it out. */
   readMs: 5_000,
   /** The line a call card shows of the work in progress. */
