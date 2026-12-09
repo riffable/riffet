@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agents that require `tmux 3.2+` (such as Claude Code, Pi, Cursor, Antigravity, and Grok Build) and Shell terminals now distinguish missing or outdated `tmux` from a missing CLI: the Agent picker, new-session composer, onboarding, Agent settings, diagnostics, and terminal dock show the host-specific install command with one-click copy and recheck without restarting the server (including linked servers). `riffet doctor` reports missing `tmux` as a warning naming installed affected Agents, `riffet` CLI suggests already-installed compatible Node paths when the active Node is too old, and `Riffet.app` bundles a private `tmux` binary alongside Node so macOS App users need no separate `tmux` install.
 - Android, iPhone, and Mac can now stop a message as it starts and show stop progress until the server reports the outcome. Follow-ups show when they are waiting for the current step, awaiting receipt, or moved to the next turn.
 - After a standing Antigravity member starts a new topic, the next message no longer stays queued.
 - A conversation no longer stays in "starting" when its CLI exits before the terminal control connection attaches; the startup error is kept.

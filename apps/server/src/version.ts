@@ -41,3 +41,13 @@ export const SUPERVISOR_PID: number | undefined = (() => {
   return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined;
 })();
 delete process.env.RIFFET_SUPERVISOR_PID;
+
+/** Whether the server runs on the macOS App's bundled Node runtime (`RIFFET_BUNDLED_NODE=1`). */
+export const BUNDLED_NODE = process.env.RIFFET_BUNDLED_NODE === '1';
+
+/**
+ * Path to the private `tmux` binary bundled inside the macOS App (`RIFFET_BUNDLED_TMUX`), read once
+ * and removed from the environment so user terminals and agents keep their own PATH and tmux.
+ */
+export const BUNDLED_TMUX: string | undefined = process.env.RIFFET_BUNDLED_TMUX?.trim() || undefined;
+delete process.env.RIFFET_BUNDLED_TMUX;

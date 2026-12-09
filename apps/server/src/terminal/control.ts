@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { TMUX_MIN_VERSION, tmuxTooOld } from '../../../../packages/plugin-api/src/kit/machine.js';
+import { tmuxExecutable } from './tmux-bin.js';
 
 export { TMUX_MIN_VERSION, tmuxTooOld };
 
@@ -104,7 +105,7 @@ export class ControlClient {
   private readonly sentinel = `riffet-sync-${randomBytes(8).toString('hex')}`;
 
   constructor(socket: string, session: string, private readonly handlers: ControlHandlers, options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
-    this.child = spawn('tmux', ['-S', socket, '-C', 'attach-session', '-t', session], {
+    this.child = spawn(tmuxExecutable(), ['-S', socket, '-C', 'attach-session', '-t', session], {
       stdio: ['pipe', 'pipe', 'ignore'],
       ...(options.cwd ? { cwd: options.cwd } : {}),
       env: { ...(options.env ?? process.env), TERM: 'xterm-256color', COLORTERM: 'truecolor' },

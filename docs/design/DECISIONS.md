@@ -1805,3 +1805,45 @@
 - **替代**：2026-12-06「新会话页的首页风格」中「马头后面一团柔光……浅色中心一团白亮核，深色用叠加提亮」及键盘弹起时光团缩小上移的部分；2026-12-07「核心视觉与预览瘦身」沿用的同一描述。
 - **范围**：Android 已改。iPhone 的新会话页跟进时直接用这一版。
 - **规则**：[移动端页面](system/mobile.md) §9.13「雾面」；取值在 `packages/contracts/src/mobile-styles.ts` 的 `MOBILE_MIST_GLOW`，代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/MistScenery.kt`、`ui/theme/AccentGlow.kt`。
+
+## 2026-12-09 · 运行前提（Node / tmux）分级暴露，Mac 内嵌私有 tmux
+
+- **决定**：
+  - **macOS App 内嵌私有 `tmux`**：与内嵌 `node`（`RIFFET_BUNDLED_NODE=1`）保持一致，`build-server-payload.sh` 与 `bundle-server.sh` 将 `tmux` 及重定位后的动态库随服务端打进 `Contents/Resources/server/` 并做 Hardened Runtime 签名；启动器通过专有环境变量 `RIFFET_BUNDLED_TMUX` 传给服务端并从子进程环境移除，不进入用户终端或 Agent 的 `PATH`，App 托管时默认使用内置版本（可由 `RIFFET_TMUX` 显式覆盖）。
+  - **区分「CLI 未安装」与「CLI 已装但缺运行前提」**：`NativeBackendCatalogEntry` 保留 `cliMissing` 表示 CLI 未安装（日常菜单继续隐藏），另以结构化 `missingPrerequisite`（含 `kind: 'tmux'`、`status: 'missing' | 'too_old'`、当前版本、`minVersion` 与目标服务器 OS 对应的 `installCommand`）表示 CLI 已就绪但缺少运行前提；这类 Agent 在 `ModelPicker`、首次引导与设置页照常展示并允许点选查看安装命令与「重新检测」。
+  - **就地拦截，不阻断无关能力**：缺 `tmux` 不阻止服务启动，`riffet doctor` 降级为 `warn` 并按已安装后端说明影响范围；首次引导不增加独立「安装 tmux」页，收纳在 Agent 选择页；桌面 `ModelPicker` 点选缺 `tmux` 的 Agent 时右侧模型区原地替换为原因、等宽命令条、复制与「重新检测」，弹窗尺寸锁定且不关闭；输入框下方 `FeedbackNotices` 用 `warning` 淡底行给出同款命令与操作；终端面板用居中 `EmptyState` 承接，通过后原地拉起终端。多服务器互联场景一律取目标服务器状态并在远端提示中写明服务器名。
+  - **CLI Node 门槛提示**：`scripts/riffet.mjs` 报错前扫描本机常见 Node 安装路径，找到满足版本的运行时时直接给出具体路径与切换命令；`riffet update` 在停旧服务前校验新版 `engines.node`。
+- **原因**：直接把缺 `tmux` 归为未安装会让已装 Claude Code 的用户在菜单里找不到该 Agent；全局报错又会误伤不依赖 `tmux` 的 Codex 等后端和历史会话阅读；在界面后台替用户静默执行 `brew` / `apt` 涉及 `sudo` 与全局环境修改，不可控。Mac App 内嵌私有 `tmux` 只需约 2–3 MB 即可消除本机用户的全部安装摩擦。
+- **否决**：在菜单里隐藏缺 `tmux` 的已安装 Agent；在首次引导里新增独立「安装 tmux」步骤（打扰只用 Codex 的用户）；在 Web 后台替用户静默跑 `brew install` / `apt install`；因为兼容旧版 `tmux < 3.2` 退回旧的 `tmux attach` 轮询方案。
+- **范围**：契约、服务端、CLI、Web 与 macOS 打包先行落地；Mac 原生与移动端模型面板按 W 类对齐消费 `missingPrerequisite`。
+- **规则**：[模式](system/patterns.md) §1.3、§1.5；[终端](../TERMINAL.md)；代码见 `packages/contracts/src/backends.ts`、`apps/server/src/terminal/tmux-bin.ts`、`apps/server/src/backends/catalog.ts`、`apps/server/src/doctor.ts`、`apps/web/src/app/session/ModelPicker.tsx`、`apps/web/src/app/terminal/TerminalDock.tsx`、`apps/macos/scripts/build-server-payload.sh`。
+
+## 2026-12-09 · iOS 设置首页的封面
+
+- **决定**：
+  - iPhone 的设置首页跟进 2026-12-07「设置首页的封面」：静止时没有大标题，页面从封面开始（92 头像、28 的名字、「● 服务器名」）；纸面取主题色相、`MOBILE_SETTINGS_COVER` 的明度与色度，往下渐隐进页面，一直铺到状态栏后面。列表里的「个人资料」一行去掉，服务器的那几组前面仍是服务器名一行。
+  - 收起只由滚动位置驱动：封面以 0.5 倍视差上移并淡出，顶栏的「设置」在进度 0.65 后淡入。系统导航栏不能把视图沿弧线带进按钮位，头像改为交叉淡入淡出：封面上的头像在进度 0.8 前淡出，搜索键左边的 32 头像从 0.65 起淡入，垫一层 `bgActive`、不加玻璃底。减弱动效时没有视差，只有淡入淡出。
+  - 搜索改为顶栏的搜索键：点了才挂上 `.searchable(isPresented:)` 并直接进入搜索态，静止时页面上没有搜索框，顶端下拉只是回弹。搜索范围和旧名照旧。
+  - iPad 设置 sheet 的分类栏封面用同一张纸面和同一种排法（64 头像），不收起；服务器那一行在右栏打开「服务器与设备」。
+- **原因**：下拉露出的搜索框和封面抢同一个手势；大标题加搜索框压在封面上面，第一屏就看不到是谁、连着哪台服务器。
+- **否决**：保留 `.inlineLarge` 标题再在下面放封面（标题和名字重复，封面被挤到第二屏）；自己画一条顶栏让头像沿弧线飞进去（丢掉系统栏的玻璃和滚动边缘效果，与其他页面不一致）。
+- **替代**：2026-12-08「iOS 顶栏用系统背景与滚动边缘效果，标签根页标题放进顶栏一行……」里标签根页用 `.inlineLarge` 和静止时露出搜索框的部分，只替代设置首页；会话列表不变。
+- **范围**：iPhone、iPad。
+- **规则**：[移动端页面](system/mobile.md) §2.4「设置首页」；[iOS](system/ios.md) §2.1。代码见 `apps/mobile/iosApp/Riffet/Features/Settings/SettingsHome.swift`、`SettingsCover.swift`、`SettingsTablet.swift`。
+
+## 2026-12-09 · 延后应用的会话设置在输入区说明
+
+- **决定**：输入框上方用 `Notice` 说明设置何时能生效，把可用动作放在同一条内；排队行注明等待设置生效。结束后台任务前确认影响范围。
+- **原因**：模型、工作模式和权限从输入区切换，随后发出的消息也在这里排队。标题栏角落的解释和动作容易错过。
+
+## 2026-12-09 · iOS 面板不印主题纸面；iPhone 会话列表的项目范围与右栏跟进
+
+- **决定**：
+  - iPhone 与 iPad 的面板和 sheet（会话详情、成员详情、选择面板）用系统 sheet 的材质：iOS 26 是 Liquid Glass，iOS 18 是系统默认。头部不印主题纸面，sheet 上不铺页面色；卡片在玻璃上浅色用卡片灰，深色用文字色 8%（`paneCard`）。设置首页的封面是页面，不在此列。
+  - 右栏的结构跟进 2026-12-07：居中的标志或头像、完整换行的标题、「状态 · 模型」或职责；一排四个目的地磁贴；子 Agent 与后台任务分两节，行首是状态，标题最多两行，行尾是时长，长按停止，子 Agent 补上窗口外的；事实只留工作区、权限模式与标签（成员是 Agent、权限模式、范围），创建与活动收成脚注。置顶、重命名、归档、在终端恢复、删除进导航栏的 ⋯（锚定 `Menu`，删除在最后、前面一条分隔）。滚过标题后，导航栏中间淡入小标志和一行标题；静止时栏里只有 ⋯。iPhone 上没有关闭键，下拉关闭。
+  - 会话列表的「项目」胶囊按 2026-12-05「手机会话列表的项目范围：最近 + 全部」改成单独的面板（`Sessions/ProjectScopeSheet.swift`）；新会话页、成员编辑与首次设置仍用 `ProjectSheet`。按项目分组时，项目标题下的行第二行写 Agent，不再重复项目名。
+- **原因**：用户看了 iPhone 的右栏：主题色的纸面在一块单独浮起的面板上不好看，和系统 sheet 的玻璃打架；会话列表的「项目」面板已经是系统材质，右栏应当与它一致。静止时导航栏和头部各写一遍标题是缺陷。深色玻璃上，页面的卡片色和抬高的表面都几乎看不见。
+- **否决**：iOS 头部沿用 Android 的纸面；sheet 铺页面白底（盖掉玻璃，与其他 sheet 不一致）；把头部推到导航栏下面让标志与 ⋯ 同一行（标志被系统的滚动边缘效果模糊）。
+- **替代**：2026-12-07「手机侧栏：左栏是目录加用量，右栏是身份头部」中头部纸面在 iOS 上的部分。Android 不变。
+- **范围**：iPhone、iPad。
+- **规则**：[iOS](system/ios.md) §2.3；[移动端页面](system/mobile.md) §2.5「项目范围」、§2.7。代码见 `apps/mobile/iosApp/Riffet/Design/RiffetPane.swift`、`Features/Conversation/ConversationDetails.swift`、`Features/Team/TeamMemberPane.swift`、`Features/Sessions/`。

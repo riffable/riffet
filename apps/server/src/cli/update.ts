@@ -17,6 +17,7 @@ import { LAUNCH_AGENT_LABEL, LAUNCH_AGENT_PATH, SYSTEMD_UNIT, serviceFile, servi
 import { ownsSupervisorPid } from './supervise.js';
 import { readAppInstallation, runSourceUpdate, shellQuote } from './source-update.js';
 import { CliError, MARK, UsageError, duration, err, fields, hint, note, out, printJson, printLines, spinner, success, tilde } from './ui.js';
+import { unsupportedNodeMessage } from '../doctor.js';
 
 export interface UpdateOptions extends RestartWaitOptions { stateDir: string; check?: boolean; json?: boolean; app?: boolean; configuration?: string }
 
@@ -160,6 +161,15 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
   }
 
   if (!record) { success(`Updated to v${target} ${out.dim('· Riffet was not running')}`); return; }
+  // Guard before stopping the running server: if the newly installed package raises engines.node
+  // above this runtime, keep the old daemon alive and tell the user how to upgrade Node first.
+  try {
+    const nextManifest = JSON.parse(readFileSync(join(installer.root, 'package.json'), 'utf8')) as { engines?: { node?: string } };
+    const unsupported = nextManifest.engines?.node ? unsupportedNodeMessage(process.version, process.execPath, nextManifest.engines.node) : undefined;
+    if (unsupported) throw new CliError(`${unsupported.message}; the running server was not stopped`, [unsupported.hint, 'Then run `riffet restart`']);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+  }
   // The new files restart the server: launchd or systemd restart their own service, otherwise the new CLI does.
   if (health?.managedBy === 'launchd') {
     const release = waitSeconds > 0 ? await drainWithProgress(record, accessToken(dir), waitSeconds) : undefined;

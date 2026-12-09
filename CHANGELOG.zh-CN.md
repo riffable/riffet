@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 依赖 `tmux 3.2+` 的 Agent（如 Claude Code、Pi、Cursor、Antigravity、Grok Build）与 Shell 终端现区分「CLI 未安装」与「缺少或过旧的 `tmux`」：Agent 选择器、新建会话区、首次引导、Agent 设置、诊断页和底部终端面板会在就地展示对应宿主机平台的安装命令、一键复制与重新检测，安装后无需重启服务（含互联服务器）。`riffet doctor` 将缺少 `tmux` 降级为警告并列出受影响的已安装 Agent；Node 版本过低时 CLI 会扫描本机已安装的兼容 Node 路径并提示切换；`Riffet.app` 打包内嵌私有 `tmux`，使用 Mac 应用时无需另行安装。
 - Android、iPhone 和 Mac 现在可以停止刚发出的消息，并在服务端报告结局前显示「停止中」。补充消息会显示等待当前步骤、等待送达确认或改为下一条消息的状态。
 - Antigravity 常驻成员开新话题后，下一条消息不再一直排队。
 - CLI 在终端控制连接建立前就退出时，会话不再一直显示启动中，启动错误会保留下来。

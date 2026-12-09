@@ -8,10 +8,13 @@ import { api } from '@/lib/api';
 import { browserDiagnosticsReport, browserDiagnosticsStatus, clearBrowserDiagnostics, startBrowserDiagnostics, stopBrowserDiagnostics, subscribeBrowserDiagnostics } from '@/lib/browser-diagnostics';
 import { toast } from '@/lib/toast';
 import { downloadJson, errorMessage, formatDateTime } from '@/lib/utils';
+import { CommandSnippet } from '../RuntimePrerequisite';
+import { useStores } from '../state/stores';
 import { SettingsGroup as Group, SettingsRow as Row } from './SettingsLayout';
 
 export function DiagnosticsSection({ settings }: { settings: AppSettings }) {
   const { t } = useLingui();
+  const { catalog } = useStores();
   const [machine, setMachine] = useState<MachineReport>();
   const [checking, setChecking] = useState(true);
   const { recording, count } = useSyncExternalStore(subscribeBrowserDiagnostics, browserDiagnosticsStatus);
@@ -19,7 +22,11 @@ export function DiagnosticsSection({ settings }: { settings: AppSettings }) {
   /** What the machine offers every Agent; `loud` is the user's own request, which tells them when it fails. */
   const check = async (loud: boolean) => {
     setChecking(true);
-    try { setMachine(await api.machine()); }
+    try {
+      const report = await api.machine();
+      setMachine(report);
+      if (loud) void catalog.recheckBackends('');
+    }
     catch (error) { if (loud) toast.error(errorMessage(error, t`无法检测运行环境`)); }
     finally { setChecking(false); }
   };
@@ -42,7 +49,37 @@ export function DiagnosticsSection({ settings }: { settings: AppSettings }) {
     </Group>
     <Group title={t`本机环境`} action={<Button size="xs" variant="ghost" onClick={() => void check(true)} busy={checking}><IconRefreshCw /><Trans>重新检测</Trans></Button>}>
       {machine ? <>
-        <Row title="tmux"><span className="text-sm text-fg-2">{machine.tmux ? t`可用` : t`未安装`}</span></Row>
+        {machine.node && (
+          <Row title="Node.js">
+            <span className="text-sm tabular-nums text-fg-2">
+              {machine.node.bundled ? t`${machine.node.version} · 内置` : machine.node.version}
+            </span>
+          </Row>
+        )}
+        <Row title="tmux">
+          {machine.tmuxInfo ? (
+            machine.tmuxInfo.status === 'ok' ? (
+              <span className="text-sm tabular-nums text-fg-2">
+                {machine.tmuxInfo.bundled
+                  ? (machine.tmuxInfo.version ? t`${machine.tmuxInfo.version} · 内置` : t`可用 · 内置`)
+                  : (machine.tmuxInfo.version ?? t`可用`)}
+              </span>
+            ) : (
+              <span className="text-sm text-warning">
+                {machine.tmuxInfo.status === 'too_old' && machine.tmuxInfo.version
+                  ? t`${machine.tmuxInfo.version} · 需要 ${machine.tmuxInfo.minVersion}+`
+                  : t`未安装 · 需要 ${machine.tmuxInfo.minVersion}+`}
+              </span>
+            )
+          ) : (
+            <span className="text-sm text-fg-2">{machine.tmux ? t`可用` : t`未安装`}</span>
+          )}
+        </Row>
+        {machine.tmuxInfo && machine.tmuxInfo.status !== 'ok' && machine.tmuxInfo.installCommand && (
+          <div className="pb-3">
+            <CommandSnippet command={machine.tmuxInfo.installCommand} />
+          </div>
+        )}
         <Row title="Tailscale"><span className="text-sm text-fg-2">{machine.tailscale.present ? machine.tailscale.message : t`未检测到`}</span></Row>
         <Row title={t`检测时间`}><span className="text-xs text-fg-3">{formatDateTime(machine.checkedAt)}</span></Row>
       </> : !checking && <p className="py-4 text-xs text-fg-3"><Trans>尚未检测到运行环境。</Trans></p>}

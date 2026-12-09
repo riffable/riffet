@@ -1,10 +1,12 @@
 #!/bin/bash
 # Builds what Riffet.app carries in Contents/Resources/server (docs/MACOS.md, S1): the official
-# Node runtime, the server's dist/ and only the server's production dependencies.
+# Node runtime, a private arm64 tmux (3.2+) with relocated dylibs, the server's dist/ and only
+# the server's production dependencies.
 #
 #   apps/macos/scripts/build-server-payload.sh [--skip-build]
 #
 # The Node version comes from the repository's .node-version; NODE_VERSION overrides it.
+# Set RIFFET_TMUX_BIN to pick a specific arm64 tmux binary, or RIFFET_BUNDLE_TMUX=0 to omit it.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,6 +17,43 @@ CACHE="$MACOS/build/cache"
 NODE_VERSION="${NODE_VERSION:-$(cat "$REPO/.node-version")}"
 NODE_VERSION="v${NODE_VERSION#v}"
 ARCH=arm64
+BUNDLE_TMUX="${RIFFET_BUNDLE_TMUX:-1}"
+
+resolve_tmux_bin() {
+  local candidate
+  for candidate in "${RIFFET_TMUX_BIN:-}" /opt/homebrew/bin/tmux "$(command -v tmux 2>/dev/null || true)"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+TMUX_BIN=""
+TMUX_VERSION=""
+if [[ "$BUNDLE_TMUX" != "0" ]]; then
+  TMUX_BIN="$(resolve_tmux_bin || true)"
+  if [[ -z "$TMUX_BIN" ]]; then
+    echo "error: arm64 tmux >= 3.2 is required for the bundled server payload (install via 'brew install tmux', set RIFFET_TMUX_BIN, or opt out with RIFFET_BUNDLE_TMUX=0)" >&2
+    exit 1
+  fi
+  TMUX_VERSION="$("$TMUX_BIN" -V 2>/dev/null || true)"
+  if ! node -e '
+    const raw = process.argv[1] || "";
+    const m = /tmux\s+(?:next-)?(\d+)\.(\d+)/i.exec(raw);
+    if (!m) process.exit(1);
+    const maj = Number(m[1]), min = Number(m[2]);
+    process.exit(maj > 3 || (maj === 3 && min >= 2) ? 0 : 1);
+  ' "$TMUX_VERSION"; then
+    echo "error: bundled tmux must be >= 3.2 (got '${TMUX_VERSION:-unknown}' from $TMUX_BIN)" >&2
+    exit 1
+  fi
+  if ! lipo -archs "$TMUX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: bundled tmux at $TMUX_BIN does not contain $ARCH slice" >&2
+    exit 1
+  fi
+fi
 
 # Freeze the same identity for the App and its payload, including tag-only changes in the cache key.
 mkdir -p "$MACOS/build"
@@ -31,6 +70,8 @@ fi
 fingerprint() {
   {
     echo "$NODE_VERSION"
+    echo "bundle-tmux=$BUNDLE_TMUX"
+    [[ -n "$TMUX_BIN" ]] && echo "tmux=$TMUX_VERSION" && stat -L -f '%m %z' "$TMUX_BIN" 2>/dev/null
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
@@ -79,6 +120,75 @@ fi
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/bin/node" "$OUT/bin/node"
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/LICENSE" "$OUT/bin/NODE-LICENSE"
 
+# Private tmux binary and its non-system dylibs (relocated via @executable_path/../lib and @loader_path).
+# Kept out of PATH; the launcher passes RIFFET_BUNDLED_TMUX and the server scrubs it from child env.
+if [[ -n "$TMUX_BIN" ]]; then
+  mkdir -p "$OUT/lib" "$OUT/bin/TMUX-LICENSES"
+  cp -L "$TMUX_BIN" "$OUT/bin/tmux"
+  chmod 755 "$OUT/bin/tmux"
+
+  copy_formula_license() {
+    local src="$1"
+    local name="$2"
+    local real prefix lic
+    real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$src")"
+    prefix="$(dirname "$(dirname "$real")")"
+    for lic in COPYING LICENSE LICENSE.md LICENSE.txt; do
+      if [[ -f "$prefix/$lic" ]]; then
+        cp "$prefix/$lic" "$OUT/bin/TMUX-LICENSES/$name.txt"
+        return 0
+      fi
+    done
+    return 0
+  }
+  copy_formula_license "$TMUX_BIN" "tmux"
+
+  list_non_system_deps() {
+    otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@executable_path/|@loader_path/|@rpath/)' || true
+  }
+
+  SEEN_DYLIBS=""
+  QUEUE=("$OUT/bin/tmux")
+  while [[ ${#QUEUE[@]} -gt 0 ]]; do
+    current="${QUEUE[0]}"
+    QUEUE=("${QUEUE[@]:1}")
+    while IFS= read -r dep; do
+      [[ -z "$dep" ]] && continue
+      base="$(basename "$dep")"
+      dest_lib="$OUT/lib/$base"
+      if [[ "$current" == "$OUT/bin/tmux" ]]; then
+        install_name_tool -change "$dep" "@executable_path/../lib/$base" "$current"
+      else
+        install_name_tool -change "$dep" "@loader_path/$base" "$current"
+      fi
+      if [[ "$SEEN_DYLIBS" != *"|$base|"* ]]; then
+        SEEN_DYLIBS="${SEEN_DYLIBS}|$base|"
+        if [[ ! -f "$dep" ]]; then
+          echo "error: missing dylib dependency $dep referenced by $current" >&2
+          exit 1
+        fi
+        cp -L "$dep" "$dest_lib"
+        chmod 755 "$dest_lib"
+        install_name_tool -id "@loader_path/$base" "$dest_lib"
+        copy_formula_license "$dep" "${base%%.*}"
+        QUEUE+=("$dest_lib")
+      fi
+    done < <(list_non_system_deps "$current")
+  done
+
+  # Verify zero external (/opt/homebrew, /usr/local, etc.) dylib references remain.
+  for mach in "$OUT/bin/tmux" "$OUT"/lib/*.dylib; do
+    [[ -f "$mach" ]] || continue
+    leftover="$(list_non_system_deps "$mach")"
+    if [[ -n "$leftover" ]]; then
+      echo "error: unresolved non-system dylib in $mach: $leftover" >&2
+      exit 1
+    fi
+    codesign --force --sign - "$mach" >/dev/null
+  done
+  "$OUT/bin/tmux" -V >/dev/null
+fi
+
 # The server and the assets it serves; source maps stay out of the app.
 rsync -a --exclude '*.map' "$REPO/dist/" "$OUT/dist/"
 # Riffet's own license and notice must travel with the server the App carries.
@@ -112,4 +222,4 @@ node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 cp "$RIFFET_BUILD_INFO_FILE" "$OUT/RiffetBuildInfo.json"
 echo "$CURRENT" > "$STAMP"
 
-echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION)"
+echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${TMUX_VERSION:+, $TMUX_VERSION})"

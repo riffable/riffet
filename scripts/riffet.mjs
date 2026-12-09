@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // `riffet` from a source checkout or an npm install: the command itself is the build, dist/cli.js.
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -36,6 +38,51 @@ function nodeUpgradeHint(minimum, executable, needsNpmReinstall) {
   return `Install Node.js ${minimum} or newer (\`nvm install ${major}\` / \`brew install node\`), or check \`which -a node\``;
 }
 
+function satisfiesMinTuple(versionText, required) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-|$)/.exec(versionText);
+  if (!match) return false;
+  const current = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let i = 0; i < 3; i++) {
+    if (current[i] > required[i]) return true;
+    if (current[i] < required[i]) return false;
+  }
+  return !versionText.includes('-');
+}
+
+function findCompatibleNode(required) {
+  const home = homedir();
+  const listBins = (dir, suffix) => {
+    try { return readdirSync(dir).sort().reverse().map(name => join(dir, name, ...suffix)); }
+    catch { return []; }
+  };
+  const candidates = [
+    ...listBins(join(home, '.nvm', 'versions', 'node'), ['bin', 'node']),
+    ...listBins(join(home, '.fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listBins(join(home, '.local', 'share', 'fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listBins(join(home, '.local', 'share', 'mise', 'installs', 'node'), ['bin', 'node']),
+    ...listBins(join(home, '.volta', 'tools', 'image', 'node'), ['bin', 'node']),
+    ...listBins(join(home, '.asdf', 'installs', 'nodejs'), ['bin', 'node']),
+    join(home, '.local', 'bin', 'node', 'bin', 'node'),
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ];
+  let currentReal = process.execPath;
+  try { currentReal = realpathSync(process.execPath); } catch { /* ignore */ }
+  const seen = new Set([currentReal]);
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    let real = candidate;
+    try { real = realpathSync(candidate); } catch { /* ignore */ }
+    if (seen.has(real)) continue;
+    seen.add(real);
+    try {
+      const version = execFileSync(candidate, ['-v'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (satisfiesMinTuple(version, required)) return { path: candidate, version };
+    } catch { /* ignore broken binary */ }
+  }
+  return undefined;
+}
+
 // Check before importing dist/cli.js: older Node fails at ESM link time on node:sqlite or throws on hex styleText.
 function checkNodeVersion() {
   let range = '>=24.19.0';
@@ -46,18 +93,14 @@ function checkNodeVersion() {
     needsNpmReinstall = manifest?.private !== true && globalManager(root) === 'npm';
   } catch { /* fall back to the built-in minimum */ }
   const requiredMatch = /^\s*>=\s*(\d+)\.(\d+)\.(\d+)\s*$/.exec(range);
-  const currentMatch = /^(\d+)\.(\d+)\.(\d+)(?:-|$)/.exec(process.versions.node);
-  if (!requiredMatch || !currentMatch) return;
+  if (!requiredMatch) return;
   const required = [Number(requiredMatch[1]), Number(requiredMatch[2]), Number(requiredMatch[3])];
-  const current = [Number(currentMatch[1]), Number(currentMatch[2]), Number(currentMatch[3])];
-  for (let i = 0; i < 3; i++) {
-    if (current[i] > required[i]) return;
-    if (current[i] < required[i]) break;
-    if (i === 2 && !process.versions.node.includes('-')) return;
-  }
+  if (satisfiesMinTuple(process.versions.node, required)) return;
   const min = required.join('.');
   const hint = nodeUpgradeHint(min, process.execPath, needsNpmReinstall);
-  console.error(`✗ Riffet requires Node.js >=${min}, but this is ${process.version} (${process.execPath})\n  → ${hint}`);
+  const found = findCompatibleNode(required);
+  const detected = found ? `\n  Detected ${found.version} at ${found.path}` : '';
+  console.error(`✗ Riffet requires Node.js >=${min}, but this is ${process.version} (${process.execPath})${detected}\n  → ${hint}`);
   process.exit(1);
 }
 

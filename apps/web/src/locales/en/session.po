@@ -293,6 +293,15 @@ msgstr "System"
 msgid "Temperature"
 msgstr "Temperature"
 
+#: src/app/session/ModelPicker.tsx
+msgid "tmux 过旧"
+msgstr "Old tmux"
+
+#. placeholder {0}: entry.missingPrerequisite.minVersion
+#: src/app/session/BackendPicker.tsx
+msgid "tmux 过旧 · 需要 {0}+"
+msgstr "Old tmux · Requires {0}+"
+
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
 msgstr "Token breakdown"
@@ -3204,6 +3213,15 @@ msgstr "Hide raw error"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"
 msgstr "Needs input"
+
+#: src/app/session/ModelPicker.tsx
+msgid "需要 tmux"
+msgstr "Needs tmux"
+
+#. placeholder {0}: entry.missingPrerequisite.minVersion
+#: src/app/session/BackendPicker.tsx
+msgid "需要 tmux {0}+"
+msgstr "Requires tmux {0}+"
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "需要回答"

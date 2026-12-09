@@ -383,6 +383,8 @@ export interface NativeBackendTraits {
    * do not hold a restart back; `restartObservation` (session-identity.ts) picks up their observed runs afterwards.
    */
   survivesRestart?: boolean;
+  /** The driver launches its CLI inside Riffet's private tmux server and cannot start without tmux 3.2+. */
+  requiresTmux?: boolean;
   /** Going offline does not prove the CLI stopped, so an unconfirmed run is fenced rather than left as it was. */
   offlineMayBeRunning?: boolean;
   /** A stop leaves a message held in the CLI's input box or queue; the CLI's own records settle that run. */

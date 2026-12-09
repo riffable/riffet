@@ -18,8 +18,37 @@ export interface CapabilityReport {
  * trust store; `inactive`: trusted or not, the running server was started without them; `active`: observed.
  */
 export interface CommandObservation { state: 'unsupported' | 'inactive' | 'untrusted' | 'active' }
-/** What the machine offers every Agent (`GET /api/system/machine`): tmux for their terminals, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
-export interface MachineReport { tmux: boolean; tailscale: TailscaleCapability; warnings: string[]; checkedAt: string; }
+/** A host prerequisite required before an installed Agent or terminal can launch. */
+export type RuntimePrerequisiteKind = 'tmux';
+export type RuntimePrerequisiteStatus = 'ok' | 'missing' | 'too_old';
+export interface RuntimePrerequisite {
+  kind: RuntimePrerequisiteKind;
+  status: Exclude<RuntimePrerequisiteStatus, 'ok'>;
+  version?: string;
+  minVersion: string;
+  installCommand: string;
+}
+export interface MachineTmuxInfo {
+  status: RuntimePrerequisiteStatus;
+  version?: string;
+  minVersion: string;
+  bundled?: boolean;
+  installCommand?: string;
+}
+export interface MachineNodeInfo {
+  version: string;
+  minVersion?: string;
+  bundled?: boolean;
+}
+/** What the machine offers every Agent (`GET /api/system/machine`): tmux for their terminals, Node runtime, and the tailnet. Not an Agent's own fact, so it is there while any Agent plugin is off. */
+export interface MachineReport {
+  tmux: boolean;
+  tmuxInfo?: MachineTmuxInfo;
+  node?: MachineNodeInfo;
+  tailscale: TailscaleCapability;
+  warnings: string[];
+  checkedAt: string;
+}
 export interface ModelConfigOption { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string; description?: string }>; }
 export interface NativeModelVariant { value: string; name: string; }
 export interface ModelInfo {
@@ -259,6 +288,8 @@ export interface NativeBackendCatalogEntry {
   available: boolean;
   /** All listed profiles lack their CLI, or the requested profile does for a profile-specific catalog. */
   cliMissing?: boolean;
+  /** Installed CLI cannot launch until a host prerequisite (such as `tmux 3.2+`) is satisfied. */
+  missingPrerequisite?: RuntimePrerequisite;
   reason?: string;
   /** The Agent is installed but its account is not signed in; `reason` may say more. A client shows one generic hint for it. */
   needsLogin?: boolean;

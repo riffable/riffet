@@ -1,12 +1,14 @@
-import { constants as fsConstants, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { homedir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
-import { detectTailscale, tmuxTooOld } from '@riffet/plugin-api/kit';
+import { detectTailscale } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
 import { DROID_CLI_VERSIONS } from './backends/droid/index.js';
@@ -17,6 +19,8 @@ import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/s
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
+import { probeTmux, tmuxInstallCommand } from './terminal/tmux-bin.js';
+import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
 import { formatCrashSummary, readCrashGuard, readRecentCrashes } from './crash-diagnostics.js';
@@ -26,13 +30,13 @@ import { readSurfaceDriftSamples } from './surface-drift.js';
 export type { DoctorCheck, DoctorStatus };
 
 /** The CLIs the core still checks itself, in report order; an Agent from a plugin reports through `doctorChecks`. */
-const BACKENDS: Record<string, { label: string; env?: string; command: string; install: string; versions: CliVersionRange }> = {
+const BACKENDS: Record<string, { label: string; env?: string; command: string; install: string; versions: CliVersionRange; requiresTmux?: boolean }> = {
   codex: { label: 'Codex CLI', env: 'CODEX_CLI', command: 'codex', install: 'Install it with `npm i -g @openai/codex`, or set CODEX_CLI / the profile executable.', versions: codexFlavor.cliVersions },
-  claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS },
+  claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS, requiresTmux: true },
   dsh: { label: 'DeepSeek Harness', command: 'dsh', install: `Install it with \`npm i -g @deepseek-ai/dsh@${DSH_CLI_VERSIONS.minimum}\`, or set the profile executable.`, versions: DSH_CLI_VERSIONS },
   droid: { label: 'Factory Droid', command: 'droid', install: 'Install the Factory Droid CLI (`droid`), or set the profile executable.', versions: DROID_CLI_VERSIONS },
   traex: { label: 'TRAE CLI', env: 'TRAEX_CLI', command: 'traex', install: 'Install the TRAE CLI (`traex`), or set TRAEX_CLI / the profile executable.', versions: traexFlavor.cliVersions },
-  pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS },
+  pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS, requiresTmux: true },
 };
 
 /** The bundled CLI and the TypeScript source sit at different depths, so look upward for our own manifest. */
@@ -88,15 +92,52 @@ export function nodeUpgradeHint(minimum: string, executable = process.execPath, 
   return `Install Node.js ${minimum} or newer (\`nvm install ${major}\` / \`brew install node\`), or check \`which -a node\``;
 }
 
-export function unsupportedNodeMessage(version = process.version, executable = process.execPath): { message: string; hint: string } | undefined {
+/** Scans common version-manager locations for an already-installed Node that satisfies `range`. */
+export function findCompatibleNode(range: string, currentExecutable = process.execPath): { path: string; version: string } | undefined {
+  const home = homedir();
+  const listVersionBins = (dir: string, suffix: string[]) => {
+    try { return readdirSync(dir).sort().reverse().map(name => join(dir, name, ...suffix)); }
+    catch { return []; }
+  };
+  const candidates = [
+    ...listVersionBins(join(home, '.nvm', 'versions', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listVersionBins(join(home, '.local', 'share', 'fnm', 'node-versions'), ['installation', 'bin', 'node']),
+    ...listVersionBins(join(home, '.local', 'share', 'mise', 'installs', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.volta', 'tools', 'image', 'node'), ['bin', 'node']),
+    ...listVersionBins(join(home, '.asdf', 'installs', 'nodejs'), ['bin', 'node']),
+    join(home, '.local', 'bin', 'node', 'bin', 'node'),
+    '/opt/homebrew/bin/node',
+    '/usr/local/bin/node',
+  ];
+  let currentReal = currentExecutable;
+  try { currentReal = realpathSync(currentExecutable); } catch { /* ignore */ }
+  const seen = new Set<string>([currentReal]);
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    let real = candidate;
+    try { real = realpathSync(candidate); } catch { /* ignore */ }
+    if (seen.has(real)) continue;
+    seen.add(real);
+    try {
+      const version = execFileSync(candidate, ['-v'], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (satisfiesMinimum(version, range) === true) return { path: candidate, version };
+    } catch { /* ignore broken binary */ }
+  }
+  return undefined;
+}
+
+export function unsupportedNodeMessage(version = process.version, executable = process.execPath, rangeOverride?: string): { message: string; hint: string } | undefined {
   const manifest = packageManifest();
-  const range = manifest?.engines?.node ?? '>=24.19.0';
+  const range = rangeOverride ?? manifest?.engines?.node ?? '>=24.19.0';
   if (satisfiesMinimum(version, range) !== false) return undefined;
   const minimum = range.replace(/^>=\s*/, '').trim();
   const needsNpmReinstall = Boolean(manifest && manifest.private !== true && globalManager(manifest.dir) === 'npm');
+  const found = findCompatibleNode(range, executable);
+  const foundNote = found ? `Found ${found.version} at ${found.path}. ` : '';
   return {
     message: `Riffet requires Node.js ${range.trim()}, but this is ${version} (${executable})`,
-    hint: nodeUpgradeHint(minimum, executable, needsNpmReinstall),
+    hint: `${foundNote}${nodeUpgradeHint(minimum, executable, needsNpmReinstall)}`,
   };
 }
 
@@ -191,11 +232,21 @@ async function storageChecks(stateDir: string): Promise<DoctorCheck[]> {
 
 export async function machineReport(): Promise<MachineReport> {
   const cwd = process.cwd();
-  const [tmux, tailscale] = await Promise.all([runProcess('tmux', ['-V'], { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 }), detectTailscale(cwd)]);
-  const old = tmux.code === 0 && tmuxTooOld(tmux.stdout);
-  const warnings = tmux.code !== 0 ? ['tmux was not found or could not be started.']
-    : old ? [`${tmux.stdout.trim().replace(/[\r\n]+/g, ' ').slice(0, 1000)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`] : [];
-  return { tmux: tmux.code === 0 && !old, tailscale, warnings, checkedAt: new Date().toISOString() };
+  const [tmuxInfo, tailscale] = await Promise.all([probeTmux({ fresh: true, cwd }), detectTailscale(cwd)]);
+  const minVersion = packageManifest()?.engines?.node?.replace(/^>=\s*/, '').trim();
+  const warnings = tmuxInfo.status === 'missing'
+    ? ['tmux was not found or could not be started.']
+    : tmuxInfo.status === 'too_old'
+      ? [`tmux ${tmuxInfo.version ?? 'unknown'} is too old: terminals need tmux ${tmuxInfo.minVersion} or newer.`]
+      : [];
+  return {
+    tmux: tmuxInfo.status === 'ok',
+    tmuxInfo,
+    node: { version: process.version, ...(minVersion ? { minVersion } : {}), ...(BUNDLED_NODE ? { bundled: true } : {}) },
+    tailscale,
+    warnings,
+    checkedAt: new Date().toISOString(),
+  };
 }
 
 export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Storage' | 'Plugins'; checks: DoctorCheck[] }
@@ -205,11 +256,20 @@ export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Stora
  * Agents, where the core's own CLIs are listed; any other plugin's rows come last.
  */
 export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: MachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
-  const tmux: DoctorCheck = input.machine.tmux
-    ? { id: 'tmux', label: 'tmux', status: 'ok', detail: 'available' }
-    : { id: 'tmux', label: 'tmux', status: 'fail', detail: input.machine.warnings.find(warning => warning.includes('too old')) ?? `not found or could not be started; agent sessions and terminals need tmux ${TMUX_MIN_VERSION} or newer`, fix: 'Install or upgrade it with `brew install tmux` (macOS) or `sudo apt install tmux` (Debian/Ubuntu; 22.04 and newer have 3.2a or later).' };
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
+  const affectedTmuxAgents = [
+    ...core.filter(check => check.installed && BACKENDS[check.id]?.requiresTmux).map(check => check.label),
+    ...agents.filter(check => check.installed).map(check => check.label),
+  ];
+  const tmuxInfo = input.machine.tmuxInfo;
+  const installCmd = tmuxInfo?.installCommand ?? tmuxInstallCommand();
+  const tmuxDetail = input.machine.tmux
+    ? [tmuxInfo?.version ?? 'available', tmuxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ')
+    : `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; ${affectedTmuxAgents.length ? `${affectedTmuxAgents.join(', ')} and shell terminals` : 'only shell terminals'} need tmux ${TMUX_MIN_VERSION}+`;
+  const tmux: DoctorCheck = input.machine.tmux
+    ? { id: 'tmux', label: 'tmux', status: 'ok', detail: tmuxDetail }
+    : { id: 'tmux', label: 'tmux', status: 'warn', detail: tmuxDetail, fix: `Install or upgrade tmux with \`${installCmd}\`.` };
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: Array<DoctorCheck & { installed?: boolean }>) => checks.map(({ installed: _installed, ...check }) => check);
   return [

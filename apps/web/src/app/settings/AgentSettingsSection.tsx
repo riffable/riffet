@@ -17,6 +17,7 @@ import { errorMessage } from '@/lib/utils';
 import { settingsPagesOf } from '@/plugins/catalog';
 import { useSettingsPages } from '@/plugins/registry';
 import { useCatalog, useLists, useStores } from '../state/stores';
+import { PrerequisiteNotice } from '../RuntimePrerequisite';
 import { DefaultApprovalSetting, DefaultModeSetting } from './DefaultApprovalSetting';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 
@@ -36,7 +37,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
-  const { settings: settingsStore } = useStores();
+  const { catalog: catalogStore, settings: settingsStore } = useStores();
   const offered = useCatalog((state) => state.backends);
   const sessions = useLists((state) => state.sessions);
   const agentPanelId = useId();
@@ -56,6 +57,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
   const profilesPending = loading && !profileRead?.profiles;
   const [launchEdit, setLaunchEdit] = useState<{ scope: string; value: LaunchDraft }>();
   const [saving, setSaving] = useState(false);
+  const [recheckingPrereq, setRecheckingPrereq] = useState(false);
   const [retry, setRetry] = useState(0);
   const [observations, setObservations] = useState<Partial<Record<string, CommandObservation['state']>>>({});
   const observation = observations[backendId];
@@ -178,6 +180,20 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
       options={agentOptions.map((option) => ({ ...option, icon: <AgentLogo backend={option.value} size={16} />, disabled: saving, panelId: agentPanelId }))}
       onChange={(next) => { if (next !== backendId) void leave().then((ok) => { if (ok) { setLaunchEdit(undefined); setBackendId(next); } }); }} />
     <div id={agentPanelId} role="tabpanel" aria-label={backendLabel(backendId)} className="flex flex-col gap-6">
+      {currentCatalog?.missingPrerequisite && (
+        <PrerequisiteNotice
+          prerequisite={currentCatalog.missingPrerequisite}
+          subject={backendLabel(backendId)}
+          rechecking={recheckingPrereq}
+          onRecheck={() => {
+            setRecheckingPrereq(true);
+            void catalogStore.recheckBackends('').then(() => onRefresh()).finally(() => {
+              setModelRefresh((current) => current + 1);
+              setRecheckingPrereq(false);
+            });
+          }}
+        />
+      )}
       {cliVersion?.version && <div className="flex flex-col gap-3">
         {cliVersion.status === 'too-old' && cliVersion.minimum && <Notice tone="warning">{t`需要 ${cliVersion.minimum} 或更高版本，当前版本可能无法正常运行`}</Notice>}
         <SettingsGroup>

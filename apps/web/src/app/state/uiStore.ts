@@ -1,4 +1,4 @@
-import type { ExtensionKind, NativeBackendId, Run } from '@contracts';
+import type { ExtensionKind, NativeBackendId, Run, RuntimePrerequisite } from '@contracts';
 import { sameContextReference, type PromptContextReference } from '@/lib/api';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
 import { readStored, writeStored } from '@/lib/utils';
@@ -81,6 +81,12 @@ function storedWidth(key: string, min: number, max: number, fallback: number) {
   return value ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 }
 
+export interface TerminalPrerequisiteBanner {
+  projectId: string;
+  prerequisite: RuntimePrerequisite;
+  serverName?: string;
+}
+
 /** A specific provider action requested when opening 设置 › 模型提供商 (e.g. from a plugin's page). */
 export type ProviderSettingsTarget =
   | { kind: 'edit'; backendId: NativeBackendId; profileId: string; token: number }
@@ -116,6 +122,8 @@ export interface UiState {
    */
   subagentSplit: boolean;
   selectedTerminalId: string;
+  /** Ephemeral host prerequisite (e.g. missing tmux 3.2+) shown in TerminalDock when creating a shell fails. */
+  terminalPrerequisite?: TerminalPrerequisiteBanner;
   /** A provider to open or pre-select for creation when 设置 › 模型提供商 mounts. */
   pendingProviderTarget?: ProviderSettingsTarget;
   paletteOpen: boolean;
@@ -249,7 +257,9 @@ export function createUiStore() {
       const { dockOpen, selectedTerminalId } = store.get();
       if (dockOpen) dockByProject.set(previous, selectedTerminalId); else dockByProject.delete(previous);
       const tab = phone() ? undefined : dockByProject.get(next);
-      store.set(tab === undefined ? { dockOpen: false } : { dockOpen: true, selectedTerminalId: tab });
+      store.set(tab === undefined
+        ? { dockOpen: false, terminalPrerequisite: undefined }
+        : { dockOpen: true, selectedTerminalId: tab, terminalPrerequisite: undefined });
     },
     /** Drops the panels of conversations that no longer exist. */
     keepSessionPanels(live: ReadonlySet<string>) {

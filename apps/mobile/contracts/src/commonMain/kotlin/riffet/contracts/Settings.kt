@@ -329,10 +329,37 @@ data class NativeSlashCatalog(
 )
 
 @Serializable
+data class RuntimePrerequisite(
+    val kind: String,
+    val status: String,
+    val version: String? = null,
+    val minVersion: String,
+    val installCommand: String,
+)
+
+@Serializable
+data class MachineTmuxInfo(
+    val status: String,
+    val version: String? = null,
+    val minVersion: String,
+    val bundled: Boolean? = null,
+    val installCommand: String? = null,
+)
+
+@Serializable
+data class MachineNodeInfo(
+    val version: String,
+    val minVersion: String? = null,
+    val bundled: Boolean? = null,
+)
+
+@Serializable
 data class NativeBackendCatalogEntry(
     val backendId: NativeBackendId,
     val label: String,
     val available: Boolean,
+    val cliMissing: Boolean? = null,
+    val missingPrerequisite: RuntimePrerequisite? = null,
     val reason: String? = null,
     val profiles: List<NativeBackendProfile> = emptyList(),
     val capabilities: NativeBackendCapabilities,
@@ -370,6 +397,8 @@ data class TailscaleCapability(
 @Serializable
 data class MachineReport(
     val tmux: Boolean,
+    val tmuxInfo: MachineTmuxInfo? = null,
+    val node: MachineNodeInfo? = null,
     val tailscale: TailscaleCapability,
     val warnings: List<String> = emptyList(),
     val checkedAt: String,

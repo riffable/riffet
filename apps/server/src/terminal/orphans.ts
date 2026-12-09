@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { exec } from '../exec.js';
+import { tmuxExecutable } from './tmux-bin.js';
 
 /**
  * Markers a Riffet tmux server carries on its command line (docs/guide/performance.md §3.10): the state
@@ -86,12 +87,12 @@ async function unreachable(server: TmuxServerProcess, temps: readonly string[]):
   // Before the markers: only `<state dir>/tmux.sock` inside a temp directory says whose it was.
   const legacyDir = dirname(server.socket);
   if (!inside(legacyDir, temps) || !existsSync(join(legacyDir, 'workbench.db'))) return false;
-  const clients = await exec('tmux', ['-S', server.socket, 'list-clients', '-F', '#{client_pid}'], { timeout: 2000 }).catch(() => undefined);
+  const clients = await exec(tmuxExecutable(), ['-S', server.socket, 'list-clients', '-F', '#{client_pid}'], { timeout: 2000 }).catch(() => undefined);
   return clients !== undefined && !clients.stdout.trim();
 }
 
 async function serverMarkers(socket: string): Promise<{ stateDir?: string; ownerPid?: number }> {
-  const read = async (option: string) => (await exec('tmux', ['-S', socket, 'show-options', '-gqv', option], { timeout: 2000 }).catch(() => undefined))?.stdout.trim() || undefined;
+  const read = async (option: string) => (await exec(tmuxExecutable(), ['-S', socket, 'show-options', '-gqv', option], { timeout: 2000 }).catch(() => undefined))?.stdout.trim() || undefined;
   const [stateDir, owner] = await Promise.all([read(TMUX_STATE_DIR_OPTION), read(TMUX_OWNER_PID_OPTION)]);
   const ownerPid = Number(owner);
   return { ...(stateDir ? { stateDir } : {}), ...(ownerPid > 0 ? { ownerPid } : {}) };

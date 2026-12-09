@@ -12,6 +12,7 @@ import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { sendKeysLines, tmuxTooOld, TMUX_MIN_VERSION } from './control.js';
+import { invalidateTmuxProbe, parseTmuxVersion, tmuxExecutable, tmuxInstallCommand } from './tmux-bin.js';
 import { resolveTerminalAppearance, sameTerminalAppearance, terminalColorFgBg } from './appearance.js';
 import { claimTmuxServerCommands } from './orphans.js';
 import { launchArgAccepted, tmuxArgument } from './launch-args.js';
@@ -552,7 +553,7 @@ export class TerminalService {
     try {
       if (text) {
         loaded = true; // A failed tmux reply can still have created the buffer.
-        const load = () => exec('tmux', ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: text });
+        const load = () => exec(tmuxExecutable(), ['-S', this.socketPath, 'load-buffer', '-b', buffer, '-'], { timeout: 5000, input: text });
         try {
           await load();
         } catch (error) {
@@ -802,8 +803,26 @@ export class TerminalService {
   }
 
   private async assertTmuxVersion(): Promise<void> {
-    const version = await (this.tmuxVersion ??= run('tmux', ['-V']).then(text => text.trim()).catch(error => { this.tmuxVersion = undefined; throw error; }));
-    if (tmuxTooOld(version)) throw new AppError('TMUX_TOO_OLD', `${version} is too old: Riffet terminals need tmux ${TMUX_MIN_VERSION} or newer`, 503);
+    let version: string;
+    try {
+      version = await (this.tmuxVersion ??= run(tmuxExecutable(), ['-V']).then(text => text.trim()).catch(error => { this.tmuxVersion = undefined; throw error; }));
+    } catch {
+      this.tmuxVersion = undefined;
+      invalidateTmuxProbe();
+      const installCommand = tmuxInstallCommand();
+      throw new AppError('TMUX_MISSING', `tmux ${TMUX_MIN_VERSION} or newer is required for Riffet terminals`, 503, {
+        prerequisite: { kind: 'tmux', status: 'missing', minVersion: TMUX_MIN_VERSION, installCommand },
+      });
+    }
+    if (tmuxTooOld(version)) {
+      this.tmuxVersion = undefined;
+      invalidateTmuxProbe();
+      const parsed = parseTmuxVersion(version);
+      const installCommand = tmuxInstallCommand();
+      throw new AppError('TMUX_TOO_OLD', `${version} is too old: Riffet terminals need tmux ${TMUX_MIN_VERSION} or newer`, 503, {
+        prerequisite: { kind: 'tmux', status: 'too_old', ...(parsed ? { version: parsed } : {}), minVersion: TMUX_MIN_VERSION, installCommand },
+      });
+    }
   }
 
   private paneFeatures(): Promise<boolean> {
@@ -887,7 +906,7 @@ export class TerminalService {
   }
 
   private async runTmux(args: string[], timeout = 5000, extraEnv?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<string> {
-    return run('tmux', ['-S', this.socketPath, ...args], timeout, this.tmuxProcessEnv(extraEnv), maxBuffer);
+    return run(tmuxExecutable(), ['-S', this.socketPath, ...args], timeout, this.tmuxProcessEnv(extraEnv), maxBuffer);
   }
 
   private assertController(id: string, clientId: string, epoch: number): TerminalInfo {
