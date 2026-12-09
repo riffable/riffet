@@ -152,10 +152,14 @@ export interface ComposerProps {
   stopDisabled?: boolean;
   /** Background agents still working while the main turn is idle. */
   backgroundCount?: number;
-  /** Puts a message (e.g. one taken back from the queue) into the draft; a new `nonce` applies it again. */
+  /** Puts a message (e.g. one taken back from the queue) into the draft; applied at most once per object. */
   restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; onPersisted?: () => void; nonce: number };
-  /** Adds a quote taken from the transcript to the draft; a new `nonce` adds it again. */
+  /** Called once `restoreDraft` has been applied to the draft so the host can release it. */
+  onRestoreDraftConsumed?: (draft: NonNullable<ComposerProps['restoreDraft']>) => void;
+  /** Adds a quote taken from the transcript to the draft; applied at most once per object. */
   quote?: { text: string; nonce: number };
+  /** Called once `quote` has been applied to the draft so the host can release it. */
+  onQuoteConsumed?: (quote: NonNullable<ComposerProps['quote']>) => void;
   /** Dock cards rendered directly above the input card (todos, outgoing queue). */
   dock?: ReactNode;
   /** Delivery and other blocking feedback must remain reachable in fullscreen editing. */

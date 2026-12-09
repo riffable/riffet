@@ -233,8 +233,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
     transcriptScrollRef.current?.scrollByReader(deltaY, deltaMode) ?? false
   ), []);
   const [restoreDraft, setRestoreDraft] = useState<RestoreDraft>();
+  const consumeRestoreDraft = useCallback((consumed: RestoreDraft) => setRestoreDraft((current) => current === consumed ? undefined : current), []);
   const [quoted, setQuoted] = useState<{ text: string; nonce: number }>();
   const quote = useCallback((text: string) => setQuoted({ text, nonce: Date.now() }), []);
+  const consumeQuote = useCallback((consumed: { text: string; nonce: number }) => setQuoted((current) => current === consumed ? undefined : current), []);
   // A passage selected in a file preview of the side panel.
   useComposerQuotes(session.id, quote);
   const [dialog, setDialog] = useState<NativeSessionDialog>();
@@ -884,7 +886,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, bac
             dock={dock}
             dockAttached={queueShown}
             restoreDraft={restoreDraft}
+            onRestoreDraftConsumed={consumeRestoreDraft}
             quote={quoted}
+            onQuoteConsumed={consumeQuote}
           />
         </div>
         {held && <TerminalHoldBar session={session} />}

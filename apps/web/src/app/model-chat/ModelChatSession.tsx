@@ -117,6 +117,7 @@ export function ModelChatSession({
     quoteNonceRef.current += 1;
     setQuote({ text, nonce: quoteNonceRef.current });
   }, []);
+  const consumeQuote = useCallback((consumed: { text: string; nonce: number }) => setQuote((current) => current === consumed ? undefined : current), []);
 
   useComposerQuotes(session.id, enqueueQuote);
 
@@ -621,6 +622,7 @@ export function ModelChatSession({
           sessionMentions={false}
           enterBehavior={enterBehavior}
           quote={quote}
+          onQuoteConsumed={consumeQuote}
         />
       </ContentColumn>
 

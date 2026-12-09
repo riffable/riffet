@@ -76,3 +76,4 @@ co-change:
 - 正文里的行内代码文件名点不开：看 `fileAccess.ts#codeFileMention` 的字符集，文件名可能含中文等非 ASCII 字符，不能用 `\w`；移动端与 Mac 共用 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt` 的同一条规则，两处一起改。
 - 正文里的相对路径 Markdown 链接点开跳新标签页报 404：检查 `Markdown.tsx#MarkdownLink` 是否把 `!files?.open` 合并进外链分支，以及宿主是否给会话传了 `onOpenPath` 且 `apps/web/src/app/panels/useSidebarViews.ts` 允许对应项目的 `files` 视图。
 - 折叠某工具或过程块后底部露出空白或回弹：确认转录区末尾未被任何撑高节点占位，再检查 `useTranscriptScroll.ts#useTranscriptScroll` 的 `hold` 生命周期与 `Collapse` 结束收拢状态。
+- 切到终端或其他视图再切回会话页时输入框草稿重复或已删内容复活：`Composer` 的 `restoreDraft` 与 `quote` 是一次性指令，由 `useComposerDraftSync.ts` 按对象实例去重并在消费后通过 `onRestoreDraftConsumed` / `onQuoteConsumed` 清掉宿主状态，避免重挂 `Composer` 时重复回放。

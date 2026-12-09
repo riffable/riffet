@@ -7,6 +7,11 @@ import type { PendingUpload } from './composerAttachmentIntake';
 import { creationDraftRemainder, markDraftUnsaved, readDraft, recoveredCreationEvent, unsavedDrafts, writeDraft, type StoredDraft } from './composerDraft';
 import { joinQuotes, splitQuotes } from './quotes';
 
+// One-shot draft commands passed as props must survive neither StrictMode's remount check nor a host
+// that unmounts and remounts the composer (for example switching between transcript and terminal).
+const consumedRestores = new WeakSet<object>();
+const consumedQuotes = new WeakSet<object>();
+
 export function useComposerDraftSync(options: {
   storageKey: string;
   projectId: string;
@@ -36,13 +41,19 @@ export function useComposerDraftSync(options: {
   setScheduledAt: Dispatch<SetStateAction<Date | null>>;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; onPersisted?: () => void; nonce: number };
+  onRestoreDraftConsumed?: (draft: NonNullable<Parameters<typeof useComposerDraftSync>[0]['restoreDraft']>) => void;
   quote?: { text: string; nonce: number };
+  onQuoteConsumed?: (quote: NonNullable<Parameters<typeof useComposerDraftSync>[0]['quote']>) => void;
   onDraftChange?: (hasContent: boolean) => void;
   onOpenReferenceSession?: (id: string) => void;
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
-  const { storageKey, projectId, referenceProjectId, persistReferences, text, quotes, textRef, quotesRef, draftGenerationRef, references, referencesRef, referencesRevisionRef, attachments, attachmentsRef, pendingUploads, pendingUploadsRef, attachmentKeysRef, updateText, updateQuotes, updateReferences, updateAttachments, updatePendingUploads, resetForDraft, resetTrigger, setScheduledAt, textareaRef, restoreDraft, quote, onDraftChange, onOpenReferenceSession, onError } = options;
+  const { storageKey, projectId, referenceProjectId, persistReferences, text, quotes, textRef, quotesRef, draftGenerationRef, references, referencesRef, referencesRevisionRef, attachments, attachmentsRef, pendingUploads, pendingUploadsRef, attachmentKeysRef, updateText, updateQuotes, updateReferences, updateAttachments, updatePendingUploads, resetForDraft, resetTrigger, setScheduledAt, textareaRef, restoreDraft, onRestoreDraftConsumed, quote, onQuoteConsumed, onDraftChange, onOpenReferenceSession, onError } = options;
+  const onRestoreDraftConsumedRef = useRef(onRestoreDraftConsumed);
+  onRestoreDraftConsumedRef.current = onRestoreDraftConsumed;
+  const onQuoteConsumedRef = useRef(onQuoteConsumed);
+  onQuoteConsumedRef.current = onQuoteConsumed;
 
   const [, refreshDraftPersistence] = useState(0);
   const draftAtRisk = unsavedDrafts.has(storageKey) && Boolean(text || quotes.length || attachments.length || (persistReferences && references.length));
@@ -147,7 +158,8 @@ export function useComposerDraftSync(options: {
 
   // Before paint: whatever handed the draft back (a queue row) leaves in the same frame it lands.
   useLayoutEffect(() => {
-    if (!restoreDraft) return;
+    if (!restoreDraft || consumedRestores.has(restoreDraft)) return;
+    consumedRestores.add(restoreDraft);
     const current = textRef.current;
     const restored = splitQuotes(restoreDraft.text);
     const nextText = current.trim() ? `${restored.body}\n${current}` : restored.body;
@@ -172,12 +184,16 @@ export function useComposerDraftSync(options: {
       saveDraft(storageKey, currentDraft());
       if (!unsavedDrafts.has(storageKey)) restoreDraft.onPersisted?.();
     }
+    onRestoreDraftConsumedRef.current?.(restoreDraft);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [restoreDraft]);
 
   useEffect(() => {
-    if (!quote) return;
+    if (!quote || consumedQuotes.has(quote)) return;
+    consumedQuotes.add(quote);
     updateQuotes([...quotesRef.current, quote.text]);
+    if (storageKey) saveDraft(storageKey, currentDraft());
+    onQuoteConsumedRef.current?.(quote);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [quote]);
 

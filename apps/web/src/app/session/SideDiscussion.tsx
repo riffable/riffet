@@ -280,6 +280,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
   const chosenModel = chosen?.scope === modelScope ? chosen.model : recovered?.model;
   const pending = useRef(recovered);
   const [restored, setRestored] = useState<{ text: string; attachments: Attachment[]; onPersisted?: () => void; nonce: number }>();
+  const consumeRestored = useCallback((consumed: object) => setRestored((current) => current === consumed ? undefined : current), []);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const send = async (text: string, onStored?: () => boolean) => {
@@ -335,6 +336,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
         attachmentsAllowed={false}
         placeholder={t`输入消息`}
         restoreDraft={restored}
+        onRestoreDraftConsumed={consumeRestored}
         enterBehavior={enterBehavior}
         fileMentions={false}
         references={[]}
@@ -409,6 +411,7 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
   const labelOf = useBackendLabel();
   const models = useDiscussionModels(session);
   const [restoreDraft, setRestoreDraft] = useState<{ text: string; attachments: []; onPersisted?: () => void; nonce: number }>();
+  const consumeRestoreDraft = useCallback((consumed: object) => setRestoreDraft((current) => current === consumed ? undefined : current), []);
   const native = useSessionSync(session, { onSessionChanged, onError: setError, notificationsEnabled: false, initialRun });
   const activeTurn = native.control?.activeTurn;
   const stopping = native.interrupting || activeTurn?.phase === 'stopping';
@@ -503,6 +506,7 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
           || !native.mayStopStartingRun && (native.control ? activeTurn?.canStop !== true : native.status.phase !== 'busy' && native.status.phase !== 'attention')}
         submitDisabled={working || switchingModel || !native.connected || native.hasUnknownSubmission || Boolean(session.archivedAt)}
         restoreDraft={restoreDraft}
+        onRestoreDraftConsumed={consumeRestoreDraft}
         onSubmit={async (prompt, attachments, references, onStored) => { setError(''); return native.send(prompt, attachments, references, onStored); }}
         onError={setError}
       />
