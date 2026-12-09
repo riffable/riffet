@@ -216,7 +216,7 @@ struct ConversationDetails: View {
         return RiffetPaneList(scroll: scroll, sidebar: embedded) {
             Section { RiffetPaneIdentity(title: title, subtitle: subtitle, scroll: scroll) { mark(folded: false) } }
             // At most one notice, and only for an exception.
-            if workbench.status?.profilePending?.boolValue == true {
+            if workbench.control?.blockage == nil, workbench.status?.profilePending?.boolValue == true {
                 RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
             } else if current.archivedAt != nil {
                 RiffetNotice.section(.info, String(localized: "已归档", bundle: .riffet))

@@ -44,6 +44,7 @@ final class Workbench {
     private(set) var status: NativeStatus?
     /// The server's control snapshot. Nil until hello or a control frame; the composer then keeps its own rules.
     private(set) var control: SessionControlSnapshot?
+    private(set) var blockageActionPending = false
     private(set) var runs: [Run] = []
     private(set) var queued: [Run] = []
     private(set) var uncertain: [Run] = []
@@ -216,6 +217,7 @@ final class Workbench {
         if state.selected != selected { selected = state.selected }
         if state.status != status { status = state.status }
         if state.control != control { control = state.control }
+        if state.blockageActionPending != blockageActionPending { blockageActionPending = state.blockageActionPending }
         if state.working != working { working = state.working }
         if state.interaction != interaction { interaction = state.interaction }
         if state.canStopStartingRun != canStopStartingRun { canStopStartingRun = state.canStopStartingRun }

@@ -192,6 +192,22 @@ struct ConversationProcessHeader: View {
     @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
     private var start: Date? { ServerTime.date(row.startedAt) }
     private var live: Bool { row.running || row.turnActive }
+    private var stoppedUnconfirmed: Bool {
+        guard let selectedID = workbench.selected?.id,
+              let blockage = workbench.control?.blockage, blockage.reason == "stop_release_unconfirmed",
+              let target = blockage.target,
+              row.items.contains(where: { $0.event.sessionId == selectedID }) else { return false }
+        let runId = target.runId?.isEmpty == false ? target.runId : nil
+        let nativeTurnId = target.nativeTurnId?.isEmpty == false ? target.nativeTurnId
+            : runId.flatMap { id in workbench.runs.first(where: { $0.id == id })?.native?.nativeTurnId }
+        if let runId, ModelKt.runIdFromTurnKey(turnKey: row.turnKey) == runId || row.items.contains(where: { $0.event.runId == runId }) { return true }
+        if let nativeTurnId, row.turnKey == nativeTurnId || row.items.contains(where: { $0.event.nativeTurnId == nativeTurnId }) { return true }
+        return false
+    }
+    private var elapsed: String? {
+        guard let start, let end = ServerTime.date(row.endedAt), end > start else { return nil }
+        return conversationElapsed(from: start, to: end)
+    }
     var body: some View {
         Button { readAction(); toggle() } label: {
             HStack(spacing: 0) {
@@ -209,6 +225,8 @@ struct ConversationProcessHeader: View {
     @ViewBuilder private var status: some View {
         if live {
             Text("处理中")
+        } else if row.stopped && stoppedUnconfirmed {
+            if let elapsed { Text(elapsed) } else { Text("已处理") }
         } else if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start {
             Text("已停止 · \(conversationElapsed(from: start, to: end))")
         } else if row.stopped {
@@ -221,6 +239,7 @@ struct ConversationProcessHeader: View {
     }
     private var statusText: String {
         if live { return String(localized: "处理中", bundle: .riffet) }
+        if row.stopped && stoppedUnconfirmed { return elapsed ?? String(localized: "已处理", bundle: .riffet) }
         if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已停止 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
         if row.stopped { return String(localized: "已停止", bundle: .riffet) }
         if let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已处理 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
@@ -253,7 +272,15 @@ struct ConversationTimelineItem: View {
     var body: some View {
         switch onEnum(of: item) {
         case let .user(user):
-            let needsCheck = user.run.map { SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+            let blockage = user.run?.sessionId == workbench.selected?.id ? workbench.control?.blockage : nil
+            let runNeedsCheck = user.run.map { SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+            let noticeOwnsRecovery = blockage?.operation == "release_input" && blockage?.target?.runId == user.run?.id && blockage?.deadline == nil
+                && blockage?.actions.contains(where: { $0.kind == "end-runtime" && !$0.token.isEmpty }) == true && runNeedsCheck
+            let messageOwnsCheck = blockage?.operation == "release_input" && blockage?.target?.runId != nil
+                && blockage?.target?.runId == user.run?.id && blockage?.deadline == nil && blockage?.actions.isEmpty == false
+                && blockage?.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) == true
+            let blockageCheck = messageOwnsCheck ? blockage?.actions.first : nil
+            let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(Array(user.attachments.enumerated()), id: \.offset) { _, attachment in
                     if let id = attachment.id {
@@ -289,39 +316,44 @@ struct ConversationTimelineItem: View {
                         }
                     }
                 }
-                if let run = user.run, !user.failureShown, case let label = nativeDeliveryLabel(run, stopShown: stopShown, hasTurnOutput: hasTurnOutput), !label.isEmpty {
+                if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
+                   case let label = messageOwnsCheck ? (blockage.map({ L10n.shared.blockageTitle(blockage: $0) }) ?? "") : nativeDeliveryLabel(run, stopShown: stopShown && !(blockage?.reason == "stop_release_unconfirmed" && blockage?.target?.runId == run.id), hasTurnOutput: hasTurnOutput), !label.isEmpty {
                     let status = Label { Text(label) } icon: {
                         if run.native?.intent == "steer" { Image(systemName: "arrow.turn.up.right") }
                     }
                     Group {
-                        if let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
+                        if !messageOwnsCheck, let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
                             DisclosureGroup {
                                 Text(error).foregroundStyle(palette.fg3).frame(maxWidth: .infinity, alignment: .leading)
                             } label: { status }
                         } else { status }
                     }
                     .riffetFont(.caption)
-                    .foregroundStyle(run.native?.delivery == .failed ? palette.danger : run.native?.delivery == .uncertain ? palette.warning : palette.fg3)
+                    .foregroundStyle(messageOwnsCheck ? palette.warning : run.native?.delivery == .failed ? palette.danger : run.native?.delivery == .uncertain ? palette.warning : palette.fg3)
                     .textSelection(.enabled)
                 }
-                if let run = user.run, supportsRecovery, needsCheck {
+                if let run = user.run, needsCheck, blockageCheck != nil || supportsRecovery {
                     HStack(spacing: 12) {
                         Button("检查状态") { Task {
                             checking = true
                             defer { checking = false }
-                            await workbench.perform { recovery = try await workbench.store.checkRun(run: run) }
+                            await workbench.perform {
+                                if let blockage, let blockageCheck {
+                                    try await workbench.store.runBlockageAction(blockage: blockage, action: blockageCheck)
+                                } else { recovery = try await workbench.store.checkRun(run: run) }
+                            }
                         } }
-                        if SendPhaseKt.messageRecovery(run: run).canRetry {
+                        if blockageCheck == nil, SendPhaseKt.messageRecovery(run: run).canRetry {
                             Button("重试发送") { Task {
                                 checking = true
                                 defer { checking = false }
                                 await workbench.perform { _ = try await workbench.store.retryRun(run: run) }
                             } }
                         }
-                        if let recovery, recovery.canContinue {
+                        if blockageCheck == nil, let recovery, recovery.canContinue {
                             Button(recovery.queuedRunIds.isEmpty ? String(localized: "继续对话", bundle: .riffet) : String(localized: "继续发送 \(recovery.queuedRunIds.count) 条消息", bundle: .riffet)) { confirmContinue = true }
                         }
-                    }.riffetFont(.caption).disabled(checking || workbench.sendState.pendingRunIds.contains(run.id))
+                    }.riffetFont(.caption).disabled(checking || (blockageCheck != nil && workbench.blockageActionPending) || workbench.sendState.pendingRunIds.contains(run.id))
                 }
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
                 .task(id: "\(user.run?.id ?? ""):\(needsCheck):\(workbench.isConnected)") {

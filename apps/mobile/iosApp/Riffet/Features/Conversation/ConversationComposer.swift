@@ -82,7 +82,7 @@ struct ConversationComposer: View {
                 HStack { Text("会话已归档").foregroundStyle(palette.fg3); Spacer(); Button("恢复会话") { Task { await workbench.update(session, archived: false) } }.tint(palette.accent) }
                     .riffetFont(.label).padding(.horizontal, 16).frame(minHeight: ConversationComposer.barHeight).riffetComposerSurface()
             } else if session.terminalHold != nil {
-                TerminalHoldBar(workbench: workbench, sessionID: session.id)
+                if workbench.control?.blockage == nil { TerminalHoldBar(workbench: workbench, sessionID: session.id) }
             } else {
                 card
             }

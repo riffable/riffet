@@ -27,6 +27,7 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 
 ## 外部行为
 
+- 会话阻塞由 `control.blockage` 描述，在输入框上方显示原因与出路；缺少该字段时沿用运行时通知。破坏性出路先确认，动作由 `SessionStore` 核对目标和版本。
 - 最低 iOS 18.0；设备令牌存 Keychain，只发给签发源。
 - 后台通知由服务端直接经 APNs 发送，不经中继；未配置密钥时只有前台提醒。
 - 构建、真机安装与验收见 `README.md` 与 `docs/IOS.md`。

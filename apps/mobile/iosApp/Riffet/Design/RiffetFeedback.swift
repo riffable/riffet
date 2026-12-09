@@ -28,8 +28,14 @@ enum RiffetNoticeKind {
     }
 }
 
+struct RiffetNoticeAction: Identifiable {
+    let id: String
+    let title: String
+    let action: () -> Void
+}
+
 /// One fact the reader needs about the page or the object it shows (mobile.md §5): a symbol in the
-/// kind's tone, an optional title, one sentence, at most one action. In a list it is a row of its own
+/// kind's tone, an optional title, one sentence, and an action. A session blockage can supply several exits. In a list it is a row of its own
 /// section (the card is the list's); elsewhere pass `boxed` and it draws its own card. One per page:
 /// what a card, a row or the bar already says is not repeated here.
 struct RiffetNotice: View {
@@ -39,9 +45,30 @@ struct RiffetNotice: View {
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
     var boxed = false
+    var additionalActions: [RiffetNoticeAction] = []
     @Environment(\.palette) private var palette
 
     var body: some View {
+        noticeContent
+        .padding(.vertical, actionTitle == nil && additionalActions.isEmpty ? 4 : 0)
+        .padding(.horizontal, boxed ? RiffetMetrics.pageInset : 0)
+        .padding(.vertical, boxed ? 8 : 0)
+        .background {
+            if boxed { RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous).fill(palette.bgSubtle) }
+        }
+        .accessibilityElement(children: additionalActions.isEmpty ? .combine : .contain)
+    }
+
+    private var actionButtons: some View {
+        ForEach(additionalActions) { item in
+            Button(item.title, action: item.action)
+                .riffetFont(.label).foregroundStyle(palette.accent)
+                .buttonStyle(RiffetDimPressStyle())
+                .frame(minHeight: RiffetMetrics.hitTarget)
+        }
+    }
+
+    private var noticeContent: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: kind.symbol)
                 .riffetFont(.caption, weight: .medium)
@@ -51,6 +78,12 @@ struct RiffetNotice: View {
                 if let title { Text(title).riffetFont(.label).foregroundStyle(palette.fg) }
                 Text(message).riffetFont(.caption).foregroundStyle(title == nil ? palette.fg : palette.fg2)
                     .textSelection(.enabled)
+                if !additionalActions.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: RiffetMetrics.groupInset) { actionButtons }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 0) { actionButtons }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let actionTitle, let action {
@@ -60,13 +93,6 @@ struct RiffetNotice: View {
                     .frame(minHeight: RiffetMetrics.hitTarget)
             }
         }
-        .padding(.vertical, actionTitle == nil ? 4 : 0)
-        .padding(.horizontal, boxed ? RiffetMetrics.pageInset : 0)
-        .padding(.vertical, boxed ? 8 : 0)
-        .background {
-            if boxed { RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous).fill(palette.bgSubtle) }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -227,7 +227,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 iOS 没有系统的 Snackbar 和提示条，这两个在 `Design/` 里画；空状态、加载、骨架用系统的。
 
 - **短暂反馈**（`RiffetToastCenter.shared.show(_:kind:actionTitle:action:)`，`Design/RiffetFeedback.swift`）：报告一次操作的结果。一句话，`toast` 底色的胶囊、白字，成功和失败的图标分别是 `toastSuccess`、`toastDanger`；从底部升起，停在 Tab 栏上方，会话页里停在输入框上方（页面用 `riffetToastClearance(_:)` 报告输入框高度）；整个应用一个队列，每个 Tab 的栈挂一个 `riffetToastHost()`；4 秒，带一个操作（「撤销」「重试」）时 6 秒，点一下即收起；出现时发 VoiceOver 公告。操作失败用 `.error(_:)`。
-- **`RiffetNotice`**（`Design/RiffetFeedback.swift`）：页面或对象上的一件事（[移动端页面](mobile.md) §5）：种类图标（信息、成功、警告、错误；图标着色，文字仍是 `fg`）、可选标题、一句话、最多一个操作。列表里是独立的一个 Section（`RiffetNotice.section(_:_:)`），其他地方 `boxed: true` 自带卡片；一页同时最多一条，取最严重的。
+- **`RiffetNotice`**（`Design/RiffetFeedback.swift`）：页面或对象上的一件事（[移动端页面](mobile.md) §5）：种类图标（信息、成功、警告、错误；图标着色，文字仍是 `fg`）、可选标题、一句话、最多一个操作；会话阻塞的多条出路在输入框上方同一条提示里排列，与原因文字左边对齐，窄屏纵向换行。列表里是独立的一个 Section（`RiffetNotice.section(_:_:)`），其他地方 `boxed: true` 自带卡片；一页同时最多一条，取最严重的。
 - **空状态**：`ContentUnavailableView`，图标 `fg3`，标题一句话，下一步放在 `actions` 里。搜索无结果用系统的 `ContentUnavailableView.search(text:)`，它自带放大镜和固定文案，iOS 上以系统为准（与 [移动端页面](mobile.md) §5「不放图标」不同）。
 - **加载**：整页是居中的 `ProgressView()`，不带文字；一行、一个值在原处用 `.controlSize(.small)`；操作进行中放在顶栏。
 - **骨架**：用真实的行结构配占位内容，加 `.redacted(reason: .placeholder)`，尺寸与真实内容一致；明暗变化在减弱动效时停下。

@@ -260,7 +260,7 @@ private struct QueueDockCard: View {
             } else if let first = workbench.queued.first {
                 queuedRun(first, showLead: true)
             }
-            if unconfirmed {
+            if unconfirmed && workbench.control?.blockage == nil {
                 Text("等待上一条消息确认").riffetFont(.caption).foregroundStyle(palette.fg3)
                     .padding(.horizontal, RiffetMetrics.groupInset)
                     .padding(.bottom, RiffetMetrics.floatingGap)
@@ -282,8 +282,13 @@ private struct QueueDockCard: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if showLead { Image(systemName: "bubble.left").riffetFont(.caption).foregroundStyle(palette.fg4) }
-                Text(run.prompt).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(run.prompt).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).lineLimit(1)
+                    if let blockage = workbench.control?.blockage, blockage.target?.runId == nil || blockage.target?.runId == run.id,
+                       blockage.reason == "config_pending" || blockage.reason == "send_waiting_for_config" {
+                        Text(L10n.shared.blockageQueueLabel()).riffetFont(.caption).foregroundStyle(palette.fg3)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 if let label = TimelineFormatKt.steerFallbackLabel(run: run) {
                     Text(label).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
                 }

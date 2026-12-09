@@ -95,6 +95,10 @@ struct ConversationView: View {
     private let ledger = ConversationInteractionLedger.shared
     private var ledgerKey: String { "\(workbench.baseURL.absoluteString)|\(sessionID)" }
     private var session: Session? { (workbench.selected?.id == sessionID ? workbench.selected : nil) ?? workbench.listedSession(sessionID) }
+    private var blockage: SessionBlockage? {
+        guard workbench.selected?.id == sessionID, session?.archivedAt == nil else { return nil }
+        return workbench.control?.blockage
+    }
     private var rows: [any TimelineRow] { workbench.presentation?.sessionId == sessionID ? workbench.grouping?.rows ?? [] : [] }
     private var ready: Bool { workbench.presentation?.sessionId == sessionID && workbench.presentation?.loaded == true }
     private var lastVersion: String { guard workbench.presentation?.sessionId == sessionID, let item = workbench.grouping?.items.last else { return "" }; return "\(item.key)|\(ObjectIdentifier(item as AnyObject))" }
@@ -157,8 +161,11 @@ struct ConversationView: View {
     private var waitingForInteraction: Bool { workbench.waitingSessionID == sessionID }
     private var liveInteraction: NativeInteraction? {
         guard waitingForInteraction, let interaction = workbench.interaction else { return nil }
-        if interaction.actions.isEmpty, let action = workbench.status?.requiredAction,
-           L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
+        if interaction.actions.isEmpty {
+            if blockage != nil { return nil }
+            if let action = workbench.status?.requiredAction,
+               L10n.shared.requiredActionTitle(reason: action.reason, target: action.target, agent: "") != nil { return nil }
+        }
         return interaction
     }
     private var interactionVersion: String { liveInteraction.map { $0.id + "|" + $0.revision } ?? "" }
@@ -199,7 +206,7 @@ struct ConversationView: View {
         }
         // Info is routine progress and lives in the information sheet; a missing level is a warning.
         let progressDetail = workbench.connection is RiffetConnectionStateLive ? workbench.control?.activeTurn?.progress?.retryDetail : nil
-        if let notice = status?.notice ?? progressDetail, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
+        if blockage == nil, let notice = status?.notice ?? progressDetail, !notice.isEmpty, status?.noticeLevel != "info", notice != connectionMessage, notice != historyMessage {
             result.append(.init(key: "notice:" + notice, text: notice, error: status?.noticeLevel == "error", warning: true))
         }
         return result
@@ -227,6 +234,7 @@ struct ConversationView: View {
         }
         for entry in feedback.presented(in: ledgerKey) {
             let value = entry.value
+            if blockage != nil && value.key != "connection" && value.key != "history" { continue }
             if entry.current && source.contains(where: { $0.key == value.key && $0.text == value.text }) {
                 let severity = value.key == "connection" ? 80 : value.key == "history" ? 70 : value.error ? 75 : 40
                 result.append(.init(id: "feedback." + value.key, severity: severity, kind: value.error ? .error : .warning, message: value.text,
@@ -241,6 +249,7 @@ struct ConversationView: View {
         }
         if let current = session, current.archivedAt == nil, liveInteraction == nil,
            let required = workbench.status?.requiredAction,
+           blockage == nil || required.reason != "terminal",
            let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id))) {
             let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
             let canOpenSettings = (required.target == "settings" || required.target == "provider")
@@ -252,19 +261,19 @@ struct ConversationView: View {
                                 message: detail ?? title,
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : canOpenSettings ? L10n.shared.requiredSettingsLabel(agentSettings: required.target == "settings") : nil,
                                 action: canOpenTerminal ? { terminal = true } : canOpenSettings ? { requiredSettings = required.target } : nil))
-        } else if let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
+        } else if blockage == nil, let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
                   workbench.status?.noticeLevel == "info", let notice = workbench.status?.notice, !notice.isEmpty {
             let canOpenTerminal = supportsTerminal && current.terminalId != nil
             result.append(.init(id: "slowStartup", severity: 45, kind: .info, message: L10n.shared.startupNotice(text: notice),
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : String(localized: "重新同步", bundle: .riffet),
                                 action: canOpenTerminal ? { terminal = true } : { workbench.store.retry() }))
-        } else if liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
+        } else if blockage == nil && liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
             result.append(.init(id: "attention", severity: 60, kind: .warning, title: String(localized: "Agent 正在等待操作", bundle: .riffet),
                                 message: supportsTerminal ? String(localized: "这个交互需要在原生终端里继续。", bundle: .riffet) : String(localized: "正在同步可处理的交互。若持续等待，可重试同步或到电脑查看。", bundle: .riffet),
                                 actionTitle: supportsTerminal ? String(localized: "打开终端", bundle: .riffet) : String(localized: "重新同步", bundle: .riffet),
                                 action: supportsTerminal ? { terminal = true } : { Task { await workbench.perform { _ = try await workbench.store.syncInteraction() } } }))
         }
-        if let notice = workbench.runtimeControl?.notice, !workbench.runtimeActionPending {
+        if blockage == nil, let notice = workbench.runtimeControl?.notice, !workbench.runtimeActionPending {
             let label = localizedText(notice.label, fallback: "")
             if !label.isEmpty {
                 let action = notice.action
@@ -274,7 +283,7 @@ struct ConversationView: View {
             }
         }
         // New provider settings wait for a restart; the notice carries it (Android's bar under the composer).
-        if workbench.status?.profilePending?.boolValue == true, let current = session, current.archivedAt == nil, let binding = current.nativeRuntime, !resuming {
+        if blockage == nil, workbench.status?.profilePending?.boolValue == true, let current = session, current.archivedAt == nil, let binding = current.nativeRuntime, !resuming {
             result.append(.init(id: "profile", severity: 50, kind: .info, message: String(localized: "新配置将在后端重启后生效", bundle: .riffet),
                                 actionTitle: String(localized: "重启并应用", bundle: .riffet), action: { restartBinding = binding }))
         }
@@ -539,7 +548,7 @@ struct ConversationView: View {
                             embedded: embedded, docked: embedded && padLayout.inspectorDocked,
                             dismissPane: { padScene?.inspectorOpen = false },
                             menuExtras: teamTitle == nil ? nil : ConversationMenuExtras(openOutline: { outline = true }, hasTurns: workbench.presentation?.turns.isEmpty == false,
-                                                                                         blocked: false, resync: resyncOffered),
+                                                                                         blocked: blockage != nil, resync: resyncOffered),
                             paneSubagent: $inlineSubagent)
     }
 
@@ -663,8 +672,22 @@ struct ConversationView: View {
             case let .row(row): row is TimelineRowProcess
             default: false
             }
+            let blockageRevision: String = {
+                guard let blockage else { return "" }
+                switch entry.content {
+                case let .row(row):
+                    if let user = (row as? TimelineRowSingle)?.item as? TimelineItemUser, let runId = user.run?.id,
+                       blockage.target?.runId == runId {
+                        return "\(blockage.id)|\(blockage.reason)|\(blockage.operation)|\(blockage.deadline ?? "")|\(blockage.actions.map(\.kind).joined(separator: ","))"
+                    }
+                    return ""
+                case let .processHeader(process, _):
+                    return process.stopped && blockage.reason == "stop_release_unconfirmed" ? "\(blockage.id)|\(blockage.target?.runId ?? "")|\(blockage.target?.nativeTurnId ?? "")" : ""
+                default: return ""
+                }
+            }()
             let highlight = find.flatMap { found in Self.findHighlight(found, in: entry) }
-            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "")
+            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision)
             if let prose = Self.proseContent(entry, speed: speed, highlight: highlight) {
                 appendProse(entry.id, revision: revision, highlight: highlight, content: prose)
             } else {
@@ -870,6 +893,15 @@ struct ConversationView: View {
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
         VStack(spacing: 0) {
+            if let blockage, blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
+                || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
+                ConversationBlockageNotice(workbench: workbench, sessionID: sessionID, blockage: blockage,
+                                           openTerminal: supportsTerminal ? { terminal = true } : nil)
+                    .id(blockage.id).padding(.horizontal, RiffetMetrics.pageInset)
+                    .riffetTypeBoundary()
+                    // The reason sits above what it holds: the queued rows in the dock below it.
+                    .padding(.bottom, RiffetMetrics.floatingGap)
+            }
             ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
                              openTerminal: supportsTerminal ? { terminal = true } : nil,
                              onSubmitted: interactionSubmitted,
@@ -992,7 +1024,7 @@ struct ConversationView: View {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project) } label: { Label("项目文件", systemImage: "folder") }
                     NavigationLink { ProjectChangesView(workbench: workbench, project: project) } label: { Label("项目变更", systemImage: "point.3.connected.trianglepath.dotted") }
                 }
-                ConversationPluginItems(workbench: workbench, sessionID: sessionID, blocked: false)
+                ConversationPluginItems(workbench: workbench, sessionID: sessionID, blocked: blockage != nil)
                 Divider()
                 if !codeless {
                     Button("重命名", systemImage: "pencil") { renameTitle = session.title; renaming = true }
