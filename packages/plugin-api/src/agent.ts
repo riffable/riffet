@@ -258,6 +258,8 @@ export interface AgentStopOptions {
   expectedStop?: NativeStopRequest;
   /** Report confirmed evidence before attempting to record it in the journal. */
   onConfirmed?: (outcome: AgentInterruptOutcome) => void;
+  /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
+  onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void;
 }
 
 export interface AgentConfigurePatch { model?: string; mode?: string; approval?: string }

@@ -52,7 +52,7 @@ verify:
 
 ## 排障
 
-- 同一个具名回合的软停止用完时间后，`actor-interrupt-execution.ts#performInterrupt` 在会话锁中复核绑定并释放原运行时。强制停止的 Run 写入 `NATIVE_STOP_FORCED`，同时保留原生会话 ID 供后续队列恢复。
+- 软停在 5 秒内收到原生会话和原回合的取消受理 `onAccepted` 后，可等结束至 13 秒；软停与回收共享 23 秒，已有绑定总上限仍为 30 秒。晚到或其他回合的回执不延长等待。写入前暂时无法核对的拒绝在同一窗口重查，已受理的取消不重发。用完时间后，`actor-interrupt-execution.ts#performInterrupt` 在会话锁中复核绑定并释放原运行时。强停的 Run 写入 `NATIVE_STOP_FORCED`，保留原生会话 ID 供后续队列恢复。
 
 - 历史 Codex 会话空闲后还有进程时，查巡检的 `subscribed` 保留条件。控制 watch 释放和转写跟随结束后，以 runtime 报告的最近使用时间计算空闲期。持久 socket 地址可以仍指向上一次写入的进程。
 - 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。

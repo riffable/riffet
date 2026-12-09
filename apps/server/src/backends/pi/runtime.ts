@@ -259,7 +259,7 @@ export class PiRuntime {
     await sent;
   }
 
-  async interrupt(session: Session, beforeWrite?: () => void): Promise<void> {
+  async interrupt(session: Session, beforeWrite?: () => void, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {
     const state = this.conversations.get(session.id);
     if (!state) return;
     const proc = state.proc ?? await this.observe(state);
@@ -279,6 +279,7 @@ export class PiRuntime {
         ...(entryId ? { expectedEntryId: entryId } : {}),
         ...(commandId ? { expectedCommandId: commandId } : {}),
       }, { timeoutMs: REQUEST_TIMEOUT_MS });
+      if (entryId && state.nativeSessionId) onAccepted?.({ nativeSessionId: state.nativeSessionId, turnId: entryId });
     } catch (error) {
       beforeWrite?.();
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', `Pi could not confirm the stop (${errorMessage(error)}).`, 503);

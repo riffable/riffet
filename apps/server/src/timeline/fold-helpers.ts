@@ -121,8 +121,8 @@ export function rowFrames(generation: string, from: number, to: number, entries:
   return frames;
 }
 
-/** Run errors are a fallback only for a confirmed failure of the same native chat and turn. */
-export function boundRunFailures(runs: readonly Run[], chatId: string | undefined): Map<string, string> {
+/** Run messages belong to a unique turn of the same native chat; forced-stop scope supplements its native end. */
+export function boundRunMessages(runs: readonly Run[], chatId: string | undefined, kind: 'failure' | 'forced-stop' = 'failure'): Map<string, string> {
   const seen = new Set<string>();
   const failures = new Map<string, string>();
   for (const run of runs) {
@@ -130,7 +130,8 @@ export function boundRunFailures(runs: readonly Run[], chatId: string | undefine
     const turnId = native?.nativeTurnId;
     if (!turnId || native.intent === 'steer' || !chatId || (native.nativeSessionId ?? native.cursorSessionId) !== chatId) continue;
     if (seen.has(turnId)) failures.delete(turnId);
-    else if (run.state === 'failed' && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);
+    else if (kind === 'forced-stop' && native.diagnostic?.code === 'NATIVE_STOP_FORCED') failures.set(turnId, native.diagnostic.message);
+    else if (kind === 'failure' && run.state === 'failed' && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);
     seen.add(turnId);
   }
   return failures;
@@ -143,6 +144,7 @@ export function eventsWithTurnFailures(
   sourceEvents: WorkbenchEvent[],
   turnMetas: ReadonlyMap<string, TurnMeta>,
   runFailures: ReadonlyMap<string, string>,
+  forcedStops: ReadonlyMap<string, string> = new Map(),
 ): WorkbenchEvent[] {
   const legacy = new Map<string, string>();
   const contentEnds = new Map<string, number>();
@@ -154,21 +156,26 @@ export function eventsWithTurnFailures(
   }
   const events = sourceEvents.filter(event => {
     if (event.type !== 'run_failed' && event.type !== 'run_cancelled' && event.type !== 'run_interrupted') return true;
-    const meta = turnMetas.get((event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? '');
+    const turnId = (event as Partial<NativeWorkbenchEvent>).nativeTurnId ?? '';
+    const meta = turnMetas.get(turnId);
     if (meta?.reopened) return false;
     // A reopened/corrected result also retires a former cancellation, without changing the
     // command outcome retained by the journal for settlement.
-    return !meta?.status || (event.type !== 'run_failed' && meta.status === 'interrupted');
+    return !meta?.status || (event.type !== 'run_failed' && meta.status === 'interrupted' && !meta.error && !forcedStops.has(turnId));
   });
   for (const [turnId, meta] of turnMetas) {
-    if (meta.status !== 'failed' || meta.endIdentity === undefined || meta.endIdentity < windowStart) continue;
-    const error = meta.error ?? legacy.get(turnId) ?? runFailures.get(turnId);
+    if (meta.reopened || !meta.status) continue;
+    const forced = forcedStops.get(turnId);
+    const interrupted = meta.status !== 'failed' && (Boolean(forced) || meta.status === 'interrupted' && Boolean(meta.error));
+    if (meta.status !== 'failed' && !interrupted || meta.endIdentity === undefined || meta.endIdentity < windowStart) continue;
+    const original = meta.error ?? legacy.get(turnId) ?? runFailures.get(turnId);
+    const error = forced && !original?.includes(forced) ? [original, forced].filter(Boolean).join('\n') : original;
     events.push({
       // Reopening retains the first end identity. Put the failure after any newer content of
       // its own turn, beyond that event's run-row slots and before the next journal entity.
-      sessionId, sequence: Math.max(meta.endIdentity, (contentEnds.get(turnId) ?? 0) + 0.5), type: 'run_failed',
-      nativeId: `${turnMetaId(turnId, 'ended')}:failure`, nativeTurnId: turnId,
-      createdAt: meta.endedAt!, data: error ? { error } : {},
+      sessionId, sequence: Math.max(meta.endIdentity, (contentEnds.get(turnId) ?? 0) + 0.5), type: interrupted ? 'run_interrupted' : 'run_failed',
+      nativeId: `${turnMetaId(turnId, 'ended')}:${interrupted ? 'interruption' : 'failure'}`, nativeTurnId: turnId,
+      createdAt: meta.endedAt!, data: error ? interrupted ? { reason: error } : { error } : {},
       ...(meta.runId ? { runId: meta.runId } : {}),
     } as NativeWorkbenchEvent);
   }

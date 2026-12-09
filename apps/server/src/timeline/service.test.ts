@@ -336,6 +336,33 @@ describe('timeline service', () => {
     env.close();
   });
 
+  it('retains an interruption reason once across restart and removes it when the turn reopens', async () => {
+    let env = open(undefined, { stepRows: 1 });
+    env.writer.turnStarted('t1', stamp(++tick));
+    commit(env, user('u1', 't1', 'question'), ev('cancelled', 'run_cancelled', {}, 't1'));
+    env.writer.turnEnded('t1', 'interrupted', stamp(++tick), 'runtime and child work ended');
+    await env.ready();
+    const rows = env.all().filter(row => row.kind === 'status');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event.data).toMatchObject({ reason: 'runtime and child work ended' });
+    const run = nativeRun('forced', 'interrupted', 'question', { nativeSessionId: 'chat-1', nativeTurnId: 't1',
+      diagnostic: { code: 'NATIVE_STOP_FORCED', message: 'forced stop scope', at: stamp(++tick) } });
+    env.setRun(run);
+    await env.ready();
+    const forcedRows = env.all().filter(row => row.kind === 'status');
+    expect(forcedRows).toHaveLength(1);
+    expect(forcedRows[0].event.data).toMatchObject({ reason: 'runtime and child work ended\nforced stop scope' });
+    env.close();
+    env = open(undefined, { stepRows: 1 });
+    env.runs.push(run);
+    await env.ready();
+    expect(env.all().filter(row => row.kind === 'status')).toEqual(forcedRows);
+    env.writer.turnReopened('t1', stamp(++tick));
+    await env.ready();
+    expect(env.all().filter(row => row.kind === 'status')).toEqual([]);
+    env.close();
+  });
+
   it('derives one durable failure per native turn, including autonomous turns, frozen corrections and reopening', async () => {
     let env = open(undefined, { stepRows: 1 });
     env.writer.turnStarted('t1', stamp(++tick));

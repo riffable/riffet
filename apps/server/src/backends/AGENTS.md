@@ -54,6 +54,8 @@ verify:
 
 ## 排障
 
+- DSH、Droid 的取消 RPC 以会话为目标，不宣称原子具名停止。驱动状态从原生 turn/start 或 user-message 记录暴露活动回合，actor 的 Run 与租约检查仍在 RPC 写入前执行。Codex/TRAE、Pi、Droid 的协议取消受理回执报告 `onAccepted`；只有具名结束才报告 `onConfirmed`。
+
 - 模型对话执行 `/clear` 后一直显示启动中、到期也不归档时，检查 `../store/runs.ts#isDeliveringRun`。已完成的斜杠命令会保留 `input_sent` 作为投递凭据，`watch-hub.ts#noteRun` 应结束投递并重算会话状态。
 
 - 发送或新建会话时会话在「进行中」和「今天」之间来回跳，页面在后台时误报「已完成」：冷启动的 CLI 先报 `starting`，启动完报 `idle`，几秒后才收下消息。消息在投递（run 处于 `preparing`、`dispatching`、`input_sent`）期间，`service.ts#deriveSessionState` 凭 `delivering`（`Store.isDeliveringNativeRun`）保持 `starting`；核心观察的后端，状态写入者都要传这条事实（自己管状态的 Cursor 不传，否则投递结束后没人把它推回 `idle`），投递阶段变化时由 `watch-hub.ts#noteRun` 重新推导。Claude 主车道的回合标记到达时由 `watch-hub.ts#readJournal` 重读驱动状态，回合身份与进程存活由 Claude 驱动核对。

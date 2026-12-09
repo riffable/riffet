@@ -13,7 +13,7 @@ import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
 import { endOpenTurns, poll } from './poll.js';
 import { receipts } from './receipts.js';
-import { foregroundIdle, idle, userBoundary, type Hub } from './runtime.js';
+import { AgyOwnershipError, foregroundIdle, idle, owned, verifyOwnership, userBoundary, type Hub } from './runtime.js';
 import { hookTarget } from './steer.js';
 import { agyStepIdentity, mapAgySnapshot } from './transcript.js';
 
@@ -287,6 +287,7 @@ async function fixture() {
     emit,
     runs: { find: vi.fn(async () => pending) },
     commitDispatchFence: vi.fn(async () => {}),
+    checkStopTarget: vi.fn(async () => {}),
     dialogs: { owns: () => false },
     interactionReceipts: {
       get: vi.fn(async (_id: string, requestId: string) => saved.get(requestId)),
@@ -330,6 +331,20 @@ async function fixture() {
     writeJson(join(root, 'bridge', `${conversationId}.json`), { nonce: runtime.launch.nonce, at: 10, payload });
   return { backend, runtime, host, context, session, root, geminiDir, bridgeDir, cwd, pending, saved, emitEvent, emit, status, hook };
 }
+
+it('keeps an incomplete process lookup retryable and refuses a definite ownership miss', async () => {
+  const f = await fixture();
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await expect(owned(f.runtime)).rejects.toMatchObject({ code: 'CLI_BUSY' });
+  expect(f.runtime.ownershipMisses ?? 0).toBe(0);
+  await expect(owned(f.runtime)).resolves.toBe(12345);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  await expect(owned(f.runtime)).rejects.toBeInstanceOf(AgyOwnershipError);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await expect(verifyOwnership(f.host, f.runtime)).resolves.toBe(12345);
+  vi.mocked(f.host.terminals.inspect).mockResolvedValue([]);
+  await expect(verifyOwnership(f.host, f.runtime)).rejects.toMatchObject({ code: 'AGY_TERMINAL_UNVERIFIED' });
+});
 
 it('holds dispatch for native activity and restarts, and defers offline admission to the core', async () => {
   const { backend, runtime, host, context, session } = await fixture();

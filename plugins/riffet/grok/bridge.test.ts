@@ -67,7 +67,7 @@ describe('turn outcomes and receipts', () => {
     const wake = vi.fn();
     const host = {
       view: { session: () => ({ id: 's1', nativeSessionId: SID, terminalId: 't1' }), terminal: () => ({ state: 'running' }) },
-      runs: { find: async () => [{ id: 'run1', commandId: 'c1', renderedText: 'hello\r\nworld  ' }, { id: 'run2', commandId: 'c2', renderedText: 'other' }] },
+      runs: { find: async () => [{ id: 'run1', commandId: 'c1', renderedText: 'hello\r\n\tworld  ' }, { id: 'run2', commandId: 'c2', renderedText: 'other' }] },
       emitEvent: (_id: string, event: Record<string, any>) => emitted.push(event),
       emit: () => {},
       transcript: { wake, endTurn: async () => {} },
@@ -85,7 +85,7 @@ describe('turn outcomes and receipts', () => {
   it('matches the run by text, records outcomes and ignores the shutdown Stop', async () => {
     const { hub, runtime, emitted, wake, put, root } = await harness();
     clearTimeout(runtime.timer);
-    await put('1', 'UserPromptSubmit', { promptId: 'p1', prompt: 'hello\nworld' });
+    await put('1', 'UserPromptSubmit', { promptId: 'p1', prompt: 'hello\n    world' });
     await drain(hub, runtime);
     expect(emitted).toHaveLength(1);
     expect(emitted[0]).toMatchObject({ type: 'native_input_receipt', nativeId: userRowNativeId('p1'), nativeTurnId: 'p1', runId: 'run1', data: { commandId: 'c1' } });

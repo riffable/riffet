@@ -81,7 +81,7 @@ async function unreachable(server: TmuxServerProcess, temps: readonly string[]):
   // What the server says now wins over its argv: a service that adopted it restated them.
   const current = socketGone ? {} : await serverMarkers(server.socket);
   const stateDir = current.stateDir ?? server.stateDir, ownerPid = current.ownerPid ?? server.ownerPid;
-  if (alive(ownerPid) || alive(lockHolder(stateDir ?? dirname(server.socket)))) return false;
+  if (processExists(ownerPid) || processExists(lockHolder(stateDir ?? dirname(server.socket)))) return false;
   if (socketGone) return true;
   if (stateDir) return !existsSync(stateDir) || inside(stateDir, temps);
   // Before the markers: only `<state dir>/tmux.sock` inside a temp directory says whose it was.
@@ -137,7 +137,7 @@ function lockHolder(stateDir: string): number | undefined {
   try { return Number(readFileSync(join(stateDir, 'server.lock'), 'utf8')) || undefined; } catch { return undefined; }
 }
 
-function alive(pid: number | undefined): boolean {
+export function processExists(pid: number | undefined): boolean {
   if (!pid || !Number.isSafeInteger(pid)) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }

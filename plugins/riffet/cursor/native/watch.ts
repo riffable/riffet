@@ -95,6 +95,9 @@ export class Watch {
    */
   cliError: { text: string; paneBusyAt: number; chatId?: string; turn?: string } | undefined;
   clearedFailedDraft?: string;
+  /** Last empty-composer write under a terminal transaction. A new write replaces it; watch disposal releases it. */
+  submittedInput?: { runId: string; terminalId: string; epoch: number; nativeSessionId: string; text: string };
+  failedDraftBlocked?: string;
   /** The same turn's normal prompt and store root must stay idle together before they can settle it. */
   idleTurn: { nativeSessionId: string; terminalId: string; rootId: string; activeTurnId?: string; error?: string; since: number } | undefined;
   /** When this conversation wrote `/clear` to its CLI; only then may a chat with no store yet be taken as its own. */

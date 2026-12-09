@@ -144,6 +144,8 @@ export class DshBackendAdapter implements NativeBackendDriver {
       interactionTransport: 'protocol',
       supportsResume: true,
       supportsInterrupt: true,
+      // The bridge cancels a session and cannot atomically name a provider turn.
+      supportsTargetedStop: false,
       supportsHistory: true,
       supportsModelSelection: true,
       supportsModeSelection: false,

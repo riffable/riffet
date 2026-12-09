@@ -36,9 +36,12 @@ import type { NativeBackendTraits, NativePrewarmResult } from '../../apps/server
 import type { TerminalInteractionControl, TerminalService } from '../../apps/server/src/terminal/service.js';
 import { readStopReceipt, streamedStops } from '../../apps/server/src/native/stop-receipt.js';
 import { SERVER_BUDGET } from '../../packages/contracts/src/budgets.js';
+import { zeroOutputDisconnect } from './zero-output-disconnect.js';
+import { runHealthyStops } from './healthy-stop.js';
 import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
 import { AGY_SHARED_ROOT_MIN_VERSION } from '../../plugins/riffet/antigravity/protocol.js';
 import { CURSOR_SURFACE_PROFILE, inspectCursorSurface } from '../../plugins/riffet/cursor/native/screen.js';
+import { idleScreen as idleGrokScreen, readGrokScreen } from '../../plugins/riffet/grok/screen.js';
 import {
   answerChecks,
   laneOutline,
@@ -660,6 +663,7 @@ function comparePaste(expected: string, actual: string | undefined) {
 }
 
 function auditedPaste(ctx: TckContext, text: string, attachmentId?: string): string {
+  if (ctx.spec.id === 'riffet.grok') text = /<user_query>\n([\s\S]*?)\n<\/user_query>/.exec(text)?.[1] ?? text;
   if (ctx.spec.id === 'claude' || ctx.spec.id === 'dsh' || ctx.spec.id === 'droid') {
     text = text.replace(/^(?:<system-reminder>[^]*?<\/system-reminder>\n+)+/, '')
       .replace(/(?:\n<system-reminder>[^]*?<\/system-reminder>\s*)+$/, '');
@@ -760,18 +764,24 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
     beforeEnter?: ReturnType<typeof pasteDraftDetail>;
     enterAt?: number;
     latestDraft?: ReturnType<typeof pasteDraftDetail>;
+    grokScreen?: string;
   } = {};
   let remaining: readonly PasteCase[] = [];
   let setup = false;
   try {
-    if (profile) {
+    if (profile || ctx.spec.id === 'riffet.grok') {
       terminalId = (await nativeBackends.ensure(session)).session.terminalId;
       if (!terminalId) throw new Error('terminal missing');
       const boundId = terminalId;
+      let seeded = false;
       const viewer = terminal.subscribe(boundId, message => {
+        if (message.type === 'snapshot') seeded = true;
         if (message.type === 'snapshot' || message.type === 'output') viewer.ack(message.data.length);
       }, { protocol: 4 });
       unwatch = viewer;
+      // Attachment restores its saved geometry before sending the initial snapshot.
+      // Resize after that snapshot so a late attach cannot overwrite the requested test size.
+      await until(() => seeded, { timeoutMs: Math.min(20_000, ctx.timeoutMs), describe: () => 'the terminal viewer to attach' });
       const lease = await terminal.claim(boundId, 'tck-paste');
       try {
         await terminal.resize(boundId, 'tck-paste', lease.epoch, cols, rows);
@@ -779,11 +789,20 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         await terminal.release(boundId, 'tck-paste', lease.epoch);
       }
       await until(async () => {
+        if (!profile) {
+          const frame = await terminal.surfaceFrame(boundId, { fresh: true });
+          return frame?.cols === cols && frame.rows === rows && idleGrokScreen(readGrokScreen(frame.grid.plainText()));
+        }
         const draft = pasteDraftDetail(await terminal.surfaceFrame(boundId, { fresh: true }), profile, '');
         return draft?.cols === cols && draft.rows === rows && isEmptyPasteDraft(draft);
       }, { timeoutMs: Math.min(20_000, ctx.timeoutMs), intervalMs: 150, describe: () => 'empty composer at requested size' });
       stopObserving = observeTerminalInteraction(terminal, id => id === boundId, control => ({
         ...control,
+        screen: async options => {
+          const screen = await control.screen(options);
+          if (ctx.spec.id === 'riffet.grok') observation.grokScreen = screen;
+          return screen;
+        },
         paste: async (value, submit) => {
           if (value.includes('[TCK:long-paste]')) {
             const frame = await control.surfaceFrame?.();
@@ -795,7 +814,7 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         },
         surfaceFrame: async () => {
           const frame = await control.surfaceFrame?.();
-          if (observation.text && !observation.enterAt) {
+          if (profile && observation.text && !observation.enterAt) {
             const draft = pasteDraftDetail(frame, profile, observation.text);
             if (draft && !isEmptyPasteDraft(draft)) observation.latestDraft = draft;
           }
@@ -804,7 +823,7 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         keys: async keys => {
           if (keys.includes('Enter') && observation.text && !observation.enterAt) {
             observation.enterAt = Date.now();
-            observation.beforeEnter = pasteDraftDetail(await control.surfaceFrame?.(), profile, observation.text);
+            if (profile) observation.beforeEnter = pasteDraftDetail(await control.surfaceFrame?.(), profile, observation.text);
           }
           await control.keys(keys);
         },
@@ -832,9 +851,14 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
       }
       const run = accepted && store.getRun(accepted.id);
       let draft: ReturnType<typeof pasteDraftDetail>;
-      if (terminalId && profile) {
+      let grokDraft: ReturnType<typeof readGrokScreen> | undefined;
+      if (terminalId) {
         const boundId = terminalId;
         await until(async () => {
+          if (!profile) {
+            grokDraft = readGrokScreen(await terminal.screen(boundId, { fresh: true }));
+            return idleGrokScreen(grokDraft) || undefined;
+          }
           draft = pasteDraftDetail(await terminal.surfaceFrame(boundId, { fresh: true }), profile, text);
           return isEmptyPasteDraft(draft) || undefined;
         }, { timeoutMs: run?.state === 'completed' ? 8_000 : 800, intervalMs: 150, describe: () => 'empty terminal composer' }).catch(() => undefined);
@@ -844,13 +868,15 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
       const sentAt = run?.native?.timings?.inputSentAt;
       const detail = {
         state: run?.state, delivery: run?.native?.delivery, code: run?.native?.diagnostic?.code, stage: run?.native?.stage,
+        error: run?.error,
         phase: nativeBackends.status(session.id).phase,
         inputSentMs: sentAt !== undefined && run ? sentAt - Date.parse(run.createdAt) : undefined,
         pasteToEnterMs: observation.pasteAt !== undefined && observation.enterAt !== undefined ? observation.enterAt - observation.pasteAt : undefined,
         draft, beforeEnter: observation.beforeEnter ?? observation.latestDraft,
+        ...(run?.state !== 'completed' ? { grokScreen: observation.grokScreen } : {}),
       };
       checks.push({ name: `${prefix} run completed`, ok: run?.state === 'completed' && sentAt !== undefined, detail });
-      if (profile) checks.push({ name: `${prefix} terminal size at paste`,
+      if (terminalId) checks.push({ name: `${prefix} terminal size at paste`,
         ok: observation.size?.cols === cols && observation.size.rows === rows, detail: observation.size });
       const timeline = (await laneRows(ctx.server, session.id)).rows.filter(row => row.kind === 'user');
       const added = timeline.filter(row => !priorUserKeys.has(row.key));
@@ -860,7 +886,7 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
       checks.push({ name: `${prefix} mock prompt bytes`,
         ...comparePaste(expectedPaste(ctx.spec, text, Boolean(observation.beforeEnter?.chip)), first && auditedPaste(ctx, first.lastUserText, image ? uploadId : undefined)) });
       if (image) checks.push({ name: `${prefix} mock image payload`, ok: requests.some(req => req.hasImage), detail: { requests: requests.length } });
-      checks.push({ name: `${prefix} composer empty`, ok: !profile || isEmptyPasteDraft(draft), detail: draft });
+      checks.push({ name: `${prefix} composer empty`, ok: profile ? isEmptyPasteDraft(draft) : terminalId ? Boolean(grokDraft && idleGrokScreen(grokDraft)) : true, detail: draft ?? grokDraft });
       if (run?.native?.delivery === 'uncertain' || (run && !TERMINAL_RUN_STATES.has(run.state))) {
         remaining = cases.slice(cases.findIndex(item => item.shape === shape) + 1);
         break;
@@ -1221,10 +1247,13 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     async run(ctx) {
       const uploaded = await uploadCompatImage(ctx);
       const checks: Check[] = [];
-      for (const cols of [80, 101]) for (const item of longPasteCases()) {
+      const imageUnavailable = ctx.spec.mockNotApplicable?.['image-attachment'];
+      const cases = longPasteCases().filter(item => !item.image || !imageUnavailable);
+      for (const cols of [80, 101]) for (const item of cases) {
         checks.push(...await pasteChecks(ctx, { cols, rows: 24 }, [item], uploaded.id));
       }
-      return { ok: checks.every(check => check.ok), checks };
+      return { ok: checks.every(check => check.ok), checks,
+        ...(imageUnavailable ? { note: 'Text shapes verified; long-with-image is not applicable: ' + imageUnavailable } : {}) };
     },
   },
 
@@ -1235,7 +1264,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     requires: { mockLlm: true, mockLlmOnly: true },
     async run(ctx) {
       if (!Object.hasOwn(longPasteSurfaces, ctx.spec.id)) {
-        return { ok: true, status: 'not-applicable', note: 'No interactive composer in this delivery path', checks: [] };
+        return { ok: true, status: 'not-applicable', note: 'No structured composer boundary profile for this backend', checks: [] };
       }
       const batches = [80, 101].flatMap(cols => [24, 40].map(rows => {
         const size = { cols, rows };
@@ -1979,6 +2008,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   },
 
   {
+    id: 'healthy-stop',
+    category: 'steer-interrupt',
+    title: 'Healthy CLI confirms stream, tool and child cancellation without runtime retirement',
+    requires: { mockLlm: true, mockLlmOnly: true, capabilities: ['supportsInterrupt'] },
+    run: ctx => runHealthyStops(ctx, waitForRunningWorkers),
+  },
+
+  {
     id: 'stop-always-releases',
     category: 'steer-interrupt',
     title: 'Stop settles an ended turn and a frozen CLI, without replaying its input',
@@ -2006,6 +2043,27 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
       const followup = '[TCK:basic-turn] queued after stop ' + gate;
       const evidence: Array<Record<string, unknown>> = [];
       const record = (event: string, detail: Record<string, unknown>) => evidence.push({ at: Date.now(), event, ...detail });
+      const native = ctx.server.services.nativeBackends;
+      const stages: Array<{ stage: string; startedAt: number; elapsedMs?: number; error?: string }> = [];
+      const measure = async <T>(stage: string, work: () => Promise<T>): Promise<T> => {
+        const timing = { stage, startedAt: Date.now() } as typeof stages[number];
+        stages.push(timing);
+        try { return await work(); }
+        catch (error) { timing.error = isRecord(error) ? String(error.code) : 'failed'; throw error; }
+        finally { timing.elapsedMs = Date.now() - timing.startedAt; record('stage', timing); }
+      };
+      const supportsTargetedStop = native.supportsTargetedStop;
+      const interrupt = native.interrupt;
+      const terminateRuntime = native.terminateRuntime;
+      const endTurn = native.endTurn;
+      native.supportsTargetedStop = target => target.id === session.id
+        ? measure('target', () => supportsTargetedStop.call(native, target)) : supportsTargetedStop.call(native, target);
+      native.interrupt = (id, options) => id === session.id
+        ? measure('soft', () => interrupt.call(native, id, options)) : interrupt.call(native, id, options);
+      native.terminateRuntime = target => target.id === session.id
+        ? measure('shutdown', () => terminateRuntime.call(native, target)) : terminateRuntime.call(native, target);
+      native.endTurn = (id, ...args) => id === session.id
+        ? measure('journal', () => endTurn.call(native, id, ...args)) : endTurn.call(native, id, ...args);
       const { terminal } = ctx.server.services;
       // macOS ignores SIGSTOP for the pane's controlling session leader. A supervisor that
       // holds only stdio lets the real CLI inherit the exact TTY while remaining stoppable.
@@ -2125,7 +2183,8 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
             const pane = await terminal.screen(id, { fresh: true }).catch(() => undefined);
             if (pane) await writeFile(join(ctx.sandbox.stateDir, 'stop-followup-pane.txt'), pane);
           }
-          throw error;
+          record('followup-failed', { error: error instanceof Error ? error.message : String(error) });
+          return store.getRun(queued.id);
         });
         const followupRequests = ctx.mockHub.requests(req => req.lastUserText.includes(followup) && !grokAuxiliaryKind(req));
         // Grok may call the model for metadata or suggestions around an accepted message. The
@@ -2136,12 +2195,21 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
         for (const req of followupRequests) evidence.push({ at: req.receivedAt, event: 'model-followup',
           requestId: req.id, tools: req.toolNames.length, main: followups.includes(req) });
         const interruptedAt = stopped.native?.timings?.interruptedAt;
+        const stopTimeline = await laneRows(ctx.server, session.id);
+        const forcedStatus = stopTimeline.rows.filter(row => row.kind === 'status' && row.event.nativeTurnId === stopped.native?.nativeTurnId);
+        const describesScope = (text: string) => text.includes('background tasks') && text.includes('subagents');
         const checks: Check[] = [
           endCheck,
+          { name: 'forced stop records its background-task and subagent scope in the Run and timeline',
+            ok: describesScope(stopped.native?.diagnostic?.message ?? '')
+              && forcedStatus.some(row => row.kind === 'status' && describesScope(row.text + ' ' + (row.detail ?? ''))),
+            detail: { diagnostic: stopped.native?.diagnostic?.message, timeline: forcedStatus } },
           { name: 'the frozen runtime exited and the run was forcibly interrupted within the stop window', ok: accepted.statusCode === 202
             && exited && stopElapsedMs <= limit && stopped.state === 'interrupted' && receipt.state === 'stopped'
             && stopped.native?.diagnostic?.code === 'NATIVE_STOP_FORCED',
-            detail: { exited, state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code, stopElapsedMs, limit } },
+            detail: { exited, state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
+              error: readStopReceipt(store, session.id, request)?.error, stopElapsedMs, limit,
+              lockMs: stages[0] ? stages[0].startedAt - stopRequestedAt : undefined, stages } },
           { name: 'the queued message waited for stop and completed on the resumed runtime', ok: whileStopping && finished.state === 'completed'
             && Boolean(originalNativeSessionId) && store.getSession(session.id).nativeSessionId === originalNativeSessionId
             && followups.length === 1 && interruptedAt !== undefined && followups[0].receivedAt >= interruptedAt,
@@ -2153,6 +2221,10 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
         ];
         return { ok: checks.every(check => check.ok), checks };
       } finally {
+        native.supportsTargetedStop = supportsTargetedStop;
+        native.interrupt = interrupt;
+        native.terminateRuntime = terminateRuntime;
+        native.endTurn = endTurn;
         if (!exited) for (const pid of suspended) try { process.kill(pid, 'SIGCONT'); } catch { /* stopped process already exited */ }
         ctx.mockHub.gates.release(gate);
         unobserve();
@@ -2186,14 +2258,9 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
         ctx.mockHub.gates.release('interrupt-during-tool');
       }
       await ctx.waitForObserved(run1.id);
-      const shellMarker = ctx.spec.id === 'claude' || ctx.spec.id === 'traex';
-      if (shellMarker) {
-        await until(() => existsSync(join(ctx.sandbox.projectDir, 'tck-tool-ready')), {
-          timeoutMs: ctx.timeoutMs, describe: () => 'Bash fixture to start',
-        });
-      } else {
-        await sleep(800);
-      }
+      await until(() => existsSync(join(ctx.sandbox.projectDir, 'tck-tool-ready')), {
+        timeoutMs: ctx.timeoutMs, describe: () => 'Bash fixture to start',
+      });
       try {
         await ctx.server.call(
           'POST',
@@ -2201,14 +2268,15 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
           ctx.buildStopRequest(session.id),
         );
       } finally {
-        if (shellMarker) await writeFile(join(ctx.sandbox.projectDir, 'tck-tool-release'), '');
+        await writeFile(join(ctx.sandbox.projectDir, 'tck-tool-release'), '');
       }
       const done1 = await ctx.waitForRun(run1.id);
       await ctx.waitForPhase(session.id, ['idle', 'offline']);
       const run2 = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-tool-interrupt');
 
       const checks: Check[] = [
-        { name: 'tool turn entered interrupted/cancelled state', ok: INTERRUPTED_RUN_STATES.has(done1.state), detail: done1.state },
+        { name: 'tool turn reached its protocol end after stopping', ok: INTERRUPTED_RUN_STATES.has(done1.state) || done1.state === 'completed', detail: done1.state },
+        { name: 'tool stop was confirmed without ending the CLI', ok: done1.native?.diagnostic?.code !== 'NATIVE_STOP_FORCED', detail: done1.native?.diagnostic?.code },
         { name: 'follow-up turn completed cleanly', ok: run2.state === 'completed', detail: run2.state },
       ];
       return { ok: checks.every(c => c.ok), checks };
@@ -3227,6 +3295,8 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       return { ok: checks.every(c => c.ok), checks };
     },
   },
+
+  zeroOutputDisconnect,
 
   {
     id: 'stream-disconnect',

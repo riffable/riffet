@@ -94,7 +94,8 @@ async function readLaunch(hub: Hub, sessionId: string): Promise<Launch | undefin
   }
 }
 
-export const normalizePrompt = (text: string) => text.replace(/\r\n?/g, '\n').trimEnd();
+// Grok's terminal composer expands each pasted tab to four spaces, including folded pastes.
+export const normalizePrompt = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
 
 export function notify(hub: Hub, sessionId: string): void {
   for (const wake of [...(hub.watchers.get(sessionId) ?? [])]) wake();

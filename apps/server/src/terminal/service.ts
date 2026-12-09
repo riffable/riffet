@@ -15,7 +15,7 @@ import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { sendKeysLines, tmuxTooOld, TMUX_MIN_VERSION } from './control.js';
 import { invalidateTmuxProbe, parseTmuxVersion, tmuxExecutable, tmuxInstallCommand } from './tmux-bin.js';
 import { resolveTerminalAppearance, sameTerminalAppearance, terminalColorFgBg } from './appearance.js';
-import { claimTmuxServerCommands } from './orphans.js';
+import { claimTmuxServerCommands, processExists } from './orphans.js';
 import { launchArgAccepted, tmuxArgument } from './launch-args.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { PaneInspector } from './pane-inspection.js';
@@ -1039,6 +1039,7 @@ export class TerminalService {
     }
     const deadline = Date.now() + SERVER_BUDGET.nativeStopProcessExitMs;
     while (Date.now() < deadline) {
+      if (!pids.some(processExists)) return;
       const remaining = await exec('ps', ['-o', 'stat=', '-p', pids.join(',')], { timeout: Math.max(1, deadline - Date.now()) })
         .then(result => result.stdout, error => {
           if (error instanceof ExecError && error.code === 1) return error.stdout;

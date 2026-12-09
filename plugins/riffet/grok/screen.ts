@@ -2,7 +2,7 @@ import { redactSensitiveText, stripTerminalSequences } from '@riffet/plugin-api/
 
 /** What a Grok Build pane shows (docs/GROK.md §2 "TUI"), read from its plain text. */
 export interface GrokScreen {
-  /** The framed composer (`│ ❯ …`) and the footer's shortcuts hint are both on screen. */
+  /** The framed composer and its footer are both on screen. Narrow panes omit the shortcuts hint. */
   ready: boolean;
   /** The text after the prompt glyph of the composer; undefined without a composer. */
   draft?: string;
@@ -29,7 +29,7 @@ export function readGrokScreen(raw: string | undefined): GrokScreen {
   for (const line of lines) {
     const composer = COMPOSER.exec(line);
     if (composer) draft = composer[1]!.trim();
-    if (line.includes('Ctrl+x:shortcuts')) footer = true;
+    if (line.includes('Ctrl+x:shortcuts') || /\bEnter:send\b/.test(line)) footer = true;
     if (line.includes('Ctrl+c:cancel') || /\[stop\]\s*$/.test(line)) busy = true;
     if (/^\s*┃\s+›/.test(line)) approval = true;
     if (line.includes('▾ Queued')) queued = true;

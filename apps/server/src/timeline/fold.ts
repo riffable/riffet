@@ -10,7 +10,7 @@ import { DRAFT_KIND, META_PREFIX, TOMBSTONE_KIND, type Journal, type JournalRow 
 import { fitRow, type BlobWriter } from './budget.js';
 import {
   accumulateTurn,
-  boundRunFailures,
+  boundRunMessages,
   buildTurnOutlines,
   eventsWithTurnFailures,
   identityOfPos,
@@ -50,7 +50,7 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
  */
 
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
-export const FOLD_VERSION = 23;
+export const FOLD_VERSION = 24;
 const READ_BATCH = 2000;
 const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
@@ -168,12 +168,14 @@ export class LaneFold {
     const previous = this.runs;
     this.runs = runs;
     const previousFailures = this.runFailures;
-    this.runFailures = boundRunFailures(this.runs, this.chat?.nativeSessionId);
+    this.runFailures = boundRunMessages(this.runs, this.chat?.nativeSessionId);
     const failureChanges = [...new Set([...previousFailures.keys(), ...this.runFailures.keys()])]
       .filter(turnId => previousFailures.get(turnId) !== this.runFailures.get(turnId));
     if (failureChanges.length) this.reproject = true;
     let target = opening ? Number.POSITIVE_INFINITY : this.earliestFrozenFailure(failureChanges);
     for (const id of changed) {
+      if (this.runsById(id)?.native?.diagnostic?.code === 'NATIVE_STOP_FORCED'
+        || previous.find(run => run.id === id)?.native?.diagnostic?.code === 'NATIVE_STOP_FORCED') this.reproject = true;
       if (!this.seed.echoedRuns.has(id) && !this.seed.seenRunIds.has(id)) continue;
       const run = this.runsById(id) ?? previous.find(candidate => candidate.id === id);
       const state = run ? this.ctx.tables.rowState(this.sessionId, this.lane, `user:${run.commandId || run.id}`) : undefined;
@@ -692,7 +694,8 @@ export class LaneFold {
 
   private project(): void {
     const events = this.reproject || this.fresh.length
-      ? eventsWithTurnFailures(this.sessionId, this.windowStart, this.events, this.turnMetas, this.runFailures)
+      ? eventsWithTurnFailures(this.sessionId, this.windowStart, this.events, this.turnMetas, this.runFailures,
+        boundRunMessages(this.runs, this.chat?.nativeSessionId, 'forced-stop'))
       : this.events;
     if (this.reproject || events !== this.events) {
       const old = new Map(this.projected.map(event => [event.projectionKey, event]));

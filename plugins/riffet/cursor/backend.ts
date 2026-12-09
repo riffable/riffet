@@ -720,7 +720,7 @@ export class CursorBackend implements AgentBackend {
         if (!proven || !unchanged) host.transcript.wake(session.id);
         return proven === true && unchanged;
       } : undefined;
-    await native.deliver(session, deliveredText, fence, proveFallback);
+    await native.deliver(session, deliveredText, fence, proveFallback, request.runId);
     // The echo in the store can be a whole answer away; the CLI taking the prompt is not.
     const chatId = port.getSession(session.id).nativeSessionId;
     if (seeded) {

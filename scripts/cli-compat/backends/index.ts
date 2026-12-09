@@ -29,9 +29,11 @@ export function isBuiltinBackendId(id: string): id is BuiltinCliBackendId {
 
 const grokPlugin = createExternalPluginBackendSpec('riffet.grok', {
   label: 'Grok Build', command: 'grok', protocol: 'anthropic-messages', requiresPlugin: 'riffet.grok', supportsRestartTakeover: true,
+  toolMap: { read: 'Read', write: 'Write', bash: 'Shell', subagent: 'Task', subagentType: 'generalPurpose', argProfile: 'generic' },
 });
 const grok: BackendCompatSpec = {
   ...grokPlugin,
+  pasteNormalization: { tabs: { spaces: 4 } },
   extraEnv({ sandbox, live }): Record<string, string> {
     // Unified Grok also discovers skills and sessions in the user's other CLI homes.
     return live ? {} : { HOME: sandbox.cliHome };

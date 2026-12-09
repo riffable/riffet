@@ -271,7 +271,7 @@ export async function owned(runtime: Runtime): Promise<number> {
     args: runtime.launch.args,
     launchMarker: runtime.launch.marker,
   });
-  if (pids === undefined) throw new Error('Antigravity terminal could not be inspected');
+  if (pids === undefined) throw runtime.host.error('CLI_BUSY', 'Antigravity terminal could not be inspected yet', 409);
   if (pids.length !== 1) {
     runtime.ownershipMisses = (runtime.ownershipMisses ?? 0) + 1;
     throw new AgyOwnershipError('Antigravity terminal ownership could not be verified');
@@ -287,7 +287,9 @@ export async function verifyOwnership(host: AgentHost, runtime: Runtime): Promis
     try {
       return await owned(runtime);
     } catch (error) {
-      if (!(error instanceof AgyOwnershipError)) throw error;
+      const unknown = (error as { code?: unknown }).code === 'CLI_BUSY';
+      if (!(error instanceof AgyOwnershipError) && !unknown) throw error;
+      if (unknown && attempt >= OWNERSHIP_MISSES) throw error;
       if (attempt >= OWNERSHIP_MISSES) throw host.error('AGY_TERMINAL_UNVERIFIED', OWNERSHIP_FAILED, 409);
       await delay(500);
     }

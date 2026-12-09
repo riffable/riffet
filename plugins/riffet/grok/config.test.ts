@@ -75,12 +75,15 @@ describe('grok config.toml', () => {
 
 describe('grok screen', () => {
   const idle = '  ╭──╮\n  │ ❯                      │\n  ╰── claude-opus-5-5 ─╯\n\n  Shift+Tab:mode  │  Ctrl+x:shortcuts      [unified]';
-  it('reads ready, busy and approval screens', () => {
+  it('reads ready, busy and approval screens', async () => {
     expect(idleScreen(readGrokScreen(idle))).toBe(true);
     const busy = '   ⠹ Waiting for response… 1.4s   1.4s [stop]\n  │ ❯          │\n  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts';
     expect(readGrokScreen(busy)).toMatchObject({ ready: true, busy: true });
     expect(idleScreen(readGrokScreen(busy))).toBe(false);
     expect(readGrokScreen(`┃  ›  Allow Edit to a.txt?\n${idle}`).approval).toBe(true);
     expect(readGrokScreen(idle.replace('❯  ', '❯ hello')).draft).toBe('hello');
+    const narrow = await readFile(new URL('./fixtures/screens/2.0.15/pasted-composer.txt', import.meta.url), 'utf8');
+    expect(readGrokScreen(narrow).ready).toBe(true);
+    expect(idleScreen(readGrokScreen(narrow))).toBe(false);
   });
 });

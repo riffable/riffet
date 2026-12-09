@@ -88,6 +88,16 @@ function listen(service: NativeBackendService) {
 }
 
 describe('NativeBackendService provider watch lifecycle', () => {
+  it('checks the actor target again before a session-scoped stop writes', async () => {
+    const { service, driver } = harness('dsh');
+    driver.interrupt = vi.fn(async (_host, _session, _profile, options) => { options?.beforeWrite?.(); });
+    let checks = 0;
+    await expect(service.interrupt('session', { checkTarget: () => {
+      if (++checks === 2) throw new Error('lease changed');
+    } })).rejects.toThrow('lease changed');
+    expect(checks).toBe(2);
+    expect(driver.interrupt).toHaveBeenCalledTimes(1);
+  });
   it.each(['CLI_BUSY', 'CLI_INTERACTION_REQUIRED', 'CLAUDE_UNAVAILABLE'])('keeps a deferred open out of failed state (%s)', async code => {
     const h = harness();
     const open = vi.spyOn(h.driver, 'openOrResume').mockRejectedValue(new AppError(code, 'Cannot open yet', 409));

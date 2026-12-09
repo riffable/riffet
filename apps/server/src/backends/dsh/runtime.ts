@@ -256,7 +256,11 @@ export class DshProfileRuntime {
 
   /** The status DSH reported; its background jobs are summarized from the journal (`NativeBackendService`). */
   status(session: Session): NativeStatus {
-    return this.byWorkbenchId.get(session.id)?.status ?? { phase: 'offline' };
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state) return { phase: 'offline' };
+    return { ...state.status, ...(state.activeTurn !== undefined ? { activeTurn: {
+      nativeSessionId: state.nativeSessionId, turnId: `turn-${state.activeTurn}`,
+    } } : {}) };
   }
 
   /**

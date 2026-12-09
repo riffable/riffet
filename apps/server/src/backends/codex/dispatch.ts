@@ -543,7 +543,7 @@ export class CodexDispatch {
     pending.reject(new Error('The native command receipt is unconfirmed.'));
   }
 
-  async interrupt(targetTurnId?: string, targetThreadId = this.ctx.threadId(), beforeWrite?: () => void): Promise<void> {
+  async interrupt(targetTurnId?: string, targetThreadId = this.ctx.threadId(), beforeWrite?: () => void, onAccepted?: (target: NativeTurnTarget) => void): Promise<void> {
     this.ctx.connection.assertWritable();
     const runs = this.ctx.host.listRuns?.(this.ctx.sessionId);
     const unresolved = (run: Run) => run.native && !run.native.nativeTurnId
@@ -582,13 +582,14 @@ export class CodexDispatch {
     const timeout = setTimeout(() => {
       release();
       rejectTimeout(new Error(`${this.ctx.flavor.label} acknowledged interruption but did not confirm the turn stopped.`));
-    }, 15_000);
+    }, SERVER_BUDGET.nativeStopDriverConfirmMs);
     timeout.unref();
     const sendInterrupt = async () => {
       while (!ended) {
         beforeWrite?.();
         try {
           await this.ctx.connection.requireTransport().request('turn/interrupt', { threadId: targetThreadId, turnId });
+          onAccepted?.({ nativeSessionId: targetThreadId, turnId });
           return await completed;
         } catch (error) {
           // turn/start can acknowledge a turn before App Server makes it interruptible.

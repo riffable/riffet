@@ -4,6 +4,8 @@ import type { CursorPort } from '../host-port.js';
 import { cursorLiveChain, cursorLiveOpen, cursorLiveRun, cursorLiveTurnIs, type CursorLive, type CursorLiveStep } from './live.js';
 import type { Transcript } from './transcript.js';
 import type { NativeTurnObserver } from './turn-observer.js';
+import { restoredDraftMatches } from './input-delivery.js';
+import type { CursorSurface } from './screen.js';
 import type { Watch } from './watch.js';
 
 /** The phase of each watched conversation goes through its tracker; the pane and transcript are its evidence. */
@@ -16,7 +18,7 @@ export const cursorTurns = new KeyedTurnTrackers<object>();
 const ANSWERED_SETTLE_MS = 3_000;
 
 /** An idle pane with a painted footer, as one status pass read it. */
-export interface IdlePane { terminalId: string; epoch: number; error?: string; outcomeKnown: boolean }
+export interface IdlePane { terminalId: string; epoch: number; error?: string; outcomeKnown: boolean; restoredInput?: Watch['submittedInput']; brokenStep?: CursorLiveStep; paneError?: string }
 
 /** The id the store files a live step's turn under: the re-sent request once the store holds the prompt under it (T7). */
 export function liveStoreTurn(step: CursorLiveStep, chat: { turnId(): string | undefined } | undefined): string {
@@ -100,6 +102,23 @@ export class CursorTurnEvidence {
     return !stopped || cursorLiveRun(stopped) !== cursorLiveRun(step.step);
   }
 
+  /** A request that produced no output and returned its leased input is a failed provider turn. */
+  restoredBeforeOutput(watch: Watch, session: AgentSessionView, terminal: { id: string; epoch: number; ownerId?: string },
+    surface: CursorSurface | undefined, step: CursorLiveStep | undefined): boolean {
+    const input = watch.submittedInput;
+    if (!input || !surface || !step?.turnEnds || step.broken === undefined || step.ended !== undefined
+      || step.parts.length || step.firstDeltaAt !== undefined || !step.step.endsWith(':0')
+      || input.terminalId !== terminal.id || input.epoch !== terminal.epoch || terminal.ownerId || session.terminalHold
+      || session.state === 'cancelling' || input.nativeSessionId !== session.nativeSessionId || step.prompt !== input.text
+      || !restoredDraftMatches(surface, input.text, true)) return false;
+    const turnId = liveStoreTurn(step, watch.chat);
+    const active = this.deps.observer()?.activeTurn(session);
+    if (!turnId || !cursorLiveTurnIs(step, turnId) || active && !cursorLiveTurnIs(step, active.turnId)) return false;
+    const owner = this.deps.port.runsOfTurn(session.id, input.nativeSessionId, turnId).find(run => run.id === input.runId && !run.intent);
+    return !!owner && owner.delivery === 'observed' && owner.state === 'running'
+      && (watch.chat?.turnId() !== turnId || !watch.chat.answered());
+  }
+
   observeSettledTurn(watch: Watch, session: AgentSessionView, idlePane: IdlePane | undefined, activeTurnId: string | undefined): void {
     const answered = this.deps.observer()?.answered;
     if (!answered) return;
@@ -109,6 +128,23 @@ export class CursorTurnEvidence {
     // Layer 1 (docs/TURN-LIFECYCLE.md §4.6): the stream of the turn the store has reached says whether it is over.
     const live = session.nativeSessionId ? this.deps.live?.read(session.nativeSessionId) : undefined;
     const protocol = this.protocolTurn(chat, live);
+    if (idlePane?.restoredInput && idlePane.brokenStep && idlePane.error && chat && rootId && turnId) {
+      const input = idlePane.restoredInput;
+      const broken = idlePane.brokenStep;
+      const failedTurnId = liveStoreTurn(broken, chat);
+      answered(session, { nativeSessionId: input.nativeSessionId, rootId, turnId: failedTurnId, error: idlePane.error }, () => {
+        const current = this.deps.live?.read(input.nativeSessionId);
+        const terminal = this.deps.port.findTerminal(input.terminalId);
+        const currentSession = this.deps.port.getSession(session.id);
+        const active = this.deps.observer()?.activeTurn(currentSession);
+        return !currentSession.terminalHold && currentSession.state !== 'cancelling' && !watch.closed && watch.submittedInput === input && watch.chat === chat && chat.rootId === rootId
+          && chat.turnId() === turnId && (turnId !== failedTurnId || !chat.answered()) && current?.step === broken.step && current.broken === broken.broken
+          && current.ended === undefined && current.firstDeltaAt === undefined && current.prompt === input.text && !current.parts.length && (!active || cursorLiveTurnIs(current, active.turnId))
+          && terminal?.epoch === input.epoch && !terminal.ownerId
+          && this.stillBound(session.id, input.nativeSessionId, input.terminalId, input.epoch, true);
+      });
+      return;
+    }
     if (protocol?.ended !== undefined && !idlePane?.error) {
       watch.idleTurn = undefined;
       this.settleEndedTurn(watch, session, protocol, activeTurnId);

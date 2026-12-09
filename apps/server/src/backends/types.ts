@@ -36,6 +36,8 @@ export interface NativeInterruptOptions {
   expectedStop?: NativeStopRequest;
   /** Save confirmed evidence before attempting the Journal write. */
   onConfirmed?: (outcome: NativeInterruptOutcome) => void;
+  /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
+  onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void;
   /** Check additional evidence from the driver's live status before it writes. */
   checkTarget?: (status: NativeStatus, allowEnded: boolean) => void;
   /** Invalidates a soft attempt before another key or protocol stop can be written. */

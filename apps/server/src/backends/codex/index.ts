@@ -530,7 +530,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     this.runtimes.get(session.id)?.requestInterrupt();
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: () => void }): Promise<void> {
+  async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {
     if (!session.nativeSessionId) return;
     await host.withSessionLock(session.id, async () => {
       profile = this.activeProfile(host, host.getSession(session.id), profile);
@@ -544,7 +544,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       if (expected && (runtime.nativeSessionId !== expected.nativeSessionId || runtime.activeTurnId !== expected.turnId)) {
         throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
       }
-      await runtime.interrupt(expected?.turnId, expected?.nativeSessionId, expected?.turnId ? options?.beforeWrite : undefined);
+      await runtime.interrupt(expected?.turnId, expected?.nativeSessionId, options?.beforeWrite, options?.onAccepted);
     });
   }
 

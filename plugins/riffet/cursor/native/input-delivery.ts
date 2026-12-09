@@ -166,8 +166,20 @@ export async function leaveSubview(control: AgentTerminalControl, read: ReadCont
 }
 
 /** Cursor folds filenames and text at the pane width. Require the complete visible input. */
-export function restoredDraftMatches(surface: CursorSurface, submitted: string): boolean {
-  return restoredDraftPrefix(surface, submitted) === submitted.trim().length;
+export function restoredDraftMatches(surface: CursorSurface, submitted: string, leased = false): boolean {
+  return restoredDraftPrefix(surface, submitted) === submitted.trim().length
+    || leased && restoredCollapsedDraft(surface, submitted);
+}
+
+/** An opaque token is only usable with the caller's empty-composer write lease. */
+function restoredCollapsedDraft(surface: CursorSurface, submitted: string): boolean {
+  const { reading, state, controls } = surface;
+  if (state.phase !== 'idle' || !state.footer || reading.keyboard !== 'main_composer'
+    || reading.zones.overlay || controls.followUps || surface.feedback || surface.login || reading.draft !== 'foreignDraft') return false;
+  const token = /^\[Pasted text #\d+\s+\+?(\d+)\s+(lines?|chars?)\]$/i.exec(reading.draftText?.trim() ?? '');
+  if (!token) return false;
+  const count = token[2]!.toLowerCase().startsWith('line') ? submitted.replace(/\r\n/g, '\n').split('\n').length : submitted.length;
+  return Number(token[1]) === count;
 }
 
 function restoredDraftPrefix(surface: CursorSurface, submitted: string): number | undefined {
@@ -188,8 +200,11 @@ function restoredDraftPrefix(surface: CursorSurface, submitted: string): number 
 
 /** A multi-line paste may take more than one edit. Each next edit needs a shorter prefix of the owned draft. */
 export async function clearRestoredDraft(control: AgentTerminalControl, read: ReadControlSurface, initial: CursorSurface,
-  submitted: string, beforeWrite: () => void): Promise<boolean> {
-  if (!restoredDraftMatches(initial, submitted)) return false;
+  submitted: string, beforeWrite: () => void, leased = false): Promise<boolean> {
+  if (!restoredDraftMatches(initial, submitted, leased)) return false;
+  if (leased && restoredCollapsedDraft(initial, submitted)) {
+    return clearComposerInput(control, read, initial, beforeWrite);
+  }
   let surface = initial;
   let previous = submitted.trim().length + 1;
   for (let remaining = initial.barLines?.length ?? 1; remaining > 0; remaining--) {

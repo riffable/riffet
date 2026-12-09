@@ -319,6 +319,87 @@ it('uses the restored prompt to assign a pane error that appeared before the sto
   }
 });
 
+it.each([true, false])('fails a zero-output broken request only with its restored empty-composer lease (clears: %s)', async clears => {
+  const input = ['Sample request', ...Array.from({ length: 136 }, (_, i) => 'Synthetic row ' + i)].join('\n');
+  const restored = idleScreen.replace('Add a follow-up', '[Pasted text #1 +137 lines]');
+  const session = fakeSession();
+  const terminal = terminalRecord('terminal-1');
+  const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminal], screen: restored });
+  let step: CursorLiveStep = { turn: 'failed-request', at: '', prompt: input, step: 'failed-request:0', sealed: true,
+    parts: [], turnEnds: true, broken: 1200 };
+  const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', live: { read: () => step } as never });
+  services.push(service);
+  const watch = new Watch(session.id);
+  const chat = new Transcript(session.nativeSessionId!, '/tmp/riffet-test-unused/store.db', session.id);
+  chat.status = 'ok'; chat.rootId = 'root';
+  chat.events = [{ type: 'user_message', nativeId: 'prompt', sessionId: session.id, sequence: 1, data: {}, createdAt: '' }];
+  vi.spyOn(chat, 'turnId').mockReturnValue('failed-request');
+  vi.spyOn(chat, 'answered').mockReturnValue(false);
+  vi.spyOn(chat, 'awaitingReply').mockReturnValue(true);
+  watch.chat = chat;
+  host.runRefs.push({ ...sentRun, delivery: 'observed', nativeSessionId: session.nativeSessionId,
+    nativeTurnId: 'failed-request', renderedText: input });
+  const answered = vi.fn<(_session: AgentSessionView, answer: SettledCursorTurn, stillIdle: () => boolean) => void>();
+  let active: NativeStatus['activeTurn'];
+  service.useTurnObserver({ answered, activeTurn: () => active, offline: vi.fn() });
+  const poll = () => (service as unknown as { updateStatus(watch: Watch, session: AgentSessionView): Promise<void> }).updateStatus(watch, session);
+  try {
+    // Same line count without the empty-composer lease gives no attribution.
+    await poll();
+    expect(answered).not.toHaveBeenCalled();
+    watch.submittedInput = { runId: sentRun.id, terminalId: terminal.id, epoch: terminal.epoch,
+      nativeSessionId: session.nativeSessionId!, text: input };
+    // A later turn, a taken terminal or any output invalidates the proof.
+    active = { nativeSessionId: session.nativeSessionId!, turnId: 'other-request' };
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    active = undefined;
+    terminal.epoch += 1;
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    terminal.epoch -= 1;
+    step = { ...step, parts: [{ type: 'text', text: 'partial answer' }] };
+    await poll(); expect(answered).not.toHaveBeenCalled();
+    step = { ...step, parts: [] };
+    await poll();
+    expect(answered).toHaveBeenCalledTimes(1);
+    const answer = answered.mock.lastCall!;
+    expect(answer[1]).toMatchObject({ turnId: 'failed-request', error: expect.stringContaining('before producing any output') });
+    expect(answer[2]()).toBe(true);
+    expect(watch.status.phase).toBe('idle');
+    step = { ...step, ended: 1300 };
+    expect(answer[2]()).toBe(false);
+    step = { ...step, ended: undefined };
+    Object.assign(host.runRefs[0]!, { state: 'failed', delivery: 'failed', stage: 'provider_failed' });
+    const keys = vi.fn(async () => { if (clears) host.screen = idleScreen; });
+    host.control = { screen: async () => typeof host.screen === 'string' ? host.screen : undefined, keys, paste: vi.fn() };
+    await poll();
+    expect(keys).toHaveBeenCalledWith(['C-u']);
+    await poll();
+    expect(watch.status.phase).toBe('idle');
+    expect(watch.status.activeTurn).toBeUndefined();
+    if (clears) expect(watch.paneDispatch?.hold).toBeNull();
+    else {
+      expect(watch.status.requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
+      expect(watch.paneDispatch?.hold).toBe('attention');
+      const attempts = keys.mock.calls.length;
+      await poll();
+      expect(keys).toHaveBeenCalledTimes(attempts);
+    }
+    // The 60-second unknown outcome must become idle without being upgraded to completed.
+    Object.assign(host.runRefs[0]!, { state: 'interrupted', delivery: 'cancelled', stage: 'turn_outcome_unknown' });
+    watch.submittedInput = undefined;
+    watch.failedDraftBlocked = undefined;
+    host.screen = idleScreen;
+    answered.mockClear();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const future = Date.now() + 10_000;
+    await poll();
+    vi.setSystemTime(future);
+    await poll();
+    expect(watch.status.phase).toBe('idle');
+    expect(answered).not.toHaveBeenCalled();
+  } finally { watch.close(); vi.useRealTimers(); }
+});
+
 // docs/TURN-LIFECYCLE.md §4.6: the tap's stream says when the turn the store names is over. The pane decides
 // nothing while it is open, and only stands in again once it broke without an end.
 it('lets the protocol stream settle a turn the tap follows, whatever the pane shows', async () => {

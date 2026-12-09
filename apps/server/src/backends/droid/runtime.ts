@@ -225,13 +225,15 @@ export class DroidRuntime {
     }
   }
 
-  async interrupt(session: Session): Promise<void> {
+  async interrupt(session: Session, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {
     const state = this.conversations.get(session.id);
     const proc = state?.proc;
     if (!state || !proc || proc.exited) return;
+    const turnId = state.activeTurn;
     for (const pending of state.pending.splice(0)) pending.resolve(cancelResult(pending));
     try {
       await proc.rpc.request('droid.interrupt_session', {}, { timeoutMs: 10_000 });
+      if (turnId && state.nativeSessionId) onAccepted?.({ nativeSessionId: state.nativeSessionId, turnId });
     } catch (error) {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', `Droid did not confirm that the turn stopped (${errorMessage(error)}).`, 503);
     }
@@ -708,6 +710,10 @@ export class DroidRuntime {
     const startupError = phase === 'offline' ? state.startupError : undefined;
     return withActivity({
       phase,
+      ...(state.activeTurn && state.nativeSessionId ? { activeTurn: {
+        nativeSessionId: state.nativeSessionId, turnId: state.activeTurn,
+        ...(state.turns.get(state.activeTurn)?.runId ? { ownerRunId: state.turns.get(state.activeTurn)!.runId } : {}),
+      } } : {}),
       ...(session.model ?? str(state.profile.config.defaultModel) ? { model: session.model ?? str(state.profile.config.defaultModel) } : {}),
       approval,
       permission: approval,

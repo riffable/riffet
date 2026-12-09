@@ -223,8 +223,8 @@ export class PiBackendAdapter implements NativeBackendDriver {
     });
   }
 
-  async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { beforeWrite?: () => void }): Promise<void> {
-    await getPiRuntime(host, this.stateDir).interrupt(session, options?.beforeWrite);
+  async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {
+    await getPiRuntime(host, this.stateDir).interrupt(session, options?.beforeWrite, options?.onAccepted);
   }
 
   async respond(host: NativeBackendHost): Promise<NativeInteractionResult> {

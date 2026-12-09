@@ -1,0 +1,12 @@
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Z123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123a   │
+  │   bcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ ▃ │
+  │   123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123ab █ │
+  │   cXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ1 █ │
+  │   23abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abc █ │
+  │   XYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ12 █ │
+  │   3abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcXYZ123abcX █ │
+  │   YZ123abcXYZ123abcXYZ123a LONG_PASTE_END                              █ │
+  ╰──────────────────────────────────────────── claude-mock-4 · auto-review ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode                [unified]

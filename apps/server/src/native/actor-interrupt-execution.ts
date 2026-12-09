@@ -286,7 +286,7 @@ function settleBeforeJournalRecovery(deps: ActorControlDeps, targets: Map<string
   }
 }
 
-function withinStopStage<T>(work: Promise<T>, budgetMs: number): Promise<T> {
+export function withinStopStage<T>(work: Promise<T>, budgetMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([work, new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(runStopUnconfirmed()), budgetMs);
@@ -383,6 +383,9 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     };
   };
   const controller = new AbortController();
+  const runtimeStartedAt = now();
+  const runtimeElapsed = () => deps.clock?.elapsedSince(runtimeStartedAt) ?? now() - runtimeStartedAt;
+  let stopAccepted = false;
   const bounded = mayRelease || plainStreamedStop;
   const saveJournal = (write: Promise<void>) => bounded && !submit ? withinStopStage(write, SERVER_BUDGET.nativeStopJournalMs) : write;
   const currentEnd = () => fallbackTurnId && deps.native.turnEndEvents?.(sessionId, [fallbackTurnId]).find(event =>
@@ -414,7 +417,7 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     }
     const method = session.terminalHold ? 'released_to_terminal' : 'forced';
     const detail = method === 'forced'
-      ? 'The CLI did not confirm the stop. Riffet ended its process and any work running inside it.'
+      ? 'The CLI did not confirm the stop. Riffet ended its process, including its background tasks and subagents.'
       : 'The conversation is open in your terminal. Riffet stopped tracking this run. Stop the CLI from that terminal.';
     if (method === 'forced') {
       // An already injected steer belongs to the retiring CLI even if the request named
@@ -423,7 +426,8 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
         const input = deps.store.getRun(id).native;
         if (input?.intent && input.nativeSessionId === session.nativeSessionId) targets.set(id, delivery);
       }
-      await deps.native.terminateRuntime!(session);
+      await withinStopStage(deps.native.terminateRuntime!(session),
+        Math.max(0, Math.min(SERVER_BUDGET.nativeStopShutdownMs, SERVER_BUDGET.nativeStopRuntimeMs - runtimeElapsed())));
     }
     const settled = deps.store.transaction(() => {
       const settled = settleInterrupted(deps, targets, {}, { message: detail, code: method === 'forced' ? 'NATIVE_STOP_FORCED' : 'SESSION_IN_TERMINAL' });
@@ -437,6 +441,10 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
   const softStop = () => deps.adapter.stopTurn(session, {
     clearPrompt: Boolean(submit) && !pendingSteer(), hasTargets: targets.size > 0,
     ...(bounded ? { signal: controller.signal } : {}),
+    ...(bounded ? { onAccepted: (accepted: { nativeSessionId: string; turnId: string }) => {
+      if (!controller.signal.aborted && runtimeElapsed() <= SERVER_BUDGET.nativeSoftStopMs && accepted.nativeSessionId === target.nativeSessionId
+        && accepted.turnId === fallbackTurnId) stopAccepted = true;
+    } } : {}),
     ...(onConfirmed ? { onConfirmed: (confirmed: NativeInterruptOutcome) => {
       if (!controller.signal.aborted) onConfirmed(stopEvidence(confirmed));
     } } : {}),
@@ -450,7 +458,18 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
       || terminal && deps.store.findTerminal(terminal.id)?.state === 'exited' && !session.nativeRuntime;
   };
   const confirmSoftStop = async (): Promise<NativeInterruptOutcome | void> => {
-    const outcome = await softStop();
+    let outcome: NativeInterruptOutcome | void;
+    for (;;) {
+      try { outcome = await softStop(); break; }
+      catch (error) {
+        const retryable = error instanceof AppError && (error.code === 'CLI_BUSY'
+          || (error.details as { stopNotWritten?: boolean } | undefined)?.stopNotWritten === true);
+        if (!bounded || stopAccepted || !retryable || controller.signal.aborted) throw error;
+        if (knownEnded() || currentEnd() || idleOrExited()) return;
+        if (!ownedStopTarget(deps, sessionId, target, runId)) throw error;
+        await new Promise(resolve => setTimeout(resolve, SERVER_BUDGET.backgroundBusyRetryMs));
+      }
+    }
     if (outcome) return outcome;
     // Some transports acknowledge the command separately from the end of the turn.
     while (!controller.signal.aborted && !knownEnded() && !currentEnd() && !idleOrExited()) {
@@ -470,7 +489,7 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
       const startedAt = now();
       const check = () => {
         const elapsed = deps.clock?.elapsedSince(startedAt) ?? now() - startedAt;
-        const remaining = SERVER_BUDGET.nativeSoftStopMs - elapsed;
+        const remaining = (stopAccepted ? SERVER_BUDGET.nativeSoftStopAcceptedMs : SERVER_BUDGET.nativeSoftStopMs) - elapsed;
         if (remaining <= 0) reject(runStopUnconfirmed());
         else timeout = setTimeout(check, remaining);
       };

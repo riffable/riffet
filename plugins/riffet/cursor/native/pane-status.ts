@@ -8,7 +8,7 @@ import { cursorLiveTurnIs, type CursorLive } from './live.js';
 import { cursorComposerEmpty, inspectCursorSurface } from './screen.js';
 import { restoredDraftMatches } from './input-delivery.js';
 import type { Transcript } from './transcript.js';
-import { cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
+import { liveStoreTurn, cursorTurns, type CursorTurnEvidence, type IdlePane } from './turn-evidence.js';
 import type { NativeTurnObserver } from './turn-observer.js';
 import { subviewPhase, transcriptWorking, type Watch } from './watch.js';
 
@@ -92,14 +92,22 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     if (configBoot) context.configs.endBoot(session.id);
   }
   const effectiveFooter = configBoot && !readyFooter ? false : footer;
-  const turnId = watch.chat?.turnId();
+  const turnId = liveStep?.broken !== undefined && liveStep.prompt === watch.submittedInput?.text
+    ? liveStoreTurn(liveStep, watch.chat) : watch.chat?.turnId();
   const turnRun = nativeSessionId && turnId
     ? context.port.runsOfTurn(session.id, nativeSessionId, turnId).find(run => !run.intent) : undefined;
   // A request can paint its error and restore the prompt before the store publishes the new root.
   // The exact restored input identifies the error even if its text is the same as on the last turn.
   const submitted = turnRun?.renderedText;
   const restored = cliError && frame && submitted && watch.chat === chat ? inspectCursorSurface(frame) : undefined;
-  const ownedError = restored && submitted && restoredDraftMatches(restored, submitted) ? cliError : undefined;
+  const leasedInput = watch.submittedInput;
+  const ownsLease = !!leasedInput && leasedInput.runId === turnRun?.id && leasedInput.terminalId === info.id
+    && leasedInput.epoch === info.epoch && leasedInput.nativeSessionId === nativeSessionId && !info.ownerId && !session.terminalHold;
+  const restoredInput = frame && watch.chat === chat ? inspectCursorSurface(frame) : undefined;
+  const brokenRestored = context.turns.restoredBeforeOutput(watch, session, info, restoredInput, liveStep);
+  const failure = brokenRestored ? 'Cursor sent the request, but its stream disconnected before producing any output; the message was not executed.'
+    + (cliError ? ' ' + cliError : '') : undefined;
+  const ownedError = failure ?? (restored && submitted && restoredDraftMatches(restored, ownsLease ? leasedInput!.text : submitted, ownsLease) ? cliError : undefined);
   const effectiveParsedPhase = ownedError ? 'idle'
     : configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
   if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();
@@ -112,6 +120,9 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     && turnRun?.state === 'failed' && turnRun.stage === 'provider_failed') context.turns.noteStopped(session.id, liveStep.step);
   const outcomeKnown = Boolean(effectiveParsedPhase === 'idle' && turnId && nativeSessionId && watch.chat?.chatId === nativeSessionId
     && context.observer()?.recordedOutcome?.(session.id, { nativeSessionId, turnId }));
+  // An unknown terminal outcome still holds the queue, but cannot invent an executing turn.
+  const runFinished = Boolean(turnRun && ['failed', 'interrupted', 'cancelled', 'completed'].includes(turnRun.state)
+    && !context.turns.openUnstopped(session.id, liveStep));
   // A stop already confirmed this pane idle. The step file it left unsealed is not a hidden turn.
   const stoppedLiveStep = context.turns.stoppedStep(session.id);
   const ignoreStopped = effectiveParsedPhase === 'idle' && stoppedLiveStep !== undefined && liveStep?.step === stoppedLiveStep;
@@ -124,7 +135,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt })
     && context.turns.storeAwaitsReply(session, watch.chat);
   const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
-    && (protocolOpen || (!outcomeKnown && (liveStreaming || storeWorking)));
+    && (protocolOpen || (!outcomeKnown && !runFinished && (liveStreaming || storeWorking)));
   const feedback = surface?.feedback;
   let phase: NativeStatus['phase'] = interaction || login || feedback ? 'attention'
     : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
@@ -155,7 +166,10 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
       startupNoticeLevel = 'info';
     }
   }
-  if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
+  if (watch.failedDraftBlocked && surface?.reading.draft === 'foreignDraft') {
+    startupNotice = 'Cursor 未清掉输入框中的草稿，请在终端清空后重试。';
+    startupNoticeLevel = 'warning';
+  } else if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
   else if (currentError && phase === 'idle' && !turnRun) {
     // A model outside the plan fails the same way again until the model changes.
     const next = MODEL_NOT_IN_PLAN.test(currentError) ? '换一个可用的模型后，发送「继续」可以让它接着做。' : '发送「继续」可以让它接着做。';
@@ -170,7 +184,8 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   const status: NativeStatus = {
     ...parsed, phase: cursorTurns.report(watch, phase, interaction ? 'screen' : hiddenTurn ? 'transcript' : 'screen'),
     ...(interaction ? { interaction } : {}),
-    ...(login && !interaction ? { requiredAction: { reason: 'login', target: 'terminal' } }
+    ...(watch.failedDraftBlocked && surface?.reading.draft === 'foreignDraft' ? { requiredAction: { reason: 'terminal', target: 'terminal' } }
+      : login && !interaction ? { requiredAction: { reason: 'login', target: 'terminal' } }
       : terminalAttention ? { requiredAction: { reason: 'terminal', target: 'terminal' } } : {}),
     ...(model ? { model } : {}),
     ...(permission ? { permission } : {}),
@@ -191,7 +206,8 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     dispatchHold,
     notice: startupNotice,
     noticeLevel: startupNoticeLevel,
-    ...(idle ? { idlePane: { terminalId: info.id, epoch: info.epoch, error: currentError, outcomeKnown } } : {}),
+    ...(idle ? { idlePane: { terminalId: info.id, epoch: info.epoch, error: currentError, outcomeKnown,
+      ...(brokenRestored ? { restoredInput: leasedInput, brokenStep: liveStep, paneError: cliError } : {}) } } : {}),
     observedApproval: adoptableApproval(effectiveFooter, parsed.permission),
   };
 }

@@ -44,6 +44,11 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 排障
 
+- 零输出断流后恢复输入：`native/turn-evidence.ts#restoredBeforeOutput` 核对首步 `broken`、无 `ended`、无输出和 `native/service.ts#deliver` 留下的空输入框写入记录（Run、聊天、终端 epoch、实际文本）。恢复的全文或行数/字符数匹配的折叠占位可结成 `provider_failed`，带上原有 CLI 错误。终端被接管、输出已出现或新回合开始时保持原有结算。清理失败沿用 `NativeStatus.requiredAction: terminal` 和草稿清理原因，不直接写 `SessionControlSnapshot.blockage`。
+- 2026-12-09 的 `zero-output-disconnect` 实测用 137 行合成文本，覆盖 100/80 列的首条和热会话。Cursor `2026.12.02-5c6ebdc` 在直接 TCP 断开后自动重连，15 秒内没有恢复输入框；单项延长至 45 秒及无错误体 EOF 也没有复现恢复草稿。`fixtures/frames/2026.12.02-5c6ebdc/zero-output-reconnect-*` 记录的是重连。恢复草稿的结算及清理仍只有合成核心用例，真实 CLI 场景当前失败。
+
+- 套餐拒绝后恢复原输入草稿的清理分支，当前证据是合成帧。2026-12-09 用 2026.12.02-5c6ebdc 和假 Connect 后端发送 `400 invalid_request_error`、`Model unavailable on Free` 及夹具中的套餐说明，CLI 重试后只显示 `Server error`，主输入框仍是 `Add a follow-up`。实测覆盖回合失败及下一条继续，缺少上游套餐预检拒绝并恢复草稿的真实协议录制。
+
 - 底栏下的错误先于聊天存储回显出现时，`native/pane-status.ts#readPane` 以完整恢复草稿核对该错误属于本条消息。回合失败后，`native/service.ts#clearFailedDraft` 在同一终端租约下清理这份草稿；存在用户控制权、草稿被编辑或已跟随新回合时会保留草稿。
 
 - `Missed: external` 或转录漏行/乱序：先核对 `native/chat-store.ts` 解码与 `backend/transcript-source.ts` 增量位点，跑 `npx vitest run plugins/riffet/cursor`。

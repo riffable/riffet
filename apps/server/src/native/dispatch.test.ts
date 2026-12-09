@@ -2513,6 +2513,49 @@ describe('message recovery and targeted stop', () => {
     } finally { await dispatcher.close(); store.close(); }
   });
 
+  it.each(['matching', 'other-turn', 'budget-exhausted'] as const)('extends only a protocol receipt for the stopped turn (%s)', async mode => {
+    const matching = mode !== 'other-turn';
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
+    const run = accept(session.id, 'original', 'work');
+    seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
+    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    const backend = new FakeNative(store);
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
+    const soft = deferred();
+    backend.interrupt = async (_session, options) => {
+      options?.onAccepted?.({ nativeSessionId: 'chat', turnId: matching ? 'turn' : 'another-turn' });
+      await soft.promise;
+      if (!options?.signal?.aborted) backend.setStatus(session.id, { phase: 'idle' });
+    };
+    const teardown = deferred();
+    const terminateRuntime = vi.fn(async () => {
+      if (mode === 'budget-exhausted') await teardown.promise;
+      backend.setStatus(session.id, { phase: 'idle' });
+    });
+    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const stop = dispatcher.interrupt(session.id, { requestId: 'stop', commandId: run.commandId }, () => {});
+      void stop.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(SERVER_BUDGET.nativeSoftStopMs + 1);
+      expect(terminateRuntime).toHaveBeenCalledTimes(matching ? 0 : 1);
+      if (mode === 'budget-exhausted') {
+        await vi.advanceTimersByTimeAsync(SERVER_BUDGET.nativeStopRuntimeMs - SERVER_BUDGET.nativeSoftStopMs);
+        await expect(stop).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+        expect(store.getRun(run.id).state).toBe('interrupted');
+        expect(dispatcher.blockage(store.getSession(session.id), backend.currentStatus)).toMatchObject({
+          operation: 'release_input', actions: [{ kind: 'end-runtime' }],
+        });
+        return;
+      }
+      soft.resolve();
+      await vi.advanceTimersByTimeAsync(200);
+      await stop;
+      expect(store.getRun(run.id).native?.diagnostic?.code === 'NATIVE_STOP_FORCED').toBe(!matching);
+    } finally { soft.resolve(); teardown.resolve(); vi.useRealTimers(); await dispatcher.close(); store.close(); }
+  });
+
   it.each(['pending', 'acknowledged'])('retires the stopped runtime before dispatching to a new one (%s soft stop)', async softStop => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });

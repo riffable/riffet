@@ -98,6 +98,8 @@ Riffet 仓库已自带 Node.js 与 `ws`，本架构在 `scripts/cli-compat/` 下
 
 `turn-error-settles` 注入模型错误，核对同一 Run 的结算、错误文本和后续输入。Cursor 同时发送图片并记录 101×40 的报错画面。`stop-always-releases` 在已失败的回合核对停止回执，再挂起另一会话所属的 CLI，检查强制停止、队列顺序、恢复后的原生会话 ID，以及模型没有再次执行旧回合。
 
+`healthy-stop` 保持真实 CLI 可运行，分别停止流式文字、已写就绪标记的长工具调用、活动子 Agent 或后台任务期间的前台回合。结束证据取驱动具名确认或 Journal 回合结束，取消 RPC 受理单独记录。任何 `NATIVE_STOP_FORCED` 都使场景失败。默认每种状态一次；`RIFFET_TCK_STOP_SAMPLES=5` 做五次采样，逐次耗时写入报告。原生工具表提供 Task 时也验证子调用，Grok 使用录制帧中的 `generalPurpose` 类型。未提供子调用工具的状态单列。此场景和冻结 CLI 场景一起进入 `DELIVERY_SCENARIOS`。
+
 `long-paste` 在 80 和 101 列验证折行、折叠、约 32 KB 和 100 KB 的多行输入、Tab 缩进、混合字符及长文带图片。预期文本先按 HTTP 入口裁掉首尾空白，再应用后端 spec 中的 `pasteNormalization`。假 LLM 请求的 UTF-8 字节逐一比对。报告记录长度、哈希、首尾匹配、第一处差异、时间线用户行、终端草稿和受理到 `input_sent` 的耗时。
 
 `paste-boundaries` 在 Claude、Cursor 和 Antigravity 上扫描 80/101 列、24/40 行的折行、折叠和可视区边界。改投递、停止、读屏代码后，`pnpm verify` 会在本机已安装的真实 CLI 上重跑这组场景。Cursor 的 `restart-idle` 会新开同一会话的 `--resume` 进程，通过延迟 PTY 写入验证空框轮询期间没有按 Enter。
@@ -277,6 +279,8 @@ pnpm cli:compat run cursor --live            # 真实账号，沿用原行为
 
 - 仓库公开：夹具只存字段结构与合成值，不存真实响应；账号信息类 RPC（如 GetMe）一律合成。
 - 录制需要真实账号，由账号持有人发起。之后的版本升级只在出现未知字段时补录。
+
+`zero-output-disconnect` 用 137 行合成输入，在 100/80 列各跑首条和热会话，假模型在首个内容块前直接断开 TCP。场景要求请求发出后 15 秒内失败、回到 idle、清空草稿、下一条完成，并核对旧请求未重发。Cursor 的帧观测写在隔离目录，可用 `pnpm record cursor frames <名称> --from <观测.json>` 脱敏录入。2026-12-09 的 Cursor 实测仍在自动重连，恢复草稿分支缺少真实协议复现，场景当前失败，因此没有接入 `pnpm verify` 的投递场景集，只能按名称单独运行；不要据合成核心用例把它记为通过。
 
 ## 6. 决定记录
 

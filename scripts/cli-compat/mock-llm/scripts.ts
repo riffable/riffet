@@ -26,6 +26,7 @@ export interface TckToolMap {
   write: string;
   bash: string;
   subagent: string;
+  subagentType?: string;
   askUser?: string;
   argProfile?: ToolArgProfile;
 }
@@ -231,11 +232,11 @@ function buildBashToolCall(
   profile: ToolArgProfile,
   id: string,
   cmd: string,
-  extra: { description: string; runInBackground?: boolean },
+  extra: { description: string; runInBackground?: boolean; waitMsBeforeAsync?: number },
 ): MockToolCallSpec {
   const name = resolveToolName(req, tools.bash);
   if (profile === 'antigravity') {
-    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra.description, WaitMsBeforeAsync: 1000 } };
+    return { id, name, arguments: { CommandLine: cmd, toolSummary: extra.description, WaitMsBeforeAsync: extra.waitMsBeforeAsync ?? 1000 } };
   }
   if (profile === 'droid') {
     return { id, name, arguments: { command: cmd, summary: extra.description, riskLevel: 'low' } };
@@ -282,7 +283,8 @@ function subagentCall(req: NormalizedRequest, tools: TckToolMap, profile: ToolAr
     case 'dsh':
       return { id, name, arguments: { description: task, prompt } };
     default:
-      return { id, name, arguments: { description: task, prompt, run_in_background: background } };
+      return { id, name, arguments: { description: task, prompt, run_in_background: background,
+        ...(tools.subagentType ? { subagent_type: tools.subagentType } : {}) } };
   }
 }
 
@@ -356,6 +358,8 @@ export function registerTckScripts(
         input = stripPastedContent(input);
       } else if (argProfile === 'dsh') {
         input = input.replace(/\n<system-reminder>[^]*?<\/system-reminder>\s*$/, '');
+      } else if (argProfile === 'generic') {
+        input = /<user_query>\n([\s\S]*?)\n<\/user_query>/.exec(input)?.[1] ?? input;
       }
       const lines = input.trimEnd().split(/\r?\n/);
       const hasRule = lines.some((l) => l.includes('───'));
@@ -609,8 +613,8 @@ export function registerTckScripts(
           tools,
           argProfile,
           `tck_int_tool_${req.id}`,
-          argProfile === 'claude' || argProfile === 'traex' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'sleep 30',
-          { description: 'TCK interruptible long command' },
+          argProfile === 'claude' || argProfile === 'traex' ? 'touch tck-tool-ready; until test -f tck-tool-release; do sleep 1; done' : 'touch tck-tool-ready; sleep 60',
+          { description: 'TCK interruptible long command', waitMsBeforeAsync: 10000 },
         ),
         {
           gates: { beforeToolUse: gate('interrupt-during-tool') },
@@ -746,6 +750,8 @@ export function registerTckScripts(
 
     // 17. /clear context isolation audit
     routeByTag('[TCK:slash-clear]', () => replyText('TCK_CLEAR_ACK')),
+
+    routeByTag('[TCK:zero-output-disconnect]', () => replyDisconnect('', 0)),
 
     // 18. True TCP stream disconnect (disconnects first attempt, succeeds on retry)
     routeByTag('[TCK:stream-disconnect]', (req) => {

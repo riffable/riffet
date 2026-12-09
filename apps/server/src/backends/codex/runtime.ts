@@ -681,8 +681,8 @@ export class CodexSessionRuntime implements CodexThreadReader {
   ownedForegroundTurn(): (NativeTurnTarget & { ownerRunId: string }) | undefined { return this.dispatch.ownedForegroundTurn(); }
   steer(input: Parameters<CodexDispatch['steer']>[0]): Promise<void> { return this.dispatch.steer(input); }
   send(input: SendInput): Promise<{ turnId: string }> { return this.dispatch.send(input); }
-  interrupt(targetTurnId?: string, targetThreadId?: string, beforeWrite?: () => void): Promise<void> {
-    return this.dispatch.interrupt(targetTurnId, targetThreadId, beforeWrite);
+  interrupt(targetTurnId?: string, targetThreadId?: string, beforeWrite?: () => void, onAccepted?: (target: NativeTurnTarget) => void): Promise<void> {
+    return this.dispatch.interrupt(targetTurnId, targetThreadId, beforeWrite, onAccepted);
   }
   requestInterrupt(): void { this.dispatch.requestInterrupt(); }
   recordSubmittedTurn(turnId: string, runId: string, commandId: string): void { this.dispatch.recordSubmittedTurn(turnId, runId, commandId); }

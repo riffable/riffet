@@ -57,6 +57,7 @@ export const TCK_SCENARIO_IDS = [
   'interrupt-before-first-token',
   'interrupt-mid-stream',
   'stop-always-releases',
+  'healthy-stop',
   'interrupt-during-tool',
   'interrupt-and-send',
   // 5. Subagent 与后台任务
@@ -74,6 +75,7 @@ export const TCK_SCENARIO_IDS = [
   'restart-idle',
   'restart-mid-turn',
   'cli-sigkill-recovery',
+  'zero-output-disconnect',
   'stream-disconnect',
   'http-error-recovery',
   'turn-error-settles',

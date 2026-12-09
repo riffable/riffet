@@ -1,9 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { SERVER_BUDGET } from '@riffet/contracts';
 import { waitFor } from '@riffet/plugin-api/kit';
 import type { AgentContext, AgentHost, AgentInterruptOutcome, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
 import { editableComposer, escapeClosesOverlay, readyComposer, wipeComposer } from './composer.js';
 import { required } from './lifecycle.js';
-import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, owned, type Hub, type Runtime } from './runtime.js';
+import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, verifyOwnership, type Hub, type Runtime } from './runtime.js';
 import { refresh } from './poll.js';
 import { mapLiveSnapshot } from './transcript.js';
 
@@ -97,7 +98,7 @@ export async function interrupt(
     }, { timeoutMs: 3_000, intervalMs: 200 });
     if (!id) {
       const bound = await host.terminals.interact(runtime.launch.terminalId, async control => {
-        await owned(runtime);
+        await verifyOwnership(host, runtime);
         await refresh(hub, runtime);
         const nativeSessionId = host.view.session(sessionId)?.nativeSessionId;
         if (nativeSessionId) return nativeSessionId;
@@ -135,7 +136,7 @@ export async function interrupt(
   runtime.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   try {
     return await host.terminals.interact(runtime.launch.terminalId, async control => {
-      await owned(runtime);
+      await verifyOwnership(host, runtime);
       const status = await nativeStatus(runtime);
       if (runtime.stopped || status?.conversation_id !== cascadeId
         || host.view.session(sessionId)?.nativeSessionId !== cascadeId) {
@@ -150,9 +151,12 @@ export async function interrupt(
           : alreadyEnded(cascadeId, turn ?? before);
       runtime.stream?.abort();
       await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId, killBackgroundTasks: true });
+      if (execution) options.onAccepted?.({ nativeSessionId: cascadeId, turnId: execution });
       // An active execution can go idle before its durable end arrives. Keep the pane exclusive
       // until its end or a successor appears. Without an execution, check that both native views are idle.
-      for (let attempt = 0; attempt < 15; attempt++) {
+      const deadline = Date.now() + SERVER_BUDGET.nativeSoftStopAcceptedMs;
+      while (Date.now() < deadline) {
+        await host.checkStopTarget(sessionId, true);
         const snapshot = await runtime.rpc!.snapshot(cascadeId);
         runtime.snapshot = snapshot;
         const latest = latestTurn(snapshot, sessionId);

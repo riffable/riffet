@@ -13,6 +13,7 @@ import {
   assertRunStopTarget, assertStopTarget, assertOrOwnStopTarget, completedResult, now, ownedStopTarget, pendingFencedSteer, performInterrupt, recoverStop,
   runStopChanged, runStopUnconfirmed, stopTargets,
 } from './actor-interrupt-execution.js';
+export { withinStopStage } from './actor-interrupt-execution.js';
 
 export {
   awaitingFencedSteer, awaitingLaterTurn, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn, releaseFencedSteer,

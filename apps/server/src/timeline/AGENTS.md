@@ -48,6 +48,8 @@ co-change:
 
 ## 排障
 
+- 强停的后台任务与子 Agent 影响说明来自 actor 保存的 Run 诊断，按原生会话和回合归属投影到时间线。CLI 已先写结束记录时保留原结局，并附上强停影响；Journal 中断说明也投影一次。Run 诊断变化会重折叠旧回合。
+
 - 行显示不更新或某条车道停住：`riffet logs --scope timeline`，`[timeline] fold of <session> <lane> failed` 是折叠抛错（`service.ts#TimelineService`）。
 - 客户端反复收到快照、不走增量：比较 `timeline_heads` 的 `generation`、`epoch` 与 `fold_version`，常见原因是 `FOLD_VERSION` 变化、日志重建或冷清理。
 - 冷清理失败或磁盘不回收：`riffet logs --scope timeline`（`cold sweep failed`），`riffet doctor --compact` 在服务停止后整理数据库。

@@ -6,6 +6,7 @@
  *   pnpm record <codex|traex> <scenario|all> [--out <dir> | --check]
  *   pnpm record claude <scenario|all> [--profile <name>] [--model <id>] [--out <dir> | --check]   (scripts/record-claude.ts)
  *   pnpm record cursor frames <scenario> --from <capture.json> [--out <dir>]
+ *   pnpm record grok screen --from <cli-compat-report.json>
  *   pnpm record claude frames [--out <dir>] [--scenes <group,...>]   (scripts/probe-claude-e2e.ts --mock)
  *
  * `traex` is TRAE CLI, a fork of Codex that runs through the same driver (`traexFlavor`); it records the
@@ -78,6 +79,25 @@ if (backend === 'antigravity' && scenarioName === 'file-edit') {
 if (backend === 'cursor' && scenarioName === 'frames') {
   const { recordCursorFrames } = await import('./record-cursor-frames.js');
   await recordCursorFrames(rest, join(root, 'plugins/riffet/cursor/fixtures/frames'));
+  process.exit(0);
+}
+if (backend === 'grok' && scenarioName === 'screen') {
+  const from = rest.indexOf('--from');
+  if (from < 0 || !rest[from + 1]) throw new Error('usage: pnpm record grok screen --from <cli-compat-report.json>');
+  const report = JSON.parse(readFileSync(rest[from + 1]!, 'utf8'));
+  if (report.backendId !== 'riffet.grok' || report.mode !== 'mock-llm') throw new Error('Only an isolated Grok TCK report can supply this recording');
+  const version = /^\d+\.\d+\.\d+$/.test(report.cliVersion ?? '') ? report.cliVersion : undefined;
+  const raw = report.results?.flatMap((result: { checks: Array<{ detail?: { grokScreen?: string } }> }) => result.checks)
+    .find((check: { detail?: { grokScreen?: string } }) => check.detail?.grokScreen?.includes('LONG_PASTE_END'))?.detail?.grokScreen;
+  if (!version || typeof raw !== 'string') throw new Error('The report has no versioned Grok paste screen');
+  // Retain only the framed synthetic TCK input and footer; the workspace and transcript stay out.
+  const rows = raw.split('\n');
+  const start = rows.findIndex((line: string) => line.includes('╭'));
+  const end = rows.findIndex((line: string) => line.includes('Enter:send'));
+  if (start < 0 || end <= start) throw new Error('The screen has no framed composer and send footer');
+  const dir = join(root, 'plugins/riffet/grok/fixtures/screens', version);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'pasted-composer.txt'), rows.slice(start, end + 1).join('\n') + '\n');
   process.exit(0);
 }
 if (backend === 'claude') {

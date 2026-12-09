@@ -267,11 +267,13 @@ export class PaneInspector {
     for (const pid of pids) {
       if (Date.now() >= deadline) return undefined;
       const argv = await processArgv(pid, lookupStepTimeout(deadline));
-      if (!argv || !select(argv, marker)) continue;
+      if (!argv) return undefined;
+      if (!select(argv, marker)) continue;
       if (Date.now() >= deadline) return undefined;
       const processCwd = await processWorkingDirectory(pid, lookupStepTimeout(deadline));
-      if (!processCwd) continue;
+      if (!processCwd) return undefined;
       const canonicalProcessCwd = await realpath(processCwd).catch(() => undefined);
+      if (!canonicalProcessCwd) return undefined;
       if (canonicalProcessCwd !== expectedCwd) continue;
       found.push({ pid, argv, ...(pid === panePid ? { root: true } : {}) });
     }

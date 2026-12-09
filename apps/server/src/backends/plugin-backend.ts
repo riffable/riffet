@@ -479,11 +479,12 @@ export class PluginBackendDriver implements NativeBackendDriver {
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: Parameters<NativeBackendDriver['interrupt']>[3]): Promise<NativeInterruptOutcome | void> {
     if (!this.backend.interrupt) throw new AppError('NATIVE_STOP_UNSUPPORTED', `${this.label} cannot stop a running turn from here`, 409);
     return this.stopGuard.run({ sessionId: session.id, check: options?.beforeWrite, signal: options?.signal }, async () => {
-      const { onConfirmed } = options ?? {};
+      const { onConfirmed, onAccepted } = options ?? {};
       const outcome = await this.backend.interrupt!(this.hostFor(host), this.context(host, session, profile), {
         ...(options?.clearPrompt !== undefined ? { clearPrompt: options.clearPrompt } : {}),
         ...(options?.expectedStop ? { expectedStop: options.expectedStop } : {}),
         ...(onConfirmed ? { onConfirmed: (confirmed: AgentInterruptOutcome) => onConfirmed(interruptOutcome(confirmed)) } : {}),
+        ...(onAccepted ? { onAccepted } : {}),
       });
       if (outcome !== undefined) return interruptOutcome(outcome);
     });

@@ -114,6 +114,8 @@ export class DroidBackendAdapter implements NativeBackendDriver {
       interactionTransport: 'protocol',
       supportsResume: true,
       supportsInterrupt: true,
+      // The native RPC cancels the session, without an expected-turn parameter.
+      supportsTargetedStop: false,
       supportsHistory: true,
       supportsModelSelection: true,
       supportsModeSelection: true,
@@ -172,8 +174,8 @@ export class DroidBackendAdapter implements NativeBackendDriver {
     });
   }
 
-  async interrupt(host: NativeBackendHost, session: Session): Promise<void> {
-    await getDroidRuntime(host).interrupt(session);
+  async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {
+    await getDroidRuntime(host).interrupt(session, options?.onAccepted);
   }
 
   async respond(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, response: NativeInteractionResponse): Promise<NativeInteractionResult> {

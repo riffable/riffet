@@ -277,9 +277,17 @@ export async function interrupt(deps: DispatchDeps, sessionId: string, options?:
   const outcome = await deps.runtime.withSession(session.id, () => {
     const { expectedStop, checkTarget, signal, ...params } = options ?? {};
     const check = expectedStop ? stopTargetGuard(deps, sessionId, driver, profile, expectedStop, checkTarget) : undefined;
-    const beforeWrite = check || signal ? (allowEnded?: boolean) => {
+    const beforeWrite = check || signal || checkTarget ? (allowEnded = false) => {
       signal?.throwIfAborted();
-      check?.(allowEnded);
+      try {
+        if (check) check(allowEnded);
+        else checkTarget?.(driver.status(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile), allowEnded);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'NATIVE_STOP_UNCONFIRMED') {
+          throw new AppError(error.code, error.message, error.statusCode, { stopNotWritten: true }, error.params);
+        }
+        throw error;
+      }
     } : undefined;
     beforeWrite?.(driver.traits?.statusFromJournalTurns ?? false);
     return driver.interrupt(deps.host, deps.catalog.currentSession(deps.store.getSession(sessionId)), profile,

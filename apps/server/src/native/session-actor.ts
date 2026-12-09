@@ -21,7 +21,7 @@ import {
 } from './actor-observations.js';
 import {
   awaitingLaterTurn, awaitingFencedSteer, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery,
-  releaseAfterLaterTurn, releaseFencedSteer, retractRun,
+  releaseAfterLaterTurn, releaseFencedSteer, retractRun, withinStopStage,
   type ActorControlDeps, type StopAccepted,
 } from './actor-interrupt.js';
 import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
@@ -281,7 +281,7 @@ export class SessionActor {
         if (this.host.workspaceReserved(session)) throw this.host.workspaceBusy();
         await this.native.terminateRuntime!(session);
         const run = this.store.getRun(runId);
-        const message = 'Riffet ended the CLI and released the input queue.';
+        const message = 'Ending the CLI also ended its background tasks and subagents.';
         const released = this.store.transaction(() => {
           const released = this.store.transitionNativeRun(runId, [run.native!.delivery], {
             queueReleasedAt: new Date().toISOString(),
@@ -291,6 +291,7 @@ export class SessionActor {
           this.store.updateSession(session.id, { terminalId: undefined, nativeRuntime: undefined, state: 'idle' });
           return released ?? run;
         });
+        await withinStopStage(this.adapter.endInterruptedTurns(session.id, new Map([[runId, run.native!.delivery]]), undefined, run.native?.nativeTurnId, message), SERVER_BUDGET.nativeStopJournalMs).catch(() => undefined);
         return released;
       });
     } finally {

@@ -254,18 +254,24 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
-  /** Max time for a bound soft stop before the dispatcher retires its runtime. */
-  nativeSoftStopMs: 15_000,
+  /** Time to receive positive CLI stop evidence before retiring its runtime. */
+  nativeSoftStopMs: 5_000,
+  /** A CLI that acknowledged cancellation may finish within the shared runtime budget. */
+  nativeSoftStopAcceptedMs: 13_000,
+  /** Driver confirmation ceiling, also used by native child/activity cancellation outside a streamed stop. */
+  nativeStopDriverConfirmMs: 15_000,
+  /** Soft cancellation and runtime retirement share this bound. */
+  nativeStopRuntimeMs: 23_000,
   /** Max time to bind a stop identified by the submitted command. */
-  nativeStopBindMs: 30_000,
+  nativeStopBindMs: 15_000,
   /** Time an accepted stop can wait to enter the session lock. */
-  nativeStopLockMs: 10_000,
+  nativeStopLockMs: 3_000,
   /** Time to discover whether the driver takes a named soft-stop command. */
-  nativeStopTargetCheckMs: 5_000,
+  nativeStopTargetCheckMs: 1_000,
   /** Time to prove the owned CLI and its observation transport were retired. */
-  nativeStopShutdownMs: 22_000,
+  nativeStopShutdownMs: 18_000,
   /** Time before a confirmed stop reports that its Journal write still needs reconciliation. */
-  nativeStopJournalMs: 5_000,
+  nativeStopJournalMs: 3_000,
   /** One OS lookup of an owned terminal process or its descendants. */
   nativeStopProcessLookupMs: 2_000,
   /** Allow the OS to report the demise of the hard-stopped terminal processes. */
