@@ -131,7 +131,7 @@ import riffet.ui.pickers.optionLabelOf
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.interaction.InteractionCard
 import riffet.ui.focus.blurOnTap
-import riffet.ui.settings.SettingsMessageBanner
+import riffet.ui.design.Notice
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.state.SessionStore
 import riffet.ui.state.sessionIsWaiting
@@ -582,6 +582,20 @@ fun SessionScreen(
         onDispose { marks?.unwatch(current.id) }
     }
     val snackbar = LocalRiffetSnackbar.current
+    var runtimeActionInFlight by remember(current.id) { mutableStateOf(false) }
+    val runtimePending = detail?.runtimeActionPending == true
+    val detailError = detail?.error
+    LaunchedEffect(runtimePending, detailError) {
+        if (runtimePending) {
+            runtimeActionInFlight = true
+        } else if (runtimeActionInFlight) {
+            runtimeActionInFlight = false
+            if (!detailError.isNullOrBlank()) {
+                snackbar?.show(detailError)
+                controller?.clearError()
+            }
+        }
+    }
     if (profileRestartTarget != null) {
         ConfirmDialog(
             title = stringResource(Res.string.confirm_restart_session_title, current.shownTitle),
@@ -683,18 +697,58 @@ fun SessionScreen(
     val nativeNotice = (notice ?: foreground?.progress?.retryDetail)
         ?.takeIf { it.isNotBlank() && noticeLevel != "info" && it != connectionMessage && it != historyMessage }
     var noticeDetail by remember(store, current.id) { mutableStateOf<Pair<String, SessionBanner>?>(null) }
+    val profilePendingText = stringResource(Res.string.session_profile_pending)
+    val profileRestartLabel = stringResource(Res.string.session_profile_restart)
+    val profileBanner = if (status?.profilePending == true && current.archivedAt == null) {
+        FeedbackValue(
+            "profile",
+            SessionBanner(
+                kind = "profile",
+                text = profilePendingText,
+                tone = SettingsNoticeKind.INFO,
+                actionLabel = profileRestartLabel.takeIf { api != null && current.nativeRuntime != null && !restartingProfile && !resuming },
+            ),
+        )
+    } else {
+        null
+    }
+    val runtimeBanner = status?.runtimeControl?.takeIf {
+        selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live
+    }?.let { control ->
+        val runtimeNotice = control.notice ?: return@let null
+        val tone = runtimeNotice.tone
+        val label = runtimeNotice.label?.let { localizedAppearanceTitle(it) }?.takeIf { it.isNotBlank() }
+        val detailText = runtimeNotice.detail?.takeIf { it.isNotBlank() }
+        val title = label?.takeIf { tone == "danger" && detailText != null }
+        val body = if (title != null) detailText!! else label ?: detailText ?: return@let null
+        val action = runtimeNotice.action?.takeIf { !runtimePending && tone != "progress" && it.disabled != true && controller != null }
+        val actionLabel = action?.let { localizedAppearanceTitle(it.label).takeIf(String::isNotBlank) }
+        FeedbackValue(
+            "runtime:${control.owner}:${control.revision}:$tone:${title.orEmpty()}:$body",
+            SessionBanner(
+                kind = "runtime",
+                text = body,
+                tone = if (tone == "danger") SettingsNoticeKind.ERROR else SettingsNoticeKind.INFO,
+                title = title,
+                actionLabel = actionLabel,
+                runtimeRevision = control.revision,
+                runtimeAction = action,
+            ),
+        )
+    }
     val bannerSource = listOfNotNull(
         connectionMessage?.let { FeedbackValue("connection:$it", SessionBanner("connection", it, SettingsNoticeKind.WARNING)) },
         historyMessage?.let { FeedbackValue("history:$it", SessionBanner("history", it, SettingsNoticeKind.WARNING)) },
         nativeNotice?.let { FeedbackValue("notice:$it", SessionBanner("notice", it, if (noticeLevel == "error") SettingsNoticeKind.ERROR else SettingsNoticeKind.WARNING)) },
+        profileBanner,
+        runtimeBanner,
     )
     val feedbackVisible = sheet == null && !contextOpen && profileRestartTarget == null && noticeDetail == null
     // Every notice stays in the feedback source, so one that is only hidden is not read as resolved.
-    // One is drawn per page (mobile.md §5): a live one before a resolved one, an error before a
-    // warning; among equals the agent's connection first, since a failed history sync or a notice
-    // usually follows from it.
+    // One is drawn per page (mobile.md §5): a live one before a resolved one, ranked by severity
+    // (error, warning, info); among equals connection and history lead before runtime/profile info.
     val presentedBanners = rememberFeedback(store to current.id, bannerSource, visible = feedbackVisible)
-        .sortedWith(compareBy({ !it.current }, { if (it.value.tone == SettingsNoticeKind.ERROR) 0 else 1 }))
+        .sortedWith(compareBy({ !it.current }, { noticeSeverity(it.value.tone) }))
         .take(1)
     var persistentEntered by remember(store, current.id) { mutableStateOf(false) }
     var floatingEntered by remember(store, current.id) { mutableStateOf(false) }
@@ -702,20 +756,43 @@ fun SessionScreen(
     val floatingBanners = presentedBanners.filter { it.value.kind == "notice" }
     @Composable fun banner(entry: VisibleFeedback<SessionBanner>) {
         rememberResourceEnvironment()
-        val live = entry.current && bannerSource.any { it.key == entry.key }
-        val recovered = !live && when (entry.value.kind) {
+        val liveEntry = if (entry.current) bannerSource.firstOrNull { it.key == entry.key }?.value else null
+        val live = liveEntry != null
+        val shown = liveEntry ?: entry.value
+        val recovered = !live && when (shown.kind) {
             "connection" -> status?.connection?.state == "connected"
             "history" -> status?.history?.state == "ready"
             else -> false
         }
         var overflow by remember(entry.key) { mutableStateOf(false) }
-        val floating = entry.value.kind == "notice"
-        val text = if (recovered) L10n.uiText("feedback.recovered") + " · " + entry.value.text else entry.value.text
-        SettingsMessageBanner(
-            text,
-            if (!live) SettingsNoticeKind.INFO else entry.value.tone,
-            when { overflow -> stringResource(Res.string.session_details); live && !floating -> stringResource(Res.string.session_retry); else -> null },
-            when { overflow -> ({ noticeDetail = entry.key to entry.value }); live && !floating -> ({ if (bannerSource.any { it.key == entry.key }) store.retry() }); else -> null },
+        val floating = shown.kind == "notice"
+        val detailsLabel = stringResource(Res.string.session_details)
+        val retryLabel = stringResource(Res.string.session_retry)
+        val text = if (recovered) L10n.uiText("feedback.recovered") + " · " + shown.text else shown.text
+        val actionText = when {
+            overflow -> detailsLabel
+            !live || floating -> null
+            shown.kind == "connection" || shown.kind == "history" -> retryLabel
+            else -> shown.actionLabel
+        }
+        val onAction: (() -> Unit)? = when {
+            overflow -> ({ noticeDetail = entry.key to shown })
+            !live || floating -> null
+            shown.kind == "connection" || shown.kind == "history" -> ({ if (bannerSource.any { it.key == entry.key }) store.retry() })
+            shown.kind == "profile" -> ({ profileRestartTarget = current.nativeRuntime })
+            shown.kind == "runtime" -> ({
+                val action = shown.runtimeAction
+                val revision = shown.runtimeRevision
+                if (action != null && revision != null) controller?.runRuntimeAction(action, revision)
+            })
+            else -> null
+        }
+        Notice(
+            message = text,
+            kind = if (!live) SettingsNoticeKind.INFO else shown.tone,
+            title = shown.title,
+            action = actionText,
+            onAction = onAction,
             maxLines = 3,
             onOverflow = { overflow = it },
         )
@@ -723,17 +800,38 @@ fun SessionScreen(
     noticeDetail?.let { (key, banner) ->
         riffet.ui.pickers.PickerOverlay(title = stringResource(Res.string.session_details), onDismiss = { noticeDetail = null }) {
             SelectionContainer {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = riffet.ui.pickers.SheetInset)) { Text(banner.text) }
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = riffet.ui.pickers.SheetInset),
+                    verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 2),
+                ) {
+                    banner.title?.let { Text(it, style = LocalRiffetTypography.current.label, color = colors.fg) }
+                    Text(banner.text)
+                }
             }
-            if (banner.kind != "notice" && bannerSource.any { it.key == key }) {
-                riffet.ui.design.GroupRow(
-                    title = stringResource(Res.string.session_retry),
-                    titleColor = LocalRiffetColors.current.accent,
-                    onClick = {
-                        if (bannerSource.any { it.key == key }) store.retry()
-                        noticeDetail = null
-                    },
-                )
+            val liveBanner = bannerSource.firstOrNull { it.key == key }?.value
+            if (liveBanner != null && liveBanner.kind != "notice") {
+                val detailActionLabel = when (liveBanner.kind) {
+                    "connection", "history" -> stringResource(Res.string.session_retry)
+                    else -> liveBanner.actionLabel
+                }
+                if (detailActionLabel != null) {
+                    riffet.ui.design.GroupRow(
+                        title = detailActionLabel,
+                        titleColor = LocalRiffetColors.current.accent,
+                        onClick = {
+                            when (liveBanner.kind) {
+                                "connection", "history" -> store.retry()
+                                "profile" -> profileRestartTarget = current.nativeRuntime
+                                "runtime" -> {
+                                    val action = liveBanner.runtimeAction
+                                    val revision = liveBanner.runtimeRevision
+                                    if (action != null && revision != null) controller?.runRuntimeAction(action, revision)
+                                }
+                            }
+                            noticeDetail = null
+                        },
+                    )
+                }
             }
         }
     }
@@ -843,40 +941,6 @@ fun SessionScreen(
                     Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).snackbarBottomBar()
                         // Inside a tab the bar sits under the composer.
                         .padding(bottom = riffet.ui.app.LocalTabContentBottomPadding.current)) {
-                        Reveal(Unit.takeIf { !tightDock && !smallWindow && status?.profilePending == true && current.archivedAt == null }) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(Res.string.session_profile_pending), color = colors.fg3, modifier = Modifier.weight(1f))
-                                TextButton(enabled = api != null && current.nativeRuntime != null && !restartingProfile && !resuming, onClick = { profileRestartTarget = current.nativeRuntime }) {
-                                    Text(stringResource(Res.string.session_profile_restart))
-                                }
-                            }
-                        }
-                        Reveal(
-                            status?.runtimeControl?.takeIf {
-                                !tightDock && !smallWindow && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live &&
-                                    (it.notice?.label != null || it.notice?.detail != null || it.notice?.action != null)
-                            },
-                        ) { control ->
-                            val notice = control.notice
-                            val pending = detail?.runtimeActionPending == true
-                            val tone = notice?.tone
-                            val label = notice?.label?.let { localizedAppearanceTitle(it) }.orEmpty()
-                            val action = notice?.action
-                            Column {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(label, color = if (tone == "danger") colors.danger else colors.fg3, modifier = Modifier.weight(1f))
-                                    if (tone == "progress" || pending) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = colors.fg3)
-                                    } else if (action != null) {
-                                        TextButton(enabled = controller != null && action.disabled != true, onClick = { controller?.runRuntimeAction(action, control.revision) }) {
-                                            Text(localizedAppearanceTitle(action.label))
-                                        }
-                                    }
-                                }
-                                if (tone == "danger") notice?.detail?.let { message -> Text(message, color = colors.danger, modifier = Modifier.padding(horizontal = designMetrics.pageInset)) }
-                                detail?.error?.let { message -> Text(message, color = colors.danger, modifier = Modifier.padding(horizontal = designMetrics.pageInset)) }
-                            }
-                        }
                         // The agent's question or approval, rendered as controls on the conversation rather than
                         // sent to the terminal. Above the composer because answering is what unblocks the run.
                         Reveal(interactionCard) { pending ->
@@ -1566,7 +1630,22 @@ private class LastRows {
 /** What the transcript's slot shows; a change of kind cross-fades. */
 private enum class TranscriptBody { FAILED, LOADING, EMPTY, ENTERING, TRANSCRIPT }
 
-private data class SessionBanner(val kind: String, val text: String, val tone: SettingsNoticeKind)
+private data class SessionBanner(
+    val kind: String,
+    val text: String,
+    val tone: SettingsNoticeKind,
+    val title: String? = null,
+    val actionLabel: String? = null,
+    val runtimeRevision: String? = null,
+    val runtimeAction: riffet.contracts.NativeRuntimeAction? = null,
+)
+
+private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
+    SettingsNoticeKind.ERROR -> 0
+    SettingsNoticeKind.WARNING -> 1
+    SettingsNoticeKind.INFO -> 2
+    SettingsNoticeKind.SUCCESS -> 3
+}
 
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
