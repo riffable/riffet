@@ -59,7 +59,7 @@ export function createAwakeClock(options: { now?: () => number; heartbeatMs?: nu
   return {
     elapsedSince(at, now = read()) {
       ensure();
-      check(now);
+      check(read());
       let elapsed = now - at;
       for (const gap of gaps) {
         const from = Math.max(gap.from, at), to = Math.min(gap.to, now);
