@@ -389,8 +389,9 @@ const SessionBlockageSchema = z.object({
   id: z.string(),
   operation: z.enum(['send', 'stop', 'reconfigure', 'release_input']),
   reason: z.string(),
-  since: z.iso.datetime(),
-  deadline: z.iso.datetime().optional(),
+  // ISO timestamps, declared as the rest of the registry declares them: fixtures and released snapshots carry no string format.
+  since: z.string(),
+  deadline: z.string().optional(),
   target: z.object({ runId: z.string().optional(), stopRequestId: z.string().optional(), configRevision: z.string().optional(), nativeTurnId: z.string().optional() }).optional(),
   context: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
   actions: z.array(z.object({ kind: z.string(), token: z.string() })),
