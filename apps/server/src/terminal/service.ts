@@ -1038,16 +1038,24 @@ export class TerminalService {
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
     }
     const deadline = Date.now() + SERVER_BUDGET.nativeStopProcessExitMs;
-    while (Date.now() < deadline) {
+    const fastCheckUntil = Math.min(deadline, Date.now() + 500);
+    while (Date.now() < fastCheckUntil) {
       if (!pids.some(processExists)) return;
-      const remaining = await exec('ps', ['-o', 'stat=', '-p', pids.join(',')], { timeout: Math.max(1, deadline - Date.now()) })
-        .then(result => result.stdout, error => {
-          if (error instanceof ExecError && error.code === 1) return error.stdout;
-          throw error;
-        });
-      if (!remaining.split(/\s+/).some(state => state && !state.startsWith('Z'))) return;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
+    while (Date.now() < deadline) {
+      const alive = pids.filter(processExists);
+      if (!alive.length) return;
+      const remaining = await exec('ps', ['-o', 'stat=', '-p', alive.join(',')], { timeout: Math.max(50, deadline - Date.now()) })
+        .then(result => result.stdout, error => {
+          if (error instanceof ExecError && error.code === 1) return error.stdout;
+          return undefined;
+        });
+      if (!pids.some(processExists)) return;
+      if (remaining !== undefined && !remaining.split(/\s+/).some(state => state && !state.startsWith('Z'))) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (!pids.some(processExists)) return;
     throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI processes did not exit after shutdown', 409);
   }
 

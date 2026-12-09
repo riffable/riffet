@@ -183,7 +183,7 @@ export class ClaudeStops {
     for (const send of unsettled()) send.stopRequested = true;
     const latest = activeTurnOf(this.deps.state().mainTurn);
     ended = knownTurn ? this.recordedEnd(knownTurn, false, !latest && terminal.state === 'running' && !this.deps.terminalExited()) : undefined;
-    if (latest && !ended) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed);
+    if (latest && !ended) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal);
     if (expectedStop) await this.assertExpectedStop(expectedStop, terminalId, true);
     if (ended) {
       if (latest && latest.promptId !== knownTurn && this.deps.journalTurn()?.turnId !== knownTurn) {
@@ -197,7 +197,7 @@ export class ClaudeStops {
       return { kind: 'interrupted' };
     }
     const ready = await this.stopIdleScreen(terminalId);
-    if (activeTurnOf(this.deps.state().mainTurn)) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed);
+    if (activeTurnOf(this.deps.state().mainTurn)) return this.stopMainTurn(terminalId, expectedStop, options.onConfirmed, options.signal);
     if (!ready || expectedStop?.turnId || this.deps.status().phase === 'busy') {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code has no verified turn to stop', 409);
     }
@@ -238,7 +238,7 @@ export class ClaudeStops {
     }
   }
 
-  private async stopMainTurn(terminalId: string, expectedStop?: NativeStopRequest, onConfirmed?: NativeInterruptOptions['onConfirmed']): Promise<NativeInterruptOutcome> {
+  private async stopMainTurn(terminalId: string, expectedStop?: NativeStopRequest, onConfirmed?: NativeInterruptOptions['onConfirmed'], signal?: AbortSignal): Promise<NativeInterruptOutcome> {
     const hookTurn = this.deps.hookTurn();
     const cursor = this.deps.journalTurn();
     const cursorTurn = !hookTurn?.promptId || cursor?.promptId === hookTurn.promptId || cursor?.turnId === hookTurn.promptId ? cursor : undefined;
@@ -304,7 +304,9 @@ export class ClaudeStops {
       let idleSince: number | undefined;
       let idleActivity: number | undefined;
       const probe = async () => {
+        if (signal?.aborted) return true;
         await this.deps.refreshTranscript();
+        if (signal?.aborted) return true;
         sameTurn();
         result = this.recordedEnd(turnId, pressed);
         if (result) return true;
@@ -357,18 +359,27 @@ export class ClaudeStops {
       };
       if (!result) {
         const confirm = (timeoutMs: number) => waitFor(async () => {
+          if (signal?.aborted) return true;
           try { return await probe() ? true : undefined; }
           catch (error) { return { error }; }
         }, {
           timeoutMs, intervalMs: 250,
-          wake: notify => { this.deps.statusWaiters.add(notify); return () => { this.deps.statusWaiters.delete(notify); }; },
+          wake: notify => {
+            this.deps.statusWaiters.add(notify);
+            signal?.addEventListener('abort', notify, { once: true });
+            return () => {
+              this.deps.statusWaiters.delete(notify);
+              signal?.removeEventListener('abort', notify);
+            };
+          },
         });
         let confirmation = await confirm(STOP_CONFIRM_MS);
         // Let a still-valid passive observation mature. Its clock belongs to the turn, including
         // across repeated Stop requests within this runtime. Retain the normal timeout for a busy CLI.
-        if (!confirmation && remainingIdleMs !== undefined) confirmation = await confirm(remainingIdleMs + 250);
+        if (!confirmation && !signal?.aborted && remainingIdleMs !== undefined) confirmation = await confirm(remainingIdleMs + 250);
         if (confirmation && confirmation !== true) throw confirmation.error;
       }
+      if (signal?.aborted) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code stop timed out before confirmation', 409);
       if (!result) throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'Claude Code did not confirm that the current turn stopped', 409);
       if (!this.deps.terminalExited() && (pressed || !endedFromScreen)) await clear();
       succeeded = true;
