@@ -4061,7 +4061,10 @@ describe('Codex Fast mode', () => {
     await h.adapter.listModels(h.host, h.project, h.profile, h.session);
 
     await h.adapter.configure(h.host, h.session, h.profile, { model: 'gpt-5.6-sol[effort=low,fast=true]' });
-    expect(h.transport!.lastParams('thread/resume')?.serviceTier).toBe('priority');
+    expect(h.transport!.lastParams('thread/resume')).toBeUndefined();
+    expect(h.transport!.lastParams('thread/settings/update')).toMatchObject({
+      threadId: 'native-thread', model: 'gpt-5.6-sol', effort: 'low', serviceTier: 'priority',
+    });
   });
 
   it('switches off the conversation\'s MCP servers on the thread and leaves skills to the CLI', async () => {
@@ -4868,6 +4871,51 @@ describe('TRAE CLI flavor', () => {
     expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
     expect(h.session.approval).toBe('danger-full-access');
     expect(h.host.bumpConfig).not.toHaveBeenCalled();
+    await h.adapter.dispose(h.host, h.session.id);
+  });
+
+  it('updates live Codex thread permissions through thread/settings/update without resuming', async () => {
+    const h = makeHarness({
+      onTransport: transport => {
+        transport.enableNativeSettings();
+        transport.setThreadSettings({
+          model: 'gpt-5-codex', cwd: h.project.cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user',
+          sandbox: { type: 'readOnly', networkAccess: false }, reasoningEffort: 'medium', serviceTier: null, activePermissionProfile: null,
+        });
+        transport.setResumeError('no rollout found for thread id native-thread');
+      },
+    });
+    h.session.approval = 'read-only';
+    await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
+
+    await h.adapter.configure(h.host, h.session, h.profile, { approval: 'danger-full-access' });
+    expect(h.transport!.lastParams('thread/resume')).toBeUndefined();
+    expect(h.transport!.lastParams('thread/settings/update')).toMatchObject({
+      threadId: 'native-thread', approvalPolicy: 'never', approvalsReviewer: 'user', sandboxPolicy: { type: 'dangerFullAccess' },
+    });
+    expect(h.adapter.status(h.host, h.session).approval).toBe('danger-full-access');
+
+    // A model-only switch must leave the thread's active permissions untouched.
+    await h.adapter.configure(h.host, h.session, h.profile, { model: 'gpt-5.6-sol[effort=high]' });
+    const modelOnly = h.transport!.lastParams('thread/settings/update')!;
+    expect(modelOnly).toMatchObject({ threadId: 'native-thread', model: 'gpt-5.6-sol', effort: 'high' });
+    for (const field of ['approvalPolicy', 'approvalsReviewer', 'sandboxPolicy']) expect(modelOnly).not.toHaveProperty(field);
+
+    // When `thread/settings/update` acknowledges `{}` before `thread/settings/updated` arrives,
+    // clear the stale pre-switch readback until the authoritative notification lands.
+    h.transport!.enableNativeSettings(true);
+    h.transport!.setThreadSettings({
+      model: 'gpt-5.6-sol', cwd: h.project.cwd, approvalPolicy: 'never', approvalsReviewer: 'user',
+      sandbox: { type: 'dangerFullAccess' }, reasoningEffort: 'high', serviceTier: null, activePermissionProfile: null,
+    });
+    await h.adapter.configure(h.host, h.session, h.profile, { approval: 'read-only' });
+    expect(h.adapter.status(h.host, h.session).approval).toBeUndefined();
+    h.transport!.emitNativeNotification('thread/settings/updated', {
+      threadId: 'native-thread',
+      threadSettings: { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly', networkAccess: false }, activePermissionProfile: null },
+    });
+    expect(h.adapter.status(h.host, h.session).approval).toBe('read-only');
     await h.adapter.dispose(h.host, h.session.id);
   });
 

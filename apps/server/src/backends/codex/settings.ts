@@ -210,60 +210,83 @@ export class CodexSettings {
       const effort = nativeModelEffort(selection);
       const serviceTier = fastServiceTier(this.ctx.flavor, selection.model, nativeModelFast(selection));
       const backendVariant = modelBackendVariant(this.ctx.flavor, selection);
-      const modelConfig = {
-        ...(effort && effort !== 'default' ? { model_reasoning_effort: effort } : {}),
-        ...(backendVariant ? { model_backend_variant: backendVariant } : {}),
-      };
       const permission = permissionOf(config.approval, this.ctx.flavor.id);
-      // TRAE has an explicit settings setter. A new, already-attached thread may have no rollout
-      // until its first turn, so resuming it merely to change settings would fail before the setter.
-      if (this.ctx.flavor.id !== 'traex') {
-        const observation = this.approvalReadRevision;
-        const response = await transport.request<{ thread: RpcThread } & Record<string, unknown>>('thread/resume', {
-          threadId,
-          cwd: this.ctx.project.cwd,
-          model: selection.model || null,
-          ...this.permissionParams(permission, 'sandbox', true),
-          ...(serviceTier ? { serviceTier } : {}),
-          ...(Object.keys(modelConfig).length ? { config: modelConfig } : {}),
-          excludeTurns: true,
-        });
-        this.ctx.thread().noteThread(response.thread, response);
-        if (this.approvalReadRevision === observation) this.ctx.refreshStatus({ approval: this.reportedPermission(response) });
-      }
       // Resume carries no mode; the thread's own settings do, which is also what an attached TUI shows.
       const mode = collaborationModeOf(config.mode);
       const modeModel = selection.model || this.ctx.thread().model;
       const collaborationMode = mode && modeModel && this.ctx.flavor.modes.length ? { mode, settings: { model: modeModel, reasoning_effort: effort === 'default' ? null : effort ?? null } } : undefined;
-      if (this.ctx.flavor.id === 'traex' || collaborationMode) {
+      if (this.ctx.flavor.id !== 'traex') {
+        // Codex rejects `thread/resume` before a thread's first rollout and ignores resume overrides
+        // on an already-loaded thread. `thread/settings/update` applies to live threads either way.
+        const resolvedEffort = effort === 'default'
+          ? (await listModels(transport, this.ctx.flavor).catch(() => [])).find(item => item.value === selection.model)?.configOptions.find(option => option.id === 'effort')?.currentValue
+          : effort;
+        const observation = this.approvalReadRevision;
+        try {
+          const response = await transport.request<{ threadSettings?: Record<string, unknown> | null }>('thread/settings/update', {
+            threadId,
+            ...(selection.model ? { model: selection.model } : {}),
+            ...(resolvedEffort && resolvedEffort !== 'default' ? { effort: resolvedEffort } : {}),
+            ...(serviceTier ? { serviceTier } : {}),
+            ...(updateApproval ? { approvalsReviewer: 'user', ...this.permissionParams(permission, 'sandboxPolicy', true) } : {}),
+            ...(collaborationMode ? { collaborationMode } : {}),
+          });
+          if (selection.model) this.ctx.thread().noteModel(selection.model);
+          if (this.approvalReadRevision === observation) {
+            const reported = this.reportedPermission(response.threadSettings ?? undefined);
+            if (reported) {
+              this.codexApprovalRevision += 1;
+              this.ctx.refreshStatus({ approval: reported });
+            } else if (updateApproval && this.ctx.status().approval && this.ctx.status().approval !== permission.id) {
+              // Codex acknowledges `thread/settings/update` with `{}` and pushes `thread/settings/updated`
+              // asynchronously; drop a conflicting pre-switch readback until that notification lands.
+              this.ctx.refreshStatus({ approval: undefined });
+            }
+          }
+        } catch (error) {
+          // Older Codex builds without `thread/settings/update` return JSON-RPC -32601 (Method not found).
+          if ((error as { rpcCode?: unknown })?.rpcCode !== -32601) throw error;
+          const modelConfig = {
+            ...(effort && effort !== 'default' ? { model_reasoning_effort: effort } : {}),
+            ...(backendVariant ? { model_backend_variant: backendVariant } : {}),
+          };
+          const response = await transport.request<{ thread: RpcThread } & Record<string, unknown>>('thread/resume', {
+            threadId,
+            cwd: this.ctx.project.cwd,
+            model: selection.model || null,
+            ...this.permissionParams(permission, 'sandbox', true),
+            ...(serviceTier ? { serviceTier } : {}),
+            ...(Object.keys(modelConfig).length ? { config: modelConfig } : {}),
+            excludeTurns: true,
+          });
+          this.ctx.thread().noteThread(response.thread, response);
+          if (this.approvalReadRevision === observation) this.ctx.refreshStatus({ approval: this.reportedPermission(response) });
+        }
+      } else {
         // Keep TRAE's model and variant in one update, including Standard when leaving Max.
         const permissionObservation = this.permissionObservation;
         const modeObservation = this.modeObservation;
         const response = await transport.request<{ threadSettings?: Record<string, unknown> | null }>('thread/settings/update', {
           threadId,
-          ...(this.ctx.flavor.id === 'traex' ? {
-            ...(selection.model ? { model: selection.model } : {}),
-            ...(backendVariant ? { modelBackendVariant: backendVariant } : {}),
-            effort: effort === 'default' ? null : effort ?? null,
-            ...(updateApproval ? this.permissionParams(permission, 'sandboxPolicy', true) : {}),
-          } : {}),
+          ...(selection.model ? { model: selection.model } : {}),
+          ...(backendVariant ? { modelBackendVariant: backendVariant } : {}),
+          effort: effort === 'default' ? null : effort ?? null,
+          ...(updateApproval ? this.permissionParams(permission, 'sandboxPolicy', true) : {}),
           ...(collaborationMode ? { collaborationMode } : {}),
         });
-        if (this.ctx.flavor.id === 'traex') {
-          if (this.modeObservation === modeObservation) this.adoptSettingsMode(response.threadSettings ?? undefined);
-          if (this.modeObservation !== modeObservation) effectiveMode = this.nativeMode;
-          if (!updateApproval) {
-            // A TUI notification received while awaiting this reply may already be newer.
-            if (this.permissionObservation === permissionObservation) this.adoptApproval(response.threadSettings ?? undefined);
-          }
-          else {
-            const newerSettings = this.permissionObservation !== permissionObservation ? this.permissionSettings : undefined;
-            const effectiveSettings = newerSettings ?? response.threadSettings ?? undefined;
-            const reported = this.reportedPermission(effectiveSettings);
-            effectiveApproval = reported ?? (newerSettings ? normalizePermission(this.ctx.host.getSession(this.ctx.sessionId).approval, this.ctx.flavor.id) : permission.id);
-            this.nativeApproval = effectiveApproval;
-            this.ctx.refreshStatus({ approval: !reported && this.hasNativePermissions(effectiveSettings) ? 'custom' : this.nativeApproval });
-          }
+        if (this.modeObservation === modeObservation) this.adoptSettingsMode(response.threadSettings ?? undefined);
+        if (this.modeObservation !== modeObservation) effectiveMode = this.nativeMode;
+        if (!updateApproval) {
+          // A TUI notification received while awaiting this reply may already be newer.
+          if (this.permissionObservation === permissionObservation) this.adoptApproval(response.threadSettings ?? undefined);
+        }
+        else {
+          const newerSettings = this.permissionObservation !== permissionObservation ? this.permissionSettings : undefined;
+          const effectiveSettings = newerSettings ?? response.threadSettings ?? undefined;
+          const reported = this.reportedPermission(effectiveSettings);
+          effectiveApproval = reported ?? (newerSettings ? normalizePermission(this.ctx.host.getSession(this.ctx.sessionId).approval, this.ctx.flavor.id) : permission.id);
+          this.nativeApproval = effectiveApproval;
+          this.ctx.refreshStatus({ approval: !reported && this.hasNativePermissions(effectiveSettings) ? 'custom' : this.nativeApproval });
         }
       }
     } catch (error) {
