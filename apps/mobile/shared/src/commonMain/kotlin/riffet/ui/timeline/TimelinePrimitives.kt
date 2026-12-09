@@ -418,7 +418,7 @@ internal fun MarkdownCodeBlockView(code: String, language: String?, codeStyle: T
         }
         Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.lineSoft))
         if (renderable && preview) {
-            ServerContentPreview(path = if (diagram) "/diagram" else "/content-preview", source = code, language = codeLanguage?.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
+            ServerContentPreview(path = if (diagram) "/mermaid" else "/content-preview", source = code, language = codeLanguage?.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
         } else CodeLines(
             code = code,
             language = codeLanguage,

@@ -191,6 +191,8 @@ internal object RiffetImageAuth {
     /** What [baseUrl] would return, if that is known without suspending. */
     fun knownBaseUrl(): String? = apiProvider?.let { it()?.baseUrl } ?: storedBaseUrl
 
+    fun activeApi(): RiffetApi? = apiProvider?.invoke()
+
     /** Routes an `/api/...` path to the linked server that owns its object id, when applicable. */
     fun resolvePath(path: String): String = apiProvider?.let { it()?.resolvePath(path) } ?: path
 
@@ -237,7 +239,7 @@ internal suspend fun fetchAttachmentMetadata(id: String): AttachmentMetadata? {
 
 /** Fetch a server-owned preview through the same origin-checked bearer transport as images. */
 internal suspend fun fetchServerPreview(path: String, parameters: List<Pair<String, String>> = emptyList()): String {
-    require(path in setOf("/diagram", "/content-preview") || path.startsWith("/api/attachments/") || (path.startsWith("/api/projects/") && path.endsWith("/file/raw")))
+    require(path in setOf("/mermaid", "/content-preview") || path.startsWith("/api/attachments/") || (path.startsWith("/api/projects/") && path.endsWith("/file/raw")))
     val base = RiffetImageAuth.baseUrl()?.takeIf { it.isNotBlank() } ?: error(getString(Res.string.timeline_not_connected))
     val resolved = RiffetImageAuth.resolvePath(path)
     val query = parameters.joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }

@@ -10,7 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.Text
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import riffet.ui.files.PlatformPdfPreview
 import riffet.ui.files.htmlPreviewSupported
+import riffet.ui.files.nativePdfSupported
 import io.ktor.http.encodeURLPathPart
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -141,9 +143,13 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
     }
     val download = files?.downloadAttachment?.takeIf { files.canDownload && !id.isNullOrEmpty() }
     val label = metadata?.size?.let { "$name · ${formatBytes(it)}" } ?: name
+    val pdf = mimeType?.substringBefore(';').equals("application/pdf", ignoreCase = true) || rawName.endsWith(".pdf", ignoreCase = true)
+    val pdfApi = if (pdf && nativePdfSupported) RiffetImageAuth.activeApi() else null
+    val canPreview = if (pdf) pdfApi != null else htmlPreviewSupported
     var preview by remember(id) { mutableStateOf(false) }
+    var pdfFailed by remember(id, preview) { mutableStateOf(false) }
     val fileChip: @Composable () -> Unit = {
-        Chip(text = label, onClick = if (htmlPreviewSupported && !id.isNullOrEmpty()) ({ preview = true }) else download?.let { action -> { action(checkNotNull(id), name) } })
+        Chip(text = label, onClick = if (canPreview && !id.isNullOrEmpty()) ({ preview = true }) else download?.let { action -> { action(checkNotNull(id), name) } })
     }
     if (imageSource != null && isImage) {
         // Image geometry comes from the receipt, so delayed pixel dimensions do not resize a thumbnail.
@@ -164,8 +170,14 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
                     Text(name, Modifier.weight(1f), style = TimelineTheme.type.body, color = TimelineTheme.colors.fg, maxLines = 1)
                     Chip(stringResource(Res.string.timeline_close), onClick = { preview = false })
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    ServerContentPreview("/api/attachments/${id.encodeURLPathPart()}", modifier = Modifier.fillMaxSize())
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (pdfApi != null && !pdfFailed) {
+                        PlatformPdfPreview(pdfApi, projectId = null, path = id, version = id, modifier = Modifier.fillMaxSize()) { pdfFailed = true }
+                    } else if (pdf) {
+                        Text(stringResource(Res.string.timeline_preview_failed), color = TimelineTheme.colors.fg)
+                    } else {
+                        ServerContentPreview("/api/attachments/${id.encodeURLPathPart()}", modifier = Modifier.fillMaxSize())
+                    }
                 }
                 if (download != null) Chip(stringResource(Res.string.timeline_download), onClick = { download(id, name) })
             }

@@ -260,7 +260,7 @@ struct ConversationTimelineItem: View {
                         if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
                             ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name)
                         } else if conversationAttachmentIsImage(attachment) { ConversationImage(workbench: workbench, projectID: projectID, source: "", label: attachment.name, attachmentID: id, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true) }
-                        else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name) }
+                        else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name, mimeType: attachment.mimeType) }
                     } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
                         ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true)
                     } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }

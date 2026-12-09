@@ -180,7 +180,7 @@ pnpm perf:ios sample 8 ConversationView                               # 采样�
 
 ### 2.17 滑动中不建 WKWebView，预览先出图
 
-图表（mermaid、dot、plantuml 等）和 HTML、SVG 代码块默认显示预览，原来每块新建一个带独立配置的 WKWebView，在滑动中进屏就当场建。现在共用一个离屏渲染器排队渲染并截图，按源码、主题和宽度缓存图片、记住尺寸；转录里只放图片，点开才是可交互的页面（与 Mac 的 `MermaidRenderer` 同一做法）。
+Mermaid 图表和 HTML、SVG 代码块默认显示预览，原来每块新建一个带独立配置的 WKWebView，在滑动中进屏就当场建。现在共用一个离屏渲染器排队渲染并截图，按源码、主题和宽度缓存图片、记住尺寸；转录里只放图片，点开才是可交互的页面（与 Mac 的 `MermaidRenderer` 同一做法）。
 
 ### 2.18 列表行里不放 SwiftUI `Menu`
 
