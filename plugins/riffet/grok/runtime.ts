@@ -2,9 +2,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import type { NativeStatus } from '@contracts';
-import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
+import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
-import { idleScreen, readGrokScreen, type GrokScreen } from './screen.js';
+import { grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -26,11 +26,17 @@ export interface Runtime {
   readonly sessionId: string;
   readonly launch: Launch;
   readonly log: TurnLog;
+  readonly surface: GrokSurfaceReader;
   status: NativeStatus;
   stopped: boolean;
   /** The CLI has drawn its composer at least once. */
   started: boolean;
   screen?: GrokScreen;
+  lastSurface?: GrokSurface;
+  surfaceDriftReported?: boolean;
+  retrying?: boolean;
+  /** Incremented by `requestInterrupt` so an in-flight send wait releases the lock without writing. */
+  interruptSeq: number;
   /** Prompts the hooks reported since attach. */
   prompts: number;
   /** A send pressed Enter; the CLI has not said it took the input (no `UserPromptSubmit` yet). */
@@ -95,10 +101,17 @@ async function readLaunch(hub: Hub, sessionId: string): Promise<Launch | undefin
 }
 
 // Grok's terminal composer expands each pasted tab to four spaces, including folded pastes.
-export const normalizePrompt = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
+export const normalizePrompt = normalizeGrokDraft;
 
 export function notify(hub: Hub, sessionId: string): void {
   for (const wake of [...(hub.watchers.get(sessionId) ?? [])]) wake();
+}
+
+export function requestInterrupt(hub: Hub, sessionId: string): void {
+  const runtime = hub.runtimes.get(sessionId);
+  if (!runtime || runtime.stopped) return;
+  runtime.interruptSeq += 1;
+  notify(hub, sessionId);
 }
 
 export function watch(hub: Hub, sessionId: string): (wake: () => void) => () => void {
@@ -125,18 +138,30 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
   const connection = { state: 'connected' as const };
   const base = { ...(runtime.launch.model ? { model: runtime.launch.model } : {}) };
   const screen = runtime.screen;
+  const reading = runtime.lastSurface?.reading;
   if (runtime.stopped) return { phase: 'offline', connection: { state: 'disconnected' } };
   if (!screen || (!runtime.started && !screen.ready)) {
     if (screen?.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
+    if (reading?.escalationReady) return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
     return { phase: 'starting', connection: { state: 'reconnecting' }, ...base };
   }
   const pending = runtime.pending && runtime.pending.prompts === runtime.prompts && Date.now() - runtime.pending.at < GROK_RUNTIME_BUDGET.pendingInputMs;
-  const turnOpen = runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
+  const openTurn = runtime.log.open().filter(turn => turn.nativeSessionId === nativeSessionId).at(-1);
+  const turnOpen = Boolean(openTurn);
+  const activeTurn = openTurn ? { nativeSessionId, turnId: openTurn.promptId } : undefined;
   const permission = screen.approval || (runtime.permissionAt !== undefined && turnOpen);
-  if (permission) return { phase: 'attention', connection, ...base };
-  if (turnOpen || screen.busy || screen.queued || pending) return { phase: 'busy', connection, ...base };
-  if (screen.trust || !idleScreen(screen)) {
-    return { phase: 'attention', connection, requiredAction: { reason: screen.trust ? 'trust' : 'terminal', target: 'terminal' }, ...base };
+  if (permission) return { phase: 'attention', connection, ...(activeTurn ? { activeTurnId: activeTurn.turnId, activeTurn } : {}), requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
+  if (turnOpen || screen.busy || screen.queued || pending) {
+    return {
+      phase: 'busy', connection,
+      ...(activeTurn ? { activeTurnId: activeTurn.turnId, activeTurn } : {}),
+      ...(runtime.retrying ? { notice: 'Grok Build cannot reach the model endpoint and is retrying; stop the turn or check provider settings.', noticeLevel: 'warning' as const } : {}),
+      ...base,
+    };
+  }
+  if (screen.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
+  if (reading?.escalationReady || (reading && reading.keyboard === 'main_composer' && reading.draft === 'foreignDraft') || !idleScreen(screen)) {
+    return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
   }
   return { phase: 'idle', connection, ...base };
 }
@@ -238,15 +263,66 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
   if (!terminal || terminal.state === 'exited') return await exited(hub, runtime);
   await drain(hub, runtime);
-  const screen = await runtime.host.terminals.screen(runtime.launch.terminalId, { fresh: true }).catch(() => undefined);
-  if (screen !== undefined) {
-    runtime.screen = readGrokScreen(screen);
-    if (runtime.screen.ready) runtime.started = true;
-    if (runtime.permissionAt !== undefined && !runtime.screen.approval && Date.now() - runtime.permissionAt > GROK_RUNTIME_BUDGET.permissionHintMs) {
-      runtime.permissionAt = undefined;
+  const nativeSessionId = session.nativeSessionId ?? runtime.launch.nativeSessionId;
+  const turnOpen = runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
+  const frame = await runtime.surface.capture(runtime.host.terminals, terminal, { fresh: true }).catch(() => undefined);
+  const checked = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+  if (!checked || checked.state === 'exited') return await exited(hub, runtime);
+  if (checked.epoch !== terminal.epoch) return;
+  const surface = runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen });
+  runtime.lastSurface = surface;
+  runtime.screen = surface.state;
+  runtime.retrying = surface.retrying;
+  if (surface.state.ready) runtime.started = true;
+  if (surface.reading.escalationReady && frame) {
+    if (!runtime.surfaceDriftReported) {
+      runtime.surfaceDriftReported = true;
+      const zones = Object.entries(surface.reading.zones).filter(([, value]) => value)
+        .map(([name, value]) => `${name}=[${value!.left},${value!.top},${value!.right},${value!.bottom}]`).join(' ');
+      hub.logger?.warn(`[riffet] Grok surface unknown: ${surface.reading.reason ?? 'foreground_unknown'} ${frame.cols}x${frame.rows}${zones ? ` ${zones}` : ''}`);
+      runtime.host.reportSurfaceDrift?.(frame, surface.reading);
     }
+  } else if (!surface.reading.escalationReady) {
+    runtime.surfaceDriftReported = false;
+  }
+  if (runtime.permissionAt !== undefined && !surface.state.approval && Date.now() - runtime.permissionAt > GROK_RUNTIME_BUDGET.permissionHintMs) {
+    runtime.permissionAt = undefined;
   }
   publish(hub, runtime);
+}
+
+/** Passive release check: verifies an idle, empty, unowned composer and (when required) a strictly later completed turn. */
+export async function checkInputRelease(
+  hub: Hub,
+  host: AgentHost,
+  context: AgentContext,
+  run: AgentRunRef,
+  requireLaterTurn: boolean,
+): Promise<boolean> {
+  const sessionId = context.session.id;
+  const runtime = await attach(hub, host, sessionId);
+  if (!runtime || runtime.stopped) return false;
+  const session = host.view.session(sessionId);
+  if (!session || session.archivedAt || session.terminalHold || session.terminalId !== runtime.launch.terminalId) return false;
+  const nativeSessionId = session.nativeSessionId ?? runtime.launch.nativeSessionId;
+  if (run.nativeSessionId && run.nativeSessionId !== nativeSessionId) return false;
+  const terminal = await host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+  if (!terminal || terminal.state === 'exited' || (requireLaterTurn && terminal.ownerId)) return false;
+  await drain(hub, runtime);
+  if (runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId)) return false;
+  if (requireLaterTurn) {
+    const anchor = run.dispatchAt ?? run.inputSentAt;
+    if (anchor === undefined || !runtime.log.hasCompletedAfter(nativeSessionId, anchor)) return false;
+  }
+  const frame = await runtime.surface.capture(host.terminals, terminal, { fresh: true }).catch(() => undefined);
+  if (!frame || frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated) return false;
+  const surface = runtime.surface.inspect(frame, terminal, { observe: false, nativeTurnOpen: false });
+  if (surface.reading.foreground !== 'ready' || !grokComposerEmpty(surface) || surface.state.approval || surface.state.trust || surface.state.queued) {
+    return false;
+  }
+  const checked = await host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+  if (!checked || checked.state === 'exited' || checked.epoch !== terminal.epoch || (requireLaterTurn && checked.ownerId)) return false;
+  return !runtime.stopped && !runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
 }
 
 export function schedule(hub: Hub, runtime: Runtime): void {
@@ -284,7 +360,8 @@ async function attachOnce(hub: Hub, host: AgentHost, sessionId: string): Promise
   const launch = await readLaunch(hub, sessionId);
   if (!launch || launch.terminalId !== session.terminalId) return;
   const runtime: Runtime = {
-    host, sessionId, launch, log: turnLog(hub, sessionId), stopped: false, started: false, prompts: 0, receipted: new Set(),
+    host, sessionId, launch, log: turnLog(hub, sessionId), surface: new GrokSurfaceReader(),
+    stopped: false, started: false, interruptSeq: 0, prompts: 0, receipted: new Set(),
     status: { phase: 'starting', connection: { state: 'reconnecting' } },
   };
   hub.runtimes.set(sessionId, runtime);

@@ -4,12 +4,12 @@ import { parseSelection } from '@contracts';
 import { isCliMissing, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentContext, type AgentDispatchHold, type AgentHistoryOptions, type AgentHost,
-  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentReport, type AgentSendRequest, type AgentStopOptions,
+  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { GROK_ENV_MANAGED, hasAuth, open } from './launch.js';
 import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
 import { interrupt } from './control.js';
-import { attach, detach, exited, turnLog, type Hub } from './runtime.js';
+import { attach, checkInputRelease, detach, exited, requestInterrupt, turnLog, type Hub } from './runtime.js';
 import { grokReady, grokStartupError } from './screen.js';
 import { send } from './send.js';
 import { GrokTranscriptSource, readGrokHistory } from './transcript.js';
@@ -122,8 +122,20 @@ export class GrokBackend implements AgentBackend {
     return send(this.hub, host, request);
   }
 
+  requestInterrupt(_host: AgentHost, sessionId: string): void {
+    requestInterrupt(this.hub, sessionId);
+  }
+
   interrupt(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<AgentInterruptOutcome> {
     return interrupt(this.hub, host, context, options);
+  }
+
+  canReleaseInput(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
+    return checkInputRelease(this.hub, host, context, run, false);
+  }
+
+  canReleaseAfterLaterTurn(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean> {
+    return checkInputRelease(this.hub, host, context, run, true);
   }
 
   status(_host: AgentHost, context: AgentContext): NativeStatus {

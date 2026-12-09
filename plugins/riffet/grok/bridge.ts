@@ -158,7 +158,7 @@ const key = (sid: string, id: string) => `${sid}\n${id}`;
  */
 export class TurnLog implements GrokTurnOutcomes {
   private readonly opened = new Map<string, { sid: string; id: GrokTurnId; at: string }>();
-  private readonly ended = new Map<string, GrokTurnOutcome>();
+  private readonly ended = new Map<string, GrokTurnOutcome & { startedAt?: string }>();
   private lines = 0;
 
   constructor(private readonly path: string) {
@@ -186,9 +186,10 @@ export class TurnLog implements GrokTurnOutcomes {
       if (!this.ended.has(k)) this.opened.set(k, { sid: record.sid, id: record.id, at: record.at });
       return;
     }
+    const startedAt = this.opened.get(k)?.at;
     this.opened.delete(k);
     this.ended.delete(k);
-    this.ended.set(k, { nativeSessionId: record.sid, promptId: record.id, end: record.end, at: record.at, ...(record.error ? { error: record.error } : {}) });
+    this.ended.set(k, { nativeSessionId: record.sid, promptId: record.id, end: record.end, at: record.at, ...(startedAt ? { startedAt } : {}), ...(record.error ? { error: record.error } : {}) });
     while (this.ended.size > GROK_RUNTIME_BUDGET.outcomesInMemory) this.ended.delete(this.ended.keys().next().value as string);
   }
 
@@ -222,6 +223,17 @@ export class TurnLog implements GrokTurnOutcomes {
 
   isOpen(nativeSessionId: string, promptId: GrokTurnId): boolean {
     return this.opened.has(key(nativeSessionId, promptId));
+  }
+
+  /** Whether an independent turn of `nativeSessionId` completed strictly after `sinceMs`. */
+  hasCompletedAfter(nativeSessionId: string, sinceMs: number): boolean {
+    if (!Number.isFinite(sinceMs)) return false;
+    for (const item of this.ended.values()) {
+      if (item.nativeSessionId !== nativeSessionId || item.end !== 'completed') continue;
+      const anchor = Date.parse(item.startedAt ?? item.at);
+      if (Number.isFinite(anchor) && anchor > sinceMs) return true;
+    }
+    return false;
   }
 
   /** False when the prompt is known already (a drop replayed after a crash). */

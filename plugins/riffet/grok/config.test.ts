@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GROK_HOOK_EVENTS, GROK_KEY_ENV, grokConfigToml, modelKeys, parseGrokProfile, prepareGrokHome, grokBaseUrl } from './config.js';
 import { tomlString } from './toml.js';
-import { readGrokScreen, idleScreen } from './screen.js';
+import { grokDraftOwnedPrefix, grokPasteMatches, inspectGrokSurface, readGrokScreen, idleScreen } from './screen.js';
+import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -85,5 +86,19 @@ describe('grok screen', () => {
     const narrow = await readFile(new URL('./fixtures/screens/2.0.15/pasted-composer.txt', import.meta.url), 'utf8');
     expect(readGrokScreen(narrow).ready).toBe(true);
     expect(idleScreen(readGrokScreen(narrow))).toBe(false);
+    const frame = surfaceFrameFromString(narrow, { styleAvailable: false });
+    const surface = inspectGrokSurface(frame);
+    expect(surface.reading.keyboard).toBe('main_composer');
+    expect(surface.reading.draft).toBe('foreignDraft');
+    // Scrollbar glyphs (`▃`, `█`) are excluded from the input zone.
+    expect(surface.reading.draftText).not.toContain('█');
+    expect(surface.reading.draftText).not.toContain('▃');
+    const longText = `PREFIX ${surface.reading.draftText!.replace(/\n/g, '')}`;
+    expect(grokPasteMatches(surface, longText)).toBe(true);
+    expect(grokPasteMatches(surface, `${longText} EXTRA`)).toBe(false);
+    expect(grokDraftOwnedPrefix(surface, 'unrelated foreign draft')).toBe(false);
+    const retrying = inspectGrokSurface(surfaceFrameFromString(`  Connection failed | Retrying (attempt 3)\n${idle}`, { styleAvailable: false }));
+    expect(retrying.retrying).toBe(true);
+    expect(retrying.state.busy).toBe(true);
   });
 });

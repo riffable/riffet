@@ -16,7 +16,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 - `backend.ts#GrokBackend`：后端成员；`launch.ts#open` 启动与续聊；`send.ts#send` 发送；`control.ts#interrupt` 停止。
 - `config.ts`：提供商目录 `<state>/homes/<profileId>/` 与生成的 `config.toml`（`toml.ts` 是序列化）。
 - `bridge.ts`：hook 脚本 `HOOK_SCRIPT`、投递目录读取、`TurnLog`（回合开始与结局的持久记录，实现 `GrokTurnOutcomes`）。
-- `runtime.ts`：每会话的轮询、状态推导、回执；`screen.ts`：读屏。
+- `runtime.ts`：每会话的轮询、状态推导、回执与输入释放检查（`checkInputRelease`）；`screen.ts`：`GROK_SURFACE_PROFILE` 与 `GrokSurfaceReader` 原子读屏。
 - `turns.ts`、`transcript.ts`、`store/`：回合契约与会话库读取，由转录侧维护。
 - `assets/grok.svg`：Agent 图标。xAI 的 Grok 标志，取自 npm 包 @lobehub/icons-static-svg 1.107.0 里的 grok 图标（2026-12-08），去掉了尺寸、样式和标题，只用来标明是哪个 Agent，规则同 `scripts/agent-marks/README.md`。
 
@@ -36,7 +36,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 - 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。
 - 关闭终端后结算该次启动留下的开放回合，再允许新输入续聊。强停时即使轮询没有看到 pane 退出，也用同一退出处理补齐 hook 日志。
 - 无 `apiEndpoint` 的提供商是内置 xAI，P1 不支持：`available` 返回 `needsLogin`，除非该目录里有 Grok 的登录文件 auth.json。
-- 发送：空闲且输入栏为空时括号粘贴 + Enter；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行、Tab 展开为四空格与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。
+- 发送：经 `GrokSurfaceReader` 采集原子 `TerminalSurfaceFrame` 确认主输入框空闲为空后括号粘贴并核对草稿/折叠占位再按 Enter；粘贴不完整时只清理已核对的己方草稿并退回 `NATIVE_INPUT_NOT_TAKEN`；`UserPromptSubmit.prompt` 与该次运行的渲染文本按换行、Tab 展开为四空格与行尾空白归一后相等时发回执，回执的 `nativeId` 是 `turns.ts#userRowNativeId`。持续 8 秒无法辨认画面时上报本机漂移样本并提示打开终端。
 - 不支持（P2 起）：审批作答、回合中改模型、流式文本、子 Agent、`/clear` 换绑（只记警告）、预热、图片与媒体附件。
 
 ## 排障
@@ -46,5 +46,5 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 
 - 回合一直显示进行中：看 `<state>/sessions/<id>/turns.jsonl` 是否有该 `promptId` 的 `end`，再看 `<state>/sessions/<id>/hooks/` 是否堆积文件（nonce 不符或 hook 脚本未执行）；`Stop` 未触发时只能在终端 Ctrl+C。
 - 启动后 hook 无反应：确认 `homes/<profileId>/config.toml` 有 `[[hooks.*]]`，且用 `--trust` 启动（未信任的文件夹不执行 hook）。
-- 端点不通时 Grok 无限重试且不触发 `StopFailure`，状态保持忙碌，用停止。
+- 端点不通时 Grok 无限重试且不触发 `StopFailure`，状态保持忙碌并附重试告警，点停止中断；`requestInterrupt` 会立刻打断等待就绪中的发送，避免与停止争会话锁。
 - 换提供商后续聊失败：核对 `~/.grok/agent-host/sessions` 与各提供商目录下 `agent-host/sessions` 是否为同一链接。

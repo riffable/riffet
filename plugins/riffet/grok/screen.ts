@@ -1,12 +1,16 @@
-import { redactSensitiveText, stripTerminalSequences } from '@riffet/plugin-api/kit';
+import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
+import {
+  AppError, readSurface, redactSensitiveText, stripTerminalSequences, surfaceFrameFromString, SurfaceTracker,
+  type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+} from '@riffet/plugin-api/kit';
 
-/** What a Grok Build pane shows (docs/GROK.md §2 "TUI"), read from its plain text. */
+/** What a Grok Build pane shows (docs/GROK.md §2 "TUI"). */
 export interface GrokScreen {
   /** The framed composer and its footer are both on screen. Narrow panes omit the shortcuts hint. */
   ready: boolean;
   /** The text after the prompt glyph of the composer; undefined without a composer. */
   draft?: string;
-  /** `Ctrl+c:cancel` in the footer or a spinner line ending in `[stop]`. */
+  /** `Ctrl+c:cancel` in the footer, a spinner line ending in `[stop]`, or a connection retry banner. */
   busy: boolean;
   /** An approval card (`┃  ›`). */
   approval: boolean;
@@ -16,25 +20,315 @@ export interface GrokScreen {
   trust: boolean;
 }
 
+export interface GrokSurface {
+  readonly reading: SurfaceReading;
+  readonly state: GrokScreen;
+  /** The CLI is stuck retrying an unreachable model endpoint (`Connection failed | Retrying`). */
+  readonly retrying: boolean;
+}
+
+const BOX_TOP = /^\s*╭─+╮\s*$/;
+const BOX_BOTTOM = /^\s*╰─+.*─+╯\s*$/;
 const COMPOSER = /^\s*│\s*❯(.*?)│?\s*$/;
+const FOOTER = /Ctrl\+x:shortcuts|\bEnter:send\b/;
+const BUSY_FOOTER = /Ctrl\+c:cancel/;
+const BUSY_STATUS = /\[stop\]\s*$/;
+const RETRYING = /Connection failed\s*\|\s*Retrying\b/i;
+const QUEUED = /▾\s*Queued\b/;
+const APPROVAL = /^\s*┃\s+›/;
 const TRUST = 'Do you trust the contents of this directory?';
+const PASTE_CHIP = /^\[Pasted:\s*(\d+)\s+lines?\]$/i;
+const SCROLLBAR = /^[▁▂▃▄▅▆▇█▀░▒▓]$/;
+
+function lastRowMatching(grid: CellGrid, pattern: RegExp, before = grid.rows): number {
+  for (let y = Math.min(grid.rows, before) - 1; y >= 0; y--) {
+    if (pattern.test(grid.rowText(y) ?? '')) return y;
+  }
+  return -1;
+}
+
+function borderColumns(grid: CellGrid, y: number, leftChar: string, rightChar: string): { left: number; right: number } | undefined {
+  let left = -1;
+  let right = -1;
+  for (let x = 0; x < grid.cols; x++) {
+    const ch = grid.cell(x, y)?.char;
+    if (left < 0 && ch === leftChar) left = x;
+    if (ch === rightChar) right = x;
+  }
+  return left >= 0 && right > left + 1 ? { left, right } : undefined;
+}
+
+function locateBoxedComposer(grid: CellGrid, footerY: number): SurfaceComposer | undefined {
+  const bottom = lastRowMatching(grid, BOX_BOTTOM, footerY);
+  if (bottom < 2) return undefined;
+  const top = lastRowMatching(grid, BOX_TOP, bottom);
+  if (top < 0 || bottom - top < 2) return undefined;
+  const topCols = borderColumns(grid, top, '╭', '╮');
+  const bottomCols = borderColumns(grid, bottom, '╰', '╯');
+  if (!topCols || !bottomCols || topCols.left !== bottomCols.left || topCols.right !== bottomCols.right) return undefined;
+
+  const boxLeft = topCols.left;
+  const boxRight = topCols.right;
+  const promptRow = top + 1;
+  if (grid.cell(boxLeft, promptRow)?.char !== '│') return undefined;
+  let promptX = -1;
+  for (let x = boxLeft + 1; x < boxRight; x++) {
+    const ch = grid.cell(x, promptRow)?.char ?? '';
+    if (!ch.trim()) continue;
+    if (ch === '❯') promptX = x;
+    break;
+  }
+  if (promptX < 0) return undefined;
+  const afterPrompt = promptX + 1;
+  const inputLeft = afterPrompt + (grid.cell(afterPrompt, promptRow)?.char.trim() ? 0 : 1);
+  if (inputLeft >= boxRight) return undefined;
+
+  let hasScrollbar = false;
+  for (let y = promptRow; y < bottom; y++) {
+    if (grid.cell(boxLeft, y)?.char !== '│') return undefined;
+    const rightCell = grid.cell(boxRight, y)?.char;
+    if (rightCell !== '│') return undefined;
+    const bar = grid.cell(boxRight - 2, y)?.char ?? '';
+    const pad = grid.cell(boxRight - 1, y)?.char ?? '';
+    if (SCROLLBAR.test(bar) && !pad.trim()) hasScrollbar = true;
+  }
+  const inputRight = hasScrollbar && boxRight - 2 > inputLeft ? boxRight - 2 : boxRight;
+  return {
+    left: boxLeft, right: boxRight + 1, top, bottom: bottom + 1,
+    input: { left: inputLeft, right: inputRight, top: promptRow, bottom },
+    continuationLeft: inputLeft,
+    hint: { x: inputLeft, y: promptRow },
+    legacyFocus: true,
+  };
+}
+
+function locateUnboxedComposer(grid: CellGrid, footerY: number): SurfaceComposer | undefined {
+  const row = lastRowMatching(grid, COMPOSER, footerY);
+  if (row < 0) return undefined;
+  let left = -1;
+  let promptX = -1;
+  let right = grid.cols;
+  for (let x = 0; x < grid.cols; x++) {
+    const ch = grid.cell(x, row)?.char ?? '';
+    if (left < 0 && ch === '│') { left = x; continue; }
+    if (left >= 0 && promptX < 0 && ch === '❯') { promptX = x; continue; }
+    if (promptX >= 0 && ch === '│') right = x;
+  }
+  if (left < 0 || promptX < 0) return undefined;
+  const afterPrompt = promptX + 1;
+  const inputLeft = afterPrompt + (grid.cell(afterPrompt, row)?.char.trim() ? 0 : 1);
+  if (inputLeft >= right) return undefined;
+  const zoneRight = Math.min(grid.cols, right + (right < grid.cols ? 1 : 0));
+  return {
+    left, right: zoneRight, top: row, bottom: row + 1,
+    input: { left: inputLeft, right, top: row, bottom: row + 1 },
+    continuationLeft: inputLeft,
+    hint: { x: inputLeft, y: row },
+    legacyFocus: true,
+  };
+}
+
+function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
+  const footerY = lastRowMatching(grid, FOOTER);
+  if (footerY < 1) return undefined;
+  return locateBoxedComposer(grid, footerY) ?? locateUnboxedComposer(grid, footerY);
+}
+
+function locateOverlay(grid: CellGrid): SurfaceZone | undefined {
+  for (let y = 0; y < grid.rows; y++) {
+    const line = grid.rowText(y) ?? '';
+    if (APPROVAL.test(line) || line.includes(TRUST)) {
+      return { left: 0, right: grid.cols, top: y, bottom: y + 1 };
+    }
+  }
+  return undefined;
+}
+
+function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined {
+  const start = Math.max(0, composer.top - 4);
+  for (let y = composer.top - 1; y >= start; y--) {
+    const line = grid.rowText(y) ?? '';
+    if (BUSY_STATUS.test(line) || QUEUED.test(line) || RETRYING.test(line)) {
+      return { left: 0, right: grid.cols, top: y, bottom: y + 1 };
+    }
+  }
+  return undefined;
+}
+
+export const GROK_SURFACE_PROFILE: TuiSurfaceProfile = {
+  supportedBuffers: ['normal', 'alternate'],
+  locateComposer,
+  locateStatus,
+  locateOverlay,
+  foreground(grid, { composer, footer }) {
+    if (!composer) return 'unknown';
+    if (footer) {
+      for (let y = footer.top; y < footer.bottom; y++) {
+        if (BUSY_FOOTER.test(grid.rowText(y) ?? '')) return 'busy';
+      }
+    }
+    const start = Math.max(0, composer.top - 4);
+    for (let y = start; y < composer.top; y++) {
+      const line = grid.rowText(y) ?? '';
+      if (BUSY_STATUS.test(line) || QUEUED.test(line) || RETRYING.test(line)) return 'busy';
+    }
+    return 'ready';
+  },
+  background: (_grid, { composer }) => (composer ? 'none' : 'unknown'),
+  allowSoftwareCursor: true,
+  focusWithoutCursor: true,
+  placeholderStyles: ['dim', 'inverse_then_dim', 'muted_fg'],
+  isOpaqueDraft: text => PASTE_CHIP.test(text.trim()),
+};
+
+export const normalizeGrokDraft = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').trimEnd();
+
+function compact(text: string): string {
+  return text.replace(/\s+/g, '');
+}
+
+/** Whether the visible composer draft proves `expectedText` was pasted completely. */
+export function grokPasteMatches(surface: GrokSurface, expectedText: string): boolean {
+  const { reading } = surface;
+  if (reading.keyboard !== 'main_composer') return false;
+  if (reading.draft === 'ownedDraft') return true;
+  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
+  const shown = reading.draftText.trimEnd();
+  const expected = normalizeGrokDraft(expectedText);
+  if (!expected) return false;
+  if (shown === expected) return true;
+  const chip = PASTE_CHIP.exec(shown.trim());
+  if (chip) {
+    const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
+    return Number(chip[1]) === lines;
+  }
+  const flatShown = compact(shown);
+  const flatExpected = compact(expected);
+  if (!flatShown) return false;
+  if (flatShown === flatExpected) return true;
+  // Long single-line or multi-line pastes scroll inside Grok's fixed-height composer box:
+  // match when the visible scrolled rows form a substantial suffix of the expected text.
+  const lines = shown.split('\n');
+  if (lines.length >= 2 && flatShown.length >= 32 && flatExpected.endsWith(flatShown)) return true;
+  return false;
+}
+
+/** Whether the composer only holds empty space or a prefix/fragment of our own attempted paste (never foreign text). */
+export function grokDraftOwnedPrefix(surface: GrokSurface, expectedText: string): boolean {
+  const { reading } = surface;
+  if (reading.keyboard !== 'main_composer') return false;
+  if (reading.draft === 'empty' || reading.draft === 'placeholder') return true;
+  if (reading.draft === 'ownedDraft') return true;
+  if (reading.draft !== 'foreignDraft' || !reading.draftText) return false;
+  const shown = reading.draftText.trim();
+  if (PASTE_CHIP.test(shown)) return grokPasteMatches(surface, expectedText);
+  const flatShown = compact(shown);
+  const flatExpected = compact(normalizeGrokDraft(expectedText));
+  return Boolean(flatShown) && (flatExpected.startsWith(flatShown) || flatExpected.endsWith(flatShown));
+}
+
+export function grokComposerEmpty(surface: GrokSurface): boolean {
+  return surface.reading.keyboard === 'main_composer'
+    && (surface.reading.draft === 'empty' || surface.reading.draft === 'placeholder');
+}
+
+export function inspectGrokSurface(
+  frame: TerminalSurfaceFrame,
+  tracker?: SurfaceTracker,
+  observe = false,
+  options: { nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+): GrokSurface {
+  const context = {
+    nativeTurnOpen: options.nativeTurnOpen ?? false,
+    expectedOwnedText: options.expectedOwnedText !== undefined ? normalizeGrokDraft(options.expectedOwnedText) : undefined,
+    allowPlainPlaceholder: true,
+  };
+  const reading = tracker
+    ? (observe ? tracker.observe(frame, context) : tracker.readCurrent(frame, context))
+    : readSurface(frame, GROK_SURFACE_PROFILE, context);
+  const plain = frame.grid.plainText();
+  const lines = plain.split('\n');
+  const approval = lines.some(line => APPROVAL.test(line));
+  const trust = lines.some(line => line.includes(TRUST));
+  const queued = lines.some(line => QUEUED.test(line));
+  const retrying = lines.some(line => RETRYING.test(line));
+  const busy = reading.foreground === 'busy' || lines.some(line => BUSY_FOOTER.test(line) || BUSY_STATUS.test(line) || RETRYING.test(line));
+  const hasComposer = reading.zones.composer !== undefined;
+  const ready = hasComposer && reading.keyboard === 'main_composer';
+  const draft = hasComposer
+    ? (reading.draft === 'empty' || reading.draft === 'placeholder' ? '' : (reading.draftText ?? '').trim())
+    : undefined;
+  return {
+    reading,
+    retrying,
+    state: { ready, ...(draft !== undefined ? { draft } : {}), busy, approval, queued, trust },
+  };
+}
+
+type Binding = { id: string; epoch: number };
+
+/** Reads one Grok Build pane with atomic TerminalSurfaceFrame captures and SurfaceTracker holds. */
+export class GrokSurfaceReader {
+  private readonly tracker = new SurfaceTracker(GROK_SURFACE_PROFILE);
+  private fallbackFrameId = 0;
+
+  private fallbackFrame(raw: string, binding: Binding): TerminalSurfaceFrame {
+    return surfaceFrameFromString(raw, {
+      styleAvailable: /\x1b\[[0-9:;]*m/.test(raw),
+      terminalId: binding.id,
+      paneId: binding.id,
+      epoch: binding.epoch,
+      frameId: ++this.fallbackFrameId,
+      capturedAt: Date.now(),
+    });
+  }
+
+  async capture(
+    terminals: AgentTerminals,
+    binding: Binding,
+    options: { fresh?: boolean; control?: AgentTerminalControl } = {},
+  ): Promise<TerminalSurfaceFrame | undefined> {
+    const { fresh = true, control } = options;
+    if (control?.surfaceFrame) {
+      const frame = await control.surfaceFrame();
+      if (frame && (frame.terminalId !== binding.id || frame.epoch !== binding.epoch)) {
+        throw new AppError('TERMINAL_INTERACTION_STALE', 'The Grok Build terminal changed during the interaction', 409);
+      }
+      return frame;
+    }
+    if (!control && terminals.surfaceFrame) {
+      const frame = await terminals.surfaceFrame(binding.id, { fresh });
+      return frame?.terminalId === binding.id && frame.epoch === binding.epoch ? frame : undefined;
+    }
+    const raw = control
+      ? await control.screen({ styled: true })
+      : await terminals.screen(binding.id, { fresh, styled: true });
+    return raw === undefined ? undefined : this.fallbackFrame(raw, binding);
+  }
+
+  inspect(
+    frame: TerminalSurfaceFrame | undefined,
+    binding: Binding,
+    options: { observe?: boolean; nativeTurnOpen?: boolean; expectedOwnedText?: string } = {},
+  ): GrokSurface {
+    if (!frame) {
+      const reading = options.observe
+        ? this.tracker.observeMissing(binding.id, binding.epoch, Date.now())
+        : { zones: {}, keyboard: 'unknown' as const, foreground: 'unknown' as const, background: 'unknown' as const, draft: 'unknown' as const, reason: 'missing_composer' as const, escalationReady: false };
+      return { reading, retrying: false, state: { ready: false, busy: false, approval: false, queued: false, trust: false } };
+    }
+    return inspectGrokSurface(frame, this.tracker, options.observe ?? false, options);
+  }
+
+  reset(): void {
+    this.tracker.reset();
+  }
+}
 
 export function readGrokScreen(raw: string | undefined): GrokScreen {
-  const lines = stripTerminalSequences(raw ?? '').split('\n');
-  let draft: string | undefined;
-  let footer = false;
-  let busy = false;
-  let approval = false;
-  let queued = false;
-  for (const line of lines) {
-    const composer = COMPOSER.exec(line);
-    if (composer) draft = composer[1]!.trim();
-    if (line.includes('Ctrl+x:shortcuts') || /\bEnter:send\b/.test(line)) footer = true;
-    if (line.includes('Ctrl+c:cancel') || /\[stop\]\s*$/.test(line)) busy = true;
-    if (/^\s*┃\s+›/.test(line)) approval = true;
-    if (line.includes('▾ Queued')) queued = true;
-  }
-  return { ready: draft !== undefined && footer, ...(draft !== undefined ? { draft } : {}), busy, approval, queued, trust: lines.some(line => line.includes(TRUST)) };
+  if (!raw) return { ready: false, busy: false, approval: false, queued: false, trust: false };
+  const frame = surfaceFrameFromString(raw, { styleAvailable: /\x1b\[[0-9:;]*m/.test(raw) });
+  return inspectGrokSurface(frame).state;
 }
 
 /** Composer at rest: ready, nothing typed, nothing running or waiting. */

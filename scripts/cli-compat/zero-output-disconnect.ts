@@ -3,20 +3,17 @@ import { join } from 'node:path';
 import { readSurface, type TerminalSurfaceFrame } from '../../packages/plugin-api/src/kit/index.js';
 import { CLAUDE_SURFACE_PROFILE } from '../../apps/server/src/adapters/cli/claude-code.js';
 import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
-import { readGrokScreen } from '../../plugins/riffet/grok/screen.js';
+import { GROK_SURFACE_PROFILE } from '../../plugins/riffet/grok/screen.js';
 import { inspectCursorSurface } from '../../plugins/riffet/cursor/native/screen.js';
 import type { Check } from '../probe-sync-e2e-lib.js';
 import { until, type TckScenarioDefinition } from './tck.js';
 
 function composer(frame: TerminalSurfaceFrame | undefined, backend: string) {
   if (!frame) return undefined;
-  if (backend === 'riffet.grok') {
-    const screen = readGrokScreen(frame.grid.plainText());
-    return { kind: screen.draft === undefined ? 'unknown' : screen.draft ? 'foreignDraft' : 'empty', text: screen.draft };
-  }
   const reading = backend === 'cursor' ? inspectCursorSurface(frame).reading
     : backend === 'claude' ? readSurface(frame, CLAUDE_SURFACE_PROFILE)
-      : backend === 'antigravity' ? readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE) : undefined;
+      : backend === 'antigravity' ? readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE)
+        : backend === 'riffet.grok' ? readSurface(frame, GROK_SURFACE_PROFILE) : undefined;
   return reading && { kind: reading.draft, text: reading.draftText };
 }
 

@@ -41,7 +41,7 @@ import { runHealthyStops } from './healthy-stop.js';
 import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
 import { AGY_SHARED_ROOT_MIN_VERSION } from '../../plugins/riffet/antigravity/protocol.js';
 import { CURSOR_SURFACE_PROFILE, inspectCursorSurface } from '../../plugins/riffet/cursor/native/screen.js';
-import { idleScreen as idleGrokScreen, readGrokScreen } from '../../plugins/riffet/grok/screen.js';
+import { GROK_SURFACE_PROFILE, idleScreen as idleGrokScreen, readGrokScreen } from '../../plugins/riffet/grok/screen.js';
 import {
   answerChecks,
   laneOutline,
@@ -598,6 +598,7 @@ const longPasteSurfaces = {
   claude: CLAUDE_SURFACE_PROFILE,
   cursor: CURSOR_SURFACE_PROFILE,
   antigravity: ANTIGRAVITY_SURFACE_PROFILE,
+  'riffet.grok': GROK_SURFACE_PROFILE,
 };
 
 function longPasteCases() {
