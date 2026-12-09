@@ -1,0 +1,75 @@
+export type CellColor = 'default' | {
+    readonly kind: 'indexed';
+    readonly value: number;
+} | {
+    readonly kind: 'rgb';
+    readonly r: number;
+    readonly g: number;
+    readonly b: number;
+};
+export interface CellStyle {
+    readonly fg: CellColor;
+    readonly bg: CellColor;
+    readonly dim: boolean;
+    readonly bold: boolean;
+    readonly inverse: boolean;
+    readonly underline: boolean;
+}
+export interface Cell {
+    readonly char: string;
+    readonly width: 0 | 1 | 2;
+    readonly continuation: boolean;
+    readonly style: CellStyle;
+}
+export interface CellStyleRun {
+    readonly start: number;
+    /** Exclusive end in physical columns. */
+    readonly end: number;
+    readonly style: CellStyle;
+}
+export interface CellGridRow {
+    readonly text: string;
+    readonly geometryUnknown?: boolean;
+}
+export interface CellGrid {
+    readonly cols: number;
+    readonly rows: number;
+    readonly styleAvailable: boolean;
+    readonly truncated: boolean;
+    row(y: number): CellGridRow | undefined;
+    cell(x: number, y: number): Cell | undefined;
+    rowText(y: number): string | undefined;
+    styledRuns(y: number): readonly CellStyleRun[];
+    plainText(): string;
+}
+export interface TerminalSurfaceFrame {
+    readonly terminalId: string;
+    readonly paneId: string;
+    readonly epoch: number;
+    readonly streamId?: string;
+    readonly frameId: number;
+    readonly outputRevision?: number;
+    readonly capturedAt: number;
+    readonly lastOutputAt?: number;
+    readonly quietMs?: number;
+    readonly coverage: 'continuous' | 'gap' | 'detached';
+    readonly cols: number;
+    readonly rows: number;
+    readonly cursorX: number;
+    readonly cursorY: number;
+    readonly cursorVisible: boolean;
+    readonly alternateScreen: boolean;
+    readonly paneInMode: boolean;
+    readonly paneDead: boolean;
+    readonly truncated?: boolean;
+    readonly grid: CellGrid;
+}
+interface DecodeOptions {
+    readonly cols: number;
+    readonly rows: number;
+    readonly styled: boolean;
+    readonly maxCells?: number;
+}
+/** Decode a tmux capture. Each input string is a physical row with octal escapes already decoded. */
+export declare function decodeSurfaceGrid(rawLines: readonly string[], { cols, rows, styled, maxCells }: DecodeOptions): CellGrid;
+export {};

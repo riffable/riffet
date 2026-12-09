@@ -1,5 +1,7 @@
 import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
+import type { SurfaceReading } from './kit/surface.js';
+import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 export declare const AGENT_PROTOCOL_VERSION = 1;
 /** An independent text-only turn. The owner supplies its history, cancellation and output budgets.
@@ -78,6 +80,8 @@ export interface AgentTraits {
      * idle then as well. Every backend's queued messages wait while it runs.
      */
     acceptsInputWhileBusy?: boolean;
+    /** Status reads main-lane journal turns. Turn marks refresh status and targeted stops receive `onConfirmed`. */
+    statusFromJournalTurns?: boolean;
     /** A slash command is answered in the CLI's own pane: its successful submission completes the run. */
     settlesSlashOnSubmit?: boolean;
     /** The Agent's echo of a prompt carries no command id, so a receipt is matched by text. */
@@ -209,11 +213,35 @@ export type AgentDelivery = {
     nativeTurnId?: string;
     error?: string;
 };
+/** Provider evidence that the target turn stopped or had already ended, or that its input was retracted. */
+export type AgentInterruptOutcome = {
+    kind: 'interrupted';
+    turnId?: string;
+    nativeSessionId?: string;
+} | {
+    kind: 'already_ended';
+    turnId?: string;
+    nativeSessionId?: string;
+    status?: 'completed' | 'failed' | 'cancelled';
+    error?: string;
+} | {
+    kind: 'input_retracted';
+    turnId?: string;
+    nativeSessionId?: string;
+};
+export type AgentDispatchHold = 'attention' | 'turn_running' | null | undefined;
 export interface AgentStopOptions {
     /** Also drop a message the Agent holds in its input. */
     clearPrompt?: boolean;
     /** The turn the caller saw. The plugin calls `host.checkStopTarget` right before it writes. */
     expectedStop?: NativeStopRequest;
+    /** Report confirmed evidence before attempting to record it in the journal. */
+    onConfirmed?: (outcome: AgentInterruptOutcome) => void;
+    /** The CLI protocol accepted cancellation of this exact turn; this is not an end. */
+    onAccepted?: (target: {
+        nativeSessionId: string;
+        turnId: string;
+    }) => void;
 }
 export interface AgentConfigurePatch {
     model?: string;
@@ -535,7 +563,7 @@ export interface AgentBackend {
         deferred: true;
     } | void>;
     /** Stops the running turn. Without it the core refuses to stop this Agent's sessions. */
-    interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<void>;
+    interrupt?(host: AgentHost, context: AgentContext, options?: AgentStopOptions): Promise<AgentInterruptOutcome | void>;
     /** A notice before the session lock is taken, so a send waiting for its receipt can release the lock. Must not write or start anything. */
     requestInterrupt?(host: AgentHost, sessionId: string): void;
     /** Applies a model, mode or permission change. Without it the core records the change and the next open reads it. */
@@ -613,6 +641,8 @@ export interface AgentBackend {
     endorsesScreenDialog?(host: AgentHost, context: AgentContext, dialog: NativeInteraction): boolean;
     /** The session's status now, read synchronously at every publish; the last one `emit` carried when absent. */
     status?(host: AgentHost, context: AgentContext): AgentStatus;
+    /** Read current admission evidence synchronously. `null` allows a pending relaunch; `undefined` uses status defaults. */
+    dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
     /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
     canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
     /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */
@@ -824,6 +854,8 @@ export interface AgentTerminalControl {
     screen(options?: {
         styled?: boolean;
     }): Promise<string | undefined>;
+    /** Captures a fresh pane surface while the interaction holds the terminal. */
+    surfaceFrame?(): Promise<TerminalSurfaceFrame | undefined>;
     keys(keys: string[]): Promise<void>;
     paste(text: string, submit: boolean): Promise<void>;
 }
@@ -855,9 +887,15 @@ export interface AgentReservationRequest {
 export interface AgentTerminals {
     launch(sessionId: string, spec: AgentLaunchSpec): Promise<AgentTerminalHandle>;
     get(terminalId: string): Promise<AgentTerminalHandle>;
+    /** Requests SGR when the host supports styled string captures. */
     screen(terminalId: string, options?: {
         fresh?: boolean;
+        styled?: boolean;
     }): Promise<string | undefined>;
+    /** Captures pane geometry and cells together. Set `fresh` to bypass the completed frame cache. */
+    surfaceFrame?(terminalId: string, options?: {
+        fresh?: boolean;
+    }): Promise<TerminalSurfaceFrame | undefined>;
     paste(terminalId: string, text: string, submit: boolean): Promise<void>;
     sendKeys(terminalId: string, keys: string[]): Promise<void>;
     stop(terminalId: string): Promise<void>;
@@ -1128,6 +1166,8 @@ export interface AgentHost {
         models(profileId: string, protocol: GatewayProtocol): Promise<ModelInfo[] | undefined>;
     };
     terminals: AgentTerminals;
+    /** Report a sustained unknown observation on this agent's terminal. The host stores only its redacted layout. */
+    reportSurfaceDrift?(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
     /** Runs `operation` under the session's lock, the one start, configure, send and stop share. `detached` for work started from timers and events. */
     withSessionLock<T>(sessionId: string, operation: () => Promise<T> | T, options?: {
         detached?: boolean;

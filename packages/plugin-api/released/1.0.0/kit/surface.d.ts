@@ -1,0 +1,107 @@
+import { type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
+export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
+export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
+export type SurfaceReason = 'pane_dead' | 'terminal_blocker' | 'alt_screen' | 'geometry_unknown' | 'stale_frame' | 'missing_composer' | 'focus_unknown' | 'focus_conflict' | 'footer' | 'dialog' | 'subagent_composer' | 'foreground_busy' | 'foreground_unknown' | 'ambiguous_status' | 'status_activity' | 'output_growth';
+export interface SurfaceObservationContext {
+    readonly nativeTurnOpen: boolean;
+    readonly expectedOwnedText?: string;
+    /** Allows the profile's explicit compatibility rule for an unstyled capture. */
+    readonly allowPlainPlaceholder?: boolean;
+}
+/** Zero-based terminal cell boundaries, with exclusive right and bottom edges. */
+export interface SurfaceZone {
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly bottom: number;
+}
+export interface SurfaceComposer extends SurfaceZone {
+    readonly input: SurfaceZone;
+    /** Physical start column for wrapped rows after the first input row. */
+    readonly continuationLeft?: number;
+    readonly hint?: {
+        readonly x: number;
+        readonly y: number;
+    };
+    readonly kind?: 'main_composer' | 'subagent_composer';
+    /** Only string-only captures without cursor metadata can assume focus from layout alone. */
+    readonly legacyFocus?: boolean;
+}
+export interface SurfaceZones {
+    readonly composer?: SurfaceComposer;
+    readonly status?: SurfaceZone;
+    readonly footer?: SurfaceZone;
+    readonly overlay?: SurfaceZone;
+    readonly transcript?: SurfaceZone;
+}
+type Foreground = 'busy' | 'ready' | 'unknown';
+type Background = 'present' | 'none' | 'unknown';
+export interface SurfaceReading {
+    readonly zones: SurfaceZones;
+    readonly keyboard: KeyboardOwner;
+    readonly foreground: Foreground;
+    readonly background: Background;
+    readonly draft: DraftKind;
+    readonly draftText?: string;
+    readonly reason?: SurfaceReason;
+    readonly unknownSince?: number;
+    readonly escalationReady: boolean;
+}
+export interface TuiSurfaceProfile {
+    readonly supportedBuffers: readonly ('normal' | 'alternate')[];
+    locateComposer(grid: CellGrid): SurfaceComposer | undefined;
+    locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
+    locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
+    keyboard?(grid: CellGrid, zones: SurfaceZones): Exclude<KeyboardOwner, 'main_composer'> | undefined;
+    foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
+    background?(grid: CellGrid, zones: SurfaceZones): Background;
+    readonly allowSoftwareCursor?: boolean;
+    /** Profile whose TUI hides the hardware cursor and may omit SGR inverse on an empty/initial composer. */
+    readonly focusWithoutCursor?: boolean;
+    readonly placeholderStyles?: readonly ('dim' | 'inverse_then_dim' | 'muted_fg')[];
+    plainPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones): boolean;
+    /** Exact CLI placeholder text that may be rendered in unstyled cells even on styled captures. */
+    unstyledPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones, frame: TerminalSurfaceFrame): boolean;
+    /** A UI token such as a collapsed paste chip that may be styled but represents existing input. */
+    isOpaqueDraft?(text: string): boolean;
+}
+export declare const UNKNOWN_ESCALATION_MS = 8000;
+/** Read one capture without drawing conclusions that require a second observation. */
+export declare function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context?: SurfaceObservationContext): SurfaceReading;
+/** One per binding. Retains two capture samples and the start timestamps of the current holds. */
+export declare class SurfaceTracker {
+    private readonly profile;
+    private readonly unknownEscalationMs;
+    private last?;
+    private baseline?;
+    private unknown?;
+    constructor(profile: TuiSurfaceProfile, unknownEscalationMs?: number);
+    reset(): void;
+    /** A failed capture interrupts comparison without discarding a waiting terminal's deadline. */
+    observeMissing(terminalId: string, epoch: number, capturedAt: number): SurfaceReading;
+    observe(frame: TerminalSurfaceFrame, context?: SurfaceObservationContext): SurfaceReading;
+    /** Check a lock-held capture against the last settled observation without changing the observation window. */
+    readCurrent(frame: TerminalSurfaceFrame, context?: SurfaceObservationContext): SurfaceReading;
+    private unknownFor;
+    private withUnknown;
+    private rememberUnknown;
+}
+export interface SurfaceStringOptions {
+    readonly styleAvailable: boolean;
+    readonly terminalId?: string;
+    readonly paneId?: string;
+    readonly epoch?: number;
+    readonly frameId?: number;
+    readonly capturedAt?: number;
+    readonly cols?: number;
+    readonly rows?: number;
+    readonly cursorX?: number;
+    readonly cursorY?: number;
+    readonly cursorVisible?: boolean;
+    readonly alternateScreen?: boolean;
+    readonly paneInMode?: boolean;
+    readonly paneDead?: boolean;
+}
+/** Adapt a string-only capture or fixture. Its dimensions can be supplied where they are known. */
+export declare function surfaceFrameFromString(raw: string, options: SurfaceStringOptions): TerminalSurfaceFrame;
+export {};
