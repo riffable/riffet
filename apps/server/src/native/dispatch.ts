@@ -264,6 +264,7 @@ export class NativeDispatcher {
   }
 
   blockage(session: Session, status: NativeStatus): SessionBlockage | null | undefined {
+    if (session.kind !== 'native') return undefined;
     const existingActor = this.actors.get(session.id);
     const needsActor = !existingActor && !this.closed && (
       Boolean(session.terminalHold)
@@ -279,21 +280,17 @@ export class NativeDispatcher {
     const releasing = actor?.inputReleaseBlockage(session, status);
     if (needsActor && !this.phaseListeners.has(session.id)) actor!.settle();
     if (releasing) return releasing;
-    if (!this.traits(session.backendId).relaunchesForPendingConfig) return session.kind === 'native' ? null : undefined;
-    const configActor = this.actors.get(session.id);
-    if (configActor) {
-      const wasBlocked = configActor.hasConfigBlockage;
-      const blockage = configActor.configBlockage(session, status);
-      if (wasBlocked && !configActor.hasConfigBlockage) configActor.settle();
-      return blockage;
-    }
-    if (!this.closed && session.configPending && !session.archivedAt && !session.terminalHold && this.phaseListeners.has(session.id)) {
-      const observed = this.actor(session.id);
-      const blockage = observed.configBlockage(session, status);
-      if (!blockage) observed.settle();
-      return blockage;
-    }
-    return null;
+
+    const observedActor = this.actors.get(session.id);
+    const shouldObserve = !this.closed && !session.archivedAt && !session.terminalHold && this.phaseListeners.has(session.id)
+      && (Boolean(session.configPending || status.profilePending)
+        || (status.phase === 'attention' && !status.interaction && status.requiredAction?.reason === 'terminal' && Boolean(session.terminalId)));
+    const active = observedActor ?? (shouldObserve ? this.actor(session.id) : undefined);
+    if (!active) return null;
+    const wasBlocked = active.hasConfigBlockage;
+    const blockage = active.configBlockage(session, status) ?? active.attentionBlockage(session, status);
+    if (!blockage && (wasBlocked || !observedActor)) active.settle();
+    return blockage;
   }
 
   /** Where the conversation's queue stands, for clients (`NativeStatus.queue`), read against the status it goes out with. */

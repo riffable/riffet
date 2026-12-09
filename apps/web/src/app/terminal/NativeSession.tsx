@@ -292,7 +292,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const providerLabel = (session.backendProfileId
     ? profiles.find((profile) => profile.id === session.backendProfileId)
     : profiles.length === 1 ? profiles[0] : undefined)?.name;
-  const runtimeControl = native.status.runtimeControl;
+  const runtimeControl = blockage ? undefined : native.status.runtimeControl;
   const { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
     session, connected: native.connected, runtimeControl, catalog, backendId, onReopen, onSessionChanged, onTerminalChanged, retryConnection: native.retryConnection, onError,
   });

@@ -402,6 +402,15 @@ export class DshProfileRuntime {
     this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
   }
 
+  configWait(session: Session) {
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state || !state.active || !this.peer) return undefined;
+    if (state.interaction || state.status.phase === 'attention') return { cause: 'interaction', needsTerminal: false };
+    if (state.status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (state.status.phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    return undefined;
+  }
+
   canReleaseInput(session: Session, run: { native?: { nativeSessionId?: string } }): boolean {
     const state = this.byWorkbenchId.get(session.id);
     if (!state || !state.active || !this.peer) return false;

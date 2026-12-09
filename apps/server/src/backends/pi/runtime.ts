@@ -270,6 +270,15 @@ export class PiRuntime {
     this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
   }
 
+  configWait(session: Session) {
+    const state = this.conversations.get(session.id);
+    if (!state || !state.proc || state.proc.exited) return undefined;
+    if (state.status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (state.status.phase === 'attention') return { cause: 'interaction', needsTerminal: Boolean(state.status.requiredAction?.target === 'terminal') };
+    if (state.status.phase === 'busy' || state.activeTurn) return { cause: 'foreground_busy', needsTerminal: false };
+    return undefined;
+  }
+
   canReleaseInput(session: Session, run: Run): boolean {
     const state = this.conversations.get(session.id);
     const proc = state?.proc;

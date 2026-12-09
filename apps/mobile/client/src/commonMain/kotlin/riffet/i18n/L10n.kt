@@ -58,6 +58,7 @@ object L10n {
             "stop_waiting_for_cli" -> "stop.waiting"
             "stop_release_unconfirmed" -> "release.unconfirmed"
             "stop_held_by_terminal" -> "release.terminal"
+            "send_waiting_for_terminal" -> "send.terminal"
             "config_pending", "send_waiting_for_config" -> when (blockage.context["cause"]?.content) {
                 "live_background_work" -> "config.background"
                 "background_unknown" -> "config.unknownBackground"
@@ -68,6 +69,7 @@ object L10n {
                 "surface_unknown" -> "config.surface"
                 "composer_draft" -> "config.draft"
                 "binding_changed" -> "config.binding"
+                "profile_pending" -> "config.profile"
                 else -> "config.pending"
             }
             else -> when (blockage.operation) {
@@ -84,6 +86,7 @@ object L10n {
     fun blockageActionTitle(kind: String): String? = when (kind) {
         "apply-config" -> uiText("blockage.action.apply")
         "discard-pending-config" -> uiText("blockage.action.keep")
+        "restart-backend" -> uiText("blockage.action.restart")
         "end-runtime" -> uiText("blockage.action.end")
         "check-status" -> uiText("blockage.action.check")
         "return-after-terminal-exit" -> uiText("blockage.action.return")
@@ -91,11 +94,15 @@ object L10n {
         else -> null
     }
 
-    fun blockageConfirmationTitle(kind: String): String =
-        uiText(if (kind == "apply-config") "blockage.confirm.apply" else "blockage.confirm.end")
+    fun blockageConfirmationTitle(kind: String): String = uiText(when (kind) {
+        "apply-config" -> "blockage.confirm.apply"
+        "restart-backend" -> "blockage.confirm.restart"
+        else -> "blockage.confirm.end"
+    })
 
     fun blockageConfirmation(kind: String): String? = when (kind) {
         "apply-config" -> uiText("blockage.impact.apply")
+        "restart-backend" -> uiText("blockage.impact.restart")
         "end-runtime" -> uiText("blockage.impact.end")
         else -> null
     }

@@ -251,6 +251,14 @@ export type AgentInterruptOutcome =
 
 export type AgentDispatchHold = 'attention' | 'turn_running' | null | undefined;
 
+/** Live evidence for the core to describe a pending configuration wait. The driver validates the apply token. */
+export interface AgentConfigWait {
+  cause: string;
+  apply?: { token: string; backgroundTasks: number; taskNames: string };
+  restart?: { token: string };
+  needsTerminal: boolean;
+}
+
 export interface AgentStopOptions {
   /** Also drop a message the Agent holds in its input. */
   clearPrompt?: boolean;
@@ -601,6 +609,8 @@ export interface AgentBackend {
   status?(host: AgentHost, context: AgentContext): AgentStatus;
   /** Read current admission evidence synchronously. `null` allows a pending relaunch; `undefined` uses status defaults. */
   dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
+  /** Read current deferred configuration wait evidence synchronously for the unified session blockage view. */
+  configWait?(host: AgentHost, context: AgentContext): AgentConfigWait | undefined;
   /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
   canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
   /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */

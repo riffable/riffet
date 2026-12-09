@@ -3351,4 +3351,36 @@ describe('message recovery and targeted stop', () => {
       expect(send.blockage(store.getSession(session.id), native.status(session.id))).toBeNull();
     } finally { await send.close(); store.close(); }
   });
+
+  it('publishes config and terminal-attention blockages across non-relaunching and terminal backends', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const terminalId = `terminal-${created.id}`;
+    const session = store.updateSession(created.id, { terminalId, backendId: 'codex', nativeRuntime: { address: 'unix:/tmp/codex.sock', fingerprint: 'fp-1' } });
+    saveNativeTerminal(store, session, 'running', 1, 'native');
+    const native = Object.assign(new FakeNative(store), {
+      traits: () => ({}),
+      configWait: () => ({ cause: 'profile_pending', restart: { token: 'fp-1:unix:/tmp/codex.sock' }, needsTerminal: false }),
+    });
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    const off = send.watchPhase(session.id, () => undefined);
+    try {
+      // Non-relaunching backend (Codex) publishes profile_pending config blockage with restart-backend action.
+      expect(send.blockage(store.getSession(session.id), { phase: 'idle', profilePending: true })).toMatchObject({
+        operation: 'reconfigure',
+        reason: 'config_pending',
+        context: { cause: 'profile_pending' },
+        actions: [{ kind: 'restart-backend', token: 'fp-1:unix:/tmp/codex.sock' }],
+      });
+      // Terminal-backed session with terminal attention publishes send_waiting_for_terminal blockage with open-terminal exit.
+      const queued = accept(session.id, 'waiting-for-terminal', 'hello');
+      const terminal = store.getTerminal(session.terminalId!);
+      expect(send.blockage(store.getSession(session.id), { phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } })).toMatchObject({
+        operation: 'send',
+        reason: 'send_waiting_for_terminal',
+        target: { runId: queued.id },
+        actions: [{ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` }],
+      });
+    } finally { off(); await send.close(); store.close(); }
+  });
 });

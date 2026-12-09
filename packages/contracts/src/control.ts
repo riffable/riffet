@@ -62,6 +62,7 @@ export interface NativeStopState {
 export const SESSION_BLOCKAGE_REASON = {
   pendingConfig: 'config_pending',
   sendWaitingForConfig: 'send_waiting_for_config',
+  sendWaitingForTerminal: 'send_waiting_for_terminal',
   stopWaitingForCli: 'stop_waiting_for_cli',
   stopReleaseUnconfirmed: 'stop_release_unconfirmed',
   stopHeldByTerminal: 'stop_held_by_terminal',

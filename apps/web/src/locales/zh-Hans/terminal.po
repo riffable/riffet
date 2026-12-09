@@ -563,6 +563,7 @@ msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
 msgstr "等待确认"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "等待终端操作"
@@ -676,6 +677,7 @@ msgstr "输入消息…"
 msgid "运行中"
 msgstr "运行中"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "运行中的任务会中断，对话记录保留"
 msgstr "运行中的任务会中断，对话记录保留"
@@ -741,6 +743,7 @@ msgstr "重启会结束这个终端的全部后台任务，已识别 {count} 个
 msgid "重启并应用"
 msgstr "重启并应用"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "重启并应用？"
 msgstr "重启并应用？"

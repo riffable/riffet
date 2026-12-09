@@ -567,7 +567,7 @@ export class NativeBackendService {
     }
   }
 
-  configWait(session: Session) { return this.registry.get(backendIdOf(session))?.configWait?.(session); }
+  configWait(session: Session) { return this.registry.get(backendIdOf(session))?.configWait?.(session, this.host); }
 
   status(sessionId: string): NativeStatus {
     const stored = this.options.store.getSession(sessionId);

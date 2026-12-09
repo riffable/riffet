@@ -273,6 +273,11 @@ export class DroidBackendAdapter implements NativeBackendDriver {
     return getDroidRuntime(host).interaction(session);
   }
 
+  configWait(session: Session, host?: NativeBackendHost) {
+    if (!session.configPending || !host) return undefined;
+    return getDroidRuntime(host).configWait(session);
+  }
+
   status(host: NativeBackendHost, session: Session): NativeStatus {
     return getDroidRuntime(host).status(session);
   }

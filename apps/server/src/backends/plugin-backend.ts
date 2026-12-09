@@ -504,6 +504,17 @@ export class PluginBackendDriver implements NativeBackendDriver {
     }
   }
 
+  configWait(session: Session, host?: NativeBackendHost) {
+    if (this.retired || !host || !this.backend.configWait) return undefined;
+    try {
+      const profile = host.getProfile?.(session);
+      if (!profile || profile.backendId !== this.id) return undefined;
+      return this.backend.configWait(this.hostFor(host), this.context(host, session, profile));
+    } catch {
+      return undefined;
+    }
+  }
+
   respond(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, response: Parameters<NativeBackendDriver['respond']>[3]): Promise<NativeInteractionResult> {
     if (!this.backend.respond) throw new AppError('NATIVE_INTERACTION_UNSUPPORTED', `${this.label} does not take interaction answers from here`, 409);
     return this.backend.respond(this.hostFor(host), this.context(host, session, profile), response);

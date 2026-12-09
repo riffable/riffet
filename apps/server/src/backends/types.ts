@@ -48,6 +48,7 @@ export interface NativeInterruptOptions {
 export interface NativeConfigWait {
   cause: string;
   apply?: { token: string; backgroundTasks: number; taskNames: string };
+  restart?: { token: string };
   needsTerminal: boolean;
 }
 
@@ -855,7 +856,7 @@ export interface NativeBackendDriver {
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus;
   /** Provider-owned admission evidence. null means its pending relaunch can proceed; undefined uses status defaults. */
   dispatchHold?(session: Session, host?: NativeBackendHost): AgentDispatchHold;
-  configWait?(session: Session): NativeConfigWait | undefined;
+  configWait?(session: Session, host?: NativeBackendHost): NativeConfigWait | undefined;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */

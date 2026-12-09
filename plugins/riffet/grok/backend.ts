@@ -153,6 +153,24 @@ export class GrokBackend implements AgentBackend {
     return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
   }
 
+  configWait(_host: AgentHost, context: AgentContext) {
+    if (!context.session.configPending) return undefined;
+    const runtime = this.hub.runtimes.get(context.session.id);
+    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
+    const { phase, requiredAction } = runtime.status;
+    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    if (requiredAction?.reason === 'trust') return { cause: 'interaction', needsTerminal: true };
+    const reading = runtime.lastSurface?.reading;
+    if (reading?.keyboard === 'main_composer' && reading.draft === 'foreignDraft') {
+      return { cause: 'composer_draft', needsTerminal: true };
+    }
+    if (reading?.escalationReady || requiredAction?.reason === 'terminal') {
+      return { cause: 'surface_unknown', needsTerminal: true };
+    }
+    return { cause: 'foreground_busy', needsTerminal: false };
+  }
+
   observe(host: AgentHost, context: AgentContext, report: AgentReport) {
     const id = context.session.id;
     const attached = attach(this.hub, host, id).catch(() => undefined);

@@ -235,6 +235,15 @@ export class DroidRuntime {
     this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
   }
 
+  configWait(session: Session) {
+    const state = this.conversations.get(session.id);
+    if (!state || !state.proc || state.proc.exited) return undefined;
+    if (state.pending.length) return { cause: 'interaction', needsTerminal: false };
+    if (state.turnActive || BUSY_STATES.has(state.working)) return { cause: 'foreground_busy', needsTerminal: false };
+    if (this.hasActiveWork(state)) return { cause: 'live_background_work', needsTerminal: false };
+    return state.deferred ? { cause: 'foreground_busy', needsTerminal: false } : undefined;
+  }
+
   canReleaseInput(session: Session, run: Run): boolean {
     const state = this.conversations.get(session.id);
     const proc = state?.proc;

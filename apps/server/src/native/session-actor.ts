@@ -22,7 +22,7 @@ import {
   type ActorControlDeps, type StopAccepted,
 } from './actor-interrupt.js';
 import {
-  assertInputReleaseAction, buildConfigBlockage, buildInputReleaseBlockage, buildStopBlockage, endRuntimeForRelease,
+  assertInputReleaseAction, buildAttentionBlockage, buildConfigBlockage, buildInputReleaseBlockage, buildStopBlockage, endRuntimeForRelease,
   type ActorBlockageDeps,
 } from './actor-blockage.js';
 import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
@@ -138,6 +138,7 @@ export class SessionActor {
   private checkRunStop?: () => void;
   private shuttingDown = false;
   private configBlockageIdentity?: Pick<SessionBlockage, 'id' | 'since'>;
+  private attentionBlockageIdentity?: Pick<SessionBlockage, 'id' | 'since'>;
   private readonly traced: DispatchTrace | undefined;
   /** The phase last announced through `host.phaseChanged`. */
   private announcedPhase: SessionPhase = 'idle';
@@ -225,6 +226,8 @@ export class SessionActor {
       admission: (id, runs, status) => this.admission(id, runs, status),
       getConfigBlockageIdentity: () => this.configBlockageIdentity,
       setConfigBlockageIdentity: identity => { this.configBlockageIdentity = identity; },
+      getAttentionBlockageIdentity: () => this.attentionBlockageIdentity,
+      setAttentionBlockageIdentity: identity => { this.attentionBlockageIdentity = identity; },
       phaseChanged: () => this.host.phaseChanged?.(sessionId),
       step: () => this.step(),
     };
@@ -255,7 +258,7 @@ export class SessionActor {
     return queueOf(this.admission(this.sessionId, this.store.listUnfinishedNativeRuns(this.sessionId), status));
   }
 
-  get hasConfigBlockage(): boolean { return this.configBlockageIdentity !== undefined; }
+  get hasConfigBlockage(): boolean { return this.configBlockageIdentity !== undefined || this.attentionBlockageIdentity !== undefined; }
 
   stopBlockage(session: Session): SessionBlockage | null {
     return buildStopBlockage(this.blockageDeps, session);
@@ -275,6 +278,10 @@ export class SessionActor {
 
   configBlockage(session: Session, status: NativeStatus): SessionBlockage | null {
     return buildConfigBlockage(this.blockageDeps, session, status);
+  }
+
+  attentionBlockage(session: Session, status: NativeStatus): SessionBlockage | null {
+    return buildAttentionBlockage(this.blockageDeps, session, status);
   }
 
   kick(): void {

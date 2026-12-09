@@ -28,6 +28,8 @@ export interface ActorBlockageDeps {
   admission(sessionId: string, runs: readonly Run[], status?: NativeStatus): Admission;
   getConfigBlockageIdentity(): Pick<SessionBlockage, 'id' | 'since'> | undefined;
   setConfigBlockageIdentity(identity: Pick<SessionBlockage, 'id' | 'since'> | undefined): void;
+  getAttentionBlockageIdentity(): Pick<SessionBlockage, 'id' | 'since'> | undefined;
+  setAttentionBlockageIdentity(identity: Pick<SessionBlockage, 'id' | 'since'> | undefined): void;
   phaseChanged(): void;
   step(): void;
 }
@@ -148,7 +150,7 @@ export async function endRuntimeForRelease(deps: ActorBlockageDeps, runId: strin
 }
 
 export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, status: NativeStatus): SessionBlockage | null {
-  if (session.id !== deps.sessionId || !session.configPending || session.archivedAt || session.terminalHold) {
+  if (session.id !== deps.sessionId || (!session.configPending && !status.profilePending) || session.archivedAt || session.terminalHold) {
     deps.setConfigBlockageIdentity(undefined);
     return null;
   }
@@ -156,6 +158,7 @@ export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, s
   const wait = deps.native.configWait?.(session);
   const actions: SessionBlockage['actions'] = [];
   if (wait?.apply) actions.push({ kind: APPLY_CONFIG_ACTION, token: wait.apply.token });
+  if (wait?.restart) actions.push({ kind: 'restart-backend', token: wait.restart.token });
   if (deps.store.pendingNativeConfigBase(session)) actions.push({ kind: DISCARD_PENDING_CONFIG_ACTION.id, token: configRevision });
   if (session.terminalId && (wait?.needsTerminal || !actions.length)) {
     const terminal = deps.store.findTerminal(session.terminalId);
@@ -171,14 +174,42 @@ export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, s
   deps.setConfigBlockageIdentity(identity);
   const admitted = deps.admission(session.id, deps.store.listUnfinishedNativeRuns(session.id), status);
   const runId = admitted.waitsForConfig ? admitted.next?.id : undefined;
+  const cause = wait?.cause ?? (status.profilePending ? 'profile_pending' : undefined);
   const blockage: SessionBlockage = {
     ...identity,
     operation: runId ? 'send' : 'reconfigure',
     reason: runId ? SESSION_BLOCKAGE_REASON.sendWaitingForConfig : SESSION_BLOCKAGE_REASON.pendingConfig,
     target: { configRevision, ...(runId ? { runId } : {}) },
-    ...(wait ? { context: { cause: wait.cause, ...(wait.apply ? { backgroundTasks: wait.apply.backgroundTasks, taskNames: wait.apply.taskNames } : {}) } } : {}),
+    ...(cause ? { context: { cause, ...(wait?.apply ? { backgroundTasks: wait.apply.backgroundTasks, taskNames: wait.apply.taskNames } : {}) } } : {}),
     actions,
   };
   assert(blockage.deadline || blockage.actions.length, 'An unbounded blockage must offer an action');
   return blockage;
+}
+
+/** Terminal-owned attention wait (unrecognized screen, foreign draft, terminal-only dialog) with an open-terminal exit. */
+export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session, status: NativeStatus): SessionBlockage | null {
+  if (session.id !== deps.sessionId || session.archivedAt || session.terminalHold || session.kind !== 'native'
+    || status.phase !== 'attention' || status.interaction || status.requiredAction?.reason !== 'terminal' || !session.terminalId) {
+    deps.setAttentionBlockageIdentity(undefined);
+    return null;
+  }
+  const terminal = deps.store.findTerminal(session.terminalId);
+  if (!terminal || terminal.state === 'exited') {
+    deps.setAttentionBlockageIdentity(undefined);
+    return null;
+  }
+  const id = `${session.id}:terminal:${terminal.id}:${terminal.epoch}`;
+  const existing = deps.getAttentionBlockageIdentity();
+  const identity = existing?.id === id ? existing : { id, since: new Date().toISOString() };
+  deps.setAttentionBlockageIdentity(identity);
+  const admitted = deps.admission(session.id, deps.store.listUnfinishedNativeRuns(session.id), status);
+  const runId = admitted.next?.id;
+  return {
+    ...identity,
+    operation: 'send',
+    reason: SESSION_BLOCKAGE_REASON.sendWaitingForTerminal,
+    ...(runId ? { target: { runId } } : {}),
+    actions: [{ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` }],
+  };
 }

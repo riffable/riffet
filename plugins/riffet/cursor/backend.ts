@@ -947,6 +947,24 @@ export class CursorBackend implements AgentBackend {
     }
   }
 
+  configWait(_host: AgentHost, context: AgentContext) {
+    if (this.shutdown || !context.session.configPending) return undefined;
+    const status = this.built?.native.status(context.session.id);
+    const hold = this.dispatchHold(_host, context);
+    if (!status || status.phase === 'offline') return undefined;
+    if (status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (status.interaction || status.requiredAction?.reason === 'login') {
+      return { cause: 'interaction', needsTerminal: status.requiredAction?.target === 'terminal' };
+    }
+    if (status.requiredAction?.reason === 'terminal') {
+      return { cause: status.notice?.includes('草稿') ? 'composer_draft' : 'surface_unknown', needsTerminal: true };
+    }
+    if (hold === 'attention') return { cause: 'composer_draft', needsTerminal: true };
+    if (status.phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    if (status.activity?.background) return { cause: 'live_background_work', needsTerminal: false };
+    return { cause: 'binding_changed', needsTerminal: false };
+  }
+
   status(host: AgentHost, context: AgentContext) {
     const status = this.parts(host, context.profile).native.status(context.session.id);
     return this.activities.get(context.session.id)?.tracker.status(status) ?? status;

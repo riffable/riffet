@@ -388,6 +388,11 @@ export class PiBackendAdapter implements NativeBackendDriver {
 
   interaction(): NativeInteraction | undefined { return undefined; }
 
+  configWait(session: Session, host?: NativeBackendHost) {
+    if (!session.configPending || !host) return undefined;
+    return getPiRuntime(host, this.stateDir).configWait(session);
+  }
+
   status(host: NativeBackendHost, session: Session): NativeStatus {
     return getPiRuntime(host, this.stateDir).status(session);
   }

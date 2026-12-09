@@ -54,6 +54,14 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
         }}>{t`结束后台任务并切换`}</Button>];
       case DISCARD_PENDING_CONFIG_ACTION.id:
         return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={() => void onAction(blockage, action)}>{t`先用原设置`}</Button>];
+      case 'restart-backend':
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={async () => {
+          if (await confirmDialog({
+            title: t`重启并应用？`,
+            description: t`运行中的任务会中断，对话记录保留`,
+            confirmLabel: t`重启并应用`, destructive: true,
+          })) await onAction(blockage, action);
+        }}>{t`重启并应用`}</Button>];
       case 'end-runtime':
         return blockage.target?.runId ? [...(onCheck ? [<Button key="check" size="sm" variant="ghost" disabled={blocked} onClick={onCheck}>{t`检查状态`}</Button>] : []), <Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={async () => {
           if (await confirmDialog({
@@ -83,6 +91,7 @@ function useBlockageLabel(blockage: SessionBlockage): string {
       return t`等待上一条消息结束`;
     case 'send':
     case 'reconfigure':
+      if (blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal) return t`等待终端操作`;
       if (blockage.reason !== SESSION_BLOCKAGE_REASON.pendingConfig && blockage.reason !== SESSION_BLOCKAGE_REASON.sendWaitingForConfig) {
         return blockage.operation === 'send' ? t`消息暂时无法发送` : t`新设置尚未生效`;
       }
@@ -96,6 +105,7 @@ function useBlockageLabel(blockage: SessionBlockage): string {
         case 'surface_unknown': return t`新设置等待终端输入就绪`;
         case 'composer_draft': return t`终端里有未发送的草稿，新设置尚未生效`;
         case 'binding_changed': return t`新设置等待终端重新连接`;
+        case 'profile_pending': return t`新配置将在后端重启后生效`;
         default: return t`新设置尚未生效`;
       }
   }

@@ -561,6 +561,19 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   async runtimeAction(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, request: NativeRuntimeActionRequest): Promise<void> {
+    if (request.action === 'restart-backend') {
+      await host.withSessionLock(session.id, async () => {
+        const current = host.getSession(session.id);
+        const binding = current.nativeRuntime;
+        const runtime = this.runtimes.get(session.id);
+        if (!binding || !runtime?.status.profilePending || request.revision !== `${binding.fingerprint}:${binding.address}`) {
+          throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The backend settings changed; review and try again', 409);
+        }
+        const restarted = await runtime.connection.restartBackend(binding.fingerprint, binding.address);
+        if (!restarted) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'The backend could not be restarted right now', 409);
+      });
+      return;
+    }
     if (!this.runtimeHooks?.runtimeHooks(this.id).length) throw new AppError('RUNTIME_CONTROL_UNAVAILABLE', 'This backend has no runtime control', 409);
     return await host.withSessionLock(session.id, async () => {
       profile = this.activeProfile(host, host.getSession(session.id), profile);
@@ -764,6 +777,23 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     const desired = host.getProfile?.(observed) ?? profile;
     if (runtime && desired) runtime.connection.syncSessionBinding(session, host.getProject(session.projectId), this.activeProfile(host, session, desired));
     return runtime?.status ?? { phase: 'offline' };
+  }
+
+  configWait(session: Session) {
+    const runtime = this.runtimes.get(session.id);
+    if (!runtime) return undefined;
+    if (!session.configPending && !runtime.status.profilePending) return undefined;
+    const { phase, interaction, profilePending } = runtime.status;
+    if (phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    if (interaction) return { cause: 'interaction', needsTerminal: false };
+    if (profilePending && session.nativeRuntime) {
+      return {
+        cause: 'profile_pending',
+        restart: { token: `${session.nativeRuntime.fingerprint}:${session.nativeRuntime.address}` },
+        needsTerminal: false,
+      };
+    }
+    return { cause: 'foreground_busy', needsTerminal: false };
   }
 
   appServerRuntime(sessionId: string) {

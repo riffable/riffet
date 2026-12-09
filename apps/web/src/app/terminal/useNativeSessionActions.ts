@@ -31,7 +31,7 @@ export function useNativeLifecycle({ session, connected, runtimeControl, catalog
   const [runtimeAction, setRuntimeAction] = useState<{ sessionId: string; action: string }>();
   const pendingRuntimeAction = runtimeAction?.sessionId === session.id ? runtimeAction.action : undefined;
   const performAction = useCallback(async (kind: string, token: string, runId?: string, fromBlockage = false) => {
-    if (!connected || pendingRuntimeAction) return;
+    if (!connected || pendingRuntimeAction || kind === 'check-status' || kind === 'open-terminal') return;
     const pending = { sessionId: session.id, action: kind };
     setRuntimeAction(pending);
     try {

@@ -314,6 +314,13 @@ export class DshBackendAdapter implements NativeBackendDriver {
     return findDshSessionRuntime(profile, host, session.id)?.interaction(session);
   }
 
+  configWait(session: Session, host?: NativeBackendHost) {
+    if (!session.configPending || !host) return undefined;
+    const profile = host.getProfile?.(session);
+    if (!profile) return undefined;
+    return findDshSessionRuntime(profile, host, session.id)?.configWait(session);
+  }
+
   status(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): NativeStatus {
     return findDshSessionRuntime(profile, host, session.id)?.status(session) ?? { phase: 'offline' };
   }
