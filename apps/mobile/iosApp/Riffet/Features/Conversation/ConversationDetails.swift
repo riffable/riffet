@@ -25,6 +25,8 @@ struct ConversationDetails: View {
     var embedded = false
     var docked = false
     var dismissPane: () -> Void = {}
+    /// Set on the 团队 tab's root, whose bar has no ⋯: what that menu held is offered here.
+    var menuExtras: ConversationMenuExtras? = nil
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -270,12 +272,15 @@ struct ConversationDetails: View {
     private var moreMenu: some View {
         let current = current
         let pinned = current.pinnedAt != nil, archived = current.archivedAt != nil
-        let canResume = current.nativeSessionId != nil && current.terminalHold == nil && !archived && !quickChat && !inAssistant
+        let canResume = resumable
         // mobile.md §2.7: offline, nothing that writes; archived, only 恢复 (how it becomes writable again).
         let online = workbench.serverReachable
         let editable = online && !archived
         return Menu {
             Group {
+                if let extras = menuExtras, let member {
+                    teamRootMenu(extras, member: member)
+                } else {
                 if !inAssistant {
                     Button(pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
                         Task { await workbench.update(current, pinned: !pinned) }
@@ -313,12 +318,75 @@ struct ConversationDetails: View {
                     }
                     .disabled(!online || workbench.deletionLoading != nil)
                 }
+                }
             }
             .riffetTypeBoundary()
         } label: {
             Image(systemName: "ellipsis").accessibilityLabel(String(localized: "更多", bundle: .riffet))
         }
         .accessibilityIdentifier("conversationDetailsMore")
+    }
+
+    /// The conversation can be picked up in a terminal (在终端恢复).
+    private var resumable: Bool {
+        let current = current
+        return current.nativeSessionId != nil && current.terminalHold == nil && current.archivedAt == nil && !quickChat && !inAssistant
+    }
+
+    /// The ⋯ of a member's conversation on the 团队 tab's root, whose bar has no ⋯ (`ConversationMenuExtras`): the bar
+    /// menu's items within `RiffetMenuLimit.rows`. 查找 · 会话目录 · 终端 are one row of icons, then the code places and
+    /// 归档; the rarer ones go under 更多; the two deletions come last.
+    @ViewBuilder private func teamRootMenu(_ extras: ConversationMenuExtras, member: AgentMember) -> some View {
+        let current = current
+        let pinned = current.pinnedAt != nil, archived = current.archivedAt != nil
+        let online = workbench.serverReachable
+        let editable = online && !archived
+        let memberPinned = member.pinned?.boolValue == true
+        ControlGroup {
+            ForEach(destinations.filter { $0.symbol == "magnifyingglass" }) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
+            Button("会话目录", systemImage: "list.bullet") { close(extras.openOutline) }.disabled(!extras.hasTurns)
+            ForEach(destinations.filter { $0.symbol == "terminal" }) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
+        }
+        ForEach(destinations.filter { $0.symbol != "magnifyingglass" && $0.symbol != "terminal" }) { item in
+            Button(item.title, systemImage: item.symbol, action: item.action)
+        }
+        Button(archived ? String(localized: "恢复", bundle: .riffet) : String(localized: "归档", bundle: .riffet),
+               systemImage: archived ? "arrow.uturn.backward" : "archivebox") {
+            Task { await workbench.update(current, archived: !archived) }
+        }
+        .disabled(!online)
+        Menu("更多", systemImage: "ellipsis.circle") {
+            if !inAssistant {
+                Button(pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
+                    Task { await workbench.update(current, pinned: !pinned) }
+                }
+                .disabled(!editable)
+                Button(String(localized: "重命名", bundle: .riffet), systemImage: "pencil") { close(rename) }
+                    .disabled(!editable)
+            }
+            ConversationOptionsLink(workbench: workbench, session: current)
+            if resumable {
+                Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
+                    .disabled(!online)
+            }
+            Button(memberPinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet),
+                   systemImage: memberPinned ? "pin.slash" : "pin") { Task { await workbench.setPinned(member, !memberPinned) } }
+                .disabled(!online)
+            ConversationPluginItems(workbench: workbench, sessionID: current.id, blocked: extras.blocked)
+            if extras.resync { ConversationResyncItem(workbench: workbench) }
+        }
+        if workbench.list.canDeleteSessions || !member.isDefault { Divider() }
+        if workbench.list.canDeleteSessions {
+            // The server's preview of what goes with it is the confirmation, on the conversation.
+            Button(String(localized: "删除…", bundle: .riffet), systemImage: "trash", role: .destructive) {
+                close { Task { await workbench.requestDeletion(current) } }
+            }
+            .disabled(!online || workbench.deletionLoading != nil)
+        }
+        if !member.isDefault {
+            Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
+                .disabled(!online)
+        }
     }
 
     // MARK: Destinations

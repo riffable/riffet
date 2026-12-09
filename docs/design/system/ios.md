@@ -128,7 +128,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 区域 | iOS | 来源 |
 |---|---|---|
-| 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
+| 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。团队页的根页是成员的会话（下面「团队」）。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
 | 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话与子 Agent 压栈，压栈后收起 Tab 栏 | `navigationDestination` |
 | 平板窗口 | 按窗口宽度排栏，四个目的地进左栏。会话详情可在右栏常驻或浮层显示。栏间省去分隔线，正文和输入区居中限宽。侧栏和窗口变化按 [移动端页面](mobile.md) §9.10 | `NavigationSplitView` 或自排分栏，尺寸取 `MOBILE_ADAPTIVE` |
 | 手机会话详情 | 由会话标题打开的 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7 | `Features/Conversation/ConversationView.swift` 的 `ConversationInformation` |
@@ -137,6 +137,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 - 滑动：列表行的 `swipeActions` 是 iOS 的约定，可以用（Android 不用）。每个滑动操作在长按菜单或详情页里也有，滑动只是捷径；危险操作 `allowsFullSwipe: false`，能撤销的除外。
 - 转场用系统的压栈和 sheet。窗口尺寸触发的布局切换不加动画。
 - 平板设置用 `.sheet`，较窄窗口全屏。平板快捷键用 `.keyboardShortcut` 和 `.commands`。新增界面字符串用 `bundle: .riffet`。
+- **团队**（[移动端页面](mobile.md) §9.12，`Features/Team/TeamTab.swift`）：手机的根页是上次打开的成员的会话，不先列成员。顶栏是系统导航栏，principal 位放叠放头像和两行标题（`TeamBarTitle`，靠左，从左边距排到右侧按钮前），右侧是连接状态或「恢复」和 ⓘ；会话里不放 ⋯，它的操作移到详情面板头部的 ⋯ 里（与会话页 ⋯ 共用 `Conversation/ConversationMenuItems.swift`）：第一层是查找 · 会话目录 · 终端一排、项目的文件与变更、归档、「更多」，最后是删除会话和删除成员；置顶、重命名、会话选项、在终端恢复、置顶成员、插件动作和「重新同步」收进「更多」，第一层不超过 `RiffetMenuLimit.rows`。点头像打开成员面板，点标题打开话题面板（每次新建的成员）或成员面板。两个面板都是系统 sheet（`.medium` / `.large`，系统材质），成员面板不从顶栏下沿落下：这是与 Android 的偏离，iOS 上从顶栏落下的列表没有对应的系统控件。点 + 开新话题后不自动聚焦输入框。输入框在系统 Tab 栏上方，不与它合成底座。平板仍是成员列表压栈进成员页，成员切换用锚定的 `riffetAdaptivePicker`。
 
 ### 3.2 页面骨架
 

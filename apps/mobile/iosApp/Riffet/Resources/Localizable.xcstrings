@@ -476,6 +476,26 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Members" } }
       }
     },
+    "切换成员" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch member" } }
+      }
+    },
+    "话题" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Topics" } }
+      }
+    },
+    "新话题" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New topic" } }
+      }
+    },
+    "还没有对话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No conversations yet" } }
+      }
+    },
     "无网络" : {
       "localizations" : {
         "en" : {

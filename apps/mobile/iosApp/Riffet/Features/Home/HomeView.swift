@@ -39,6 +39,7 @@ struct RiffetRootView: View {
     @State private var taskPath: [MobileRoute] = []
     @State private var openFromList = RouteAction()
     @State private var teamNavigator = TeamNavigator()
+    @State private var teamRoot = TeamRootRequest()
     /// Bumped when the current Tasks tab is tapped again; the list scrolls to its top.
     @State private var tasksScrollTop = 0
     @State private var deletionShown = false
@@ -58,6 +59,12 @@ struct RiffetRootView: View {
         teamNavigator.popToRoot = { assistantPath = [] }
         teamNavigator.switchMember = { openMember($0) }
         return teamNavigator
+    }
+    /// The 团队 tab's root: a member's conversation the app was asked to open, and the tablet's member pages.
+    private var refreshedTeamRoot: TeamRootRequest {
+        teamRoot.push = { assistantPath = [.session($0, true)] }
+        teamRoot.openMember = { assistantPath.append(.member($0)) }
+        return teamRoot
     }
     /// Each tab's badge counts the waiting conversations it lists: 团队 the members', 任务 the rest.
     private var waiting: WaitingCounts? {
@@ -204,7 +211,10 @@ struct RiffetRootView: View {
             NavigationStack(path: $assistantPath) {
                 Group {
                     if let workbench {
-                        if teamTab { TeamRootView(workbench: workbench, onOpen: { assistantPath.append(.member($0)) }) }
+                        if teamTab {
+                            TeamTab(workbench: workbench, request: refreshedTeamRoot)
+                                .id(HeldIdentity(workbench))
+                        }
                         else { AssistantRootView(workbench: workbench, onOpenSession: { assistantPath.append(.session($0, false)) }) }
                     }
                     else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: teamTab)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
@@ -347,7 +357,10 @@ struct RiffetRootView: View {
         if let id = model.pendingSessionID {
             // The assistant's conversation is its tab, not a page of 任务.
             if workbench.teamMembers != nil, let session = workbench.listedSession(id), workbench.member(of: session) != nil {
-                tabRaw = RootTab.assistant.rawValue; assistantPath = [.session(id, true)]
+                tabRaw = RootTab.assistant.rawValue
+                // A member's root conversation is the tab itself: it rests there rather than pushing it a second time.
+                if teamTab, let target = TeamTab.root(of: session, in: workbench) { assistantPath = []; teamRoot.target = target }
+                else { assistantPath = [.session(id, true)] }
             } else if id == workbench.assistantMain?.id { tabRaw = RootTab.assistant.rawValue; assistantPath = [] }
             else { tabRaw = RootTab.tasks.rawValue; taskPath = [.session(id, true)] }
             model.pendingSessionID = nil

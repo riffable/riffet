@@ -10,6 +10,9 @@ struct ConversationView: View {
     var assistant: AssistantSetup? = nil
     /// Set for a team member's main conversation: its avatar and name stand in the title.
     var member: AgentMember? = nil
+    /// Set on the phone's 团队 tab (mobile.md §9.12): the team's bar title stands in the principal slot, ⓘ opens the
+    /// details, and the ⋯ menu is left to the details' head.
+    var teamTitle: AnyView? = nil
     @Environment(\.padLayout) private var padLayout
     @Environment(\.padScene) private var padScene
     @Environment(\.teamNavigator) private var teamNavigator
@@ -534,7 +537,10 @@ struct ConversationView: View {
                             rename: { renameTitle = session.title; renaming = true }, resumeInTerminal: { terminalResume = true },
                             afterClose: { afterDetails = $0 },
                             embedded: embedded, docked: embedded && padLayout.inspectorDocked,
-                            dismissPane: { padScene?.inspectorOpen = false }, paneSubagent: $inlineSubagent)
+                            dismissPane: { padScene?.inspectorOpen = false },
+                            menuExtras: teamTitle == nil ? nil : ConversationMenuExtras(openOutline: { outline = true }, hasTurns: workbench.presentation?.turns.isEmpty == false,
+                                                                                         blocked: false, resync: resyncOffered),
+                            paneSubagent: $inlineSubagent)
     }
 
     private func padToolbar(_ session: Session) -> some View {
@@ -921,6 +927,9 @@ struct ConversationView: View {
         let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && !connectionLost)
         // The principal slot spans from the back button to the trailing buttons; a leading item
         // would only get its content's width and cut the title to a character or two.
+        if let teamTitle {
+            ToolbarItem(placement: .principal) { teamTitle }.sharedBackgroundHidden()
+        } else {
         ToolbarItem(placement: .principal) {
             Button { information = true } label: {
                 // A generated sentence, not a page name: list-title size, so it reads as content and truncates later.
@@ -937,6 +946,7 @@ struct ConversationView: View {
                 .accessibilityIdentifier("conversationInformation")
         }
         .sharedBackgroundHidden()
+        }
         if resumes {
             ToolbarItem(placement: .topBarTrailing) {
                 // The same place as the connection symbol, and as quiet: an icon, a spinner while it resumes, dimmed
@@ -961,9 +971,11 @@ struct ConversationView: View {
         }
         if member != nil {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { information = true } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel(String(localized: "成员信息", bundle: .riffet))
+                Button { information = true } label: { Image(systemName: teamTitle == nil ? "person.crop.circle" : "info.circle") }
+                    .accessibilityLabel(teamTitle == nil ? String(localized: "成员信息", bundle: .riffet) : String(localized: "会话信息", bundle: .riffet))
             }
         }
+        if teamTitle == nil {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 // Behind a type boundary so the page type stays shallow (riffetTypeBoundary). The first level stays
@@ -982,25 +994,19 @@ struct ConversationView: View {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project) } label: { Label("项目文件", systemImage: "folder") }
                     NavigationLink { ProjectChangesView(workbench: workbench, project: project) } label: { Label("项目变更", systemImage: "point.3.connected.trianglepath.dotted") }
                 }
-                if let actions = workbench.runtimeControl?.actions, !actions.isEmpty {
-                    if actions.count > 2 {
-                        Menu("插件", systemImage: "puzzlepiece.extension") { runtimeActions(actions) }
-                    } else { runtimeActions(actions) }
-                }
+                ConversationPluginItems(workbench: workbench, sessionID: sessionID, blocked: false)
                 Divider()
                 if !codeless {
                     Button("重命名", systemImage: "pencil") { renameTitle = session.title; renaming = true }
                     Button(session.pinnedAt != nil ? "取消置顶" : "置顶会话", systemImage: session.pinnedAt != nil ? "pin.slash" : "pin") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
                 }
                 Menu("更多", systemImage: "ellipsis.circle") {
-                    NavigationLink { SessionOptionsView(workbench: workbench, session: session) } label: { Label("会话选项", systemImage: "slider.horizontal.3") }
+                    ConversationOptionsLink(workbench: workbench, session: session)
                     if session.agentID != AgentID.chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
                         Button("在终端恢复…", systemImage: "apple.terminal") { terminalResume = true }
                     }
                     // The notice's one action is 打开终端 then; syncing again stays reachable here.
-                    if supportsTerminal, liveInteraction == nil, waitingForInteraction {
-                        Button(String(localized: "重新同步", bundle: .riffet), systemImage: "arrow.triangle.2.circlepath") { Task { await workbench.perform { _ = try await workbench.store.syncInteraction() } } }
-                    }
+                    if resyncOffered { ConversationResyncItem(workbench: workbench) }
                 }
                 Divider()
                 Button(session.archivedAt == nil ? "归档会话" : "恢复会话", systemImage: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
@@ -1010,18 +1016,10 @@ struct ConversationView: View {
             }.riffetTypeBoundary()
             } label: { Image(systemName: "ellipsis") }.accessibilityLabel("会话菜单")
         }
-    }
-    /// The runtime plugin's actions for this conversation, each with its hint as the item's subtitle.
-    @ViewBuilder private func runtimeActions(_ actions: [NativeRuntimeAction]) -> some View {
-        ForEach(actions, id: \.id) { action in
-            Button { Task { await workbench.runRuntimeAction(action, sessionID: sessionID) } } label: {
-                Label {
-                    Text(localizedText(action.label, fallback: action.id))
-                    if let hint = action.hint { Text(localizedText(hint, fallback: "")) }
-                } icon: { Image(systemName: "puzzlepiece.extension") }
-            }.disabled(action.disabled?.boolValue == true || workbench.runtimeActionPending)
         }
     }
+    /// The notice's one action is 打开终端 then; syncing again stays reachable in the ⋯ menu.
+    private var resyncOffered: Bool { supportsTerminal && liveInteraction == nil && waitingForInteraction }
     /// A picker sheet of the conversation's prompts (mobile.md §2.5): one line each with its time; a choice
     /// jumps there and closes the sheet.
     private var turnOutline: some View {
