@@ -26,7 +26,7 @@ struct ServiceStatusView: View {
             if let settings = workbench.settings { reclaim(settings) }
         }
         .overlay { if snapshot == nil && error == nil { ProgressView() } }
-        .navigationTitle(String(localized: "服务器状态", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(String(localized: "服务状态", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .refreshable { await read() }
         .task(id: "\(phase == .active)|\(refresh)") {
             guard phase == .active else { return }

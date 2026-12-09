@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // The grouped-list parts every settings, detail and edit page is built from (ios.md §3.2–3.3): the two
 // containers, the row label with its symbol tile, the check row of a choice, the chip row above a list,
@@ -12,6 +13,7 @@ struct RiffetForm: View {
     init<Content: View>(@ViewBuilder content: () -> Content) { self.content = AnyView(content()) }
     var body: some View {
         Form { Group { content }.listRowBackground(palette.bgSubtle) }
+            .riffetCardCorners()
             .scrollContentBackground(.hidden).background(palette.bg)
             .environment(\.defaultMinListRowHeight, RiffetMetrics.settingsRowHeight)
     }
@@ -54,12 +56,14 @@ struct RiffetList: View {
                 .listRowSeparator(sidebar || padLayout.isTablet && inSheet ? .hidden : .automatic)
         }
             .listStyle(.insetGrouped)
+            .riffetCardCorners()
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
             .scrollContentBackground(.hidden)
+            // Through the safe area: the system bars are clear, so the page colour runs up behind them.
             .background {
-                if sidebar { palette.bgSidebar }
-                else if !(inSheet || panelSheet) || !glassSheets { palette.bg }
+                if sidebar { palette.bgSidebar.ignoresSafeArea() }
+                else if !(inSheet || panelSheet) || !glassSheets { palette.bg.ignoresSafeArea() }
             }
             .environment(\.defaultMinListRowHeight, rowHeight)
     }
@@ -73,7 +77,7 @@ private struct RiffetGroupedPressStyle: ButtonStyle {
     @Environment(\.defaultMinListRowHeight) private var rowHeight
 
     func makeBody(configuration: Configuration) -> some View {
-        let radius = if #available(iOS 26.0, *) { RiffetMetrics.settingsRowHeight / 2 } else { RiffetMetrics.groupRadius }
+        let radius = RiffetMetrics.groupRadius
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: first ? radius : 0, bottomLeadingRadius: last ? radius : 0,
             bottomTrailingRadius: last ? radius : 0, topTrailingRadius: first ? radius : 0
@@ -88,6 +92,106 @@ private struct RiffetGroupedPressStyle: ButtonStyle {
                     .animation(configuration.isPressed ? nil : RiffetMotion.release, value: configuration.isPressed)
                     .allowsHitTesting(false)
             }
+    }
+}
+
+// MARK: - Card corners
+
+extension View {
+    /// Rounds an inset-grouped list's cards at `groupRadius` on every iOS (ios.md §3.2). iOS 26 rounds the first and
+    /// last cell of a section at 26 (`cornerConfiguration` on the cell), which turns a one-row card into a pill;
+    /// SwiftUI has no setting for it, so this sets the cells of the list it is attached to.
+    func riffetCardCorners() -> ModifiedContent<Self, RiffetCardCorners> { modifier(RiffetCardCorners()) }
+}
+
+struct RiffetCardCorners: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.background(CardCorners()) } else { content }
+    }
+}
+
+@available(iOS 26.0, *)
+private struct CardCorners: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ probe: Probe, context: Context) { probe.refresh() }
+
+    final class Probe: UIView {
+        private weak var list: UICollectionView?
+        private var observations: [NSKeyValueObservation] = []
+
+        override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { observations = []; list = nil; return }
+            // The list is laid out after its background: look once the pass is done.
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            refresh()
+        }
+
+        /// Binds to the list behind this (SwiftUI can swap in a new one) and sets its cells.
+        func refresh() {
+            guard window != nil else { return }
+            let found = nearestList()
+            if found !== list {
+                list = found
+                // The layout sets the corners as cells arrive, as a section's first and last change and as cells
+                // are laid out again: as the list scrolls, grows, shrinks or is resized.
+                observations = found.map { list in
+                    let apply: (UICollectionView, Any) -> Void = { [weak self] _, _ in MainActor.assumeIsolated { self?.apply() } }
+                    return [
+                        list.observe(\.contentOffset, options: [.new]) { apply($0, $1) },
+                        list.observe(\.contentSize, options: [.new]) { apply($0, $1) },
+                        list.observe(\.bounds, options: [.new]) { apply($0, $1) },
+                    ]
+                } ?? []
+            }
+            apply()
+        }
+
+        private func apply() {
+            guard let list else { return }
+            let target = RiffetMetrics.groupRadius
+            for cell in list.visibleCells {
+                let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+                let radii = corners.map { cell.effectiveRadius(corner: $0) }
+                guard radii.contains(where: { $0 > target }) else { continue }
+                func radius(_ value: CGFloat) -> UICornerRadius { .fixed(value > 0 ? target : 0) }
+                cell.cornerConfiguration = .corners(topLeftRadius: radius(radii[0]), topRightRadius: radius(radii[1]),
+                                                    bottomLeftRadius: radius(radii[2]), bottomRightRadius: radius(radii[3]))
+            }
+        }
+
+        /// The list this sits behind: going outward, the first collection view beside one of the ancestors, within
+        /// this page. A view that is another controller's root (the other page of a push) is not searched.
+        private func nearestList() -> UICollectionView? {
+            var child: UIView = self
+            var ancestor = superview
+            while let current = ancestor {
+                if let list = current as? UICollectionView { return list }
+                for sibling in current.subviews where sibling !== child {
+                    if let found = Self.list(in: sibling) { return found }
+                }
+                if current.next is UIViewController { return nil }
+                child = current
+                ancestor = current.superview
+            }
+            return nil
+        }
+
+        private static func list(in view: UIView) -> UICollectionView? {
+            if view.next is UIViewController { return nil }
+            if let list = view as? UICollectionView { return list }
+            for subview in view.subviews {
+                if let found = list(in: subview) { return found }
+            }
+            return nil
+        }
     }
 }
 

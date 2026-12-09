@@ -118,7 +118,6 @@ enum RiffetMetrics {
     static let groupInset: CGFloat = 16
     static let controlRadius: CGFloat = 10
     static let rowRadius: CGFloat = 8
-    static let memberBarTint: Double = 0.35
     static let selectionRadius: CGFloat = 6
     static let menuRadius: CGFloat = 10
     /// A row's symbol tile: its square and corner.
@@ -149,8 +148,13 @@ enum RiffetMetrics {
     static let settingsCoverAvatar: CGFloat = 64
     static let memberPickerRowHeight: CGFloat = 64
     static let tabletPickerMaxHeight: CGFloat = 448
+    /// The header a long-pressed row shows above its context menu.
+    static let contextPreviewWidth: CGFloat = 320
     static let windowControlsInset: CGFloat = 68 // design-rules: allow clearance for native iPad window controls
     static let rowMinHeight: CGFloat = 68
+    /// A two-line conversation row (mobile.md §3): 15/20, 2, 13/18, 10 above and below; its mark starts the
+    /// title 56 from the screen's edge.
+    static let sessionRowHeight: CGFloat = 60
     static let avatar: CGFloat = 44
     static let chipHeight: CGFloat = 34
     /// A chip's label inset from its capsule ends.
@@ -229,11 +233,8 @@ extension View {
         shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity : 0), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
     }
 
-    /// Keep the system navigation bar and bound the material to its frame.
-    func riffetNavigationBarMaterial() -> ModifiedContent<Self, RiffetNavigationBarMaterial> {
-        modifier(RiffetNavigationBarMaterial())
-    }
-
+    /// Lists that sit under no bar (a sidebar below fixed rows, a popover): there is nothing for an edge effect to
+    /// separate them from.
     @ViewBuilder func riffetHideTopScrollEdge() -> some View {
         if #available(iOS 26.0, *) {
             scrollEdgeEffectHidden(true, for: .top)
@@ -241,29 +242,30 @@ extension View {
             self
         }
     }
+
+    /// A top bar the page draws itself, where a system navigation bar cannot go (ios.md §2.3). iOS 26 hands it to
+    /// `safeAreaBar`, so the system puts its scroll edge effect under it as it does under a navigation bar; before,
+    /// the system bar material shows while `material` is true.
+    func riffetTopBar<Bar: View>(material: Bool = true, @ViewBuilder _ bar: () -> Bar) -> ModifiedContent<Self, RiffetTopBar<Bar>> {
+        modifier(RiffetTopBar(material: material, bar: bar()))
+    }
 }
 
 // MARK: - Edges of a reading page
 
-struct RiffetNavigationBarMaterial: ViewModifier {
+struct RiffetTopBar<Bar: View>: ViewModifier {
+    let material: Bool
+    let bar: Bar
     func body(content: Content) -> some View {
-        content.toolbarBackground(RiffetBarScrim.material, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-            .riffetHideTopScrollEdge()
-    }
-}
-
-/// One material through the top safe area, ending at the bar's lower edge.
-struct RiffetBarScrim: View {
-    static let material = Material.ultraThin
-    var tint: Color = .clear
-    var extendsIntoSafeArea = true
-
-    var body: some View {
-        Rectangle().fill(Self.material)
-            .overlay(tint)
-            .ignoresSafeArea(edges: extendsIntoSafeArea ? .top : [])
-            .allowsHitTesting(false).accessibilityHidden(true)
+        if #available(iOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { bar }
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                bar.background {
+                    if material { Rectangle().fill(.bar).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true) }
+                }
+            }
+        }
     }
 }
 
@@ -481,64 +483,191 @@ extension RiffetMenuChip where Leading == EmptyView {
 
 // MARK: - Agent avatar
 
-/// What an agent avatar shows about its session.
-enum AgentAvatarState: Equatable {
-    case idle, running, waiting, failed
-}
-
-/// A session's agent: its mark on a tinted disc, with the session's state drawn on the avatar —
-/// a turning accent arc while it runs, a cut-out dot while it waits or after it failed.
+/// A session's agent: its mark on a tinted disc.
 struct AgentAvatar: View {
     let backend: String
-    var state: AgentAvatarState = .idle
     var size: CGFloat = RiffetMetrics.avatar
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tint = agentMarkColor(backend, palette) ?? palette.fg2
         ZStack {
-            Circle()
-                .fill(tint.opacity(0.12))
-                .padding(state == .running ? size * 3 / 44 : 0)
-                .animation(RiffetMotion.spatial, value: state)
+            Circle().fill(tint.opacity(0.12))
             AgentGlyph(agent: backend, size: size * 0.48, color: agentMarkColor(backend, palette))
-            if state == .running { RunningArc(color: palette.accent, animated: !reduceMotion) }
         }
         .frame(width: size, height: size)
-        .overlay(alignment: .bottomTrailing) {
-            if state == .waiting || state == .failed {
-                ZStack {
-                    Circle().fill(palette.bg)
-                    Circle().fill(state == .failed ? palette.danger : palette.warning).frame(width: 9, height: 9)
-                    if state == .failed {
-                        Text("!").font(.system(size: 7, weight: .heavy)).foregroundStyle(.white)
-                    }
-                }
-                .frame(width: 18, height: 18)
-                .offset(x: 2, y: 2)
-            }
-        }
         .accessibilityHidden(true)
     }
 }
 
-struct RunningArc: View {
-    let color: Color
-    let animated: Bool
-    @State private var turning = false
+// MARK: - Session mark
+
+/// A conversation's leading mark in a list (mobile.md §3「会话行」, Android `SessionMark`): the bare Agent mark,
+/// and on its lower right corner what it is doing, cut out of `cutout`: its task's status (the ring turning
+/// while a conversation runs), else a small turning arc while it runs. Waiting and failure are words on the
+/// row's second line, not marks.
+struct SessionMark: View {
+    let agent: String
+    /// The status of the task the conversation works on (`WorkItemSummary.status`).
+    var taskStatus: String?
+    var running = false
+    /// What the corner badge is cut out of: the surface the row sits on.
+    var cutout: Color
+    @Environment(\.palette) private var palette
+
+    static let size: CGFloat = 28
+
     var body: some View {
-        Circle()
-            .trim(from: 0, to: 80.0 / 360)
-            .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .padding(1)
-            .rotationEffect(.degrees(turning ? 270 : -90))
-            .onAppear {
-                guard animated else { return }
-                // motion-loop: running arc, animated is false under Reduce Motion
-                withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { turning = true }
+        AgentGlyph(agent: agent, size: Self.size, color: agentMarkColor(agent, palette) ?? (agent == "droid" ? palette.fg : palette.fg2))
+            .frame(width: Self.size, height: Self.size)
+            .overlay(alignment: .bottomTrailing) {
+                if taskStatus != nil || running {
+                    ZStack {
+                        Circle().fill(cutout)
+                        if let taskStatus {
+                            TaskStatusIcon(status: taskStatus, running: running, background: cutout).frame(width: 14, height: 14)
+                        } else {
+                            TurningArc(color: palette.fg3, lineWidth: 1.25).frame(width: 11, height: 11)
+                                .accessibilityLabel(String(localized: "运行中", bundle: .riffet))
+                        }
+                    }
+                    .frame(width: 18, height: 18)
+                    .offset(x: 5, y: 5)
+                }
             }
     }
+}
+
+/// A task's status (the web's `StatusIcon`, Android `TaskStatusIcon`, on the same 14-unit grid): a ring that
+/// fills as the work advances, each status in its own colour. 待办 is a dashed grey ring, 进行中 half filled in
+/// the accent, 暂缓 a centre dot, 待验收 three quarters in amber, 完成 a green disc with the check cut out of it in
+/// `background`, 已取消 a grey slash. While a conversation of the task runs the ring is an open arc that turns.
+struct TaskStatusIcon: View {
+    let status: String
+    var running = false
+    /// What the 完成 check is cut out of: the surface the icon sits on.
+    var background: Color
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let tone = self.tone
+        ZStack {
+            // The web's dash 24 / 10.6 on r 5.5: an open arc of about 250 degrees, round at both ends.
+            if running { TurningArc(color: tone, sweep: 24 / 34.6) }
+            Canvas { context, size in
+                let unit = min(size.width, size.height) / 14
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                func circle(_ radius: CGFloat) -> Path {
+                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+                }
+                func wedge(_ sweep: Double) -> Path {
+                    var path = Path()
+                    path.move(to: center)
+                    path.addArc(center: center, radius: 3.4 * unit, startAngle: .degrees(-90), endAngle: .degrees(-90 + sweep), clockwise: false)
+                    path.closeSubpath()
+                    return path
+                }
+                let ring = StrokeStyle(lineWidth: 1.25 * unit)
+                if !running && status != "done" {
+                    if Self.solidRings.contains(status) { context.stroke(circle(5.5 * unit), with: .color(tone), style: ring) }
+                    else { context.stroke(circle(5.5 * unit), with: .color(tone), style: StrokeStyle(lineWidth: 1.25 * unit, dash: [1.4 * unit, 2 * unit])) }
+                }
+                switch status {
+                case "doing": context.fill(wedge(180), with: .color(tone))
+                case "watching": context.fill(circle(2 * unit), with: .color(tone))
+                case "review": context.fill(wedge(270), with: .color(tone))
+                case "done":
+                    if !running { context.fill(circle(6.1 * unit), with: .color(tone)) }
+                    var check = Path()
+                    check.move(to: CGPoint(x: 4.5 * unit, y: 7.2 * unit))
+                    check.addLine(to: CGPoint(x: 6.2 * unit, y: 8.9 * unit))
+                    check.addLine(to: CGPoint(x: 9.6 * unit, y: 5.4 * unit))
+                    context.stroke(check, with: .color(running ? tone : background), style: StrokeStyle(lineWidth: 1.3 * unit, lineCap: .round, lineJoin: .round))
+                case "cancelled":
+                    var slash = Path()
+                    slash.move(to: CGPoint(x: 4.6 * unit, y: 9.4 * unit))
+                    slash.addLine(to: CGPoint(x: 9.4 * unit, y: 4.6 * unit))
+                    context.stroke(slash, with: .color(tone), style: StrokeStyle(lineWidth: 1.25 * unit, lineCap: .round))
+                default: break
+                }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(running ? "\(Self.label(status)) · \(String(localized: "运行中", bundle: .riffet))" : Self.label(status))
+    }
+
+    private var tone: Color {
+        switch status {
+        case "doing": palette.accent
+        case "watching": palette.fg3
+        case "review": palette.warning
+        case "done": palette.success
+        default: palette.fg4
+        }
+    }
+
+    /// The statuses with a solid ring; 待办 (and an unknown status) has the dashed one, 完成 none.
+    private static let solidRings: Set<String> = ["doing", "watching", "review", "cancelled"]
+
+    /// A task's status word (the web's `useStatusLabel`); an unknown value reads as 待办.
+    static func label(_ status: String) -> String {
+        switch status {
+        case "doing": String(localized: "进行中", bundle: .riffet)
+        case "watching": String(localized: "暂缓", bundle: .riffet)
+        case "review": String(localized: "待验收", bundle: .riffet)
+        case "done": String(localized: "完成", bundle: .riffet)
+        case "cancelled": String(localized: "已取消", bundle: .riffet)
+        default: String(localized: "待办", bundle: .riffet)
+        }
+    }
+}
+
+/// An open arc that turns: a running row's spinner. On the 14-unit grid of `TaskStatusIcon` (r 5.5, stroke 1.25)
+/// unless `lineWidth` is given. It turns only while on screen with the app active, and stands still under
+/// Reduce Motion (ios-performance.md §2.7).
+struct TurningArc: View {
+    let color: Color
+    var lineWidth: CGFloat?
+    /// The share of the circle the arc covers.
+    var sweep: Double = 0.7
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+    @State private var turning = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            let width = lineWidth ?? 1.25 * side / 14
+            let inset = lineWidth == nil ? 1.5 * side / 14 : width / 2
+            Circle()
+                .trim(from: 0, to: sweep)
+                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .padding(inset)
+                .rotationEffect(.degrees(turning ? 270 : -90))
+        }
+        .onAppear { visible = true; update() }
+        .onDisappear { visible = false; update() }
+        .onChange(of: scenePhase) { _, _ in update() }
+        .onChange(of: reduceMotion) { _, _ in update() }
+    }
+
+    private func update() {
+        let run = visible && scenePhase == .active && !reduceMotion
+        guard run != turning else { return }
+        if run {
+            // motion-loop: a running row's spinner, gated above on visibility, the app being active and Reduce Motion
+            withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { turning = true }
+        } else {
+            withAnimation(nil) { turning = false }
+        }
+    }
+}
+
+/// The accent arc beside a running row in the iPad sidebar.
+struct RunningArc: View {
+    let color: Color
+    var body: some View { TurningArc(color: color, lineWidth: 2, sweep: 80.0 / 360) }
 }
 
 // MARK: - Composer parts

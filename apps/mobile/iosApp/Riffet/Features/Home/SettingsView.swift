@@ -16,12 +16,20 @@ private struct SettingsEntry: Identifiable {
     var value: String?
     var identifier: String = ""
     var busy = false
+    /// Names the row went by before, still found by search (mobile.md §2.4).
+    var aliases: [String] = []
     let kind: Kind
     var id: String { title }
+
+    func matches(_ needle: String) -> Bool {
+        needle.isEmpty || ([title] + aliases).contains { $0.localizedCaseInsensitiveContains(needle) }
+    }
 }
 
 private struct SettingsGroup: Identifiable {
     let title: String
+    /// What lives on the connected server: the first such group opens with the server's name.
+    var server = false
     let entries: [SettingsEntry]
     var id: String { title }
 }
@@ -37,7 +45,7 @@ struct SettingsView: View {
     var tablet = false
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .title3) private var coverTitleSize = RiffetMetrics.settingsCoverTitleSize
-    @FocusState private var searchFocused: Bool
+    @State private var searchFocused = false
     @State private var searching = false
     @State private var categoryIndex: Int?
     @State private var categoryBarHeight = RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
@@ -74,13 +82,19 @@ struct SettingsView: View {
 
     private var phoneSettings: some View {
         let groups = visibleGroups
+        let firstServer = groups.first(where: \.server)?.id
         return RiffetList {
             if query.isEmpty, let workbench { Section { profile(workbench) } }
             ForEach(groups) { group in
                 Section {
                     ForEach(group.entries) { row($0) }
                 } header: {
-                    if !group.title.isEmpty { RiffetSectionTitle(group.title) }
+                    VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
+                        if group.id == firstServer, let serverName {
+                            serverHeader(serverName).padding(.top, RiffetMetrics.groupGap * 2)
+                        }
+                        RiffetSectionTitle(group.title)
+                    }
                 }
             }
             if let exportError { RiffetNotice.section(.error, exportError) }
@@ -88,9 +102,9 @@ struct SettingsView: View {
         .overlay {
             if groups.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) }
         }
-        .riffetNavigationBarMaterial()
-        .riffetSearchable(text: $query, prompt: String(localized: "搜索设置", bundle: .riffet))
-        .navigationTitle(String(localized: "设置", bundle: .riffet)).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .bottomBar)
+        .riffetSearchable(text: $query, prompt: String(localized: "搜索设置", bundle: .riffet), folded: false)
+        // A tab's root: the large title in the bar's own row, so no band opens above it (ios.md §2.1).
+        .navigationTitle(String(localized: "设置", bundle: .riffet)).toolbarTitleDisplayMode(.inlineLarge).toolbar(.hidden, for: .bottomBar)
         .background(TabBarVisibility(hidden: false))
     }
 
@@ -101,53 +115,58 @@ struct SettingsView: View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(spacing: 0) {
             GeometryReader { pane in
-                ZStack(alignment: .top) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if needle.isEmpty, let workbench { tabletCover(workbench, topInset: pane.safeAreaInsets.top) }
-                            else { Color.clear.frame(height: categoryBarHeight + pane.safeAreaInsets.top).accessibilityHidden(true) }
-                            ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                                let start = groups.prefix(index).reduce(0) { $0 + $1.entries.count }
-                                let visible = Array(group.entries.enumerated()).filter { needle.isEmpty || $0.element.title.localizedCaseInsensitiveContains(needle) }
-                                if !visible.isEmpty {
-                                    Text(group.title.isEmpty ? String(localized: "这台 iPad", bundle: .riffet) : group.title)
-                                        .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg3)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if needle.isEmpty, let workbench { tabletCover(workbench, reach: categoryBarHeight + pane.safeAreaInsets.top) }
+                        ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                            let start = groups.prefix(index).reduce(0) { $0 + $1.entries.count }
+                            let visible = Array(group.entries.enumerated()).filter { $0.element.matches(needle) }
+                            if !visible.isEmpty {
+                                let opensServer = group.server && serverName != nil
+                                    && !groups.prefix(index).contains(where: { $0.server && $0.entries.contains { $0.matches(needle) } })
+                                if opensServer, let serverName {
+                                    serverHeader(serverName)
                                         .padding(.horizontal, RiffetMetrics.groupInset)
-                                        .padding(.top, RiffetMetrics.groupGap)
-                                    ForEach(visible, id: \.offset) { offset, entry in
-                                        let selected = current == start + offset
-                                        Button {
-                                            categoryIndex = start + offset
-                                            detailScrolled = false
-                                        } label: {
-                                            HStack(spacing: RiffetMetrics.floatingGap) {
-                                                Image(systemName: entry.icon).foregroundStyle(palette.fg2).frame(width: RiffetMetrics.iconSlot)
-                                                Text(entry.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                                Spacer(minLength: 0)
-                                            }
-                                            .padding(.horizontal, RiffetMetrics.floatingGap)
-                                            .frame(minHeight: RiffetMetrics.hitTarget)
-                                            .background(selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
-                                            .contentShape(Rectangle())
+                                        .padding(.top, RiffetMetrics.groupGap * 3)
+                                }
+                                Text(group.title)
+                                    .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg3)
+                                    .padding(.horizontal, RiffetMetrics.groupInset)
+                                    .padding(.top, opensServer ? RiffetMetrics.floatingGap / 2 : RiffetMetrics.groupGap)
+                                ForEach(visible, id: \.offset) { offset, entry in
+                                    let selected = current == start + offset
+                                    Button {
+                                        categoryIndex = start + offset
+                                        detailScrolled = false
+                                    } label: {
+                                        HStack(spacing: RiffetMetrics.floatingGap) {
+                                            Image(systemName: entry.icon).foregroundStyle(palette.fg2).frame(width: RiffetMetrics.iconSlot)
+                                            Text(entry.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                                            Spacer(minLength: 0)
                                         }
-                                        .buttonStyle(RiffetRowPressStyle.rounded)
-                                        .accessibilityAddTraits(selected ? .isSelected : [])
                                         .padding(.horizontal, RiffetMetrics.floatingGap)
-                                        .id(start + offset)
+                                        .frame(minHeight: RiffetMetrics.hitTarget)
+                                        .background(selected ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+                                        .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(RiffetRowPressStyle.rounded)
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                                    .padding(.horizontal, RiffetMetrics.floatingGap)
+                                    .id(start + offset)
                                 }
                             }
                         }
-                        .padding(.bottom, RiffetMetrics.floatingGap)
                     }
-                    .clipped()
-                    .ignoresSafeArea(.container, edges: .top)
-                    .riffetHideTopScrollEdge()
-                    .onScrollGeometryChange(for: Bool.self) { scroll in
-                        scroll.contentOffset.y + scroll.contentInsets.top > 0
-                    } action: { _, scrolled in
-                        categoryScrolled = scrolled
-                    }
+                    .padding(.bottom, RiffetMetrics.floatingGap)
+                }
+                .onScrollGeometryChange(for: Bool.self) { scroll in
+                    scroll.contentOffset.y + scroll.contentInsets.top > 0
+                } action: { _, scrolled in
+                    categoryScrolled = scrolled
+                }
+                // Its own bar (the sheet has two columns, the system bar spans one stack); iOS 26 gives it the
+                // scroll edge effect, as under a navigation bar. At rest the cover runs up behind it.
+                .riffetTopBar(material: categoryScrolled) {
                     VStack(spacing: 0) {
                         HStack {
                             tabletTool(String(localized: "关闭", bundle: .riffet), "xmark") { dismiss() }
@@ -160,15 +179,12 @@ struct SettingsView: View {
                         }
                         .padding(RiffetMetrics.floatingGap)
                         if searching {
-                            TextField(String(localized: "搜索设置", bundle: .riffet), text: $query)
-                                .textFieldStyle(.roundedBorder).focused($searchFocused)
-                                .padding(.horizontal, RiffetMetrics.groupInset)
+                            // The bar's own inset (8) lines the field up with the rows.
+                            RiffetSearchBar(prompt: String(localized: "搜索设置", bundle: .riffet), text: $query, focused: $searchFocused)
+                                .padding(.horizontal, RiffetMetrics.groupInset - RiffetMetrics.floatingGap)
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { categoryBarHeight = $0 }
-                    .background {
-                        if categoryScrolled { RiffetBarScrim() }
-                    }
                 }
             }
             .frame(width: RiffetMetrics.settingsCategoryWidth)
@@ -181,7 +197,8 @@ struct SettingsView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    private func tabletCover(_ workbench: Workbench, topInset: CGFloat) -> some View {
+    /// The profile at the column's top; its paper runs up `reach` behind the bar and the window's top edge.
+    private func tabletCover(_ workbench: Workbench, reach: CGFloat) -> some View {
         NavigationLink { OwnerProfileView(workbench: workbench).toolbar(.visible, for: .navigationBar) } label: {
             VStack(spacing: RiffetMetrics.floatingGap) {
                 OwnerAvatarView(workbench: workbench, owner: workbench.owner, size: RiffetMetrics.settingsCoverAvatar)
@@ -194,9 +211,8 @@ struct SettingsView: View {
                 }
             }
             .padding(.vertical, RiffetMetrics.pageInset)
-            .padding(.top, categoryBarHeight + topInset)
             .frame(maxWidth: .infinity)
-            .background { LinearGradient(colors: [palette.accentSoft, palette.accentSoft.opacity(0)], startPoint: .top, endPoint: .bottom) }
+            .background { LinearGradient(colors: [palette.accentSoft, palette.accentSoft.opacity(0)], startPoint: .top, endPoint: .bottom).padding(.top, -reach) }
         }.buttonStyle(.plain)
     }
 
@@ -212,19 +228,16 @@ struct SettingsView: View {
                     }
                 }
             }
-            .riffetHideTopScrollEdge()
             .onScrollGeometryChange(for: Bool.self) { scroll in
                 scroll.contentOffset.y + scroll.contentInsets.top > 0
             } action: { _, scrolled in detailScrolled = scrolled }
             .background(palette.bg)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // Its own bar, like the category column's: a stack inside the sheet's stack has no bar of its own.
+            .riffetTopBar(material: detailScrolled) {
                 Text(entry.title).riffetFont(.barTitle, weight: .medium).foregroundStyle(palette.fg)
                     .lineLimit(1).padding(.horizontal, RiffetMetrics.pageInset)
                     .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading)
                     .padding(.vertical, RiffetMetrics.floatingGap)
-                    .background {
-                        if detailScrolled { RiffetBarScrim(extendsIntoSafeArea: false) }
-                    }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -302,24 +315,24 @@ struct SettingsView: View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return groups }
         return groups.compactMap { group in
-            let entries = group.entries.filter { $0.title.localizedCaseInsensitiveContains(needle) }
-            return entries.isEmpty ? nil : SettingsGroup(title: group.title, entries: entries)
+            let entries = group.entries.filter { $0.matches(needle) }
+            return entries.isEmpty ? nil : SettingsGroup(title: group.title, server: group.server, entries: entries)
         }
     }
 
     private var groups: [SettingsGroup] {
         let workbench = workbench
         /// A row that needs the server: its page, or 未连接 and the empty state while there is none.
-        func server(_ title: String, _ icon: String, value: String? = nil, identifier: String = "", _ page: @escaping (Workbench) -> AnyView) -> SettingsEntry {
+        func server(_ title: String, _ icon: String, value: String? = nil, identifier: String = "", aliases: [String] = [], _ page: @escaping (Workbench) -> AnyView) -> SettingsEntry {
             guard let workbench else {
-                return SettingsEntry(title: title, icon: icon, value: String(localized: "未连接", bundle: .riffet), identifier: identifier, kind: .link { AnyView(NeedsServerView()) })
+                return SettingsEntry(title: title, icon: icon, value: String(localized: "未连接", bundle: .riffet), identifier: identifier, aliases: aliases, kind: .link { AnyView(NeedsServerView()) })
             }
-            return SettingsEntry(title: title, icon: icon, value: value, identifier: identifier, kind: .link { page(workbench) })
+            return SettingsEntry(title: title, icon: icon, value: value, identifier: identifier, aliases: aliases, kind: .link { page(workbench) })
         }
+        // First what this phone keeps, then what lives on the server, whose groups name it (mobile.md §2.4).
         var appearance = [
-            SettingsEntry(title: String(localized: "主题", bundle: .riffet), icon: "paintpalette", value: themeStore.entry.name, kind: .link { AnyView(ThemeSettingsView()) }),
-            SettingsEntry(title: String(localized: "显示模式", bundle: .riffet), icon: "circle.lefthalf.filled", kind: .choice {
-                choiceRow(String(localized: "显示模式", bundle: .riffet), "circle.lefthalf.filled", selection: Binding(
+            SettingsEntry(title: String(localized: "深浅模式", bundle: .riffet), icon: "circle.lefthalf.filled", aliases: [String(localized: "显示模式", bundle: .riffet)], kind: .choice {
+                choiceRow(String(localized: "深浅模式", bundle: .riffet), "circle.lefthalf.filled", selection: Binding(
                     get: { appearanceMode },
                     set: { mode in withAnimation(RiffetMotion.effects) { appearanceMode = mode } }
                 ), options: [
@@ -328,13 +341,15 @@ struct SettingsView: View {
                     ("dark", String(localized: "深色", bundle: .riffet)),
                 ])
             }),
+            SettingsEntry(title: String(localized: "主题", bundle: .riffet), icon: "paintpalette", value: themeStore.entry.name, kind: .link { AnyView(ThemeSettingsView()) }),
             SettingsEntry(title: String(localized: "代码高亮", bundle: .riffet), icon: "chevron.left.forwardslash.chevron.right", value: codeThemeName, kind: .link { AnyView(CodeThemeSettingsView()) }),
         ]
         if UIApplication.shared.supportsAlternateIcons {
             appearance.append(SettingsEntry(title: String(localized: "图标", bundle: .riffet), icon: "app", value: AppIconVariant.current.name, kind: .link { AnyView(AppIconSetting()) }))
         }
         return [
-            SettingsGroup(title: "", entries: [
+            SettingsGroup(title: String(localized: "外观", bundle: .riffet), entries: appearance),
+            SettingsGroup(title: String(localized: "通用", bundle: .riffet), entries: [
                 SettingsEntry(title: String(localized: "语言", bundle: .riffet), icon: "globe", kind: .choice {
                     choiceRow(String(localized: "语言", bundle: .riffet), "globe", selection: Binding(
                         get: { language },
@@ -345,31 +360,29 @@ struct SettingsView: View {
                     choiceRow(String(localized: "启动时打开", bundle: .riffet), "rectangle.on.rectangle", selection: $launchRaw,
                               options: RootTab.allCases.map { ($0.rawValue, $0.title(team: workbench?.teamMembers != nil)) })
                 }),
-                server(String(localized: "扩展管理", bundle: .riffet), "puzzlepiece.extension") { AnyView(NativeExtensionsView(workbench: $0)) },
-            ]),
-            SettingsGroup(title: String(localized: "外观", bundle: .riffet), entries: appearance),
-            SettingsGroup(title: String(localized: "行为", bundle: .riffet), entries: [
-                SettingsEntry(title: String(localized: "交互与输入", bundle: .riffet), icon: "keyboard", kind: .link { AnyView(InteractionSettingsView(workbench: workbench)) }),
                 SettingsEntry(title: String(localized: "通知", bundle: .riffet), icon: "bell", value: settingsNotificationStatus(), kind: .link { AnyView(NotificationSettingsView(workbench: workbench)) }),
-                server(String(localized: "文件与编辑器", bundle: .riffet), "doc.text") { AnyView(FilesSettingsView(workbench: $0)) },
+                SettingsEntry(title: String(localized: "交互与输入", bundle: .riffet), icon: "keyboard", kind: .link { AnyView(InteractionSettingsView(workbench: workbench)) }),
             ]),
-            SettingsGroup(title: String(localized: "功能", bundle: .riffet), entries: [
-                server(String(localized: "个人助理", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
-                server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
-                server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
-                server(String(localized: "插件", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
-            ]),
-            SettingsGroup(title: String(localized: "模型", bundle: .riffet), entries: [
+            SettingsGroup(title: String(localized: "Agent 与模型", bundle: .riffet), server: true, entries: [
                 server(String(localized: "Agent", bundle: .riffet), "sparkles", value: defaultAgentName, identifier: "agentSettings") { AnyView(NativeProvidersView(workbench: $0, agentSettings: true)) },
                 server(String(localized: "模型提供商", bundle: .riffet), "server.rack", identifier: "nativeManagement") { AnyView(NativeProvidersView(workbench: $0)) },
                 server(String(localized: "辅助模型", bundle: .riffet), "brain") { AnyView(AuxiliaryModelsView(workbench: $0)) },
             ]),
-            SettingsGroup(title: String(localized: "settings.group.connections", defaultValue: "连接", bundle: .riffet), entries: [
-                SettingsEntry(title: String(localized: "连接与配对", bundle: .riffet), icon: "link", value: model.pairedServers.first(where: model.isCurrent)?.displayName, kind: .link { AnyView(ConnectionSettingsView(workbench: workbench)) }),
-                server(String(localized: "已授权设备", bundle: .riffet), "iphone", value: deviceCount.map(String.init)) { AnyView(DevicesView(workbench: $0)) },
+            SettingsGroup(title: String(localized: "功能", bundle: .riffet), server: true, entries: [
+                server(String(localized: "个人助理", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
+                server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
+                server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
+                server(String(localized: "插件", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
+                server(String(localized: "扩展管理", bundle: .riffet), "puzzlepiece.extension") { AnyView(NativeExtensionsView(workbench: $0)) },
+                server(String(localized: "文件与编辑器", bundle: .riffet), "doc.text") { AnyView(FilesSettingsView(workbench: $0)) },
             ]),
-            SettingsGroup(title: String(localized: "服务器", bundle: .riffet), entries: [
-                server(String(localized: "服务器状态", bundle: .riffet), "gauge.with.dots.needle.33percent", identifier: "serviceStatus") { AnyView(ServiceStatusView(workbench: $0)) },
+            SettingsGroup(title: String(localized: "settings.group.connections", defaultValue: "连接", bundle: .riffet), server: true, entries: [
+                SettingsEntry(title: String(localized: "服务器与设备", bundle: .riffet), icon: "link", value: model.pairedServers.first(where: model.isCurrent)?.displayName,
+                              aliases: [String(localized: "连接与配对", bundle: .riffet), String(localized: "连接与访问", bundle: .riffet)],
+                              kind: .link { AnyView(ConnectionSettingsView(workbench: workbench)) }),
+                server(String(localized: "已授权设备", bundle: .riffet), "iphone", value: deviceCount.map(String.init)) { AnyView(DevicesView(workbench: $0)) },
+                server(String(localized: "服务状态", bundle: .riffet), "gauge.with.dots.needle.33percent", identifier: "serviceStatus",
+                       aliases: [String(localized: "服务器状态", bundle: .riffet)]) { AnyView(ServiceStatusView(workbench: $0)) },
             ]),
             SettingsGroup(title: String(localized: "支持", bundle: .riffet), entries: [
                 server(String(localized: "使用统计", bundle: .riffet), "chart.bar") { AnyView(NativeStatsView(workbench: $0)) },
@@ -377,6 +390,21 @@ struct SettingsView: View {
                 SettingsEntry(title: String(localized: "关于 Riffet", bundle: .riffet), icon: "info.circle", value: appVersion, kind: .link { AnyView(AboutSettingsView(version: appVersion)) }),
             ]),
         ]
+    }
+
+    /// Heads the server's half of the page: the server's name once, at the title tier, on the group titles' edge,
+    /// with the gap above it wider than between groups (mobile.md §2.4). Android names it beside each server group.
+    private func serverHeader(_ name: String) -> some View {
+        Text(name).lineLimit(1)
+            .riffetFont(.barTitle, weight: .medium).foregroundStyle(palette.fg).textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The name the connected server gives itself, else its host.
+    private var serverName: String? {
+        guard let workbench else { return nil }
+        let name = HomeServersKt.selfServerName(list: workbench.homeList) ?? workbench.baseURL.host
+        return name?.isEmpty == false ? name : nil
     }
 
     @AppStorage(ThemeStore.modeKey) private var appearanceMode = "system"
@@ -556,7 +584,7 @@ private struct ConnectionSettingsView: View {
             }
             if let error = model.error { RiffetNotice.section(.error, error) }
         }
-        .navigationTitle(String(localized: "连接与配对", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(String(localized: "服务器与设备", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .task { await model.refreshPairedServers() }
         .sheet(isPresented: $pairing) {
             NavigationStack {

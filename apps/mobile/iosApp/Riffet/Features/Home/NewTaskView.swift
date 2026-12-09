@@ -252,7 +252,7 @@ struct NewTaskView: View {
             if padLayout.isTablet && !padLayout.sidebarDocked {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { padScene?.sidebarOpen.toggle() } label: { Image(systemName: "line.3.horizontal") }
-                        .accessibilityLabel(String(localized: "任务", bundle: .riffet)).accessibilityIdentifier("ipadSidebar")
+                        .accessibilityLabel(String(localized: "会话", bundle: .riffet)).accessibilityIdentifier("ipadSidebar")
                 }
             }
             if assistant == nil, let project, !padLayout.isTablet {

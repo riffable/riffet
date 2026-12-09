@@ -218,17 +218,65 @@ struct RiffetSearchable: ViewModifier {
     @Binding var text: String
     let prompt: String
     var isPresented: Binding<Bool>?
+    /// False on a tab root whose title sits in the bar at large size: the field shows under it at rest, as
+    /// under a large title, and the system hides it as the list scrolls.
+    var folded = true
     @State private var presenting = false
     func body(content: Content) -> some View {
         content
             .searchable(text: $text, isPresented: isPresented ?? $presenting, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
-            .background(SearchFold())
+            .background { if folded { SearchFold() } }
     }
 }
 
 extension View {
-    func riffetSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil) -> ModifiedContent<Self, RiffetSearchable> {
-        modifier(RiffetSearchable(text: text, prompt: prompt, isPresented: isPresented))
+    func riffetSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil, folded: Bool = true) -> ModifiedContent<Self, RiffetSearchable> {
+        modifier(RiffetSearchable(text: text, prompt: prompt, isPresented: isPresented, folded: folded))
+    }
+}
+
+/// The system search field where there is no navigation bar to hold `.searchable` (the iPad settings column draws
+/// its own bar): `UISearchBar` in its minimal style, so the glyph, fill and corner radius are the system's in
+/// light and dark, the same as `.searchable` on iPhone.
+struct RiffetSearchBar: UIViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    @Binding var focused: Bool
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.delegate = context.coordinator
+        bar.searchTextField.autocorrectionType = .no
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        context.coordinator.parent = self
+        bar.placeholder = prompt
+        if bar.text != text { bar.text = text }
+        if focused, !bar.searchTextField.isFirstResponder {
+            DispatchQueue.main.async { bar.searchTextField.becomeFirstResponder() }
+        } else if !focused, bar.searchTextField.isFirstResponder {
+            DispatchQueue.main.async { bar.searchTextField.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        // Unproposed, it takes the width its field needs for the prompt, plus the bar's own inset on each side.
+        let width = proposal.width ?? uiView.searchTextField.intrinsicContentSize.width + RiffetMetrics.floatingGap * 2
+        return CGSize(width: width, height: uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var parent: RiffetSearchBar
+        init(_ parent: RiffetSearchBar) { self.parent = parent }
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { parent.text = searchText }
+        func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { if !parent.focused { parent.focused = true } }
+        func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { if parent.focused { parent.focused = false } }
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.searchTextField.resignFirstResponder() }
     }
 }
 

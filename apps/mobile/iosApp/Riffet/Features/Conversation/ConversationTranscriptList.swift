@@ -251,8 +251,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
             // The safe area reserves room for the bars and composer. The list scrolls under them.
             collection.contentInsetAdjustmentBehavior = .automatic
+            // The navigation bar's scroll edge effect stays on the top (ios.md §2.3); the composer floats on its own
+            // glass at the bottom, so the bottom one would only blur the rows around it.
             if #available(iOS 26.0, *) {
-                collection.topEdgeEffect.isHidden = true
                 collection.bottomEdgeEffect.isHidden = true
             }
             // Hosted content that grows later (images, math, code viewports, disclosures) resizes its own cell.

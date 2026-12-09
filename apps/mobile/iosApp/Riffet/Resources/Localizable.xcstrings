@@ -1,6 +1,71 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "排列方式" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Arrangement" } }
+      }
+    },
+    "按项目分组" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Group by project" } }
+      }
+    },
+    "按时间平铺" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Flat by time" } }
+      }
+    },
+    "正在运行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Running" } }
+      }
+    },
+    "运行 %lld 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Running %lld min" } }
+      }
+    },
+    "运行 %lld 小时" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Running %lld hr" } }
+      }
+    },
+    "运行 %lld 天" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Running %lld d" } }
+      }
+    },
+    "刚开始" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Just started" } }
+      }
+    },
+    "启动中" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Starting" } }
+      }
+    },
+    "深浅模式" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Color mode" } }
+      }
+    },
+    "服务器与设备" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Servers and devices" } }
+      }
+    },
+    "服务状态" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Service status" } }
+      }
+    },
+    "连接与访问" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connection and access" } }
+      }
+    },
     "负载 %@" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Load %@" } }
@@ -3214,16 +3279,6 @@
         }
       }
     },
-    "分组方式" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Group by"
-          }
-        }
-      }
-    },
     "切换类型" : {
       "localizations" : {
         "en" : {
@@ -5908,16 +5963,6 @@
         }
       }
     },
-    "按时间" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "By time"
-          }
-        }
-      }
-    },
     "按标签筛选" : {
       "localizations" : {
         "en" : {
@@ -5934,16 +5979,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Grouped by the filter time zone."
-          }
-        }
-      }
-    },
-    "按项目" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "By project"
           }
         }
       }

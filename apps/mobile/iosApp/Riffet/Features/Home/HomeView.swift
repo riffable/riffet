@@ -14,7 +14,7 @@ enum RootTab: String, CaseIterable {
         switch self {
         case .newTask: String(localized: "新会话", bundle: .riffet)
         case .assistant: String(localized: "助理", bundle: .riffet)
-        case .tasks: String(localized: "任务", bundle: .riffet)
+        case .tasks: String(localized: "会话", bundle: .riffet)
         case .settings: String(localized: "设置", bundle: .riffet)
         }
     }
@@ -222,7 +222,7 @@ struct RiffetRootView: View {
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "checklist").environment(\.symbolVariants, .none).accessibilityLabel("任务") }
+            .tabItem { Image(systemName: "checklist").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.tasks.title) }
             .tag(RootTab.tasks)
             .badge(Int(waiting?.tasks ?? 0) + (workbench?.plugins.waitingApprovals ?? 0))
             NavigationStack {
@@ -293,7 +293,7 @@ struct RiffetRootView: View {
             // count as a change to the list: a closure would, and the list body would run again.
             SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions)
         } else {
-            NeedsServerView().navigationTitle(RootTab.tasks.title).navigationBarTitleDisplayMode(.inline)
+            NeedsServerView().navigationTitle(RootTab.tasks.title).toolbarTitleDisplayMode(.inlineLarge)
         }
     }
     @State private var openFromPhone = RouteAction()
@@ -373,12 +373,13 @@ private enum HomeFilter: String, CaseIterable {
         }
     }
 }
+/// The list's arrangement, in Android's order and words; the raw values are what `@AppStorage` keeps.
 private enum HomeGrouping: String, CaseIterable {
-    case time = "按时间", project = "按项目"
-    var title: LocalizedStringKey {
+    case project = "按项目", time = "按时间"
+    var title: String {
         switch self {
-        case .time: "按时间"
-        case .project: "按项目"
+        case .project: String(localized: "按项目分组", bundle: .riffet)
+        case .time: String(localized: "按时间平铺", bundle: .riffet)
         }
     }
 }
@@ -544,13 +545,14 @@ struct SessionHomeView: View {
                 // `SessionRowLabel`, for the rows on screen (ios-performance.md §2.4).
                 ForEach(listItems(visible)) { item in
                     switch item {
-                    case let .header(_, title): groupHeader(title)
-                    case let .project(project, count, collapsed, unreadCount):
+                    case let .header(_, title, count, first): groupHeader(title, count: count, first: first)
+                    case let .project(project, count, collapsed, unreadCount, first):
                         ProjectHeaderRow(
                             project: project,
                             count: count,
                             collapsed: collapsed,
                             unreadCount: unreadCount,
+                            first: first,
                             actions: rowActions
                         )
                     case let .session(session):
@@ -657,7 +659,8 @@ struct SessionHomeView: View {
             }
             if let failure = listFailure { syncFailure(failure) }
         }
-        .padding(.top, 12).padding(.bottom, 6)
+        // Graded down the page: bar, search, chips, the first group title (8, 12, 20).
+        .padding(.top, 0).padding(.bottom, RiffetMetrics.groupGap + RiffetMetrics.floatingGap)
     }
     private func syncFailure(_ message: String) -> some View {
         RiffetNotice(kind: .warning, title: String(localized: "无法同步会话", bundle: .riffet), message: message,
@@ -713,13 +716,15 @@ struct SessionHomeView: View {
         return sessionList
             .listStyle(.plain)
             .listRowSpacing(0)
+            // Rows set their own heights; the 44 floor would pad the group titles.
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
             .background(palette.bg)
-            .riffetNavigationBarMaterial()
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(String(localized: "任务", bundle: .riffet))
-            .navigationBarTitleDisplayMode(.inline)
-            .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet), isPresented: search)
+            // A tab's root: the large title in the bar's own row, level with ⋯, so no band opens above it (ios.md §2.1).
+            .navigationTitle(RootTab.tasks.title)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet), isPresented: search, folded: false)
             .refreshable { await workbench.refreshAndWait() }
             .toolbar { homeToolbar }
             // Connection status only shows while the list is not live.
@@ -806,19 +811,27 @@ struct SessionHomeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 let filterTags = availableTags
+                // Values lead and carry no icon, so neither do the actions after them (mobile.md §1.1).
+                // Titled like Android's menu label. A Picker's own label never shows in a menu, and wrapped in a
+                // titled Section it drops the title, so each value is a Toggle: the menu draws it checked like one.
+                Section(String(localized: "排列方式", bundle: .riffet)) {
+                    ForEach(HomeGrouping.allCases, id: \.self) { value in
+                        Toggle(value.title, isOn: Binding(get: { grouping == value }, set: { _ in grouping = value }))
+                    }
+                }
                 Section {
-                    Picker("分组方式", selection: $grouping) { ForEach(HomeGrouping.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    Menu("按标签筛选", systemImage: "tag") {
-                        Button("所有标签") { tag = nil }
-                        ForEach(filterTags, id: \.self) { value in Button { tag = value } label: { if tag == value { Label(value, systemImage: "checkmark") } else { Text(value) } } }
-                    }.disabled(filterTags.isEmpty)
+                    Picker(String(localized: "按标签筛选", bundle: .riffet), selection: $tag) {
+                        Text(String(localized: "所有标签", bundle: .riffet)).tag(String?.none)
+                        ForEach(filterTags, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
+                    }
+                    .pickerStyle(.menu).disabled(filterTags.isEmpty)
                     if scope != nil || tag != nil || filter != .all { Button("清除筛选") { scope = nil; tag = nil; filter = .all } }
                 }
                 if let project = scopedProject {
                     Section(project.name) { projectLinks(project) }
                 }
                 Section {
-                    Button(String(localized: "全部标为已读", bundle: .riffet), systemImage: "checkmark.circle") { Task { await workbench.markAllSeen() } }
+                    Button(String(localized: "全部标为已读", bundle: .riffet)) { Task { await workbench.markAllSeen() } }
                 }
             } label: { Image(systemName: "ellipsis") }.accessibilityLabel("更多")
         }
@@ -835,11 +848,11 @@ struct SessionHomeView: View {
         items.reserveCapacity(visible.count + 8)
         func group(_ key: String, _ title: String, _ sessions: [Session], leading: [HomeListItem] = []) {
             guard !sessions.isEmpty || !leading.isEmpty else { return }
-            items.append(.header("group." + key, title))
+            items.append(.header("group." + key, title, count: sessions.count + leading.count, first: items.isEmpty))
             items.append(contentsOf: leading + sessions.map(HomeListItem.session))
         }
         group("waiting", String(localized: "待处理", bundle: .riffet), waiting, leading: shownApprovals.map(HomeListItem.approval))
-        group("running", String(localized: "运行中", bundle: .riffet), running)
+        group("running", String(localized: "正在运行", bundle: .riffet), running)
         group("pinned", String(localized: "置顶", bundle: .riffet), pinned)
         if grouping == .project && scope == nil {
             let projectMap = resolvedProjectMap(list.projects, showArchived: filter == .archived)
@@ -898,7 +911,8 @@ struct SessionHomeView: View {
                     entry.project,
                     count: entry.sessions.count,
                     collapsed: collapsed,
-                    unreadCount: unreadCount
+                    unreadCount: unreadCount,
+                    first: items.isEmpty
                 ))
                 if !collapsed { items.append(contentsOf: entry.sessions.map(HomeListItem.session)) }
             }
@@ -954,19 +968,33 @@ struct SessionHomeView: View {
     }
 
     private func timeGroups(_ sessions: [Session]) -> [(title: String, items: [Session])] {
+        // The same bands as Android's list: by calendar day, the last two counting today.
         let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let week = calendar.date(byAdding: .day, value: -6, to: today)!
+        let month = calendar.date(byAdding: .day, value: -29, to: today)!
         let groups = Dictionary(grouping: sessions) { session -> Int in
-            guard let date = ServerTime.date(SidebarModelKt.activityAt(session: session)) else { return 3 }
-            if calendar.isDateInToday(date) { return 0 }
+            guard let date = ServerTime.date(SidebarModelKt.activityAt(session: session)) else { return 4 }
+            if date >= today { return 0 }
             if calendar.isDateInYesterday(date) { return 1 }
-            if date >= calendar.date(byAdding: .day, value: -7, to: .now)! { return 2 }
-            return 3
+            if date >= week { return 2 }
+            if date >= month { return 3 }
+            return 4
         }
-        return [(0, String(localized: "今天", bundle: .riffet)), (1, String(localized: "昨天", bundle: .riffet)), (2, String(localized: "最近 7 天", bundle: .riffet)), (3, String(localized: "更早", bundle: .riffet))].compactMap { key, name in groups[key].map { (name, $0) } }
+        return [(0, String(localized: "今天", bundle: .riffet)), (1, String(localized: "昨天", bundle: .riffet)), (2, String(localized: "近 7 天", bundle: .riffet)),
+                (3, String(localized: "近 30 天", bundle: .riffet)), (4, String(localized: "更早", bundle: .riffet))].compactMap { key, name in groups[key].map { (name, $0) } }
     }
-    /// Section titles are plain rows, not List section headers: no sticky band and no system edge material.
-    private func groupHeader(_ title: String) -> some View {
-        RiffetSectionHeader(title: title)
+    /// Section titles are plain rows, not List section headers: no sticky band and no system edge material. The
+    /// title outranks its rows (13/500 in the text colour), the count sits on the times' edge (Android `SectionLabel`).
+    private func groupHeader(_ title: String, count: Int, first: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
+            Text(title).riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg).lineLimit(1)
+            Spacer(minLength: 0)
+            Text(verbatim: "\(count)").riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
+        }
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .padding(.top, first ? 0 : RiffetMetrics.groupGap * 2).padding(.bottom, RiffetMetrics.floatingGap / 2)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
@@ -986,8 +1014,8 @@ struct SessionHomeView: View {
     /// What the new-session page does not offer: files, changes and the terminal live there.
     @ViewBuilder private func projectLinks(_ project: Project) -> some View {
         // Both open the Git page on their view, so its tabs, bar and refresh are the same from here.
-        NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .checkpoints) } label: { Label(gitText("Checkpoints"), systemImage: "clock.arrow.circlepath") }
-        NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .worktrees) } label: { Label(gitText("Worktrees"), systemImage: "arrow.triangle.branch") }
+        NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .checkpoints) } label: { Text(gitText("Checkpoints")) }
+        NavigationLink { ProjectChangesView(workbench: workbench, project: project, tab: .worktrees) } label: { Text(gitText("Worktrees")) }
     }
 }
 
@@ -999,6 +1027,8 @@ private struct ProjectHeaderRow: View {
     let count: Int
     let collapsed: Bool
     let unreadCount: Int
+    /// The list's first heading: the chips above already leave its gap.
+    var first = false
     let actions: SessionRowActions
     @Environment(\.palette) private var palette
 
@@ -1020,8 +1050,9 @@ private struct ProjectHeaderRow: View {
                 collapsedIndicators
             }
         }
-        .riffetFont(.label).foregroundStyle(palette.fg3)
-        .padding(.leading, 20).padding(.trailing, 16).padding(.top, 18).padding(.bottom, 6)
+        .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg)
+        // On the group titles' edges and rhythm.
+        .padding(.horizontal, RiffetMetrics.pageInset).padding(.top, first ? 0 : RiffetMetrics.groupGap * 2).padding(.bottom, RiffetMetrics.floatingGap / 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { actions.toggleProject(project.id) }
@@ -1089,7 +1120,7 @@ private struct SessionRow: View {
         // buttons are only needed for a row on screen or a menu that opens.
         .swipeActions(edge: .leading, allowsFullSwipe: false) { SessionRowSwipe(session: session, workbench: workbench, edge: .leading) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { SessionRowSwipe(session: session, workbench: workbench, edge: .trailing) }
-        .contextMenu { SessionRowMenu(session: session, workbench: workbench, actions: actions) }
+        .contextMenu { SessionRowMenu(session: session, workbench: workbench, actions: actions) } preview: { SessionRowPreview(session: session, workbench: workbench) }
     }
 }
 
@@ -1112,13 +1143,51 @@ private struct SessionRowMenu: View {
     let workbench: Workbench
     let actions: SessionRowActions
     var body: some View {
-        Button("重命名", systemImage: "pencil") { actions.rename(session) }
-        Button("编辑标签", systemImage: "tag") { actions.tag(session) }
-        Button(session.pinnedAt == nil ? "置顶" : "取消置顶", systemImage: "pin") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
-        Button(session.archivedAt == nil ? "归档" : "恢复", systemImage: "archivebox") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
-        if workbench.homeList.canDeleteSessions {
-            Button("删除…", systemImage: "trash", role: .destructive) { Task { await workbench.requestDeletion(session) } }.disabled(workbench.deletionLoading != nil)
+        Section {
+            Button("重命名", systemImage: "pencil") { actions.rename(session) }
+            Button("编辑标签", systemImage: "tag") { actions.tag(session) }
+            Button(session.pinnedAt == nil ? "置顶" : "取消置顶", systemImage: session.pinnedAt == nil ? "pin" : "pin.slash") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
+            Button(session.archivedAt == nil ? "归档" : "恢复", systemImage: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
         }
+        // Deleting is its own group, last (mobile.md §1.1).
+        if workbench.homeList.canDeleteSessions {
+            Section {
+                Button("删除…", systemImage: "trash", role: .destructive) { Task { await workbench.requestDeletion(session) } }.disabled(workbench.deletionLoading != nil)
+            }
+        }
+    }
+}
+
+/// What a long press lifts above the menu: which conversation it is, with all of its title (mobile.md §1.1).
+private struct SessionRowPreview: View {
+    let session: Session
+    let workbench: Workbench
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
+        HStack(alignment: .top, spacing: RiffetMetrics.groupGap) {
+            SessionMark(agent: session.agentID, taskStatus: session.workItemId.flatMap { id in workbench.homeList.workItems?.first { $0.id == id } }?.status,
+                        running: session.state.isActive && session.state != .waiting, cutout: palette.bg)
+                .environment(\.agentServer, workbench.serverOf(session.id))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).riffetFont(.headline).foregroundStyle(palette.fg).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(meta).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(RiffetMetrics.pageInset)
+        .frame(width: RiffetMetrics.contextPreviewWidth, alignment: .leading)
+        .background(palette.bg)
+    }
+
+    /// Agent · project · how long ago.
+    private var meta: String {
+        let project = workbench.homeList.projects.first { $0.id == session.projectId }?.name
+        let ago = ServerTime.date(SidebarModelKt.activityAt(session: session))
+            .map { $0.formatted(.relative(presentation: .named, unitsStyle: .wide).locale(AppLocalization.shared.locale)) }
+        return [workbench.agentLabel(session.agentID), project, ago].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -1141,20 +1210,33 @@ private struct SessionRowLabel: View {
     let showsProject: Bool
     var sidebar = false
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // A running row's minutes move on, on the minute it started; its spoken label with them.
+        if !sidebar, session.state.isActive, session.state != .waiting, task == nil {
+            TimelineView(.periodic(from: ServerTime.date(session.activeSince) ?? .now, by: 60)) { context in label(at: context.date) }
+        } else {
+            label(at: .now)
+        }
+    }
+
+    @ViewBuilder private func label(at now: Date) -> some View {
         let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         let time = timeText(session)
         let serverBadge = HomeServersKt.serverBadgeFor(objectId: session.id, list: workbench.homeList)
-        HStack(spacing: 12) {
+        let open = openSessionID == session.id
+        let unseen = !open && SidebarModelKt.isDoneUnseen(session: session)
+        let running = session.state.isActive && session.state != .waiting
+        HStack(spacing: RiffetMetrics.groupGap) {
             Group {
                 if sidebar { AgentGlyph(agent: session.agentID, size: RiffetMetrics.pageInset) }
-                else { AgentAvatar(backend: session.agentID, state: avatarState(session)) }
+                else { SessionMark(agent: session.agentID, taskStatus: task?.status, running: running, cutout: open ? palette.bgActive : palette.bg) }
             }.environment(\.agentServer, workbench.serverOf(session.id))
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name).riffetFont(sidebar ? .body : .headline).foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
+                    Text(name)
+                        .riffetFont(sidebar ? .body : .label, weight: sidebar ? nil : (unseen ? .medium : .regular))
+                        .foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
                     Spacer(minLength: 0)
                     if !sidebar, let serverBadge {
                         if serverBadge.multiPeer || serverBadge.offline {
@@ -1168,36 +1250,40 @@ private struct SessionRowLabel: View {
                                 .foregroundStyle(palette.fg3)
                         }
                     }
-                    if openSessionID != session.id, SidebarModelKt.isDoneUnseen(session: session) {
-                        RiffetStatusDot(state: .unread, size: 6).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+                    if unseen {
+                        RiffetStatusDot(state: .unread, size: sidebar ? 6 : RiffetMetrics.floatingGap)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
                     }
                     if sidebar && session.state == .waiting {
                         Text(String(localized: "等待你", bundle: .riffet)).riffetFont(.caption, weight: .medium).foregroundStyle(palette.warning)
                     } else if sidebar && session.state.isActive {
-                        RunningArc(color: palette.accent, animated: !reduceMotion)
+                        RunningArc(color: palette.accent)
                             .frame(width: RiffetMetrics.terminalInset * 2, height: RiffetMetrics.terminalInset * 2)
                     } else {
                         Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit().fixedSize()
                     }
                 }
-                if !sidebar, let line = subtitle(session) { line.riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
+                if !sidebar { subtitleLine(at: now) }
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: sidebar ? RiffetMetrics.hitTarget : RiffetMetrics.rowMinHeight, alignment: .leading)
-        .background(openSessionID == session.id ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, RiffetMetrics.floatingGap).padding(.vertical, sidebar ? 10 : RiffetMetrics.floatingGap / 2)
+        .frame(maxWidth: .infinity, minHeight: sidebar ? RiffetMetrics.hitTarget : RiffetMetrics.sessionRowHeight, alignment: .leading)
+        .background(open ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, session.state.label, time].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityLabel([name, status(now: now)?.word ?? session.state.label, time].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
-    /// Project, tags and draft on one quiet line; whatever does not fit is truncated.
-    func rowMeta(_ session: Session) -> String {
-        var parts: [String] = []
-        if showsProject { parts.append(displayProjectName(for: session.projectId) ?? String(localized: "项目", bundle: .riffet)) }
-        if !session.tags.isEmpty { parts.append(session.tags.prefix(2).map { "#" + $0 }.joined(separator: " ")) }
-        if workbench.drafts.hasContent("session.\(session.id)") { parts.append(String(localized: "草稿", bundle: .riffet)) }
-        if failedUnseen(session), let reason = session.error?.split(whereSeparator: \.isNewline).first.map(String.init), !reason.isEmpty { parts.append(reason) }
-        return parts.joined(separator: " · ")
+    /// The task this conversation works on (`Session.workItemId`): its status rides on the mark.
+    private var task: WorkItemSummary? {
+        guard let id = session.workItemId else { return nil }
+        return workbench.homeList.workItems?.first { $0.id == id }
+    }
+
+    /// After the status word: why it failed, else where it runs, or under a project's own heading the Agent.
+    func detail(_ session: Session) -> String {
+        if failedUnseen(session), let reason = session.error?.split(whereSeparator: \.isNewline).first.map(String.init), !reason.isEmpty { return reason }
+        if showsProject { return displayProjectName(for: session.projectId) ?? String(localized: "项目", bundle: .riffet) }
+        return workbench.agentLabel(session.agentID)
     }
     /// Walks worktree chains up to their origin project so worktree sessions show the origin's name.
     private func displayProjectName(for projectID: String) -> String? {
@@ -1218,26 +1304,37 @@ private struct SessionRowLabel: View {
     func failedUnseen(_ session: Session) -> Bool {
         session.state == .failed && openSessionID != session.id && SidebarModelKt.isDoneUnseen(session: session)
     }
-    func avatarState(_ session: Session) -> AgentAvatarState {
-        switch session.state {
-        case .waiting: .waiting
-        case .failed: failedUnseen(session) ? .failed : .idle
-        default: session.state.isActive ? .running : .idle
+    @ViewBuilder private func subtitleLine(at now: Date) -> some View {
+        let status = status(now: now)
+        let detail = detail(session)
+        Group {
+            if let status {
+                Text(status.word).fontWeight(status.tone == nil ? nil : .medium).foregroundStyle(status.tone ?? palette.fg3)
+                    + Text(verbatim: detail.isEmpty ? "" : " · ").foregroundStyle(palette.fg4) + Text(detail)
+            } else {
+                Text(detail)
+            }
         }
+        .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
     }
-    /// A coloured status word where the session needs a look, then the quiet meta.
-    func subtitle(_ session: Session) -> Text? {
-        let status: (String, Color)?
-        switch avatarState(session) {
-        case .waiting: status = (String(localized: "等待你", bundle: .riffet), palette.warning)
-        case .failed: status = (String(localized: "失败", bundle: .riffet), palette.danger)
-        // Running rows sit under their own heading and turn an arc on the avatar; no word needed.
-        case .running, .idle: status = nil
-        }
-        let meta = rowMeta(session)
-        guard let status else { return meta.isEmpty ? nil : Text(meta) }
-        let word = Text(status.0).fontWeight(.medium).foregroundStyle(status.1)
-        return meta.isEmpty ? word : word + Text(" · " + meta)
+    /// What the second line leads with (Android `rowStatus`): waiting, an unseen failure, the task's status, how long
+    /// it has run. Only what needs the reader takes a colour (`tone`, the word at 500): waiting, a failure, a task
+    /// to review. A row that is none of these has no word.
+    func status(now: Date) -> (word: String, tone: Color?)? {
+        if session.state == .waiting { return (String(localized: "等待你", bundle: .riffet), palette.warning) }
+        if failedUnseen(session) { return (String(localized: "失败", bundle: .riffet), palette.danger) }
+        if let task { return (TaskStatusIcon.label(task.status), task.status == "review" ? palette.warning : nil) }
+        if session.state.isActive { return (runningFor(session, now: now), nil) }
+        return nil
+    }
+    /// 「运行 12 分钟」 from when the session went active; the state's word for a server that does not say when.
+    func runningFor(_ session: Session, now: Date = .now) -> String {
+        guard let since = ServerTime.date(session.activeSince) else { return session.state.label }
+        let minutes = max(0, Int(now.timeIntervalSince(since) / 60))
+        if minutes < 1 { return String(localized: "刚开始", bundle: .riffet) }
+        if minutes < 60 { return String(localized: "运行 \(minutes) 分钟", bundle: .riffet) }
+        if minutes < 1_440 { return String(localized: "运行 \(minutes / 60) 小时", bundle: .riffet) }
+        return String(localized: "运行 \(minutes / 1_440) 天", bundle: .riffet)
     }
 }
 
@@ -1248,14 +1345,14 @@ final class RouteAction {
 
 /// One row of the task list: a group heading, a project heading or a session.
 private enum HomeListItem: Identifiable {
-    case header(String, String)
-    case project(Project, count: Int, collapsed: Bool, unreadCount: Int)
+    case header(String, String, count: Int, first: Bool)
+    case project(Project, count: Int, collapsed: Bool, unreadCount: Int, first: Bool)
     case session(Session)
     case approval(ServerApproval)
     var id: String {
         switch self {
-        case let .header(key, _): "header." + key
-        case let .project(project, _, _, _): "project." + project.id
+        case let .header(key, _, _, _): "header." + key
+        case let .project(project, _, _, _, _): "project." + project.id
         case let .session(session): session.id
         case let .approval(entry): "approval." + entry.serverId + "|" + entry.approval.key
         }

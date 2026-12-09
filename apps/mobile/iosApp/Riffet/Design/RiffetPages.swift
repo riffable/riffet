@@ -140,9 +140,15 @@ struct RiffetPickerRow<ID: Hashable>: View {
             .pickerStyle(.menu)
             .tint(palette.fg3)
         } else {
+            // Up and down, not the › of a row that goes to a page: the value is chosen here (mobile.md §2.4).
+            // The system menu's picker above draws the same mark itself.
             Button { open = true } label: {
-                SettingsRowLabel(title: title, symbol: symbol, value: options.first { $0.id == selection }?.title)
-                    .contentShape(Rectangle())
+                HStack(spacing: RiffetMetrics.terminalInset) {
+                    SettingsRowLabel(title: title, symbol: symbol, value: options.first { $0.id == selection }?.title)
+                    Image(systemName: "chevron.up.chevron.down").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .sheet(isPresented: $open) { RiffetPickerSheet(title: title, options: options, selection: $selection) }

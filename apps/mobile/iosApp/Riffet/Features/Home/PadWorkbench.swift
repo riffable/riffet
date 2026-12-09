@@ -115,7 +115,6 @@ struct PadSidebar: View {
     @Environment(\.palette) private var palette
     @Environment(\.padScene) private var scene
     @Environment(\.padLayout) private var layout
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var switcher = false
     @State private var panel: Panel?
     @State private var downloaded: ImportedAttachment?
@@ -204,7 +203,7 @@ struct PadSidebar: View {
                 Text(title).riffetFont(.body).lineLimit(1)
                 Spacer(minLength: 0)
                 if suffix > 0 {
-                    RunningArc(color: palette.accent, animated: !reduceMotion)
+                    RunningArc(color: palette.accent)
                         .frame(width: RiffetMetrics.terminalInset * 2, height: RiffetMetrics.terminalInset * 2)
                     Text(suffix.formatted()).riffetFont(.caption).foregroundStyle(palette.fg3)
                 }

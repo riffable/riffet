@@ -30,7 +30,7 @@
 | 表面 | `palette.bg`（页面）、`bgSubtle`（分组卡片）、`groupedRow`、`selected`、`press` | 列表与表单的底色由 `RiffetList` / `RiffetForm` 设好，页面不再单独设 `listRowBackground` |
 | 文字 | `.riffetFont(_:)`（§2.1） | 业务代码不写 `.font(.caption)` 这类系统文字样式，也不写 `.font(.system(size:))`；系统控件（导航栏、Tab 栏、菜单、弹窗、`Picker`）的文字由系统画 |
 | 尺寸、间距、圆角 | `RiffetMetrics`（§2.2） | `check:design` 按文件记 iPhone 的数字内边距、圆角、字号，只降不升 |
-| 材质与阴影 | `riffetGlass(in:)`、`riffetComposerSurface()`、`RiffetBarScrim`、`riffetNavigationBarMaterial()` | §2.3；阴影只来自生成的 `floatingShadow*`，`check:design` 拦截手写阴影 |
+| 材质与阴影 | `riffetGlass(in:)`、`riffetComposerSurface()`、`riffetTopBar` | §2.3；阴影只来自生成的 `floatingShadow*`，`check:design` 拦截手写阴影 |
 | 动效 | `RiffetMotion` 的 `spatial`、`effects`、`release`、`chevron`（弹簧由 Compose 的刚度换算，[基础](foundations.md) §7.2） | 不写 `.easeInOut(duration:)` 之类的数值曲线；减弱动效见 §7 |
 | 按压 | `RiffetRowPressStyle`（自绘的行）、`RiffetDimPressStyle`（图标按钮、胶囊） | 系统 `List` 的行用系统高亮 |
 | 图标 | SF Symbols；尺寸跟所在文字的角色，装饰性图标 `accessibilityHidden(true)`；Agent 用 `AgentMarkView` | 颜色跟随所在行的文字；实心只表示状态（[决定](../DECISIONS.md) 2026-11-12） |
@@ -72,7 +72,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 代码 · 小（工具行的命令与路径） | `monoSmall` | 13 | `.footnote` |
 
 - 导航栏标题、弹窗标题、菜单、工具栏按钮由系统画，不另设字体。自己画的标题（会话页顶栏中间的标题按钮、面板头部）用 `barTitle`，与系统导航栏同为 600（`IOS_NATIVE_OVERRIDES.barTitleWeight`）。
-- 所有页面用 inline 标题，不用大标题。
+- 标签根页（会话、设置）的标题用 `toolbarTitleDisplayMode(.inlineLarge)`：大字号、左对齐，放在顶栏那一行里，与右侧按钮垂直居中，标题上方不留空带；对应 [移动端页面](mobile.md) §1.1 的「页面标题」档。会话页、压栈页、团队和助理用行内标题；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。标签根页的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 只在行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
 - 会变化的数字用 `.monospacedDigit()`。
 - iPhone 没有自己的「文字大小」设置，跟系统 Dynamic Type。辅助功能字号（`dynamicTypeSize.isAccessibilitySize`）下：一行放不下的胶囊和分段改成菜单，行标题可以折行，装文字的容器不写死高度。
 - 终端是字形网格，字号固定，不跟 Dynamic Type。
@@ -84,10 +84,10 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 点击区 44 | 图形小于 44 时外面套一层 `frame(minWidth:minHeight:)` | `hitTarget` |
 | 设置行 52 | `RiffetForm` / `RiffetList` 的 `defaultMinListRowHeight`；行不自己写高度，随 Dynamic Type 长高 | `settingsRowHeight`（生成） |
 | 行图标方块 30，圆角 8 | `SettingsIcon`，随 Dynamic Type 放大 | `iconSlot`、`iconTileRadius`（生成） |
-| 会话行 68，头像 44 | 任务列表 | `rowMinHeight`、`avatar` |
+| 会话行 60，行首标志 28（不带圆底，任务状态角标 18 在右下角），文字起于 56 | 会话列表（与 Android 同一结构，[决定](../DECISIONS.md) 2026-12-05「手机会话列表」）；其余对象行 68、头像 44 | `sessionRowHeight`、`SessionMark.size`；`rowMinHeight`、`avatar` |
 | 胶囊可见 34，点击区 44 | `RiffetChipBar`、`RiffetMenuChip` | `chipHeight` |
 | 发送按钮可见 36，点击区 44 | `RiffetSendButton` | `sendButton`（生成） |
-| 分组圆角 16，输入框圆角 24 | 比 ios 风格（12、14）圆：Liquid Glass 的形状与屏幕圆角同心 | `groupRadius`、`composerRadius`（生成，`IOS_NATIVE_OVERRIDES`） |
+| 分组圆角 16，输入框圆角 24 | 比 ios 风格（12、14）圆：Liquid Glass 的形状与屏幕圆角同心。各版本的分组卡片都是 16：iOS 26 的系统列表把卡片的首末行圆成 26，一行的卡片成了胶囊，`RiffetList` / `RiffetForm` 用 `riffetCardCorners()` 把列表格子的 `cornerConfiguration` 改回 16；分组行的按下底色用同一个圆角。胶囊、搜索框和圆形图标按钮不受影响 | `groupRadius`、`composerRadius`（生成，`IOS_NATIVE_OVERRIDES`） |
 | 阅读列 760 | 宽窗口里会话正文和输入框限宽居中 | `readingWidth` |
 | 代码块最高 448，工具的命令与输出最高 288 | 块内上下左右滚动，长行不折行；同时不超过可见高度的 65%（[移动端页面](mobile.md) §9.1）。文件页的代码不限高，随页面滚动，只横向滚动 | `codeBlockMaxHeight`、`codeOutputMaxHeight` |
 | 导航栏、Tab 栏、分段控件、开关、滑块 | 系统尺寸，不改 | — |
@@ -105,13 +105,13 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 层 | 写法 |
 |---|---|
 | Tab 栏、工具栏按钮 | 系统控件，iOS 26 使用系统的 Liquid Glass |
-| 会话、任务、团队、设置的顶栏 | 系统导航栏用 `toolbarBackground` 设置 `ultraThinMaterial`，自绘顶栏用同材质的 `RiffetBarScrim`。正文滚过顶栏下方，磨砂到下沿截止，不渐隐、不画线 |
+| 会话、会话列表、团队、设置的顶栏 | 系统导航栏，不设 `toolbarBackground`。iOS 26 由 Liquid Glass 和系统的滚动边缘效果（默认的柔和样式）处理正文滚过顶栏的部分；iOS 18 用系统默认外观。系统栏放不下的自绘顶栏（平板会话页的顶栏、平板设置的分类栏）用 `riffetTopBar`：iOS 26 交给 `safeAreaBar`，由系统给出同样的滚动边缘效果；iOS 18 在内容滚到下面时铺系统的 `.bar` 材质 |
 | 浮在内容上的控件：会话页输入框、回到最新、查找条 | `riffetGlass(in:)`。会话输入框在手机和平板都用 `riffetComposerSurface()`，iOS 26 在输入框形状内叠加 material 和 glass。正文延伸到底边，输入框四周和下方可见 |
 | 新会话页的输入框 | 实底卡片（`bgSubtle`），后面没有滚动的内容（[移动端页面](mobile.md) §1.1） |
 | 短暂反馈（`RiffetToastCenter`） | `toast` 实底胶囊，与 Web 相同：玻璃上的一句话在花哨的背景上读不清 |
 | 内容：消息、代码块、卡片、列表行 | 实底，不加玻璃 |
 
-顶栏已经设置材质的滚动区，隐藏系统的顶边滚动效果。会话转录也隐藏底边的系统效果。设置封面延伸到分类栏顶端，静止时分类页标题与内容共用底色。两列标题只在内容滚到下方时显示磨砂。
+顶栏下面不自己铺材质，也不隐藏系统的滚动边缘效果；确有理由的页面才改用 `.hard` 样式。`riffetHideTopScrollEdge` 只给上面没有栏的滚动区（平板侧栏的会话列表、服务器与成员的锚定弹层）。平板设置的封面在静止时延伸到分类栏后面；右栏的标题也画在 `riffetTopBar` 里：它嵌在 sheet 自己的 `NavigationStack` 里，系统栏出不来。成员色不染 iOS 的顶栏（Android 见 [移动端页面](mobile.md) §1.1「成员色」）：系统栏的玻璃和滚动边缘效果按内容取色，再叠一层染色会盖掉它们。
 
 侧栏和选择行的按下底色沿用选中态的圆角与内缩。分组列表的按下底色裁在卡片内，自绘卡片用同一个圆角裁切内容。图标按钮用变暗反馈。满宽列表可以使用矩形底色。
 
@@ -126,7 +126,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 区域 | iOS | 来源 |
 |---|---|---|
-| 手机 Tab 栏 | 新会话、助理、任务、设置四个目的地，只有图标。启动项保存在本机，默认新会话。任务的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
+| 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
 | 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话与子 Agent 压栈，压栈后收起 Tab 栏 | `navigationDestination` |
 | 平板窗口 | 按窗口宽度排栏，四个目的地进左栏。会话详情可在右栏常驻或浮层显示。栏间省去分隔线，正文和输入区居中限宽。侧栏和窗口变化按 [移动端页面](mobile.md) §9.10 | `NavigationSplitView` 或自排分栏，尺寸取 `MOBILE_ADAPTIVE` |
 | 手机会话详情 | 由会话标题打开的 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7 | `Features/Conversation/ConversationView.swift` 的 `ConversationInformation` |
@@ -156,7 +156,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 - **左上角是「取消」。** 「完成」只给没有取消语义的 sheet（只读的、改动即时生效的，如任务选项）。
 - 只有一个字段的编辑页，键盘的完成键（`.submitLabel(.done)`）同样保存；不靠失焦保存。
 
-**现状**：Git 的四个视图、文件、项目选择、导入终端会话、工具选择仍用裸 `List` / `Form`（颜色和文字已换成角色），没有用 `RiffetList` / `RiffetForm`。任务列表和转录是连续的内容列表，不算在内。
+**现状**：Git 的四个视图、文件、项目选择、导入终端会话、工具选择仍用裸 `List` / `Form`（颜色和文字已换成角色），没有用 `RiffetList` / `RiffetForm`。会话列表和转录是连续的内容列表，不算在内。
 
 ### 3.3 设置
 
@@ -167,7 +167,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 |---|---|
 | 导航行 | `NavigationLink(value:)` 加 `SettingsRowLabel(title:symbol:value:)`，箭头由系统画，不手画 `chevron.right` |
 | 开关行 | `Toggle` |
-| 选择行 | 行尾是当前值和上下箭头（`chevron.up.chevron.down`，[移动端页面](mobile.md) §2.4），与进下一页的 › 区分。8 个以内、不需要搜索和说明行：`Picker` 的 `.menu` 样式，箭头由系统画；更多、或选项要说明行：打开选择面板。`RiffetPickerRow` 按这条自己选，调用处不判断 |
+| 选择行 | 行尾是当前值和上下箭头（`chevron.up.chevron.down`，[移动端页面](mobile.md) §2.4），与进下一页的 › 区分。8 个以内、不需要搜索和说明行：`Picker` 的 `.menu` 样式，箭头由系统画；更多、或选项要说明行：打开选择面板，上下箭头由 `RiffetPickerRow` 画在值后面，字号与 `fg4` 同手画的 ›。`RiffetPickerRow` 按这条自己选，调用处不判断 |
 | 操作行 | `RiffetActionRow`，标题是 `accent` 色的动词，进行中行尾转圈；删除类 `destructive: true`，单独一个 Section 放在最底下 |
 
 - 详情页和面板里的只读事实用 `LabeledContent`：标签在左，值在右（`fg3`）；路径、分支用等宽并截断开头，长按可复制。

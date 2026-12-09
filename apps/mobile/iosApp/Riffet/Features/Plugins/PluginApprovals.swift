@@ -38,12 +38,12 @@ struct PluginApprovalRow: View {
         let name = plugins?.pluginTitle(approval, serverID: entry.serverId) ?? approval.pluginLabel(locale: AppLocalization.shared.language)
         Button(action: open) {
             HStack(spacing: 12) {
-                PluginGlyph(plugin: plugins?.plugin(of: approval, serverID: entry.serverId), name: name, size: RiffetMetrics.avatar * 0.48)
-                    .frame(width: RiffetMetrics.avatar, height: RiffetMetrics.avatar)
+                PluginGlyph(plugin: plugins?.plugin(of: approval, serverID: entry.serverId), name: name, size: SessionMark.size)
+                    .frame(width: SessionMark.size, height: SessionMark.size)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(approval.title).riffetFont(.headline).foregroundStyle(palette.fg).lineLimit(1)
+                        Text(approval.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(sessionRowTime(approval.createdAt)).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
                     }
@@ -53,8 +53,8 @@ struct PluginApprovalRow: View {
                 }
             }
             // design-rules: allow the session row's insets (HomeView), so approvals line up with conversations
-            .padding(.horizontal, 8).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: RiffetMetrics.rowMinHeight, alignment: .leading)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: RiffetMetrics.sessionRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(RiffetRowPressStyle(radius: 10))

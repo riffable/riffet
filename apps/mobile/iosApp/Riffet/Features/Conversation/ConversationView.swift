@@ -497,11 +497,11 @@ struct ConversationView: View {
         }
         .toolbar(.hidden, for: .bottomBar)
         .toolbar { if !padLayout.isTablet { conversationToolbar(session) } }
-        .riffetNavigationBarMaterial()
         .toolbar(padLayout.isTablet ? .hidden : .automatic, for: .navigationBar)
         .navigationBarBackButtonHidden(padLayout.isTablet)
         .focusedSceneValue(\.workbenchInspector, toggleDetails)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The tablet's bar is the page's own; on a phone it is only the member picker's anchor.
+        .riffetTopBar(material: padLayout.isTablet) {
             if padLayout.isTablet || memberPicker {
                 padToolbar(session).riffetTypeBoundary()
                     .frame(height: padLayout.isTablet ? nil : 0)
@@ -543,7 +543,7 @@ struct ConversationView: View {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: RiffetMetrics.floatingGap) {
             if !padLayout.sidebarDocked {
-                padButton(String(localized: "任务", bundle: .riffet), "line.3.horizontal") { padScene?.sidebarOpen.toggle() }
+                padButton(String(localized: "会话", bundle: .riffet), "line.3.horizontal") { padScene?.sidebarOpen.toggle() }
                     .accessibilityIdentifier("ipadSidebar")
             }
             if let member = shownMember {
@@ -570,9 +570,6 @@ struct ConversationView: View {
         .padding(.horizontal, RiffetMetrics.pageInset)
         .padding(.leading, padLayout.sidebarDocked ? 0 : padLayout.controlInset)
         .frame(minHeight: RiffetMetrics.hitTarget)
-        .background {
-            RiffetBarScrim(tint: shownMember == nil ? .clear : palette.accentSoft.opacity(RiffetMetrics.memberBarTint))
-        }
         .task(id: project?.id) {
             guard let project, project.worktree == nil, !inAssistant(session),
                   let value = try? await workbench.apiForServer(workbench.serverOf(session.id))?.gitBranch(projectId: project.id),
@@ -918,7 +915,9 @@ struct ConversationView: View {
         // until the request returns. A restart has its own entry and shows the title's badge instead.
         let serverBadge = workbench.serverBadge(for: session.id)
         let resumingHere = resuming && !restarting
-        let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && serverBadge?.offline != true)
+        // A connection that is gone takes the place: 恢复 could not reach the server anyway.
+        let connectionLost = shownConnection is ConnectionViewOffline || shownConnection is ConnectionViewNoNetwork
+        let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && !connectionLost)
         // The principal slot spans from the back button to the trailing buttons; a leading item
         // would only get its content's width and cut the title to a character or two.
         ToolbarItem(placement: .principal) {
@@ -939,9 +938,19 @@ struct ConversationView: View {
         .sharedBackgroundHidden()
         if resumes {
             ToolbarItem(placement: .topBarTrailing) {
+                // The same place as the connection symbol, and as quiet: an icon, a spinner while it resumes, dimmed
+                // while the server it lives on is offline (mobile.md §9.8).
                 Button { Task { await resume() } } label: {
-                    ZStack { Text("恢复").opacity(resumingHere ? 0 : 1); if resumingHere { ProgressView().controlSize(.mini) } }
-                }.tint(palette.accent).disabled(resuming).accessibilityIdentifier("conversationResume")
+                    ZStack {
+                        Image(systemName: "arrow.clockwise").foregroundStyle(serverBadge?.offline == true ? palette.fg4 : palette.fg2)
+                            .opacity(resumingHere ? 0 : 1)
+                        if resumingHere { ProgressView().controlSize(.small).tint(palette.fg3) }
+                    }
+                }
+                .disabled(resuming || serverBadge?.offline == true)
+                .accessibilityLabel(String(localized: "恢复", bundle: .riffet))
+                .accessibilityValue(resumingHere ? String(localized: "启动中", bundle: .riffet) : "")
+                .accessibilityIdentifier("conversationResume")
             }
         }
         if !resumes && !(shownConnection is ConnectionViewCurrent) {

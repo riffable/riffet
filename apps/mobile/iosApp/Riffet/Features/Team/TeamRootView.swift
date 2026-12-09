@@ -20,7 +20,6 @@ struct TeamRootView: View {
         .listRowSpacing(0)
         .scrollContentBackground(.hidden)
         .background(palette.bg)
-        .riffetNavigationBarMaterial()
         .refreshable { await workbench.refreshAndWait() }
         .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {

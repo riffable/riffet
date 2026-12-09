@@ -21,8 +21,9 @@ struct ConnectionIndicator: View {
                     Button(String(localized: "重试", bundle: .riffet), systemImage: "arrow.clockwise", action: retry)
                 }
             } label: {
+                // Quiet like the bar's other symbols: the menu says what it means (mobile.md §9.8).
                 Image(systemName: view is ConnectionViewNoNetwork ? "wifi.slash" : "icloud.slash")
-                    .foregroundStyle(view is ConnectionViewNoNetwork ? palette.fg3 : palette.warning)
+                    .foregroundStyle(palette.fg3)
             }
             .accessibilityLabel(Self.words(view) ?? "")
             .accessibilityIdentifier("conversationConnection")
