@@ -7,11 +7,20 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Plugin } from '@riffet/plugin-api';
+import { PREWARM_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { createApp } from '../app.js';
+import type { NativePrewarmResult } from '../backends/types.js';
 import { shellQuote } from '../cli/source-update.js';
 import { builtinPluginsChanging } from '../plugins/registry.js';
 import { assertUnchanged, checkSession, runIngestContract, snapshot } from '../journal/ingest-contract.js';
 import { laneKey } from '../journal/journal.js';
+
+// These integration tests exercise starting and claiming a warm CLI. The host's
+// memory-pressure policy can reject those requests before Cursor sees them.
+vi.mock(import('./agent-processes.js'), async importOriginal => ({
+  ...await importOriginal(),
+  memoryPressure: async () => 'normal' as const,
+}));
 
 /** Terminals need a tmux that can start a session; skipped where it cannot (see terminal/history.test.ts). */
 const tmux = (() => {
@@ -24,14 +33,10 @@ const tmux = (() => {
   } catch { return false; }
 })();
 
-/** The fixture answers CLI probes and paints a focused composer that echoes pasted text until Enter. */
+/** The fixture paints a focused composer that echoes pasted text until Enter. */
 const SCRIPT = `const { appendFileSync } = require('node:fs'), { randomUUID } = require('node:crypto');
 const args = process.argv.slice(2);
 if (args[0] === 'create-chat') { console.log(randomUUID()); process.exit(0); }
-if (args.includes('--version')) { console.log('2026.10.01-abcdef0'); process.exit(0); }
-if (args.includes('--help')) { console.log('--plugin-dir <dir>'); process.exit(0); }
-if (args[0] === 'status') { console.log('{"authenticated":true}'); process.exit(0); }
-if (args.includes('--list-models')) { console.log('auto - Auto'); process.exit(0); }
 appendFileSync('argv.log', JSON.stringify(args) + '\\n');
 let draft = '', input = '';
 const pasteStart = '\\x1b[200~', pasteEnd = '\\x1b[201~';
@@ -80,7 +85,19 @@ async function boot(cli?: string, options: { directory?: string; chats?: boolean
   const script = join(directory, 'cursor-agent.cjs');
   if (!cli && !existsSync(executable)) {
     writeFileSync(script, SCRIPT);
-    writeFileSync(executable, `#!/bin/sh\nexec ${shellQuote(process.execPath)} "$0.cjs" "$@"\n`, { mode: 0o700 });
+    // Catalog probes use the real CLI's short deadline. Answer them without
+    // paying for Node startup on each call to the fixture.
+    writeFileSync(executable, `#!/bin/sh
+if [ "$1" = status ]; then printf '%s\\n' '{"authenticated":true}'; exit; fi
+for arg do
+  case "$arg" in
+    --version) printf '%s\\n' '2026.10.01-abcdef0'; exit ;;
+    --help) printf '%s\\n' '--plugin-dir <dir>'; exit ;;
+    --list-models) printf '%s\\n' 'auto - Auto'; exit ;;
+  esac
+done
+exec ${shellQuote(process.execPath)} "$0.cjs" "$@"
+`, { mode: 0o700 });
   }
   const stateDir = join(directory, 'state');
   const configDir = join(directory, 'cursor-home');
@@ -105,6 +122,27 @@ async function boot(cli?: string, options: { directory?: string; chats?: boolean
   const call = (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: Record<string, unknown>) => services.app.inject({ url, method, headers, ...(payload ? { payload } : {}) });
   const project = services.store.listProjects().find(item => item.cwd === projectDir) ?? services.store.createProject(projectDir, 'cursor plugin');
   return { ...services, call, directory, projectDir, configDir, executable, script, project };
+}
+
+async function readyPrewarm(call: Awaited<ReturnType<typeof boot>>['call'], config: Record<string, unknown>): Promise<string> {
+  const request = async (claimId?: string) => {
+    const response = await call('POST', '/api/native/prewarm', { ...config, ...(claimId ? { claimId } : {}) });
+    expect(response.statusCode).toBe(200);
+    return response.json<NativePrewarmResult>();
+  };
+  const initial = await request();
+  expect(initial).toMatchObject({ state: expect.stringMatching(/^(preparing|ready)$/), claimId: expect.any(String) });
+  const claimId = initial.claimId!;
+  if (initial.state === 'ready') return claimId;
+  // Follow one claim through startup. A refusal ends the wait, and the driver
+  // gets its full readiness budget before a still-preparing claim fails the test.
+  const result = await vi.waitUntil(async () => {
+    const current = await request(claimId);
+    expect(current).toMatchObject({ claimId });
+    return current.state === 'preparing' ? false : current;
+  }, { timeout: PREWARM_BUDGET.readyTimeoutMs, interval: 250 });
+  expect(result).toMatchObject({ state: 'ready' });
+  return claimId;
 }
 
 describe('Cursor as the official plugin', () => {
@@ -168,7 +206,7 @@ describe('Cursor as the official plugin', () => {
   it.skipIf(!tmux)('starts a conversation on a prewarmed CLI whose hook plugin lives in the state directory', async () => {
     const { call, store, stateDir, projectDir, project } = await boot();
     const config = { projectId: project.id, model: 'auto', mode: 'agent' };
-    await vi.waitFor(async () => expect((await call('POST', '/api/native/prewarm', config)).json().state).toBe('ready'), { timeout: 15_000, interval: 250 });
+    await readyPrewarm(call, config);
     const created = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '11111111-1111-4111-8111-111111111111' });
     expect((await call('POST', `/api/sessions/${created.json().id}/start`)).statusCode).toBe(200);
     const session = store.getSession(created.json().id);
@@ -179,12 +217,12 @@ describe('Cursor as the official plugin', () => {
     expect(launches).toHaveLength(1);
     expect(launches[0]).toEqual(expect.arrayContaining(['--resume', session.nativeSessionId, '--plugin-dir', join(stateDir, 'cursor-hook', 'plugin')]));
     expect(existsSync(join(stateDir, 'cursor-hook', 'bridge.json'))).toBe(true);
-  }, 60_000);
+  }, 2 * PREWARM_BUDGET.readyTimeoutMs);
 
   it.skipIf(!tmux)('hands a new conversation\'s first message to the prewarmed CLI instead of launching one with it', async () => {
     const { call, store, projectDir, project } = await boot();
     const config = { projectId: project.id, model: 'auto', mode: 'agent' };
-    await vi.waitFor(async () => expect((await call('POST', '/api/native/prewarm', config)).json().state).toBe('ready'), { timeout: 30_000, interval: 250 });
+    await readyPrewarm(call, config);
     const created = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '33333333-3333-4333-8333-333333333333', initialMessage: { commandId: 'first', text: 'hello warm', attachmentIds: [], context: [] } });
     expect(created.statusCode).toBe(202);
     const sessionId = '33333333-3333-4333-8333-333333333333';
@@ -199,14 +237,14 @@ describe('Cursor as the official plugin', () => {
     expect(launches[0]).toEqual(expect.arrayContaining(['--resume', chatId]));
     expect(store.findRunByCommand(sessionId, 'first')?.native).toMatchObject({ renderedText: 'hello warm', nativeSessionId: chatId });
     expect(readFileSync(join(projectDir, 'submitted.log'), 'utf8')).toBe(`${JSON.stringify('hello warm')}\n`);
-  }, 60_000);
+  }, 2 * PREWARM_BUDGET.readyTimeoutMs);
 
   it.skipIf(!tmux)('warms a CLI on any profile and hands it only to a conversation on that profile', async () => {
     // The other profile links its chats into the built-in one's, which has to be the test's own directory.
     const { call, store, directory, projectDir, project } = await boot(undefined, { chats: true });
     expect((await call('POST', '/api/backends/cursor/profiles', { id: 'other', name: 'Other', configDir: join(directory, 'other-home') })).statusCode).toBe(200);
     const config = { projectId: project.id, backendId: 'cursor', model: 'auto', mode: 'agent' };
-    await vi.waitFor(async () => expect((await call('POST', '/api/native/prewarm', { ...config, backendProfileId: 'other' })).json().state).toBe('ready'), { timeout: 15_000, interval: 250 });
+    await readyPrewarm(call, { ...config, backendProfileId: 'other' });
     // A conversation on the default profile does not take it and starts its own CLI.
     const plain = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '55555555-5555-4555-8555-555555555555' });
     expect((await call('POST', `/api/sessions/${plain.json().id}/start`)).statusCode).toBe(200);
@@ -220,14 +258,13 @@ describe('Cursor as the official plugin', () => {
       expect(launches).toHaveLength(2);
       expect(launches[0]).toEqual(expect.arrayContaining(['--resume', store.getSession(own.json().id).nativeSessionId]));
     });
-  }, 60_000);
+  }, 2 * PREWARM_BUDGET.readyTimeoutMs);
 
   it.skipIf(!tmux)('stops a released warm CLI, and keeps one a conversation has claimed', async () => {
     const { call, store, terminal, project } = await boot();
     const config = { projectId: project.id, model: 'auto', mode: 'agent' };
     const warmTerminal = () => store.listTerminals().find(item => item.state !== 'exited' && !item.sessionId);
-    let first = '';
-    await vi.waitFor(async () => { const result = (await call('POST', '/api/native/prewarm', config)).json(); first = result.claimId; expect(result.state).toBe('ready'); }, { timeout: 15_000, interval: 250 });
+    const first = await readyPrewarm(call, config);
     const released = warmTerminal()!.id;
     // Another page's renewal, for other settings, does not take the one slot over.
     expect((await call('POST', '/api/native/prewarm', { ...config, mode: 'plan', claimId: 'another-page' })).json()).toMatchObject({ state: 'skipped', reason: 'held_elsewhere' });
@@ -235,15 +272,14 @@ describe('Cursor as the official plugin', () => {
     expect((await call('POST', '/api/native/prewarm/release', { claimId: first })).statusCode).toBe(204);
     expect((await terminal.get(released)).state).toBe('exited');
 
-    let second = '';
-    await vi.waitFor(async () => { const result = (await call('POST', '/api/native/prewarm', config)).json(); second = result.claimId; expect(result.state).toBe('ready'); }, { timeout: 15_000, interval: 250 });
+    const second = await readyPrewarm(call, config);
     const created = await call('POST', '/api/sessions', { ...config, kind: 'native', clientSessionId: '44444444-4444-4444-8444-444444444444' });
     expect((await call('POST', `/api/sessions/${created.json().id}/start`)).statusCode).toBe(200);
     const claimed = store.getSession(created.json().id).terminalId!;
     // The page that asked for it closes after the send: the conversation's CLI is not its to stop.
     expect((await call('POST', '/api/native/prewarm/release', { claimId: second })).statusCode).toBe(204);
     expect((await terminal.get(claimed)).state).toBe('running');
-  }, 60_000);
+  }, 3 * PREWARM_BUDGET.readyTimeoutMs);
 
   it.skipIf(!tmux)('turned off while a conversation runs, refuses new work with the reason and leaves the conversation and its terminal alone', async () => {
     const { call, store, terminal, project } = await boot();

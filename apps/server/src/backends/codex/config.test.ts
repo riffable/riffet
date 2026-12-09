@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as kit from '@riffet/plugin-api/kit';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { availabilityOf } from './availability.js';
@@ -94,7 +95,13 @@ it('refreshes the CLI probe after installation at the same path and retries a pr
   const executable = join(directory, 'codex');
   const current = { ...profile(codexFlavor), config: { executable } };
   const calls = join(directory, 'calls');
-  const launcher = (version: string) => `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(calls)}, 'call\\n');\nconsole.log(process.argv.includes('--version') ? 'codex-cli ${version}' : 'Usage: app-server --listen unix:// --remote <ADDR> --no-alt-screen');\n`;
+  const launcher = (version: string) => `#!/bin/sh
+printf 'call\\n' >> "\${0%/*}/calls"
+case "$1" in
+  --version) printf 'codex-cli ${version}\\n' ;;
+  *) printf 'Usage: app-server --listen unix:// --remote <ADDR> --no-alt-screen\\n' ;;
+esac
+`;
   try {
     expect(await availabilityOf(codexFlavor, current)).toMatchObject({ available: false, cliMissing: true });
     await writeFile(executable, `#!${join(directory, 'missing-interpreter')}\n`, { mode: 0o755 });
@@ -119,24 +126,25 @@ it('refreshes the CLI probe after installation at the same path and retries a pr
 it('retries the TRAE help command that timed out during cold startup', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'riffet-trae-probe-'));
   const executable = join(directory, 'traex');
-  const calls = join(directory, 'calls');
+  const result = (stdout: string, timedOut = false): kit.ProcessResult => ({
+    code: timedOut ? null : 0, stdout, stderr: '', stdoutData: Buffer.from(stdout),
+    stderrData: Buffer.alloc(0), timedOut, truncated: false,
+  });
+  let helpAttempts = 0;
+  const run = vi.spyOn(kit, 'runProcess').mockImplementation(async (_file, args) => {
+    if (args[0] === '--version') return result('traecli 0.217.0');
+    if (args[0] === 'resume') return result('Usage: resume --remote <ADDR> --remote-auth-token-env VAR');
+    if (++helpAttempts === 1) return result('', true);
+    return result('Usage: app-server --listen ws:// --ws-auth capability-token --ws-token-file FILE');
+  });
   try {
-    await writeFile(executable, `#!/usr/bin/env node
-const fs = require('node:fs');
-const command = process.argv[2];
-const calls = ${JSON.stringify(calls)};
-fs.appendFileSync(calls, command + '\\n');
-if (command === '--version') console.log('traecli 0.217.0');
-else if (command === 'resume') console.log('Usage: resume --remote <ADDR> --remote-auth-token-env VAR');
-else if (fs.readFileSync(calls, 'utf8').split('app-server').length === 2) {
-  process.on('SIGTERM', () => {});
-  setTimeout(() => {}, 30_000);
-}
-else console.log('Usage: app-server --listen ws:// --ws-auth capability-token --ws-token-file FILE');
-`, { mode: 0o755 });
+    await writeFile(executable, '', { mode: 0o755 });
     const current = { ...profile(traexFlavor), config: { executable } };
     expect(await availabilityOf(traexFlavor, current)).toEqual({ available: true, version: 'traecli 0.217.0' });
-    expect((await readFile(calls, 'utf8')).trim().split('\n').sort())
-      .toEqual(['--version', 'app-server', 'app-server', 'resume']);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    expect(run.mock.calls.map(([, args]) => args.join(' ')).sort())
+      .toEqual(['--version', 'app-server --help', 'app-server --help', 'resume --help']);
+  } finally {
+    run.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

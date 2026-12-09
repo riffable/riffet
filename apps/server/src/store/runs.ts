@@ -275,6 +275,8 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
 
 /** The run's message has been taken up for the CLI and the CLI has not been seen with it yet. */
 export function isDeliveringRun(run: Run): boolean {
+  // A completed slash command can retain input_sent as its delivery evidence.
+  if (run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled') return false;
   const delivery = run.native?.delivery;
   return !run.native?.queueReleasedAt && (delivery === 'preparing' || delivery === 'dispatching' || delivery === 'input_sent');
 }

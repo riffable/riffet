@@ -351,13 +351,15 @@ async function newTopic(hub: Hub, host: AgentHost, request: AgentSendRequest): P
       return { state: 'settled' as const };
     }
     await host.commitDispatchFence(request.runId, { slashCommand: true, renderedText: request.input.text, nativeSessionId: previous });
-    if (session.terminalId) {
-      await host.terminals.stop(session.terminalId).catch(() => undefined);
-    }
+    // Retire the previous topic before its terminal reports an exit. Otherwise
+    // the dispatcher can treat our own stop as a failed /new delivery.
     detach(hub, sessionId);
     const archived = [...(session.previousNativeSessionIds ?? []).filter(id => id !== previous), previous].slice(-MAX_PREVIOUS_NATIVE_SESSIONS);
     await host.updateSession(sessionId, { previousNativeSessionIds: archived, terminalId: undefined });
     await host.setNativeSessionId(sessionId, undefined);
+    if (session.terminalId) {
+      await host.terminals.stop(session.terminalId).catch(() => undefined);
+    }
     return { state: 'settled' as const };
   });
 }

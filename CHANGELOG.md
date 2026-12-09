@@ -6,6 +6,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- After a standing Antigravity member starts a new topic, the next message no longer stays queued.
+- A conversation no longer stays in "starting" when its CLI exits before the terminal control connection attaches; the startup error is kept.
+- Model chats return to idle after `/clear` and can be archived automatically under the retention setting.
+- Discarding a parallel attempt removes its clean worktree on systems whose Git messages are not in English.
 - A long message whose draft scrolls out of view in Claude Code's input box is no longer left there as unconfirmed.
 - Long CJK messages sent to Cursor no longer arrive with replacement characters, and a long message that cannot be verified no longer leaves part of its draft in the terminal's input box.
 - A message sent to an idle Claude Code conversation no longer stays queued, asking for the terminal, while background tasks or subagents are running.

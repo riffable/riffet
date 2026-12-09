@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import type { TerminalAppearance, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,8 @@ import { SettingsService } from '../settings/index.js';
 import { sendKeysLines } from './control.js';
 import { OuterTerminalState } from './protocol-state.js';
 import { TerminalService, type TerminalBehaviour } from './service.js';
+import { terminalName } from './shared.js';
+import { TerminalStream } from './stream.js';
 import { decodeClientBinaryFrame, decodeServerBinaryFrame, encodeInputFrame, encodeOutputFrame, encodePingFrame, encodePongFrame, encodeSnapshotFrame } from './wire.js';
 
 /**
@@ -73,22 +75,47 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     return { service, store, directory, terminal, print };
   }
 
-  async function cursor(script: string) {
+  async function cursor(script: string, { exitBeforeAttach = false } = {}) {
     const directory = mkdtempSync(join(tmpdir(), 'riffet-cursor-exit-'));
     const database = join(directory, 'db.sqlite');
     const executable = join(directory, 'cursor');
-    // Wait until create/attach has returned, then exercise real tmux output and process exit.
-    writeFileSync(executable, `#!/bin/sh\nwhile [ ! -f start ]; do sleep 0.02; done\n${script}\n`, { mode: 0o700 });
+    const gates = ['start', 'step', 'exit'] as const;
+    execFileSync('mkfifo', gates.map(gate => join(directory, gate)));
+    // Each write waits for the CLI to open the gate. Input sent to its TTY
+    // before the shell starts can be discarded by the terminal's initialization.
+    writeFileSync(executable, `#!/bin/sh\ngate() { read -r ignored < "$1"; }\ngate start\n${script}\n`, { mode: 0o700 });
     const store = new Store(database);
     const service = new TerminalService(store, { stateDir: join(directory, 'state'), behaviour: { resolve: () => agentPanes, launchEnv: () => ({ managed: ['CURSOR_API_KEY'], secrets: ['CURSOR_API_KEY'] }) } });
     let terminalId: string | undefined;
     cleanups.push(async () => { if (terminalId) await service.stop(terminalId).catch(() => undefined); await service.closeAll(); store.close(); rmSync(directory, { recursive: true, force: true }); });
     const project = store.createProject(directory, 'cursor exit');
     const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor' });
-    const terminal = await service.create(project, { kind: 'cursor', sessionId: session.id, reuseLive: true, launchSpec: { command: executable, args: [], cwd: directory, secretEnv: { CURSOR_API_KEY: API_KEY } } });
+    const tmux = (args: string[]) => promisify(execFile)('tmux', ['-S', service.socket, ...args], { timeout: 5_000 });
+    // Unlike the screen assertion, the first gate also waits for the OS to
+    // start the fixture process. A distinct FIFO is used for each stage.
+    const advance = (gate: typeof gates[number]) => vi.waitFor(() => {
+      const fd = openSync(join(directory, gate), constants.O_WRONLY | constants.O_NONBLOCK);
+      try { writeSync(fd, '\n'); }
+      finally { closeSync(fd); }
+    }, { timeout: 10_000 });
+    const paneExitCode = TerminalStream.prototype.paneExitCode;
+    const check = exitBeforeAttach ? vi.spyOn(TerminalStream.prototype, 'paneExitCode').mockImplementationOnce(async function (this: TerminalStream, id) {
+      terminalId = id;
+      const before = await paneExitCode.call(this, id);
+      expect(before).toBeUndefined();
+      // Force the CLI to exit after the live check and before tmux control mode attaches.
+      await tmux(['set-hook', '-t', terminalName(id), 'pane-died[1]', 'wait-for -S test-pane-died']);
+      await advance('start');
+      await tmux(['wait-for', 'test-pane-died']);
+      return before;
+    }) : undefined;
+    // tmux evaluates a lone command with its default shell. Explicit argv
+    // starts the fixture directly, independent of the user's shell startup.
+    const terminal = await service.create(project, { kind: 'cursor', sessionId: session.id, reuseLive: true, launchSpec: { command: '/bin/sh', args: [executable], cwd: directory, secretEnv: { CURSOR_API_KEY: API_KEY } } })
+      .finally(() => check?.mockRestore());
     terminalId = terminal.id;
-    writeFileSync(join(directory, 'start'), '');
-    return { service, store, session, terminal, database };
+    if (!exitBeforeAttach) await advance('start');
+    return { service, store, session, terminal, database, tmux, advance };
   }
 
   it('answers startup OSC colors per process without a viewer and preserves them across restore', async () => {
@@ -145,11 +172,9 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
   it('keeps a CLI model rejection after the terminal exits and the database reopens', async () => {
     const { store, session, terminal, database } = await cursor([
       "printf '\u001b[31mCannot use this '",
-      'sleep 0.1',
       "printf 'model: retired-model. Available models: auto, other-models\u001b[0m\\n'",
-      'sleep 0.2',
       'exit 1',
-    ].join('\n'));
+    ].join('\n'), { exitBeforeAttach: true });
     await vi.waitFor(() => expect(store.getSession(session.id).state).toBe('failed'), { timeout: 5_000 });
     expect(store.getTerminal(terminal.id).state).toBe('exited');
     const saved = store.getSession(session.id);
@@ -162,7 +187,7 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
   });
 
   it('isolates the private launch credential and redacts it before persisting a CLI startup failure', async () => {
-    const { service, store, session, database } = await cursor("while [ ! -f checked ]; do sleep 0.02; done\nprintf 'Error: gateway rejected %s\\n' \"$CURSOR_API_KEY\"\nsleep 0.2\nexit 1");
+    const { service, store, session, terminal, database, advance } = await cursor("gate step\nprintf 'Error: gateway rejected %s\\n' \"$CURSOR_API_KEY\"\ngate exit\nexit 1");
     const project = store.getProject(session.projectId);
     const sibling = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
     const probe = join(dirname(database), 'sibling-env');
@@ -175,7 +200,9 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     });
     cleanups.push(() => service.stop(other.id));
     await vi.waitFor(() => expect(readFileSync(probe, 'utf8')).toBe('true'), { timeout: 5_000 });
-    writeFileSync(join(dirname(database), 'checked'), '');
+    await advance('step');
+    await vi.waitFor(async () => expect(await service.screen(terminal.id, { fresh: true })).toContain('Error: gateway rejected'), { timeout: 5_000 });
+    await advance('exit');
     await vi.waitFor(() => expect(store.getSession(session.id).state).toBe('failed'), { timeout: 5_000 });
     expect(store.getSession(session.id).error).toContain('gateway rejected [REDACTED]');
     expect(store.getSession(session.id).error).not.toContain('opaque-private-test-key');
@@ -221,13 +248,13 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
   });
 
   it('reads the startup error from the dead pane when the CLI failed while no stream was attached', async () => {
-    const { service, store, session, terminal, database } = await cursor("while [ ! -f go ]; do sleep 0.02; done\nprintf 'Error: gateway rejected opaque-private-test-key\\n'\nexit 1");
+    const { service, store, session, terminal, database, tmux, advance } = await cursor("gate step\nprintf 'Error: gateway rejected opaque-private-test-key\\n'\nexit 1");
+    await tmux(['set-hook', '-t', terminalName(terminal.id), 'pane-died[1]', 'wait-for -S test-pane-died']);
     await service.closeAll();
     const directory = dirname(database);
-    writeFileSync(join(directory, 'go'), '');
+    await advance('step');
     // The pane is dead before anything attaches: the error is only on the retained screen.
-    const pane = `cw-${terminal.id.replaceAll('-', '').slice(0, 20)}`;
-    await vi.waitFor(() => expect(execFileSync('tmux', ['-S', service.socket, 'display-message', '-p', '-t', pane, '#{pane_dead}'], { encoding: 'utf8' }).trim()).toBe('1'), { timeout: 5_000 });
+    await tmux(['wait-for', 'test-pane-died']);
     const restored = new TerminalService(store, { stateDir: join(directory, 'state'), behaviour: { resolve: () => agentPanes, launchEnv: () => ({ managed: ['CURSOR_API_KEY'], secrets: ['CURSOR_API_KEY'] }) } });
     cleanups.push(async () => { await restored.closeAll(); });
     await vi.waitFor(async () => {
@@ -238,13 +265,18 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
   });
 
   it('does not reinterpret output from an already ready CLI as a startup failure', async () => {
-    const { store, session, terminal } = await cursor([
+    const { service, store, session, terminal, advance } = await cursor([
       "printf '  → Plan, search, build anything\\n'",
-      'sleep 0.1',
       "printf 'Error: an example quoted in the conversation\\n'",
-      'sleep 0.2',
+      'gate exit',
       'exit 0',
     ].join('\n'));
+    await vi.waitFor(async () => {
+      const screen = await service.screen(terminal.id, { fresh: true });
+      expect(screen).toContain('Plan, search, build anything');
+      expect(screen).toContain('an example quoted in the conversation');
+    }, { timeout: 5_000 });
+    await advance('exit');
     await vi.waitFor(() => expect(store.getTerminal(terminal.id).state).toBe('exited'), { timeout: 5_000 });
     expect(store.getSession(session.id).state).toBe('idle');
     expect(store.getSession(session.id).error).toBeUndefined();
@@ -254,9 +286,9 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     // check the retained pane for readiness before reporting a startup failure.
     const reattached = await cursor([
       "printf '  → Plan, search, build anything\\n'",
-      'while [ ! -f after-reattach ]; do sleep 0.02; done',
+      'gate step',
       "printf 'Error: an example quoted after reattach\\n'",
-      'sleep 0.1',
+      'gate exit',
       'exit 0',
     ].join('\n'));
     await vi.waitFor(async () => expect(await reattached.service.screen(reattached.terminal.id)).toContain('Plan, search, build anything'), { timeout: 5_000 });
@@ -271,7 +303,9 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     const unsubscribe = restored.subscribe(reattached.terminal.id, message => seen.push(message), { protocol: 3 });
     cleanups.push(unsubscribe);
     await vi.waitFor(() => expect(seen.some(message => message.type === 'snapshot')).toBe(true), { timeout: 5_000 });
-    writeFileSync(join(reattachedDir, 'after-reattach'), '');
+    await reattached.advance('step');
+    await vi.waitFor(async () => expect(await restored.screen(reattached.terminal.id, { fresh: true })).toContain('an example quoted after reattach'), { timeout: 5_000 });
+    await reattached.advance('exit');
     await vi.waitFor(() => expect(reattached.store.getTerminal(reattached.terminal.id).state).toBe('exited'), { timeout: 5_000 });
     expect(reattached.store.getSession(reattached.session.id).state).toBe('idle');
     expect(reattached.store.getSession(reattached.session.id).error).toBeUndefined();

@@ -21,6 +21,8 @@ import {
   type TerminalSubscription, type Viewer,
 } from './shared.js';
 
+const PANE_EXIT_FORMAT = '#{pane_dead};#{pane_dead_status};#{pane_dead_signal}';
+
 function settledPaneTitle(title: string | undefined): string | undefined {
   return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
 }
@@ -239,6 +241,12 @@ export class TerminalStream {
         if (!isCurrentPane(pane)) return;
         ready = true;
         setContinuousCoverage(runtime, !paused);
+        // pane-died detaches existing clients only. A CLI can exit between the
+        // live check above and this client's attach, leaving a retained dead pane.
+        void control.command(`display-message -p -t '${pane}' '${PANE_EXIT_FORMAT}'`).then(lines => {
+          const code = parsePaneExitCode(lines.join('\n'));
+          if (code !== undefined && isCurrentPane(pane)) return this.finishExit(info.id, code, runtime);
+        }).catch(() => undefined);
       },
       resumed: from => { if (isCurrentPane(from)) resumeCoverage(); },
       pause: from => {
@@ -361,7 +369,7 @@ export class TerminalStream {
 
   /** A retained dead pane is the authority; the outer tmux client's exit status is unrelated. */
   async paneExitCode(id: string): Promise<number | null | undefined> {
-    const result = await this.deps.tmux(['display-message', '-p', '-t', terminalName(id), '#{pane_dead};#{pane_dead_status};#{pane_dead_signal}']);
+    const result = await this.deps.tmux(['display-message', '-p', '-t', terminalName(id), PANE_EXIT_FORMAT]);
     return parsePaneExitCode(result);
   }
 

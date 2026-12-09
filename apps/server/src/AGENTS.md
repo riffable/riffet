@@ -27,6 +27,8 @@ verify:
 
 ## 排障
 
+- 丢弃尝试后会话已归档、工作树仍在时，查看接口返回的 `warnings`。`git/worktrees.ts#removeWorktree` 用 C locale 区分分支尚未设置上游和上游损坏。未设置上游时与主工作树比较，上游损坏时保留工作树。
+
 - 隔离插件在 Linux 上报 `PLUGIN_ISOLATION_UNAVAILABLE` 时，检查 bwrap 能否以服务用户创建用户和网络命名空间并启动 Node。用户级 systemd scope 只增加资源限额，缺少它时仍可用 bwrap。
 - 后台补标题阻塞事件循环时，检查 `Store.titleBackfillPage` 是否按活动时间和会话 ID 使用 `sessions_title_backfill` 索引。已归档、手工命名的会话在 SQL 中排除。导入的会话等日志中能读到第一条用户消息再判断旧标题，本地新会话可只读首个 Run 的 prompt。
 

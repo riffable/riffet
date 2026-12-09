@@ -872,6 +872,8 @@ it('handles /new topic reset for standing conversations and archives the previou
   expect(stop).toHaveBeenCalledWith('terminal');
   expect(updateSession).toHaveBeenCalledWith('session', { previousNativeSessionIds: [conversationId], terminalId: undefined });
   expect(setNativeSessionId).toHaveBeenCalledWith('session', undefined);
+  expect(updateSession.mock.invocationCallOrder[0]!).toBeLessThan(stop.mock.invocationCallOrder[0]!);
+  expect(setNativeSessionId.mock.invocationCallOrder[0]!).toBeLessThan(stop.mock.invocationCallOrder[0]!);
 });
 
 it('proves passive input release and later-turn release without launching or mutating the runtime', async () => {

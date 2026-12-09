@@ -290,7 +290,10 @@ export async function removeWorktree(host: GitHost, project: ProjectRef, worktre
       if (count > 0) throw new AppError('WORKTREE_UNREFERENCED_COMMITS', 'Detached worktree contains commits that are not reachable from any Git ref; create a branch or preserve the commits before removal', 409, { path: target.path, head, commits: count });
     } else {
       const branch = branchResult.stdout.trim();
-      const upstreamResult = await runProcess('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { cwd: target.path, timeoutMs: 10_000, maxOutputBytes: 4096 });
+      // Distinguish an unconfigured upstream from a broken one using Git's C-locale diagnostic.
+      const upstreamResult = await runProcess('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], {
+        cwd: target.path, timeoutMs: 10_000, maxOutputBytes: 4096, env: { ...GIT_ENV, LC_ALL: 'C' },
+      });
       const noUpstream = upstreamResult.code !== 0 && !upstreamResult.timedOut && /no upstream configured/i.test(upstreamResult.stderr);
       if (upstreamResult.code !== 0 && !noUpstream) throw gitError(upstreamResult, 'inspect worktree upstream');
       let comparisonBase: string;

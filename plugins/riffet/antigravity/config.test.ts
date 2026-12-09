@@ -2,10 +2,12 @@ import { lstat, mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, symlink, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as kit from '@riffet/plugin-api/kit';
 import { agyProfileEnvironment, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile, prepareAgySession, rememberPermission } from './config.js';
 import { agyLaunchModel, parseAgyModels } from './models.js';
 const roots: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
@@ -34,6 +36,15 @@ async function fixture() {
     }),
   };
 }
+
+function versionResult(version: string): kit.ProcessResult {
+  const stdout = `${version}\n`;
+  return {
+    code: 0, stdout, stderr: '', stdoutData: Buffer.from(stdout), stderrData: Buffer.alloc(0),
+    timedOut: false, truncated: false,
+  };
+}
+
 describe('Antigravity saved permissions', () => {
   it('adds a grant to the settings a dotfile link points to, once, and leaves other shapes alone', async () => {
     const f = await fixture();
@@ -230,7 +241,7 @@ describe('Antigravity launch configuration', () => {
     vi.stubEnv('AGY_ADC_AUTH', undefined);
     const f = await fixture();
     const executable = join(f.root, 'agy');
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.18'));
     const cache = join('antigravity-cli', 'cache', 'onboarding.json');
     const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
     const untouched = { onboardingComplete: false, consumerOnboardingComplete: false, enterpriseOnboardingComplete: false };
@@ -269,12 +280,13 @@ describe('Antigravity launch configuration', () => {
     });
     await expect(readFile(join(geminiDirOverride, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(canInheritMemberOnboarding).not.toHaveBeenCalled();
+    expect(version).toHaveBeenCalledWith(executable, ['--version'], expect.objectContaining({ cwd: await realpath(f.project) }));
   });
 
   it('finishes onboarding inheritance once before preparing concurrent topics of the same member', async () => {
     const f = await fixture();
     const executable = join(f.root, 'agy');
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.18'));
     const cache = join('antigravity-cli', 'cache', 'onboarding.json');
     const done = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
     const geminiDirOverride = join(f.input().stateDir, 'standing', 'member');
@@ -291,12 +303,12 @@ describe('Antigravity launch configuration', () => {
     ]);
     expect(JSON.parse(await readFile(join(geminiDirOverride, cache), 'utf8'))).toEqual(done);
     expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.17\\n"\n', { mode: 0o700 });
+    version.mockResolvedValue(versionResult('1.5.17'));
     const olderRoot = join(f.input().stateDir, 'standing', 'older-member');
     await mkdir(olderRoot);
     await prepareAgySession({ ...input, sessionId: 'older-topic', geminiDirOverride: olderRoot });
     await expect(readFile(join(olderRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-    await writeFile(executable, '#!/bin/sh\nprintf "1.5.18\\n"\n', { mode: 0o700 });
+    version.mockResolvedValue(versionResult('1.5.18'));
     const externalRoot = join(f.root, 'other-native-root');
     const linkedRoot = join(f.input().stateDir, 'standing', 'linked');
     await mkdir(externalRoot);

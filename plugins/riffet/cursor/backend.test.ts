@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -202,34 +202,45 @@ describe('Cursor usageService.subscribeLive', () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-cursor-live-usage-'));
     const host = new FakeHost({ sessions: [{ ...session, nativeSessionId: 'chat-live', model: 'fallback-model' }], projects: [project] });
     const backend = new CursorBackend({ stateDir: dir });
+    // Drive the watch notification explicitly, after the same atomic rename the CLI tap uses.
+    const watchers = new Set<(chatId: string) => void>();
+    const watch = vi.spyOn(CursorLive.prototype, 'watch').mockImplementation(listener => {
+      watchers.add(listener);
+      return () => { watchers.delete(listener); };
+    });
     try {
       backend.start(host, context.profile);
+      const initialWatchers = watchers.size;
       const events: Array<{ nativeSessionId: string; nativeTurnId: string; stepId: string; model?: string; outputTokens: number; sealed: boolean }> = [];
       const unsubscribe = backend.usageService.subscribeLive(event => events.push(event));
       const liveDir = join(dir, 'cursor-live');
       mkdirSync(liveDir, { recursive: true });
       const writeStep = (text: string, sealed: boolean, requestedModel?: string, run?: string) => {
-        writeFileSync(join(liveDir, 'chat-live.json'), JSON.stringify({
+        const staged = join(liveDir, '.chat-live.tmp');
+        writeFileSync(staged, JSON.stringify({
           v: 1, pid: process.pid, turn: 'turn-1', at: new Date().toISOString(),
           ...(run ? { run } : {}),
           ...(requestedModel ? { requestedModel } : {}),
           step: 'req-1:1', sealed, parts: [{ type: 'text', text }],
         }));
+        renameSync(staged, join(liveDir, 'chat-live.json'));
+        for (const notify of watchers) notify('chat-live');
       };
       writeStep('a'.repeat(40), false, 'gemini-4-hydrogen', 'run-1');
-      await vi.waitFor(() => expect(events).toHaveLength(1));
+      expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({ nativeSessionId: 'chat-live', nativeTurnId: 'run-1', stepId: 'req-1:1', model: 'gemini-4-hydrogen', sealed: false });
       expect(events[0]!.outputTokens).toBeGreaterThan(0);
 
       writeStep('a'.repeat(40), true);
-      await vi.waitFor(() => expect(events).toHaveLength(2));
+      expect(events).toHaveLength(2);
       expect(events[1]).toMatchObject({ nativeTurnId: 'turn-1', model: 'fallback-model', sealed: true, outputTokens: events[0]!.outputTokens });
 
       unsubscribe();
+      expect(watchers.size).toBe(initialWatchers);
       writeStep('a'.repeat(120), true, 'gemini-4-hydrogen');
-      await new Promise(resolve => setTimeout(resolve, 60));
       expect(events).toHaveLength(2);
     } finally {
+      watch.mockRestore();
       await backend.close();
       rmSync(dir, { recursive: true, force: true });
     }

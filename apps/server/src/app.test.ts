@@ -1333,6 +1333,7 @@ describe('app route surface after ACP removal', () => {
       // `/clear` starts the context over without asking the model anything.
       expect((await asks('POST', `/api/sessions/${sessionId}/native/send`, { commandId: 'c3', text: '/clear' })).statusCode).toBe(202);
       await settled('c3');
+      expect(store.getSession(sessionId).state).toBe('idle');
       expect(request).toHaveBeenCalledTimes(2);
 
       expect((await call('PATCH', '/api/settings', { quickChat: { retentionDays: 7 } })).statusCode).toBe(200);
@@ -2302,6 +2303,7 @@ describe('worktree projects', () => {
     }
     const discarded = await call('POST', `/api/attempts/${group.id}/discard`, { sessionId: victim.sessionId, removeWorktree: true });
     expect(discarded.statusCode).toBe(200);
+    expect(discarded.json().warnings).toEqual([]);
     expect(discarded.json().group.attempts[0].discardedAt).toBeTruthy();
     expect(store.getSession(victim.sessionId).archivedAt).toBeTruthy();
     expect(store.getProject(victim.projectId).archivedAt).toBeTruthy();
@@ -3419,6 +3421,10 @@ describe('native startup workspace reservations', () => {
       return { promise, resolve };
     };
     const entered = [deferred(), deferred()], gates = [deferred(), deferred()];
+    const waitForEntry = (entry: Promise<void>, response: ReturnType<typeof call>) => Promise.race([
+      entry,
+      response.then(result => { throw new Error(`Request finished before reaching its gate: ${result.statusCode} ${result.body}`); }),
+    ]);
     let count = 0;
     const configure = vi.spyOn(nativeBackends, 'configure').mockImplementation(async current => {
       const index = count++;
@@ -3426,16 +3432,20 @@ describe('native startup workspace reservations', () => {
       await gates[index]!.promise;
       return current;
     });
-    const first = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'first' }).then(response => response);
-    await entered[0]!.promise;
-    const second = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'second' }).then(response => response);
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    gates[0]!.resolve();
-    await entered[1]!.promise;
-    expect((await first).statusCode).toBe(200);
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    gates[1]!.resolve();
-    expect((await second).statusCode).toBe(200);
+    try {
+      const first = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'first' });
+      await waitForEntry(entered[0]!.promise, first);
+      const second = call('POST', `/api/sessions/${session.id}/native/configure`, { model: 'second' });
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+      gates[0]!.resolve();
+      await waitForEntry(entered[1]!.promise, second);
+      expect((await first).statusCode).toBe(200);
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+      gates[1]!.resolve();
+      expect((await second).statusCode).toBe(200);
+    } finally {
+      for (const gate of gates) gate.resolve();
+    }
     expect(configure).toHaveBeenCalledTimes(2);
     const release = dispatch.reserveWorkspace([project.id]);
     try {
@@ -3450,11 +3460,17 @@ describe('native startup workspace reservations', () => {
       await prewarmGate.promise;
       return { state: 'skipped', reason: 'test' };
     });
-    const prewarming = call('POST', '/api/native/prewarm', { projectId: project.id }).then(response => response);
-    await prewarmEntered.promise;
-    expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
-    prewarmGate.resolve();
-    expect((await prewarming).statusCode).toBe(200);
+    // A claim reaches the driver even under memory pressure, when it can only renew.
+    const prewarming = call('POST', '/api/native/prewarm', { projectId: project.id, claimId: 'reservation-test' });
+    try {
+      await waitForEntry(prewarmEntered.promise, prewarming);
+      expect(() => dispatch.reserveWorkspace([project.id])).toThrow(expect.objectContaining({ code: 'PROJECT_BUSY' }));
+    } finally {
+      prewarmGate.resolve();
+    }
+    const prewarmed = await prewarming;
+    expect(prewarmed.statusCode).toBe(200);
+    expect(prewarmed.json()).toEqual({ state: 'skipped', reason: 'test' });
     dispatch.reserveWorkspace([project.id])();
   });
 });
