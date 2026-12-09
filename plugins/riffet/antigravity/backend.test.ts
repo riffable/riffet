@@ -11,7 +11,7 @@ import { interactionOf } from './interactions.js';
 import type { AgyRecord, AgySnapshot } from './protocol.js';
 import { required } from './lifecycle.js';
 import { mcpConfigPath, mcpReady, mcpServerName, validateMcp } from './mcp-scope.js';
-import { endOpenTurns, poll } from './poll.js';
+import { endOpenTurns, poll, refresh } from './poll.js';
 import { receipts } from './receipts.js';
 import { AgyOwnershipError, foregroundIdle, idle, owned, verifyOwnership, userBoundary, type Hub } from './runtime.js';
 import { hookTarget } from './steer.js';
@@ -344,6 +344,55 @@ it('keeps an incomplete process lookup retryable and refuses a definite ownershi
   await expect(verifyOwnership(f.host, f.runtime)).resolves.toBe(12345);
   vi.mocked(f.host.terminals.inspect).mockResolvedValue([]);
   await expect(verifyOwnership(f.host, f.runtime)).rejects.toMatchObject({ code: 'AGY_TERMINAL_UNVERIFIED' });
+});
+
+it('keeps an idle connected runtime idle through transient CLI_BUSY inspection timeouts and missing captures, but still handles exit and ownership loss', async () => {
+  const f = await fixture();
+  const h = hub(f.backend);
+  h.runtimes.set(f.session.id, f.runtime);
+  const rpc = f.runtime.rpc;
+  const stream = f.runtime.stream!;
+
+  // Expired ownership check returning undefined (CLI_BUSY) while terminal is live must not tear down RPC or flip to starting.
+  const staleAt = Date.now() - 60_000;
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  await refresh(h, f.runtime);
+  expect(f.runtime.rpc).toBe(rpc);
+  expect(stream.signal.aborted).toBe(false);
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.connection?.state).toBe('connected');
+  expect(f.runtime.verifiedAt).toBe(staleAt);
+
+  // Subsequent tick re-verifies ownership quietly once the lookup succeeds.
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([12345]);
+  await refresh(h, f.runtime);
+  expect(f.runtime.verifiedAt).toBeGreaterThan(staleAt);
+  expect(f.runtime.status.phase).toBe('idle');
+
+  // A single missed surface capture on an already-idle runtime does not flip back to starting.
+  f.host.terminals.screen = vi.fn(async () => undefined);
+  await refresh(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
+  f.host.terminals.screen = vi.fn(async () => '────────\n>\n────────');
+
+  // A definite ownership miss (inspect returns []) still triggers pollFailed and records ownershipMisses.
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce([]);
+  await refresh(h, f.runtime);
+  expect(f.runtime.rpc).toBeUndefined();
+  expect(f.runtime.ownershipMisses).toBe(1);
+  expect(f.runtime.status.phase).toBe('starting');
+
+  // A terminal that actually exited while inspect returned undefined still transitions to offline and detaches.
+  f.runtime.rpc = rpc;
+  f.runtime.status = { phase: 'idle', connection: { state: 'connected' } };
+  f.runtime.verifiedAt = staleAt;
+  vi.mocked(f.host.terminals.inspect).mockResolvedValueOnce(undefined);
+  vi.mocked(f.host.terminals.get).mockResolvedValue({ id: 'terminal', state: 'exited', epoch: 1 });
+  await refresh(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('offline');
+  expect(h.runtimes.has(f.session.id)).toBe(false);
 });
 
 it('holds dispatch for native activity and restarts, and defers offline admission to the core', async () => {

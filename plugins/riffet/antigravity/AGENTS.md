@@ -38,6 +38,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 
 - 并行投递偶发在准备阶段失败：`runtime.ts#owned` 对 OS 进程树、argv 或工作目录未查完的 `undefined` 返回 `CLI_BUSY`，由写入栅栏前的派发退避重查；完整查验后没有唯一匹配进程才累计归属失败。未知归属期间不写输入。
   显式停止在原终端锁内也重查未知归属，避免一次 OS 查询未完成就回收健康 CLI；完整查验的归属冲突仍拒绝。取消 RPC 成功后报告原 cascade 和 execution 的 `onAccepted`，继续等待原执行的结束记录。
+  空闲轮询（`poll.ts#poll`）在已连接且终端存活时遇到 `owned` 的瞬态 `CLI_BUSY` 或单次抓屏缺失，保留既有 RPC 与流并留待后续轮次复查，不进入 `pollFailed` 将会话翻成 `starting`。
 
 - 常驻成员执行 `/new` 后下一条消息一直排队时，查看 `send.ts#newTopic`。先解绑旧话题和终端，再停止旧 CLI。调度器收到旧终端退出时，才会知道它已经不属于本次命令。
 

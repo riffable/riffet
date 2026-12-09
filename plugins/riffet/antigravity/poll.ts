@@ -55,6 +55,7 @@ function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<Nativ
   }
 
   if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
+  if (!frame && runtime.status.phase === 'idle') return { phase: 'idle' };
   return { phase: ready ? 'idle' : 'starting' };
 }
 
@@ -90,6 +91,7 @@ async function connect(runtime: Runtime, pid: number): Promise<AgyRpc> {
       await owned(runtime);
       return rpc;
     } catch {
+      rpc.close();
       /* only the authenticated HTTP listener of this verified process is accepted */
     }
   }
@@ -132,6 +134,7 @@ export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
 async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promise<void> {
   if (runtime.stopped || hub.closed || runtime.cancelling) return;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
+  (runtime.rpc as { close?: () => void } | undefined)?.close?.();
   runtime.rpc = undefined;
   runtime.stream?.abort();
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
@@ -351,10 +354,30 @@ async function adoptObservedConfig(runtime: Runtime, session: Session, status: A
   }
 }
 
+const VERIFY_ACTIVE_MS = 5_000;
+const VERIFY_IDLE_MS = 30_000;
+
+function isCliBusy(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === 'CLI_BUSY';
+}
+
 export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed) return;
   const waitingForSetup = runtime.status.requiredAction?.reason === 'setup';
-  const pid = !runtime.rpc || !runtime.verifiedAt || Date.now() - runtime.verifiedAt > 5000 ? await owned(runtime) : undefined;
+  const verifyInterval = runtime.status.phase === 'idle' && !runtime.status.activity?.background ? VERIFY_IDLE_MS : VERIFY_ACTIVE_MS;
+  if (runtime.rpc && (!runtime.verifiedAt || Date.now() - runtime.verifiedAt > verifyInterval)) {
+    try {
+      await owned(runtime);
+    } catch (error) {
+      if (!isCliBusy(error)) throw error;
+      const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
+      if (runtime.stopped || hub.closed || runtime.cancelling) return;
+      if (!terminal || terminal.state === 'exited') throw error;
+      // An incomplete OS process lookup on a live terminal is transient: keep the healthy RPC/stream
+      // intact instead of tearing down and flipping an idle session to `starting`, and leave
+      // `verifiedAt` stale so a later tick re-verifies ownership.
+    }
+  }
   let surface: Surface | undefined;
   if (!runtime.rpc || runtime.status.phase === 'starting' || waitingForSetup) {
     surface = await runtime.surface.read({ observe: true });
@@ -363,7 +386,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   if (!runtime.rpc) {
     try {
-      runtime.rpc = await connect(runtime, pid ?? await owned(runtime));
+      runtime.rpc = await connect(runtime, await owned(runtime));
     } catch {
       await pollFailed(hub, runtime, surface);
       return;

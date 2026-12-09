@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - Agent calls now disclose the 24,000-character per-answer delivery ceiling to both the caller and callee upfront, and provide `agent_read` so callers can page through truncated answers instead of asking the called Agent again.
+- Idle Antigravity conversations no longer jump into In Progress and show loading when a background system process check times out under load.
 - Pairing a phone by QR code now connects only to the addresses in the code itself, so it no longer saves an old address the current network cannot reach and then stays offline. After the Mac changes networks, Android tries every address the Mac announces on the local network to reconnect. Web pairing codes list IP addresses first, as `riffet pair` does, and leave out a proxy's virtual network address.
 - Plugin views that declare no web icon now show a generic icon instead of the terminal icon, so they no longer look like Terminal in the Studio tool bars.
 - Conversations on iPhone are easier to read: text is at the system reading size, inline code no longer sits on a grey box, and each tool call is one quiet line that opens in place and settles without a jump. Code uses JetBrains Mono, as on Web and Mac; addresses, paths and branch names use the regular font.
