@@ -1108,7 +1108,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       modelChat: isModelChatSession,
       root: project?.cwd,
       catalog: { backend, models: nativeCatalog, continuations: currentCatalog?.entry.continuations, loading: catalogLoading, error: nativeCatalogError, retry: loadCatalog },
-      backends,
+      backends: (catalogServerId ? remoteBackendsMap[catalogServerId] : undefined) ?? backends,
       references,
       onReferencesChange: ui.setReferences,
       onOpenPath: ui.preview,

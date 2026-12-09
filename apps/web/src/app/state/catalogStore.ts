@@ -69,6 +69,7 @@ function initialRemoteHome(backends: NativeBackendCatalogEntry[], settings?: App
 
 const serverScope = (serverId: string | undefined, projectId: string) => serverId ? `${serverId}@${projectId}` : projectId;
 const profilesCacheKey = (projectId: string, backendId: NativeBackendId, profileId: string, serverId?: string) => `${serverScope(serverId, projectId)}:${backendId}:${profileId}`;
+const sessionCatalogKey = (target: Pick<CatalogTarget, 'sessionId' | 'backendId' | 'profileId'>) => `session:${target.sessionId}:${target.backendId}:${target.profileId ?? ''}`;
 
 export interface CatalogTarget {
   projectId: string;
@@ -279,14 +280,14 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
      */
     peek(target: Omit<CatalogTarget, 'key'>): NativeBackendCatalogEntry | undefined {
       const sharedKey = `${serverScope(target.serverId, target.projectId)}:${target.backendId}:${target.profileId ?? 'default'}`;
-      return cachedCatalog(target.sessionId ? `session:${target.sessionId}` : sharedKey) ?? cachedCatalog(sharedKey);
+      return cachedCatalog(target.sessionId ? sessionCatalogKey(target) : sharedKey) ?? cachedCatalog(sharedKey);
     },
     async load(target: CatalogTarget) {
       request?.abort();
       const controller = new AbortController();
       request = controller;
       const sharedKey = `${serverScope(target.serverId, target.projectId)}:${target.backendId}:${target.profileId ?? 'default'}`;
-      const storeKey = target.sessionId ? `session:${target.sessionId}` : sharedKey;
+      const storeKey = target.sessionId ? sessionCatalogKey(target) : sharedKey;
       // Paint the last known catalog at once and refresh it quietly; only a first load shows a spinner.
       const cached = actions.peek(target);
       if (cached) {
@@ -299,7 +300,7 @@ export function createCatalogStore({ offline }: { offline: () => boolean }) {
           : await apiFor(target.serverId || undefined).backendCatalog(target.backendId, target.profileId, target.projectId || undefined, controller.signal);
         if (controller.signal.aborted) return;
         if (catalogBytes(storeKey, entry) <= CATALOG_CACHE_BYTES) rememberCatalog(storeKey, entry);
-        if (cached && !entry.models.length) {
+        if (cached && !entry.models.length && !entry.continuations?.length) {
           if (entry.reason || !entry.available) store.set({ error: entry.reason ?? i18n._(msg`所选后端不可用`) });
           return;
         }

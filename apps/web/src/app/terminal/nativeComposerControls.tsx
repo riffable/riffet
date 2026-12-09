@@ -57,6 +57,42 @@ function splitChoice(id: string): { profileId?: string; model: string } {
   return at < 0 ? { model: id } : { profileId: id.slice(0, at), model: id.slice(at + 1) };
 }
 
+function otherContinuationsOf(
+  profileId: string | undefined,
+  continuations: readonly NativeProfileContinuation[] | undefined,
+): NativeProfileContinuation[] {
+  if (!profileId || !continuations?.length) return [];
+  const seen = new Set<string>([profileId]);
+  const list: NativeProfileContinuation[] = [];
+  for (const item of continuations) {
+    if (seen.has(item.profile.id)) continue;
+    seen.add(item.profile.id);
+    list.push(item);
+  }
+  return list;
+}
+
+export function sessionProviders(
+  profileId: string | undefined,
+  providerLabel: string | undefined,
+  currentModels: Choice[],
+  continuations: readonly NativeProfileContinuation[] | undefined,
+  profiles: readonly NativeBackendProfile[],
+): ModelProviderChoices[] | undefined {
+  const others = otherContinuationsOf(profileId, continuations);
+  if (!others.length) return undefined;
+  const entries: ModelProviderChoices[] = [{ id: profileId!, label: providerLabel ?? profileId!, models: currentModels }];
+  for (const item of others) {
+    entries.push({
+      id: item.profile.id,
+      label: item.profile.name,
+      models: item.models.map((model) => ({ id: composeChoice(item.profile.id, model.value), label: cleanLabel(model.name), aliases: modelUsageAliases(model), group: item.profile.name })),
+    });
+  }
+  const order = new Map(profiles.map((profile, index) => [profile.id, index]));
+  return entries.sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+}
+
 function NativeModelPicker({ session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, loading, refreshing, catalogError, disabled, blockedReason, onError, onSessionChanged, onSwitchingChange, onRememberModel, refreshCatalog }: {
   session: Session;
   serverId?: string;
@@ -88,20 +124,18 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   const sessionId = session.id;
 
   // A local pick bridges the session refresh; offline sessions can store it for the next open.
-  useEffect(() => { setPicked(undefined); }, [session.model]);
+  useEffect(() => { setPicked(undefined); }, [session.model, session.backendProfileId]);
 
   const profileId = session.backendProfileId;
   const usageProfileId = profileId ?? session.nativeRuntime?.profileId;
-  const grouped = Boolean(profileId && continuations?.length);
+  const otherContinuations = useMemo(() => otherContinuationsOf(profileId, continuations), [profileId, continuations]);
+  const grouped = Boolean(profileId && otherContinuations.length);
   const currentModels: Choice[] = useMemo(() => catalog.map((item) => ({ id: grouped ? composeChoice(profileId!, item.value) : item.value, label: cleanLabel(item.name), aliases: modelUsageAliases(item), ...(grouped && providerLabel ? { group: providerLabel } : {}) })), [catalog, grouped, profileId, providerLabel]);
   // The current provider first in the settings' order with the others, each with its own models.
-  const providers = useMemo<ModelProviderChoices[] | undefined>(() => {
-    if (!grouped) return undefined;
-    const entries: ModelProviderChoices[] = [{ id: profileId!, label: providerLabel ?? profileId!, models: currentModels }];
-    for (const item of continuations!) entries.push({ id: item.profile.id, label: item.profile.name, models: item.models.map((model) => ({ id: composeChoice(item.profile.id, model.value), label: cleanLabel(model.name), aliases: modelUsageAliases(model), group: item.profile.name })) });
-    const order = new Map(profiles.map((profile, index) => [profile.id, index]));
-    return entries.sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER));
-  }, [grouped, profileId, providerLabel, currentModels, continuations, profiles]);
+  const providers = useMemo<ModelProviderChoices[] | undefined>(
+    () => (grouped ? sessionProviders(profileId, providerLabel, currentModels, otherContinuations, profiles) : undefined),
+    [grouped, profileId, providerLabel, currentModels, otherContinuations, profiles],
+  );
   const models: Choice[] = useMemo(() => providers ? providers.flatMap((provider) => provider.models) : currentModels, [providers, currentModels]);
   const backendId = sessionBackend(session);
   const selectionFromNativeCatalog = backendSelection(backendId, catalog, session.model);
@@ -131,7 +165,7 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
 
   const choose = (id: string) => {
     const chosen = splitChoice(id);
-    const target = chosen.profileId && chosen.profileId !== profileId ? continuations?.find((item) => item.profile.id === chosen.profileId) : undefined;
+    const target = chosen.profileId && chosen.profileId !== profileId ? otherContinuations.find((item) => item.profile.id === chosen.profileId) : undefined;
     // Effort, Fast and the context window carry over to the new model wherever it accepts them.
     if (target) switchProfile(target, pickedSelection(target.models, chosen.model, selection.params));
     else apply(pickedSelection(catalog, chosen.model, selection.params));

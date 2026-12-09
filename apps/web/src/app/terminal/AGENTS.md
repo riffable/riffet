@@ -40,3 +40,4 @@ co-change:
 
 - 会话转录跳动或折叠异常：先读 `apps/web/src/app/session/AGENTS.md` 并跑 `pnpm replay:transcript`。
 - 终端断连或控制权争抢：检查 `TerminalView.tsx` 的 lease epoch 与服务端 `terminal` 日志。
+- 输入框模型弹窗 provider 列表重复（如切换后出现两个同名且均带勾的 provider）：`apps/web/src/app/state/catalogStore.ts` 会话级目录缓存键须带 `backendId` 与 `profileId`（不能仅用 `session:<id>`），否则同会话切 provider 后会命中旧的 `continuations` 并导致 `nativeComposerControls.tsx#NativeModelPicker` 生成重复 `key` 触发 React 残留 DOM 节点；`NativeModelPicker` 构造 `providers` 时也须过滤掉与当前 `profileId` 相同的项并按 `profile.id` 去重。

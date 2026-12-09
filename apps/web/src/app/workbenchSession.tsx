@@ -122,6 +122,7 @@ export function renderWorkbenchSession(shared: WorkbenchSessionShared, target: W
         sendingInitial={false}
         catalog={catalog.models}
         {...(catalog.continuations ? { continuations: catalog.continuations } : {})}
+        {...(catalog.backend?.profiles ? { catalogProfiles: catalog.backend.profiles } : {})}
         backendCapabilities={catalog.backend?.capabilities}
         catalogLoading={catalog.loading}
         catalogError={catalog.error}
