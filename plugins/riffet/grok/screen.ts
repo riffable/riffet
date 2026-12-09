@@ -37,7 +37,7 @@ const RETRYING = /Connection failed\s*\|\s*Retrying\b/i;
 const QUEUED = /▾\s*Queued\b/;
 const APPROVAL = /^\s*┃\s+›/;
 const TRUST = 'Do you trust the contents of this directory?';
-const PASTE_CHIP = /^\[Pasted:\s*(\d+)\s+lines?\]$/i;
+const PASTE_CHIP = /^\[Pasted:\s*(?:(\d+)\s+lines?|(\d+(?:\.\d+)?)\s*(B|KB|MB))\]$/i;
 const SCROLLBAR = /^[▁▂▃▄▅▆▇█▀░▒▓]$/;
 
 function lastRowMatching(grid: CellGrid, pattern: RegExp, before = grid.rows): number {
@@ -199,8 +199,19 @@ export function grokPasteMatches(surface: GrokSurface, expectedText: string): bo
   if (shown === expected) return true;
   const chip = PASTE_CHIP.exec(shown.trim());
   if (chip) {
-    const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
-    return Number(chip[1]) === lines;
+    if (chip[1]) {
+      const lines = expectedText.replace(/\r\n?/g, '\n').split('\n').length;
+      return Number(chip[1]) === lines;
+    }
+    const shownValue = Number(chip[2]);
+    const unit = (chip[3] ?? '').toUpperCase();
+    const bytes = Buffer.byteLength(expectedText, 'utf8');
+    if (unit === 'B') return Math.abs(shownValue - bytes) <= 1;
+    const div1024 = unit === 'MB' ? 1024 * 1024 : 1024;
+    const div1000 = unit === 'MB' ? 1000 * 1000 : 1000;
+    const lo = Math.min(bytes / div1024, bytes / div1000);
+    const hi = Math.max(bytes / div1024, bytes / div1000);
+    return shownValue >= Math.floor(lo) - 1 && shownValue <= Math.ceil(hi) + 1;
   }
   const flatShown = compact(shown);
   const flatExpected = compact(expected);

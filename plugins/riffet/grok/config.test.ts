@@ -100,5 +100,9 @@ describe('grok screen', () => {
     const retrying = inspectGrokSurface(surfaceFrameFromString(`  Connection failed | Retrying (attempt 3)\n${idle}`, { styleAvailable: false }));
     expect(retrying.retrying).toBe(true);
     expect(retrying.state.busy).toBe(true);
+    const kbChip = await readFile(new URL('./fixtures/screens/2.0.15/pasted-32kb.txt', import.meta.url), 'utf8');
+    const kbSurface = inspectGrokSurface(surfaceFrameFromString(kbChip, { styleAvailable: false }));
+    expect(grokPasteMatches(kbSurface, 'x'.repeat(32_399))).toBe(true);
+    expect(grokPasteMatches(kbSurface, 'x'.repeat(500))).toBe(false);
   });
 });
