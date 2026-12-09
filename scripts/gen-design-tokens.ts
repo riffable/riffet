@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, MOTION_EASING, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_CORNER_STYLES, type CornerStyleRadii } from '../packages/contracts/src/interface-styles.js';
-import { IOS_NATIVE_OVERRIDES, MOBILE_ADAPTIVE, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_RIFFET_MOTION, MOBILE_SETTINGS_COVER, MOBILE_SHARED_MOTION, MOBILE_SIDE_PANES, MOBILE_TAB_BAR, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle } from '../packages/contracts/src/mobile-styles.js';
+import { IOS_NATIVE_OVERRIDES, MOBILE_ADAPTIVE, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IOS_TRANSCRIPT, MOBILE_IOS_TRANSCRIPT_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_RIFFET_MOTION, MOBILE_SETTINGS_COVER, MOBILE_SHARED_MOTION, MOBILE_SIDE_PANES, MOBILE_TAB_BAR, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle } from '../packages/contracts/src/mobile-styles.js';
 import { THEME_DIMENSION_BOUNDS, THEME_MOTION_BOUNDS } from '../packages/contracts/src/theme-design.js';
 
 /**
@@ -114,7 +114,11 @@ const iosRoles: [role: string, style: MobileTextStyle][] = [
   ['caption', MOBILE_IOS_TEXT.bodySmall],
   ['mono', MOBILE_CODE_TEXT.mono],
   ['monoSmall', MOBILE_CODE_TEXT.monoSmall],
+  ['meta', MOBILE_IOS_TRANSCRIPT_TEXT.meta],
+  ['monoMeta', MOBILE_IOS_TRANSCRIPT_TEXT.monoMeta],
 ];
+/** The transcript's motion keys, in ms in the contract and seconds in Swift. */
+const transcriptDurations = new Set(['motion', 'fadeIn', 'fadeOut', 'reducedFade']);
 
 const outputs: Record<string, (text: string, file: string) => string> = {
   'apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt': () => [
@@ -210,6 +214,12 @@ const outputs: Record<string, (text: string, file: string) => string> = {
       '/// The side panels (mobile.md §2.7): where the server line and the cards sit.',
       'enum RiffetSidePanes {',
       ...sStatics(MOBILE_SIDE_PANES, 'CGFloat'),
+      '}',
+      '/// The transcript (`MOBILE_IOS_TRANSCRIPT` in mobile-styles.ts): measures in points, durations in seconds.',
+      'enum RiffetTranscript {',
+      ...Object.entries(MOBILE_IOS_TRANSCRIPT).map(([name, value]) => transcriptDurations.has(name)
+        ? `    static let ${name}: Double = ${value / 1000}`
+        : `    static let ${name}: CGFloat = ${value}`),
       '}',
     ]);
     const [x1, y1, x2, y2] = MOBILE_EASING.shared;

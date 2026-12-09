@@ -326,7 +326,8 @@ struct ConversationInlineText: View {
         return ready
     }
     var body: some View {
-        let colors = ConversationParagraph.Colors(text: palette.uiColor(secondary ? \.fg3 : \.fg), link: palette.uiColor(\.accent), linkLine: palette.uiColor(\.lineStrong), code: palette.uiColor(secondary ? \.fg3 : \.fg2))
+        let colors = ConversationParagraph.Colors(text: palette.uiColor(secondary ? \.fg3 : \.fg), link: palette.uiColor(\.accent), linkLine: palette.uiColor(\.lineStrong),
+                                                  code: palette.uiColor(secondary ? \.fg3 : \.fg2))
         ConversationParagraph(source: source.highlighting(findHighlight, only: findHighlight.flatMap { h in findOffset.map { h.nth - $0 } }, color: palette.warning.opacity(0.4)), images: renderedKey == key ? images : cachedImages, fontSize: fontSize, bold: bold, colors: colors, lineHeight: (fontSize * leading).rounded(), alignment: alignment, open: { openURL($0) }, quote: quote)
             .task(id: key) {
                     guard !formulas.isEmpty else { return }
@@ -515,6 +516,9 @@ final class ConversationParagraphTextView: UITextView {
 /// A find mark keeps its fill to its own glyphs, rounded. TextKit 1's own fill runs to the
 /// container edge when a marked span wraps, and fills the whole fixed-height line box.
 private final class FindMarkLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<CGRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: UIColor) {
         guard let container = textContainers.first, let storage = textStorage, charRange.location < storage.length,
               let font = storage.attribute(.font, at: charRange.location, effectiveRange: nil) as? UIFont else {
@@ -537,20 +541,25 @@ private final class FindMarkLayoutManager: NSLayoutManager {
 
 /// Reading measures shared by the transcript's prose (surfaces.md §1.2, at the phone's 16pt body).
 enum ConversationProse {
-    /// 26 on 16: long-form reading leading, within the 1.6× floor of foundations §2.4.
-    static let bodyLeading = 26.0 / 16
+    /// 24 on 16 (DECISIONS 2026-12-09).
+    static let bodyLeading = Double(RiffetTranscript.proseLine / RiffetTranscript.proseSize)
     /// Thoughts and other compact prose, a notch tighter.
-    static let compactLeading = 24.0 / 16
+    static let compactLeading = bodyLeading
     static let headingLeading = 1.35
     /// Table cells read as data, not as running prose.
     static let tableLeading = 1.5
-    /// Inline code (`inlineCode: plain`): the code face a step smaller, no fill.
-    static let codeScale = 0.86
+    /// Inline code: the code face 15 on the body's 17, no fill.
+    static let codeScale = Double(RiffetTranscript.inlineCodeSize / RiffetTranscript.proseSize)
 }
 
-extension NSAttributedString.Key {
-    /// A narrow space this renderer put beside inline code; copying leaves it out.
-    static let conversationCodePad = NSAttributedString.Key("riffet.conversationCodePad")
+/// What a reader reads and types in a conversation outside the replies (their own messages, the composer): the
+/// replies' size and line, so a message reads the same before and after it is sent.
+struct ConversationReadingFont: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var size = RiffetTranscript.proseSize
+    @ScaledMetric(relativeTo: .body) private var line = RiffetTranscript.proseLine
+    func body(content: Content) -> some View {
+        content.font(.system(size: size)).lineSpacing(max(0, line - UIFont.systemFont(ofSize: size).lineHeight))
+    }
 }
 
 enum ConversationFormulaText {
@@ -558,7 +567,6 @@ enum ConversationFormulaText {
         guard range.location != NSNotFound, NSMaxRange(range) <= source.length else { return "" }
         var text = ""
         source.enumerateAttributes(in: range) { attributes, span, _ in
-            if attributes[.conversationCodePad] != nil { return }
             if attributes[.attachment] != nil, let url = attributes[.link] as? URL, let tex = MathText.tex(url) { text += "$" + tex + "$" }
             else { text += (source.string as NSString).substring(with: span) }
         }
@@ -567,7 +575,8 @@ enum ConversationFormulaText {
     /// Every line is exactly `lineHeight` tall with the text centred in it, whatever mix of SF, PingFang and
     /// SF Mono it holds; `lineSpacing` would add its gap below each line but the last, so a paragraph's
     /// last line would sit closer to the next block than to its own previous line.
-    static func attributed(_ source: AttributedString, images: [String: ConversationInlineMathRenderer.Rendered], fontSize: Double, bold: Bool = false, colors: ConversationParagraph.Colors, lineHeight: CGFloat, alignment: NSTextAlignment = .left, maximumWidth: CGFloat = 320) -> NSAttributedString {
+    /// `heading` sets the whole text semibold.
+    static func attributed(_ source: AttributedString, images: [String: ConversationInlineMathRenderer.Rendered], fontSize: Double, bold: Bool = false, heading: Bool = false, colors: ConversationParagraph.Colors, lineHeight: CGFloat, alignment: NSTextAlignment = .left, maximumWidth: CGFloat = 320) -> NSAttributedString {
         let result = NSMutableAttributedString(string: "")
         let body = UIFont.systemFont(ofSize: fontSize)
         let paragraph = NSMutableParagraphStyle()
@@ -579,7 +588,8 @@ enum ConversationFormulaText {
         paragraph.maximumLineHeight = tallest > lineHeight ? 0 : lineHeight
         let centre = max(0, (lineHeight - body.lineHeight) / 2)
         let runs = source.runs.map { (run: $0, text: String(source[$0.range].characters)) }
-        for (index, item) in runs.enumerated() {
+        var codeRanges: [NSRange] = []
+        for item in runs {
             let run = item.run
             let intent = run.inlinePresentationIntent ?? []
             let strong = intent.contains(.stronglyEmphasized)
@@ -588,8 +598,8 @@ enum ConversationFormulaText {
             let code = !isScript && intent.contains(.code)
             let size = isScript ? max(10.0, fontSize * 0.75) : fontSize
             // Medium for headings and strong text alike: PingFang's semibold turns a sentence into a black bar.
-            var font = UIFont.systemFont(ofSize: size, weight: bold || strong ? .medium : .regular)
-            if code { font = UIFont.monospacedSystemFont(ofSize: fontSize * ConversationProse.codeScale, weight: strong ? .medium : .regular) }
+            var font = UIFont.systemFont(ofSize: size, weight: heading ? .semibold : bold || strong ? .medium : .regular)
+            if code { font = RiffetMono.uiFont(size: fontSize * ConversationProse.codeScale, weight: heading ? .semibold : strong ? .medium : .regular) }
             if intent.contains(.emphasized), let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) { font = UIFont(descriptor: descriptor, size: font.pointSize) }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: code ? colors.code : colors.text, .paragraphStyle: paragraph, .baselineOffset: centre]
             if isScript { attributes[.baselineOffset] = centre + (inlineTag == .sup ? fontSize * 0.35 : -fontSize * 0.18) }
@@ -611,11 +621,6 @@ enum ConversationFormulaText {
             if run.strikethroughStyle != nil { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             // Only find sets a run's background: the run is also tagged, so the list can find where it is drawn.
             if let mark = run.backgroundColor { attributes[.backgroundColor] = UIColor(mark); attributes[.conversationFindMark] = true }
-            // Where code meets a word with no space between, a narrow no-break space stands in for the
-            // chip's padding (clreq: about a quarter em between scripts); beside a space or punctuation none.
-            let pad = NSAttributedString(string: "\u{202F}", attributes: [.font: body, .paragraphStyle: paragraph, .baselineOffset: centre, .conversationCodePad: true])
-            let before = index > 0 ? runs[index - 1] : nil, after = index + 1 < runs.count ? runs[index + 1] : nil
-            if code, let before, !(before.run.inlinePresentationIntent ?? []).contains(.code), needsPad(before.text.unicodeScalars.last) { result.append(pad) }
             if let tex = run.link.flatMap(MathText.tex), let rendered = images[tex] {
                 let attachment = NSTextAttachment(); attachment.image = rendered.image
                 let ratio = min(1, max(1, maximumWidth) / max(1, rendered.image.size.width))
@@ -623,13 +628,42 @@ enum ConversationFormulaText {
                 let formula = NSMutableAttributedString(attachment: attachment)
                 formula.addAttributes(attributes, range: NSRange(location: 0, length: formula.length))
                 result.append(formula)
-            } else { result.append(NSAttributedString(string: item.text, attributes: attributes)) }
-            if code, let after, !(after.run.inlinePresentationIntent ?? []).contains(.code), needsPad(after.text.unicodeScalars.first) { result.append(pad) }
+            } else {
+                if code { codeRanges.append(NSRange(location: result.length, length: (item.text as NSString).length)) }
+                result.append(NSAttributedString(string: item.text, attributes: attributes))
+            }
+        }
+        // Full-width punctuation touching code keeps its full width. Left to itself, the text system squeezes
+        // it to half and hands the room to the code's last character, so `了：`code` 对` reads `了:code  对`.
+        // An explicit zero kern on the punctuation alone turns that off without touching the prose's kerning.
+        let characters = result.string as NSString
+        for range in codeRanges {
+            for index in [range.location - 1, NSMaxRange(range)] where index >= 0 && index < characters.length {
+                let unit = characters.character(at: index)
+                if (0x3000...0x303F).contains(unit) || (0xFF00...0xFF60).contains(unit) {
+                    result.addAttribute(.kern, value: 0, range: NSRange(location: index, length: 1))
+                }
+            }
         }
         return result
     }
-    private static func needsPad(_ neighbour: Unicode.Scalar?) -> Bool {
-        guard let neighbour else { return false }
-        return CharacterSet.alphanumerics.contains(neighbour)
+}
+
+/// A code block's language as its label reads it: the language's own name, in sentence case (`Kotlin`, `Shell`).
+enum ConversationCodeLanguage {
+    private static let names: [String: String] = [
+        "kotlin": "Kotlin", "kt": "Kotlin", "kts": "Kotlin", "swift": "Swift", "ts": "TypeScript", "typescript": "TypeScript",
+        "tsx": "TSX", "js": "JavaScript", "javascript": "JavaScript", "jsx": "JSX", "mjs": "JavaScript", "json": "JSON", "jsonc": "JSON",
+        "sh": "Shell", "bash": "Shell", "zsh": "Shell", "shell": "Shell", "console": "Shell", "py": "Python", "python": "Python",
+        "rb": "Ruby", "go": "Go", "rs": "Rust", "rust": "Rust", "java": "Java", "c": "C", "h": "C", "cpp": "C++", "c++": "C++",
+        "cs": "C#", "csharp": "C#", "objc": "Objective-C", "html": "HTML", "css": "CSS", "scss": "SCSS", "yaml": "YAML", "yml": "YAML",
+        "toml": "TOML", "xml": "XML", "sql": "SQL", "md": "Markdown", "markdown": "Markdown", "diff": "Diff", "patch": "Diff",
+        "dockerfile": "Dockerfile", "graphql": "GraphQL", "php": "PHP", "lua": "Lua", "dart": "Dart", "scala": "Scala",
+        "mermaid": "Mermaid", "svg": "SVG", "text": "Text", "txt": "Text", "plaintext": "Text", "output": "Output",
+    ]
+    static func label(_ language: String?) -> String {
+        guard let language = language?.trimmingCharacters(in: .whitespaces), !language.isEmpty else { return names["text"]! }
+        if let name = names[language.lowercased()] { return name }
+        return language.prefix(1).uppercased() + language.dropFirst()
     }
 }

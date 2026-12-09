@@ -43,6 +43,10 @@ targets:
       - path: ../../macos/Riffet/Resources/highlight.js
         type: file
         buildPhase: resources
+      # The code face (DECISIONS 2026-12-09); its licence is in Licenses/JetBrainsMono.txt below.
+      - path: ../../macos/Riffet/Resources/Fonts/JetBrainsMono-Variable.ttf
+        type: file
+        buildPhase: resources
       # The full texts of the Swift packages this app links.
       - path: ../../macos/Riffet/Resources/Licenses
         type: folder

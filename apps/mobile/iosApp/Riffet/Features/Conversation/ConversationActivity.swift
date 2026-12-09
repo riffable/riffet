@@ -14,7 +14,11 @@ struct ConversationActivityRow: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
-    @ScaledMetric(relativeTo: .footnote) private var monoSize = 13.0
+    @ScaledMetric(relativeTo: .footnote) private var monoSize = RiffetText.monoSmall.baseSize
+    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.meta.baseSize
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
     private var activity: NativeActivity { item.activity }
     private var background: Bool { activity.kind == .backgroundTask }
     /// A `!cmd` the user ran: drawn like an agent shell tool row, the command as the title and its output beneath.
@@ -72,19 +76,21 @@ struct ConversationActivityRow: View {
     }
     private func shellHeader(_ view: ActivityView) -> some View {
         Button { readAction(); isExpanded.toggle() } label: {
-            HStack(spacing: 8) {
-                if view.running { ProgressView().controlSize(.mini).frame(width: 16, height: 16) }
-                else { Image(systemName: "terminal").font(.system(size: 12)).foregroundStyle(palette.fg4).frame(width: 16, height: 16) }
-                (Text("! ").foregroundStyle(palette.fg4) + Text(activity.task?.command?.components(separatedBy: .newlines).first ?? activity.title).foregroundStyle(palette.fg2))
-                    .font(.system(size: monoSize, design: .monospaced)).lineLimit(1).truncationMode(.tail)
-                if hasOutput {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0)).fixedSize()
-                        .riffetAnimation(RiffetMotion.chevron, value: isExpanded)
+            // A row like a call's: the glyph in its lane, the command in the code face, its state after it.
+            HStack(spacing: 0) {
+                Group {
+                    if view.running { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: "terminal").font(.system(size: iconSize)).foregroundStyle(palette.fg4) }
+                }.frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
+                (Text(verbatim: "! ").foregroundStyle(palette.fg4) + Text(verbatim: activity.task?.command?.components(separatedBy: .newlines).first ?? activity.title).foregroundStyle(isExpanded ? palette.fg2 : palette.fg3))
+                    .font(RiffetMono.font(size: monoSize)).lineLimit(1).truncationMode(.tail)
+                if activity.status == .unknown, let state = conversationActivityStatus(activity, view: view) {
+                    Text(state).font(.system(size: metaSize)).foregroundStyle(palette.fg4).fixedSize().padding(.leading, RiffetTranscript.metaGap)
                 }
                 Spacer(minLength: 0)
-                if activity.status == .unknown, let state = conversationActivityStatus(activity, view: view) { Text(state).riffetFont(.caption).foregroundStyle(palette.fg4).fixedSize() }
-            }.frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
+            }
+            .frame(height: line).padding(.vertical, (pitch - line) / 2)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(RiffetDimPressStyle()).disabled(!hasOutput)
             .accessibilityLabel(view.summary).accessibilityValue(hasOutput ? (isExpanded ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)) : "")
             .accessibilityIdentifier("activity.\(item.key)")

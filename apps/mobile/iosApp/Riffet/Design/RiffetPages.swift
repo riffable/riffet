@@ -372,12 +372,13 @@ struct RiffetPaneActionBar: View {
 }
 
 /// A fact in a panel or detail page (mobile.md §2.7): the label, then the value at the end in the third
-/// text colour on one line. `mono` for what is code (a path, a branch), which keeps its end; a long
-/// press copies the value.
+/// text colour on one line. `mono` for what is code (a hash, a command); a path keeps its end
+/// (`truncation: .head`). A long press copies the value.
 struct RiffetValueRow: View {
     let label: String
     let value: String
     var mono = false
+    var truncation: Text.TruncationMode = .tail
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -385,7 +386,7 @@ struct RiffetValueRow: View {
             Text(label).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 8)
             Text(value).riffetFont(mono ? .monoSmall : .body).foregroundStyle(palette.fg3)
-                .lineLimit(1).truncationMode(mono ? .head : .tail)
+                .lineLimit(1).truncationMode(truncation)
         }
         .accessibilityElement(children: .combine)
         .contextMenu {

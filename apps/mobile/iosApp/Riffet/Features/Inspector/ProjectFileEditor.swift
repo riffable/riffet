@@ -28,7 +28,7 @@ struct ProjectFileEditor: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
-                Text(path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                Text(path).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                     .padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.floatingGap)
                 ProjectFileTextView(text: $text, editable: !saving)
                 if let failure {
@@ -84,7 +84,7 @@ private struct ProjectFileTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.delegate = context.coordinator
-        view.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        view.font = RiffetMono.uiFont(size: 13)
         view.autocorrectionType = .no
         view.spellCheckingType = .no
         view.smartQuotesType = .no

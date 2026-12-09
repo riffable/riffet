@@ -26,8 +26,8 @@ struct ProjectWorktrees: View {
                         WorktreeDetail(workbench: workbench, project: project, tree: tree) { await load() }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(tree.branch ?? "Detached HEAD").riffetFont(.mono).foregroundStyle(palette.fg).lineLimit(1)
-                            Text(tree.path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                            Text(tree.branch ?? "Detached HEAD").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
+                            Text(tree.path).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                         }
                     }
                 }
@@ -49,8 +49,8 @@ struct ProjectWorktrees: View {
             } content: {
                 RiffetNotice.section(.error, createError)
                 Section {
-                    RiffetField(label: gitText("Branch"), prompt: gitText("New branch name"), text: $branch, mono: true)
-                    RiffetField(label: gitText("Based on"), prompt: gitText("Optional"), text: $base, mono: true)
+                    RiffetField(label: gitText("Branch"), prompt: gitText("New branch name"), text: $branch)
+                    RiffetField(label: gitText("Based on"), prompt: gitText("Optional"), text: $base)
                 }
             }
         }
@@ -98,8 +98,8 @@ private struct WorktreeDetail: View {
         RiffetList {
             RiffetNotice.section(.error, error)
             Section {
-                RiffetValueRow(label: gitText("Branch"), value: tree.branch ?? "Detached HEAD", mono: true)
-                RiffetValueRow(label: gitText("Path"), value: tree.path, mono: true)
+                RiffetValueRow(label: gitText("Branch"), value: tree.branch ?? "Detached HEAD")
+                RiffetValueRow(label: gitText("Path"), value: tree.path, truncation: .head)
                 RiffetValueRow(label: gitText("HEAD"), value: String(tree.head.prefix(8)), mono: true)
             }
             if actionable {

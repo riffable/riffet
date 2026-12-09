@@ -108,7 +108,7 @@ struct ProjectHistoryView: View {
 
     private func refChip(_ ref: GitRefLabel) -> some View {
         let strong = ref.current?.boolValue == true || ref.kind == .head
-        return Text(ref.name).riffetFont(.monoSmall).lineLimit(1)
+        return Text(ref.name).riffetFont(.caption).lineLimit(1)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .foregroundStyle(strong ? palette.bg : palette.fg2)
             .background(strong ? palette.accent : palette.bgSubtle, in: Capsule())
@@ -256,14 +256,14 @@ struct GitFileLabel: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(letter).riffetFont(.monoSmall, weight: .bold).foregroundStyle(gitLetterColor(letter, palette)).frame(width: 14)
+            Text(letter).riffetFont(.caption, weight: .semibold).foregroundStyle(gitLetterColor(letter, palette)).frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(path).riffetFont(.mono).foregroundStyle(palette.fg).lineLimit(1).truncationMode(.head)
+                Text(path).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1).truncationMode(.head)
                 if added != nil || removed != nil {
                     HStack {
                         if let added { Text("+\(added.int64Value)").foregroundStyle(palette.diffAddMarker) }
                         if let removed { Text("−\(removed.int64Value)").foregroundStyle(palette.diffDelMarker) }
-                    }.riffetFont(.monoSmall)
+                    }.riffetFont(.caption).monospacedDigit()
                 }
             }
         }

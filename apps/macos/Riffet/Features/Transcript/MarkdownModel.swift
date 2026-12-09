@@ -58,8 +58,26 @@ enum FileLink {
     static func target(code: String) -> (path: String, line: Int?)? {
         let text = code.trimmingCharacters(in: .whitespaces)
         guard text.count <= 300, text.range(of: #"^[\w.@~/-]+(:\d+(?::\d+)?)?$"#, options: .regularExpression) != nil else { return nil }
-        guard text.contains("/") || text.contains(".") || text.range(of: #":\d+$"#, options: .regularExpression) != nil else { return nil }
-        return target(href: text)
+        guard let target = target(href: text), fileShaped(target.path) else { return nil }
+        return target
+    }
+
+    private static let extensionlessFiles: Set<String> = ["Makefile", "Dockerfile", "Containerfile", "Justfile", "Procfile", "Gemfile", "Rakefile", "Brewfile", "LICENSE", "NOTICE", "CODEOWNERS"]
+    private static let bareFileExtensions: Set<String> = [
+        "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json", "jsonl", "md", "mdx", "mdc", "css", "scss", "html", "vue", "svelte",
+        "yml", "yaml", "toml", "ini", "xml", "kt", "kts", "gradle", "swift", "m", "mm", "h", "c", "cc", "cpp", "hpp", "go", "rs", "py",
+        "rb", "java", "sh", "bash", "zsh", "sql", "txt", "csv", "lock", "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "proto",
+    ]
+
+    /// As the phones' `fileShaped` (`FileAccess.kt`): a slash, a dotfile, a known extension or a known bare
+    /// name. A dot alone is not enough: `Change.Updated` and `item.id` are code, not files.
+    private static func fileShaped(_ path: String) -> Bool {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        if extensionlessFiles.contains(name) { return true }
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex || name.count > 1 else { return false }
+        let ext = name[name.index(after: dot)...]
+        guard !ext.isEmpty, ext.count <= 10, ext.allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
+        return path.contains("/") || name.hasPrefix(".") || bareFileExtensions.contains(ext.lowercased())
     }
 }
 

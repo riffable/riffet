@@ -498,10 +498,10 @@ private struct NativeProfileEditor: View {
 
     @ViewBuilder private var launchFields: some View {
         Section {
-            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: executablePlaceholder, text: $executable, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if showsConfigDir { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
-            if sourceDirKind == "source" { RiffetField(label: String(localized: "DSH 源码目录", bundle: .riffet), prompt: "", text: $sourceDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
-            if sourceDirKind == "config" { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $sourceDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: executablePlaceholder, text: $executable).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if showsConfigDir { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            if sourceDirKind == "source" { RiffetField(label: String(localized: "DSH 源码目录", bundle: .riffet), prompt: "", text: $sourceDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            if sourceDirKind == "config" { RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $sourceDir).textInputAutocapitalization(.never).autocorrectionDisabled() }
             if showsAutoUpdate { Toggle("关闭自动更新", isOn: $autoUpdateOff).tint(palette.primary) }
         } footer: { Text("更换配置目录会切换账号与原生历史范围") }
     }
@@ -667,8 +667,8 @@ private struct NativeCursorGateway: View {
                     } footer: { Text("重启服务器上的 Riffet 后生效") } }
                     if launchOnly { Section {
                         DisclosureGroup("CLI 启动参数") {
-                            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: "", text: $executable, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            RiffetField(label: String(localized: "CLI 路径", bundle: .riffet), prompt: "", text: $executable).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            RiffetField(label: String(localized: "配置目录", bundle: .riffet), prompt: "", text: $configDir).textInputAutocapitalization(.never).autocorrectionDisabled()
                             Toggle("关闭自动更新", isOn: $autoUpdateOff).tint(palette.primary)
                         }
                     } header: { RiffetSectionTitle(String(localized: "高级启动配置", bundle: .riffet)) } }

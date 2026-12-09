@@ -126,7 +126,7 @@ private struct EditorCommandPage: View {
         RiffetEditPage(title: String(localized: "编辑器命令", bundle: .riffet), dirty: value != saved.trimmingCharacters(in: .whitespacesAndNewlines),
                        save: { error = await save(value); return error == nil }) {
             Section {
-                RiffetField(prompt: "cursor", text: $draft, mono: true)
+                RiffetField(prompt: "cursor", text: $draft)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
             } footer: { Text("在服务器电脑上打开文件时使用。") }
             RiffetNotice.section(.error, error)

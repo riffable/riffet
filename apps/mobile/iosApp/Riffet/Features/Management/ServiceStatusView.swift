@@ -295,7 +295,7 @@ private struct ServiceProcessDetail: View {
                     RiffetValueRow(label: String(localized: "内存", bundle: .riffet), value: bytes(process.rssBytes))
                     RiffetValueRow(label: String(localized: "已运行", bundle: .riffet), value: duration(process.elapsedSec))
                     if let title = process.sessionTitle { RiffetValueRow(label: String(localized: "会话", bundle: .riffet), value: title) }
-                    RiffetValueRow(label: String(localized: "命令", bundle: .riffet), value: process.command, mono: true)
+                    RiffetValueRow(label: String(localized: "命令", bundle: .riffet), value: process.command, mono: true, truncation: .head)
                 }
                 if process.canTerminate {
                     Section { RiffetActionRow("结束进程", destructive: true) { confirming = process } }

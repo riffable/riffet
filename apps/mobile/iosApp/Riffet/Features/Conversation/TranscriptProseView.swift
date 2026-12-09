@@ -54,6 +54,7 @@ final class TranscriptProseCell: UICollectionViewCell {
     }
     override func prepareForReuse() {
         super.prepareForReuse()
+        contentView.layer.removeAllAnimations(); contentView.alpha = 1; contentView.transform = .identity
         prose.prepareForReuse()
     }
 }
@@ -215,13 +216,22 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
             return view
         case let .bar(radius):
             let view = bars.popLast() ?? UIView()
-            view.layer.cornerRadius = radius
-            view.backgroundColor = environment.map { UIColor($0.values.palette.line) } ?? .separator
+            view.layer.cornerRadius = radius; view.layer.borderWidth = 0
+            view.backgroundColor = environment.map { UIColor($0.values.palette.lineStrong) } ?? .separator
+            view.isUserInteractionEnabled = false
+            return view
+        case let .dot(ring):
+            let view = bars.popLast() ?? UIView()
+            let color = environment.map { UIColor($0.values.palette.fg3) } ?? .secondaryLabel
+            view.layer.cornerRadius = piece.frame.width / 2
+            view.layer.borderWidth = ring ? 1.25 : 0
+            view.layer.borderColor = color.cgColor
+            view.backgroundColor = ring ? .clear : color
             view.isUserInteractionEnabled = false
             return view
         case .rule:
             let view = bars.popLast() ?? UIView()
-            view.layer.cornerRadius = 0
+            view.layer.cornerRadius = 0; view.layer.borderWidth = 0
             view.backgroundColor = environment.map { UIColor($0.values.palette.line) } ?? .separator
             view.isUserInteractionEnabled = false
             return view
@@ -488,18 +498,19 @@ final class TranscriptTextPieceView: UIView, ConversationFindMarking {
     }
 }
 
-/// A code block without a preview (`TranscriptProseCode`), as `ConversationCode` shows it: a title bar
-/// with the language and a copy button, the code in its own scroller (lines never wrap), and the line that
+/// A code block without a preview (`TranscriptProseCode`): the language in a quiet label line with a copy
+/// button, the code in its own sideways scroller (lines never wrap) whose cut edge fades, and the line that
 /// expands a long block. Only the part of the code in view is drawn.
 @MainActor
 final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
     private(set) var code: TranscriptProseCode?
     weak var owner: TranscriptProseView?
-    private let bar = UIView()
     private let title = UILabel()
     private let copy = UIButton(type: .system)
     private let scroll = UIScrollView()
     private let canvas = TranscriptCodeCanvas()
+    /// Over the right edge of a line that runs on past it.
+    private let fade = CAGradientLayer()
     private let divider = UIView()
     private let disclosure = UIButton(type: .system)
     private var copiedUntil: Date?
@@ -511,11 +522,14 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = RiffetMetrics.controlRadius
+        layer.cornerRadius = RiffetTranscript.codeRadius
         layer.cornerCurve = .continuous
         clipsToBounds = true
-        addSubview(bar); bar.addSubview(title); bar.addSubview(copy)
+        addSubview(title); addSubview(copy)
         addSubview(scroll); scroll.addSubview(canvas)
+        fade.startPoint = CGPoint(x: 0, y: 0.5); fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.locations = [0, 0.85]
+        layer.addSublayer(fade)
         addSubview(divider); addSubview(disclosure)
         title.adjustsFontForContentSizeCategory = true
         copy.addTarget(self, action: #selector(copied), for: .touchUpInside)
@@ -525,7 +539,7 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
         scroll.isDirectionalLockEnabled = true
         scroll.alwaysBounceVertical = false
         scroll.alwaysBounceHorizontal = false
-        scroll.showsHorizontalScrollIndicator = true
+        scroll.showsHorizontalScrollIndicator = false
         scroll.accessibilityIdentifier = "codeOutputScroll"
         scroll.addGestureRecognizer(press)
         canvas.isAccessibilityElement = true
@@ -538,11 +552,12 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
         if self.code?.key != code.key { scroll.contentOffset = .zero }
         self.code = code
         let muted = palette.map { UIColor($0.fg3) } ?? .secondaryLabel
-        backgroundColor = palette.map { UIColor($0.bgSubtle) }
-        bar.backgroundColor = palette.map { UIColor($0.press) }
+        let surface = palette.map { UIColor($0.bgSubtle) } ?? .secondarySystemBackground
+        backgroundColor = surface
+        fade.colors = [surface.withAlphaComponent(0).cgColor, surface.cgColor]
         divider.backgroundColor = palette.map { UIColor($0.line) } ?? .separator
-        let font = RiffetText.monoSmall.uiFont(compatibleWith: traitCollection)
-        title.attributedText = NSAttributedString(string: code.title, attributes: [.font: font, .foregroundColor: muted, .kern: code.cited ? 0 : 0.8])
+        let font = (code.cited ? RiffetText.monoMeta : RiffetText.meta).uiFont(compatibleWith: traitCollection)
+        title.attributedText = NSAttributedString(string: code.title, attributes: [.font: font, .foregroundColor: muted])
         title.lineBreakMode = code.cited ? .byTruncatingHead : .byTruncatingTail
         copy.tintColor = muted
         refreshCopy()
@@ -607,7 +622,7 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
         guard gesture.state == .began, let code else { return }
         let padding = TranscriptProse.codePadding
         // A little wider than the text, so the text view never wraps a line TextKit 1 just fitted.
-        let frame = CGRect(x: padding, y: padding, width: code.textSize.width + 4, height: code.textSize.height)
+        let frame = CGRect(x: padding, y: 0, width: code.textSize.width + 4, height: code.textSize.height)
         owner?.beginSelection(code.selectable, drawn: canvas, frame: frame, at: gesture.location(in: canvas))
     }
 
@@ -616,14 +631,16 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
         guard let code else { return }
         let width = bounds.width
         let header = TranscriptProse.codeHeader
-        bar.frame = CGRect(x: 0, y: 0, width: width, height: header)
         let side = RiffetMetrics.hitTarget
         copy.frame = CGRect(x: width - side, y: 0, width: side, height: header)
-        title.frame = CGRect(x: TranscriptProse.codePadding, y: 0, width: max(0, width - side - 8 - TranscriptProse.codePadding), height: header)
+        title.frame = CGRect(x: TranscriptProse.codePadding, y: 0, width: max(0, width - side - TranscriptProse.codePadding), height: header)
         scroll.frame = CGRect(x: 0, y: header, width: width, height: code.viewport)
         let padding = TranscriptProse.codePadding
-        let size = CGSize(width: code.textSize.width + padding * 2, height: code.textSize.height + padding * 2)
+        let size = CGSize(width: code.textSize.width + padding * 2, height: code.textSize.height + padding)
         if scroll.contentSize != size { scroll.contentSize = size }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        fade.frame = CGRect(x: width - RiffetTranscript.codeFade, y: scroll.frame.minY, width: RiffetTranscript.codeFade, height: scroll.frame.height)
+        CATransaction.commit()
         let hairline = 1 / max(1, traitCollection.displayScale)
         divider.frame = CGRect(x: 0, y: scroll.frame.maxY, width: width, height: hairline)
         disclosure.frame = CGRect(x: 0, y: divider.frame.maxY, width: width, height: TranscriptProse.codeDisclosure)
@@ -632,12 +649,22 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { placeCanvas() }
 
+    /// The fade shows only while some of a line is still past the right edge.
+    private func updateFade() {
+        let hidden = scroll.contentOffset.x >= scroll.contentSize.width - scroll.bounds.width - 1
+        guard fade.isHidden != hidden else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        fade.isHidden = hidden
+        CATransaction.commit()
+    }
+
     /// The canvas covers only the code in view and draws what lies under it: a long or wide block never
     /// backs a layer larger than its viewport.
     private func placeCanvas() {
         guard let code else { return }
+        updateFade()
         let padding = TranscriptProse.codePadding
-        let text = CGRect(origin: CGPoint(x: padding, y: padding), size: code.textSize)
+        let text = CGRect(origin: CGPoint(x: padding, y: 0), size: code.textSize)
         let shown = scroll.bounds.intersection(text)
         guard !shown.isNull, !shown.isEmpty else { canvas.frame = .zero; return }
         let scale = max(1, traitCollection.displayScale)
@@ -645,7 +672,7 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
                            width: (shown.width * scale).rounded(.up) / scale, height: (shown.height * scale).rounded(.up) / scale)
         guard canvas.frame != frame else { return }
         canvas.frame = frame
-        canvas.origin = CGPoint(x: frame.minX - padding, y: frame.minY - padding)
+        canvas.origin = CGPoint(x: frame.minX - padding, y: frame.minY)
         canvas.setNeedsDisplay()
     }
 }

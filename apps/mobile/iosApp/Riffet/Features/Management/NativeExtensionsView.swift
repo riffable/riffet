@@ -387,7 +387,7 @@ private struct NativeExtensionDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let reason = current.readOnlyReason { Text(reason).riffetFont(.caption) }
                     if let note = current.managementNote { Text(note).riffetFont(.caption) }
-                    if let path = current.sourcePath { Text(path).riffetFont(.monoSmall).textSelection(.enabled) }
+                    if let path = current.sourcePath { Text(path).riffetFont(.caption).textSelection(.enabled) }
                 }.foregroundStyle(palette.fg3)
             }
             if let detail {
@@ -400,7 +400,7 @@ private struct NativeExtensionDetail: View {
                                     SettingsIcon(symbol: "doc.text")
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text((file.path as NSString).lastPathComponent).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                        Text(file.path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
+                                        Text(file.path).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
                                         if let reason = file.reason { Text(reason).riffetFont(.caption).foregroundStyle(palette.fg3) }
                                     }
                                     Spacer(minLength: 8)
@@ -512,7 +512,7 @@ private struct NativeExtensionDocumentEditor: View {
     var body: some View {
         let notes = [current.reason, current.validationNote, current.applyEffect].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         VStack(alignment: .leading, spacing: 8) {
-            Text(current.path).riffetFont(.monoSmall).foregroundStyle(palette.fg3).textSelection(.enabled)
+            Text(current.path).riffetFont(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                 .padding(.horizontal, RiffetMetrics.pageInset).padding(.top, 8)
             TextEditor(text: $text).riffetFont(.mono).foregroundStyle(palette.fg).tint(palette.accent)
                 .scrollContentBackground(.hidden).disabled(!current.editable || busy)
@@ -588,11 +588,11 @@ private struct NativeExtensionCreate: View {
                 }
             } footer: {
                 if let target = targets.first(where: { $0.id == targetID }) {
-                    Text(target.directory).riffetFont(.monoSmall).foregroundStyle(palette.fg3).textSelection(.enabled)
+                    Text(target.directory).riffetFont(.caption).foregroundStyle(palette.fg3).textSelection(.enabled)
                 }
             }
             Section {
-                RiffetField(prompt: String(localized: "文件路径", bundle: .riffet), text: $path, mono: true).textInputAutocapitalization(.never).autocorrectionDisabled()
+                RiffetField(prompt: String(localized: "文件路径", bundle: .riffet), text: $path).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             Section {
                 TextEditor(text: $content).riffetFont(.mono).foregroundStyle(palette.fg).tint(palette.accent)

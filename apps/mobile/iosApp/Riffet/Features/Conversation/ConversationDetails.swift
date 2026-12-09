@@ -547,7 +547,7 @@ struct ConversationDetails: View {
                             Text(workspace.worktree == nil ? workspace.name : String(localized: "\(workspace.name)（Worktree）", bundle: .riffet))
                                 .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
                             Text([branch, tildePath(workspace.cwd)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                                .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                         }
                         Spacer(minLength: 0)
                     }

@@ -76,7 +76,7 @@ struct ProjectFilesView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(hit.text.trimmingCharacters(in: .whitespaces)).riffetFont(.mono).foregroundStyle(palette.fg).lineLimit(1)
-                            Text("\(hit.path):\(hit.line)").riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                            Text("\(hit.path):\(hit.line)").riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                         }
                     }
                 }

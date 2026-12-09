@@ -48,9 +48,10 @@ struct TranscriptProseStyle: @unchecked Sendable {
 
     @MainActor
     init(palette: Palette, codeTheme: RiffetCodeThemeValues, traits: UITraitCollection, origin: URL, viewportHeight: CGFloat) {
-        bodySize = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: traits)
-        text = palette.uiColor(\.fg); muted = palette.uiColor(\.fg3)
+        bodySize = UIFontMetrics(forTextStyle: .body).scaledValue(for: RiffetTranscript.proseSize, compatibleWith: traits)
+        text = palette.uiColor(\.fg); muted = palette.uiColor(\.fg2)
         link = palette.uiColor(\.accent); linkLine = palette.uiColor(\.lineStrong)
+        // Inline code: the code face one ink step under the prose, no fill (heti; Web 2026-11-14).
         code = palette.uiColor(\.fg2); codeMuted = palette.uiColor(\.fg3)
         marker = palette.uiColor(\.fg3); line = palette.uiColor(\.line)
         find = palette.warning.opacity(0.4)
@@ -59,9 +60,9 @@ struct TranscriptProseStyle: @unchecked Sendable {
         dark = traits.userInterfaceStyle == .dark
         scale = max(1, traits.displayScale)
         self.viewportHeight = viewportHeight
-        codeLineHeight = UIFontMetrics(forTextStyle: .body).scaledValue(for: 20, compatibleWith: traits)
+        codeLineHeight = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: RiffetTranscript.codeLine, compatibleWith: traits)
         diagramWidth = ConversationCodePreview.pictureWidth
-        codeFont = RiffetText.mono.uiFont(compatibleWith: traits)
+        codeFont = RiffetMono.uiFont(size: UIFontMetrics(forTextStyle: .footnote).scaledValue(for: RiffetTranscript.codeSize, compatibleWith: traits))
         codeItalicFont = codeFont.fontDescriptor.withSymbolicTraits(.traitItalic).map { UIFont(descriptor: $0, size: 0) } ?? codeFont
         codeText = palette.uiColor(\.fg)
         commentItalic = (dark ? codeTheme.dark : codeTheme.light).commentItalic
@@ -93,8 +94,6 @@ struct TranscriptProseContent {
     /// Still streaming: parsed without filling the shared Markdown cache with versions about to change.
     let live: Bool
     let footer: TranscriptProseFooter?
-    /// Under an open tool run's hairline (`ConversationEntryView.nestedRow`).
-    let nested: Bool
     let top: CGFloat
     let highlight: ConversationFindHighlight?
 }
@@ -153,7 +152,8 @@ final class TranscriptProseCode: @unchecked Sendable {
         selectable = text; self.disclosure = disclosure
         layout = TextLayout(text, width: 0, wraps: false)
         textSize = CGSize(width: max(1, layout.size.width), height: max(1, layout.size.height))
-        self.viewport = viewport(textSize.height + TranscriptProse.codePadding * 2)
+        // The label line sits above the code, so only the bottom carries the inset.
+        self.viewport = viewport(textSize.height + TranscriptProse.codePadding)
     }
     func height(scale: CGFloat) -> CGFloat {
         TranscriptProse.codeHeader + viewport + (disclosure == .none ? 0 : TranscriptProse.codeDisclosure + 1 / scale)
@@ -210,10 +210,12 @@ final class TranscriptProseLayout: @unchecked Sendable {
     struct Piece {
         enum Kind {
             case text(TranscriptProseText)
-            /// A list item's number or bullet.
+            /// A list item's number.
             case marker(TextLayout)
+            /// A list item's bullet: a dot, a ring in a nested list.
+            case dot(ring: Bool)
             case checkbox(Bool)
-            /// A quote's bar, a rule, a tool run's hairline.
+            /// A quote's bar.
             case bar(radius: CGFloat)
             case rule
             case block(TranscriptProseBlock)
@@ -274,55 +276,62 @@ enum TranscriptProse {
     /// Laid-out code blocks, the same way.
     private static let codes: NSCache<NSString, TranscriptProseCode> = CacheRegistry.cache("transcript.prose.codes", bytes: CacheRegistry.Budget.proseLayouts / 4)
 
-    // The measures of `ConversationMarkdown` and `ConversationTimelineItem`, which this reproduces.
+    // The transcript's measures (`RiffetTranscript`, DECISIONS 2026-12-09).
     /// Around the row (`transcriptRows`' padding).
-    static let rowInset: CGFloat = 18
-    /// Between blocks: a paragraph break reads as one and a half 26 pt lines (the web's `.md`).
-    static let blockGap: CGFloat = 14
-    /// Between list items; a second block in an item; a nested list.
-    static let itemGap: CGFloat = 6
-    static let itemBlockGap: CGFloat = 10
-    static let nestedListGap: CGFloat = 4
-    static let markerMinWidth: CGFloat = 14
+    static let rowInset = RiffetTranscript.inset
+    /// Between list items, a second block in an item, a nested list.
+    static let itemGap = RiffetTranscript.listItemGap
+    static let itemBlockGap = RiffetTranscript.paragraphGap
+    static let nestedListGap = RiffetTranscript.listItemGap
+    /// A list's text starts [listIndent] in; its bullet ends [markerGap] before the text.
     static let markerGap: CGFloat = 8
-    static let quoteBar: CGFloat = 3
-    static let quoteGap: CGFloat = 10
-    static let headingTop: CGFloat = 8
+    static let quoteBar = RiffetTranscript.quoteBar
+    static let quoteGap = RiffetTranscript.quoteIndent
     /// Between the reply and its menu; the menu's target.
     static let footerGap: CGFloat = 8
     static let footerHeight: CGFloat = 32
-    /// A tool run's hairline (`ConversationEntryView.nestedRow`): 7 in, content 24 in.
-    static let nestedIndent: CGFloat = 24
-    static let nestedLine: CGFloat = 7
-    /// A code block's title bar, the inset of its code, and its expand line (`ConversationCode`).
-    static let codeHeader: CGFloat = 36
-    static let codePadding: CGFloat = 12
+    /// A code block's label line, the inset of its code, and its expand line.
+    static let codeHeader = RiffetTranscript.codeLabel
+    static let codePadding = RiffetTranscript.codePadding
     static let codeDisclosure: CGFloat = 44
+
+    /// How a block sits among its neighbours: text keeps the paragraph gap, a heading has room above and
+    /// little below, and a block (code, a table, a picture) one block gap on both sides.
+    enum Flow { case text, heading, block }
+    static func gap(_ above: Flow?, _ below: Flow) -> CGFloat {
+        guard let above else { return 0 }
+        if below == .heading { return RiffetTranscript.headingTop }
+        if above == .heading { return RiffetTranscript.headingBottom }
+        if above == .block || below == .block { return RiffetTranscript.blockGap }
+        return RiffetTranscript.paragraphGap
+    }
+    static func flow(_ block: MarkdownBlock) -> Flow {
+        switch block {
+        case .heading: .heading
+        case .code, .table: .block
+        default: .text
+        }
+    }
 
     /// Lays out `content` at `width` (the reading column). Pure apart from the caches it reads, so it runs
     /// on the layout queue; the main thread calls it only for a row it must show at once.
     static func layout(_ content: TranscriptProseContent, width: CGFloat, style: TranscriptProseStyle) -> TranscriptProseLayout {
         var builder = Builder(style: style, width: width, highlight: content.highlight)
-        let x = rowInset + (content.nested ? nestedIndent : 0)
-        let columnWidth = max(1, width - rowInset * 2 - (content.nested ? nestedIndent : 0))
+        let x = rowInset
+        let columnWidth = max(1, width - rowInset * 2)
         var y = content.top
         if !content.source.isEmpty {
             let segments = MarkdownModel.segments(content.source, live: content.live)
             builder.findOffsets = findOffsets(segments, highlight: content.highlight)
-            var first = true
+            var above: Flow?
             for (index, segment) in segments.enumerated() {
-                if !first { y += blockGap }
-                first = false
-                y = builder.segment(segment, path: "segment.\(index)", stateID: content.stateID, x: x, y: y, width: columnWidth)
+                (y, above) = builder.segment(segment, path: "segment.\(index)", stateID: content.stateID, x: x, y: y, width: columnWidth, above: above)
             }
         }
         if let footer = content.footer {
             if !content.source.isEmpty { y += footerGap }
             builder.pieces.append(.init(frame: CGRect(x: x, y: y, width: columnWidth, height: footerHeight), kind: .footer(footer)))
             y += footerHeight
-        }
-        if content.nested {
-            builder.pieces.insert(.init(frame: CGRect(x: rowInset + nestedLine, y: content.top, width: 1, height: max(0, y - content.top)), kind: .bar(radius: 0)), at: 0)
         }
         return TranscriptProseLayout(width: width, styleKey: style.key, pieces: builder.pieces, height: ceil(y * style.scale) / style.scale,
                                      pendingFormulas: Array(builder.pending), pendingHighlights: Array(builder.highlights),
@@ -373,41 +382,42 @@ enum TranscriptProse {
         var pieces: [TranscriptProseLayout.Piece] = []
         var pending: Set<ConversationInlineMathRequest> = []
         var highlights: Set<TranscriptProseHighlightRequest> = []
+        /// How many lists enclose the block being laid out: a nested list's bullets are rings.
+        var depth = 0
 
         init(style: TranscriptProseStyle, width: CGFloat, highlight: ConversationFindHighlight?) {
             self.style = style; self.width = width; self.highlight = highlight
         }
 
-        /// Lays out a segment with its top at `y`; returns its bottom.
-        mutating func segment(_ segment: MarkdownSegmentModel, path: String, stateID: String, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        /// Lays out a segment below the block `above`; returns its bottom and the flow of its last block.
+        mutating func segment(_ segment: MarkdownSegmentModel, path: String, stateID: String, x: CGFloat, y: CGFloat, width: CGFloat, above: Flow?) -> (CGFloat, Flow?) {
+            let top = y + TranscriptProse.gap(above, .block)
             switch segment {
-            case let .blocks(parts): return self.parts(parts, path: path + ".blocks", stateID: stateID, x: x, y: y, width: width, muted: false)
-            case let .math(tex): return hosted(.init(key: stateID + "." + path, kind: .math(tex)), estimate: 56, x: x, y: y, width: width)
+            case let .blocks(parts): return self.parts(parts, path: path + ".blocks", stateID: stateID, x: x, y: y, width: width, muted: false, above: above)
+            case let .math(tex): return (hosted(.init(key: stateID + "." + path, kind: .math(tex)), estimate: 56, x: x, y: top, width: width), .block)
             case let .image(alt, src):
-                return hosted(.init(key: stateID + "." + path, kind: .image(alt: alt, src: src)), estimate: min(ConversationImageFrame.boxHeight, width * 0.75), x: x, y: y, width: width)
+                return (hosted(.init(key: stateID + "." + path, kind: .image(alt: alt, src: src)), estimate: min(ConversationImageFrame.boxHeight, width * 0.75), x: x, y: top, width: width), .block)
             case let .visualization(path: file, title, _):
-                return hosted(.init(key: stateID + "." + path, kind: .visualization(path: file, title: title)), estimate: 48, x: x, y: y, width: width)
+                return (hosted(.init(key: stateID + "." + path, kind: .visualization(path: file, title: title)), estimate: 48, x: x, y: top, width: width), .block)
             }
         }
 
-        mutating func parts(_ parts: [MarkdownPart], path: String, stateID: String, x: CGFloat, y: CGFloat, width: CGFloat, muted: Bool) -> CGFloat {
+        mutating func parts(_ parts: [MarkdownPart], path: String, stateID: String, x: CGFloat, y: CGFloat, width: CGFloat, muted: Bool, above: Flow? = nil) -> (CGFloat, Flow?) {
             var y = y
-            var first = true
+            var above = above
+            func place(_ block: MarkdownBlock, _ path: String, _ builder: inout Builder) {
+                let flow = TranscriptProse.flow(block)
+                y = builder.block(block, path: path, stateID: stateID, x: x, y: y + TranscriptProse.gap(above, flow), width: width, muted: muted)
+                above = flow
+            }
             for (partIndex, part) in parts.enumerated() {
                 switch part {
                 case let .prose(run):
-                    for (blockIndex, block) in run.blocks.enumerated() {
-                        if !first { y += TranscriptProse.blockGap }
-                        first = false
-                        y = self.block(block, path: path + ".part.\(partIndex).prose.\(blockIndex)", stateID: stateID, x: x, y: y, width: width, muted: muted)
-                    }
-                case let .block(block):
-                    if !first { y += TranscriptProse.blockGap }
-                    first = false
-                    y = self.block(block, path: path + ".part.\(partIndex).block", stateID: stateID, x: x, y: y, width: width, muted: muted)
+                    for (blockIndex, block) in run.blocks.enumerated() { place(block, path + ".part.\(partIndex).prose.\(blockIndex)", &self) }
+                case let .block(block): place(block, path + ".part.\(partIndex).block", &self)
                 }
             }
-            return y
+            return (y, above)
         }
 
         mutating func block(_ block: MarkdownBlock, path: String, stateID: String, x: CGFloat, y: CGFloat, width: CGFloat, muted: Bool) -> CGFloat {
@@ -415,9 +425,10 @@ enum TranscriptProse {
             case let .paragraph(text):
                 return self.text(text, path: path, size: style.bodySize, bold: false, leading: ConversationProse.bodyLeading, muted: muted, heading: false, x: x, y: y, width: width)
             case let .heading(level, text):
-                // Title 2, title 3 and headline over the body's 16 (`ConversationInlineText.fontSize`).
-                let base: Double = level < 2 ? 21 : level == 2 ? 19 : 17
-                return self.text(text, path: path, size: style.bodySize * base / 16, bold: true, leading: ConversationProse.headingLeading, muted: muted, heading: true, x: x, y: y + TranscriptProse.headingTop, width: width)
+                // Levels 1–2 a step over the body, the rest at its size; all on the body's line.
+                let size = level <= 2 ? style.bodySize * Double(RiffetTranscript.headingSize / RiffetTranscript.proseSize) : style.bodySize
+                let line = (style.bodySize * ConversationProse.bodyLeading).rounded()
+                return self.text(text, path: path, size: size, bold: true, leading: line / size, muted: muted, heading: true, x: x, y: y, width: width)
             case let .code(language, text):
                 if ["math", "latex", "tex"].contains(language?.lowercased() ?? "") {
                     return hosted(.init(key: stateID + "." + path, kind: .math(text)), estimate: 56, x: x, y: y, width: width)
@@ -430,30 +441,37 @@ enum TranscriptProse {
             case let .quote(parts):
                 let inner = x + TranscriptProse.quoteBar + TranscriptProse.quoteGap
                 let barIndex = pieces.count
-                let bottom = self.parts(parts, path: path + ".quote", stateID: stateID, x: inner, y: y, width: max(1, width - (inner - x)), muted: true)
-                pieces.insert(.init(frame: CGRect(x: x, y: y, width: TranscriptProse.quoteBar, height: max(0, bottom - y)), kind: .bar(radius: 2)), at: barIndex)
+                let (bottom, _) = self.parts(parts, path: path + ".quote", stateID: stateID, x: inner, y: y, width: max(1, width - (inner - x)), muted: true)
+                pieces.insert(.init(frame: CGRect(x: x, y: y, width: TranscriptProse.quoteBar, height: max(0, bottom - y)), kind: .bar(radius: 0)), at: barIndex)
                 return bottom
             case let .list(ordered, start, items):
                 var y = y
                 let lineBox = (style.bodySize * ConversationProse.bodyLeading).rounded()
+                let indent = RiffetTranscript.listIndent, gap = TranscriptProse.markerGap
                 for (index, item) in items.enumerated() {
                     if index > 0 { y += TranscriptProse.itemGap }
-                    // The marker fills the first line's box, so it centres on that line's text.
+                    // The marker ends [markerGap] before the text and centres on its first line.
                     let markerWidth: CGFloat
                     if let check = item.checkbox {
-                        markerWidth = max(TranscriptProse.markerMinWidth, ceil(style.bodySize * 1.1))
-                        pieces.append(.init(frame: CGRect(x: x, y: y, width: markerWidth, height: lineBox), kind: .checkbox(check)))
-                    } else {
-                        let marker = TextLayout(NSAttributedString(string: ordered ? "\(start + index)." : "•", attributes: [.font: style.markerFont, .foregroundColor: style.marker]), width: 1_000, wraps: false)
-                        markerWidth = max(TranscriptProse.markerMinWidth, marker.size.width)
+                        markerWidth = ceil(style.bodySize * 1.1)
+                        pieces.append(.init(frame: CGRect(x: x + max(0, indent - gap - markerWidth), y: y, width: markerWidth, height: lineBox), kind: .checkbox(check)))
+                    } else if ordered {
+                        let marker = TextLayout(NSAttributedString(string: "\(start + index).", attributes: [.font: style.markerFont, .foregroundColor: style.marker]), width: 1_000, wraps: false)
+                        markerWidth = marker.size.width
                         let top = y + max(0, (lineBox - marker.size.height) / 2)
-                        pieces.append(.init(frame: CGRect(x: x + markerWidth - marker.size.width, y: top, width: marker.size.width, height: marker.size.height), kind: .marker(marker)))
+                        pieces.append(.init(frame: CGRect(x: x + max(0, indent - gap - markerWidth), y: top, width: marker.size.width, height: marker.size.height), kind: .marker(marker)))
+                    } else {
+                        let dot = RiffetTranscript.listDot
+                        markerWidth = dot
+                        pieces.append(.init(frame: CGRect(x: x + indent - gap - dot, y: y + (lineBox - dot) / 2, width: dot, height: dot), kind: .dot(ring: depth > 0)))
                     }
-                    let inner = x + markerWidth + TranscriptProse.markerGap
+                    let inner = x + max(indent, markerWidth + gap)
                     var bottom = y
                     for (blockIndex, block) in item.blocks.enumerated() {
                         let top = blockIndex == 0 ? y : bottom + (block.isList ? TranscriptProse.nestedListGap : TranscriptProse.itemBlockGap)
+                        depth += 1
                         bottom = self.block(block, path: path + ".list.\(index).block.\(blockIndex)", stateID: stateID, x: inner, y: top, width: max(1, width - (inner - x)), muted: muted)
+                        depth -= 1
                     }
                     y = max(bottom, y + lineBox)
                 }
@@ -484,7 +502,7 @@ enum TranscriptProse {
                 piece = cached
             } else {
                 let colors = ConversationParagraph.Colors(text: muted ? style.muted : style.text, link: style.link, linkLine: style.linkLine, code: muted ? style.codeMuted : style.code)
-                let attributed = ConversationFormulaText.attributed(marked, images: images, fontSize: size, bold: bold, colors: colors, lineHeight: (size * leading).rounded(), maximumWidth: width)
+                let attributed = ConversationFormulaText.attributed(marked, images: images, fontSize: size, heading: heading, colors: colors, lineHeight: (size * leading).rounded(), maximumWidth: width)
                 piece = TranscriptProseText(layout: TextLayout(Self.drawable(attributed), width: width), selectable: attributed, heading: heading)
                 TranscriptProse.texts.setObject(piece, forKey: key as NSString, cost: max(1, attributed.length * 64))
             }
@@ -518,7 +536,7 @@ enum TranscriptProse {
             if let cached = TranscriptProse.codes.object(forKey: cacheKey as NSString) {
                 piece = cached
             } else {
-                let title = cited.map { "\($0.path) · L\($0.start)–\($0.end)" } ?? (language?.isEmpty == false ? language! : "text").uppercased()
+                let title = cited.map { "\($0.path) · L\($0.start)–\($0.end)" } ?? ConversationCodeLanguage.label(language)
                 let disclosure: TranscriptProseCode.Disclosure = presentation.isTruncated ? .expand(lines: presentation.totalLines)
                     : presentation.canCollapse ? .collapse : .none
                 let style = style
@@ -535,9 +553,12 @@ enum TranscriptProse {
 
         /// The code's text with the highlighter's tokens, as `ConversationSyntax.Result.attributed` colours them.
         static func code(_ text: String, runs: [ConversationSyntax.Run]?, style: TranscriptProseStyle) -> NSAttributedString {
+            // Every line exactly the code line, the glyphs centred in it.
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = 3
-            let base: [NSAttributedString.Key: Any] = [.font: style.codeFont, .foregroundColor: style.codeText, .paragraphStyle: paragraph]
+            paragraph.minimumLineHeight = style.codeLineHeight
+            paragraph.maximumLineHeight = style.codeLineHeight
+            let centre = max(0, (style.codeLineHeight - style.codeFont.lineHeight) / 2)
+            let base: [NSAttributedString.Key: Any] = [.font: style.codeFont, .foregroundColor: style.codeText, .paragraphStyle: paragraph, .baselineOffset: centre]
             guard let runs else { return NSAttributedString(string: text, attributes: base) }
             let result = NSMutableAttributedString()
             for run in runs {
@@ -561,7 +582,7 @@ enum TranscriptProse {
         /// capped as `ConversationCodeViewport` caps it, and the expand line of a longer block. A diagram or
         /// page shows its picture, at the size it was last drawn.
         func codeEstimate(language: String?, text: String, width: CGFloat) -> CGFloat {
-            let header: CGFloat = 36
+            let header = TranscriptProse.codeHeader
             let lowered = language?.lowercased()
             if ConversationDiagramRequest.supports(lowered) {
                 let request = ConversationDiagramRequest(origin: style.origin, source: text, language: lowered ?? "mermaid", dark: style.dark, width: style.diagramWidth)
@@ -572,7 +593,7 @@ enum TranscriptProse {
             }
             var lines = 1
             for byte in text.utf8 where byte == 10 { lines += 1 }
-            let content = CGFloat(min(lines, ConversationCodePresentation.previewLines)) * style.codeLineHeight + 24
+            let content = CGFloat(min(lines, ConversationCodePresentation.previewLines)) * style.codeLineHeight + TranscriptProse.codePadding
             let viewport = ConversationCodeViewport<EmptyView>.height(available: style.viewportHeight, content: content, maximum: RiffetMetrics.codeBlockMaxHeight)
             return header + viewport + (lines > ConversationCodePresentation.previewLines ? 45 : 0)
         }

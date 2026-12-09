@@ -603,7 +603,7 @@ struct ConversationView: View {
         // native once rather than compared slowly for every entry.
         let speeds = (presentation?.speeds ?? [:]).reduce(into: [String: SpeedTag]()) { $0[ConversationRenderPlan.nativeKey($1.key)] = $1.value }
         let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: effectiveProcessExpansion(), focusedRow: focusedRow,
-                                                     scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom, disclosureState: disclosureState, root: workbench.projectRoot(session.projectId))
+                                                     root: workbench.projectRoot(session.projectId))
         var result: [ConversationTranscriptList.Row] = []
         let find = findHighlight
         // A row whose revision and spacing are unchanged keeps the view built for it last pass: the list
@@ -731,16 +731,16 @@ struct ConversationView: View {
             let active = single.footer == .held
             let footer = single.footer == .shown && !active ? TranscriptProseFooter(text: assistant.text) : nil
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: active, footer: footer,
-                                          nested: false, top: entry.topSpacing, highlight: highlight)
-        case let .item(item, process, nested):
+                                          top: entry.topSpacing, highlight: highlight)
+        case let .item(item, process):
             guard let assistant = item as? TimelineItemAssistant else { return nil }
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: process.turnActive, footer: nil,
-                                          nested: nested, top: entry.topSpacing, highlight: highlight)
+                                          top: entry.topSpacing, highlight: highlight)
         case let .footer(process):
             guard let answer = process.answerText else { return nil }
             let parts = [ServerTime.date(process.endedAt)?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale)), speed?.label].compactMap { $0 }
             return TranscriptProseContent(source: "", stateID: entry.id, live: false, footer: TranscriptProseFooter(text: answer, time: parts.isEmpty ? nil : parts.joined(separator: " · ")),
-                                          nested: false, top: entry.topSpacing, highlight: nil)
+                                          top: entry.topSpacing, highlight: nil)
         default:
             return nil
         }
@@ -804,9 +804,8 @@ struct ConversationView: View {
         let processes = rows.compactMap { $0 as? TimelineRowProcess }
         let stopped = heldProcesses.subtracting(processes.filter { !$0.canAutoFold }.map(\.key))
         guard !stopped.isEmpty else { return expanded }
-        let scope = workbench.baseURL.absoluteString + "|" + sessionID
         for process in processes where stopped.contains(process.key) {
-            if disclosureState.hasOpenDetail(in: process, scope: scope) && expanded[process.key] != false {
+            if disclosureState.hasOpenDetail(in: process) && expanded[process.key] != false {
                 expanded[process.key] = true
             }
         }
@@ -815,7 +814,6 @@ struct ConversationView: View {
 
     private func updateProcessExpansion() {
         let processes = rows.compactMap { $0 as? TimelineRowProcess }
-        let scope = workbench.baseURL.absoluteString + "|" + sessionID
         let held = Set(processes.filter { !$0.canAutoFold }.map(\.key))
         if !processExpansion.isEmpty {
             let keys = Set(processes.map(\.key))
@@ -824,7 +822,7 @@ struct ConversationView: View {
         let stopped = heldProcesses.subtracting(held)
         for process in stopped.isEmpty ? [] : processes {
             if stopped.contains(process.key), processExpansion[process.key] == nil {
-                if disclosureState.hasOpenDetail(in: process, scope: scope) {
+                if disclosureState.hasOpenDetail(in: process) {
                     processExpansion[process.key] = true
                 }
             }

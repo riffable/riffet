@@ -181,7 +181,7 @@ struct ComposerMenuDock: View {
             }
         case let .command(item):
             VStack(alignment: .leading, spacing: 2) {
-                Text("/" + item.name).riffetFont(.mono).foregroundStyle(palette.fg).lineLimit(1)
+                Text("/" + item.name).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
                 if let detail = item.description_ { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
             }
         case let .file(file):

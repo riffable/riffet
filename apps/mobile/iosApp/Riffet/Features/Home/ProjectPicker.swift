@@ -343,7 +343,7 @@ struct RemoteDirectoryPicker: View {
                 }
             }
             Section {
-                RiffetField(prompt: String(localized: "Mac 上的目录", bundle: .riffet), text: $path, mono: true)
+                RiffetField(prompt: String(localized: "Mac 上的目录", bundle: .riffet), text: $path)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                     .onSubmit { Task { await load(path) } }
             }

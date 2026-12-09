@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "全部 %lld 行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All %lld lines"
+          }
+        }
+      }
+    },
     "刚刚" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Just now" } }
@@ -29,6 +39,16 @@
     "%@前" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ ago" } }
+      }
+    },
+    "复制输出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy output"
+          }
+        }
       }
     },
     "最近" : {

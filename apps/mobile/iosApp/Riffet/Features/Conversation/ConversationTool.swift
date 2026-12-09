@@ -49,7 +49,7 @@ struct ConversationTool: View {
     }
     var body: some View {
         let tool = presentation
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             if let activity = currentToolActivity(item: item) {
                 TimelineView(.periodic(from: .now, by: activity.status.active ? 1 : 3600)) { context in
                     let view = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: Int64(context.date.timeIntervalSince1970 * 1000))
@@ -58,12 +58,21 @@ struct ConversationTool: View {
             } else {
                 header(tool)
             }
-            // Details sit under the title, past the 16pt icon slot, and fade in as the row opens.
-            if !tool.opensSubagent && isExpanded { details(tool).padding(.leading, 24).padding(.bottom, 6).transition(.asymmetric(insertion: .opacity.animation(RiffetMotion.release), removal: .identity)) }
+            // One surface under the row, the transcript's full width; it unfolds with the row's height.
+            if !tool.opensSubagent && opens(tool) {
+                TranscriptReveal(open: isExpanded) {
+                    details(tool).padding(.bottom, RiffetTranscript.detailBelow - (RiffetTranscript.rowPitch - RiffetTranscript.rowLine) / 2)
+                }
+            }
             ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in
                 ConversationToolImage(image: image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId)
+                    .padding(.bottom, RiffetTranscript.detailAbove)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
+    }
+    /// Something to open: details, or a background task's state.
+    private func opens(_ tool: ToolPresentation) -> Bool {
+        tool.hasDetails || currentToolActivity(item: item)?.kind == .backgroundTask
     }
     private func header(_ tool: ToolPresentation, activityState: ActivityView? = nil) -> some View {
         let activity = currentToolActivity(item: item)
@@ -85,13 +94,16 @@ struct ConversationTool: View {
                     .accessibilityIdentifier("tool.\(tool.id)")
                 } else {
                     NavigationLink { route.page(workbench: workbench) } label: { ConversationToolHeader(tool: tool, activityStats: stats) }
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("tool.\(tool.id)")
                 }
             } else {
+                let opens = opens(tool)
                 Button { readAction(); isExpanded.toggle() } label: {
-                    ConversationToolHeader(tool: tool, chevronExpanded: isExpanded, activityStats: stats)
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityValue(isExpanded ? "已展开" : "已折叠").accessibilityIdentifier("tool.\(tool.id)")
+                    ConversationToolHeader(tool: tool, expanded: opens && isExpanded, activityStats: stats)
+                }.buttonStyle(.plain).disabled(!opens)
+                    .accessibilityValue(opens ? (isExpanded ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)) : "")
+                    .accessibilityIdentifier("tool.\(tool.id)")
             }
             if let activity = currentToolActivity(item: item), activityState?.canStop == true {
                 ConversationActivityStopButton(workbench: workbench, task: activity)
@@ -103,6 +115,8 @@ struct ConversationTool: View {
     }
 }
 
+/// What a call did, on one surface: the command with its output, the file it read, the change it made. The
+/// title is not repeated; an edit's success message is left out, its error kept.
 private struct ConversationToolDetails: View {
     let item: TimelineItemTool
     let tool: ToolPresentation
@@ -110,45 +124,108 @@ private struct ConversationToolDetails: View {
     let projectID: String
     var imagesAlreadyShown = false
     @Environment(\.palette) private var palette
+    private var side: CGFloat { RiffetTranscript.detailSide }
+    private var changes: Bool { tool.blocks.contains { if case .diff = onEnum(of: $0) { true } else { false } } }
+    /// A diff runs to the surface's bottom edge; everything else keeps the surface's inset.
+    private var endsWithDiff: Bool { tool.blocks.last.map { if case .diff = onEnum(of: $0) { true } else { false } } ?? false }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: RiffetTranscript.detailTop) {
             if let activity = currentToolActivity(item: item), activity.kind == .backgroundTask {
-                if activity.status.active {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let stats = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: Int64(context.date.timeIntervalSince1970 * 1000)).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
-                    }
-                } else if let stats = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: 0).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
-                if let date = ServerTime.date(activity.endedAt ?? activity.startedAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))).riffetFont(.caption).foregroundStyle(palette.fg4) }
+                Group {
+                    if activity.status.active {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            if let stats = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: Int64(context.date.timeIntervalSince1970 * 1000)).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
+                        }
+                    } else if let stats = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: 0).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
+                    if let date = ServerTime.date(activity.endedAt ?? activity.startedAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))).riffetFont(.caption).foregroundStyle(palette.fg4) }
+                }.padding(.horizontal, side)
             }
-            // The full title in the code face; a command title is already the shell block below.
-            if !(tool.isCommand && tool.command != nil) {
-                ConversationCodeViewport(maximumHeight: 180, estimatedHeight: 44, memoKey: "tool.\(tool.id).summary") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(tool.title).riffetFont(.monoSmall).foregroundStyle(palette.fg).frame(maxWidth: .infinity, alignment: .leading)
-                        if let detail = tool.detail { Text(detail).riffetFont(.monoSmall).foregroundStyle(palette.fg4).frame(maxWidth: .infinity, alignment: .leading) }
-                    }.fixedSize(horizontal: false, vertical: true).padding(12).textSelection(.enabled)
-                }
-                .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityIdentifier("toolSummary.\(tool.id)")
-            }
-            if let command = tool.command { ConversationCode(text: command, language: "shell", output: true, stateID: "tool.\(tool.id).command") }
+            if let command = tool.command { shell(command) }
             ForEach(Array(tool.locations.enumerated()), id: \.offset) { _, location in
-                NavigationLink { ConversationFilePage(workbench: workbench, projectID: projectID, path: location.path, targetLine: location.line.map { Int($0.int64Value) }) } label: { Label(location.path + (location.line.map { ":\($0)" } ?? ""), systemImage: "doc.text").riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+                ToolPathLink(workbench: workbench, projectID: projectID, path: location.path, line: location.line.map { Int($0.int64Value) }).padding(.horizontal, side)
             }
             ForEach(Array(tool.blocks.enumerated()), id: \.offset) { blockIndex, block in
                 switch onEnum(of: block) {
-                case let .text(text): ConversationCode(text: text.text, language: "output", output: true, stateID: "tool.\(tool.id).block.\(blockIndex).text").accessibilityIdentifier("toolOutput.\(tool.id).\(blockIndex)")
-                case let .questionAnswer(answer): VStack(alignment: .leading, spacing: 6) { if let question = answer.question { Text(question).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3) }; Text(answer.answers.isEmpty ? String(localized: "已跳过", bundle: .riffet) : answer.answers.joined(separator: String(localized: "、", bundle: .riffet))).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2) }.frame(maxWidth: .infinity, alignment: .leading)
-                case let .diff(diff): ConversationToolDiff(diff: diff, workbench: workbench, projectID: projectID, stateID: "tool.\(tool.id).block.\(blockIndex).diff").accessibilityIdentifier("toolDiff.\(tool.id).\(blockIndex)")
-                case let .terminal(terminal): NavigationLink { TerminalPage(workbench: workbench, projectID: projectID, terminalID: terminal.terminalId) } label: { Label("打开终端输出", systemImage: "terminal").riffetFont(.caption).foregroundStyle(palette.fg3) }
+                case let .text(text):
+                    // An edit's "updated" message says nothing the diff does not; an error does.
+                    if !changes || tool.failed {
+                        output(text.text, index: blockIndex).accessibilityIdentifier("toolOutput.\(tool.id).\(blockIndex)")
+                    }
+                case let .questionAnswer(answer):
+                    VStack(alignment: .leading, spacing: RiffetTranscript.listItemGap) {
+                        if let question = answer.question { Text(question).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3) }
+                        Text(answer.answers.isEmpty ? String(localized: "已跳过", bundle: .riffet) : answer.answers.joined(separator: String(localized: "、", bundle: .riffet))).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, side)
+                case let .diff(diff):
+                    ConversationToolDiff(diff: diff, workbench: workbench, projectID: projectID, stateID: "tool.\(tool.id).block.\(blockIndex).diff").accessibilityIdentifier("toolDiff.\(tool.id).\(blockIndex)")
+                case let .terminal(terminal):
+                    NavigationLink { TerminalPage(workbench: workbench, projectID: projectID, terminalID: terminal.terminalId) } label: { Label("打开终端输出", systemImage: "terminal").riffetFont(.caption).foregroundStyle(palette.fg2) }
+                        .padding(.horizontal, side)
                 case let .image(image):
                     if !imagesAlreadyShown {
-                        ConversationToolImage(image: image.image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId)
+                        ConversationToolImage(image: image.image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId).padding(.horizontal, side)
                     }
                 }
             }
-            if !tool.hasDetails { Text("没有更多详情").riffetFont(.caption).foregroundStyle(palette.fg4) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            if !tool.hasDetails && currentToolActivity(item: item)?.kind != .backgroundTask {
+                Text("没有更多详情").riffetFont(.caption).foregroundStyle(palette.fg4).padding(.horizontal, side)
+            }
+        }
+        .padding(.top, RiffetTranscript.detailTop)
+        .padding(.bottom, endsWithDiff ? RiffetTranscript.detailBottom / 2 : RiffetTranscript.detailBottom)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetTranscript.detailRadius, style: .continuous))
+    }
+
+    /// `$` and the command, wrapped under itself, with a copy button.
+    private func shell(_ command: String) -> some View {
+        let lines = command.components(separatedBy: "\n").enumerated().map { index, line in
+            ToolMonoLine(gutter: index == 0 ? "$" : "", gap: 1, hang: 0, text: line, color: palette.uiColor(\.fg))
+        }
+        return ToolMonoText(lines: lines, key: command, insets: UIEdgeInsets(top: 0, left: side, bottom: 0, right: RiffetMetrics.hitTarget - RiffetTranscript.listItemGap))
+            .overlay(alignment: .topTrailing) {
+                RiffetCopyButton(text: command, label: String(localized: "复制命令", bundle: .riffet), height: RiffetTranscript.rowPitch)
+                    .padding(.top, -RiffetTranscript.detailTop / 2)
+            }
+            .accessibilityIdentifier("toolCommand.\(tool.id)")
+    }
+
+    /// The output's first lines, faded, and a link to all of it. Line-numbered file text keeps its numbers in a gutter.
+    private func output(_ text: String, index: Int) -> some View {
+        let (lines, total) = ToolMono.lines(text, limit: 64)
+        return ToolClampLayout(cap: RiffetTranscript.outputLines * ToolMono.lineHeight(), gap: RiffetTranscript.listItemGap) {
+            ToolMonoText(lines: ToolMono.outputLines(lines, palette: palette), key: text.hashValue, insets: UIEdgeInsets(top: 0, left: side, bottom: 0, right: side))
+            NavigationLink {
+                ToolOutputPage(title: tool.title, text: text)
+            } label: {
+                HStack(spacing: RiffetTranscript.chevronGap) {
+                    Text("全部 \(total) 行").riffetFont(.caption).foregroundStyle(palette.fg2)
+                    TranscriptChevron(open: false)
+                }
+                .frame(minHeight: RiffetTranscript.rowLine + RiffetTranscript.listItemGap)
+                .padding(.horizontal, side)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
+}
+
+/// A file a call touched: the path in the code face, underlined faintly, opening the file.
+struct ToolPathLink: View {
+    let workbench: Workbench
+    let projectID: String
+    let path: String
+    var line: Int? = nil
+    @Environment(\.palette) private var palette
+    var body: some View {
+        NavigationLink { ConversationFilePage(workbench: workbench, projectID: projectID, path: path, targetLine: line) } label: {
+            Text(verbatim: path + (line.map { ":\($0)" } ?? ""))
+                .riffetFont(.monoSmall).foregroundStyle(palette.fg2)
+                .underline(color: palette.fg4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(.plain)
     }
 }
 
@@ -189,12 +266,10 @@ struct ConversationMergedTool: View {
             else { expanded = newValue }
         }
     }
-    private static let detailIndent: CGFloat = 24
-    private static let detailBottomGap: CGFloat = 6
 
     var body: some View {
         let root = workbench.projectRoot(projectID)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { readAction(); isExpanded.toggle() } label: {
                 ConversationToolRowHeader(
                     row: group.presentation,
@@ -205,15 +280,13 @@ struct ConversationMergedTool: View {
                     added: group.added,
                     removed: group.removed,
                     files: group.files,
-                    chevronExpanded: isExpanded
+                    expanded: isExpanded
                 )
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityValue(isExpanded ? "已展开" : "已折叠").accessibilityIdentifier("mergedTool.\(group.key)")
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(group.items.enumerated()), id: \.offset) { index, sub in
-                        if index > 0 { Divider().overlay(palette.line) }
-                        Text("#\(index + 1)").riffetFont(.monoSmall).foregroundStyle(palette.fg4)
+            // One surface per call, in the order they ran.
+            TranscriptReveal(open: isExpanded) {
+                VStack(alignment: .leading, spacing: RiffetTranscript.detailBelow) {
+                    ForEach(Array(group.items.enumerated()), id: \.offset) { _, sub in
                         ConversationToolDetails(
                             item: sub,
                             tool: ConversationToolPresentations.value(item: sub, root: root, stale: true),
@@ -222,8 +295,7 @@ struct ConversationMergedTool: View {
                         )
                     }
                 }
-                .padding(.leading, Self.detailIndent).padding(.bottom, Self.detailBottomGap)
-                .transition(.asymmetric(insertion: .opacity.animation(RiffetMotion.release), removal: .identity))
+                .padding(.bottom, RiffetTranscript.detailBelow - (RiffetTranscript.rowPitch - RiffetTranscript.rowLine) / 2)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
     }
@@ -258,7 +330,11 @@ enum ConversationToolPresentations {
     }
 }
 
-/// Unified 4-slot tool row header shared by regular tool calls, background jobs, and merged repeats.
+/// A call's row (DECISIONS 2026-12-09): a faint glyph in its lane, then the verb and its object as one run of
+/// text in one quiet ink, the counts right after it. No chevron: the whole row is the control, and an open row
+/// lifts its ink a step. Code (a pattern, a command) is in the code face; a file is named in the text face.
+/// Folded it is one line that truncates its object; open, the title wraps in full. Shared by calls, background
+/// jobs and merged repeats.
 struct ConversationToolRowHeader: View {
     let row: ToolRowPresentation
     var secondaryOverride: String? = nil
@@ -271,97 +347,111 @@ struct ConversationToolRowHeader: View {
     var removed: Int32 = 0
     var files: Int32 = 0
     var activityStats: String? = nil
-    var chevronExpanded: Bool? = nil
+    var expanded: Bool = false
     @Environment(\.palette) private var palette
-    // Text runs are concatenated in `objectText`, so the scale's sizes are applied here as fonts (label 15 Regular, monoSmall 13).
-    @ScaledMetric(relativeTo: .subheadline) private var labelSize = 15.0
-    @ScaledMetric(relativeTo: .footnote) private var smallSize = 13.0
-    private var proseFont: Font { .system(size: labelSize, weight: .regular) }
-    private var monoFont: Font { .system(size: smallSize, design: .monospaced) }
+    // The runs of one `Text` take fonts, not roles: the tokens' sizes, scaled alike.
+    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
+    @ScaledMetric(relativeTo: .footnote) private var codeSize = RiffetText.monoSmall.baseSize
+    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.monoMeta.baseSize
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Group {
-                if running { ProgressView().controlSize(.mini) }
-                else { Image(systemName: ConversationToolHeader.symbol(kind: row.icon)).font(.system(size: 12)) }
-            }.foregroundStyle(failed ? palette.danger : palette.fg4).frame(width: 16, height: 16)
-            Text(row.verb)
-                .riffetFont(.monoSmall, weight: .medium)
-                .foregroundStyle(palette.fg3)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(minWidth: 48, alignment: .leading)
-            objectText.lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
-            if hasMeta { metaBadges.fixedSize().layoutPriority(1) }
-            if let activityStats {
-                Text(activityStats).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg4).lineLimit(1).fixedSize().layoutPriority(1)
-            } else if dangling {
-                Text("未完成").riffetFont(.caption).foregroundStyle(palette.fg4).fixedSize().layoutPriority(1)
-            }
-            if let chevronExpanded {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4)
-                    .rotationEffect(.degrees(chevronExpanded ? 90 : 0)).fixedSize()
-                    .riffetAnimation(RiffetMotion.chevron, value: chevronExpanded)
-            }
-        }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+        HStack(alignment: .top, spacing: 0) {
+            icon.frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
+            if expanded { wrapped } else { oneLine }
+        }
+        .padding(.vertical, (pitch - line) / 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
-    private var objectText: Text {
-        let secondary = secondaryOverride ?? row.secondary
-        var result = Text("")
-        if let prefix = row.prefix, !prefix.isEmpty {
-            result = result + Text(prefix + " ").font(monoFont).foregroundColor(palette.fg4)
+    @ViewBuilder private var icon: some View {
+        if running { ProgressView().controlSize(.mini) }
+        else {
+            Image(systemName: ConversationToolHeader.symbol(kind: row.icon))
+                .font(.system(size: iconSize)).foregroundStyle(palette.fg4)
         }
+    }
+
+    private var oneLine: some View {
+        HStack(alignment: .center, spacing: 0) {
+            title.lineLimit(1).truncationMode(.tail)
+            if let meta { meta.lineLimit(1).fixedSize().padding(.leading, RiffetTranscript.metaGap) }
+        }
+        .frame(height: line)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Open: the title as running text, its counts after the last word.
+    private var wrapped: some View {
+        var text = title
+        if let meta { text = text + Text(verbatim: "  ") + meta }
+        let lineHeight = UIFont.systemFont(ofSize: textSize).lineHeight
+        return text.lineSpacing(max(0, line - lineHeight))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, max(0, line - lineHeight) / 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var ink: Color { expanded ? palette.fg2 : palette.fg3 }
+    private var textFont: Font { .system(size: textSize) }
+    private var verbFont: Font { .system(size: textSize, weight: .medium) }
+    private var codeFont: Font { RiffetMono.font(size: codeSize) }
+
+    /// The verb, then the object. A title that already begins with the verb (`Run tests`) does not say it twice.
+    private var title: Text {
+        let verbColor = failed ? palette.danger : ink
+        let words = row.primary.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        let leads = row.primaryKind == "prose" && words.count > 1 && words[0].lowercased() == row.verb.lowercased()
+        var result = Text(verbatim: "")
+        if !leads && !row.verb.isEmpty { result = Text(verbatim: row.verb + " ").font(verbFont).foregroundColor(verbColor) }
+        if let prefix = row.prefix, !prefix.isEmpty { result = result + Text(verbatim: prefix + " ").font(codeFont).foregroundColor(palette.fg4) }
+        let code = row.primaryKind != "prose" && row.primaryKind != "path"
         switch row.primaryKind {
-        case "path":
-            let parts = splitToolPath(path: row.primary)
-            result = result + Text(parts.name).font(monoFont).foregroundColor(palette.fg2)
-        case "prose":
-            result = result + Text(row.primary).font(proseFont).foregroundColor(palette.fg2)
-        default:
-            result = result + Text(row.primary).font(monoFont).foregroundColor(palette.fg2)
+        case "path": result = result + Text(verbatim: splitToolPath(path: row.primary).name).font(textFont).foregroundColor(ink)
+        case "prose" where leads:
+            result = result + Text(verbatim: String(words[0]) + " ").font(verbFont).foregroundColor(verbColor) + Text(verbatim: String(words[1])).font(textFont).foregroundColor(ink)
+        case "prose": result = result + Text(verbatim: row.primary).font(textFont).foregroundColor(ink)
+        default: result = result + Text(verbatim: row.primary).font(codeFont).foregroundColor(ink)
         }
-        if let secondary, !secondary.isEmpty {
-            result = result + Text("  " + secondary).font(monoFont).foregroundColor(palette.fg4)
+        if let secondary = secondaryOverride ?? row.secondary, !secondary.isEmpty {
+            result = result + Text(verbatim: "  " + secondary).font(code ? codeFont : textFont).foregroundColor(palette.fg4)
         }
         return result
     }
 
-    private var hasMeta: Bool {
-        let isMerged = mergedCount > 1
-        return (!isMerged && (row.lineRange != nil || row.lineCount != nil)) ||
-            (row.extraFiles?.intValue ?? 0) > 0 ||
-            (row.extraCommands?.intValue ?? 0) > 0 ||
-            isMerged ||
-            (showsDiffStats && (added > 0 || removed > 0 || (files > 1 && row.extraFiles == nil)))
-    }
-
-    private var metaBadges: some View {
-        let isMerged = mergedCount > 1
-        return HStack(spacing: 6) {
-            if !isMerged {
-                if let range = row.lineRange { Text(range).riffetFont(.monoSmall).foregroundStyle(palette.fg4) }
-                if let count = row.lineCount { Text(String(localized: "\(count.intValue) 行", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg4) }
-            }
-            if let extraFiles = row.extraFiles, extraFiles.intValue > 0 { Text("+\(extraFiles.intValue)").riffetFont(.monoSmall).foregroundStyle(palette.fg4) }
-            if let extraCommands = row.extraCommands, extraCommands.intValue > 0 { Text("+\(extraCommands.intValue)").riffetFont(.monoSmall).foregroundStyle(palette.fg4) }
-            if isMerged { Text("×\(mergedCount)").riffetFont(.monoSmall, weight: .medium).foregroundStyle(palette.fg3) }
-            if showsDiffStats {
-                if files > 1, row.extraFiles == nil { Text(String(localized: "\(Int(files)) 个文件", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg4) }
-                if added > 0 { Text("+\(added)").riffetFont(.monoSmall).foregroundStyle(palette.success) }
-                if removed > 0 { Text("−\(removed)").riffetFont(.monoSmall).foregroundStyle(palette.danger) }
-            }
-        }.lineLimit(1)
+    /// The counts after the title, in one faint ink: lines, more files or commands, `×N`, `+added −removed`;
+    /// the task's state.
+    private var meta: Text? {
+        let merged = mergedCount > 1
+        let mono = RiffetMono.font(size: metaSize), sans = Font.system(size: metaSize)
+        var parts: [Text] = []
+        if !merged {
+            if let range = row.lineRange { parts.append(Text(verbatim: range).font(mono)) }
+            if let count = row.lineCount { parts.append(Text(String(localized: "\(count.intValue) 行", bundle: .riffet)).font(sans)) }
+        }
+        if let extra = row.extraFiles?.intValue, extra > 0 { parts.append(Text(verbatim: "+\(extra)").font(mono)) }
+        if let extra = row.extraCommands?.intValue, extra > 0 { parts.append(Text(verbatim: "+\(extra)").font(mono)) }
+        if merged { parts.append(Text(verbatim: "×\(mergedCount)").font(mono)) }
+        if showsDiffStats {
+            if files > 1, row.extraFiles == nil { parts.append(Text(String(localized: "\(Int(files)) 个文件", bundle: .riffet)).font(sans)) }
+            if added > 0 { parts.append(Text(verbatim: "+\(added)").font(mono)) }
+            if removed > 0 { parts.append(Text(verbatim: "−\(removed)").font(mono)) }
+        }
+        if let activityStats { parts.append(Text(verbatim: activityStats).font(sans).monospacedDigit()) }
+        else if dangling { parts.append(Text(String(localized: "未完成", bundle: .riffet)).font(sans)) }
+        guard var result = parts.first else { return nil }
+        for part in parts.dropFirst() { result = result + Text(verbatim: " ") + part }
+        return result.foregroundColor(palette.fg4)
     }
 }
 
-/// The symbol is a faint 12pt hint in a 16pt slot even at accessibility text sizes.
-/// Only the object slot truncates. The metadata, diff counts, row state and chevron keep their size.
+/// A call's row from its presentation; a subagent's names the subagent.
 struct ConversationToolHeader: View {
     let tool: ToolPresentation
-    /// Non-nil for a folding row: the chevron at the trailing edge, rotated while expanded.
-    var chevronExpanded: Bool? = nil
+    var expanded: Bool = false
     var activityStats: String? = nil
     var body: some View {
         let row: ToolRowPresentation = if tool.opensSubagent {
@@ -379,7 +469,7 @@ struct ConversationToolHeader: View {
             removed: tool.removed,
             files: tool.files,
             activityStats: activityStats,
-            chevronExpanded: chevronExpanded
+            expanded: expanded
         )
     }
     static func symbol(kind: String) -> String {
@@ -405,6 +495,8 @@ struct ConversationToolHeader: View {
     }
 }
 
+/// A change: the file's path, then its lines with one gutter (the new line's number, a removed line's old
+/// one), added and removed lines on the palette's diff fills. Wrapped lines hang under their text.
 private struct ConversationToolDiff: View {
     let diff: ToolBlockDiff
     let workbench: Workbench
@@ -414,6 +506,7 @@ private struct ConversationToolDiff: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
+    private static let shownLines = 80
     private var isExpanded: Bool {
         get { disclosureState?[stateID + ".expanded"] ?? expanded }
         nonmutating set {
@@ -422,37 +515,33 @@ private struct ConversationToolDiff: View {
         }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let path = diff.path { NavigationLink(path) { ConversationFilePage(workbench: workbench, projectID: projectID, path: path) }.riffetFont(.caption) }
+        let side = RiffetTranscript.detailSide
+        VStack(alignment: .leading, spacing: RiffetTranscript.detailAbove * 2) {
+            if let path = diff.path { ToolPathLink(workbench: workbench, projectID: projectID, path: path).padding(.horizontal, side) }
             if let lines = diff.diff?.lines {
-                HStack(spacing: 12) {
-                    Text("变更").riffetFont(.caption).foregroundStyle(palette.fg4)
-                    Spacer(minLength: 0)
-                    RiffetCopyButton(text: diff.before, label: String(localized: "复制修改前源码", bundle: .riffet))
-                    RiffetCopyButton(text: diff.after, label: String(localized: "复制修改后源码", bundle: .riffet), symbol: "doc.on.doc.fill")
+                let count = isExpanded ? lines.count : min(Self.shownLines, lines.count)
+                ToolMonoText(lines: lines.prefix(count).map(monoLine), key: "\(stateID)|\(count)", insets: UIEdgeInsets(top: 0, left: side, bottom: 0, right: side))
+                if lines.count > Self.shownLines {
+                    Button(isExpanded ? String(localized: "收起变更", bundle: .riffet) : String(localized: "展开全部 \(lines.count) 行变更", bundle: .riffet)) { readAction(); isExpanded.toggle() }
+                        .riffetFont(.caption).foregroundStyle(palette.fg2).buttonStyle(.plain)
+                        .frame(minHeight: RiffetTranscript.rowPitch).padding(.horizontal, side)
                 }
-                let count = isExpanded ? lines.count : min(80, lines.count)
-                ConversationCodeViewport(maximumHeight: 300, estimatedHeight: CGFloat(count) * 20 + 16, axes: [.vertical, .horizontal], memoKey: stateID + "|\(isExpanded)") {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<count, id: \.self) { index in
-                            diffLine(lines[index])
-                        }
-                    }.fixedSize(horizontal: true, vertical: false).padding(8)
-                }.background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius)).textSelection(.enabled)
-                if lines.count > 80 { Button(isExpanded ? "收起变更" : "展开全部 \(lines.count) 行变更") { readAction(); isExpanded.toggle() }.riffetFont(.caption).foregroundStyle(palette.fg3).frame(minHeight: 44) }
             } else {
-                ConversationCode(text: diff.before, language: String(localized: "修改前", bundle: .riffet), output: true, stateID: stateID + ".before")
-                ConversationCode(text: diff.after, language: String(localized: "修改后", bundle: .riffet), output: true, stateID: stateID + ".after")
+                Group {
+                    ConversationCode(text: diff.before, language: String(localized: "修改前", bundle: .riffet), output: true, stateID: stateID + ".before")
+                    ConversationCode(text: diff.after, language: String(localized: "修改后", bundle: .riffet), output: true, stateID: stateID + ".after")
+                }.padding(.horizontal, side)
             }
         }.accessibilityElement(children: .contain)
     }
-    private func diffLine(_ line: DiffLine) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(line.oldNo.map { "\($0)" } ?? "").foregroundStyle(palette.fg4).frame(width: 34, alignment: .trailing)
-            Text(line.newNo.map { "\($0)" } ?? "").foregroundStyle(palette.fg4).frame(width: 34, alignment: .trailing)
-            Text((line.type == .add ? "+ " : line.type == .del ? "− " : line.type == .gap ? "⋯ " : "  ") + line.text).foregroundStyle(palette.fg)
-        }.riffetFont(.monoSmall).fixedSize(horizontal: true, vertical: true).padding(.vertical, 2)
-            .background(line.type == .add ? palette.success.opacity(0.1) : line.type == .del ? palette.danger.opacity(0.1) : Color.clear)
+    private func monoLine(_ line: DiffLine) -> ToolMonoLine {
+        let number = { (value: KotlinLong?) in value.map { "\($0)" } ?? "" }
+        switch line.type {
+        case .add: return ToolMonoLine(gutter: number(line.newNo), marker: "+ ", markerColor: palette.uiColor(\.diffAddMarker), text: line.text, color: palette.uiColor(\.fg), fill: palette.uiColor(\.diffAdd))
+        case .del: return ToolMonoLine(gutter: number(line.oldNo), marker: "− ", markerColor: palette.uiColor(\.diffDelMarker), text: line.text, color: palette.uiColor(\.fg2), fill: palette.uiColor(\.diffDel))
+        case .gap: return ToolMonoLine(marker: "  ", text: "⋯", color: palette.uiColor(\.fg4))
+        default: return ToolMonoLine(gutter: number(line.newNo), marker: "  ", text: line.text, color: palette.uiColor(\.fg))
+        }
     }
 }
 
@@ -574,7 +663,7 @@ struct ConversationSubagentPage: View {
                 .buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: .infinity))
         }
         let entries = ConversationRenderPlan.entries(rows: current?.grouping.rows ?? [], compactAbove: [], expanded: processExpansion, focusedRow: nil,
-                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, readingAbove: false, root: workbench.projectRoot(projectID))
+                                                     root: workbench.projectRoot(projectID))
         for entry in entries {
             append(entry.id, revision: ConversationRenderPlan.revision(entry, speed: nil), top: entry.topSpacing,
                    ConversationEntryView(entry: entry, workbench: workbench, projectID: projectID, parentItems: items) { process, open in

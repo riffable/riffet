@@ -20,8 +20,12 @@ enum RiffetText {
     case caption
     /// Code in prose and code blocks.
     case mono
-    /// Commands and paths in tool rows, code block language names.
+    /// Commands in tool rows, tool output and code blocks.
     case monoSmall
+    /// The transcript's small type: a code block's language.
+    case meta
+    /// A tool row's counts (`+3 −1`, `×3`).
+    case monoMeta
 
     // BEGIN GENERATED text (scripts/gen-design-tokens.ts)
     fileprivate var size: CGFloat {
@@ -33,6 +37,8 @@ enum RiffetText {
         case .caption: 13
         case .mono: 14
         case .monoSmall: 13
+        case .meta: 12
+        case .monoMeta: 12
         }
     }
     fileprivate var weight: Font.Weight {
@@ -44,42 +50,39 @@ enum RiffetText {
         case .caption: .regular
         case .mono: .regular
         case .monoSmall: .regular
+        case .meta: .regular
+        case .monoMeta: .regular
         }
     }
     // END GENERATED text
-    fileprivate var design: Font.Design { self == .mono || self == .monoSmall ? .monospaced : .default }
+    fileprivate var design: Font.Design { self == .mono || self == .monoSmall || self == .monoMeta ? .monospaced : .default }
     fileprivate var style: Font.TextStyle {
         switch self {
         case .body, .headline, .mono: .body
         case .barTitle: .headline
         case .label: .subheadline
         case .caption, .monoSmall: .footnote
+        case .meta, .monoMeta: .caption
         }
     }
 }
 
 extension RiffetText {
+    /// The role's size at the default text size, for a view that scales it itself (`@ScaledMetric`).
+    var baseSize: CGFloat { size }
     /// The role as a UIKit font, scaled with Dynamic Type for `traits` the way `riffetFont` scales it.
     /// For UIKit drawing the transcript does off the main thread (`TranscriptProse`); safe on any thread.
     func uiFont(weight: Font.Weight? = nil, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
-        let resolved = Self.uiWeight(weight ?? self.weight)
-        let base: UIFont = design == .monospaced ? .monospacedSystemFont(ofSize: size, weight: resolved) : .systemFont(ofSize: size, weight: resolved)
+        let resolved = (weight ?? self.weight).uiWeight
+        let base: UIFont = design == .monospaced ? RiffetMono.uiFont(size: size, weight: resolved) : .systemFont(ofSize: size, weight: resolved)
         let textStyle: UIFont.TextStyle = switch style {
         case .headline: .headline
         case .subheadline: .subheadline
         case .footnote: .footnote
+        case .caption: .caption1
         default: .body
         }
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: base, compatibleWith: traits)
-    }
-    private static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
-        switch weight {
-        case .medium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
-        case .light: .light
-        default: .regular
-        }
     }
 }
 
@@ -93,7 +96,7 @@ struct RiffetFont: ViewModifier {
         _size = ScaledMetric(wrappedValue: role.size, relativeTo: role.style)
     }
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: weight ?? role.weight, design: role.design))
+        content.font(role.design == .monospaced ? RiffetMono.font(size: size, weight: weight ?? role.weight) : .system(size: size, weight: weight ?? role.weight))
     }
 }
 
@@ -191,6 +194,18 @@ enum RiffetMotion {
     static let settle = Duration.milliseconds(120)
 }
 
+extension RiffetTranscript {
+    /// Opening and closing a row: the list's heights (UIKit) and the chevron's turn (SwiftUI) on one spring that
+    /// does not bounce, so the motion eases into place instead of crawling through a long tail and stopping.
+    static var disclosure: Animation { .spring(duration: motion, bounce: 0) }
+    static var disclosureTiming: UISpringTimingParameters { UISpringTimingParameters(duration: motion, bounce: 0) }
+    /// The detail coming in alongside the height, and rows a fold closes going out; with Reduce Motion, a plain fade.
+    static let detailInTiming = UICubicTimingParameters(animationCurve: .easeOut)
+    static let detailOutTiming = UICubicTimingParameters(animationCurve: .easeIn)
+    static var detailIn: Animation { .easeOut(duration: fadeIn) }
+    static var reducedDetail: Animation { .linear(duration: reducedFade) }
+}
+
 // BEGIN GENERATED scenes (scripts/gen-design-tokens.ts)
 /// The new-session page: the mark, the place under it, and how far the keyboard rises before the page has folded.
 enum RiffetNewSession {
@@ -282,6 +297,52 @@ enum RiffetSidePanes {
     static let footnoteTop: CGFloat = 12
     static let sheetTop: CGFloat = 24
     static let sheetMark: CGFloat = 28
+}
+/// The transcript (`MOBILE_IOS_TRANSCRIPT` in mobile-styles.ts): measures in points, durations in seconds.
+enum RiffetTranscript {
+    static let inset: CGFloat = 18
+    static let proseSize: CGFloat = 17
+    static let proseLine: CGFloat = 26
+    static let headingSize: CGFloat = 19
+    static let headingTop: CGFloat = 24
+    static let headingBottom: CGFloat = 6
+    static let inlineCodeSize: CGFloat = 15
+    static let paragraphGap: CGFloat = 12
+    static let blockGap: CGFloat = 16
+    static let turnGap: CGFloat = 32
+    static let listIndent: CGFloat = 20
+    static let listItemGap: CGFloat = 4
+    static let listDot: CGFloat = 5
+    static let quoteBar: CGFloat = 2
+    static let quoteIndent: CGFloat = 12
+    static let codeSize: CGFloat = 14
+    static let codeLine: CGFloat = 22
+    static let codePadding: CGFloat = 12
+    static let codeRadius: CGFloat = 10
+    static let codeLabel: CGFloat = 32
+    static let codeFade: CGFloat = 36
+    static let rowPitch: CGFloat = 28
+    static let rowText: CGFloat = 15
+    static let rowLine: CGFloat = 20
+    static let rowIcon: CGFloat = 13
+    static let rowIconSlot: CGFloat = 20
+    static let metaGap: CGFloat = 8
+    static let chevron: CGFloat = 12
+    static let chevronGap: CGFloat = 4
+    static let detailCode: CGFloat = 13
+    static let detailLine: CGFloat = 20
+    static let detailRadius: CGFloat = 10
+    static let detailTop: CGFloat = 10
+    static let detailSide: CGFloat = 12
+    static let detailBottom: CGFloat = 12
+    static let detailAbove: CGFloat = 4
+    static let detailBelow: CGFloat = 8
+    static let outputLines: CGFloat = 10
+    static let outputFade: CGFloat = 48
+    static let motion: Double = 0.35
+    static let fadeIn: Double = 0.15
+    static let fadeOut: Double = 0.165
+    static let reducedFade: Double = 0.12
 }
 // END GENERATED scenes
 

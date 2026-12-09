@@ -50,7 +50,9 @@ legal comments.
 | Termux terminal-emulator (VT engine ported to Kotlin) | Apache-2.0 | https://github.com/termux/termux-app |
 | Material Symbols (icon paths) | Apache-2.0 | https://fonts.google.com/icons |
 | Lucide (star icon) | ISC | https://lucide.dev |
+| JetBrains Mono (variable font, `JetBrainsMono-Variable.ttf`) | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono |
 
 The Material Symbols text is in `Licenses/material-symbols.txt`; notices for the ported
 terminal engine are in `Licenses/termux.txt`; Riffet's own Apache-2.0 license and NOTICE
 are in `Licenses/Apache-2.0.txt` and `Licenses/NOTICE.txt`.
+The JetBrains Mono licence is in `Licenses/JetBrainsMono.txt`.

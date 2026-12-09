@@ -36,3 +36,5 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 - 会话列表或长转录卡顿：用 `pnpm perf:ios` 量，不在挂着 XCTest 时量；诊断入口在 `Riffet/Platform/PerfProbe.swift`。
 - 切换服务器后出现旧数据：检查是否有操作持有了旧的 `Workbench.api`。
 - 推送不到：确认 `Riffet/Platform/RiffetPush.swift` 的注册与服务端密钥配置。
+- 展开或收起后某一行停在原处、动画结束才跳走：`TranscriptLayout` 为原地变高（`adopt`）时移进、移出可视区的行给出起止位置（`reflowedFrames`），不能退回 `super` 的默认值。用 `simctl io recordVideo` 录屏逐帧看，不只看最终截图。
+- 行内代码前的全角标点被挤成半角、代码后空出一截：文字系统挤压与代码相邻的全角标点，把省下的宽度加给代码末字。`ConversationFormulaText.attributed` 给这些标点单独设 `.kern: 0`，不要给整段正文设字距。

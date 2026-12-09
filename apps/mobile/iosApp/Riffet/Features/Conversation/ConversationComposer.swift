@@ -94,7 +94,7 @@ struct ConversationComposer: View {
         .attachmentDrop(enabled: !archived && !draft.uploading, picked)
         .sheet(isPresented: $expandedEditor) {
             NavigationStack {
-                TextEditor(text: $draft.text).riffetFont(.body).padding(12).scrollContentBackground(.hidden)
+                TextEditor(text: $draft.text).modifier(ConversationReadingFont()).padding(12).scrollContentBackground(.hidden)
                     .accessibilityIdentifier("expandedMessageComposer")
                     .navigationTitle(String(localized: "编辑消息", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -160,7 +160,7 @@ struct ConversationComposer: View {
                 ComposerFieldLayout(key: focused ? nil : [AnyHashable(draft.text), AnyHashable(textSize)]) {
                     TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft),
                               prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
-                        .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
+                        .modifier(ConversationReadingFont()).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
                 }
                     .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)
                     .frame(minHeight: RiffetMetrics.hitTarget)

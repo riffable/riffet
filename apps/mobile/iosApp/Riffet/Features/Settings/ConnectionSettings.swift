@@ -170,7 +170,7 @@ private struct ServerDetailView: View {
     var body: some View {
         RiffetForm {
             if let server {
-                Section { RiffetValueRow(label: String(localized: "地址", bundle: .riffet), value: server.baseUrl, mono: true) }
+                Section { RiffetValueRow(label: String(localized: "地址", bundle: .riffet), value: server.baseUrl) }
                 Section {
                     if !model.isCurrent(server) {
                         RiffetActionRow(verbatim: String(localized: "切换到此服务器", bundle: .riffet)) { Task { await model.switchServer(server) } }

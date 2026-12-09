@@ -340,14 +340,12 @@ struct RiffetField: View {
     @Binding var text: String
     var secure = false
     var axis: Axis = .horizontal
-    /// Paths, commands and identifiers: monospaced, like the code they are.
-    var mono = false
     @Environment(\.palette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let label { Text(label).riffetFont(.caption).foregroundStyle(palette.fg3) }
-            field.riffetFont(mono ? .mono : .body).foregroundStyle(palette.fg)
+            field.riffetFont(.body).foregroundStyle(palette.fg)
         }
         .padding(.vertical, label == nil ? 0 : 4)
         .accessibilityElement(children: .contain)
