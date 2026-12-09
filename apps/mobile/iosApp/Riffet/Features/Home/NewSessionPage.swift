@@ -86,6 +86,7 @@ struct NewSessionPage<Dock: View>: View {
     @State private var visible = false
     @State private var markCenter: CGPoint?
     @State private var captionHeight: CGFloat = 0
+    @State private var pageHeight: CGFloat?
 
     var body: some View {
         let values = scheme == .dark ? palette.values.dark : palette.values.light
@@ -96,22 +97,30 @@ struct NewSessionPage<Dock: View>: View {
                        running: visible && !covered && phase == .active && !reduceMotion)
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
+            // A tap on the page's empty room puts the keyboard away. Under the stage rather than on it: on the iPad the
+            // composer is in the stage, and a tap in it (moving the cursor) must not drop the keyboard.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(perform: dismissKeyboard)
             GeometryReader { room in
                 if tablet { tabletStage(room.size) } else { stage(room.size) }
             }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: dismissKeyboard)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !tablet {
                 dock()
                     .padding(.horizontal, RiffetMetrics.pageInset)
                     .padding(.bottom, RiffetMetrics.floatingGap)
+                    .environment(\.riffetDockRoom, pageHeight.map { max(0, $0 - dockClearance) })
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .onAppear { visible = true; travel.onScreen = true }
         .onDisappear { visible = false; travel.onScreen = false }
     }
+
+    /// What a card in the dock leaves above it: the mark and a margin on each side of it.
+    private var dockClearance: CGFloat { RiffetNewSession.markSize + 4 * RiffetMetrics.groupGap }
 
     /// The phone: the mark, the name and the server line as one group centred between the bar and the composer;
     /// folded, the mark alone is centred and smaller.
@@ -125,6 +134,7 @@ struct NewSessionPage<Dock: View>: View {
         return ZStack {
             LiveBrandMark(front: palette.fg, back: palette.accent)
                 .frame(width: mark, height: mark)
+                .allowsHitTesting(false)
                 .scaleEffect(scale)
                 // Before `position`, which fills the room: this reads the mark's own frame.
                 .onGeometryChange(for: CGPoint.self) { proxy in
@@ -147,6 +157,7 @@ struct NewSessionPage<Dock: View>: View {
         return VStack(spacing: 0) {
             LiveBrandMark(front: palette.fg, back: palette.accent)
                 .frame(width: mark, height: mark)
+                .allowsHitTesting(false)
                 .scaleEffect(1 - (1 - RiffetNewSession.markFoldedSize / mark) * fold)
                 .onGeometryChange(for: CGPoint.self) { proxy in
                     let frame = proxy.frame(in: .global)
@@ -156,6 +167,7 @@ struct NewSessionPage<Dock: View>: View {
                 .padding(.top, RiffetNewSession.markGap)
                 .modifier(FoldFade(keyboard: travel.height, entering: false))
             dock()
+                .environment(\.riffetDockRoom, max(0, size.height - dockClearance))
                 .frame(maxWidth: RiffetMetrics.readingWidth)
                 .padding(.top, RiffetMetrics.groupGap * 2)
                 .padding(.horizontal, RiffetMetrics.pageInset)

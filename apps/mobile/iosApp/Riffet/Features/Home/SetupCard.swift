@@ -77,6 +77,7 @@ struct SetupCard<Content: View>: View {
     let steps: [SetupStep]
     @ViewBuilder var content: Content
     @Environment(\.palette) private var palette
+    @Environment(\.riffetDockRoom) private var room
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -92,8 +93,16 @@ struct SetupCard<Content: View>: View {
                 Spacer(minLength: 0)
             }
             .frame(height: RiffetMetrics.settingsRowHeight)
-            VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) { content }
-                .padding(.bottom, RiffetMetrics.groupInset)
+            // Saved and discovered servers have no bound: on a short screen or at a large text size the steps scroll
+            // under the step line rather than run up past the bar.
+            RiffetCappedHeight(cap: room.map { max(RiffetMetrics.settingsRowHeight, $0 - RiffetMetrics.settingsRowHeight) }) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) { content }
+                        .padding(.bottom, RiffetMetrics.groupInset)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+            }
         }
         .padding(.horizontal, RiffetMetrics.groupInset)
         .frame(maxWidth: .infinity, alignment: .leading)

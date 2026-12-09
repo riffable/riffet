@@ -145,7 +145,7 @@ struct SessionHomeView: View {
         let activePeer = effectiveServerPeerID
         // The list is a new object for every change: while the sheet is open, an update of something else (a row's
         // state elsewhere, the keyboard) reuses what the last one built.
-        let key: [AnyHashable] = [ObjectIdentifier(list), "\(activeScope)", activePeer, openSessionID, scope]
+        let key: [AnyHashable] = [HeldIdentity(list),"\(activeScope)", activePeer, openSessionID, scope]
         if scopeCache.key == key { return scopeCache.entries }
         let selfServerID = list.selfServerId
         let objectServers = list.objectServers

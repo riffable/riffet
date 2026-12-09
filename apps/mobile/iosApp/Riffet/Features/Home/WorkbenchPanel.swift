@@ -17,6 +17,9 @@ struct WorkbenchPanel: View {
     let startIn: (String) -> Void
     /// What the page opens once the panel has gone: the terminal conversations to continue, the downloads.
     let after: (After) -> Void
+    /// The page's project is held (attachments uploaded for it, a send under way): recent projects and favourites
+    /// don't start anything, as the page's own switcher doesn't.
+    var projectLocked = false
 
     enum After { case terminalSessions, downloads }
 
@@ -172,6 +175,7 @@ struct WorkbenchPanel: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .disabled(projectLocked)
                     }
                 } header: { RiffetSectionTitle(String(localized: "最近项目", bundle: .riffet)) }
             }
@@ -255,7 +259,7 @@ struct WorkbenchPanel: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .disabled(opening != nil || !favorite.exists)
+                    .disabled(opening != nil || !favorite.exists || projectLocked)
                 }
             }
             .navigationTitle(String(localized: "收藏的文件夹", bundle: .riffet))
@@ -293,7 +297,7 @@ struct WorkbenchPanel: View {
     }
 
     /// The list's identity: the workbench publishes a new list object for every change, and only then.
-    private var listKey: ObjectIdentifier? { workbench.map { ObjectIdentifier($0.homeList) } }
+    private var listKey: HeldIdentity? { workbench.map { HeldIdentity($0.homeList) } }
 
     /// This server's projects with sessions, newest activity first (worktrees under their origin), at most seven, each
     /// with what runs in it now. Worked out away from the main thread: the list can hold thousands of sessions.
@@ -310,6 +314,8 @@ struct WorkbenchPanel: View {
                 .prefix(limit)
                 .map { group, _ in RecentProject(id: group.project.id, name: group.project.name, running: group.sessions.filter { SidebarModelKt.isRunningSession(session: $0) }.count) }
         }.value
+        // The detached work runs on when the task is cancelled: a slower read of an older list must not land last.
+        guard !Task.isCancelled else { return }
         if found != recent { recent = found }
     }
 }

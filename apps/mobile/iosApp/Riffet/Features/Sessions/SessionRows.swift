@@ -356,3 +356,12 @@ final class SessionOrder {
         return sorted
     }
 }
+
+/// An object as a key (`.task(id:)`, a cache's key): held, so a later object can never take a freed one's address
+/// and be mistaken for it, as an `ObjectIdentifier` alone can.
+struct HeldIdentity: Hashable {
+    let object: AnyObject
+    init(_ object: AnyObject) { self.object = object }
+    static func == (lhs: HeldIdentity, rhs: HeldIdentity) -> Bool { lhs.object === rhs.object }
+    func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(object)) }
+}

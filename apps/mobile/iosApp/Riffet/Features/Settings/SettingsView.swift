@@ -66,7 +66,7 @@ struct SettingsView: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @State var query = ""
     /// Read here so the row shows the tab just chosen on its page.
-    @AppStorage(RootTab.launchKey) private var launchRaw = RootTab.assistant.rawValue
+    @AppStorage(RootTab.launchKey) private var launchRaw = RootTab.newTask.rawValue
     @State private var language = AppLanguage.current
     @State private var deviceCount: Int?
     @State private var exporting = false

@@ -245,7 +245,7 @@ struct NewTaskView: View {
             if !activeServerID.isEmpty { await workbench.loadRemoteConfig(serverID: activeServerID) }
         }
         .task(id: contextKey) { await loadCatalog() }
-        .task(id: RunningKey(list: ObjectIdentifier(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
+        .task(id: RunningKey(list: HeldIdentity(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
         .onChange(of: draft.projectID) { _, id in
             if !pickedServerID.isEmpty, let id, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
         }
@@ -319,7 +319,10 @@ struct NewTaskView: View {
             }
         }
         .sheet(isPresented: $panelOpen, onDismiss: runPanelPending) {
-            WorkbenchPanel(workbench: workbench, startIn: { id in pickedServerID = ""; draft.projectID = id }, after: { panelPending = $0 })
+            WorkbenchPanel(workbench: workbench, startIn: { id in
+                guard !hasAttachments, !locked else { return }
+                pickedServerID = ""; draft.projectID = id
+            }, after: { panelPending = $0 }, projectLocked: hasAttachments || locked)
         }
         .sheet(isPresented: $downloadsOpen, onDismiss: { downloaded = downloadedPending; downloadedPending = nil }) { DocumentAttachmentPicker { result in
             if case let .success(files) = result { downloadedPending = files.first; files.dropFirst().forEach { $0.removeLocalCopy() } }
@@ -369,7 +372,7 @@ struct NewTaskView: View {
                                online: online, running: project == nil ? 0 : projectRunning, serverSwitch: serverSwitch)
     }
 
-    private struct RunningKey: Equatable { let list: ObjectIdentifier; let project: String? }
+    private struct RunningKey: Equatable { let list: HeldIdentity; let project: String? }
 
     /// The project's group as the session list draws it (worktrees under their origin, no team sessions), counted.
     private func countRunning() async {
@@ -379,6 +382,8 @@ struct NewTaskView: View {
             SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
                 .first { $0.project.id == id }?.sessions.filter { SidebarModelKt.isRunningSession(session: $0) }.count ?? 0
         }.value
+        // The detached count runs on when the task is cancelled: a slower one for an older list must not land last.
+        guard !Task.isCancelled else { return }
         if count != projectRunning { projectRunning = count }
     }
 
@@ -438,7 +443,7 @@ struct NewTaskView: View {
     /// The page's content: the centred composer under the brand mark, or a fresh member's conversations above a bottom composer.
     @ViewBuilder private var pageBody: some View {
         if sceneLayout {
-            NewSessionPage(place: place, travel: travel, tablet: padLayout.isTablet, covered: panelOpen || plusOpen, onTitle: openProjects, onServer: openServers,
+            NewSessionPage(place: place, travel: travel, tablet: padLayout.isTablet, covered: sheetShown, onTitle: openProjects, onServer: openServers,
                            dismissKeyboard: { writing = false }) {
                 VStack(alignment: .leading, spacing: 0) {
                     if hasNotes { notes.padding(.bottom, RiffetMetrics.floatingGap).riffetTypeBoundary() }

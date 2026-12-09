@@ -91,3 +91,25 @@ struct NewSessionTitle: View {
         fitted = step
     }
 }
+
+extension EnvironmentValues {
+    /// The height a card in the new-session page's dock may take before it scrolls: the page less the mark's room
+    /// above it. Nil outside that page.
+    @Entry var riffetDockRoom: CGFloat? = nil
+}
+
+/// Its content at its own height up to `cap`, then no taller: for a `ScrollView` in a dock, which sizes to what it
+/// holds until the cap and scrolls past it.
+struct RiffetCappedHeight: Layout {
+    var cap: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, cap ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
