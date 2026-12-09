@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import RiffetKit
 
@@ -27,7 +28,8 @@ final class ComposerVoice {
     @ObservationIgnored private var dictator: DictationController?
     @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private var microphone = IOSDictationMicrophone()
-    @ObservationIgnored private var pressedAt: Date?
+    @ObservationIgnored private var permissionGeneration = 0
+    @ObservationIgnored private var pendingPermission: (host: IOSHost, draft: MessageDraft, startOnAllow: Bool)?
     private static let preferences = createAppPreferences()
 
     init() { mode = ComposerVoiceMode.shared.isOn(preferences: Self.preferences) }
@@ -42,27 +44,69 @@ final class ComposerVoice {
         mode = on
         ComposerVoiceMode.shared.set(preferences: Self.preferences, on: on)
     }
-    func cancel() { dictator?.cancel() }
-    func finish() { dictator?.finish() }
-    func retry() { dictator?.retry() }
+    func cancel() { dictator?.cancel(); syncDictation() }
+    func finish() { dictator?.finish(); syncDictation() }
+    func retry() { dictator?.retry(); syncDictation() }
     /// A backgrounded app stops listening.
     func scenePhaseChanged(_ phase: ScenePhase) {
-        if phase != .active, dictation?.phase == .recording { dictator?.finish() }
+        // System alerts (such as the microphone permission prompt) move scenePhase to .inactive, not .background.
+        let current = dictator?.state.value.phase ?? dictation?.phase
+        if phase == .background, current == .recording { finish() }
     }
     func teardown() {
+        pendingPermission = nil
+        permissionGeneration += 1
         watch?.cancel(); watch = nil
         dictator?.close(); dictator = nil
+        dictation = nil
         hold.end()
+    }
+
+    private func apply(_ state: DictationState) {
+        dictation = state
+        hold.update(state)
+    }
+
+    private func syncDictation() {
+        guard let current = dictator?.state.value else { return }
+        apply(current)
+    }
+
+    private func ensureDictator(host: IOSHost) -> DictationController? {
+        if dictator == nil, let made = host.dictation(microphone: microphone) {
+            dictator = made
+            let flow = made.state
+            watch = Task { [weak self] in
+                for await _ in flow {
+                    guard let self else { return }
+                    self.apply(flow.value)
+                }
+            }
+        }
+        return dictator
+    }
+
+    /// Requests microphone permission before starting a hold gesture so the system prompt does not cancel touches or leave an overlay window.
+    private func requestPermission(host: IOSHost, draft: MessageDraft, startOnAllow: Bool) {
+        guard pendingPermission == nil else { return }
+        pendingPermission = (host, draft, startOnAllow)
+        let generation = permissionGeneration
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
+            Task { @MainActor [weak self] in
+                guard let self, let pending = self.pendingPermission, self.permissionGeneration == generation else { return }
+                self.pendingPermission = nil
+                if granted {
+                    if pending.startOnAllow { self.start(host: pending.host, draft: pending.draft) }
+                } else {
+                    self.start(host: pending.host, draft: pending.draft)
+                }
+            }
+        }
     }
 
     /// The controller is made on first use and its state followed from then on.
     func start(host: IOSHost, draft: MessageDraft) {
-        if dictator == nil, let made = host.dictation(microphone: microphone) {
-            dictator = made
-            let flow = made.state
-            watch = Task { for await _ in flow { dictation = flow.value; hold.update(flow.value) } }
-        }
-        guard let dictator else { return }
+        guard let dictator = ensureDictator(host: host) else { return }
         let text = draft.text
         var from = text.utf16.count, to = from
         // A caret from another text means the end.
@@ -76,25 +120,41 @@ final class ComposerVoice {
             self?.selectionText = text
             self?.selection = TextSelection(insertionPoint: String.Index(utf16Offset: min(Int(caret), text.utf16.count), in: text))
         })
+        syncDictation()
+    }
+
+    fileprivate func activate(host: IOSHost, draft: MessageDraft) {
+        if AVAudioApplication.shared.recordPermission == .undetermined {
+            requestPermission(host: host, draft: draft, startOnAllow: true)
+            return
+        }
+        start(host: host, draft: draft)
     }
 
     fileprivate func began(draft: MessageDraft, hasContent: Bool, host: IOSHost, palette: Palette, scheme: ColorScheme) {
+        if AVAudioApplication.shared.recordPermission == .undetermined {
+            requestPermission(host: host, draft: draft, startOnAllow: false)
+            return
+        }
+        guard pendingPermission == nil, ensureDictator(host: host) != nil else { return }
         frozenEmpty = draft.text.isEmpty; frozenContent = hasContent
-        pressedAt = Date()
-        hold.retry = { [weak self] in self?.dictator?.retry() }
-        hold.discard = { [weak self] in self?.dictator?.cancel() }
+        hold.retry = { [weak self] in self?.retry() }
+        hold.discard = { [weak self] in self?.cancel() }
         hold.begin(palette: palette, scheme: scheme)
         start(host: host, draft: draft)
     }
     /// A quick tap leaves the recording to the hands-free bar; a longer hold finishes it, and the cancel zone drops it.
-    fileprivate func ended() {
-        let quick = Date().timeIntervalSince(pressedAt ?? Date()) * 1000 < Double(DictationGesture.shared.TAP_MS)
+    fileprivate func ended(duration: TimeInterval) {
+        guard hold.session else { return }
+        let quick = duration * 1000 < Double(DictationGesture.shared.TAP_MS)
         let cancelled = hold.cancelling
         hold.release()
+        let phase = dictator?.state.value.phase ?? dictation?.phase
         if cancelled { dictator?.cancel() }
-        else if quick { hold.end(); return }
-        else if dictation?.phase == .recording { dictator?.finish() }
-        if dictation?.active != true { hold.end() }
+        else if quick { hold.end(); syncDictation(); return }
+        else if phase == .recording { dictator?.finish() }
+        syncDictation()
+        if (dictator?.state.value.active ?? dictation?.active) != true { hold.end() }
     }
 }
 
@@ -131,7 +191,7 @@ struct ComposerHoldBar: View {
         RiffetHoldToTalkBar(height: height, finishing: voice.hold.finishing, began: {
             unfocus()
             voice.began(draft: draft, hasContent: hasContent, host: host, palette: palette, scheme: colorScheme)
-        }, moved: { voice.hold.move(rise: $0) }, ended: { voice.ended() }, activate: { unfocus(); voice.start(host: host, draft: draft) })
+        }, moved: { voice.hold.move(rise: $0) }, ended: { voice.ended(duration: $0) }, activate: { unfocus(); voice.activate(host: host, draft: draft) })
     }
 }
 

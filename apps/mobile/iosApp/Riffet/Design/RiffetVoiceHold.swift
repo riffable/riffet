@@ -39,7 +39,7 @@ struct RiffetHoldToTalkBar: View {
     var finishing = false
     let began: () -> Void
     let moved: (CGFloat) -> Void
-    let ended: () -> Void
+    let ended: (TimeInterval) -> Void
     let activate: () -> Void
     @State private var pressed = false
     @Environment(\.isEnabled) private var isEnabled
@@ -55,35 +55,38 @@ struct RiffetHoldToTalkBar: View {
             .contentShape(Rectangle())
             // A SwiftUI gesture hears a press near the bottom edge only once the system has ruled out a home swipe,
             // about 0.8 s on a device, and a shorter press not at all. A UIKit recognizer hears it at once.
-            .gesture(RiffetHoldPress { phase, rise in
+            .gesture(RiffetHoldPress { phase, rise, duration in
                 switch phase {
                 case .began: guard isEnabled, !finishing else { return }; pressed = true; began()
                 case .changed: if pressed { moved(rise) }
-                default: if pressed { pressed = false; ended() }
+                default: if pressed { pressed = false; ended(duration) }
                 }
             })
+            .onDisappear { pressed = false }
             .accessibilityElement().accessibilityLabel(String(localized: "按住 说话", bundle: .riffet))
-            .accessibilityAddTraits(.isButton).accessibilityAction(.default) { if !finishing { activate() } }
+            .accessibilityAddTraits(.isButton).accessibilityAction(.default) { if isEnabled, !finishing { activate() } }
             .accessibilityIdentifier("dictationHold")
     }
 }
 
 /// A press on the hold bar: begins with the touch, follows the finger, and ends with its lift or cancellation.
 private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
-    /// The phase, and how far the finger is above where it came down.
-    let changed: (UIGestureRecognizer.State, CGFloat) -> Void
+    /// The phase, how far the finger is above where it came down, and the touch duration in seconds.
+    let changed: (UIGestureRecognizer.State, CGFloat, TimeInterval) -> Void
 
     func makeUIGestureRecognizer(context: Context) -> Recognizer { Recognizer() }
 
     func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
-        changed(recognizer.state, recognizer.rise)
+        changed(recognizer.state, recognizer.rise, recognizer.duration)
     }
 
     final class Recognizer: UIGestureRecognizer {
         private var touch: UITouch?
         private var start: CGFloat = 0
+        private var beganAt: TimeInterval?
         private var windowSize: CGSize?
         private(set) var rise: CGFloat = 0
+        private(set) var duration: TimeInterval = 0
 
         override init(target: Any?, action: Selector?) {
             super.init(target: target, action: action)
@@ -92,7 +95,7 @@ private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
             guard touch == nil, let first = touches.first else { return }
-            touch = first; start = first.location(in: nil).y; rise = 0
+            touch = first; start = first.location(in: nil).y; beganAt = first.timestamp; rise = 0; duration = 0
             windowSize = view?.window?.bounds.size
             state = .began
         }
@@ -112,15 +115,17 @@ private struct RiffetHoldPress: UIGestureRecognizerRepresentable {
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
             guard let touch, touches.contains(touch) else { return }
+            duration = beganAt.map { max(0, touch.timestamp - $0) } ?? TimeInterval(DictationGesture.shared.TAP_MS) / 1000
             state = .ended
         }
 
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
             guard let touch, touches.contains(touch) else { return }
+            duration = beganAt.map { max(0, touch.timestamp - $0) } ?? TimeInterval(DictationGesture.shared.TAP_MS) / 1000
             state = .cancelled
         }
 
-        override func reset() { touch = nil; windowSize = nil; rise = 0 }
+        override func reset() { touch = nil; windowSize = nil; beganAt = nil; rise = 0; duration = 0 }
     }
 }
 
@@ -147,7 +152,7 @@ final class RiffetVoiceHold {
     /// The overlay is up: only while the finger is down or the dictation failed.
     fileprivate var visible = false
     /// Released and the dictation is still finishing: the bar spins and takes no new press.
-    var finishing: Bool { session && released && state?.active == true }
+    var finishing: Bool { session && released && state?.phase == .finishing }
     fileprivate var palette = Palette.builtin(RiffetThemeCatalog.all[0].id)
     var retry: () -> Void = {}
     var discard: () -> Void = {}
@@ -155,11 +160,19 @@ final class RiffetVoiceHold {
     @ObservationIgnored private var sawActive = false
     @ObservationIgnored private let haptic = UIImpactFeedbackGenerator(style: .light)
 
-    func begin(palette: Palette, scheme: ColorScheme) {
+    @discardableResult
+    func begin(palette: Palette, scheme: ColorScheme) -> Bool {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }) else {
+            return false
+        }
+        if let previous = window {
+            previous.isUserInteractionEnabled = false
+            previous.isHidden = true
+            window = nil
+        }
         self.palette = palette
-        session = true; released = false; cancelling = false; sawActive = false
+        session = true; released = false; cancelling = false; sawActive = false; visible = false
         haptic.prepare(); haptic.impactOccurred()
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive }) else { return }
         screenHeight = scene.coordinateSpace.bounds.height
         screenWidth = scene.coordinateSpace.bounds.width
         bottomInset = scene.windows.first?.safeAreaInsets.bottom ?? 0
@@ -181,10 +194,12 @@ final class RiffetVoiceHold {
             guard let self, self.session, !self.released else { return }
             withAnimation(RiffetMotion.effects) { self.visible = true }
         }
+        return true
     }
 
     /// The finger moved `rise` points above where it went down.
     func move(rise: CGFloat) {
+        guard session else { return }
         let now = rise > CGFloat(DictationGesture.shared.CANCEL_DISTANCE_DP)
         guard now != cancelling else { return }
         cancelling = now
@@ -194,21 +209,37 @@ final class RiffetVoiceHold {
     /// The finger lifted: the overlay leaves at once and the composer shows again under it.
     func release() {
         released = true
+        // If failure already arrived before finger release, keep the error overlay visible and interactive.
+        guard state?.phase != .failed else { return }
+        cancelling = false
         withAnimation(RiffetMotion.effects) { visible = false }
     }
 
     func update(_ next: DictationState) {
+        let closingRetry = session && released && state?.phase == .failed && next.phase == .finishing && visible
         // The overlay keeps what it last showed while it fades: an idle state would empty the bubble first.
-        if next.phase != .idle || !session { state = next }
+        if next.phase != .idle || !session {
+            if closingRetry {
+                withAnimation(RiffetMotion.effects) {
+                    state = next
+                    visible = false
+                }
+            } else {
+                state = next
+            }
+        } else if closingRetry {
+            withAnimation(RiffetMotion.effects) { visible = false }
+        }
         if next.active { sawActive = true }
-        window?.isUserInteractionEnabled = next.phase == .failed
         // A failure after the release brings the overlay back with the message and its choices.
         if session, next.phase == .failed, !visible { withAnimation(RiffetMotion.effects) { visible = true } }
+        window?.isUserInteractionEnabled = session && next.phase == .failed && visible
         if session, released || sawActive, next.phase == .idle { end() }
     }
 
     /// The overlay fades out; the layout is released once it is gone.
     func end() {
+        window?.isUserInteractionEnabled = false
         guard session else { return }
         session = false
         withAnimation(RiffetMotion.effects) { visible = false }

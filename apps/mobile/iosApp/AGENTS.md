@@ -39,3 +39,4 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 - 推送不到：确认 `Riffet/Platform/RiffetPush.swift` 的注册与服务端密钥配置。
 - 展开或收起后某一行停在原处、动画结束才跳走：`TranscriptLayout` 为原地变高（`adopt`）时移进、移出可视区的行给出起止位置（`reflowedFrames`），不能退回 `super` 的默认值。用 `simctl io recordVideo` 录屏逐帧看，不只看最终截图。
 - 行内代码前的全角标点被挤成半角、代码后空出一截：文字系统挤压与代码相邻的全角标点，把省下的宽度加给代码末字。`ConversationFormulaText.attributed` 给这些标点单独设 `.kern: 0`，不要给整段正文设字距。
+- 首次按住说话授权后加载圈转不停且全屏点不动：未定麦克风权限（`.undetermined`）须在开浮层前单独请求；`ComposerVoice.scenePhaseChanged` 只在 `.background` 收尾录音（系统授权弹窗只会触发 `.inactive`）；`RiffetVoiceHold.finishing` 仅匹配 `.finishing`，`release()` 不得隐藏 `.failed` 浮层且 `window.isUserInteractionEnabled` 只在失败浮层可见时为真。

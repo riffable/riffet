@@ -16,10 +16,23 @@ final class IOSDictationMicrophone: NSObject, DictationMicrophone, @unchecked Se
 
     func start(sink: any DictationSink) {
         lock.lock(); run += 1; let mine = run; lock.unlock()
-        AVAudioApplication.requestRecordPermission { [weak self] granted in
-            guard let self else { return }
-            guard granted else { return self.fail(sink, .denied, mine) }
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
             Self.audio.async { self.begin(sink, mine) }
+        case .denied:
+            fail(sink, .denied, mine)
+        case .undetermined:
+            AVAudioApplication.requestRecordPermission { [weak self] granted in
+                guard let self else { return }
+                guard granted else { return self.fail(sink, .denied, mine) }
+                Self.audio.async { self.begin(sink, mine) }
+            }
+        @unknown default:
+            AVAudioApplication.requestRecordPermission { [weak self] granted in
+                guard let self else { return }
+                guard granted else { return self.fail(sink, .denied, mine) }
+                Self.audio.async { self.begin(sink, mine) }
+            }
         }
     }
 
