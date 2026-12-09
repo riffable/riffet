@@ -297,37 +297,45 @@ struct ConnectedSetupCard: View {
 
 // MARK: - Unconnected
 
-/// 新会话 with no server: the mark, and the setup card at the server step where the composer will be.
+/// 新会话 with no server (mobile.md §9.13 首次使用): the 雾面 page with 「Riffet」 and 「● 未连接」 in the middle, and the
+/// setup card at the server step where the composer will be.
 struct UnconnectedNewTaskView: View {
     @Bindable var model: AppModel
     @Environment(\.palette) private var palette
+    @Environment(\.padLayout) private var padLayout
     @State private var discovery = BonjourDiscovery()
     @State private var target: PairingPrefill?
+    @State private var travel = KeyboardTravel()
+    @State private var panelOpen = false
 
     var body: some View {
-        GeometryReader { viewport in
-            ScrollView {
-                NewTaskLayout(minHeight: viewport.size.height, markShown: true) {
-                    LiveBrandMark(front: palette.fg, back: palette.accent)
-                    SetupCard(steps: steps) {
-                        notice
-                        ServerStepBody(discovery: discovery,
-                                       scan: { target = PairingPrefill(scan: true) },
-                                       connect: { target = PairingPrefill(address: $0.baseURL, name: $0.name) },
-                                       manual: { target = PairingPrefill(address: model.address) }) {
-                            SavedServerRows(model: model) { target = PairingPrefill(address: $0.baseUrl, name: $0.name) }
-                        }
-                    }
-                    .riffetTypeBoundary()
-                    .padding(.horizontal, RiffetMetrics.pageInset)
-                    Color.clear.frame(height: 0)
+        NewSessionPage(place: NewSessionPlace(title: "Riffet", switchable: false,
+                                              server: String(localized: "未连接", bundle: .riffet), online: false, serverOnTablet: true),
+                       travel: travel, tablet: padLayout.isTablet, covered: panelOpen, onTitle: {}, onServer: {}, dismissKeyboard: {}) {
+            SetupCard(steps: steps) {
+                notice
+                ServerStepBody(discovery: discovery,
+                               scan: { target = PairingPrefill(scan: true) },
+                               connect: { target = PairingPrefill(address: $0.baseURL, name: $0.name) },
+                               manual: { target = PairingPrefill(address: model.address) }) {
+                    SavedServerRows(model: model) { target = PairingPrefill(address: $0.baseUrl, name: $0.name) }
                 }
-                .frame(maxWidth: .infinity)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .riffetTypeBoundary()
         }
-        .background(palette.bg)
         .navigationTitle(String(localized: "新会话", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !padLayout.isTablet {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { panelOpen = true } label: { Image(systemName: "line.3.horizontal") }
+                        .tint(palette.fg)
+                        .accessibilityLabel(String(localized: "打开侧栏", bundle: .riffet))
+                }
+            }
+            // The bar keeps no title here: the page's own centre names it.
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        }
+        .sheet(isPresented: $panelOpen) { WorkbenchPanel(workbench: nil, startIn: { _ in }, after: { _ in }) }
         .navigationDestination(item: $target) { prefill in
             PairingView(model: model, initialAddress: prefill.address, initialName: prefill.name, initialScan: prefill.scan)
         }

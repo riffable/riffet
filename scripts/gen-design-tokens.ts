@@ -96,6 +96,15 @@ const iosMotion = { ...MOBILE_MOTION, ...MOBILE_SHARED_MOTION };
 /** A SwiftUI spring's response for a Compose stiffness (unit mass): one undamped period. */
 const response = (stiffness: number) => Math.round((2 * Math.PI / Math.sqrt(stiffness)) * 100) / 100;
 const swiftWeight: Record<number, string> = { 400: '.regular', 500: '.medium', 600: '.semibold', 700: '.bold' };
+const sNumber = (n: number) => String(n);
+const sValue = (value: number | readonly number[]) => (typeof value === 'number' ? sNumber(value) : `[${value.map(sNumber).join(', ')}]`);
+const sType = (value: number | readonly number[], scalar: string) => (typeof value === 'number' ? scalar : `[${scalar}]`);
+/** `static let` lines for a record of numbers or number lists, as `scalar` (CGFloat for geometry, Double for colour). */
+const sStatics = (values: Record<string, number | readonly number[]>, scalar: string) =>
+  Object.entries(values).map(([name, value]) => `    static let ${name}: ${sType(value, scalar)} = ${sValue(value)}`);
+const mistLayerKeys = Object.keys(MOBILE_MIST_GLOW.light[0]!) as (keyof MistGlowLayer)[];
+const sGlow = (name: string, layers: readonly MistGlowLayer[]) => [`    static let ${name}: [MistGlowLayer] = [`,
+  ...layers.map((layer) => `        MistGlowLayer(${mistLayerKeys.map((key) => `${key}: ${sNumber(layer[key])}`).join(', ')}),`), '    ]'];
 // The iPhone's text roles (RiffetDesign.swift) and the ios style slots they read.
 const iosRoles: [role: string, style: MobileTextStyle][] = [
   ['body', MOBILE_IOS_TEXT.bodyLarge],
@@ -175,6 +184,33 @@ const outputs: Record<string, (text: string, file: string) => string> = {
       `static let floatingShadowY: CGFloat = ${ios.floatingShadowOffset}`,
       `static let floatingShadowOpacity: Double = ${iosMotion.floatingShadowOpacity}`,
       ...Object.entries(MOBILE_ADAPTIVE).map(([name, value]) => `static let ${name}: CGFloat = ${value}`),
+    ]);
+    // One page's composition each (mobile.md §9.13 新会话页, §2.4 设置首页封面), as on Android.
+    text = swift(file, text, 'scenes', [
+      '/// The new-session page: the mark, the place under it, and how far the keyboard rises before the page has folded.',
+      'enum RiffetNewSession {',
+      ...sStatics(MOBILE_NEW_SESSION, 'CGFloat'),
+      '}',
+      '/// One light of the 雾面 field (`MistGlowLayer` in mobile-styles.ts): position as fractions of the page, sizes in points.',
+      'struct MistGlowLayer {',
+      `    let ${mistLayerKeys.join(', ')}: Double`,
+      '}',
+      '/// 雾面: four ambient lights round the page (DECISIONS 2026-12-08); colours are resolved by `mistGlow` in Theme/Oklch.swift.',
+      'enum RiffetMistGlow {',
+      ...sStatics({ breath: MOBILE_MIST_GLOW.breath, foldedScale: MOBILE_MIST_GLOW.foldedScale, greyFloor: MOBILE_MIST_GLOW.greyFloor }, 'Double'),
+      ...sStatics({ clearance: MOBILE_MIST_GLOW.clearance }, 'CGFloat'),
+      ...sStatics(Object.fromEntries(Object.entries(MOBILE_MIST_GLOW.warmDark).map(([name, value]) => [`warm${name[0]!.toUpperCase()}${name.slice(1)}`, value])), 'Double'),
+      ...sGlow('light', MOBILE_MIST_GLOW.light),
+      ...sGlow('dark', MOBILE_MIST_GLOW.dark),
+      '}',
+      '/// The settings home\'s cover; `paperLight` / `paperDark` are OKLCH [lightness, chroma] (`coverPaper` in Theme/Oklch.swift).',
+      'enum RiffetSettingsCover {',
+      ...sStatics(MOBILE_SETTINGS_COVER, 'CGFloat'),
+      '}',
+      '/// The side panels (mobile.md §2.7): where the server line and the cards sit.',
+      'enum RiffetSidePanes {',
+      ...sStatics(MOBILE_SIDE_PANES, 'CGFloat'),
+      '}',
     ]);
     const [x1, y1, x2, y2] = MOBILE_EASING.shared;
     return fill(text, file, 'motion', '//', '', '    ', indent([

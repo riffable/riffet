@@ -191,6 +191,100 @@ enum RiffetMotion {
     static let settle = Duration.milliseconds(120)
 }
 
+// BEGIN GENERATED scenes (scripts/gen-design-tokens.ts)
+/// The new-session page: the mark, the place under it, and how far the keyboard rises before the page has folded.
+enum RiffetNewSession {
+    static let markSize: CGFloat = 64
+    static let markFoldedSize: CGFloat = 48
+    static let markGap: CGFloat = 22
+    static let placeGap: CGFloat = 6
+    static let foldDistance: CGFloat = 160
+}
+/// One light of the 雾面 field (`MistGlowLayer` in mobile-styles.ts): position as fractions of the page, sizes in points.
+struct MistGlowLayer {
+    let x, y, radius, blur, scaleX, scaleY, rotation, lightness, chroma, hueShift, opacity, driftX, driftY, driftPeriodX, driftPeriodY, breathPeriod: Double
+}
+/// 雾面: four ambient lights round the page (DECISIONS 2026-12-08); colours are resolved by `mistGlow` in Theme/Oklch.swift.
+enum RiffetMistGlow {
+    static let breath: Double = 0.18
+    static let foldedScale: Double = 0.8
+    static let greyFloor: Double = 0.3
+    static let clearance: CGFloat = 16
+    static let warmHueFrom: Double = 15
+    static let warmHueTo: Double = 100
+    static let warmOpacity: Double = 0.75
+    static let warmChroma: Double = 1.25
+    static let warmHueShifts: [Double] = [-18, -30, 8, -12]
+    static let light: [MistGlowLayer] = [
+        MistGlowLayer(x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.895, chroma: 0.05, hueShift: 0, opacity: 0.8, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10),
+        MistGlowLayer(x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.905, chroma: 0.05, hueShift: -32, opacity: 0.7, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11),
+        MistGlowLayer(x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.91, chroma: 0.05, hueShift: 28, opacity: 0.66, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5),
+        MistGlowLayer(x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.915, chroma: 0.045, hueShift: 12, opacity: 0.46, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5),
+    ]
+    static let dark: [MistGlowLayer] = [
+        MistGlowLayer(x: 0.08, y: 0.13, radius: 150, blur: 105, scaleX: 1.25, scaleY: 0.9, rotation: 20, lightness: 0.4, chroma: 0.1, hueShift: 0, opacity: 0.62, driftX: 22, driftY: 16, driftPeriodX: 34, driftPeriodY: 27, breathPeriod: 10),
+        MistGlowLayer(x: 0.94, y: 0.72, radius: 165, blur: 110, scaleX: 1.2, scaleY: 0.85, rotation: -15, lightness: 0.4, chroma: 0.095, hueShift: -32, opacity: 0.55, driftX: 20, driftY: 18, driftPeriodX: 38, driftPeriodY: 30, breathPeriod: 11),
+        MistGlowLayer(x: 1, y: 0.34, radius: 100, blur: 80, scaleX: 0.9, scaleY: 1.1, rotation: 0, lightness: 0.42, chroma: 0.1, hueShift: 28, opacity: 0.5, driftX: 14, driftY: 24, driftPeriodX: 29, driftPeriodY: 36, breathPeriod: 8.5),
+        MistGlowLayer(x: 0.04, y: 0.6, radius: 90, blur: 75, scaleX: 1, scaleY: 1.15, rotation: 0, lightness: 0.4, chroma: 0.09, hueShift: 12, opacity: 0.4, driftX: 12, driftY: 20, driftPeriodX: 31, driftPeriodY: 40, breathPeriod: 9.5),
+    ]
+}
+/// The settings home's cover; `paperLight` / `paperDark` are OKLCH [lightness, chroma] (`coverPaper` in Theme/Oklch.swift).
+enum RiffetSettingsCover {
+    static let avatar: CGFloat = 92
+    static let tabletAvatar: CGFloat = 64
+    static let avatarFolded: CGFloat = 32
+    static let avatarCenter: CGFloat = 54
+    static let nameTop: CGFloat = 114
+    static let serverTop: CGFloat = 154
+    static let listTop: CGFloat = 208
+    static let solid: CGFloat = 58
+    static let height: CGFloat = 308
+    static let fade: CGFloat = 110
+    static let collapse: CGFloat = 200
+    static let parallax: CGFloat = 0.5
+    static let serverOut: CGFloat = 0.3
+    static let nameOut: CGFloat = 0.45
+    static let nameShrink: CGFloat = 0.08
+    static let coverOut: CGFloat = 0.35
+    static let titleIn: CGFloat = 0.65
+    static let titleRise: CGFloat = 8
+    static let barIn: CGFloat = 0.5
+    static let paperLight: [CGFloat] = [0.91, 0.026]
+    static let paperDark: [CGFloat] = [0.245, 0.026]
+}
+/// The side panels (mobile.md §2.7): where the server line and the cards sit.
+enum RiffetSidePanes {
+    static let serverTop: CGFloat = 4
+    static let serverHeight: CGFloat = 56
+    static let serverDot: CGFloat = 6
+    static let footTop: CGFloat = 8
+    static let fadeTop: CGFloat = 16
+    static let fadeBottom: CGFloat = 28
+    static let recentProjects: CGFloat = 7
+    static let headTop: CGFloat = 16
+    static let mark: CGFloat = 40
+    static let avatar: CGFloat = 56
+    static let titleTop: CGFloat = 12
+    static let titleInset: CGFloat = 40
+    static let roleInset: CGFloat = 32
+    static let subtitleGap: CGFloat = 4
+    static let tintSolid: CGFloat = 120
+    static let tintEnd: CGFloat = 300
+    static let tintLight: [CGFloat] = [0.955, 0.018]
+    static let tintDark: [CGFloat] = [0.23, 0.02]
+    static let tilesTop: CGFloat = 16
+    static let tileHeight: CGFloat = 62
+    static let tileGap: CGFloat = 8
+    static let tileLabelGap: CGFloat = 5
+    static let barMark: CGFloat = 22
+    static let barGap: CGFloat = 10
+    static let barFade: CGFloat = 16
+    static let footnoteTop: CGFloat = 12
+    static let sheetTop: CGFloat = 24
+    static let sheetMark: CGFloat = 28
+}
+// END GENERATED scenes
+
 extension View {
     /// Runs `action` once the view's size has held still: after a sheet that grows into place has finished
     /// growing, since a scroll position set on the way is measured against a size the view no longer has.

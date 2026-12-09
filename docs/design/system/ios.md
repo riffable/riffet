@@ -72,7 +72,8 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 代码 · 小（工具行的命令与路径） | `monoSmall` | 13 | `.footnote` |
 
 - 导航栏标题、弹窗标题、菜单、工具栏按钮由系统画，不另设字体。自己画的标题（会话页顶栏中间的标题按钮、面板头部）用 `barTitle`，与系统导航栏同为 600（`IOS_NATIVE_OVERRIDES.barTitleWeight`）。
-- 标签根页（会话、设置）的标题用 `toolbarTitleDisplayMode(.inlineLarge)`：大字号、左对齐，放在顶栏那一行里，与右侧按钮垂直居中，标题上方不留空带；对应 [移动端页面](mobile.md) §1.1 的「页面标题」档。会话页、压栈页、团队和助理用行内标题；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。标签根页的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 只在行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
+- 设置首页是例外（[决定](../DECISIONS.md) 2026-12-09「iOS 设置首页的封面」）：静止时没有标题和搜索框，页面从封面开始；`onScrollGeometryChange` 按滚动位置收起封面，顶栏的「设置」（`principal` 位）与搜索键左边的 32 头像（`sharedBackgroundVisibility(.hidden)`）在进度 0.65 后淡入。搜索键点了才挂上 `.searchable(isPresented:)` 并直接进入搜索态，取消后再拿掉，所以顶端下拉只是回弹。纸面画在 `RiffetList(backdrop:)` 里：列表的格子会把内容裁到卡片里，纸面要横跨整屏、伸到顶栏后面。代码在 `Features/Settings/SettingsHome.swift`、`SettingsCover.swift`。
+- 标签根页（会话）的标题用 `toolbarTitleDisplayMode(.inlineLarge)`：大字号、左对齐，放在顶栏那一行里，与右侧按钮垂直居中，标题上方不留空带；对应 [移动端页面](mobile.md) §1.1 的「页面标题」档。会话页、压栈页、团队和助理用行内标题；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。标签根页的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 只在行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
 - 会变化的数字用 `.monospacedDigit()`。
 - iPhone 没有自己的「文字大小」设置，跟系统 Dynamic Type。辅助功能字号（`dynamicTypeSize.isAccessibilitySize`）下：一行放不下的胶囊和分段改成菜单，行标题可以折行，装文字的容器不写死高度。
 - 终端是字形网格，字号固定，不跟 Dynamic Type。
@@ -98,7 +99,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 **现状**：
 
 - `check:design` 记下的 iPhone 存量（2026-11-15 迁移后）：内边距 29 个文件 134 处，圆角 15 个文件 33 处，字号 6 个文件 20 处。
-- 卡片圆角仍有几种写死的值：新会话页的工具卡、配对二维码、主题与界面风格的预览、会话页里的代码块与表格。
+- 卡片圆角仍有几种写死的值：配对二维码、主题与界面风格的预览、会话页里的代码块与表格。
 
 ### 2.3 材质
 
@@ -107,11 +108,12 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | Tab 栏、工具栏按钮 | 系统控件，iOS 26 使用系统的 Liquid Glass |
 | 会话、会话列表、团队、设置的顶栏 | 系统导航栏，不设 `toolbarBackground`。iOS 26 由 Liquid Glass 和系统的滚动边缘效果（默认的柔和样式）处理正文滚过顶栏的部分；iOS 18 用系统默认外观。系统栏放不下的自绘顶栏（平板会话页的顶栏、平板设置的分类栏）用 `riffetTopBar`：iOS 26 交给 `safeAreaBar`，由系统给出同样的滚动边缘效果；iOS 18 在内容滚到下面时铺系统的 `.bar` 材质 |
 | 浮在内容上的控件：会话页输入框、回到最新、查找条 | `riffetGlass(in:)`。会话输入框在手机和平板都用 `riffetComposerSurface()`，iOS 26 在输入框形状内叠加 material 和 glass。正文延伸到底边，输入框四周和下方可见 |
-| 新会话页的输入框 | 实底卡片（`bgSubtle`），后面没有滚动的内容（[移动端页面](mobile.md) §1.1） |
+| 新会话页的输入框 | 实底卡片，与 Android 的 Riffet 风格相同：浅色是抬起的纸面（`bgElevated`）加 `riffetFloatingShadow()`，深色是 `bgElevated` 不加投影。后面没有滚动的内容（[移动端页面](mobile.md) §1.1）。成员页和助理页的输入框仍是 `bgSubtle` |
+| 面板与 sheet：会话详情、成员详情、选择面板 | 系统 sheet 的材质（iOS 26 的 Liquid Glass，iOS 18 的系统默认），不印主题纸面、不铺页面色；卡片在玻璃上用 `paneCard`（浅色是卡片灰，深色是文字色 8%）。设置首页的封面是页面，不在此列（[决定](../DECISIONS.md) 2026-12-09「iOS 面板不印主题纸面」） |
 | 短暂反馈（`RiffetToastCenter`） | `toast` 实底胶囊，与 Web 相同：玻璃上的一句话在花哨的背景上读不清 |
 | 内容：消息、代码块、卡片、列表行 | 实底，不加玻璃 |
 
-顶栏下面不自己铺材质，也不隐藏系统的滚动边缘效果；确有理由的页面才改用 `.hard` 样式。`riffetHideTopScrollEdge` 只给上面没有栏的滚动区（平板侧栏的会话列表、服务器与成员的锚定弹层）。平板设置的封面在静止时延伸到分类栏后面；右栏的标题也画在 `riffetTopBar` 里：它嵌在 sheet 自己的 `NavigationStack` 里，系统栏出不来。成员色不染 iOS 的顶栏（Android 见 [移动端页面](mobile.md) §1.1「成员色」）：系统栏的玻璃和滚动边缘效果按内容取色，再叠一层染色会盖掉它们。
+顶栏下面不自己铺材质，也不隐藏系统的滚动边缘效果；确有理由的页面才改用 `.hard` 样式。`riffetHideTopScrollEdge` 只给上面没有栏的滚动区（平板侧栏的会话列表、服务器与成员的锚定弹层）。平板设置的封面在静止时延伸到分类栏后面；右栏有自己的 `NavigationStack`，外面不再套一层，链接在右栏里压栈；右栏根页隐藏系统栏，标题画在 `riffetTopBar` 里，与分类栏的栏对齐。成员色不染 iOS 的顶栏（Android 见 [移动端页面](mobile.md) §1.1「成员色」）：系统栏的玻璃和滚动边缘效果按内容取色，再叠一层染色会盖掉它们。
 
 侧栏和选择行的按下底色沿用选中态的圆角与内缩。分组列表的按下底色裁在卡片内，自绘卡片用同一个圆角裁切内容。图标按钮用变暗反馈。满宽列表可以使用矩形底色。
 
@@ -173,6 +175,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 - 详情页和面板里的只读事实用 `LabeledContent`：标签在左，值在右（`fg3`）；路径、分支用等宽并截断开头，长按可复制。
 - 分组标题是 `label`、`fg3`、不转大写（`RiffetSectionHeader` 的字样）；页面只有一组同类内容时 Section 不写标题。说明写在 Section 的 footer，只写推断不出的。
 - 行图标用 `SettingsIcon`（30pt 方块、`fg2` 符号），同一组要么都有要么都没有。
+- 「Agent」与「模型提供商」是 Agent 的目录（`Features/Management/NativeAgentDirectory.swift`）：一行一个 Agent，标志放在 `SettingsGlyphTile` 里，压栈进该 Agent 的页（`NativeProvidersView`，标题是 Agent 名），不用 `RiffetViewTabs`。
 
 
 ## 4. 浮层

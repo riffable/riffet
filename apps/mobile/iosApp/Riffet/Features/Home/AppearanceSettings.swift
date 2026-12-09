@@ -22,7 +22,7 @@ struct ThemeSettingsView: View {
                 .padding(.vertical, 4)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
-            } footer: { Text("仅保存在这台设备") }
+            }
         }
         .navigationTitle(String(localized: "主题", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
     }
@@ -155,7 +155,7 @@ struct CodeThemeSettingsView: View {
                         themeStore.codeThemeId = entry.id
                     }
                 }
-            } footer: { Text("仅保存在这台设备") }
+            }
         }
         .navigationTitle(String(localized: "代码高亮", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .task {

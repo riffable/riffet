@@ -1,0 +1,193 @@
+import SwiftUI
+import RiffetKit
+
+/// Paired servers, pairing another one, and the devices this server has authorised.
+struct ConnectionSettingsView: View {
+    let workbench: Workbench?
+    @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
+    @State private var pairing = false
+    @State private var pairingTarget: PairedServer?
+    var body: some View {
+        RiffetForm {
+            PairedServersSection(model: model) { server in
+                pairingTarget = server
+                pairing = true
+            }
+            // An action and a way to the next page: each its own card (mobile.md §2.4).
+            Section {
+                RiffetActionRow(verbatim: String(localized: "配对新服务器", bundle: .riffet), enabled: !model.connectionBusy) { pairingTarget = nil; pairing = true }
+            }
+            if let workbench {
+                Section {
+                    NavigationLink { PairDeviceView(workbench: workbench) } label: { SettingsRowLabel(title: String(localized: "配对新设备", bundle: .riffet)) }
+                }
+            }
+            if let error = model.error { RiffetNotice.section(.error, error) }
+        }
+        .navigationTitle(String(localized: "服务器与设备", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .task { await model.refreshPairedServers() }
+        .sheet(isPresented: $pairing) {
+            NavigationStack {
+                PairingView(model: model, initialServer: pairingTarget).toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { pairing = false }.disabled(model.connectionBusy)
+                    }
+                }
+            }.interactiveDismissDisabled(model.connectionBusy)
+        }
+    }
+}
+
+private extension View {
+    /// Forgetting a paired server: named in the question, confirmed before anything is deleted.
+    func forgetServerDialog(_ model: AppModel, target: Binding<PairedServer?>) -> some View {
+        confirmationDialog(target.wrappedValue.map { String(localized: "忘记「\($0.displayName)」？", bundle: .riffet) } ?? "",
+                           isPresented: Binding(get: { target.wrappedValue != nil }, set: { if !$0 { target.wrappedValue = nil } }),
+                           titleVisibility: .visible) {
+            Button("忘记", role: .destructive) {
+                if let server = target.wrappedValue { Task { await model.forgetServer(server) } }
+                target.wrappedValue = nil
+            }
+        } message: { Text("仅删除本机配对凭据，再次连接需重新配对。") }
+    }
+
+    func renameServerSheet(_ model: AppModel, target: Binding<PairedServer?>) -> some View {
+        modifier(RenameServerAlert(model: model, target: target))
+    }
+}
+
+/// One text field for a paired server's name; empty shows its address.
+private struct RenameServerAlert: ViewModifier {
+    let model: AppModel
+    @Binding var target: PairedServer?
+    @State private var draft = ""
+
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isValid: Bool { model.host.isValidServerName(name: trimmed) }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: target?.origin, initial: true) { _, _ in draft = target?.name ?? "" }
+            .alert(String(localized: "重命名服务器", bundle: .riffet),
+                   isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } })) {
+                TextField(String(localized: "名称", bundle: .riffet), text: $draft)
+                Button("取消", role: .cancel) {}
+                Button("保存") {
+                    guard let server = target, trimmed != (server.name ?? "") else { return }
+                    Task { _ = await model.renameServer(server, name: trimmed) }
+                }.disabled(!isValid)
+            } message: {
+                Text(isValid ? String(localized: "仅保存在这台设备，留空显示地址", bundle: .riffet) : String(localized: "名称需为单行，最多 64 个字符", bundle: .riffet))
+            }
+    }
+}
+
+/// Shared by settings and the signed-out entry so a saved server stays reachable without an active one.
+/// A directory of servers: a row opens the server's page; the same actions sit in its menu and swipe.
+/// On the connection page (`connects`) the reader came to connect, so a row connects at once instead.
+struct PairedServersSection: View {
+    let model: AppModel
+    var connects = false
+    let onPair: (PairedServer) -> Void
+    @Environment(\.palette) private var palette
+    @State private var forgetting: PairedServer?
+    @State private var renaming: PairedServer?
+
+    private var servers: [PairedServer] {
+        model.pairedServers.sorted {
+            if model.isCurrent($0) != model.isCurrent($1) { return model.isCurrent($0) }
+            return $0.lastUsedAt > $1.lastUsedAt
+        }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(servers, id: \.origin) { server in
+                Group {
+                    if connects {
+                        // A server whose pairing has expired cannot be switched to; its row pairs it again.
+                        Button {
+                            if model.serverFailures[server.origin] == String(localized: "需重新配对", bundle: .riffet) { onPair(server) }
+                            else { Task { await model.switchServer(server) } }
+                        } label: { row(server).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                    } else {
+                        NavigationLink { ServerDetailView(model: model, origin: server.origin, onPair: onPair) } label: { row(server) }
+                    }
+                }
+                    .disabled(model.connectionBusy)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("忘记服务器", systemImage: "trash", role: .destructive) { forgetting = server }
+                        Button("重命名", systemImage: "pencil") { renaming = server }.tint(palette.fg3)
+                    }
+                    .swipeActions(edge: .leading) {
+                        if !model.isCurrent(server) {
+                            Button("切换", systemImage: "arrow.left.arrow.right") { Task { await model.switchServer(server) } }.tint(palette.accent)
+                        }
+                    }
+                    .contextMenu {
+                        if !model.isCurrent(server) {
+                            Button("切换到此服务器", systemImage: "arrow.left.arrow.right") { Task { await model.switchServer(server) } }
+                        }
+                        Button("重命名", systemImage: "pencil") { renaming = server }
+                        Button("重新配对", systemImage: "qrcode.viewfinder") { onPair(server) }
+                        Button("忘记服务器", systemImage: "trash", role: .destructive) { forgetting = server }
+                    }
+            }
+        } header: { RiffetSectionTitle(String(localized: "已配对服务器", bundle: .riffet)) } footer: { Text("仅保存在这台设备") }
+        .forgetServerDialog(model, target: $forgetting)
+        .renameServerSheet(model, target: $renaming)
+    }
+
+    private func row(_ server: PairedServer) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(server.displayName).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                Text(server.baseUrl).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if model.switchingOrigin == server.origin { ProgressView() }
+            else if model.isCurrent(server) { Text("当前").riffetFont(.body).foregroundStyle(palette.fg3) }
+            else if let failure = model.serverFailures[server.origin] { Text(failure).riffetFont(.caption).foregroundStyle(palette.fg3) }
+        }
+        .frame(minHeight: RiffetMetrics.rowMinHeight)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One paired server: its address and every action on it.
+private struct ServerDetailView: View {
+    let model: AppModel
+    let origin: String
+    let onPair: (PairedServer) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var forgetting: PairedServer?
+    @State private var renaming: PairedServer?
+
+    private var server: PairedServer? { model.pairedServers.first { $0.origin == origin } }
+
+    var body: some View {
+        RiffetForm {
+            if let server {
+                Section { RiffetValueRow(label: String(localized: "地址", bundle: .riffet), value: server.baseUrl, mono: true) }
+                Section {
+                    if !model.isCurrent(server) {
+                        RiffetActionRow(verbatim: String(localized: "切换到此服务器", bundle: .riffet)) { Task { await model.switchServer(server) } }
+                    }
+                    RiffetActionRow(verbatim: String(localized: "重命名", bundle: .riffet)) { renaming = server }
+                    RiffetActionRow(verbatim: String(localized: "重新配对", bundle: .riffet)) { onPair(server); dismiss() }
+                }
+                Section {
+                    RiffetActionRow(verbatim: String(localized: "忘记服务器", bundle: .riffet), destructive: true) { forgetting = server }
+                }
+                RiffetNotice.section(.error, model.error)
+            }
+        }
+        .disabled(model.connectionBusy)
+        .navigationTitle(server?.displayName ?? "").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: server == nil) { _, gone in if gone { dismiss() } }
+        .forgetServerDialog(model, target: $forgetting)
+        .renameServerSheet(model, target: $renaming)
+    }
+}

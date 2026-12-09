@@ -16,11 +16,13 @@ private enum ProfileEditTarget: Identifiable {
     var profile: NativeBackendProfileSettings? { if case .edit(let profile) = self { profile } else { nil } }
 }
 
+/// One Agent's page (mobile.md §2.4, one thing a page), opened from the Agent directory (`NativeAgentDirectory`) and
+/// titled with the Agent: under 「Agent」 its launch settings, under 「模型提供商」 its providers.
 struct NativeProvidersView: View {
     let workbench: Workbench
+    let backend: NativeBackendId
     let agentSettings: Bool
     @Environment(\.palette) private var palette
-    @State private var backend: NativeBackendId = .cursor
     @State private var profiles: [NativeBackendProfileSettings] = []
     @State private var loading = false
     @State private var error: String?
@@ -28,12 +30,16 @@ struct NativeProvidersView: View {
     @State private var editing: ProfileEditTarget?
     @State private var gateway = false
     @State private var capabilities: NativeBackendCapabilities?
-    init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId? = nil) {
+    init(workbench: Workbench, backend: NativeBackendId, agentSettings: Bool = false) {
         self.workbench = workbench
+        self.backend = backend
         self.agentSettings = agentSettings
-        // Opens on the agent new tasks use: the one the reader most likely came to adjust.
+    }
+    /// Straight to an Agent's page from outside the directory (a conversation that needs its settings); an Agent with
+    /// no page of its own falls back to the default Agent's.
+    init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId?) {
         let preferred = initialBackend ?? workbench.settings?.defaultBackendId
-        _backend = State(initialValue: preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor)
+        self.init(workbench: workbench, backend: preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor, agentSettings: agentSettings)
     }
     private var currentCapabilities: NativeBackendCapabilities? { capabilities?.backendId == backend ? capabilities : nil }
     private var currentProfiles: [NativeBackendProfileSettings] { profiles.filter { $0.backendId == backend } }
@@ -45,28 +51,6 @@ struct NativeProvidersView: View {
     var body: some View {
         let displayedBackend = backend
         RiffetList {
-            if agentSettings {
-                let agents = workbench.pickableAgents()
-                Section {
-                    RiffetPickerRow(title: String(localized: "默认 Agent", bundle: .riffet), options: agents.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent)) },
-                                    selection: Binding(get: { workbench.settings?.defaultAgent ?? agents.first?.agent ?? "" }, set: { next in Task { await saveDefaultAgent(next) } }))
-                }
-                // A plugin's Agent is set up on its plugin's page, not here (docs/design/plugin-clients.md §5.2).
-                let pluginAgents = agents.filter { AgentID.isPlugin($0.agent) }
-                if !pluginAgents.isEmpty {
-                    Section {
-                        ForEach(pluginAgents, id: \.agent) { entry in
-                            if let plugin = workbench.plugins.plugin(declaringAgent: entry.agent) {
-                                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin) } label: { pluginAgentLabel(entry) }
-                            } else {
-                                pluginAgentLabel(entry)
-                            }
-                        }
-                    }
-                }
-            }
-            RiffetViewTabs(items: managementBackends.map { .init(value: $0, title: managementBackendName($0, workbench)) }, selection: $backend)
-                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
             if agentSettings {
                 AgentLaunchDefaults(workbench: workbench, backend: backend, profiles: currentProfiles, saveProvider: { id in await saveDefaultProfile(id, backend: displayedBackend) }).id(backend)
             }
@@ -112,7 +96,7 @@ struct NativeProvidersView: View {
                     }.buttonStyle(.plain)
                 }
             } else if !agentSettings && error == nil {
-                Section { providerRows } header: { RiffetSectionTitle(String(localized: "提供商", bundle: .riffet)) }
+                Section { providerRows }
             }
             if let error { RiffetNotice.section(.error, error, actionTitle: String(localized: "重试", bundle: .riffet)) { Task { await load() } } }
             else { RiffetNotice.section(.error, actionError) }
@@ -124,13 +108,13 @@ struct NativeProvidersView: View {
                     ContentUnavailableView {
                         Label("还没有提供商", systemImage: "key")
                     } actions: {
-                        if agentSettings { NavigationLink("模型提供商") { NativeProvidersView(workbench: workbench) } }
+                        if agentSettings { NavigationLink(String(localized: "模型提供商", bundle: .riffet)) { NativeProvidersView(workbench: workbench, backend: backend) } }
                         else { Button("添加提供商") { editing = .new } }
                     }
                 }
             }
         }
-        .navigationTitle(agentSettings ? String(localized: "Agent", bundle: .riffet) : String(localized: "模型提供商", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(managementBackendName(backend, workbench)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if backend != .cursor && !agentSettings {
@@ -234,21 +218,6 @@ struct NativeProvidersView: View {
             workbench.store.applySavedSettings(settings: saved)
             if backend == requested { actionError = nil }
         } catch { if backend == requested { actionError = error.riffetMessage } }
-    }
-    private func pluginAgentLabel(_ entry: NativeBackendCatalogEntry) -> some View {
-        HStack(spacing: 12) {
-            AgentGlyph(agent: entry.agent, size: 18).frame(width: RiffetMetrics.iconSlot, height: RiffetMetrics.iconSlot)
-            Text(workbench.agentLabel(entry.agent)).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-            Spacer(minLength: 8)
-            if !entry.available { Text(entry.needsLogin?.boolValue == true ? String(localized: "需要登录", bundle: .riffet) : String(localized: "不可用", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg3).lineLimit(1) }
-        }
-    }
-    private func saveDefaultAgent(_ next: String) async {
-        do {
-            guard let api = workbench.api else { return }
-            let saved = try await api.updateSettings(body: AgentSettingsKt.defaultAgentUpdate(agent: next))
-            workbench.store.applySavedSettings(settings: saved); actionError = nil
-        } catch { actionError = error.riffetMessage }
     }
 }
 
@@ -376,7 +345,7 @@ private struct NativeProfileEditor: View {
     }
     private var canConfigureSource: Bool { allowsEndpoint || !connectableSources.isEmpty || modelSource != nil }
     private var profileFields: NativeBackendProfileFields? {
-        (capabilities ?? workbench.backends.first { $0.backendId == backend }?.capabilities)?.profileFields
+        (capabilities ?? managementBackendEntry(backend, workbench)?.capabilities)?.profileFields
     }
     private var executablePlaceholder: String {
         profileFields?.executablePlaceholder ?? (backend == .antigravity ? "agy" : backend.name.lowercased())
@@ -460,7 +429,7 @@ private struct NativeProfileEditor: View {
                     let plugins = try await api.plugins()
                     let offered = plugins.flatMap { $0.contributes.modelSources }
                     availableSources = Set(plugins.filter { $0.enabled }.flatMap { $0.contributes.modelSources }.map { $0.id })
-                    let consumes = workbench.backends.first { $0.backendId == backend }?.capabilities.consumesProtocols
+                    let consumes = managementBackendEntry(backend, workbench)?.capabilities.consumesProtocols
                     sources = offered.filter { item in
                         if let consumes, let protocols = item.protocols { return consumes.contains { protocols.contains($0) } }
                         return item.backends.contains(backend.name.lowercased())

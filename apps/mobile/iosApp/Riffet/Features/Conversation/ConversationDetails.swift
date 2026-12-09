@@ -1,8 +1,10 @@
 import SwiftUI
 import RiffetKit
 
-/// The conversation's details panel (mobile.md §2.7): its destinations, what is running, the facts,
-/// the small actions and delete. Opens as a sheet from the conversation's title.
+/// The conversation's details panel (mobile.md §2.7, Android `SessionDetailsPane`): a centred identity head that folds
+/// into the bar (on the sheet's material, no theme paper: ios.md §2.3), one row of destinations, the member's conversations, the subagents and background
+/// tasks, the facts and a footnote. Everything rarer (pin, rename, archive, resume in a terminal, delete) is in the
+/// bar's ⋯. A sheet from the conversation's title on a phone, closed by swiping it down; the inspector column on iPad.
 struct ConversationDetails: View {
     let workbench: Workbench
     let session: Session
@@ -11,11 +13,13 @@ struct ConversationDetails: View {
     let supportsTerminal: Bool
     /// Set for the assistant's main conversation: its setup rows, a fixed title, no code or list actions.
     var assistant: AssistantSetup? = nil
-    /// The team member the conversation belongs to: its head, setup rows, conversations and facts lead the panel.
+    /// The team member the conversation belongs to: its head, setup tiles, conversations and facts lead the panel.
     var member: AgentMember? = nil
     let find: () -> Void
     let openTerminal: () -> Void
     let rename: () -> Void
+    /// Opens 在终端恢复 for the conversation.
+    let resumeInTerminal: () -> Void
     /// Holds an action for the conversation to run when this sheet has been dismissed.
     let afterClose: (@escaping () -> Void) -> Void
     var embedded = false
@@ -30,66 +34,122 @@ struct ConversationDetails: View {
     @Binding var paneSubagent: ConversationSubagentRoute?
     @State private var fullScreenSubagent: Item?
     @State private var ownSetup = AssistantSetup()
+    @State private var scroll = RiffetPaneScroll()
+    /// The children the loaded window does not name, read once the conversation has earlier history.
+    @State private var lanes: SubagentLanes?
+    @State private var deletingMember = false
+    /// The subagent opened from the phone's sheet, pushed in its stack.
+    @State private var openedSubagent: SubagentTarget?
     @Environment(\.teamNavigator) private var navigator
 
-    private enum Destination: Hashable { case files, changes, all }
+    private enum Destination: Hashable { case files, changes, subagents, tasks }
+    private struct SubagentTarget: Hashable { let id: String; let name: String }
 
-    /// A running sub-agent or background task, drawn as one row.
+    /// A subagent or a background task, drawn as one row.
     private struct Item: Identifiable {
         let id: String
         let name: String
-        let state: RiffetStatusDot.State
-        let running: Bool
+        var detail: String? = nil
+        let status: RiffetPaneStatusMark.Status
         let subagent: SubagentEntry?
         let task: NativeActivity?
         let warning: String?
         let canStop: Bool
+        var running: Bool { status == .running }
     }
 
     private var current: Session { workbench.selected?.id == session.id ? workbench.selected ?? session : session }
     private var project: Project? { workbench.project(current.projectId) }
     /// Anything in the assistant's directory is not code work.
     private var inAssistant: Bool { assistant != nil || project?.isAssistant == true }
+    private var quickChat: Bool { current.agentID == AgentID.chat }
     /// The member's setup: the page's own when it passed one, else read for this panel.
     private var memberSetup: AssistantSetup { assistant ?? ownSetup }
-    private var items: [Item] {
-        let subagents = workbench.subagentEntries
-        let owned = Set(subagents.map(\.toolCallId))
+
+    // MARK: Work
+
+    /// The subagents: the loaded window's, then the earlier ones the conversation's lanes name (Android `earlierSubagents`).
+    private var subagents: [Item] {
+        let loaded = workbench.subagentEntries
         let tasks = workbench.dock.tasks
-        let fromSubagents = subagents.map { entry -> Item in
+        var known = Set(loaded.map(\.toolCallId))
+        let working = Set(tasks.compactMap(\.toolCallId))
+        var entries = loaded
+        if let lanes, lanes.sessionId == current.id {
+            for lane in lanes.lanes {
+                let id = lane.toolCallId.flatMap { $0.isEmpty ? nil : $0 } ?? String(lane.lane.dropFirst("sub:".count))
+                guard !id.isEmpty, known.insert(id).inserted else { continue }
+                let type = lane.subagentType?.trimmingCharacters(in: .whitespaces).nilIfEmpty
+                let name = lane.title?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? type ?? "subagent"
+                entries.append(SubagentEntry(toolCallId: id, name: name, detail: type == name ? nil : type,
+                                             state: working.contains(id) ? .running : .done))
+            }
+        }
+        return entries.map { entry in
             let task = tasks.first { $0.toolCallId == entry.toolCallId }
             let view = task.map { activityView(activity: $0, stopping: workbench.isStopping(activity: $0.id), nowMillis: 0) }
-            return Item(id: "agent." + entry.toolCallId, name: entry.name,
-                        state: entry.state == .running ? .running : entry.state == .failed ? .failed : .idle,
-                        running: entry.state == .running, subagent: entry, task: task, warning: view?.stopWarning, canStop: view?.canStop == true)
+            return Item(id: "agent." + entry.toolCallId, name: entry.name, detail: entry.detail,
+                        status: entry.state == .running ? .running : entry.state == .failed ? .failed : .done,
+                        subagent: entry, task: task, warning: view?.stopWarning, canStop: view?.canStop == true)
         }
-        let fromTasks = tasks.filter { $0.toolCallId.map { !owned.contains($0) } ?? true }.map { task -> Item in
+    }
+
+    /// The live background tasks that are not one of the subagents.
+    private var tasks: [Item] {
+        let owned = Set(workbench.subagentEntries.map(\.toolCallId))
+        return workbench.dock.tasks.filter { $0.toolCallId.map { !owned.contains($0) } ?? true }.map { task in
             let view = activityView(activity: task, stopping: workbench.isStopping(activity: task.id), nowMillis: 0)
-            return Item(id: "task." + task.id, name: view.subject ?? view.label,
-                        state: view.running ? .running : task.status == .failed ? .failed : .idle,
-                        running: view.running, subagent: nil, task: task, warning: view.stopWarning, canStop: view.canStop)
+            return Item(id: "task." + task.id, name: view.subject ?? view.label, detail: view.stats,
+                        status: view.running ? .running : task.status == .failed ? .failed : .done,
+                        subagent: nil, task: task, warning: view.stopWarning, canStop: view.canStop)
         }
-        return (fromSubagents + fromTasks).sorted { $0.running && !$1.running }
     }
-    private var stateLine: String {
-        [current.state.label, connectionStatus?.badge?.text].compactMap { $0 }.joined(separator: " · ")
+
+    // MARK: Head
+
+    private var title: String {
+        if let member { return member.name }
+        if assistant != nil { return String(localized: "个人助理", bundle: .riffet) }
+        return current.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : current.shownTitle
     }
+
+    /// 状态 · 模型, or the member's 职责.
+    private var subtitle: String {
+        if let role = member?.description_, !role.isEmpty { return role }
+        let model = (current.model ?? catalog?.defaultModel)?.isEmpty == false
+            ? NativeConfigurationSummary.model(catalog: catalog, selection: current.model) : nil
+        let agent = assistant == nil ? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id)) : nil
+        return [current.state.label, connectionStatus?.badge?.text, model ?? agent].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func mark(folded: Bool) -> some View {
+        if let member {
+            MemberAvatarView(workbench: workbench, member: member, size: folded ? RiffetSidePanes.barMark : RiffetSidePanes.avatar)
+        } else {
+            AgentGlyph(agent: current.agentID, size: folded ? RiffetSidePanes.barMark : RiffetSidePanes.mark)
+                .environment(\.agentServer, workbench.serverOf(current.id))
+        }
+    }
+
+    // MARK: Body
 
     var body: some View {
         Group {
             if embedded {
-                VStack(spacing: 0) {
-                    paneHeader
-                    Group {
-                        if let paneSubagent {
-                            paneSubagent.page(workbench: workbench)
-                                .environment(\.conversationReturnToMain, { self.paneSubagent = nil })
-                        }
-                        else if let memberRoute { memberPage(memberRoute) }
-                        else if let destination { destinationPage(destination) }
-                        else { detailsList }
-                    }.frame(maxHeight: .infinity).riffetTypeBoundary()
+                Group {
+                    if let paneSubagent {
+                        paneSubagent.page(workbench: workbench)
+                            .environment(\.conversationReturnToMain, { self.paneSubagent = nil })
+                            .riffetTopBar(material: false) { backBar }
+                    } else if let memberRoute {
+                        memberPage(memberRoute).riffetTopBar(material: false) { backBar }
+                    } else if let destination {
+                        destinationPage(destination).riffetTopBar(material: false) { backBar }
+                    } else {
+                        pane.riffetTopBar(material: false) { paneBar }
+                    }
                 }
+                .riffetTypeBoundary()
                 .fullScreenCover(item: $fullScreenSubagent) { item in
                     NavigationStack {
                         subagentPage(item) { fullScreenSubagent = nil }
@@ -102,20 +162,19 @@ struct ConversationDetails: View {
                 }
             } else {
                 NavigationStack {
-                    detailsList
+                    pane
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement: .principal) {
-                                if let member { MemberBarTitle(workbench: workbench, member: member, status: stateLine) }
-                                else { RiffetBarTitle(title: assistant != nil ? String(localized: "个人助理", bundle: .riffet) : current.shownTitle, status: stateLine) }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button { dismissDetails() } label: { Image(systemName: "xmark") }
-                                    .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
-                            }
+                            ToolbarItem(placement: .principal) { RiffetPaneBarTitle(title: title, scroll: scroll) { mark(folded: true) } }
+                            ToolbarItem(placement: .topBarTrailing) { moreMenu }
                         }
                         .navigationDestination(item: $memberRoute, destination: memberPage)
                         .navigationDestination(item: $destination, destination: destinationPage)
+                        .navigationDestination(item: $openedSubagent) { target in
+                            ConversationSubagentPage(workbench: workbench, sessionID: current.id, projectID: current.projectId,
+                                                     toolCallID: target.id, title: target.name, parentItems: nil)
+                                .environment(\.conversationReturnToMain, { dismissDetails() })
+                        }
                 }
             }
         }
@@ -124,6 +183,13 @@ struct ConversationDetails: View {
                             titleVisibility: .visible, presenting: stopping) { item in
             Button(String(localized: "停止", bundle: .riffet), role: .destructive) { stop(item) }
         } message: { Text($0.warning ?? "") }
+        .confirmationDialog(String(localized: "删除成员「\(member?.name ?? "")」？", bundle: .riffet), isPresented: $deletingMember, titleVisibility: .visible) {
+            Button(String(localized: "删除", bundle: .riffet), role: .destructive) {
+                guard let member else { return }
+                Task { if await workbench.delete(member) { close { navigator.popToRoot() } } }
+            }
+        } message: { Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
+        // Pages pushed in here stand on the sheet's material too (RiffetList).
         .environment(\.riffetPanelSheet, true)
         // Pages opened in here (变更, 文件) raise toasts the conversation's host would show under the sheet.
         .riffetToastHost()
@@ -132,93 +198,143 @@ struct ConversationDetails: View {
             ownSetup.memberID = member.id; ownSetup.projectID = member.projectId
             await ownSetup.refresh(workbench.api)
         }
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        // The window holds only the newest rows: a child spawned before it is named by the conversation's lanes.
+        .task(id: "\(current.id)|\(workbench.history?.hasMore == true)") {
+            guard workbench.history?.hasMore == true else { return }
+            try? await workbench.store.refreshSubagentLanes()
+            lanes = workbench.store.subagentLanes.value
+        }
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 
-    private var detailsList: some View {
+    private var pane: some View {
         let current = current
-        let items = items
-        return RiffetList(sidebar: embedded) {
-        if embedded {
-            Section {
-                VStack(spacing: RiffetMetrics.floatingGap) {
-                    if let member { MemberAvatarView(workbench: workbench, member: member) }
-                    else { AgentGlyph(agent: current.agentID, size: RiffetMetrics.avatar) }
-                    Text(member?.name ?? current.shownTitle).riffetFont(.barTitle, weight: .medium).lineLimit(1)
-                    Text(stateLine).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
+        let subagents = subagents
+        let tasks = tasks
+        return RiffetPaneList(scroll: scroll, sidebar: embedded) {
+            Section { RiffetPaneIdentity(title: title, subtitle: subtitle, scroll: scroll) { mark(folded: false) } }
+            // At most one notice, and only for an exception.
+            if workbench.status?.profilePending?.boolValue == true {
+                RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
+            } else if current.archivedAt != nil {
+                RiffetNotice.section(.info, String(localized: "已归档", bundle: .riffet))
             }
-        }
-        // A member's conversation: the title already names the member, so its own actions lead. 查找 alone
-        // would be a card of one cell; it joins the low-frequency bar at the end instead.
-        if let member { MemberActionBarSection(setup: memberSetup) { memberRoute = $0 } }
-        if !findJoinsActions { Section { RiffetPaneActionBar(actions: destinations) } }
-        if member == nil, let assistant { Section { AssistantSetupRows(workbench: workbench, setup: assistant) } }
-        // The one fact about this conversation a reader cannot see elsewhere: a profile change
-        // waiting for the agent to restart, else the server's informational notice.
-        if workbench.status?.profilePending?.boolValue == true {
-            RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
-        } else if workbench.status?.noticeLevel == "info" {
-            RiffetNotice.section(.info, workbench.status?.notice)
-        }
-        if !items.isEmpty { progress(items) }
-        if let member {
-            MemberSessionsSection(workbench: workbench, member: member, currentID: current.id, go: { memberRoute = $0 }, open: { id in
-                if id == current.id { dismissDetails() } else { close { navigator.open(id) } }
-            })
-        }
-        Section { facts(current) }
-        if let member { MemberFactRows(workbench: workbench, member: member, setup: memberSetup, showsAgent: false) { memberRoute = $0 } }
-        Section { RiffetPaneActionBar(actions: smallActions(current) + (member.map { [memberPinAction(workbench, $0)] } ?? []) + (findJoinsActions ? destinations : [])) }
-        if let member {
-            MemberFooterSections(workbench: workbench, member: member, showsPin: false) { close { navigator.popToRoot() } }
-        } else if workbench.list.canDeleteSessions {
-            Section {
-                // The server's preview of what goes with it is the confirmation, on the conversation.
-                Button(role: .destructive) { let target = current; close { Task { await workbench.requestDeletion(target) } } } label: {
-                    SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
-                }
-                .riffetGroupedPress(first: true, last: true).disabled(workbench.deletionLoading != nil)
+            Section { RiffetPaneTiles(actions: member == nil ? destinations : memberTiles, sidebar: embedded) }
+            if member == nil, let assistant { Section { AssistantSetupRows(workbench: workbench, setup: assistant) } }
+            if let member {
+                MemberSessionsSection(workbench: workbench, member: member, currentID: current.id, go: { memberRoute = $0 }, open: { id in
+                    if id == current.id { dismissDetails() } else { close { navigator.open(id) } }
+                })
             }
+            if !subagents.isEmpty { work(subagents, title: String(localized: "子 Agent", bundle: .riffet), all: .subagents) }
+            if !tasks.isEmpty { work(tasks, title: String(localized: "后台任务", bundle: .riffet), all: .tasks) }
+            if let member {
+                MemberFactRows(workbench: workbench, member: member, setup: memberSetup, permission: permission(current)) { memberRoute = $0 }
+            } else {
+                facts(current)
+            }
+            Section { RiffetPaneFootnote(text: footnote(current)) }
         }
-    }
-    .accessibilityIdentifier("conversationInformationList")
-
+        .accessibilityIdentifier("conversationInformationList")
     }
 
-    private var paneHeader: some View {
+    /// iPad's column: the folded head and ⋯, over the paper at rest.
+    private var paneBar: some View {
         HStack(spacing: 0) {
-            if destination != nil || memberRoute != nil || paneSubagent != nil {
-                Button {
-                    destination = nil; memberRoute = nil; paneSubagent = nil
-                } label: { paneIcon("chevron.left") }
-                    .accessibilityLabel(String(localized: "返回", bundle: .riffet))
-            }
-            Spacer()
-            Menu {
-                ForEach(smallActions(current)) { action in
-                    Button(action.title, systemImage: action.symbol, action: action.action)
-                }
-            } label: { paneIcon("ellipsis") }
-                .accessibilityLabel(String(localized: "更多", bundle: .riffet))
-            if !docked {
-                Button { dismissDetails() } label: { paneIcon("xmark") }
-                    .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
-            }
+            RiffetPaneBarTitle(title: title, scroll: scroll) { mark(folded: true) }
+            Spacer(minLength: RiffetMetrics.floatingGap)
+            moreMenu.frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
         }
-        .buttonStyle(RiffetDimPressStyle())
-        .foregroundStyle(palette.fg)
-        .padding(.horizontal, RiffetMetrics.floatingGap)
+        .padding(.leading, RiffetMetrics.pageInset).padding(.trailing, RiffetMetrics.floatingGap / 2)
         .frame(minHeight: RiffetMetrics.hitTarget)
     }
 
-    private func paneIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol).riffetFont(.barTitle)
-            .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
-            .contentShape(Rectangle())
+    /// A level down in iPad's column: back to the panel. No close: a docked column stays, a floating one closes on its scrim.
+    private var backBar: some View {
+        HStack(spacing: 0) {
+            Button { destination = nil; memberRoute = nil; paneSubagent = nil } label: {
+                Image(systemName: "chevron.left").riffetFont(.barTitle)
+                    .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
+            }
+            .buttonStyle(RiffetDimPressStyle()).foregroundStyle(palette.fg)
+            .accessibilityLabel(String(localized: "返回", bundle: .riffet))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, RiffetMetrics.floatingGap / 2)
+        .frame(minHeight: RiffetMetrics.hitTarget)
     }
+
+    // MARK: ⋯
+
+    /// The rarer actions, deleting last behind a divider (mobile.md §1.1「菜单与操作面板」).
+    private var moreMenu: some View {
+        let current = current
+        let pinned = current.pinnedAt != nil, archived = current.archivedAt != nil
+        let canResume = current.nativeSessionId != nil && current.terminalHold == nil && !archived && !quickChat && !inAssistant
+        // mobile.md §2.7: offline, nothing that writes; archived, only 恢复 (how it becomes writable again).
+        let online = workbench.serverReachable
+        let editable = online && !archived
+        return Menu {
+            Group {
+                if !inAssistant {
+                    Button(pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
+                        Task { await workbench.update(current, pinned: !pinned) }
+                    }
+                    .disabled(!editable)
+                    Button(String(localized: "重命名", bundle: .riffet), systemImage: "pencil") { close(rename) }
+                        .disabled(!editable)
+                }
+                Button(archived ? String(localized: "恢复", bundle: .riffet) : String(localized: "归档", bundle: .riffet),
+                       systemImage: archived ? "arrow.uturn.backward" : "archivebox") {
+                    Task { await workbench.update(current, archived: !archived) }
+                }
+                .disabled(!online)
+                if canResume {
+                    Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
+                        .disabled(!online)
+                }
+                if let member {
+                    let memberPinned = member.pinned?.boolValue == true
+                    Button(memberPinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet),
+                           systemImage: memberPinned ? "pin.slash" : "pin") { Task { await workbench.setPinned(member, !memberPinned) } }
+                        .disabled(!online)
+                    // A member's tiles are its own; the conversation's destinations are here instead.
+                    ForEach(destinations) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
+                    if !member.isDefault {
+                        Divider()
+                        Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
+                            .disabled(!online)
+                    }
+                } else if workbench.list.canDeleteSessions {
+                    Divider()
+                    // The server's preview of what goes with it is the confirmation, on the conversation.
+                    Button(String(localized: "删除…", bundle: .riffet), systemImage: "trash", role: .destructive) {
+                        close { Task { await workbench.requestDeletion(current) } }
+                    }
+                    .disabled(!online || workbench.deletionLoading != nil)
+                }
+            }
+            .riffetTypeBoundary()
+        } label: {
+            Image(systemName: "ellipsis").accessibilityLabel(String(localized: "更多", bundle: .riffet))
+        }
+        .accessibilityIdentifier("conversationDetailsMore")
+    }
+
+    // MARK: Destinations
+
+    private var destinations: [RiffetPaneAction] {
+        var result: [RiffetPaneAction] = []
+        if !quickChat, project != nil, !inAssistant {
+            result.append(.init(symbol: "point.3.connected.trianglepath.dotted", title: String(localized: "变更", bundle: .riffet)) { destination = .changes })
+            result.append(.init(symbol: "folder", title: String(localized: "文件", bundle: .riffet)) { destination = .files })
+        }
+        if supportsTerminal, !quickChat { result.append(.init(symbol: "terminal", title: String(localized: "终端", bundle: .riffet)) { close(openTerminal) }) }
+        result.append(.init(symbol: "magnifyingglass", title: String(localized: "查找", bundle: .riffet)) { close(find) })
+        return result
+    }
+
+    private var memberTiles: [RiffetPaneAction] { memberPaneTiles(memberSetup) { memberRoute = $0 } }
 
     @ViewBuilder private func memberPage(_ route: MemberRoute) -> some View {
         if let member {
@@ -231,7 +347,8 @@ struct ConversationDetails: View {
         switch target {
         case .files: if let project { ProjectFilesView(workbench: workbench, project: project) }
         case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
-        case .all: allItems
+        case .subagents: allItems(subagents, title: String(localized: "子 Agent", bundle: .riffet))
+        case .tasks: allItems(tasks, title: String(localized: "后台任务", bundle: .riffet))
         }
     }
 
@@ -241,37 +358,6 @@ struct ConversationDetails: View {
                                      toolCallID: entry.toolCallId, title: entry.name, parentItems: nil)
                 .environment(\.conversationReturnToMain, goBack)
         }
-    }
-
-    // MARK: Destinations and actions
-
-    private var destinations: [RiffetPaneAction] {
-        var result: [RiffetPaneAction] = []
-        if current.agentID != AgentID.chat, project != nil, !inAssistant {
-            result.append(.init(symbol: "point.3.connected.trianglepath.dotted", title: String(localized: "变更", bundle: .riffet)) { destination = .changes })
-            result.append(.init(symbol: "folder", title: String(localized: "文件", bundle: .riffet)) { destination = .files })
-        }
-        if supportsTerminal, !inAssistant { result.append(.init(symbol: "terminal", title: String(localized: "终端", bundle: .riffet)) { close(openTerminal) }) }
-        result.append(.init(symbol: "magnifyingglass", title: String(localized: "查找", bundle: .riffet)) { close(find) })
-        return result
-    }
-
-    /// In a member's conversation the tools bar can be 查找 alone; then it goes with 归档 and 置顶.
-    private var findJoinsActions: Bool { member != nil && destinations.count == 1 }
-
-    private func smallActions(_ current: Session) -> [RiffetPaneAction] {
-        let pinned = current.pinnedAt != nil, archived = current.archivedAt != nil
-        var actions: [RiffetPaneAction] = []
-        if !inAssistant {
-            actions.append(.init(symbol: pinned ? "pin.slash" : "pin", title: pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet)) {
-                Task { await workbench.update(current, pinned: !pinned) }
-            })
-            actions.append(.init(symbol: "pencil", title: String(localized: "重命名", bundle: .riffet)) { close(rename) })
-        }
-        actions.append(.init(symbol: archived ? "arrow.uturn.backward" : "archivebox", title: archived ? String(localized: "恢复", bundle: .riffet) : String(localized: "归档", bundle: .riffet)) {
-            Task { await workbench.update(current, archived: !archived) }
-        })
-        return actions
     }
 
     /// Closes the panel, then runs what the conversation's menu would run, once the sheet is gone: an alert
@@ -290,61 +376,80 @@ struct ConversationDetails: View {
         if embedded { dismissPane() } else { dismiss() }
     }
 
-    // MARK: Running
+    // MARK: Work rows
 
-    @ViewBuilder private func progress(_ items: [Item]) -> some View {
-        let running = items.filter(\.running).count
+    /// The first three under their title with 「N 个运行中 · 共 M」, then 「全部 N 个」 one level down.
+    @ViewBuilder private func work(_ items: [Item], title: String, all: Destination) -> some View {
+        let running = items.count(where: \.running)
         Section {
             ForEach(items.prefix(3)) { item in
-                row(item, first: item.id == items.first?.id, last: items.count <= 3 && item.id == items.last?.id)
+                row(item, first: item.id == items.first?.id, last: items.count <= 3 && item.id == items.last?.id, full: false)
             }
             if items.count > 3 {
-                Button { destination = .all } label: {
-                    HStack(spacing: 8) {
+                Button { destination = all } label: {
+                    HStack(spacing: RiffetMetrics.floatingGap) {
                         Text(String(localized: "全部 \(items.count) 个", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: RiffetMetrics.floatingGap)
                         Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
                     }.contentShape(Rectangle())
                 }.riffetGroupedPress(first: false, last: true)
             }
         } header: {
-            RiffetSectionTitle(String(localized: "正在进行", bundle: .riffet), figure: running > 0 ? String(localized: "运行中 \(Int32(running)) / 共 \(Int32(items.count))", bundle: .riffet) : nil)
+            RiffetSectionTitle(title, figure: running > 0 ? String(localized: "\(Int32(running)) 个运行中 · 共 \(Int32(items.count))", bundle: .riffet) : "\(items.count)")
         }
         .accessibilityIdentifier("conversationSubagents")
     }
 
-    @ViewBuilder private func row(_ item: Item, first: Bool, last: Bool) -> some View {
-        let label = HStack(spacing: 10) {
-            RiffetStatusDot(state: item.state)
-            Text(item.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-            Spacer(minLength: 0)
-        }
+    /// One subagent or task: its state first, the name on up to two lines, its time at the end. A running one stops on a long
+    /// press (and a swipe in the full list, where its second line says what it is).
+    @ViewBuilder private func row(_ item: Item, first: Bool, last: Bool, full: Bool) -> some View {
+        let label = itemLabel(item, full: full)
         Group {
-            if let entry = item.subagent, embedded {
-                Button {
-                    if docked {
-                        paneSubagent = ConversationSubagentRoute(sessionID: current.id, projectID: current.projectId,
-                                                                 toolCallID: entry.toolCallId, title: entry.name)
-                    } else { fullScreenSubagent = item }
-                } label: { label }
-                .riffetGroupedPress(first: first, last: last)
-            } else if item.subagent != nil {
-                NavigationLink { subagentPage(item, goBack: dismissDetails) } label: { label }
-            } else { label }
-        }
-        .contextMenu { if item.canStop { Button(String(localized: "停止", bundle: .riffet), systemImage: "stop.circle", role: .destructive) { stopping = item } } }
-        .swipeActions(edge: .trailing) { if item.canStop { Button(String(localized: "停止", bundle: .riffet)) { stopping = item }.tint(palette.danger) } }
-    }
-
-    private var allItems: some View {
-        RiffetList {
-            Section {
-                ForEach(items) { item in
-                    row(item, first: item.id == items.first?.id, last: item.id == items.last?.id)
-                }
+            if let entry = item.subagent {
+                Button { open(entry, item) } label: { label }.riffetGroupedPress(first: first, last: last)
+            } else {
+                label.frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.groupInset, bottom: 0, trailing: RiffetMetrics.groupInset))
             }
         }
-        .navigationTitle(String(localized: "正在进行", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .contextMenu { if item.canStop { Button(String(localized: "停止", bundle: .riffet), systemImage: "stop.circle", role: .destructive) { stopping = item } } }
+        .swipeActions(edge: .trailing) { if full && item.canStop { Button(String(localized: "停止", bundle: .riffet)) { stopping = item }.tint(palette.danger) } }
+        .accessibilityAction(named: String(localized: "停止", bundle: .riffet)) { if item.canStop { stopping = item } }
+    }
+
+    /// Only a running task's time moves, once a second; everything else is drawn once.
+    @ViewBuilder private func itemLabel(_ item: Item, full: Bool) -> some View {
+        if item.running && item.task != nil {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                RiffetPaneItemLabel(status: item.status, title: item.name, subtitle: full ? item.detail : nil, value: elapsed(item, at: context.date))
+            }
+        } else {
+            RiffetPaneItemLabel(status: item.status, title: item.name, subtitle: full ? item.detail : nil, value: elapsed(item, at: Date()))
+        }
+    }
+
+    /// A subagent's transcript: beside the conversation on a docked iPad column, over it otherwise.
+    private func open(_ entry: SubagentEntry, _ item: Item) {
+        guard embedded else { openedSubagent = SubagentTarget(id: entry.toolCallId, name: entry.name); return }
+        if docked {
+            paneSubagent = ConversationSubagentRoute(sessionID: current.id, projectID: current.projectId, toolCallID: entry.toolCallId, title: entry.name)
+        } else { fullScreenSubagent = item }
+    }
+
+    /// How long it has run, while it runs; how long it took once over.
+    private func elapsed(_ item: Item, at date: Date) -> String? {
+        guard let task = item.task,
+              let millis = ActivityPresentationKt.activityElapsedMs(activity: task, nowMillis: Int64(date.timeIntervalSince1970 * 1000)) else { return nil }
+        return ActivityPresentationKt.activityDuration(millis: millis.int64Value)
+    }
+
+    private func allItems(_ items: [Item], title: String) -> some View {
+        RiffetList {
+            Section {
+                ForEach(items) { item in row(item, first: item.id == items.first?.id, last: item.id == items.last?.id, full: true) }
+            }
+        }
+        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
 
     private func stop(_ item: Item) {
@@ -354,39 +459,58 @@ struct ConversationDetails: View {
 
     // MARK: Facts
 
+    private func permission(_ current: Session) -> String? {
+        guard !quickChat, let approval = NativeConfigurationSummary.approval(status: workbench.status, agent: current.agentID, sessionApproval: current.approval) else { return nil }
+        return NativeConfigurationSummary.permissionTitle(approval, agent: current.agentID,
+                                                          label: catalog?.capabilities.permissions.first { $0.id == approval }?.label)
+    }
+
+    /// The workspace (its name, then the branch and path in monospace) and the permission mode; the model is in the head.
     @ViewBuilder private func facts(_ current: Session) -> some View {
-        RiffetValueRow(label: "Agent", value: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id)))
-            .accessibilityIdentifier("sessionInformationAgent")
-        if let profile = NativeConfigurationSummary.profile(catalog: catalog, profileID: current.backendProfileId) {
-            RiffetValueRow(label: String(localized: "服务商", bundle: .riffet), value: profile)
-        }
-        RiffetValueRow(label: String(localized: "模型", bundle: .riffet), value: NativeConfigurationSummary.model(catalog: catalog, selection: current.model))
-        let mode = NativeConfigurationSummary.modeTitle(current.mode, label: catalog?.capabilities.modes.first { $0.id == current.mode }?.label)
-        RiffetValueRow(label: String(localized: "工作模式", bundle: .riffet), value: mode)
-        if let approval = NativeConfigurationSummary.approval(status: workbench.status, agent: current.agentID, sessionApproval: current.approval) {
-            let title = NativeConfigurationSummary.permissionTitle(approval, agent: current.agentID,
-                                                                   label: catalog?.capabilities.permissions.first { $0.id == approval }?.label)
-            RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: title)
-        }
-        if let project, !inAssistant {
-            RiffetValueRow(label: String(localized: "项目", bundle: .riffet), value: project.name)
-            RiffetValueRow(label: String(localized: "目录", bundle: .riffet), value: project.cwd, mono: true).accessibilityIdentifier("sessionInformationDirectory")
-            if let branch = project.worktree?.branch { RiffetValueRow(label: String(localized: "分支", bundle: .riffet), value: branch, mono: true) }
-        }
-        if !current.tags.isEmpty, !inAssistant { RiffetValueRow(label: String(localized: "标签", bundle: .riffet), value: current.tags.map { "#" + $0 }.joined(separator: " ")) }
-        RiffetValueRow(label: String(localized: "创建时间", bundle: .riffet), value: date(current.createdAt))
-        RiffetValueRow(label: String(localized: "最近活动", bundle: .riffet), value: date(current.lastActivityAt ?? current.updatedAt))
-        RiffetValueRow(label: String(localized: "会话 ID", bundle: .riffet), value: current.id, mono: true)
-        if let nativeID = current.nativeSessionId ?? current.cursorSessionId {
-            RiffetValueRow(label: String(localized: "Agent 会话 ID", bundle: .riffet), value: nativeID, mono: true)
-        }
-        RiffetValueRow(label: String(localized: "服务器", bundle: .riffet), value: workbench.baseURL.absoluteString, mono: true)
-        NavigationLink { SessionOptionsView(workbench: workbench, session: current) } label: {
-            SettingsRowLabel(title: String(localized: "会话选项", bundle: .riffet))
+        let workspace = quickChat || inAssistant ? nil : project
+        let permission = permission(current)
+        let tags = inAssistant ? [] : current.tags
+        if workspace != nil || permission != nil || !tags.isEmpty {
+            Section {
+                if let workspace {
+                    let branch = workspace.worktree.map { $0.branch.hasPrefix("refs/heads/") ? String($0.branch.dropFirst("refs/heads/".count)) : $0.branch }
+                    HStack(spacing: RiffetMetrics.groupGap) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(workspace.worktree == nil ? workspace.name : String(localized: "\(workspace.name)（Worktree）", bundle: .riffet))
+                                .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                            Text([branch, tildePath(workspace.cwd)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .riffetFont(.monoSmall).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("sessionInformationDirectory")
+                    .contextMenu {
+                        Button(String(localized: "复制", bundle: .riffet), systemImage: "doc.on.doc") { UIPasteboard.general.string = workspace.cwd }
+                    }
+                }
+                if let permission { RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: permission) }
+                if !tags.isEmpty { RiffetValueRow(label: String(localized: "标签", bundle: .riffet), value: tags.map { "#" + $0 }.joined(separator: " ")) }
+            } header: { RiffetSectionTitle(String(localized: "详情", bundle: .riffet)) }
         }
     }
 
-    private func date(_ value: String) -> String {
-        ServerTime.date(value)?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale)) ?? value
+    /// 「4 小时前创建 · 5 分钟前活动」.
+    private func footnote(_ current: Session) -> String {
+        let now = Date.now
+        let created = ServerTime.date(current.createdAt).map { relativeTimeAgo($0, now: now) }
+        let active = ServerTime.date(SidebarModelKt.activityAt(session: current)).map { relativeTimeAgo($0, now: now) }
+        guard let created else { return "" }
+        guard let active else { return String(localized: "\(created)创建", bundle: .riffet) }
+        return String(localized: "\(created)创建 · \(active)活动", bundle: .riffet)
     }
+
+    /// The path with the home directory written `~`.
+    private func tildePath(_ path: String) -> String {
+        path.replacingOccurrences(of: #"^(/Users/[^/]+|(/[^/]+)?/home/[^/]+|/root)(?=/|$)"#, with: "~", options: .regularExpression)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

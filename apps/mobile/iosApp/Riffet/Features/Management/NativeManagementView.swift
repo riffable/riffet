@@ -14,7 +14,14 @@ func managementSettingsPatch(defaultBackend: NativeBackendId? = nil, defaults: [
                       quickChat: nil, defaultAgentId: nil, agentDefaults: nil, sidebarPinned: nil)
 }
 
-/// An agent's display name: the server's label when it sent one.
+/// An agent's display name: the server's label when it sent one. A plugin's Agent can run on a built-in backend and
+/// carry its id (a pi-based Agent); its label is not the backend's.
 @MainActor func managementBackendName(_ backend: NativeBackendId, _ workbench: Workbench) -> String {
-    workbench.backends.first(where: { $0.backendId == backend })?.label ?? backend.name.capitalized
+    managementBackendEntry(backend, workbench)?.label ?? backend.name.capitalized
+}
+
+/// The built-in Agent's own catalog entry for a backend, not a plugin Agent's that runs on it.
+@MainActor func managementBackendEntry(_ backend: NativeBackendId, _ workbench: Workbench) -> NativeBackendCatalogEntry? {
+    workbench.backends.first { $0.backendId == backend && !AgentID.isPlugin($0.agent) }
+        ?? workbench.backends.first { $0.backendId == backend }
 }

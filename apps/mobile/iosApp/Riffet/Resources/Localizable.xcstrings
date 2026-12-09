@@ -1,6 +1,71 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "刚刚" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Just now" } }
+      }
+    },
+    "%lld 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld min" } }
+      }
+    },
+    "%lld 小时" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld hr" } }
+      }
+    },
+    "%lld 个月" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld mo" } }
+      }
+    },
+    "%lld 年" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld yr" } }
+      }
+    },
+    "%@前" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ ago" } }
+      }
+    },
+    "最近" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recent" } }
+      }
+    },
+    "%@创建" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Created %@" } }
+      }
+    },
+    "%@创建 · %@活动" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Created %1$@ · active %2$@" } }
+      }
+    },
+    "%@（Worktree）" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ (Worktree)" } }
+      }
+    },
+    "置顶成员" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pin member" } }
+      }
+    },
+    "取消置顶成员" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unpin member" } }
+      }
+    },
+    "删除成员…" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete member…" } }
+      }
+    },
     "排列方式" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Arrangement" } }
@@ -149,6 +214,66 @@
     "用量" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Usage" } }
+      }
+    },
+    "%lld 个运行中" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld running" } }
+      }
+    },
+    "切换项目" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch project" } }
+      }
+    },
+    "添加目录" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add directory" } }
+      }
+    },
+    "打开侧栏" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open sidebar" } }
+      }
+    },
+    "%@ 上的 Shell" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Shell on %@" } }
+      }
+    },
+    "接过终端里正在运行的 Agent CLI" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Take over an agent CLI running in a terminal" } }
+      }
+    },
+    "收藏的文件夹" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Favorite folders" } }
+      }
+    },
+    "统计" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stats" } }
+      }
+    },
+    "近 30 天 %@ 个会话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ sessions in 30 days" } }
+      }
+    },
+    "最近项目" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recent projects" } }
+      }
+    },
+    "终端会话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Terminal sessions" } }
+      }
+    },
+    "扩展" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Extensions" } }
       }
     },
     "思考" : {
@@ -3779,12 +3904,22 @@
         }
       }
     },
-    "只读打开项目外路径；文件树与搜索仍限项目内。" : {
+    "只读；文件树和搜索仍限项目内" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opens paths outside the project read-only; the file tree and search stay within the project."
+            "value" : "Read-only; the file tree and search stay in the project"
+          }
+        }
+      }
+    },
+    "保存在服务器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on the server"
           }
         }
       }
@@ -12025,9 +12160,9 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Follow up on tasks" } }
       }
     },
-    "任务的会话停下、你不在时，核对交付或推动它" : {
+    "会话停下且你不在时推进任务" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "When a task's conversation stops while you're away, checks the delivery or moves it on" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Moves a task on when its conversation stops while you're away" } }
       }
     },
     "记忆整理" : {

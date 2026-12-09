@@ -43,11 +43,13 @@ struct RiffetList: View {
     /// In a panel sheet: no page colour, the sheet's glass shows between the groups (iOS 26).
     private let inSheet: Bool
     private let sidebar: Bool
+    /// Drawn over the page colour, behind the cards and up through the bars: the settings home's cover paper.
+    private let backdrop: AnyView?
     @Environment(\.palette) private var palette
     @Environment(\.riffetPanelSheet) private var panelSheet
     @Environment(\.padLayout) private var padLayout
-    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, @ViewBuilder content: () -> Content) {
-        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.content = AnyView(content())
+    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, backdrop: AnyView? = nil, @ViewBuilder content: () -> Content) {
+        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.backdrop = backdrop; self.content = AnyView(content())
     }
     var body: some View {
         List {
@@ -64,6 +66,7 @@ struct RiffetList: View {
             .background {
                 if sidebar { palette.bgSidebar.ignoresSafeArea() }
                 else if !(inSheet || panelSheet) || !glassSheets { palette.bg.ignoresSafeArea() }
+                if let backdrop { backdrop }
             }
             .environment(\.defaultMinListRowHeight, rowHeight)
     }

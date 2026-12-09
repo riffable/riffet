@@ -14,6 +14,11 @@ struct NewTaskView: View {
     var pageContent: AnyView? = nil
     @State private var assistantPage: AssistantPage?
     @State private var projects = false
+    /// The project sheet opened from the new-session page's name (the setup card and the project line own `projects`).
+    @State private var sceneProjects = false
+    /// Sessions running in the page's project, as the scope sheet and the side panel count them; worked out off the
+    /// main thread once per list and project.
+    @State private var projectRunning = 0
     @State private var servers = false
     @State private var browsing = false
     @State private var directories = false
@@ -43,14 +48,33 @@ struct NewTaskView: View {
     @State private var prewarm = PrewarmLease()
     @FocusState private var writing: Bool
     @State private var voice = ComposerVoice()
+    /// The new-session page's fold (mobile.md §9.13): the keyboard's travel.
+    @State private var travel = KeyboardTravel()
+    /// The composer's `+` sheet, and what it picked that opens a sheet of its own once it has gone.
+    @State private var plusOpen = false
+    @State private var plusPending: HomePlusSheet.Pick?
+    /// The left panel (mobile.md §2.7), and what it hands back to open once it has gone.
+    @State private var panelOpen = false
+    @State private var panelPending: WorkbenchPanel.After?
+    @State private var terminalOpen = false
+    @State private var downloadsOpen = false
+    @State private var downloaded: ImportedAttachment?
+    /// The file picked in 下载, previewed once the picker's sheet is gone (two sheets cannot change in one update).
+    @State private var downloadedPending: ImportedAttachment?
+    /// 终端会话 from the panel lists every project's; the `+` sheet's starts in this one.
+    @State private var importAll = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.padLayout) private var padLayout
     @Environment(\.padScene) private var padScene
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSize
     private var compact: Bool { verticalSize == .compact }
+    /// The 新会话 tab's own page: the 雾面 scene and the composer docked at the bottom. The assistant's and a member's
+    /// pages keep the mark-and-cards layout.
+    private var sceneLayout: Bool { assistant == nil && member == nil && pageContent == nil }
     /// A short landscape window, or the composer at the bottom of a member's page: the input starts at two lines.
     private var tight: Bool { compact || pageContent != nil }
     private var markHidden: Bool { writing || compact }
@@ -221,6 +245,7 @@ struct NewTaskView: View {
             if !activeServerID.isEmpty { await workbench.loadRemoteConfig(serverID: activeServerID) }
         }
         .task(id: contextKey) { await loadCatalog() }
+        .task(id: RunningKey(list: ObjectIdentifier(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
         .onChange(of: draft.projectID) { _, id in
             if !pickedServerID.isEmpty, let id, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
         }
@@ -255,7 +280,18 @@ struct NewTaskView: View {
                         .accessibilityLabel(String(localized: "会话", bundle: .riffet)).accessibilityIdentifier("ipadSidebar")
                 }
             }
-            if assistant == nil, let project, !padLayout.isTablet {
+            if sceneLayout {
+                if !padLayout.isTablet {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { writing = false; panelOpen = true } label: { Image(systemName: "line.3.horizontal") }
+                            .tint(palette.fg)
+                            .accessibilityLabel(String(localized: "打开侧栏", bundle: .riffet)).accessibilityIdentifier("newSessionMenu")
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    NewSessionBarSwitcher(place: place, travel: travel, onTitle: openProjects)
+                }
+            } else if assistant == nil, let project, !padLayout.isTablet {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "doc") }
                         .accessibilityLabel(String(localized: "文件", bundle: .riffet))
@@ -275,7 +311,27 @@ struct NewTaskView: View {
         .sheet(isPresented: $directories) {
             ProjectPicker(workbench: workbench, selection: $draft.projectID, serverID: activeServerID, serverName: activeServer?.isSelf == false ? activeServer?.name : nil)
         }
-        .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: project?.id, open: onOpenSession) }
+        .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: importAll ? nil : project?.id, open: onOpenSession) }
+        .sheet(isPresented: $plusOpen, onDismiss: runPlusPending) {
+            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: draft.uploading, offered: plusOffered,
+                          terminalServer: activeServer?.name ?? place.server) { pick in
+                if pick == .terminal { terminalOpen = true } else { plusPending = pick }
+            }
+        }
+        .sheet(isPresented: $panelOpen, onDismiss: runPanelPending) {
+            WorkbenchPanel(workbench: workbench, startIn: { id in pickedServerID = ""; draft.projectID = id }, after: { panelPending = $0 })
+        }
+        .sheet(isPresented: $downloadsOpen, onDismiss: { downloaded = downloadedPending; downloadedPending = nil }) { DocumentAttachmentPicker { result in
+            if case let .success(files) = result { downloadedPending = files.first; files.dropFirst().forEach { $0.removeLocalCopy() } }
+            downloadsOpen = false
+        } }
+        .sheet(isPresented: Binding(get: { downloaded != nil }, set: { if !$0 { downloaded?.removeLocalCopy(); downloaded = nil } })) {
+            if let downloaded { FilePreview(url: downloaded.url) }
+        }
+        .navigationDestination(isPresented: $terminalOpen) {
+            if let project { TerminalPage(workbench: workbench, projectID: project.id).modifier(PushedPageTabBar()) }
+        }
+        .onChange(of: sheetShown, initial: true) { _, shown in travel.sheetsUp = shown }
         .sheet(isPresented: $files) { DocumentAttachmentPicker { picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker { picked($0); photos = false } }
         .attachmentDrop(enabled: project != nil && !sending && !draft.uploading && draft.pendingCreationID == nil, picked)
@@ -288,8 +344,90 @@ struct NewTaskView: View {
     }
     private var projectChoices: some View {
         ProjectSheet(workbench: workbench, selection: project?.id, serverID: homeServerOptions.isEmpty ? nil : activeServerID, onBrowse: { browsing = true }) {
-            projects = false
+            projects = false; sceneProjects = false
             if let picked = $0 { pickedServerID = ""; draft.projectID = picked.id }
+        }
+    }
+
+    // MARK: - The new-session page (mobile.md §9.13)
+
+    /// What the centre and the folded bar show: the project and its server, the brand while setting up.
+    private var place: NewSessionPlace {
+        let serverName = activeServer?.name ?? HomeServersKt.selfServerName(list: workbench.homeList) ?? workbench.baseURL.host() ?? ""
+        let online = activeServer.flatMap { $0.isSelf ? nil : $0.online } ?? workbench.serverReachable
+        let serverSwitch = homeServerOptions.count > 1
+        if setupShown {
+            return NewSessionPlace(title: "Riffet", switchable: false, server: serverName, online: online, serverSwitch: serverSwitch)
+        }
+        if needsRemoteDirectory {
+            return NewSessionPlace(title: String(localized: "添加目录", bundle: .riffet), switchable: true, server: serverName, online: online, serverSwitch: serverSwitch)
+        }
+        guard project != nil || workbench.list.loaded else {
+            return NewSessionPlace(title: nil, switchable: false, server: nil, online: false)
+        }
+        return NewSessionPlace(title: project?.name ?? String(localized: "选择项目", bundle: .riffet), switchable: true, server: serverName,
+                               online: online, running: project == nil ? 0 : projectRunning, serverSwitch: serverSwitch)
+    }
+
+    private struct RunningKey: Equatable { let list: ObjectIdentifier; let project: String? }
+
+    /// The project's group as the session list draws it (worktrees under their origin, no team sessions), counted.
+    private func countRunning() async {
+        guard sceneLayout, let id = project?.id else { projectRunning = 0; return }
+        let list = workbench.homeList
+        let count = await Task.detached(priority: .userInitiated) { () -> Int in
+            SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
+                .first { $0.project.id == id }?.sessions.filter { SidebarModelKt.isRunningSession(session: $0) }.count ?? 0
+        }.value
+        if count != projectRunning { projectRunning = count }
+    }
+
+    private func openProjects() {
+        guard !hasAttachments, !locked else { return }
+        writing = false
+        if needsRemoteDirectory || workbench.projects.isEmpty { directories = true } else { sceneProjects = true }
+    }
+
+    private var hasNotes: Bool {
+        serverUnavailableReason != nil || needsRemoteDirectory || (catalog?.available == false && catalog?.reason != nil)
+            || draft.error != nil || draft.pendingCreationID != nil
+    }
+
+    private func openServers() {
+        guard homeServerOptions.count > 1, !hasAttachments, !locked else { return }
+        writing = false
+        servers = true
+    }
+
+    /// Any sheet of this page is up: a keyboard rising in it is not the page's.
+    private var sheetShown: Bool {
+        plusOpen || panelOpen || projects || sceneProjects || servers || directories || modelPanel || importing || files || photos || downloadsOpen || downloaded != nil
+    }
+
+    private var plusOffered: Set<HomePlusSheet.Pick> {
+        var offered: Set<HomePlusSheet.Pick> = []
+        if project != nil { offered.formUnion([.photos, .files, .terminal]) }
+        if activeServerID.isEmpty { offered.insert(.importTerminal) }
+        return offered
+    }
+
+    private func runPlusPending() {
+        guard let pick = plusPending else { return }
+        plusPending = nil
+        switch pick {
+        case .photos: photos = true
+        case .files: files = true
+        case .importTerminal: importAll = false; importing = true
+        case .terminal: terminalOpen = true
+        }
+    }
+
+    private func runPanelPending() {
+        guard let next = panelPending else { return }
+        panelPending = nil
+        switch next {
+        case .terminalSessions: importAll = true; importing = true
+        case .downloads: downloadsOpen = true
         }
     }
 
@@ -299,7 +437,20 @@ struct NewTaskView: View {
 
     /// The page's content: the centred composer under the brand mark, or a fresh member's conversations above a bottom composer.
     @ViewBuilder private var pageBody: some View {
-        if let pageContent {
+        if sceneLayout {
+            NewSessionPage(place: place, travel: travel, tablet: padLayout.isTablet, covered: panelOpen || plusOpen, onTitle: openProjects, onServer: openServers,
+                           dismissKeyboard: { writing = false }) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if hasNotes { notes.padding(.bottom, RiffetMetrics.floatingGap).riffetTypeBoundary() }
+                    menuDock.riffetTypeBoundary()
+                    cardSlot.riffetTypeBoundary()
+                }
+            }
+            .riffetAdaptivePicker(isPresented: $sceneProjects, onDismiss: finishProjectBrowse) { projectChoices }
+            .riffetAdaptivePicker(isPresented: $servers) {
+                ServerPickerSheet(options: homeServerOptions, selectedID: activeServerID) { selectHomeServer($0) }
+            }
+        } else if let pageContent {
             pageContent
                 .onTapGesture { writing = false }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -334,8 +485,8 @@ struct NewTaskView: View {
                         .padding(.horizontal, RiffetMetrics.pageInset).padding(.top, compact ? 4 : 8)
                         VStack(alignment: .leading, spacing: 0) {
                             notes.riffetTypeBoundary()
-                            if assistant != nil || !padLayout.isTablet {
-                                (assistant != nil ? AnyView(assistantCards) : AnyView(toolCards)).padding(.top, 12).riffetTypeBoundary()
+                            if assistant != nil {
+                                assistantCards.padding(.top, 12).riffetTypeBoundary()
                             }
                         }
                         .padding(.horizontal, RiffetMetrics.pageInset).padding(.bottom, 24)
@@ -394,9 +545,9 @@ struct NewTaskView: View {
             } else {
             ComposerFieldLayout(key: writing ? nil : [AnyHashable(draft.text), AnyHashable(textSize), AnyHashable(compact)]) {
                 TextField(assistant != nil ? LocalizedStringKey("发送消息…") : LocalizedStringKey("描述任务"), text: $draft.text, selection: voice.selectionBinding(draft), axis: .vertical)
-                    .riffetFont(.body).lineLimit(tight ? 2...6 : 4...14).focused($writing)
+                    .riffetFont(.body).lineLimit(fieldLines).focused($writing)
             }
-                .frame(minHeight: tight ? 44 : 112, alignment: .topLeading)
+                .frame(minHeight: fieldMinHeight, alignment: .topLeading)
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 6)
                 .accessibilityLabel("任务内容").accessibilityIdentifier("newTaskText").disabled(locked || voice.dictating)
                 .onChange(of: draft.text) { _, value in updateMenu(value) }
@@ -407,7 +558,7 @@ struct NewTaskView: View {
                 if let dictation = voice.dictation, voice.handsFree {
                     DictationBar(state: dictation, cancel: { voice.cancel() }, finish: { voice.finish() }, retry: { voice.retry() })
                 } else {
-                plusMenu
+                if sceneLayout { plusButton } else { plusMenu }
                 if voiceInput { ComposerVoiceToggle(voice: voice, keyboard: { Task { writing = true } }) { name in
                     Image(systemName: name).riffetFont(.barTitle, weight: .regular).foregroundStyle(palette.fg)
                         .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
@@ -416,8 +567,7 @@ struct NewTaskView: View {
                     holdBar(height: RiffetMetrics.sendButton).padding(.horizontal, RiffetMetrics.floatingGap).disabled(locked)
                 } else {
                 // The settings follow the attach button, as on Android; the send button keeps the far edge.
-                RiffetModelLabel(title: NativeConfigurationSummary.shortModel(catalog: catalog, selection: draft.model),
-                                 icon: .agent(agent), loading: loadingCatalog, failed: catalogError != nil) { openModelPanel() }
+                modelChip
                     .disabled(locked).accessibilityIdentifier("newTaskModel")
                     .accessibilityLabel(String(localized: "模型：\(NativeConfigurationSummary.configuration(catalog: catalog, profileID: draft.profileID, selection: draft.model))", bundle: .riffet))
                     .accessibilityValue(catalogStatus)
@@ -445,11 +595,17 @@ struct NewTaskView: View {
                 }
             }.padding(.leading, Self.toolsLeading).padding(.trailing, Self.toolsTrailing).padding(.bottom, 6)
         }
-        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        // On the new-session page the composer is the raised paper over the mist, with the floating shadow in light
+        // (Android's hero composer under the Riffet style); a member's and the assistant's page keep the card fill.
+        .background(sceneLayout ? palette.bgElevated : palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .riffetFloatingShadow(visible: sceneLayout && scheme == .light)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
     /// The text field's room (`minHeight` plus its 16 above and 6 below) less the bar's insets.
-    private var holdBarHeight: CGFloat { (tight ? 44 : 112) + 22 - Self.holdTop - (Self.holdTop - Self.sendInset) }
+    private var holdBarHeight: CGFloat { fieldMinHeight + 22 - Self.holdTop - (Self.holdTop - Self.sendInset) }
+    /// The new-session page starts at one line (mobile.md §9.13); a member's page at two, the assistant's at four.
+    private var fieldLines: ClosedRange<Int> { sceneLayout ? 1...8 : tight ? 2...6 : 4...14 }
+    private var fieldMinHeight: CGFloat { sceneLayout ? RiffetMetrics.hitTarget / 2 : tight ? 44 : 112 }
     /// The footer starts so the plus glyph (17pt, centred in its 40pt slot) sits on the text's left edge; the send
     /// button's circle sits `sendInset` inside its 44pt slot, and the row ends `toolsTrailing` in.
     private static let toolWidth: CGFloat = 40
@@ -559,6 +715,26 @@ struct NewTaskView: View {
                 .padding(.bottom, 8).transition(.opacity)
         }
     }
+    /// The new-session page's chip names the Agent as well as the model; the assistant's keeps the model alone.
+    @ViewBuilder private var modelChip: some View {
+        let model = NativeConfigurationSummary.shortModel(catalog: catalog, selection: draft.model)
+        if sceneLayout {
+            RiffetAgentChip(agent: agent, agentName: workbench.agentLabel(agent, serverID: activeServerID), model: model,
+                            loading: loadingCatalog, failed: catalogError != nil) { openModelPanel() }
+        } else {
+            RiffetModelLabel(title: model, icon: .agent(agent), loading: loadingCatalog, failed: catalogError != nil) { openModelPanel() }
+        }
+    }
+    /// The new-session page's `+`: a sheet with the attachments and the terminal entries (mobile.md §9.13).
+    private var plusButton: some View {
+        Button { writing = false; plusOpen = true } label: {
+            Image(systemName: "plus").riffetFont(.barTitle, weight: .regular).foregroundStyle(palette.fg)
+                .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .disabled(sending || draft.pendingCreationID != nil || plusOffered.isEmpty)
+        .accessibilityLabel("添加").accessibilityIdentifier("newTaskPlus")
+    }
     private var plusMenu: some View {
         Menu {
             Button("照片", systemImage: "photo") { photos = true }
@@ -635,17 +811,6 @@ struct NewTaskView: View {
             }
         }
         .padding(.top, 8)
-    }
-    /// Terminal tools under the card, as on web: two equal cards, or the import alone without a project.
-    private var toolCards: some View {
-        HStack(spacing: 10) {
-            if let project {
-                NavigationLink { TerminalPage(workbench: workbench, projectID: project.id).modifier(PushedPageTabBar()) } label: { toolCard("终端", symbol: "terminal") }
-            }
-            if activeServerID.isEmpty {
-                Button { writing = false; importing = true } label: { toolCard("继续终端会话", symbol: "clock.arrow.circlepath") }.disabled(locked)
-            }
-        }.buttonStyle(RiffetDimPressStyle())
     }
     /// 记忆, 规则 and 能力 under the composer, before the assistant has a conversation.
     private var assistantCards: some View {

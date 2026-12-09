@@ -79,17 +79,13 @@ func memberSessionMark(_ session: Session) -> MemberRowMark {
 
 // MARK: - Sections
 
-/// 记忆 · 规则 · 能力, and 文件 once the member has left some.
-struct MemberActionBarSection: View {
-    let setup: AssistantSetup
-    let go: (MemberRoute) -> Void
-    var body: some View {
-        var actions = [AssistantPage.memory, .rules, .abilities].map { page in
-            RiffetPaneAction(symbol: page.symbol, title: page.title) { go(.page(page)) }
-        }
-        if !setup.files.isEmpty { actions.append(RiffetPaneAction(symbol: "folder", title: String(localized: "文件", bundle: .riffet)) { go(.files) }) }
-        return Section { RiffetPaneActionBar(actions: actions) }
+/// 记忆 · 规则 · 能力, and 文件 once the member has left some: the panel's destination tiles.
+@MainActor func memberPaneTiles(_ setup: AssistantSetup, go: @escaping (MemberRoute) -> Void) -> [RiffetPaneAction] {
+    var tiles = [AssistantPage.memory, .rules, .abilities].map { page in
+        RiffetPaneAction(symbol: page.symbol, title: page.title) { go(.page(page)) }
     }
+    if !setup.files.isEmpty { tiles.append(RiffetPaneAction(symbol: "folder", title: String(localized: "文件", bundle: .riffet)) { go(.files) }) }
+    return tiles
 }
 
 /// The member's conversations: the main one and the ones others called, three at most.
@@ -134,52 +130,59 @@ enum MemberSessionList {
     }
 }
 
-/// One conversation of a member: who started it and when, the 当前 badge or its mark.
+/// One conversation of a member. In the panel ([compact]): what it is doing, its title on up to two lines, 当前 or when it
+/// last moved (mobile.md §2.7). In the full list: who started it and when, the 当前 badge or its mark.
 struct MemberSessionRow: View {
     let workbench: Workbench
     let member: AgentMember
     let session: Session
     let current: Bool
-    /// In the panel: the main conversation is named 主对话 and the time goes with the initiator.
     let compact: Bool
     let groupEdges: (first: Bool, last: Bool)?
     let action: () -> Void
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let initiator = MemberInitiator(session: session, workbench: workbench)
-        let isMain = member.continuous && memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id == session.id
-        let title = isMain && compact ? String(localized: "主对话", bundle: .riffet) : session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
-        let mark = memberSessionMark(session)
+        let title = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         let button = Button(action: action) {
-            HStack(spacing: 10) {
-                if compact { InitiatorAvatar(workbench: workbench, initiator: initiator, size: 22) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                    if !(isMain && compact) {
-                        HStack(spacing: 4) {
-                            if !compact { InitiatorAvatar(workbench: workbench, initiator: initiator, size: 14) }
-                            Text("\(initiator.name) · \(sessionRowTime(session.createdAt))").riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
-                        }
-                    }
-                }
-                Spacer(minLength: 8)
-                if current {
-                    Text(String(localized: "当前", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
-                } else if mark != .none {
-                    MemberMark(mark: mark)
-                } else if !compact {
-                    Text(sessionRowTime(SidebarModelKt.activityAt(session: session))).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
-                }
+            if compact {
+                RiffetPaneItemLabel(status: session.state.isActive && session.state != .waiting ? .running : session.state == .failed ? .failed : .done,
+                                    title: title,
+                                    value: current ? String(localized: "当前", bundle: .riffet)
+                                        : ServerTime.date(SidebarModelKt.activityAt(session: session)).map { relativeTimeLabel($0) })
+            } else {
+                full(title)
             }
-            .padding(.vertical, compact ? 0 : 8)
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         if let groupEdges {
             button.riffetGroupedPress(first: groupEdges.first, last: groupEdges.last)
         } else {
             button.buttonStyle(RiffetRowPressStyle(radius: 0))
         }
+    }
+
+    private func full(_ title: String) -> some View {
+        let initiator = MemberInitiator(session: session, workbench: workbench)
+        let mark = memberSessionMark(session)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                HStack(spacing: 4) {
+                    InitiatorAvatar(workbench: workbench, initiator: initiator, size: 14)
+                    Text("\(initiator.name) · \(sessionRowTime(session.createdAt))").riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if current {
+                Text(String(localized: "当前", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
+            } else if mark != .none {
+                MemberMark(mark: mark)
+            } else {
+                Text(sessionRowTime(SidebarModelKt.activityAt(session: session))).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
+            }
+        }
+        .padding(.vertical, RiffetMetrics.floatingGap)
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
 }
 
@@ -219,25 +222,26 @@ enum MemberDayGroups {
     }
 }
 
-/// Agent and scope, and 委托 when some are active.
+/// The facts that say what the member runs on and where: its Agent with the model, its permission mode when known, its
+/// scope, and 委托 once some are active (Android `MemberPaneFacts`).
 struct MemberFactRows: View {
     let workbench: Workbench
     let member: AgentMember
     let setup: AssistantSetup
-    /// A conversation's own panel already says its Agent and model.
-    let showsAgent: Bool
+    var permission: String? = nil
     let go: (MemberRoute) -> Void
 
     var body: some View {
         let active = setup.delegations?.filter { $0.state == "active" }.count ?? 0
         Section {
-            if showsAgent, let agent = agentLine { RiffetValueRow(label: "Agent", value: agent) }
+            if let agent = agentLine { RiffetValueRow(label: "Agent", value: agent) }
+            if let permission, !permission.isEmpty { RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: permission) }
             RiffetValueRow(label: String(localized: "范围", bundle: .riffet), value: scopeLine)
             if active > 0 {
                 Button { go(.delegations) } label: { SettingsRowLabel(title: String(localized: "委托", bundle: .riffet), value: "\(active)").contentShape(Rectangle()) }
                     .riffetGroupedPress(first: false, last: true)
             }
-        }
+        } header: { RiffetSectionTitle(String(localized: "详情", bundle: .riffet)) }
     }
 
     private var agentLine: String? {
@@ -255,52 +259,20 @@ struct MemberFactRows: View {
     }
 }
 
-/// 置顶 / 取消置顶 of a member, for an action bar of its own or the conversation's low-frequency one.
-@MainActor func memberPinAction(_ workbench: Workbench, _ member: AgentMember) -> RiffetPaneAction {
-    let pinned = member.pinned?.boolValue == true
-    return RiffetPaneAction(symbol: pinned ? "pin.slash" : "pin", title: pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet)) {
-        Task { await workbench.setPinned(member, !pinned) }
-    }
-}
-
-/// 归档 · 置顶, and for a member that is not the default 删除 at the very end. `onDeleted` runs when the member leaves the list.
-struct MemberFooterSections: View {
-    let workbench: Workbench
-    let member: AgentMember
-    /// False in a conversation's panel, whose low-frequency bar already carries 置顶 (and archives the conversation).
-    var showsPin = true
-    let onDeleted: () -> Void
-    @State private var confirming = false
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        // 归档 takes the member out of the list, so it leaves the page like 删除. The default member cannot be archived
-        // (the server refuses it), and a bar of 置顶 alone is not worth a card: its row in 团队 still offers 置顶.
-        if showsPin, !member.isDefault {
-            Section { RiffetPaneActionBar(actions: [
-                RiffetPaneAction(symbol: "archivebox", title: String(localized: "归档", bundle: .riffet)) {
-                    Task { if await workbench.archive(member) { onDeleted() } }
-                },
-                memberPinAction(workbench, member),
-            ]) }
-        }
-        if !member.isDefault {
-            Section {
-                Button(role: .destructive) { confirming = true } label: {
-                    SettingsRowLabel(title: String(localized: "删除…", bundle: .riffet), tint: palette.danger).contentShape(Rectangle())
-                }
-                .riffetGroupedPress(first: true, last: true)
-                .confirmationDialog(String(localized: "删除成员「\(member.name)」？", bundle: .riffet), isPresented: $confirming, titleVisibility: .visible) {
-                    Button(String(localized: "删除", bundle: .riffet), role: .destructive) { Task { if await workbench.delete(member) { onDeleted() } } }
-                } message: { Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
-            }
-        }
-    }
+/// 「4 小时前创建 · 5 分钟前活动」 for a member: when it was made and when one of its conversations last moved.
+@MainActor func memberFootnote(_ member: AgentMember, workbench: Workbench) -> String? {
+    let now = Date.now
+    guard let created = ServerTime.date(member.createdAt).map({ relativeTimeAgo($0, now: now) }) else { return nil }
+    let latest = memberSessions(member: member, sessions: workbench.list.sessions).compactMap { ServerTime.date(SidebarModelKt.activityAt(session: $0)) }.max()
+    guard let latest else { return String(localized: "\(created)创建", bundle: .riffet) }
+    return String(localized: "\(created)创建 · \(relativeTimeAgo(latest, now: now))活动", bundle: .riffet)
 }
 
 // MARK: - Panel of a fresh member
 
-/// The fresh member's panel, a sheet from its page.
+/// The panel of a member's own page, which has no conversation open (Android `MemberPaneStandalone`): its head (avatar,
+/// name, 职责), its tiles, conversations, facts and footnote; 归档, 置顶成员 and 删除 under the bar's ⋯. A sheet from its
+/// page, closed by swiping it down.
 struct MemberPanel: View {
     let workbench: Workbench
     let member: AgentMember
@@ -308,30 +280,63 @@ struct MemberPanel: View {
     let open: (String) -> Void
     let onDeleted: () -> Void
     @State private var route: MemberRoute?
+    @State private var scroll = RiffetPaneScroll()
+    @State private var confirming = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
-            RiffetList {
-                MemberActionBarSection(setup: setup) { route = $0 }
+            RiffetPaneList(scroll: scroll) {
+                Section {
+                    RiffetPaneIdentity(title: member.name, subtitle: member.description_, scroll: scroll) {
+                        MemberAvatarView(workbench: workbench, member: member, size: RiffetSidePanes.avatar)
+                    }
+                }
+                Section { RiffetPaneTiles(actions: memberPaneTiles(setup) { route = $0 }) }
                 MemberSessionsSection(workbench: workbench, member: member, currentID: nil, go: { route = $0 }, open: { dismiss(); open($0) })
-                MemberFactRows(workbench: workbench, member: member, setup: setup, showsAgent: true) { route = $0 }
-                MemberFooterSections(workbench: workbench, member: member) { dismiss(); onDeleted() }
+                MemberFactRows(workbench: workbench, member: member, setup: setup) { route = $0 }
+                if let footnote = memberFootnote(member, workbench: workbench) { Section { RiffetPaneFootnote(text: footnote) } }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { MemberBarTitle(workbench: workbench, member: member) }
-                ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel(String(localized: "关闭", bundle: .riffet)) }
+                ToolbarItem(placement: .principal) {
+                    RiffetPaneBarTitle(title: member.name, scroll: scroll) { MemberAvatarView(workbench: workbench, member: member, size: RiffetSidePanes.barMark) }
+                }
+                ToolbarItem(placement: .topBarTrailing) { more }
             }
             .navigationDestination(item: $route) { target in
                 MemberRouteDestination(workbench: workbench, member: member, setup: setup, route: target, currentID: nil, open: { dismiss(); open($0) })
             }
         }
+        .confirmationDialog(String(localized: "删除成员「\(member.name)」？", bundle: .riffet), isPresented: $confirming, titleVisibility: .visible) {
+            Button(String(localized: "删除", bundle: .riffet), role: .destructive) { Task { if await workbench.delete(member) { dismiss(); onDeleted() } } }
+        } message: { Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
+        // Pages pushed in here stand on the sheet's material too (RiffetList).
         .environment(\.riffetPanelSheet, true)
         .riffetToastHost()
-        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .task { await setup.refresh(workbench.api) }
+    }
+
+    /// 归档 takes the member out of the list, so it leaves the page like 删除; the default member can be neither.
+    private var more: some View {
+        let pinned = member.pinned?.boolValue == true
+        return Menu {
+            if !member.isDefault {
+                Button(String(localized: "归档", bundle: .riffet), systemImage: "archivebox") {
+                    Task { if await workbench.archive(member) { dismiss(); onDeleted() } }
+                }
+            }
+            Button(pinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
+                Task { await workbench.setPinned(member, !pinned) }
+            }
+            if !member.isDefault {
+                Divider()
+                Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { confirming = true }
+            }
+        } label: { Image(systemName: "ellipsis").accessibilityLabel(String(localized: "更多", bundle: .riffet)) }
     }
 }
 

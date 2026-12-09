@@ -531,7 +531,8 @@ struct ConversationView: View {
         ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
                             supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
                             find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { terminal = true },
-                            rename: { renameTitle = session.title; renaming = true }, afterClose: { afterDetails = $0 },
+                            rename: { renameTitle = session.title; renaming = true }, resumeInTerminal: { terminalResume = true },
+                            afterClose: { afterDetails = $0 },
                             embedded: embedded, docked: embedded && padLayout.inspectorDocked,
                             dismissPane: { padScene?.inspectorOpen = false }, paneSubagent: $inlineSubagent)
     }

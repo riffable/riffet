@@ -233,9 +233,8 @@ struct TaskBoardSettingsView: View {
                         SettingsRowLabel(title: String(localized: "默认模型", bundle: .riffet), value: saved.model?.isEmpty == false ? saved.model : String(localized: "自动", bundle: .riffet))
                     }
                     .disabled(saving)
-                } else {
-                    SettingsRowLabel(title: String(localized: "默认模型", bundle: .riffet), value: String(localized: "跟随新会话", bundle: .riffet))
                 }
+                // Following the composer, the composer's model is used too: no row for a value that cannot be set.
             }
             RiffetNotice.section(.error, error)
         }
@@ -317,7 +316,7 @@ struct AssistantSettingsView: View {
             }
             Section {
                 Toggle(isOn: Binding(get: { assistant?.supervision?.boolValue == true }, set: { on in save { try await $0.setAssistantSupervision(on: on) } })) {
-                    describedLabel(String(localized: "跟进任务", bundle: .riffet), spent("supervise") ?? String(localized: "任务的会话停下、你不在时，核对交付或推动它", bundle: .riffet))
+                    describedLabel(String(localized: "跟进任务", bundle: .riffet), spent("supervise") ?? String(localized: "会话停下且你不在时推进任务", bundle: .riffet))
                 }.tint(palette.primary).disabled(saving)
                 Toggle(isOn: Binding(get: { assistant?.consolidation?.boolValue != false }, set: { on in save { try await $0.setAssistantConsolidation(on: on) } })) {
                     describedLabel(String(localized: "记忆整理", bundle: .riffet), spent("consolidate") ?? String(localized: "每晚，以及主对话压缩前", bundle: .riffet))
@@ -371,7 +370,8 @@ struct AssistantSettingsView: View {
     private func describedLabel(_ title: String, _ detail: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).riffetFont(.body).foregroundStyle(palette.fg)
-            if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3) }
+            // A switch's note is one line (mobile.md §2.4).
+            if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
         }
     }
 

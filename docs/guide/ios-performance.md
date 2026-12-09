@@ -31,7 +31,7 @@
 解析、转义、拼接大字符串、diff、语法高亮、解码，都随输入变大。它们放在 `Task.detached` 里做，`body` 和 `updateUIView` 只读结果。小输入可以同步算，但要有明确的阈值。
 
 - 图表预览在 `makeUIView` 和每次 `updateUIView` 里都在主线程上把渲染页转义、拼成整页 HTML，冷开一次 326 ms。改为在 `.task` 里于后台拼好，`updateUIView` 只比较拼好的文档（`ConversationWebContent.swift` 的 `ConversationWebPage`）。
-- 3000 个会话的排序在 Swift 里调 Kotlin 的比较函数，每次比较都过一次桥、解析两个时间戳：主线程上约 400 ms。改为在 Kotlin 侧先取键再排序（`SessionOrder.kt` 的 `sortSessions`），并按列表对象的身份缓存结果（`HomeView.swift` 的 `SessionOrder`）。进入列表的卡顿从 1.44 s 降到 0.73–0.96 s。
+- 3000 个会话的排序在 Swift 里调 Kotlin 的比较函数，每次比较都过一次桥、解析两个时间戳：主线程上约 400 ms。改为在 Kotlin 侧先取键再排序（`SessionOrder.kt` 的 `sortSessions`），并按列表对象的身份缓存结果（`SessionRows.swift` 的 `SessionOrder`）。进入列表的卡顿从 1.44 s 降到 0.73–0.96 s。
 - 会话页每次重算要找好几次自己的会话，每次都在 3000 个会话里经桥线性查找：打开一次约 100 ms。改为按列表身份建一次 id 索引（`Workbench.swift` 的 `listedSession`）。
 - 输入框是 `TextField(axis: .vertical)`，外面的栈为了知道它能伸缩多少，会再用零宽和无限宽各量一次，每次都排版整段草稿，无限宽时排成一行：草稿 1000 字时每次按键 40–57 ms。改为外面套一层只按实际宽度量它的布局（`ConversationComposer.swift` 的 `ComposerFieldLayout`，新建任务页同用），同样的草稿 150 次按键只剩 4 次超过 17 ms。会长高的输入框都套这一层。转录每次更新都会让输入框再排一次版，没在编辑时按宽度、正文和字号缓存量得的高度；编辑中不缓存，输入法正在组字的文字还不在绑定里，却会改变高度。
 - 运行中的命令输出为了只显示末 6 行，每次重算都把整段输出按行切开；改为从末尾往前找（`ConversationActivity.swift` 的 `conversationLastLines`）。代码预览每次重算都把整段源码百分号编码进地址，改为按源码和主题缓存地址（`ConversationCodePreview`）。
@@ -50,7 +50,7 @@
 - 输入框长高时写进页面的 `@State`，页面随之重算、重建全部行。改为写进 `ConversationComposerHeight`，只有提示条的避让修饰符和转录列表的底部留白读它（`ConversationTranscriptList.swift`）。
 - `@Environment(\.dismiss)` 在导航栈每次变化时都让页面失效。改为放进一个只在会话被删除时调用它的修饰符（`ConversationView.swift` 的 `DismissOnRemoval`）。
 - `body` 里调用的方法也不改被观察的状态：`DraftStore.draft()` 第一次取某个草稿时写进被观察的字典，于是所有取过草稿的视图（包括正在打开的会话页）再整页重算一遍。字典改为不被观察，只让读「有无草稿」的列表行在下一轮更新（`Drafts.swift`）。
-- 闭包不做子视图的属性：每次父视图重算都是一个新闭包，SwiftUI 比不出相等，子视图的 `body` 跟着重算（`_logChanges` 写出 `@self changed`）。从 3000 个会话的列表打开会话时，推入页面让任务页重算，列表因此重走一遍全部行，单段 590–690 ms。改为传一个身份不变的引用，父视图重算时只替换它里面的闭包（`HomeView.swift` 的 `RouteAction`），最长一段降到 146–244 ms。
+- 闭包不做子视图的属性：每次父视图重算都是一个新闭包，SwiftUI 比不出相等，子视图的 `body` 跟着重算（`_logChanges` 写出 `@self changed`）。从 3000 个会话的列表打开会话时，推入页面让任务页重算，列表因此重走一遍全部行，单段 590–690 ms。改为传一个身份不变的引用，父视图重算时只替换它里面的闭包（`SessionRows.swift` 的 `RouteAction`），最长一段降到 146–244 ms。
 - 排查时在 `body` 第一行临时加 `let _ = Self._logChanges()`，控制台会写出是哪个值让它重算。查完删掉。
 
 ### 2.4 派生值按输入的身份缓存
@@ -61,7 +61,7 @@
 - 进行中的会话每追加一行，`transcriptRows` 都重建全部行的 `AnyView`，而列表只会重新配置版本变化的那几格。改为按行 id 和版本沿用之前建好的行，内容用自动闭包延迟构造，环境只在每轮哈希一次（`ConversationView.swift` 的 `TranscriptRowCache`）；查找用的两张映射表改为第一次读取时才建（`ConversationTranscriptProbe`）；列表判断哪些行变了时每行只查一次已应用的版本（`applyLatestRows`）。8 秒内 `transcriptRows` 的主线程时间从 462 ms 降到 227 ms；每 0.5 秒追加一轮、持续 10 秒，卡顿合计从 1.9 s 降到 1.2–1.4 s，最长一段从 70–80 ms 降到约 50 ms，而会话从 491 行长到了约 700 行。
 - 只用到一个字段时，不订阅整份数据：工具卡要项目根目录，原来读整份会话列表，列表每变一次所有工具卡都重算（`Workbench.swift` 的 `projectRoot`）。
 - 行的版本只放这一行画出来的东西。输出速度随运行记录在行之后才到，原来算在每个回答行的版本里，每次打开会话都把 120 个回答重新配置、重新量高；而 iPhone 只在终端结果的页脚画速度（`ConversationRenderPlan.swift` 的 `revision`）。同理，列表的可视高度一变，原来所有行都重新量高（打开时 400 ms，输入框每长一行再来一次）；实际只有代码块按可视高度的 0.65 封顶，矮于这个高度的行量出来不变，现在只重量高于它的行（`ConversationTranscriptList.swift` 的 `updateViewportHeight`）。
-- `List` 里 `ForEach` 的内容闭包在列表的 `body` 每次重算时对每个元素都执行一遍，只有闭包返回的子视图的 `body` 是按需求值的。每行要算的东西（时间、状态、副标题）写在行自己的 `View` 的 `body` 里，闭包只构造这个视图（`HomeView.swift` 的 `SessionRowLabel`）。改前每次重算 3000 行都把这些算一遍。
+- `List` 里 `ForEach` 的内容闭包在列表的 `body` 每次重算时对每个元素都执行一遍，只有闭包返回的子视图的 `body` 是按需求值的。每行要算的东西（时间、状态、副标题）写在行自己的 `View` 的 `body` 里，闭包只构造这个视图（`SessionRows.swift` 的 `SessionRowLabel`）。改前每次重算 3000 行都把这些算一遍。
 - 列表第一次定位之前，不向页面报告「离开底部」：那时它从顶部排起，报告出去会让页面在「阅读历史」和「贴底」之间切换一次，所有过程行的版本跟着变。
 
 ### 2.5 格式化器与正则是静态的
@@ -100,7 +100,7 @@
 
 ### 2.10 推入的页面声明自己的标签栏
 
-`TabView` 里推入的页面要声明标签栏是否显示，用 `PushedPageTabBar`（`HomeView.swift`）：窄屏隐藏，宽屏保留。不声明时标签栏会盖住页面底部的控件。
+`TabView` 里推入的页面要声明标签栏是否显示，用 `PushedPageTabBar`（`TabBarVisibility.swift`）：窄屏隐藏，宽屏保留。不声明时标签栏会盖住页面底部的控件。
 
 - 终端页的按键行被标签栏盖住；文件、改动页同样（`NewTaskView.swift`）。
 

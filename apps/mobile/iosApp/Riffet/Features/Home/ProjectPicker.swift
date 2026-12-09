@@ -53,15 +53,19 @@ struct ProjectSheet: View {
         NavigationStack {
             List {
                 if query.isEmpty, let onBrowse {
-                    plainRow { Label("选择其他目录…", systemImage: "folder.badge.plus").riffetFont(.body).foregroundStyle(palette.fg) } action: { onBrowse(); dismiss() }
+                    plainRow { ProjectRowIcon(symbol: "folder.badge.plus"); Text(String(localized: "选择其他目录…", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg) } action: { onBrowse(); dismiss() }
                 }
                 if query.isEmpty, let allLabel {
-                    plainRow(selected: selection == nil) { Text(allLabel).riffetFont(.body).foregroundStyle(palette.fg); Spacer(minLength: 8); check(selection == nil) } action: { choose(nil) }
+                    plainRow(selected: selection == nil) {
+                        ProjectRowIcon(symbol: "rectangle.stack")
+                        Text(allLabel).riffetFont(.body).foregroundStyle(palette.fg); Spacer(minLength: 8); check(selection == nil)
+                    } action: { choose(nil) }
                 }
                 ForEach(rows, id: \.project.id) { row in
                     let project = row.project
                     plainRow(selected: project.id == selection) {
-                        if row.nested { Image(systemName: "arrow.triangle.branch").riffetFont(.caption).foregroundStyle(palette.fg3).padding(.leading, 16) }
+                        // A worktree sits under its origin: indented, its branch in place of the folder.
+                        ProjectRowIcon(symbol: row.nested ? "arrow.triangle.branch" : "folder").padding(.leading, row.nested ? 16 : 0)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.nested ? (project.worktree?.branch ?? project.name) : project.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
                             if project.worktree == nil {

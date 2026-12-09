@@ -230,24 +230,15 @@ private struct PadServerSwitcher: View {
     let stats: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
-    @State private var usage: [String: UsageWindow] = [:]
+    /// The same reads and the same cache as the phone's side panel: global scope, kept per server on this device.
+    private var figures: DrawerFigures { DrawerFigures.of(workbench.baseURL) }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
             sections.fixedSize(horizontal: false, vertical: true)
             ScrollView { sections }.riffetHideTopScrollEdge()
         }
-        .task(id: workbench.backends.filter(\.available).map(\.agent)) {
-            usage = [:]
-            guard let project = workbench.projects.first(where: \.isTaskTarget) else { return }
-            for agent in workbench.backends.filter(\.available).map(\.agent) {
-                guard !Task.isCancelled else { return }
-                if let read = try? await workbench.api?.agentUsage(agentId: agent, projectId: project.id, profileId: nil, sessionId: nil, global: false),
-                   let account = read.account, let window = tightestWindow(account: account) {
-                    usage[agent] = window
-                }
-            }
-        }
+        .task(id: DrawerFigures.readKey(workbench)) { await figures.refresh(workbench) }
     }
 
     private var sections: some View {
@@ -263,17 +254,16 @@ private struct PadServerSwitcher: View {
                 }.buttonStyle(RiffetRowPressStyle.rounded).accessibilityAddTraits(current ? .isSelected : [])
             }
             Button(action: pair) { item(String(localized: "添加服务器", bundle: .riffet), symbol: "plus") }.buttonStyle(RiffetRowPressStyle.rounded)
-            if !usage.isEmpty {
+            if !figures.quotas.isEmpty {
                 RiffetSectionTitle(String(localized: "用量", bundle: .riffet))
-                ForEach(workbench.backends.filter(\.available), id: \.agent) { backend in
-                    if let value = usage[backend.agent] {
-                        HStack(spacing: RiffetMetrics.floatingGap) {
-                            AgentGlyph(agent: backend.agent, size: RiffetMetrics.pageInset)
-                            Text(workbench.agentLabel(backend.agent)).riffetFont(.body).lineLimit(1)
-                            Spacer()
-                            Text(windowLeftLabel(window: value)).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
-                        }.padding(.horizontal, RiffetMetrics.floatingGap).frame(minHeight: RiffetMetrics.hitTarget)
-                    }
+                ForEach(figures.quotas) { quota in
+                    HStack(spacing: RiffetMetrics.floatingGap) {
+                        AgentGlyph(agent: quota.agent, size: RiffetMetrics.pageInset)
+                        Text(workbench.agentLabel(quota.agent)).riffetFont(.body).lineLimit(1)
+                        Spacer()
+                        Text(quota.left).riffetFont(.caption, weight: quota.leftPercent < 20 ? .semibold : nil)
+                            .foregroundStyle(quota.leftPercent <= 0 ? palette.danger : quota.leftPercent < 20 ? palette.warning : palette.fg3).lineLimit(1)
+                    }.padding(.horizontal, RiffetMetrics.floatingGap).frame(minHeight: RiffetMetrics.hitTarget)
                 }
                 Button(action: stats) { item(String(localized: "使用统计", bundle: .riffet), symbol: "chart.bar") }.buttonStyle(RiffetRowPressStyle.rounded)
             }

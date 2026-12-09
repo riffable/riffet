@@ -234,9 +234,9 @@
     "apps/mobile/iosApp/Riffet/App/AppModel.swift": 5,
     "apps/mobile/iosApp/Riffet/Features/Conversation/InteractionCard.swift": 2,
     "apps/mobile/iosApp/Riffet/Features/Home/AppearanceSettings.swift": 2,
-    "apps/mobile/iosApp/Riffet/Features/Home/HomeView.swift": 2,
     "apps/mobile/iosApp/Riffet/Features/Home/NewTaskView.swift": 1,
     "apps/mobile/iosApp/Riffet/Features/Inspector/TerminalPage.swift": 1,
+    "apps/mobile/iosApp/Riffet/Features/Sessions/SessionHomeView.swift": 2,
     "apps/mobile/iosApp/Riffet/Platform/RiffetNotifications.swift": 1,
     "apps/mobile/iosApp/Riffet/Platform/RiffetPush.swift": 2,
     "apps/mobile/iosApp/Riffet/Theme/Theme.swift": 3
