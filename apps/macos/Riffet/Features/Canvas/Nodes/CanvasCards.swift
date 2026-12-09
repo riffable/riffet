@@ -205,7 +205,7 @@ enum CanvasAnswerPainter {
         if p.far { ctx.fillRounded(rect, 14, p.fg(0.07)); return }
         let running = node.running == true
         let errored = node.errored == true
-        let stopped = node.stopped == true && !errored
+        let stopped = node.stopped == true && !errored && !p.stopUnconfirmed
         // The pointer on the card, or its column lit, firms the border; the pointer also lifts the shadow (`answerHover`).
         let strong = p.hot || p.lit
         if !stopped { ctx.boxShadows(rect, 14, p.hot ? hotShadows : shadows) }

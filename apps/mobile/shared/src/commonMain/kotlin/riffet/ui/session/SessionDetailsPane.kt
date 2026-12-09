@@ -159,8 +159,9 @@ internal fun SessionDetailsPane(
     val detail = controller?.state?.collectAsState()?.value
     val status by store.status.collectAsState()
     val connection by store.connection.collectAsState()
+    val blockage by store.blockage.collectAsState()
     val runtimeControl = status?.runtimeControl?.takeIf {
-        selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live && !it.actions.isNullOrEmpty()
+        blockage == null && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live && !it.actions.isNullOrEmpty()
     }
     val runtimePending = detail?.runtimeActionPending == true
     val writeBlocked = detailWriteBlocked(api, detail, current)

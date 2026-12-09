@@ -163,6 +163,15 @@ suspend fun RiffetApi.resolveNativeRun(id: String, runId: String, queuedRunIds: 
 suspend fun RiffetApi.checkNativeRun(id: String, runId: String): NativeRunRecovery =
     post("/api/sessions/${id.enc()}/native/runs/${runId.enc()}/check").decode()
 
+/** Retires only the run and runtime named by the actor's versioned release action. */
+@Throws(Exception::class)
+suspend fun RiffetApi.endNativeRuntimeForRelease(id: String, runId: String, token: String) {
+    post("/api/sessions/${id.enc()}/native/runs/${runId.enc()}/resolve", buildJsonObject {
+        put("outcome", "end-runtime")
+        put("token", token)
+    }).discard()
+}
+
 @Throws(Exception::class)
 suspend fun RiffetApi.runByCommand(id: String, commandId: String): Run? =
     get("/api/sessions/${id.enc()}/runs", listOf("commandId" to commandId)).decode<List<Run>>().singleOrNull()

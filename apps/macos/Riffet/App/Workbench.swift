@@ -126,6 +126,7 @@ final class Workbench {
     private(set) var status: NativeStatus?
     /// The server's control snapshot. Nil until hello or a control frame; the composer then keeps its own rules.
     private(set) var control: SessionControlSnapshot?
+    private(set) var blockageActionPending = false
     private(set) var runs: [Run] = []
     private(set) var queued: [Run] = []
     private(set) var uncertain: [Run] = []
@@ -441,6 +442,7 @@ final class Workbench {
         if !Self.identical(subagents, self.subagents) { self.subagents = subagents }
         if state.status != status { status = state.status }
         if state.control != control { control = state.control }
+        if state.blockageActionPending != blockageActionPending { blockageActionPending = state.blockageActionPending }
         if state.runs != runs { runs = state.runs }
         if state.queued != queued { queued = state.queued }
         if state.uncertain != uncertain { uncertain = state.uncertain }
@@ -1262,6 +1264,13 @@ final class Workbench {
     func cancelRun(_ run: Run) async { _ = try? await store.cancelRun(run: run) }
     func retryRun(_ run: Run) async { _ = try? await store.retryRun(run: run) }
     func checkRun(_ run: Run) async {
+        if selected?.id == run.sessionId, let blockage = control?.blockage,
+           blockage.operation == "release_input", blockage.target?.runId == run.id, blockage.deadline == nil,
+           !blockage.actions.isEmpty, blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }),
+           let action = blockage.actions.first {
+            await runBlockageAction(action, blockage: blockage, for: run.sessionId)
+            return
+        }
         guard let result = try? await store.checkRun(run: run), result.canContinue else { return }
         let count = result.queuedRunIds.count
         let title = count == 0 ? String(localized: "继续对话") : String(localized: "继续发送 \(count) 条消息")
@@ -1613,7 +1622,21 @@ final class Workbench {
     /// What the session's plugin shows beside its status; the plugin decides visibility and wording.
     var runtimeControl: NativeRuntimeControl? {
         guard connection is RiffetConnectionStateLive, let session = selected, session.archivedAt == nil else { return nil }
-        return status?.runtimeControl
+        return control?.blockage == nil ? status?.runtimeControl : nil
+    }
+
+    /// The store owns request identity, stale-action recovery and the current session guard.
+    func runBlockageAction(_ action: SessionBlockageAction, blockage: SessionBlockage, for sessionId: String) async {
+        guard selected?.id == sessionId, control?.blockage?.id == blockage.id else { return }
+        let request = RequestContext { self.selected?.id }
+        do {
+            try await store.runBlockageAction(blockage: blockage, action: action)
+            guard request.isCurrent else { return }
+            configurationError = nil
+        } catch {
+            guard request.isCurrent else { return }
+            configurationError = error.riffetMessage
+        }
     }
 
     func runRuntimeAction(_ action: NativeRuntimeAction, for sessionId: String) async {

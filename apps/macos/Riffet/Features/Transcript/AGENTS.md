@@ -30,6 +30,12 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 - 消费 KMP `:client` 产出的已折叠时间线行并渲染原生 AppKit 视图。
 
+- 输入区提供结束会话进程时，只有控制快照指向的消息隐藏未确认结果和检查入口；该 run ID 进入布局缓存键，阻塞解除后重新显示消息恢复入口。
+
+- 仅允许检查状态的阻塞在目标消息下方显示检查按钮，按控制快照执行，不依赖旧后端的恢复能力声明。
+
+- 停止释放尚未确认时，控制快照指向的回合不显示已停止标记；消息和过程的时间、复制与展开入口仍保留，阻塞解除后恢复标记。
+
 ## 排障
 
 - macOS 与移动端/Web 工具组汇总不一致：按 `co-change` 对照 `TranscriptLayout.swift#toolRun` 与 `apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#toolRunSummary`。

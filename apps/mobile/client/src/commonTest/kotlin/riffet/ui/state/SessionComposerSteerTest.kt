@@ -91,6 +91,50 @@ class SessionComposerSteerTest {
         }
     }
 
+    @Test fun `an unconfirmed receipt belongs only to its matching blockage and settles once`() = runTest {
+        for (case in listOf("legacy", "matching", "other-run")) {
+            val outbox = NativeSendOutbox(InMemoryOutboxStore())
+            val core = openCore(session().copy(terminalId = "terminal"), emptyList())
+            core.update { it.copy(control = stopControl(), connection = RiffetConnectionState.Live) }
+            var posts = 0
+            val client = HttpClient(MockEngine { request ->
+                assertEquals("/api/sessions/s/cancel", request.url.encodedPath)
+                assertEquals("stream", request.url.parameters["delivery"])
+                val stop = RiffetJson.instance.decodeFromString<NativeStopRequest>((request.body as TextContent).text)
+                assertEquals(stop, outbox.pendingStop("s"))
+                posts++
+                respond("""{"accepted":true,"requestId":"${stop.requestId}"}""", HttpStatusCode.Accepted,
+                    headersOf(HttpHeaders.ContentType, "application/json"))
+            }) { installRiffetClient() }
+            try {
+                val api = RiffetApi(client, "http://localhost")
+                val composer = SessionComposer(api, backgroundScope, outbox, core,
+                    MutableStateFlow(SessionListState()), SessionInteractions(api, core))
+                assertTrue(composer.interrupt())
+                val id = assertNotNull(outbox.pendingStop("s")).requestId
+                assertTrue(core.value.stopInProgress)
+                val blockage = if (case == "legacy") null else SessionBlockage(
+                    id = "release-input", operation = "release_input", reason = "stop_release_unconfirmed", since = stamp,
+                    target = SessionBlockageTarget(runId = if (case == "matching") "affected-run" else "other-run"),
+                    actions = listOf(SessionBlockageAction("end-runtime", "version-one")),
+                )
+                val snapshot = stopControl(listOf(NativeStopState(id, "unconfirmed", runId = "affected-run", turnId = target.turnId)))
+                    .copy(blockage = blockage)
+                core.update { it.copy(control = snapshot) }
+                composer.observeStops("s", snapshot, reconcileMissing = false)
+                assertFalse(core.value.stopInProgress)
+                assertNull(outbox.pendingInterrupt("s"))
+                assertEquals(case != "matching", core.value.send.error != null)
+                // A repeated receipt cannot overwrite a later operation's own error.
+                core.update { it.copy(send = it.send.copy(error = "later-operation")) }
+                val settled = core.value
+                composer.observeStops("s", snapshot, reconcileMissing = false)
+                assertSame(settled, core.value)
+                assertEquals(1, posts)
+            } finally { client.close() }
+        }
+    }
+
     @Test fun `stop during send targets only the starting main command on its owner server`() = runTest {
         val queued = accepted("queued").let { it.copy(state = RunState.QUEUED,
             native = it.native!!.copy(intent = null, delivery = NativeDeliveryState.PREPARING)) }

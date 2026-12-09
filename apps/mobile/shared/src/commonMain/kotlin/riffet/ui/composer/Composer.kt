@@ -1538,14 +1538,20 @@ private fun QueueDock(
                             Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(
-                            text = run.prompt,
-                            style = typography.bodySmall,
-                            color = colors.fg2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = run.prompt,
+                                style = typography.bodySmall,
+                                color = colors.fg2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val wait = control?.blockage
+                            if (wait != null && wait.reason in setOf("config_pending", "send_waiting_for_config") &&
+                                (wait.target?.runId == null || wait.target?.runId == run.id)) {
+                                Text(L10n.blockageQueueLabel(), style = typography.caption, color = colors.fg3)
+                            }
+                        }
                         riffet.ui.timeline.steerFallbackLabel(run)?.let { label ->
                             Text(text = label, style = typography.caption, color = colors.fg3, maxLines = 1)
                         }
@@ -1592,7 +1598,7 @@ private fun QueueDock(
                 }
             }
         }
-        if (unconfirmed) {
+        if (unconfirmed && control?.blockage == null) {
             Text(
                 text = stringResource(Res.string.composer_queue_unconfirmed),
                 style = typography.caption,

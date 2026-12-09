@@ -453,7 +453,7 @@ internal class SessionComposer(
         val receipt = snapshot?.stops?.firstOrNull { it.requestId == id }
         if (receipt != null) {
             core.reduce(opened.epoch) { it.copy(stopRequestId = id) }
-            applyStopReceipt(sessionId, receipt)
+            applyStopReceipt(sessionId, receipt, snapshot)
         } else if (reconcileMissing && snapshot?.stops != null) {
             if (id in opened.inFlight) {
                 core.reduce(opened.epoch) { it.copy(stopRequestId = id) }
@@ -509,7 +509,7 @@ internal class SessionComposer(
                 }
                 if (outbox.pendingInterrupt(sessionId)?.body?.commandId != id) return true
                 if (receipt != null) {
-                    applyStopReceipt(sessionId, receipt)
+                    applyStopReceipt(sessionId, receipt, snapshot)
                     return true
                 }
                 if (snapshot?.stops != null) return postStreamStop(entry, checkOnLoss = false)
@@ -523,11 +523,18 @@ internal class SessionComposer(
         api.syncStream(sessionId, "main", SyncWindow.MAC.copy(snapshotRows = 1), null).flow()
             .first { it is SyncFrame.Hello && it.session.id == sessionId } as SyncFrame.Hello
 
-    private fun applyStopReceipt(sessionId: String, receipt: NativeStopState) {
+    private fun applyStopReceipt(sessionId: String, receipt: NativeStopState, snapshot: SessionControlSnapshot?) {
+        val blockage = (snapshot ?: core.value.takeIf { it.sessionId == sessionId }?.control)?.blockage
+        val target = blockage?.target
+        val ownedByBlockage = (blockage?.operation == "stop" || blockage?.operation == "release_input") &&
+            (target?.stopRequestId == receipt.requestId ||
+                receipt.runId != null && target?.runId == receipt.runId ||
+                receipt.turnId != null && target?.nativeTurnId == receipt.turnId)
         val message = when (receipt.state) {
             "pending" -> return
             "stopped", "input_retracted", "already_ended" -> null
             "rejected" -> L10n.uiText("composer.error.stop")
+            "unconfirmed" -> if (ownedByBlockage) null else stopUnconfirmed()
             else -> stopUnconfirmed()
         }
         finishStop(sessionId, receipt.requestId, message)

@@ -66,6 +66,11 @@ internal data class StoreState(
     val status: NativeStatus? = null,
     /** Authoritative control snapshot. Null until hello or a `control` frame; the queue then falls back to [status]. */
     val control: SessionControlSnapshot? = null,
+    val blockageActionPending: Boolean = false,
+    val blockageActionKey: List<String>? = null,
+    val blockageCompletedAction: List<String>? = null,
+    /** Fences requests across a blockage changing away and back within the same session. */
+    val blockageObservation: Long = 0L,
     val interaction: NativeInteraction? = null,
     /** HTTP observations expire on any dialog content or native-thread change, including A → B → A. */
     val interactionObservation: Long = 0L,
@@ -110,6 +115,7 @@ internal data class StoreState(
         status = if (status?.outputRate != null) status.copy(outputRate = null) else status,
         control = control?.let { snapshot -> if (snapshot.outputRate != null) snapshot.copy(outputRate = null) else snapshot },
         working = isWorking(),
+        blockageActionPending = blockageActionPending,
         connection = connection,
         epoch = epoch,
         loaded = loaded,
@@ -442,10 +448,16 @@ internal class StateStore {
     // A same-content hello/redraw is deliberately not a new observation. Generation/reset frames
     // explicitly bump the same counter, without replacing the dial that owns the live SSE callbacks.
     private fun observed(before: StoreState, next: StoreState): StoreState {
+        val cleared = before.epoch != next.epoch || before.control?.blockage?.id != next.control?.blockage?.id
+        val blockageObservation = maxOf(before.blockageObservation, next.blockageObservation) +
+            if (before.control?.blockage != next.control?.blockage) 1 else 0
+        val scoped = if (cleared) next.copy(blockageActionPending = false, blockageActionKey = null,
+            blockageCompletedAction = null, blockageObservation = blockageObservation)
+            else if (next.blockageObservation == blockageObservation) next else next.copy(blockageObservation = blockageObservation)
         val changed = before.interaction != next.interaction ||
             before.selected?.nativeSessionId != next.selected?.nativeSessionId
         val observation = maxOf(before.interactionObservation, next.interactionObservation) + if (changed) 1 else 0
-        return if (next.interactionObservation == observation) next else next.copy(interactionObservation = observation)
+        return if (scoped.interactionObservation == observation) scoped else scoped.copy(interactionObservation = observation)
     }
 
     fun update(transform: (StoreState) -> StoreState) = state.update { observed(it, transform(it)) }

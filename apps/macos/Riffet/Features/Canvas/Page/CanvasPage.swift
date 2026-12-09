@@ -11,10 +11,11 @@ struct CanvasPage: View {
     let workbench: Workbench
     let session: Session
     let composer: AnyView
+    var blockage: AnyView?
     var showTranscript: () -> Void = {}
 
     var body: some View {
-        CanvasPageBody(workbench: workbench, session: session, composer: composer, showTranscript: showTranscript)
+        CanvasPageBody(workbench: workbench, session: session, composer: composer, blockage: blockage, showTranscript: showTranscript)
             .id(session.id)
     }
 }
@@ -23,6 +24,7 @@ private struct CanvasPageBody: View {
     let workbench: Workbench
     let session: Session
     let composer: AnyView
+    let blockage: AnyView?
     let showTranscript: () -> Void
     @State private var controller: CanvasController?
     @Environment(\.palette) private var palette
@@ -30,10 +32,17 @@ private struct CanvasPageBody: View {
 
     var body: some View {
         ZStack {
-            if let controller { CanvasPlane(controller: controller, workbench: workbench, composer: composer) }
+            if let controller { CanvasPlane(controller: controller, workbench: workbench, composer: composer, blockage: blockage) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if controller?.nextOpen != true, let blockage {
+                blockage.frame(maxWidth: Column.width)
+                    .padding(.horizontal, Column.gutter).padding(.vertical, Space.sm)
+            }
+        }
+        .onChange(of: workbench.control?.blockage) { _, _ in controller?.blockageChanged() }
         .onAppear { start() }
         .onDisappear { stop() }
         .onChange(of: palette.revision) { _, _ in theme() }
@@ -63,13 +72,19 @@ private struct CanvasPlane: View {
     let controller: CanvasController
     let workbench: Workbench
     let composer: AnyView
+    let blockage: AnyView?
     @Environment(\.palette) private var palette
 
     var body: some View {
         CanvasSurfaceHost(container: controller.container)
             .overlay {
                 if controller.nextOpen {
-                    CanvasNextPanel(anchor: controller.nextAnchor, onClose: controller.closeNext, content: composer)
+                    CanvasNextPanel(anchor: controller.nextAnchor, onClose: controller.closeNext, content: AnyView(
+                        VStack(alignment: .leading, spacing: Space.sm) {
+                            if let blockage { blockage }
+                            composer
+                        }
+                    ))
                         .transition(.opacity)
                 }
             }

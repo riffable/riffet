@@ -27,11 +27,13 @@ import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.RiffetTextButton as TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import riffet.ui.state.messageRecovery
 import riffet.shared.NativeRunRecovery
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -112,15 +114,29 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
     val colors = TimelineTheme.colors
     val type = TimelineTheme.type
     val time = formatDateTime(timelineItemTime(item))
+    val recoveryStore = LocalRunRecoveryStore.current
+    val controlStore = LocalSessionReferenceStore.current ?: recoveryStore
+    val blockage = controlStore?.blockage?.collectAsState()?.value
+    val blockagePending = controlStore?.blockageActionPending?.collectAsState()?.value == true
+    val controlConnection = controlStore?.connection?.collectAsState()?.value
+    val snackbar = riffet.ui.app.LocalRiffetSnackbar.current
+    val messageRun = item.run
+    val messageCheckBlockage = blockage?.takeIf { wait ->
+        messageRun != null && wait.operation == "release_input" && wait.target?.runId == messageRun.id && wait.deadline == null &&
+            wait.actions.isNotEmpty() && wait.actions.all { it.kind == "check-status" && it.token.isNotBlank() }
+    }
+    val noticeOwnsCheck = messageRun != null && blockage?.operation == "release_input" &&
+        blockage.target?.runId == messageRun.id && blockage.deadline == null &&
+        blockage.actions.any { it.kind == "end-runtime" }
     // A turn stopped after the prompt arrived says so where it ends; only a prompt left with no output says it here.
-    val delivery = if (item.failureShown) null else deliveryLabel(item.run, stopShown, hasTurnOutput)
-    val deliveryError = if (item.failureShown) null else deliveryErrorDetails(item.run)
+    val delivery = if (messageCheckBlockage != null) riffet.i18n.L10n.blockageTitle(messageCheckBlockage)
+        else if (item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryLabel(item.run, stopShown, hasTurnOutput)
+    val deliveryError = if (messageCheckBlockage != null || item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryErrorDetails(item.run)
     // While it is on its way the status says enough; the time returns once it has arrived or settled.
-    val sending = delivery != null && item.run?.let { run -> run.native?.delivery in IN_FLIGHT && !messageRecovery(run).needsCheck } == true
+    val sending = messageCheckBlockage == null && delivery != null && item.run?.let { run -> run.native?.delivery in IN_FLIGHT && !messageRecovery(run).needsCheck } == true
     var errorOpen by rememberSaveable(item.key, deliveryError) { mutableStateOf(false) }
     val restore = LocalRestoreNativeRun.current
     val recoverableRun = item.run?.takeIf(::canRestoreUnsentMessage)
-    val recoveryStore = LocalRunRecoveryStore.current
     val scope = rememberCoroutineScope()
     var checking by remember(item.key) { mutableStateOf(false) }
     var checked by remember(item.key) { mutableStateOf<NativeRunRecovery?>(null) }
@@ -251,7 +267,15 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             }
         }
         val run = item.run
-        if (run != null && recoveryStore != null && messageRecovery(run).needsCheck) {
+        if (messageCheckBlockage != null && controlStore != null) {
+            TextButton(enabled = !blockagePending && controlConnection is riffet.ui.state.RiffetConnectionState.Live, onClick = {
+                scope.launch {
+                    try { controlStore.runBlockageAction(messageCheckBlockage, messageCheckBlockage.actions.first()) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                }
+            }) { Text(stringResource(Res.string.composer_check_status), style = type.caption) }
+        } else if (run != null && recoveryStore != null && !noticeOwnsCheck && messageRecovery(run).needsCheck) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !checking, onClick = {
                     checking = true

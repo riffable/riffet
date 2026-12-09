@@ -438,6 +438,7 @@ data class NativeRunDetails(
     val sourceRunId: String? = null,
     val nativeTurnId: String? = null,
     val ownerRunId: String? = null,
+    val inputReleaseProofRequired: Boolean? = null,
     val queueReleasedAt: String? = null,
     val diagnostic: NativeRunDiagnostic? = null,
 )

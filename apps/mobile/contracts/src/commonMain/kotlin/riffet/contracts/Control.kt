@@ -1,6 +1,7 @@
 package riffet.contracts
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * The session control view (`packages/contracts/src/control.ts`, docs/DISPATCH-ARCHITECTURE.md §3.2).
@@ -77,6 +78,30 @@ data class NativeStopState(
 @Serializable
 data class TerminalBinding(val terminalId: String, val terminalEpoch: Long)
 
+/** Open codes and defaults keep newer snapshots readable by every native client. */
+@Serializable
+data class SessionBlockage(
+    val id: String = "",
+    val operation: String = "",
+    val reason: String = "",
+    val since: String = "",
+    val deadline: String? = null,
+    val target: SessionBlockageTarget? = null,
+    val context: Map<String, JsonPrimitive> = emptyMap(),
+    val actions: List<SessionBlockageAction> = emptyList(),
+)
+
+@Serializable
+data class SessionBlockageTarget(
+    val runId: String? = null,
+    val stopRequestId: String? = null,
+    val configRevision: String? = null,
+    val nativeTurnId: String? = null,
+)
+
+@Serializable
+data class SessionBlockageAction(val kind: String = "", val token: String = "")
+
 @Serializable
 data class SessionControlSnapshot(
     /** Monotonic per stream. A client drops a frame whose revision went backwards. A hello starts it over. */
@@ -108,4 +133,5 @@ data class SessionControlSnapshot(
     val requiredAction: NativeRequiredAction? = null,
     val terminalBinding: TerminalBinding? = null,
     val stops: List<NativeStopState>? = null,
+    val blockage: SessionBlockage? = null,
 )

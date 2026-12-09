@@ -57,6 +57,12 @@ import riffet.contracts.RunState
 import riffet.contracts.ExternalSessionImport
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
+import riffet.contracts.SessionBlockage
+import riffet.contracts.SessionBlockageAction
+import riffet.shared.nativeRuntimeAction
+import riffet.shared.endNativeRuntimeForRelease
+import riffet.shared.releaseTerminalHoldForBlockage
+import riffet.shared.checkNativeRun
 import riffet.contracts.WorkbenchEvent
 import riffet.cache.createLocalFiles
 import riffet.cache.IndexHit
@@ -245,6 +251,55 @@ class SessionStore(
      * Queue membership, stop, steer, and per-item actions read this when it is present.
      */
     val control: StateFlow<SessionControlSnapshot?> = Projection(core.state) { it.control }
+    val blockage: StateFlow<SessionBlockage?> = Projection(core.state) { it.control?.blockage }
+    val blockageActionPending: StateFlow<Boolean> = Projection(core.state) { it.blockageActionPending }
+
+    /** The stream owns blockage; a request never publishes a second control snapshot. */
+    @Throws(Exception::class)
+    suspend fun runBlockageAction(blockage: SessionBlockage, action: SessionBlockageAction) {
+        val opened = core.value
+        val sessionId = opened.sessionId ?: return
+        val epoch = opened.epoch
+        val observation = opened.blockageObservation
+        val key = listOf(blockage.id, action.kind, action.token)
+        val requestKey = key + observation.toString()
+        val check = action.kind == "check-status"
+        if (L10n.blockageActionTitle(action.kind) == null || action.kind == "open-terminal") return
+        if (blockage.deadline != null || blockage.id.isBlank() || action.token.isBlank()) return
+        if ((check || action.kind == "end-runtime") && blockage.target?.runId.isNullOrBlank()) return
+        if (!core.tryUpdate { current ->
+            val live = current.control?.blockage
+            val offered = live?.actions?.contains(action) == true || check && live?.actions?.any {
+                it.kind == "end-runtime" && it.token == action.token
+            } == true
+            if (current.epoch != epoch || current.blockageObservation != observation || current.connection !is RiffetConnectionState.Live || live != blockage ||
+                !offered || current.blockageActionPending || !check && current.blockageCompletedAction == key) null
+            else current.copy(blockageActionPending = true, blockageActionKey = requestKey)
+        }) return
+        try {
+            when (action.kind) {
+                "end-runtime" -> api.endNativeRuntimeForRelease(sessionId, blockage.target!!.runId!!, action.token)
+                "return-after-terminal-exit" -> api.releaseTerminalHoldForBlockage(sessionId, action.token)
+                "check-status" -> api.checkNativeRun(sessionId, blockage.target!!.runId!!)
+                else -> api.nativeRuntimeAction(sessionId, action.kind, action.token)
+            }
+            if (!check) core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageCompletedAction = key) else it }
+        } catch (cancellation: CancellationException) {
+            core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionKey = null, blockageActionPending = false) else it }
+            throw cancellation
+        } catch (failure: Throwable) {
+            if (failure is RiffetHttpException && failure.status == 409) {
+                // SessionSync applies the fresh hello through its existing revision fence.
+                if (core.value.epoch == epoch && core.value.blockageObservation == observation && core.value.control?.blockage == blockage) retry()
+            } else {
+                core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionKey = null, blockageActionPending = false) else it }
+                if (core.value.epoch == epoch && core.value.blockageObservation == observation && core.value.control?.blockage == blockage) throw failure
+            }
+        } finally {
+            core.reduce(epoch) { if (it.blockageActionKey == requestKey) it.copy(blockageActionPending = false,
+                blockageActionKey = null) else it }
+        }
+    }
 
     val runs: StateFlow<List<Run>> = Projection(core.state) { it.runs }
 

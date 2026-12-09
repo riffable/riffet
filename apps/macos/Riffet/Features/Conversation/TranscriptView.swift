@@ -233,6 +233,27 @@ struct TranscriptHost: NSViewControllerRepresentable {
         let background: WorkingSpec? = working == nil && agents + workflows > 0 && !presentation.grouping.rows.isEmpty
             ? WorkingSpec(step: nil, since: nil, speed: nil, background: backgroundText(agents: agents, workflows: workflows))
             : nil
+        // Only the targeted message gives its recovery reason and check to the input notice.
+        let noticeRunId: String? = workbench.control?.blockage.flatMap { blockage in
+            guard workbench.selected?.archivedAt == nil, blockage.deadline == nil,
+                  blockage.actions.contains(where: { $0.kind == "end-runtime" && !$0.token.isEmpty }) else { return nil }
+            return blockage.target?.runId
+        }
+        let messageCheckRunId: String? = workbench.control?.blockage.flatMap { blockage in
+            guard workbench.selected?.archivedAt == nil, blockage.operation == "release_input", blockage.deadline == nil,
+                  !blockage.actions.isEmpty, blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) else { return nil }
+            return blockage.target?.runId
+        }
+        let messageCheckLabel = messageCheckRunId == nil ? nil : workbench.control?.blockage.map { L10n.shared.blockageTitle(blockage: $0) }
+        let unconfirmedStopTarget: SessionBlockageTarget? = workbench.control?.blockage.flatMap { blockage in
+            guard blockage.reason == "stop_release_unconfirmed", workbench.selected?.archivedAt == nil,
+                  let target = blockage.target else { return nil }
+            // Rows may carry the provider identity even when this snapshot only names the Run.
+            guard target.nativeTurnId == nil, let runId = target.runId,
+                  let nativeTurnId = workbench.runs.first(where: { $0.id == runId })?.native?.nativeTurnId else { return target }
+            return SessionBlockageTarget(runId: target.runId, stopRequestId: target.stopRequestId,
+                                         configRevision: target.configRevision, nativeTurnId: nativeTurnId)
+        }
         return TranscriptFeed(
             sessionId: sessionId,
             identity: presentation,
@@ -250,6 +271,10 @@ struct TranscriptHost: NSViewControllerRepresentable {
             lineage: lineage(workbench, sessionId: sessionId),
             handedOff: handedOff(workbench, sessionId: sessionId),
             supportsRecovery: workbench.list.sessions.first(where: { $0.id == sessionId }).flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
+            blockageNoticeRunId: noticeRunId,
+            messageCheckRunId: messageCheckRunId,
+            messageCheckLabel: messageCheckLabel,
+            unconfirmedStopTarget: unconfirmedStopTarget,
             hidden: hidden,
             commandResults: workbench.pluginCommands.results.filter { $0.sessionId == sessionId }
         )

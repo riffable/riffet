@@ -12,6 +12,20 @@ class ControlSnapshotTest {
     private val json = RiffetJson.instance
 
     @Test
+    fun blockageAcceptsMissingFieldsAndFutureCodes() {
+        assertEquals(SessionBlockage(), json.decodeFromString(SessionBlockage.serializer(), "{}"))
+        val payload = """{"id":"b","operation":"future-operation","reason":"future-reason","target":{"runId":"r","future":1},"context":{"backgroundTasks":2,"cause":"future-cause"},"actions":[{"kind":"future-action","token":"v"},{}],"future":true}"""
+        val blockage = json.decodeFromString(SessionBlockage.serializer(), payload)
+        assertEquals("future-reason", blockage.reason)
+        assertEquals("future-action", blockage.actions.first().kind)
+        assertEquals(SessionBlockageAction(), blockage.actions.last())
+        assertEquals(blockage, json.decodeFromString(SessionBlockage.serializer(), json.encodeToString(SessionBlockage.serializer(), blockage)))
+        val frame = """{"type":"control","control":{"revision":1,"runtime":"ready","inbox":[],"capabilities":{"canStop":false,"canSteer":false,"canSendNow":false},"activity":{"compacting":false,"background":0},"blockage":PAYLOAD}}""".replace("PAYLOAD", payload)
+        assertEquals(blockage, assertIs<SyncFrame.Control>(json.decodeFromString(SyncFrame.serializer(), frame)).control.blockage)
+        assertNull(assertIs<SyncFrame.Control>(json.decodeFromString(SyncFrame.serializer(), frame.replace(payload, "null"))).control.blockage)
+    }
+
+    @Test
     fun controlFrameRoundTripsAndHelloCarriesTheSnapshot() {
         val snapshot = SessionControlSnapshot(
             revision = 3,

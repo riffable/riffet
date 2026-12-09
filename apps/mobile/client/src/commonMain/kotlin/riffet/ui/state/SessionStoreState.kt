@@ -150,6 +150,7 @@ data class OpenSessionState(
      * its own rules for stop, steer, and the queue.
      */
     val control: SessionControlSnapshot? = null,
+    val blockageActionPending: Boolean = false,
     /** The foreground has a turn or needs attention. */
     val working: Boolean = false,
     val connection: RiffetConnectionState = RiffetConnectionState.Idle,

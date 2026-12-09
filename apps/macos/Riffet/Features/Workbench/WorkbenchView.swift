@@ -656,7 +656,7 @@ struct WorkbenchView: View {
     /// The plugin's notice for this conversation; its actions beyond the notice's own are in the ⋯ menu.
     @ViewBuilder
     private var runtimeNotice: some View {
-        if let session = workbench.selected, let notice = workbench.runtimeControl?.notice {
+        if workbench.control?.blockage == nil, let session = workbench.selected, let notice = workbench.runtimeControl?.notice {
             let pending = workbench.runtimeActionPending
             let label = localizedText(notice.label, fallback: "")
             let progress = notice.tone == "progress" || pending
@@ -867,7 +867,7 @@ struct SessionTitleView: View {
                         .font(.riffet(size: S(11)))
                         .lineLimit(1)
                         .fixedSize()
-                    if let notice = workbench.status?.profilePending?.boolValue == true ? String(localized: "新配置将在后端重启后生效") : (workbench.status?.noticeLevel == "info" ? workbench.status?.notice : nil) {
+                    if workbench.control?.blockage == nil, let notice = workbench.status?.profilePending?.boolValue == true ? String(localized: "新配置将在后端重启后生效") : (workbench.status?.noticeLevel == "info" ? workbench.status?.notice : nil) {
                         Button { showingNotice.toggle() } label: { Image(icon: "info.circle") }
                             .buttonStyle(IconButtonStyle(size: 20)).help(notice).accessibilityLabel(notice)
                             .stylePopover(isPresented: $showingNotice) {
@@ -1262,7 +1262,7 @@ struct SessionMenu: View {
             item.isEnabled = !workbench.reopening && (session.model == nil || workbench.catalogs.cached(for: session) != nil)
             menu.addItem(.separator())
         }
-        if session.archivedAt == nil, workbench.status?.profilePending?.boolValue == true, let binding = session.nativeRuntime {
+        if workbench.control?.blockage == nil, session.archivedAt == nil, workbench.status?.profilePending?.boolValue == true, let binding = session.nativeRuntime {
             let item = add(String(localized: "重启并应用"), "arrow.clockwise") { restartBinding = binding }
             item.isEnabled = !workbench.reopening
             menu.addItem(.separator())

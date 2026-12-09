@@ -229,6 +229,13 @@ enum RowSource {
     case bottom
 }
 
+/// The existing turn identity can come from a Run or directly from the provider.
+func turnMatchesStopTarget(_ turnKey: String, target: SessionBlockageTarget?) -> Bool {
+    guard let target else { return false }
+    if let runId = target.runId, !runId.isEmpty, runIdFromTurnKey(turnKey: turnKey) == runId { return true }
+    return target.nativeTurnId.map { !$0.isEmpty && $0 == turnKey } ?? false
+}
+
 /// Turns one row into positioned fragments at one width. Pure apart from the caches it reads
 /// (formula snapshots, image sizes, code colours), so it runs on the layout queue; what it had to
 /// do without is returned in `RowLayout.pending`.
@@ -242,6 +249,10 @@ struct RowBuilder {
     let stale: Bool
     let suppressesHeldFooter: Bool
     let supportsRecovery: Bool
+    let blockageNoticeRunId: String?
+    let messageCheckRunId: String?
+    let messageCheckLabel: String?
+    let unconfirmedStopTarget: SessionBlockageTarget?
 
     private var text: TranscriptText
     private var fragments: [Fragment] = []
@@ -259,7 +270,7 @@ struct RowBuilder {
     private var growing = false
     private var markdownDepth = 0
 
-    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false) {
+    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil) {
         self.style = style
         self.width = width
         self.ui = ui
@@ -268,6 +279,10 @@ struct RowBuilder {
         self.stale = stale
         self.suppressesHeldFooter = suppressesHeldFooter
         self.supportsRecovery = supportsRecovery
+        self.blockageNoticeRunId = blockageNoticeRunId
+        self.messageCheckRunId = messageCheckRunId
+        self.messageCheckLabel = messageCheckLabel
+        self.unconfirmedStopTarget = unconfirmedStopTarget
         text = TranscriptText(style: style)
     }
 
@@ -393,7 +408,7 @@ struct RowBuilder {
             case let .single(single):
                 live = single.footer == .held
                 collectsChapters = single.item is TimelineItemAssistant
-                height = singleItem(single.item, footer: single.footer, answerText: single.answerText, runId: runIdFromTurnKey(turnKey: single.turnKey), speed: speed, stopped: single.stopped, settled: single.settled, x: x, y: top, width: w)
+                height = singleItem(single.item, footer: single.footer, answerText: single.answerText, runId: runIdFromTurnKey(turnKey: single.turnKey), speed: speed, stopped: single.stopped && !turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget), settled: single.settled, x: x, y: top, width: w)
                 if let user = single.item as? TimelineItemUser { message = user.text }
                 if let assistant = single.item as? TimelineItemAssistant { message = assistant.text }
                 if single.settled, let answer = single.answerText { message = answer }
@@ -536,11 +551,15 @@ struct RowBuilder {
         }
         // Status, its actions, time and copy share one line at the message's trailing edge; what
         // does not fit wraps leftwards beneath, and an opened error reads under the line.
-        var footerStatus = userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        let noticeOwnsRecovery = item.run.map { $0.id == blockageNoticeRunId && SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
+        var footerStatus = noticeOwnsRecovery ? nil : userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        if item.run?.id == messageCheckRunId, let messageCheckLabel {
+            footerStatus = (messageCheckLabel, style.color(\.warning))
+        }
         var actions: [(CGSize, Fragment.Kind)] = []
         var error: (id: String, text: String)?
         let metaFont = style.font(11)
-        if let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
+        if !noticeOwnsRecovery, let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
             let id = "delivery-error:\(item.key)"
             let title = footerStatus?.0 ?? String(localized: "发送失败")
             let spec = DisclosureSpec(
@@ -556,13 +575,19 @@ struct RowBuilder {
             footerStatus = nil
             error = (id, details)
         }
-        if let run = item.run, supportsRecovery {
+        if !noticeOwnsRecovery, let run = item.run, supportsRecovery || run.id == messageCheckRunId {
             let recovery = SendPhaseKt.messageRecovery(run: run)
-            if recovery.needsCheck {
+            if recovery.needsCheck || run.id == messageCheckRunId {
                 var buttons = [ButtonSpec(title: String(localized: "检查状态"), action: .checkRun(run), loading: false, compact: true)]
-                if recovery.canRetry { buttons.append(ButtonSpec(title: String(localized: "重试发送"), action: .retryRun(run), loading: false, compact: true)) }
+                if recovery.canRetry, run.id != messageCheckRunId { buttons.append(ButtonSpec(title: String(localized: "重试发送"), action: .retryRun(run), loading: false, compact: true)) }
                 actions += buttons.map { (buttonSize($0), Fragment.Kind.button($0)) }
             }
+        }
+        if item.run?.id == messageCheckRunId, let status = footerStatus {
+            // With an action beside it, status joins the existing wrapping flow; the footer only reserves time/copy.
+            let label = TextLayout(text.plain(status.0, size: 11, color: status.1), width: width)
+            actions.insert((label.size, .text(label, selectable: true)), at: 0)
+            footerStatus = nil
         }
         let time = timelineItemTime(item: item)
         // A message another agent wrote names who: the main conversation, or another agent.
@@ -603,7 +628,8 @@ struct RowBuilder {
             default: return nil
             }
         }
-        let label = nativeDeliveryLabel(run, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        let stopUnconfirmed = unconfirmedStopTarget?.runId.map { !$0.isEmpty && $0 == run.id } ?? false
+        let label = nativeDeliveryLabel(run, stopShown: stopShown && !stopUnconfirmed, hasTurnOutput: hasTurnOutput)
         guard !label.isEmpty else { return nil }
         switch run.native?.delivery {
         case .failed: return (label, style.color(\.danger))
@@ -648,9 +674,19 @@ struct RowBuilder {
         let running = row.running
         // The header names the process without its clock: the working line under the turn already
         // counts the time, and one turn shows one running state.
+        let headerTitle: String
+        if row.stopped, turnMatchesStopTarget(row.turnKey, target: unconfirmedStopTarget) {
+            // The elapsed metadata stays; the stop outcome is still owned by the blockage.
+            if let start = row.startedAt.flatMap(ServerTime.date) {
+                let end = row.endedAt.flatMap(ServerTime.date) ?? Date()
+                headerTitle = formatElapsed(seconds: max(0, Int64(end.timeIntervalSince(start))))
+            } else { headerTitle = String(localized: "思考过程") }
+        } else {
+            headerTitle = running ? "Working" : processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000))
+        }
         let header = DisclosureSpec(
             icon: .symbol("sparkles", size: 12, color: style.color(\.fg4)),
-            title: running ? "Working" : processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)),
+            title: headerTitle,
             titleFont: style.figures(13),
             chevron: .always(open: open),
             action: .toggleProcess

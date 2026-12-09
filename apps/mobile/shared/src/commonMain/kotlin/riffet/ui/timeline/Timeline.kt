@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +64,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
 import riffet.core.timelineItemTime
+import riffet.core.runIdFromTurnKey
+import riffet.contracts.SessionBlockage
 import riffet.ui.focus.LocalFocusCoordinator
 import riffet.ui.state.OpenTrace
 import riffet.ui.state.lifecycleTrace
@@ -131,6 +134,10 @@ internal fun Timeline(
     viewportHeld: Boolean = false,
 ) {
     riffet.ui.app.TraceLifecycle("timeline")
+    val openedSession = LocalSessionReferenceStore.current?.openSession?.collectAsState()?.value
+    val hiddenStoppedTurns = remember(layout, openedSession?.sessionId, openedSession?.control?.blockage) {
+        unconfirmedStopTurns(layout, openedSession?.sessionId, openedSession?.control?.blockage)
+    }
     val motion = LocalRiffetMotion.current
     val metrics = LocalInterfaceStyle.current.metrics
     val reduced = rememberReducedMotion()
@@ -469,7 +476,7 @@ internal fun Timeline(
             val findHere = if (find != null && entry.marksFind(find.key)) find.highlight else null
             Box(itemModifier.fillMaxWidth().padding(top = entry.gap * (metrics.rowPadding / 16.dp)).then(flashModifier)) {
                 CompositionLocalProvider(LocalFindHighlight provides findHere, LocalFindAnchor provides findAnchor) {
-                    TimelineEntryView(entry, root, speed, onOpenFile, foldByReader, revealed = entry.key == flashed)
+                    TimelineEntryView(entry, root, speed, onOpenFile, foldByReader, revealed = entry.key == flashed, hiddenStoppedTurns = hiddenStoppedTurns)
                 }
             }
         }
@@ -653,6 +660,39 @@ private fun entrySequence(entry: TimelineEntry): Long? = when (entry) {
     is TimelineEntry.ProcessFooter -> null
 }
 
+/** A release blockage owns only its named execution turn, using the grouping's existing identity. */
+private fun unconfirmedStopTurns(layout: TimelineLayout, sessionId: String?, blockage: SessionBlockage?): Set<String> {
+    if (blockage?.reason != "stop_release_unconfirmed" || sessionId == null) return emptySet()
+    val target = blockage.target ?: return emptySet()
+    val runId = target.runId?.takeIf { it.isNotBlank() }
+    val nativeTurnId = target.nativeTurnId?.takeIf { it.isNotBlank() }
+    if (runId == null && nativeTurnId == null) return emptySet()
+    fun matches(turnKey: String, items: List<TimelineItem>): Boolean {
+        if (items.none { it.event.sessionId == sessionId }) return false
+        if (runId != null && runIdFromTurnKey(turnKey) == runId ||
+            nativeTurnId != null && turnKey == nativeTurnId) return true
+        return items.any { item ->
+            if (item.event.sessionId != sessionId) return@any false
+            val run = (item as? TimelineItem.User)?.run
+            runId != null && (item.event.runId == runId || run?.id == runId) ||
+                nativeTurnId != null && (item.event.nativeTurnId == nativeTurnId || run?.native?.nativeTurnId == nativeTurnId)
+        }
+    }
+    return buildSet {
+        layout.entries.forEach { entry ->
+            when (entry) {
+                is TimelineEntry.ProcessHeader -> if (matches(entry.row.turnKey, entry.row.items)) add(entry.row.turnKey)
+                is TimelineEntry.Row -> when (val row = entry.row) {
+                    is TimelineRow.Single -> if (matches(row.turnKey, listOf(row.item))) add(row.turnKey)
+                    is TimelineRow.Process -> if (matches(row.turnKey, row.items)) add(row.turnKey)
+                    is TimelineRow.Trigger -> Unit
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
 @Composable
 private fun TimelineEntryView(
     entry: TimelineEntry,
@@ -661,12 +701,14 @@ private fun TimelineEntryView(
     onOpenFile: (String, Int?) -> Unit,
     onToggleProcess: (TimelineRow.Process) -> Unit,
     revealed: Boolean,
+    hiddenStoppedTurns: Set<String>,
 ) {
     when (entry) {
         is TimelineEntry.ProcessHeader -> TurnProcessHeader(
             row = entry.row,
             open = entry.open,
             onToggle = { onToggleProcess(entry.row) },
+            stopped = entry.row.stopped && entry.row.turnKey !in hiddenStoppedTurns,
         )
 
         is TimelineEntry.ProcessChild -> ProcessItem(
@@ -691,7 +733,7 @@ private fun TimelineEntryView(
 
         is TimelineEntry.Row -> when (val row = entry.row) {
             is TimelineRow.Trigger -> TriggerRow(row.notices, root)
-            is TimelineRow.Single -> SingleRow(row, speed, root = root, onOpenFile = onOpenFile)
+            is TimelineRow.Single -> SingleRow(row, speed, root = root, onOpenFile = onOpenFile, stopped = row.stopped && row.turnKey !in hiddenStoppedTurns)
             // A process row is always laid out as a header entry; spelled out so the `when` stays
             // exhaustive without an `else` that would swallow a new row kind.
             is TimelineRow.Process -> Unit
@@ -705,15 +747,16 @@ private fun SingleRow(
     speed: SpeedTag?,
     root: String?,
     onOpenFile: (String, Int?) -> Unit,
+    stopped: Boolean,
 ) {
     when (val item = row.item) {
-        is TimelineItem.User -> UserRow(item, stopShown = row.stopped, hasTurnOutput = row.settled)
+        is TimelineItem.User -> UserRow(item, stopShown = stopped, hasTurnOutput = row.settled)
         is TimelineItem.Assistant -> AssistantRow(
             item = item,
             settled = row.settled,
             streaming = row.footer == TurnFooter.HELD,
             speed = speed,
-            stopped = row.stopped && row.settled,
+            stopped = stopped && row.settled,
         )
 
         is TimelineItem.Tool -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -183,6 +183,8 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 
 ### 4.4 提示与通知
 
+- 会话阻塞在输入框上方用 `NoticeBar`；多条出路用其 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
+
 - 提示气泡统一用 `.help`。只有图标的按钮必须带 `.help`，文字按钮不写。
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。
 - 播报：`FeedbackRegion` 负责 VoiceOver 的即时播报，`Toast` 和 `NoticeBar` 都经过它。

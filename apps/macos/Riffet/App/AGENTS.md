@@ -22,6 +22,8 @@ macOS 原生客户端的工作台核心状态桥接、会话操作命令与服�
 
 - 经 SKIE 消费 `apps/mobile/client` 提供的同步流、缓存与模型，并通过本机服务或 LaunchAgent 托管后端。
 
+- 会话阻塞只镜像控制快照；动作与版本检查由 `SessionStore.runBlockageAction` 处理，Swift 不写入第二份阻塞状态。
+
 ## 排障
 
 - 会话状态串台或切会话闪回：核对 `Workbench.swift#Workbench` 的快照应用与当前会话 ID 守卫。

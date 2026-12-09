@@ -51,6 +51,7 @@ internal enum class NoticeKind { INFO, SUCCESS, WARNING, ERROR }
 /**
  * One fact the reader needs about the page or the object it shows, in place, on a card (mobile.md
  * §5): an icon in the kind's tone, an optional [title], the [message], then at most one [action].
+ * Session blockage uses [actions] below the message for the server's available exits.
  * One notice per state: what a card, a row or the top bar already says is not repeated here.
  */
 @Composable
@@ -64,6 +65,7 @@ internal fun Notice(
     background: Color = LocalRiffetSurfaces.current.card,
     maxLines: Int = Int.MAX_VALUE,
     onOverflow: ((Boolean) -> Unit)? = null,
+    actions: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -95,6 +97,7 @@ internal fun Notice(
             if (title != null) Text(title, style = type.label, color = colors.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(message, style = type.bodySmall, color = if (title != null) colors.fg2 else colors.fg,
                 maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow?.invoke(it.hasVisualOverflow) })
+            if (actions != null) actions()
         }
         if (actionable) RiffetTextButton(onClick = onAction!!) { Text(action!!) }
     }

@@ -582,6 +582,9 @@ fun SessionScreen(
         onDispose { marks?.unwatch(current.id) }
     }
     val snackbar = LocalRiffetSnackbar.current
+    val control by store.control.collectAsState()
+    val blockage = control?.blockage?.takeIf { current.archivedAt == null && selected?.id == current.id }
+    val blockagePending by store.blockageActionPending.collectAsState()
     var runtimeActionInFlight by remember(current.id) { mutableStateOf(false) }
     val runtimePending = detail?.runtimeActionPending == true
     val detailError = detail?.error
@@ -677,9 +680,10 @@ fun SessionScreen(
         null
     }
     val hasRequiredAction = current.archivedAt == null && status?.requiredAction?.let {
-        L10n.requiredActionTitle(it.reason, it.target, "") != null
+        (blockage == null || it.reason != "terminal") &&
+            L10n.requiredActionTitle(it.reason, it.target, "") != null
     } == true
-    val interactionCard = interaction?.takeUnless { hasRequiredAction && it.actions.isEmpty() }
+    val interactionCard = interaction?.takeUnless { (hasRequiredAction || blockage != null) && it.actions.isEmpty() }
     val connectionMessage = status?.connection?.takeIf { it.state == "failed" || it.state == "conflict" }?.let {
         it.message ?: stringResource(Res.string.session_connection_failed)
     }
@@ -695,11 +699,11 @@ fun SessionScreen(
     }
     val (notice, noticeLevel) = noticeState
     val nativeNotice = (notice ?: foreground?.progress?.retryDetail)
-        ?.takeIf { it.isNotBlank() && noticeLevel != "info" && it != connectionMessage && it != historyMessage }
+        ?.takeIf { blockage == null && it.isNotBlank() && noticeLevel != "info" && it != connectionMessage && it != historyMessage }
     var noticeDetail by remember(store, current.id) { mutableStateOf<Pair<String, SessionBanner>?>(null) }
     val profilePendingText = stringResource(Res.string.session_profile_pending)
     val profileRestartLabel = stringResource(Res.string.session_profile_restart)
-    val profileBanner = if (status?.profilePending == true && current.archivedAt == null) {
+    val profileBanner = if (blockage == null && status?.profilePending == true && current.archivedAt == null) {
         FeedbackValue(
             "profile",
             SessionBanner(
@@ -713,7 +717,7 @@ fun SessionScreen(
         null
     }
     val runtimeBanner = status?.runtimeControl?.takeIf {
-        selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live
+        blockage == null && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live
     }?.let { control ->
         val runtimeNotice = control.notice ?: return@let null
         val tone = runtimeNotice.tone
@@ -748,6 +752,7 @@ fun SessionScreen(
     // One is drawn per page (mobile.md §5): a live one before a resolved one, ranked by severity
     // (error, warning, info); among equals connection and history lead before runtime/profile info.
     val presentedBanners = rememberFeedback(store to current.id, bannerSource, visible = feedbackVisible)
+        .filter { blockage == null || it.value.kind == "connection" || it.value.kind == "history" }
         .sortedWith(compareBy({ !it.current }, { noticeSeverity(it.value.tone) }))
         .take(1)
     var persistentEntered by remember(store, current.id) { mutableStateOf(false) }
@@ -923,7 +928,7 @@ fun SessionScreen(
                             projectLine = projectLine,
                         )
 
-                        WaitingStrip(session = current, roster = roster, status = status, scope = store to current.id, visible = feedbackVisible,
+                        WaitingStrip(session = current, roster = roster, status = status, blockage = blockage, scope = store to current.id, visible = feedbackVisible,
                             cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)
 
                         androidx.compose.runtime.key(store, current.id) {
@@ -955,6 +960,26 @@ fun SessionScreen(
                                 onSync = { store.syncInteraction() },
                                 compactDock = tightDock || smallWindow,
                             )
+                        }
+                        blockage?.takeUnless { wait ->
+                            wait.operation == "release_input" && wait.target?.runId != null && wait.deadline == null &&
+                                wait.actions.isNotEmpty() && wait.actions.all { it.kind == "check-status" && it.token.isNotBlank() }
+                        }?.let { wait ->
+                            androidx.compose.runtime.key(wait.id) {
+                                BlockageNotice(
+                                    blockage = wait, pending = blockagePending, enabled = connection is RiffetConnectionState.Live,
+                                    modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                    terminalToken = control?.terminalBinding?.let { "${it.terminalId}:${it.terminalEpoch}" },
+                                    onOpenTerminal = control?.terminalBinding?.let { binding -> onOpenTerminal?.let { open -> {
+                                        if (store.control.value?.blockage == wait && store.control.value?.terminalBinding == binding) open(binding.terminalId)
+                                    } } },
+                                    onAction = { action -> scope.launch {
+                                        try { store.runBlockageAction(wait, action) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                                    } },
+                                )
+                            }
                         }
 
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
@@ -1492,20 +1517,22 @@ private fun WaitingStrip(
     /** The roster of the server the conversation lives on, for the Agent's name. */
     roster: riffet.shared.AgentRoster,
     status: NativeStatus?,
+    blockage: riffet.contracts.SessionBlockage?,
     scope: Any,
     visible: Boolean,
     cardShown: Boolean,
     onOpenAgentSettings: ((Boolean) -> Unit)?,
     onSync: () -> Unit,
 ) {
-    val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown }
+    val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown &&
+        (blockage == null || it.reason != "terminal") }
     val requiredLabel = requiredAction?.let {
         L10n.requiredActionTitle(it.reason, it.target, roster.settingsLabel(session.agent ?: "cursor"))
     }
-    val startupLabel = status?.notice?.takeIf { status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
+    val startupLabel = status?.notice?.takeIf { blockage == null && status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
     val label = requiredLabel ?: startupLabel
     // Live status wins over the session snapshot, which can still say WAITING after an answer.
-    val waiting = session.archivedAt == null && !cardShown && (label != null || sessionIsWaiting(status?.phase, session.state))
+    val waiting = session.archivedAt == null && !cardShown && (label != null || blockage == null && sessionIsWaiting(status?.phase, session.state))
     val interaction = status?.interaction
     val terminal = LocalTerminalOpen.current
     val openTerminal = terminal.takeIf {
@@ -1527,6 +1554,7 @@ private fun WaitingStrip(
     val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}:${text.orEmpty()}"
     val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(label, text))) else emptyList()
     val entries = rememberFeedback(scope, source, visible)
+        .filter { blockage == null || requiredLabel != null && it.key == key }
     var entered by remember(scope) { mutableStateOf(false) }
     androidx.compose.runtime.key(scope) {
         Reveal(entries.takeIf { it.isNotEmpty() }, onEnteredChanged = { entered = it }) { retained ->
