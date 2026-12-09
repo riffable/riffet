@@ -391,6 +391,42 @@ describe('CursorBackend.canReleaseInput', () => {
     const ok = build();
     expect(await ok.backend.canReleaseAfterLaterTurn(ok.host, ok.ctx, uncertainRun)).toBe(true);
 
+    // Multi-step / T7 resent turns omit `prompt` on later live-tap steps, and restarts drop the
+    // live-tap file altogether; both still prove a distinct later completed turn from store.db.
+    const buildWithStorePrompt = (storePrompt: string, liveStep?: { turn: string; at: string; step: string; sealed: boolean; prompt?: string } | null) => {
+      const { backend, host, ctx } = setupRelease();
+      const built = (backend as unknown as { built: Record<string, unknown> }).built;
+      built.live = { read: () => liveStep === null ? undefined : liveStep };
+      const root = 'root-1';
+      const closedCursor = JSON.stringify({
+        v: 1, mapping: 4, from: 0, root, n: 4, len: 4, digest: '', mapper: {},
+        turn: { id: 'later-turn', at: '2026-11-24T00:05:00.000Z', ended: true },
+        recent: ['later-turn'], placed: {}, chains: [['later-turn', 'resent-step']], children: [],
+      });
+      const writer = { cursor: closedCursor, turnEndStatus: (id: string) => id === 'later-turn' ? 'completed' : undefined } as never;
+      const source = new CursorTranscriptSource({ sessionId: ctx.session.id, chatsDir: () => '/nonexistent', chatId: () => 'chat-1' });
+      vi.spyOn(source as unknown as { open(): unknown }, 'open').mockImplementation(() => ({
+        chatId: 'chat-1',
+        meta: () => ({ latestRootBlobId: root }),
+        snapshot: () => ({ messageIds: ['blob-user'] }),
+        reader: {
+          readMessage: () => ({
+            status: 'ok',
+            message: { role: 'user', content: [{ type: 'text', text: `<user_query>\n${storePrompt}\n</user_query>` }], providerOptions: { cursor: { requestId: 'later-turn' } } },
+          }),
+        },
+        close: () => undefined,
+      }));
+      host.transcript.withSource = async (_sid, task) => await task(source, writer);
+      return { backend, host, ctx };
+    };
+    const resent = buildWithStorePrompt('a later prompt', { turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'resent-step:3', sealed: true });
+    expect(await resent.backend.canReleaseAfterLaterTurn(resent.host, resent.ctx, uncertainRun)).toBe(true);
+    const afterRestart = buildWithStorePrompt('a later prompt', null);
+    expect(await afterRestart.backend.canReleaseAfterLaterTurn(afterRestart.host, afterRestart.ctx, uncertainRun)).toBe(true);
+    const sameInStore = buildWithStorePrompt('original prompt', { turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'resent-step:3', sealed: true });
+    expect(await sameInStore.backend.canReleaseAfterLaterTurn(sameInStore.host, sameInStore.ctx, uncertainRun)).toBe(false);
+
     // Same prompt text, non-completed later turn, browser-owned terminal, or stale store root must refuse.
     for (const bad of [
       { liveStep: { turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'step-later', sealed: true, prompt: 'original prompt' } },
@@ -400,6 +436,71 @@ describe('CursorBackend.canReleaseInput', () => {
       { storeRoot: 'root-2' },
     ]) {
       const h = build(bad);
+      expect(await h.backend.canReleaseAfterLaterTurn(h.host, h.ctx, uncertainRun)).toBe(false);
+    }
+
+    // While a later distinct turn is actively running with an empty composer and absent follow-up tray,
+    // release immediately without waiting for the running turn to finish.
+    const BUSY_EMPTY_SCREEN = [
+      '  ⠘⠆ Working',
+      '  → Add a follow-up                                             ctrl+c to stop',
+      '  Gemini 4 Neon High · 12%       Run Everything',
+      '  /srv/home/alice/project · main',
+    ].join('\n');
+    const buildBusy = (opts: {
+      screen?: string;
+      liveStep?: { turn: string; at: string; step: string; sealed: boolean; prompt?: string };
+      storePrompt?: string;
+      ownerId?: string;
+    } = {}) => {
+      const { backend, host, ctx } = setupRelease({
+        screen: opts.screen ?? BUSY_EMPTY_SCREEN,
+        status: { phase: 'busy', activeTurnId: 'later-turn' },
+        activeSteerTurn: false,
+      });
+      const step = opts.liveStep ?? {
+        turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'later-turn:0', sealed: false, prompt: 'a later prompt', parts: [],
+      };
+      const built = (backend as unknown as { built: Record<string, unknown> }).built;
+      built.live = { read: () => step };
+      built.steering = { activeTurn: () => ({ nativeSessionId: 'chat-1', turnId: 'later-turn' }) };
+      if (opts.ownerId) {
+        host.terminals.get = async () => ({ id: 'terminal-1', state: 'running', epoch: 1, ownerId: opts.ownerId });
+      }
+      const openCursor = JSON.stringify({
+        v: 1, mapping: 4, from: 0, root: 'root-1', n: 4, len: 4, digest: '', mapper: {},
+        turn: { id: 'later-turn', at: '2026-11-24T00:05:00.000Z' },
+        recent: ['later-turn'], placed: {}, chains: [['later-turn', 'resent-step']], children: [],
+      });
+      const writer = { cursor: openCursor, turnEndStatus: () => undefined } as never;
+      const source = new CursorTranscriptSource({ sessionId: ctx.session.id, chatsDir: () => '/nonexistent', chatId: () => 'chat-1' });
+      vi.spyOn(source as unknown as { open(): unknown }, 'open').mockImplementation(() => ({
+        chatId: 'chat-1',
+        meta: () => ({ latestRootBlobId: 'root-2' }),
+        snapshot: () => ({ messageIds: ['blob-user'] }),
+        reader: {
+          readMessage: () => ({
+            status: 'ok',
+            message: { role: 'user', content: [{ type: 'text', text: `<user_query>\n${opts.storePrompt ?? 'a later prompt'}\n</user_query>` }], providerOptions: { cursor: { requestId: 'later-turn' } } },
+          }),
+        },
+        close: () => undefined,
+      }));
+      host.transcript.withSource = async (_sid, task) => await task(source, writer);
+      return { backend, host, ctx };
+    };
+    const busyLive = buildBusy();
+    expect(await busyLive.backend.canReleaseAfterLaterTurn(busyLive.host, busyLive.ctx, uncertainRun)).toBe(true);
+    const busyResent = buildBusy({ liveStep: { turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'resent-step:2', sealed: false } });
+    expect(await busyResent.backend.canReleaseAfterLaterTurn(busyResent.host, busyResent.ctx, uncertainRun)).toBe(true);
+    for (const badBusy of [
+      { screen: ['  ⠘⠆ Working', '  → leftover draft', '  Gemini 4 Neon High · 12%       Run Everything', '  /srv/home/alice/project · main'].join('\n') },
+      { screen: [' ┌─ follow-ups ───────────────────────────────┐', ' │○ queued item │', ' │ enter steer · ↑ select/edit · esc cancel │', ' └────────────────────────────────────────────┘', '  ⠘⠆ Working', '  → Add a follow-up                                             ctrl+c to stop', '  Gemini 4 Neon High · 12%       Run Everything', '  /srv/home/alice/project · main'].join('\n') },
+      { screen: ['  │ clipped table or tray │', '  └───────────────────────┘', '  ⠘⠆ Working', '  → Add a follow-up                                             ctrl+c to stop', '  Gemini 4 Neon High · 12%       Run Everything', '  /srv/home/alice/project · main'].join('\n') },
+      { liveStep: { turn: 'later-turn', at: '2026-11-24T00:05:00.000Z', step: 'later-turn:0', sealed: false, prompt: 'original prompt' } },
+      { ownerId: 'browser-1' },
+    ]) {
+      const h = buildBusy(badBusy);
       expect(await h.backend.canReleaseAfterLaterTurn(h.host, h.ctx, uncertainRun)).toBe(false);
     }
   });

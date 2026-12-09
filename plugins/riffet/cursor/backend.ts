@@ -2,7 +2,7 @@ import { addAbortListener } from 'node:events';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { samePromptText, type NativeActivity, type NativeInteractionResponse, type NativeSlashItem, type NativeTurnTarget } from '@contracts';
+import type { NativeActivity, NativeInteractionResponse, NativeSlashItem, NativeTurnTarget } from '@contracts';
 import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentActivityLedger, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
@@ -23,7 +23,7 @@ import { CursorLiveReceipts } from './backend/live-receipts.js';
 import { CursorProjectConfigs } from './backend/project-configs.js';
 import { CURSOR_DEFAULT_PROFILE_ID, cursorChatsKey, cursorProfileConfig, cursorProfileDir, prepareCursorProfileDir, shareCursorChats } from './backend/profiles.js';
 import { readCursorShare } from './backend/share-read.js';
-import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, withoutStandingMemberContext, wrapStandingPrompt } from './backend/standing.js';
+import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, wrapStandingPrompt } from './backend/standing.js';
 import { CursorSteerBridge } from './backend/steer.js';
 import { isCursorSteerBoundary, submitCursorTerminalSteer, withdrawCursorTerminalSteer } from './backend/terminal-steer.js';
 import { cursorTerminalSteerIdle } from './native/steer-surface.js';
@@ -33,7 +33,7 @@ import { CursorApiFronts } from './backend/api-cache.js';
 import { CursorTranscriptSource, type CursorTranscriptSignals } from './backend/transcript-source.js';
 import { CursorUsageIngest } from './backend/usage.js';
 import { ChatReader, chatStorePath, userQuery, workspaceChatsDir } from './native/chat-store.js';
-import { CursorLive, cursorPromptAlias } from './native/live.js';
+import { CursorLive } from './native/live.js';
 import { flatNativeModelVariant, nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './native/model-catalog.js';
 import { emptyRuntimeStats, NativeRuntimeManager, type NativeLaunchExtras } from './native/runtime.js';
 import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface, promptSettled } from './native/screen.js';
@@ -1019,26 +1019,37 @@ export class CursorBackend implements AgentBackend {
       const terminalId = session.terminalId;
       const chatId = session.nativeSessionId;
       if (session.archivedAt || !terminalId || !chatId || !run.nativeSessionId || run.nativeSessionId !== chatId) return false;
+      const terminalSteer = isCursorSteerBoundary(run.nativeInputBoundary);
       const status = this.status(host, context);
-      if (status.phase !== 'idle' || status.activeTurn || status.interaction
+      const busyRelease = requireLaterTurn && !terminalSteer && status.phase === 'busy';
+      if ((!busyRelease && (status.phase !== 'idle' || status.activeTurn)) || status.interaction
         || status.activity?.background || status.activity?.compacting) return false;
-      if (steering.activeTurn(session) || port.dialogs.isResponding(terminalId)) return false;
+      const steerTurn = steering.activeTurn(session);
+      if ((!busyRelease && steerTurn) || (busyRelease && steerTurn && steerTurn.nativeSessionId !== chatId)
+        || port.dialogs.isResponding(terminalId)) return false;
       const liveBefore = live.read(chatId);
-      if (liveBefore && !liveBefore.sealed) return false;
-      let later: { chatId: string; turnId: string } | undefined;
+      if (!busyRelease && liveBefore && !liveBefore.sealed) return false;
+      let later: Parameters<CursorTranscriptSource['canReleaseInput']>[1];
       if (requireLaterTurn) {
         const sentAt = run.inputSentAt ?? run.dispatchAt;
+        if (sentAt === undefined) return false;
+        const stepAt = liveBefore ? Date.parse(liveBefore.at) : undefined;
+        if (stepAt !== undefined && (!Number.isFinite(stepAt) || !(stepAt > sentAt))) return false;
         const prompt = run.renderedText ?? run.inputText;
-        const stepAt = liveBefore ? Date.parse(liveBefore.at) : Number.NaN;
-        if (!liveBefore || !liveBefore.sealed || !liveBefore.prompt || !liveBefore.turn
-          || sentAt === undefined || !Number.isFinite(stepAt) || !(stepAt > sentAt)) return false;
-        if (liveBefore.turn === run.nativeTurnId || cursorPromptAlias(liveBefore.turn) === run.nativeMessageId) return false;
-        const livePrompt = withoutStandingMemberContext(liveBefore.prompt);
-        if (prompt && samePromptText(prompt, livePrompt)) return false;
-        if (run.inputText && run.inputText !== prompt && samePromptText(run.inputText, livePrompt)) return false;
-        later = { chatId, turnId: liveBefore.turn };
+        const rejectPrompts = [prompt, run.inputText !== prompt ? run.inputText : undefined].filter((value): value is string => Boolean(value));
+        const activeTurnId = liveBefore?.turn ?? (busyRelease ? status.activeTurn?.turnId ?? status.activeTurnId ?? steerTurn?.turnId : undefined);
+        later = {
+          chatId,
+          ...(activeTurnId ? { turnId: activeTurnId } : {}),
+          ...(stepAt !== undefined ? { stepAt } : {}),
+          sentAt,
+          ...(liveBefore?.prompt ? { livePrompt: liveBefore.prompt } : {}),
+          ...(busyRelease ? { allowActive: true } : {}),
+          ...(run.nativeTurnId ? { rejectTurnIds: [run.nativeTurnId] } : {}),
+          ...(run.nativeMessageId ? { rejectMessageIds: [run.nativeMessageId] } : {}),
+          rejectPrompts,
+        };
       }
-      const terminalSteer = isCursorSteerBoundary(run.nativeInputBoundary);
       const stopped = terminalSteer && this.terminalSteerTargetStopped(port, run);
       const releasable = await host.transcript.withSource(sessionId, (source, w) =>
         source instanceof CursorTranscriptSource && (terminalSteer
@@ -1053,11 +1064,12 @@ export class CursorBackend implements AgentBackend {
       if (!frame || terminalSteer && !cursorTerminalSteerIdle(frame)) return false;
       const surface = inspectCursorSurface(frame);
       const { state: parsed, controls } = surface;
-      if (!parsed.footer || parsed.phase !== 'idle' || parsed.subview) return false;
-      if (controls.stoppable || controls.exitArmed || controls.followUps) return false;
+      if (!parsed.footer || parsed.phase !== (busyRelease ? 'busy' : 'idle') || parsed.subview) return false;
+      if (controls.exitArmed || controls.followUps || (!busyRelease && controls.stoppable)) return false;
+      if (busyRelease && surface.followUpTray.kind !== 'absent') return false;
       if (!cursorComposerEmpty(surface)) return false;
       if (await port.dialogs.current(sessionId)) return false;
-      // Re-verify terminal epoch, ownership, session binding, and idle state after screen capture.
+      // Re-verify terminal epoch, ownership, session binding, and screen/turn state after capture.
       const checked = await host.terminals.get(terminalId);
       const checkedView = port.findTerminal(terminalId);
       if (!checked || checked.epoch !== terminal.epoch || checked.state === 'exited'
@@ -1067,14 +1079,16 @@ export class CursorBackend implements AgentBackend {
       const latest = port.getSession(sessionId);
       const latestStatus = this.status(host, context);
       const liveAfter = live.read(chatId);
-      if (liveAfter && !liveAfter.sealed) return false;
-      if ((requireLaterTurn || terminalSteer) && (liveAfter?.step !== liveBefore?.step || liveAfter?.turn !== liveBefore?.turn)) return false;
+      if (!busyRelease && liveAfter && !liveAfter.sealed) return false;
+      if ((requireLaterTurn || terminalSteer) && (liveAfter?.turn !== liveBefore?.turn || (!busyRelease && liveAfter?.step !== liveBefore?.step))) return false;
       if (terminalSteer && !await host.transcript.withSource(sessionId, source =>
         source instanceof CursorTranscriptSource && source.canReleaseTerminalSteer(run, stopped))) return false;
+      const latestSteerTurn = steering.activeTurn(latest);
       return !latest.archivedAt && latest.terminalId === terminalId && latest.nativeSessionId === chatId
-        && latestStatus.phase === 'idle' && !latestStatus.activeTurn && !latestStatus.interaction
+        && latestStatus.phase === (busyRelease ? 'busy' : 'idle') && (busyRelease || !latestStatus.activeTurn) && !latestStatus.interaction
         && !latestStatus.activity?.background && !latestStatus.activity?.compacting
-        && !steering.activeTurn(latest) && !port.dialogs.isResponding(terminalId);
+        && (busyRelease ? (!latestSteerTurn || latestSteerTurn.nativeSessionId === chatId) : !latestSteerTurn)
+        && !port.dialogs.isResponding(terminalId);
     } catch { return false; }
   }
 

@@ -32,7 +32,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 外部行为
 
-- `2026.12.02-5c6ebdc` 的正文按折叠行数、完整草稿或六行可视区中的匹配后缀核对，可视区里的空白行也参与核对。`assets/live-tap.cjs` 在交给 CLI 前合并同一次 bracketed paste 的 TTY 分段，保留完整 UTF-8 字符。CLI 将 Tab 展开成两个空格，粘贴核对仍须匹配整段草稿或完整可视尾部。
+- `2026.12.02-5c6ebdc` 的正文按折叠行数、完整草稿或六行可视区中的匹配后缀核对，可视区里的空白行也参与核对。`assets/live-tap.cjs` 在交给 CLI 前合并同一次 bracketed paste 的 TTY 分段，保留完整 UTF-8 字符。CLI 将 Tab 展开成两个空格，粘贴核对仍须匹配整段草稿或完整可视尾部。此外 CLI 的 `use-text-input` 会把不带 ESC 的裸 `[200~` / `[201~` 也当成 bracketed paste 边界，遇到正文含该字面量时，`cli-adapter.ts#splitCursorPasteChunks` 在 `[` 后分段、`native/input-delivery.ts#writePrompt` 逐段等待输入框回显后再贴下一段，`native/steer-surface.ts#cursorSteerTextReadable` 拒走终端 steer 回退常规投递，保证原文无损送达。
 - `/clear` 的命令菜单会把带参数提示的候选项放在选中行下方。输入核对用草稿行和选中项定位菜单，然后核对草稿全文。
 - 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
 - 发消息前用当前聊天和终端租约的 `TerminalSurfaceFrame` 判断能否发送。已确认的空输入栏返回 `null`。已连接的终端画面未知时暂缓投递，持续 8 秒后提示打开终端。识别恢复后自动唤醒队列。
@@ -69,3 +69,4 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 运行中的前台 subagent 在结束前不出现在右侧「子 Agent」栏，跑完后才出现：前台 `Task` 结束前父库没有 `subagentResult.agentId`，只能靠 `native/chat-discovery.ts#discoverWorkingChat` 的 `openChats` + `watch.metas`/`watch.subagentByToolCallId` 提前认领。同一工作区聊天目录超过 512 条（或子聊天超过 256 条）时，按 `readdir` 原顺序插入并从头部淘汰会踢掉活跃子会话；须先按 `max(store.db mtime, store.db-wal mtime)` 升序写入，并在 `openChats` 返回后把 CLI 正打开的聊天固定到缓存尾部。
 - 回合内直接键入的 Cursor `turnSteer` 消息在时间线上显示成首条旧提示、看似消息顺序错乱：CLI 把回合内追加的用户消息仍写在同一 `requestId` 下（`providerOptions.cursor.turnSteer: true`），`backend/transcript-source.ts#step` 只在真正打开回合且非 `turnSteer` 时才给首条提示打 `request:<requestId>` 别名，避免后续消息误配首条 Run 并被覆盖文本；`native/transcript.ts#historyStartSteps` 也不把 `turnSteer` 当作回合起点。
 - 新会话启动即退出、报 `unexpected argument '--endpoint'`，或报 `CURSOR_CLI_REPLACED`：`cursor-agent` 已被安装器指向 Grok Build 的 `agent-host`（2026-11-30 起）。`cli-driver.ts#resolveCursorExecutable` 按真实路径识别 Grok，改用 `~/.local/share/cursor-agent/versions/` 里最新的 Cursor CLI 并强制 `--disable-auto-update`（否则它会把自己更新成 Grok）；那里也没有就报 `CURSOR_CLI_REPLACED`，不会启动 Grok。
+- 手动在终端跑起或跑完一个含工具调用或 T7 重试的新回合后，旧的 `uncertain` 消息仍不自动释放队列：`live-tap.cjs` 之前只在首个请求带 `prompt`，重发续步无 `prompt`，且 `backend.ts#checkInputRelease` 之前只认 `idle` + `liveBefore.prompt`。现 `live-tap.cjs` 按回合保留 `prompt`，`backend/transcript-source.ts#canReleaseInput` 在缺少 `liveBefore` 或 `liveBefore.prompt` 时直接从 `store.db` 核对用户提示；若更晚且不同提示词的新回合已在运行，且终端输入框为空、托盘明确不存在（`followUpTray.kind === 'absent'`）、无浏览器占用和弹窗，也会立即放行，不必等到该回合结束。

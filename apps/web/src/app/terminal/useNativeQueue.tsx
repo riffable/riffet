@@ -185,7 +185,7 @@ export function useNativeQueueDock({
   const heldQueue = native.control ? native.control.held : native.status.queue?.held;
   const blockage = native.control?.blockage;
   const queueUnconfirmed = heldQueue?.reason === 'unconfirmed'
-    && !(blockage?.operation === 'release_input' && blockage.target?.runId === heldQueue.runId);
+    && !(Boolean(blockageNotice) && blockage?.operation === 'release_input' && blockage.target?.runId === heldQueue.runId);
   const unconfirmedRunId = queueUnconfirmed ? heldQueue?.runId : undefined;
   const revealUnconfirmed = useCallback(() => { if (unconfirmedRunId) transcriptScrollRef.current?.revealRun(unconfirmedRunId); }, [unconfirmedRunId, transcriptScrollRef]);
   /** The queue card is on screen, closing included: the composer card keeps its seam until the card has gone. */

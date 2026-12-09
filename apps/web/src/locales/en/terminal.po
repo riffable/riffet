@@ -70,6 +70,10 @@ msgid "上一条命令退出码"
 msgstr "Last command exit code"
 
 #: src/app/terminal/NativeSession.tsx
+msgid "上一条消息仍在运行"
+msgstr "Previous message is still running"
+
+#: src/app/terminal/NativeSession.tsx
 msgid "上一条消息是否已执行仍无法确认"
 msgstr "Still can't confirm whether the previous message ran"
 
@@ -457,6 +461,10 @@ msgstr "Couldn't resize the terminal"
 msgid "无法重新发送消息"
 msgstr "Could not resend message"
 
+#: src/app/terminal/NativeSession.tsx
+msgid "暂时无法继续，请打开终端查看或结束会话进程"
+msgstr "Unable to continue yet; open the terminal to inspect or end the session process"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
 msgstr "More actions"
@@ -625,10 +633,12 @@ msgstr "End background tasks and switch"
 msgid "结束后台任务并切换？"
 msgstr "End background tasks and switch?"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续发送 {count} 条消息"
 msgstr "Continue sending {count} messages"
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续对话"
 msgstr "Continue conversation"

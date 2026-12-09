@@ -16,7 +16,7 @@ import {
 export { withinStopStage } from './actor-interrupt-execution.js';
 
 export {
-  awaitingFencedSteer, awaitingLaterTurn, checkRecovery, continueRecovery, idleForRecovery, releaseAfterLaterTurn, releaseFencedSteer,
+  awaitingFencedSteer, awaitingLaterTurn, checkRecovery, continueRecovery, eligibleForLaterTurnRelease, idleForRecovery, releaseAfterLaterTurn, releaseFencedSteer,
 } from './actor-recovery.js';
 
 /** 4xx rejections proven before a stop could have reached the provider: drop any pending receipt and surface the error. */

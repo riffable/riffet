@@ -4,12 +4,13 @@ import { createHash, type Hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
+import { samePromptText, type NativeActivity, type NativeWorkbenchEvent } from '@contracts';
 import { activityId, clipDetail, isLiveActivity } from '@riffet/plugin-api/kit';
 import { type AgentLaneWriter, type AgentSubagentInfo, type AgentTranscriptSource, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
-import { ChatReader, TranscriptMapper, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
+import { ChatReader, TranscriptMapper, userQuery, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
 import { cursorLiveChain, cursorLiveTurnIs, cursorPromptAlias, type CursorLive, type CursorLiveStep } from '../native/live.js';
 import { historyStartSteps, sameStep } from '../native/transcript.js';
+import { withoutStandingMemberContext } from './standing.js';
 
 /**
  * Cursor's transcript as the session journal reads it (sync v3, docs/SYNC-V3.md 写入契约). The CLI's
@@ -527,27 +528,77 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
 
   /**
    * Read-only check for recovery (`canReleaseInput` / `canReleaseAfterLaterTurn`): true only while
-   * the serving lane has no open turn or active draft. When `later` is supplied, also proves that
-   * the later turn ended as `completed` in the serving journal and the store root has not advanced.
+   * the serving lane has no open turn or active draft (unless `later.allowActive` proves a later
+   * distinct turn is already executing). When `later` is supplied, proves a later distinct turn
+   * ended as `completed` (or is actively executing under `allowActive`) after `sentAt`.
    */
-  canReleaseInput(w: AgentLaneWriter, later?: { chatId: string; turnId: string }): boolean {
+  canReleaseInput(w: AgentLaneWriter, later?: {
+    chatId: string;
+    turnId?: string;
+    stepAt?: number;
+    sentAt: number;
+    livePrompt?: string;
+    allowActive?: boolean;
+    rejectTurnIds?: readonly string[];
+    rejectMessageIds?: readonly string[];
+    rejectPrompts?: readonly string[];
+  }): boolean {
     const serving = w.scratch ?? w;
     const cursor = serving.cursor;
     if (!cursor) {
-      if (later) return false;
+      if (later) {
+        if (!later.allowActive || !later.turnId || !later.livePrompt) return false;
+        if (later.rejectTurnIds?.includes(later.turnId) || later.rejectMessageIds?.includes(cursorPromptAlias(later.turnId))) return false;
+        if (later.stepAt === undefined || !Number.isFinite(later.stepAt) || !(later.stepAt > later.sentAt)) return false;
+        const normalized = withoutStandingMemberContext(later.livePrompt);
+        return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
+      }
       const view = this.open();
       if (!view) return view === undefined;
       try { return !view.meta(); } finally { view.close(); }
     }
     const state = parseState(cursor);
-    if (!state || (state.turn && !state.turn.ended) || state.draft) return false;
+    if (!state) return false;
+    if (!later?.allowActive && ((state.turn && !state.turn.ended) || state.draft)) return false;
     if (!later) return true;
-    if (serving.turnEndStatus(later.turnId) !== 'completed') return false;
+    const candidateTurnId = later.turnId ?? state.turn?.id;
+    const turnId = candidateTurnId ? state.chains?.find(([, resent]) => resent === candidateTurnId)?.[0] ?? candidateTurnId : undefined;
+    if (!turnId || later.rejectTurnIds?.includes(turnId) || later.rejectMessageIds?.includes(cursorPromptAlias(turnId))) return false;
+    if (!later.allowActive && serving.turnEndStatus(turnId) !== 'completed') return false;
+    const turnAt = later.stepAt !== undefined ? later.stepAt : (state.turn?.id === turnId ? Date.parse(state.turn.at) : Number.NaN);
+    if (!Number.isFinite(turnAt) || !(turnAt > later.sentAt)) return false;
+    if (later.allowActive && later.livePrompt) {
+      const normalized = withoutStandingMemberContext(later.livePrompt);
+      return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
+    }
     const view = this.open();
     if (!view || view.chatId !== later.chatId) { view?.close(); return false; }
     try {
       const meta = view.meta();
-      return Boolean(meta && state.root === meta.latestRootBlobId);
+      if (!meta || (!later.allowActive && state.root !== meta.latestRootBlobId)) return false;
+      let turnPrompt = later.livePrompt;
+      if (!turnPrompt) {
+        const ids = view.snapshot()?.messageIds;
+        if (!ids?.length) return false;
+        const turnIds = new Set<string>([turnId]);
+        for (const [origin, resent] of state.chains ?? []) {
+          if (origin === turnId || resent === turnId) { turnIds.add(origin); turnIds.add(resent); }
+        }
+        for (let index = ids.length - 1; index >= 0; index -= 1) {
+          const read = view.reader.readMessage(ids[index]!);
+          if (read.status !== 'ok') continue;
+          const message = read.message;
+          if (message.role !== 'user' || message.providerOptions?.cursor?.turnSteer === true) continue;
+          const requestId = message.providerOptions?.cursor?.requestId;
+          if (typeof requestId === 'string' && turnIds.has(requestId)) {
+            turnPrompt = userQuery(message)?.text;
+            break;
+          }
+        }
+      }
+      if (!turnPrompt) return false;
+      const normalized = withoutStandingMemberContext(turnPrompt);
+      return !later.rejectPrompts?.some(rejected => samePromptText(rejected, normalized));
     } finally { view.close(); }
   }
 

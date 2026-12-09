@@ -56,6 +56,24 @@ export function startingStopRun(runs: readonly Run[], status: NativeStatus, cont
 export function useNativeRunCommands({ session, store, tracking, latest, control, connected, capabilities }: NativeRunCommandOptions) {
   const stores = useOptionalStores();
   const [recoveries, setRecoveries] = useState<Record<string, NativeRunRecovery>>({});
+  useEffect(() => {
+    setRecoveries({});
+    const prune = () => {
+      const queuedKey = JSON.stringify(store.get().runs
+        .filter(run => run.native?.delivery === 'queued' && !run.native.intent && !['completed', 'failed', 'cancelled'].includes(run.state))
+        .map(run => run.id));
+      setRecoveries(current => {
+        let changed = false;
+        const next: Record<string, NativeRunRecovery> = {};
+        for (const [id, recovery] of Object.entries(current)) {
+          if (JSON.stringify(recovery.queuedRunIds) === queuedKey) next[id] = recovery;
+          else changed = true;
+        }
+        return changed ? next : current;
+      });
+    };
+    return store.subscribe(prune);
+  }, [session.id, store]);
   const localStop = useRef<{ sessionId: string; requestId: string; key?: string; runId?: string; onWithdrawn?: (withdrawn: boolean) => void } | undefined>(undefined);
   const replayedStops = useRef(new Set<string>());
   const stopReceiptStates = JSON.stringify(control.current?.stops?.map(({ requestId, state }) => [requestId, state]));
@@ -429,32 +447,34 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     }
   }, [session.id, store, tracking, latest, cancelNativeRun, hasPendingQueuedSteer, updateRun, isOfflineNow]);
 
-  const checkNativeRun = useCallback(async (run: Run) => {
-    if (store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
+  const checkNativeRun = useCallback(async (run: Run): Promise<NativeRunRecovery | undefined> => {
+    if (store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return undefined;
     const offline = isOfflineNow();
-    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
+    if (offline) { latest.current.onError(offlineActionMessage(offline)); return undefined; }
     setRunActionPending(store, run.id, true);
     try {
       if (capabilities?.supportsRecovery === false) throw new Error(i18n._(msg`服务器版本过旧，请更新后重试`));
       let accepted = run;
       if (run.native?.fingerprint === 'client-pending') {
         const matches = await api.runs(session.id, run.commandId);
-        if (tracking.sessionId !== session.id) return;
+        if (tracking.sessionId !== session.id) return undefined;
         // A stream receipt can replace the local copy while the query is still returning an empty list.
         const match = matches.find(item => item.sessionId === session.id && item.commandId === run.commandId)
           ?? store.get().runs.find(item => item.sessionId === session.id && item.commandId === run.commandId && item.native && item.native.fingerprint !== 'client-pending');
         // Absence never permits a new identity or a second editable draft.
-        if (!match) return;
+        if (!match) return undefined;
         accepted = match;
         removeNativeSendRequest(session.id, run.commandId);
         updateRun(accepted);
       }
       const result = await api.checkNativeRun(session.id, accepted.id);
-      if (tracking.sessionId !== session.id) return;
+      if (tracking.sessionId !== session.id) return undefined;
       updateRun(result.run);
       setRecoveries(current => ({ ...current, [result.run.id]: result }));
+      return result;
     } catch (error) {
       if (tracking.sessionId === session.id) latest.current.onError(errorMessage(error, i18n._(msg`无法检查状态，请稍后重试`)));
+      return undefined;
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
@@ -470,7 +490,17 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       updateRun(await api.resolveNativeRun(session.id, run.id, recovery.queuedRunIds));
       setRecoveries(current => { const next = { ...current }; delete next[run.id]; return next; });
     } catch (error) {
-      if (tracking.sessionId === session.id) latest.current.onError(errorMessage(error, i18n._(msg`无法继续对话，请重新检查状态`)));
+      if (tracking.sessionId === session.id) {
+        if (error instanceof HttpError && (error.code === 'NATIVE_QUEUE_CHANGED' || error.code === 'NATIVE_RECOVERY_UNSAFE')) {
+          setRecoveries(current => { const next = { ...current }; delete next[run.id]; return next; });
+          const fresh = await api.checkNativeRun(session.id, run.id).catch(() => undefined);
+          if (fresh && tracking.sessionId === session.id) {
+            updateRun(fresh.run);
+            setRecoveries(current => ({ ...current, [fresh.run.id]: fresh }));
+          }
+        }
+        latest.current.onError(errorMessage(error, i18n._(msg`无法继续对话，请重新检查状态`)));
+      }
     } finally {
       if (tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }

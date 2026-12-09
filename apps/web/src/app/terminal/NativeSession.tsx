@@ -15,6 +15,7 @@ import type { ForkSessionResult, PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
+import { toast } from '@/lib/toast';
 import { displayModelLabel, parseSelection } from '@/lib/models';
 import { cn, cleanLabel } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -396,15 +397,35 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
 
   const archived = Boolean(session.archivedAt);
   const held = Boolean(session.terminalHold);
-  const checkBlockedRun = useCallback((runId: string) => {
+  const confirmContinueNativeRun = useCallback(async (run: Run) => {
+    const recovery = native.recoveries[run.id];
+    if (!recovery?.canContinue) return;
+    const count = recovery.queuedRunIds.length;
+    const label = count ? t`继续发送 ${count} 条消息` : t`继续对话`;
+    if (await confirmDialog({ title: label, description: t`上一条消息是否已执行仍无法确认`, confirmLabel: label })) await native.continueNativeRun(run);
+  }, [native.recoveries, native.continueNativeRun, t]);
+  const checkBlockedRun = useCallback(async (runId: string) => {
     const run = native.runs.find(candidate => candidate.id === runId);
-    if (run) void native.checkNativeRun(run);
-  }, [native.runs, native.checkNativeRun]);
+    if (!run) return;
+    const result = await native.checkNativeRun(run);
+    if (result && !result.canContinue && !result.run.native?.queueReleasedAt && result.run.native?.delivery === 'uncertain') {
+      toast.info(working ? t`上一条消息仍在运行` : t`暂时无法继续，请打开终端查看或结束会话进程`);
+    }
+  }, [native.runs, native.checkNativeRun, working, t]);
+  const continueBlockedRun = useCallback((runId: string) => {
+    const run = native.runs.find(candidate => candidate.id === runId);
+    if (run) void confirmContinueNativeRun(run);
+  }, [native.runs, confirmContinueNativeRun]);
+  const blockageRunId = blockage?.target?.runId;
   const { blockageNotice, noticeRunId, waitingForConfig, configOwnsTerminalNotice, configWaitRunId, revision: settingsRevision } = useSessionBlockage({
     session, backendId, status: native.status, blockage, working, onRestart: restartBackend,
     disabled: serverOffline || !native.connected || switchingConfig || switchingModel || restartingBackend,
     pendingAction: pendingRuntimeAction, onAction: runBlockageAction, onLegacyAction: runRuntimeAction,
-    onCheck: backendCapabilities?.supportsRecovery ? checkBlockedRun : undefined, waitingOnTerminal: knownRequiredAction?.reason === 'terminal',
+    onCheck: backendCapabilities?.supportsRecovery ? checkBlockedRun : undefined,
+    checking: Boolean(blockageRunId && native.runActionIds.has(blockageRunId)),
+    recovery: blockageRunId ? native.recoveries[blockageRunId] : undefined,
+    onContinue: backendCapabilities?.supportsRecovery ? continueBlockedRun : undefined,
+    waitingOnTerminal: knownRequiredAction?.reason === 'terminal',
     onOpenTerminal: supportsTerminal && terminalLive && !drawer ? openTerminal : undefined, terminalToken: terminal && `${terminal.id}:${terminal.epoch}`,
   });
   const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (run.native?.delivery === 'queued' && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
@@ -730,13 +751,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           onRetryNativeRun={run => native.retryNativeRun(run, assistantMain ? workbenchAppearanceConnection : undefined)}
           onCheckNativeRun={backendCapabilities?.supportsRecovery ? native.checkNativeRun : undefined}
           nativeRecoveries={native.recoveries}
-          onContinueNativeRun={async run => {
-            const recovery = native.recoveries[run.id];
-            if (!recovery?.canContinue) return;
-            const count = recovery.queuedRunIds.length;
-            const label = count ? t`继续发送 ${count} 条消息` : t`继续对话`;
-            if (await confirmDialog({ title: label, description: t`上一条消息是否已执行仍无法确认`, confirmLabel: label })) await native.continueNativeRun(run);
-          }}
+          onContinueNativeRun={confirmContinueNativeRun}
           onCancelNativeRun={native.cancelNativeRun}
           turnStatusByTurn={native.turnStatusByTurn}
           onRestoreNativeRun={async (run) => {

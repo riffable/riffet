@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON, type NativeRuntimeAction, type NativeRuntimeControl, type NativeStatus, type Session, type SessionBlockage } from '@contracts';
+import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON, type NativeRunRecovery, type NativeRuntimeAction, type NativeRuntimeControl, type NativeStatus, type Session, type SessionBlockage } from '@contracts';
 import { IconCircleAlert, IconInfo } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -24,13 +24,16 @@ function NoticeLayout({ label, actions, danger }: { label: string; actions?: Rea
   );
 }
 
-export function BlockageNotice({ blockage, disabled, pendingAction, onAction, onCheck, onOpenTerminal, terminalToken }: {
+export function BlockageNotice({ blockage, disabled, pendingAction, onAction, onCheck, checking, recovery, onContinue, onOpenTerminal, terminalToken }: {
   blockage: SessionBlockage;
   disabled?: boolean;
   pendingAction?: string;
   onAction: (blockage: SessionBlockage, action: Action) => Promise<void>;
   /** Re-reads the outcome of the run this blockage names. */
   onCheck?: () => void;
+  checking?: boolean;
+  recovery?: NativeRunRecovery;
+  onContinue?: () => void;
   onOpenTerminal?: () => void;
   terminalToken?: string;
 }) {
@@ -44,7 +47,7 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
     const blocked = disabled || Boolean(pendingAction && !busy);
     switch (kind) {
       case APPLY_CONFIG_ACTION:
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={async () => {
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
           if (await confirmDialog({
             title: t`结束后台任务并切换？`,
             description: typeof count === 'number' && count > 0 ? t`重启会结束这个终端的全部后台任务，已识别 ${count} 个` : t`重启会结束这个终端的全部后台任务`,
@@ -53,25 +56,33 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
           })) await onAction(blockage, action);
         }}>{t`结束后台任务并切换`}</Button>];
       case DISCARD_PENDING_CONFIG_ACTION.id:
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={() => void onAction(blockage, action)}>{t`先用原设置`}</Button>];
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`先用原设置`}</Button>];
       case 'restart-backend':
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={async () => {
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
           if (await confirmDialog({
             title: t`重启并应用？`,
             description: t`运行中的任务会中断，对话记录保留`,
             confirmLabel: t`重启并应用`, destructive: true,
           })) await onAction(blockage, action);
         }}>{t`重启并应用`}</Button>];
-      case 'end-runtime':
-        return blockage.target?.runId ? [...(onCheck ? [<Button key="check" size="sm" variant="ghost" disabled={blocked} onClick={onCheck}>{t`检查状态`}</Button>] : []), <Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={async () => {
+      case 'end-runtime': {
+        if (!blockage.target?.runId) return [];
+        const count = recovery?.queuedRunIds.length ?? 0;
+        const recoveryButton = recovery?.canContinue && onContinue
+          ? [<Button key="continue" size="sm" variant="secondary" busy={checking} disabled={checking ? undefined : blocked} onClick={onContinue}>{count ? t`继续发送 ${count} 条消息` : t`继续对话`}</Button>]
+          : onCheck
+            ? [<Button key="check" size="sm" variant="ghost" busy={checking} disabled={checking ? undefined : blocked} onClick={onCheck}>{t`检查状态`}</Button>]
+            : [];
+        return [...recoveryButton, <Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked || checking} onClick={async () => {
           if (await confirmDialog({
             title: t`结束会话进程？`,
             description: t`这会结束该会话 CLI 内的后台任务和子 Agent`,
             confirmLabel: t`结束会话进程`, destructive: true,
           })) await onAction(blockage, action);
-        }}>{t`结束会话进程`}</Button>] : [];
+        }}>{t`结束会话进程`}</Button>];
+      }
       case 'return-after-terminal-exit':
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={blocked} onClick={() => void onAction(blockage, action)}>{t`交还给工作台`}</Button>];
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`交还给工作台`}</Button>];
       case 'open-terminal':
         return onOpenTerminal && token === terminalToken ? [<Button key={kind} size="sm" variant="ghost" disabled={blocked} onClick={onOpenTerminal}>{t`打开终端`}</Button>] : [];
       // check-status belongs to the affected message.
@@ -111,7 +122,7 @@ function useBlockageLabel(blockage: SessionBlockage): string {
   }
 }
 
-export function useSessionBlockage({ session, backendId, status, blockage, disabled, pendingAction, onAction, onCheck, onLegacyAction, working, onRestart, onOpenTerminal, terminalToken, waitingOnTerminal }: {
+export function useSessionBlockage({ session, backendId, status, blockage, disabled, pendingAction, onAction, onCheck, checking, recovery, onContinue, onLegacyAction, working, onRestart, onOpenTerminal, terminalToken, waitingOnTerminal }: {
   session: Session;
   backendId: string;
   status: NativeStatus;
@@ -120,6 +131,9 @@ export function useSessionBlockage({ session, backendId, status, blockage, disab
   pendingAction?: string;
   onAction: (blockage: SessionBlockage, action: Action) => Promise<void>;
   onCheck?: (runId: string) => void;
+  checking?: boolean;
+  recovery?: NativeRunRecovery;
+  onContinue?: (runId: string) => void;
   onLegacyAction: (action: Pick<NativeRuntimeAction, 'id'>, revision: string) => Promise<void>;
   working: boolean;
   onRestart: () => void;
@@ -144,13 +158,15 @@ export function useSessionBlockage({ session, backendId, status, blockage, disab
   const blockageNotice = useMemo(() => {
     if (session.archivedAt) return undefined;
     if (blockage) return messageOwnsCheck ? undefined : <BlockageNotice key={blockage.id} blockage={blockage}
-      disabled={disabled} pendingAction={pendingAction} onAction={onAction} onCheck={checkRunId && onCheck ? () => onCheck(checkRunId) : undefined}
+      disabled={disabled} pendingAction={pendingAction} onAction={onAction}
+      onCheck={checkRunId && onCheck ? () => onCheck(checkRunId) : undefined} checking={checking}
+      recovery={checkRunId ? recovery : undefined} onContinue={checkRunId && onContinue ? () => onContinue(checkRunId) : undefined}
       onOpenTerminal={onOpenTerminal} terminalToken={terminalToken} />;
     if (legacy) return <LegacyConfigNotice control={legacyControl} waitingForTurn={status.phase === 'busy'} waitingForMessage={waitingForMessage}
       canKeep={legacyKeep} disabled={disabled} pendingAction={pendingAction} revision={revision ?? 0} onAction={onLegacyAction}
       onOpenTerminal={configOwnsTerminalNotice ? onOpenTerminal : undefined} onRestart={restart} />;
     return undefined;
-  }, [session.archivedAt, blockage, disabled, pendingAction, onAction, onCheck, checkRunId, onOpenTerminal, terminalToken, messageOwnsCheck,
+  }, [session.archivedAt, blockage, disabled, pendingAction, onAction, onCheck, checking, recovery, onContinue, checkRunId, onOpenTerminal, terminalToken, messageOwnsCheck,
     legacy, legacyControl, legacyKeep, status.phase, waitingForMessage, revision, onLegacyAction, configOwnsTerminalNotice, restart]);
   return { blockageNotice, noticeRunId: checkRunId, waitingForConfig: Boolean(config || legacy), configOwnsTerminalNotice, revision,
     configWaitRunId: legacy ? undefined : config?.operation === 'send' ? config.target?.runId ?? null : null };

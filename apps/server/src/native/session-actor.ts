@@ -17,7 +17,7 @@ import {
   releaseEndedSteers, watchDeliveries, type ActorObservationDeps,
 } from './actor-observations.js';
 import {
-  awaitingLaterTurn, awaitingFencedSteer, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, idleForRecovery,
+  awaitingLaterTurn, awaitingFencedSteer, beginInterrupt, beginRunInterrupt, checkRecovery, continueRecovery, eligibleForLaterTurnRelease, idleForRecovery,
   releaseAfterLaterTurn, releaseFencedSteer, retractRun,
   type ActorControlDeps, type StopAccepted,
 } from './actor-interrupt.js';
@@ -428,12 +428,15 @@ export class SessionActor {
     try { session = this.store.getSession(this.sessionId); } catch { return; }
     if (session.archivedAt || !session.nativeSessionId || !session.terminalId
       || this.host.workspaceReserved(session) || this.native.pending?.(session.backendId ?? '')) return;
+    const status = this.readStatus(this.sessionId);
+    if (!eligibleForLaterTurnRelease(status)) return;
     const latestQueued = runs.findLast(run => run.native?.delivery === 'queued' && run.native.intent !== 'steer');
-    const key = JSON.stringify([candidate.id, session.nativeSessionId, session.terminalId, latestQueued?.id]);
+    const terminal = this.store.findTerminal(session.terminalId);
+    const activeTurnId = status?.activeTurn?.turnId ?? status?.activeTurnId;
+    const key = JSON.stringify([candidate.id, session.nativeSessionId, session.terminalId, terminal?.epoch, Boolean(terminal?.ownerId), status?.phase, activeTurnId, latestQueued?.id]);
     const previous = this.lastReleaseProbe?.key === key ? this.lastReleaseProbe : undefined;
     const attempts = (previous?.attempts ?? 0) + 1;
     if (attempts > 1 + SERVER_BUDGET.deliveryReleaseMaxRetries) return;
-    if (!idleForRecovery(this.readStatus(this.sessionId))) return;
     const at = now();
     if (previous) {
       const left = SERVER_BUDGET.deliveryReleaseRetryMs - this.clock.elapsedSince(previous.checkedAt, at);
@@ -812,7 +815,7 @@ export class SessionActor {
 
   private apply(sessionId: string, message: DispatchObservation): void {
     this.steerEvidenceVersion++;
-    if (message.type === 'events' && message.events.some(event => ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
+    if (message.type === 'events' && message.events.some(event => ['user_message_chunk', 'run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
       this.lastReleaseProbe = undefined;
       if (!this.interruptionTask) {
         const stopped = recoverableStreamedStops(this.store, sessionId).find(receipt => receipt.result === 'unconfirmed'

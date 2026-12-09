@@ -34,6 +34,14 @@ export function idleForRecovery(status: NativeStatus | undefined): boolean {
     && (!status.connection || status.connection.state === 'connected'));
 }
 
+/** Automatic later-turn release may also run while a distinct later turn is executing cleanly. */
+export function eligibleForLaterTurnRelease(status: NativeStatus | undefined): boolean {
+  if (idleForRecovery(status)) return true;
+  return Boolean(status && status.phase === 'busy' && !status.interaction
+    && !status.activity?.background && !status.activity?.compacting
+    && (!status.connection || status.connection.state === 'connected'));
+}
+
 export function awaitingFencedSteer(run: Run): boolean {
   const native = run.native;
   return Boolean(native?.intent === 'steer' && native.inputReleaseProofRequired
@@ -82,12 +90,12 @@ export function awaitingLaterTurn(run: Run): boolean {
 
 function mayReleaseInput(
   deps: ActorControlDeps, session: Session, run: Run, status: NativeStatus | undefined,
-  options: { allowRecreatedTerminal?: boolean } = {},
+  options: { allowRecreatedTerminal?: boolean; allowBusy?: boolean } = {},
 ): boolean {
   const native = run.native;
   return Boolean(native && (native.delivery === 'uncertain' || native.delivery === 'observed' && native.stage === 'stop_unconfirmed') && !native.queueReleasedAt
     && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
-    && idleForRecovery(status)
+    && (options.allowBusy ? eligibleForLaterTurnRelease(status) : idleForRecovery(status))
     && (native.nativeSessionId
       ? native.nativeSessionId === session.nativeSessionId && (options.allowRecreatedTerminal
         ? Boolean(session.terminalId) && (!native.backendId || native.backendId === session.backendId)
@@ -96,7 +104,7 @@ function mayReleaseInput(
         && native.terminalId === session.terminalId));
 }
 
-/** Automatically releases a non-steer uncertain send once the backend proves a later turn completed. */
+/** Automatically releases a non-steer uncertain send once the backend proves a later distinct turn is running or completed with no leftover input. */
 export async function releaseAfterLaterTurn(
   deps: ActorControlDeps, sessionId: string, runId: string, isWorkerActive: () => boolean,
 ): Promise<boolean> {
@@ -106,7 +114,7 @@ export async function releaseAfterLaterTurn(
     run = recoveryRun(deps.store, sessionId, runId);
     session = deps.store.getSession(sessionId);
   } catch { return false; }
-  if (!awaitingLaterTurn(run) || !mayReleaseInput(deps, session, run, deps.readStatus(sessionId), { allowRecreatedTerminal: true })) return false;
+  if (!awaitingLaterTurn(run) || !mayReleaseInput(deps, session, run, deps.readStatus(sessionId), { allowRecreatedTerminal: true, allowBusy: true })) return false;
   const proven = await deps.native.canReleaseAfterLaterTurn(session, run).catch(() => false);
   if (!proven || deps.isClosed() || isWorkerActive() || deps.getRecoveryActive()) return false;
   let latestRun: Run, latestSession: Session;
@@ -117,7 +125,7 @@ export async function releaseAfterLaterTurn(
   if (!awaitingLaterTurn(latestRun)
     || latestSession.nativeSessionId !== session.nativeSessionId
     || latestSession.terminalId !== session.terminalId
-    || !mayReleaseInput(deps, latestSession, latestRun, deps.readStatus(sessionId), { allowRecreatedTerminal: true })) return false;
+    || !mayReleaseInput(deps, latestSession, latestRun, deps.readStatus(sessionId), { allowRecreatedTerminal: true, allowBusy: true })) return false;
   return Boolean(deps.store.transitionNativeRun(runId, ['uncertain'], { queueReleasedAt: new Date().toISOString() }));
 }
 

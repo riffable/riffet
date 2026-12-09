@@ -185,9 +185,19 @@ class Live {
   /** The run's request became known: which conversation, and the prompt that began it. */
   identify(info) {
     if (this.info) return;
+    if (info.run && !this.turn) this.turn = info.run;
+    const key = info.conversation && (this.turn ?? this.request) ? `${info.conversation}:${this.turn ?? this.request}` : undefined;
+    if (key) {
+      if (info.prompt) {
+        turnPrompts.delete(key);
+        turnPrompts.set(key, info.prompt);
+        while (turnPrompts.size > TURN_PROMPT_LIMIT) turnPrompts.delete(turnPrompts.keys().next().value);
+      } else if (this.resent && turnPrompts.has(key)) {
+        info = { ...info, prompt: turnPrompts.get(key) };
+      }
+    }
     this.info = info;
     for (const terminal of this.terminals.values()) this.captureUsage(terminal);
-    if (info.run && !this.turn) this.turn = info.run;
     if (!this.closed && (this.parts.length || info.prompt)) this.flush();
   }
 
@@ -330,6 +340,9 @@ class Live {
 
 /** The latest run to write each conversation's file; runs are numbered as they start. */
 const owners = new Map();
+/** Remembers each turn's initial prompt so T7 resent streams keep it on continuation steps. */
+const turnPrompts = new Map();
+const TURN_PROMPT_LIMIT = 128;
 let runs = 0;
 /** HTTP/1.1: what each request id's `BidiAppend` said, and the `RunSSE` streams waiting to hear it. */
 const requests = new Map();

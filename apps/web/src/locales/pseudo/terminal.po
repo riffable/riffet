@@ -70,6 +70,10 @@ msgid "上一条命令退出码"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
+msgid "上一条消息仍在运行"
+msgstr ""
+
+#: src/app/terminal/NativeSession.tsx
 msgid "上一条消息是否已执行仍无法确认"
 msgstr ""
 
@@ -457,6 +461,10 @@ msgstr ""
 msgid "无法重新发送消息"
 msgstr ""
 
+#: src/app/terminal/NativeSession.tsx
+msgid "暂时无法继续，请打开终端查看或结束会话进程"
+msgstr ""
+
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
 msgstr ""
@@ -625,10 +633,12 @@ msgstr ""
 msgid "结束后台任务并切换？"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续发送 {count} 条消息"
 msgstr ""
 
+#: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 msgid "继续对话"
 msgstr ""

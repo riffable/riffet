@@ -89,9 +89,16 @@ export function buildInputReleaseBlockage(
   const canRetire = !hold && run?.native && deps.native.terminateRuntime && run.native.nativeSessionId === session.nativeSessionId
     && (!run.native.terminalId || run.native.terminalId === session.terminalId
       || deps.store.findTerminal(run.native.terminalId)?.state === 'exited');
-  const needsRuntimeEnd = Boolean(canRetire && (stopUnconfirmed
+  const partialInput = !hold && !stopUnconfirmed && run?.native?.diagnostic?.code === 'NATIVE_INPUT_PARTIAL';
+  const needsRuntimeEnd = Boolean(canRetire && (stopUnconfirmed || partialInput
     || status?.phase === 'busy' || status?.phase === 'attention' || status?.phase === 'starting'
     || (status?.phase === 'offline' && Boolean(session.nativeRuntime))));
+  const actions: SessionBlockage['actions'] = [
+    { kind: hold ? 'return-after-terminal-exit' : needsRuntimeEnd ? 'end-runtime' : 'check-status', token },
+  ];
+  if (partialInput && terminal && terminal.state !== 'exited') {
+    actions.push({ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` });
+  }
   return {
     id: `${session.id}:release-input:${hold?.since ?? run?.id}`,
     since,
@@ -100,7 +107,7 @@ export function buildInputReleaseBlockage(
       : stopUnconfirmed ? SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed
       : SESSION_BLOCKAGE_REASON.inputUnconfirmed,
     ...(run ? { target: { runId: run.id, ...(run.native?.nativeTurnId ? { nativeTurnId: run.native.nativeTurnId } : {}) } } : {}),
-    actions: [{ kind: hold ? 'return-after-terminal-exit' : needsRuntimeEnd ? 'end-runtime' : 'check-status', token }],
+    actions,
   };
 }
 

@@ -3341,6 +3341,20 @@ describe('message recovery and targeted stop', () => {
         target: { runId: uncertain.id },
         actions: [{ kind: 'check-status' }],
       });
+      // When a partial paste left an unverified draft in the terminal, offer end-runtime and open-terminal even while idle.
+      store.transitionNativeRun(uncertain.id, ['uncertain'], {
+        diagnostic: { code: 'NATIVE_INPUT_PARTIAL', message: 'Cursor still holds an unverified draft', at: new Date().toISOString() },
+      });
+      const liveTerminal = store.getTerminal(session.terminalId!);
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
+        operation: 'release_input',
+        reason: 'input_unconfirmed',
+        target: { runId: uncertain.id },
+        actions: [
+          { kind: 'end-runtime' },
+          { kind: 'open-terminal', token: `${liveTerminal.id}:${liveTerminal.epoch}` },
+        ],
+      });
       // Once the CLI process is proven exited and offline, check/continue releases the queue without resending.
       store.updateTerminal(session.terminalId!, { state: 'exited' });
       native.setStatus(session.id, { phase: 'offline' });
@@ -3382,5 +3396,70 @@ describe('message recovery and targeted stop', () => {
         actions: [{ kind: 'open-terminal', token: `${terminal.id}:${terminal.epoch}` }],
       });
     } finally { off(); await send.close(); store.close(); }
+  });
+
+  it('re-probes canReleaseAfterLaterTurn after browser releases terminal control', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const terminalId = `terminal-${created.id}`;
+    const session = store.updateSession(created.id, { terminalId, nativeSessionId: 'native-session' });
+    saveNativeTerminal(store, session, 'running', 1, 'native');
+    store.updateTerminal(terminalId, { ownerId: 'browser-1', epoch: 1 });
+    const uncertain = accept(session.id, 'uncertain-before-release', 'old prompt');
+    seedDeliveredRun(store, session, uncertain.id, 'input_sent', { receipt: false });
+    store.updateTerminal(terminalId, { ownerId: 'browser-1', epoch: 1 });
+    store.transitionNativeRun(uncertain.id, ['input_sent'], {
+      delivery: 'uncertain', stage: 'confirmation', timings: { dispatchAt: Date.now() - 60_000 },
+    }, { state: 'interrupted', error: 'receipt timeout' });
+    const native = Object.assign(new FakeNative(store), {
+      canReleaseAfterLaterTurn: vi.fn(async () => !store.getTerminal(terminalId).ownerId),
+    });
+    native.currentStatus = { phase: 'idle' };
+    native.initialStatus = native.currentStatus;
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    const delay = SERVER_BUDGET.deliveryReleaseRetryMs;
+    const attempts = 1 + SERVER_BUDGET.deliveryReleaseMaxRetries;
+    try {
+      // Exhaust all initial probes while the browser still owns the terminal.
+      send.kick(session.id);
+      await vi.advanceTimersByTimeAsync(delay * (attempts + 1));
+      expect(native.canReleaseAfterLaterTurn).toHaveBeenCalledTimes(attempts);
+      expect(store.getRun(uncertain.id).native?.queueReleasedAt).toBeUndefined();
+      // Releasing browser control increments epoch and clears ownerId; the probe key changes and releases immediately.
+      store.updateTerminal(terminalId, { ownerId: undefined, epoch: 2 });
+      send.kick(session.id);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(native.canReleaseAfterLaterTurn).toHaveBeenCalledTimes(attempts + 1);
+      expect(store.getRun(uncertain.id).native?.queueReleasedAt).toBeTruthy();
+    } finally { await send.close(); vi.useRealTimers(); store.close(); }
+  });
+
+  it('releases an uncertain blockage while a later distinct turn is running without racing queued follow-ups', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const terminalId = `terminal-${created.id}`;
+    const session = store.updateSession(created.id, { terminalId, nativeSessionId: 'native-session' });
+    const uncertain = accept(session.id, 'uncertain-before-busy', 'old prompt');
+    seedDeliveredRun(store, session, uncertain.id, 'input_sent', { receipt: false });
+    store.transitionNativeRun(uncertain.id, ['input_sent'], {
+      delivery: 'uncertain', stage: 'confirmation', timings: { dispatchAt: Date.now() - 60_000 },
+    }, { state: 'interrupted', error: 'receipt timeout' });
+    const queued = accept(session.id, 'queued-while-busy', 'next prompt');
+    const native = Object.assign(new FakeNative(store), {
+      canReleaseAfterLaterTurn: vi.fn(async () => native.status(session.id).phase === 'busy'),
+    });
+    native.argvInitialPrompt = false;
+    native.currentStatus = { phase: 'busy', activeTurnId: 'later-turn' };
+    native.initialStatus = native.currentStatus;
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    try {
+      send.kick(session.id);
+      await until(() => store.getRun(uncertain.id).native?.queueReleasedAt !== undefined, 'busy later-turn release');
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toBeNull();
+      // The queued follow-up must wait for the running turn to finish instead of racing it.
+      expect(native.writes).toEqual([]);
+      expect(store.getRun(queued.id).native?.delivery).toBe('queued');
+    } finally { await send.close(); store.close(); }
   });
 });
