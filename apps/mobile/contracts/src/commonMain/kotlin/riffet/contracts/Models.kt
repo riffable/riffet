@@ -699,6 +699,12 @@ data class NativeRuntimeControl(
 )
 
 @Serializable
+data class NativeModeFallback(
+    val requestedMode: String,
+    val actualMode: String,
+)
+
+@Serializable
 data class NativeModelFallback(
     val model: String,
     val originalModel: String? = null,
@@ -739,6 +745,8 @@ data class NativeStatus(
     val queue: NativeQueue? = null,
     val requiredAction: NativeRequiredAction? = null,
     val turnProgress: NativeTurnProgress? = null,
+    val modeFallback: NativeModeFallback? = null,
+    val approvalWarning: Map<String, String>? = null,
 )
 
 /** The adapter's observation. Clients render the verified [ActiveTurnState.progress]. */

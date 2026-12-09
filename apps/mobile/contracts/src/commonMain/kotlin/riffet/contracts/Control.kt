@@ -134,4 +134,6 @@ data class SessionControlSnapshot(
     val terminalBinding: TerminalBinding? = null,
     val stops: List<NativeStopState>? = null,
     val blockage: SessionBlockage? = null,
+    val modeFallback: NativeModeFallback? = null,
+    val approvalWarning: Map<String, String>? = null,
 )
