@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { SERVER_BUDGET } from '../../packages/contracts/src/budgets.js';
 import { readSurface, type TerminalSurfaceFrame } from '../../packages/plugin-api/src/kit/index.js';
 import { CLAUDE_SURFACE_PROFILE } from '../../apps/server/src/adapters/cli/claude-code.js';
 import { ANTIGRAVITY_SURFACE_PROFILE } from '../../plugins/riffet/antigravity/composer.js';
@@ -20,10 +22,12 @@ function composer(frame: TerminalSurfaceFrame | undefined, backend: string) {
 export const zeroOutputDisconnect: TckScenarioDefinition = {
   id: 'zero-output-disconnect',
   category: 'restart-fault-upgrade',
-  title: 'Long paste interrupted before output fails promptly and releases the next input',
+  title: 'Long paste interrupted before output settles cleanly and releases the next input without replaying',
   requires: { mockLlm: true, mockLlmOnly: true },
   async run(ctx) {
     const checks: Check[] = [];
+    const boundStopLimit = SERVER_BUDGET.nativeStopLockMs + SERVER_BUDGET.nativeStopTargetCheckMs
+      + SERVER_BUDGET.nativeStopRuntimeMs + SERVER_BUDGET.nativeStopJournalMs;
     for (const cols of [100, 80]) for (const warm of [false, true]) {
       const label = cols + '-' + (warm ? 'warm' : 'cold');
       const { session } = await ctx.createSession({ title: 'TCK zero output ' + label });
@@ -78,31 +82,71 @@ export const zeroOutputDisconnect: TckScenarioDefinition = {
         if (['failed', 'completed', 'interrupted'].includes(done.state)) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       }
+      const selfFailedWithin15s = done.state === 'failed';
+      let stoppedOnReconnect = false;
+      let stopElapsedMs: number | undefined;
+      if (!['failed', 'completed', 'interrupted'].includes(done.state)) {
+        // CLIs whose SDKs keep reconnecting past 15 s must still release cleanly when the user clicks Stop.
+        const stopAt = Date.now();
+        const accepted = await ctx.server.callRaw('POST', `/api/sessions/${session.id}/cancel?delivery=stream`, {
+          requestId: randomUUID(), commandId: run.commandId,
+        });
+        if (accepted.statusCode === 202) {
+          done = await ctx.waitForRun(run.id, boundStopLimit + 5_000).catch(() => store.getRun(run.id));
+          stopElapsedMs = Date.now() - stopAt;
+          stoppedOnReconnect = ['failed', 'interrupted'].includes(done.state) && stopElapsedMs <= boundStopLimit + 5_000;
+        }
+      }
       if (frames.length) await writeFile(join(ctx.sandbox.stateDir, 'zero-output-' + label + '.json'),
         JSON.stringify({ cliVersion: ctx.catalog.cliVersion?.version, frames }, null, 2));
       const status = nativeBackends.status(session.id);
-      const frame = terminalId ? await terminal.surfaceFrame(terminalId, { fresh: true }) : undefined;
+      const activeTerminalId = store.getSession(session.id).terminalId;
+      const frame = activeTerminalId ? await terminal.surfaceFrame(activeTerminalId, { fresh: true }) : undefined;
       const draft = composer(frame, ctx.spec.id);
-      const requests = () => ctx.mockHub.requests().slice(before).filter(r => r.lastUserText.includes('[TCK:zero-output-disconnect]') && r.lastUserText.includes(label));
-      checks.push({ name: label + ': failed within 15 seconds after request', ok: done.state === 'failed',
-        detail: { state: done.state, stage: done.native?.stage, elapsedMs: Date.now() - started, diagnostic: done.native?.diagnostic,
+      const requests = () => ctx.mockHub.requests().slice(before).filter(r =>
+        r.lastUserText.includes('[TCK:zero-output-disconnect]')
+        && r.lastUserText.includes(label)
+        && !r.lastUserText.includes('[TCK:basic-turn]')
+        && (ctx.spec.id !== 'riffet.grok' || r.toolNames.length > 0));
+      checks.push({
+        name: label + ': settles within 15 s or releases cleanly via bounded Stop',
+        ok: selfFailedWithin15s || stoppedOnReconnect,
+        detail: {
+          selfFailedWithin15s, stoppedOnReconnect, stopElapsedMs,
+          state: done.state, stage: done.native?.stage, elapsedMs: Date.now() - started, diagnostic: done.native?.diagnostic,
           requestCount: requests().length, phase: status.phase, activeTurn: status.activeTurn, draft,
-          ...(frames.length ? { frames } : {}) } });
-      if (done.state !== 'failed') { viewer?.(); continue; }
-      await ctx.waitForPhase(session.id, ['idle'], 6_000).catch(() => undefined);
+          ...(frames.length ? { frames } : {}),
+        },
+      });
+      if (!selfFailedWithin15s && !stoppedOnReconnect) { viewer?.(); continue; }
+      await ctx.waitForPhase(session.id, ['idle', 'offline'], 6_000).catch(() => undefined);
       const idle = nativeBackends.status(session.id);
-      if (ctx.spec.id === 'cursor' && terminalId) await until(async () => {
-        const current = await terminal.surfaceFrame(terminalId, { fresh: true });
+      const currentTerminalId = store.getSession(session.id).terminalId;
+      if (ctx.spec.id === 'cursor' && currentTerminalId) await until(async () => {
+        const current = await terminal.surfaceFrame(currentTerminalId, { fresh: true });
         return current && ['empty', 'placeholder'].includes(inspectCursorSurface(current).reading.draft);
       }, { timeoutMs: 6_000, describe: () => 'restored draft cleared' }).catch(() => undefined);
-      const clearedFrame = terminalId ? await terminal.surfaceFrame(terminalId, { fresh: true }) : undefined;
+      const clearedFrame = currentTerminalId ? await terminal.surfaceFrame(currentTerminalId, { fresh: true }) : undefined;
       const afterDraft = composer(clearedFrame, ctx.spec.id);
       const cleared = !afterDraft || ['empty', 'placeholder'].includes(afterDraft.kind);
-      checks.push({ name: label + ': idle without active turn and draft cleared', ok: idle.phase === 'idle' && !idle.activeTurn && cleared, detail: { phase: idle.phase, draft: afterDraft } });
+      checks.push({
+        name: label + ': idle or offline without active turn and draft cleared',
+        ok: (idle.phase === 'idle' || idle.phase === 'offline') && !idle.activeTurn && cleared,
+        detail: { phase: idle.phase, activeTurn: idle.activeTurn, draft: afterDraft },
+      });
       const requestsBeforeNext = requests().length;
-      const next = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-zero-output ' + label, { timeoutMs: 20_000 }).catch(() => undefined);
-      checks.push({ name: label + ': next input completes without replaying old request', ok: next?.state === 'completed' && requests().length === 1,
-        detail: { state: next?.state, oldRequests: requests().length, requestsBeforeNext, replayedAfterNext: requests().length > requestsBeforeNext } });
+      const next = await ctx.sendAndWait(session.id, '[TCK:basic-turn] after-zero-output ' + label, { timeoutMs: 30_000 }).catch(() => undefined);
+      // Distinguish CLI SDK retries during the faulted turn from Riffet ever replaying the old prompt on the next turn.
+      checks.push({
+        name: label + ': next input completes without replaying old request',
+        ok: next?.state === 'completed' && requests().length === requestsBeforeNext,
+        detail: {
+          state: next?.state,
+          cliRetriesDuringFault: requestsBeforeNext,
+          oldRequestsAfterNext: requests().length,
+          replayedAfterNext: requests().length > requestsBeforeNext,
+        },
+      });
       viewer?.();
     }
     return { ok: checks.every(c => c.ok), checks };

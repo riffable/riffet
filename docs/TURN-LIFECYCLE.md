@@ -408,12 +408,13 @@ Mac：W，沿用同步接口。iPhone 和 Android 同样沿用同步接口。
 |---|---|---|
 | 第一期 | `reconfigure` | Claude 配置待应用，`config_pending` |
 | 第一期 | `send` | 同一配置扣住队列头部的消息，`send_waiting_for_config` |
-| 第二期 | `stop` | Web 消费快照中的停止等待，有期限时只显示状态；现有发布方用 `stops` 报回执 |
-| 第二期 | `release_input` | 停止后缺少释放证据，或终端仍占有会话输入权 |
+| 第二期 | `stop` | `SessionActor` 在流式停止受理期间发布 `stop_waiting_for_cli`（带 30 s / 45 s `deadline`），与 `stops` 回执一致 |
+| 第二期 | `release_input` | 终端占有（`stop_held_by_terminal`）、停止未确认（`stop_release_unconfirmed`）及任意占用队列的 `uncertain` 投递（`input_unconfirmed`）；CLI 运行中阻塞恢复时提供 `end-runtime`，空闲或已退出时由消息处「检查状态」继续 |
+| 第三/四期 | `reconfigure` / `send` | 全 9 后端经 `configWait` 接入配置等待（含 Codex `profile_pending` 的 `restart-backend`）；终端注意力阻塞经 `send_waiting_for_terminal` 提供 `open-terminal` |
 
 `release_input` 的 `end-runtime` 只针对已核对归属的会话进程；`return-after-terminal-exit` 只在接管进程退出后解除占用。未知结果的 `check-status` 位于受影响消息下方。动作版本过期时，Web 重读同步快照。
 
-`held` 继续描述通用队列投递。`runtimeControl.notice`、`requiredAction`、`notice`、`profilePending`、`connection` 和 `stops` 保留给原生端及尚未迁移的来源。经服务器链接时沿用会话同步流和动作接口的 A 类归属，旧对端缺少该字段时沿用原反馈和投递控制。
+`held` 继续描述通用队列投递。`runtimeControl.notice`、`requiredAction`、`notice`、`profilePending`、`connection` 和 `stops` 保留给旧服务器与独立引导/登录/信任提示，存在 `blockage` 时四端抑制重复展示。经服务器链接时沿用会话同步流和动作接口的 A 类归属，旧对端缺少该字段时沿用原反馈和投递控制。
 
 Android、iPhone 和 Mac 通过 KMP SessionStore 消费同一阻塞快照，动作沿用运行时、Run 释放和终端交还入口，携带快照 token 与目标 Run。409 重读该会话同步流，按阻塞 ID 与动作版本去重；缺少字段时保留旧呈现。
 

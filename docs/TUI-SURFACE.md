@@ -70,9 +70,13 @@ Antigravity 每个运行时共用一个 tracker。profile 用第 0 列起始的�
 
 选择面板可能在第一次 Enter 后约 180 ms 出现。再次按 Enter 前，插件在同一交互锁内重新核对终端绑定、自己的草稿和选择面板。等待首次连接、等待原生状态或原生会话空闲时，画面持续未知满 8 秒就提示打开终端。输入区恢复后撤回提示，原生状态也确认就绪后重新派发。
 
+## Grok Build 的读屏与输入
+
+Grok Build 每个运行时使用一个 `GrokSurfaceReader`（`GROK_SURFACE_PROFILE` + `SurfaceTracker`）。profile 定位带圆角边框的 `❯` 输入区（自动排除滚动条列）、底栏与审批/信任覆盖层，轮询、发送、停止和输入释放检查优先使用原子 `TerminalSurfaceFrame`。粘贴按原文、`[Pasted: N lines]`、字节占位 `[Pasted: N KB]` 及可视尾部核对；未提交且确认是己方残缺草稿时清理并退回 `NATIVE_INPUT_NOT_TAKEN`。画面持续未知满 8 秒（按 `AwakeClock` 清醒时间计）上报本机结构样本并提示打开终端。
+
 ## 本机漂移诊断
 
-Claude、Cursor 和 Antigravity 在持续未知的等待达到期限时，按本次等待记录 `surface-unknown`。Claude 的采样去重在 [ClaudeSurfaceObservation](../apps/server/src/backends/claude/surface-observation.ts)。有实际帧时，宿主将其转换成结构样本。插件宿主核对终端归属与 epoch。旧宿主只有 `screen()` 时使用带样式的分离采集；原子采集失败时保留未知状态。
+Claude、Cursor、Antigravity 和 Grok Build 在持续未知的等待达到期限时，按本次等待记录 `surface-unknown`。`SurfaceTracker` 的未知画面与未知尾行稳定计时使用 `AwakeClock` 清醒时间，避免休眠或事件循环卡顿恢复后瞬间误升级。Claude 的采样去重在 [ClaudeSurfaceObservation](../apps/server/src/backends/claude/surface-observation.ts)。有实际帧时，宿主将其转换成结构样本。插件宿主核对终端归属与 epoch。旧宿主只有 `screen()` 时使用带样式的分离采集；原子采集失败时保留未知状态。
 
 Claude 粘贴后等 2 秒仍未提交时，`[claude-surface]` 的 `op: enter` 会记录草稿核对或 Enter 准入的阻塞原因，并保存这次核对最近一张可用帧的脱敏样本。同一次粘贴后续只在阻塞原因变化时再记录。
 
@@ -87,3 +91,4 @@ Claude 粘贴后等 2 秒仍未提交时，`[claude-surface]` 的 `op: enter` �
 | 1 | 完成 | 原子终端帧、CellGrid、采集预算和可选插件接口 |
 | 2 | 完成 | 共享 profile 与 tracker、Claude 读屏和输入控制 |
 | 3 | 完成 | Cursor 和 Antigravity 接入、未知状态恢复、本机结构样本和 doctor 汇总 |
+| 4 | 完成 | `SurfaceTracker` 接入 `AwakeClock`、Grok Build 原子读屏、共享对话框与 Claude Continue 表单/Cursor 任务列表闭环走屏 |

@@ -2158,69 +2158,108 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
         }
         const beforeSuspend = originalExecutions.length;
         const originalNativeSessionId = store.getSession(session.id).nativeSessionId;
-        const request = { requestId: randomUUID(), commandId: run.commandId };
-        const stopRequestedAt = Date.now();
-        record('stop-request', {});
-        const accepted = await ctx.server.callRaw('POST', cancel, request);
-        const queued = await ctx.sendMessage(session.id, followup);
-        const whileStopping = store.getRun(queued.id).native?.delivery === 'queued'
-          && !ctx.mockHub.requests(req => req.lastUserText.includes(followup)).length;
-        const limit = SERVER_BUDGET.nativeStopLockMs + SERVER_BUDGET.nativeStopTargetCheckMs + SERVER_BUDGET.nativeSoftStopMs
-          + SERVER_BUDGET.nativeStopShutdownMs + SERVER_BUDGET.nativeStopJournalMs;
-        const [, receipt] = await Promise.all([ctx.waitForRun(run.id, limit), until(() => {
-          const current = receiptFor(request.requestId);
-          return current?.state !== 'pending' ? current : undefined;
-        }, { timeoutMs: limit, describe: () => 'the stop receipt to resolve' })]);
-        const stopElapsedMs = Date.now() - stopRequestedAt;
-        const stopped = store.getRun(run.id);
-        record('stop-result', { state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
-          error: readStopReceipt(store, session.id, request)?.error });
-        exited = await until(async () => (await cliProcessStates(suspended)).every(({ state }) => state.startsWith('Z')),
-          { timeoutMs: 3_000, describe: () => 'the suspended CLI processes to exit' }).catch(() => false);
-        const afterStop = originalExecutions.length;
-        const finished = await ctx.waitForRun(queued.id).catch(async error => {
-          const id = store.getSession(session.id).terminalId;
-          if (id) {
-            const pane = await terminal.screen(id, { fresh: true }).catch(() => undefined);
-            if (pane) await writeFile(join(ctx.sandbox.stateDir, 'stop-followup-pane.txt'), pane);
-          }
-          record('followup-failed', { error: error instanceof Error ? error.message : String(error) });
-          return store.getRun(queued.id);
-        });
-        const followupRequests = ctx.mockHub.requests(req => req.lastUserText.includes(followup) && !grokAuxiliaryKind(req));
-        // Grok may call the model for metadata or suggestions around an accepted message. The
-        // queued command should enter the tool-equipped conversation path exactly once.
-        const followups = ctx.spec.id === 'riffet.grok'
-          ? followupRequests.filter(req => req.toolNames.length === executionTools.length && executionTools.every(name => req.toolNames.includes(name)))
-          : followupRequests;
-        for (const req of followupRequests) evidence.push({ at: req.receivedAt, event: 'model-followup',
-          requestId: req.id, tools: req.toolNames.length, main: followups.includes(req) });
-        const interruptedAt = stopped.native?.timings?.interruptedAt;
-        const stopTimeline = await laneRows(ctx.server, session.id);
-        const forcedStatus = stopTimeline.rows.filter(row => row.kind === 'status' && row.event.nativeTurnId === stopped.native?.nativeTurnId);
-        const describesScope = (text: string) => text.includes('background tasks') && text.includes('subagents');
-        const checks: Check[] = [
-          endCheck,
-          { name: 'forced stop records its background-task and subagent scope in the Run and timeline',
-            ok: describesScope(stopped.native?.diagnostic?.message ?? '')
-              && forcedStatus.some(row => row.kind === 'status' && describesScope(row.text + ' ' + (row.detail ?? ''))),
-            detail: { diagnostic: stopped.native?.diagnostic?.message, timeline: forcedStatus } },
-          { name: 'the frozen runtime exited and the run was forcibly interrupted within the stop window', ok: accepted.statusCode === 202
-            && exited && stopElapsedMs <= limit && stopped.state === 'interrupted' && receipt.state === 'stopped'
-            && stopped.native?.diagnostic?.code === 'NATIVE_STOP_FORCED',
-            detail: { exited, state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
-              error: readStopReceipt(store, session.id, request)?.error, stopElapsedMs, limit,
-              lockMs: stages[0] ? stages[0].startedAt - stopRequestedAt : undefined, stages } },
-          { name: 'the queued message waited for stop and completed on the resumed runtime', ok: whileStopping && finished.state === 'completed'
-            && Boolean(originalNativeSessionId) && store.getSession(session.id).nativeSessionId === originalNativeSessionId
-            && followups.length === 1 && interruptedAt !== undefined && followups[0].receivedAt >= interruptedAt,
-            detail: { whileStopping, state: finished.state, followups: followups.length, followupRequests: followupRequests.length,
-              resumed: store.getSession(session.id).nativeSessionId === originalNativeSessionId } },
-          { name: 'the model did not execute the original turn again', ok: beforeSuspend > 0 && beforeSuspend === afterStop && afterStop === originalExecutions.length,
-            detail: { beforeSuspend, afterStop, afterResume: originalExecutions.length,
-              requestsMentioningOriginal: ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(original)).length } },
-        ];
-        return { ok: checks.every(check => check.ok), checks };
+        const stream = await openLane(ctx.server, session.id);
+        let retractCheck: Check = { name: 'cancelling an unbound queued input retracts it before the write fence', ok: false };
+        let stopBlockageCheck: Check = { name: 'streamed stop publishes a bounded stop_waiting_for_cli blockage and clears it after settling', ok: false };
+        try {
+          const retractText = '[TCK:basic-turn] retract-before-fence ' + gate;
+          const retractRun = await ctx.sendMessage(session.id, retractText);
+          const retractReq = { requestId: randomUUID(), commandId: retractRun.commandId };
+          const retractAccepted = await ctx.server.callRaw('POST', cancel, retractReq);
+          const retractReceipt = await until(() => {
+            const current = receiptFor(retractReq.requestId);
+            return current?.state !== 'pending' ? current : undefined;
+          }, { timeoutMs: 5_000, describe: () => 'unbound queued stop receipt' });
+          const retractAfter = store.getRun(retractRun.id);
+          const leakedRetract = ctx.mockHub.requests(req => req.lastUserText.includes(retractText)).length;
+          retractCheck = {
+            name: 'cancelling an unbound queued input retracts it before the write fence',
+            ok: retractAccepted.statusCode === 202 && retractReceipt.state === 'input_retracted'
+              && retractAfter.state === 'cancelled' && leakedRetract === 0,
+            detail: { code: retractAccepted.statusCode, receipt: retractReceipt.state, state: retractAfter.state, leakedRetract },
+          };
+          const request = { requestId: randomUUID(), commandId: run.commandId };
+          const stopRequestedAt = Date.now();
+          record('stop-request', {});
+          const accepted = await ctx.server.callRaw('POST', cancel, request);
+          const seenStopBlockage = await until(() => {
+            const frame = stream.frames.findLast(item => item.type === 'control' || item.type === 'hello');
+            const blockage = frame?.control?.blockage;
+            return blockage?.operation === 'stop' && blockage.reason === 'stop_waiting_for_cli' ? blockage : undefined;
+          }, { timeoutMs: 5_000, describe: () => 'stop_waiting_for_cli blockage on control stream' }).catch(() => undefined);
+          const queued = await ctx.sendMessage(session.id, followup);
+          const whileStopping = store.getRun(queued.id).native?.delivery === 'queued'
+            && !ctx.mockHub.requests(req => req.lastUserText.includes(followup)).length;
+          const limit = SERVER_BUDGET.nativeStopLockMs + SERVER_BUDGET.nativeStopTargetCheckMs + SERVER_BUDGET.nativeSoftStopMs
+            + SERVER_BUDGET.nativeStopShutdownMs + SERVER_BUDGET.nativeStopJournalMs;
+          const [, receipt] = await Promise.all([ctx.waitForRun(run.id, limit), until(() => {
+            const current = receiptFor(request.requestId);
+            return current?.state !== 'pending' ? current : undefined;
+          }, { timeoutMs: limit, describe: () => 'the stop receipt to resolve' })]);
+          const clearedStopBlockage = await until(() => {
+            const frame = stream.frames.findLast(item => item.type === 'control' || item.type === 'hello');
+            return frame?.control?.blockage === null ? true : undefined;
+          }, { timeoutMs: 5_000, describe: () => 'stop blockage to clear after stop settles' }).catch(() => false);
+          stopBlockageCheck = {
+            name: 'streamed stop publishes a bounded stop_waiting_for_cli blockage and clears it after settling',
+            ok: Boolean(seenStopBlockage?.deadline) && clearedStopBlockage === true,
+            detail: { seen: seenStopBlockage, cleared: clearedStopBlockage },
+          };
+          const stopElapsedMs = Date.now() - stopRequestedAt;
+          const stopped = store.getRun(run.id);
+          record('stop-result', { state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
+            error: readStopReceipt(store, session.id, request)?.error });
+          exited = await until(async () => (await cliProcessStates(suspended)).every(({ state }) => state.startsWith('Z')),
+            { timeoutMs: 3_000, describe: () => 'the suspended CLI processes to exit' }).catch(() => false);
+          const afterStop = originalExecutions.length;
+          const finished = await ctx.waitForRun(queued.id).catch(async error => {
+            const id = store.getSession(session.id).terminalId;
+            if (id) {
+              const pane = await terminal.screen(id, { fresh: true }).catch(() => undefined);
+              if (pane) await writeFile(join(ctx.sandbox.stateDir, 'stop-followup-pane.txt'), pane);
+            }
+            record('followup-failed', { error: error instanceof Error ? error.message : String(error) });
+            return store.getRun(queued.id);
+          });
+          const followupRequests = ctx.mockHub.requests(req => req.lastUserText.includes(followup) && !grokAuxiliaryKind(req));
+          // Grok may call the model for metadata or suggestions around an accepted message. The
+          // queued command should enter the tool-equipped conversation path exactly once.
+          const followups = ctx.spec.id === 'riffet.grok'
+            ? followupRequests.filter(req => req.toolNames.length === executionTools.length && executionTools.every(name => req.toolNames.includes(name)))
+            : followupRequests;
+          for (const req of followupRequests) evidence.push({ at: req.receivedAt, event: 'model-followup',
+            requestId: req.id, tools: req.toolNames.length, main: followups.includes(req) });
+          const interruptedAt = stopped.native?.timings?.interruptedAt;
+          const stopTimeline = await laneRows(ctx.server, session.id);
+          const forcedStatus = stopTimeline.rows.filter(row => row.kind === 'status' && row.event.nativeTurnId === stopped.native?.nativeTurnId);
+          const describesScope = (text: string) => text.includes('background tasks') && text.includes('subagents');
+          const checks: Check[] = [
+            endCheck,
+            retractCheck,
+            stopBlockageCheck,
+            { name: 'forced stop records its background-task and subagent scope in the Run and timeline',
+              ok: describesScope(stopped.native?.diagnostic?.message ?? '')
+                && forcedStatus.some(row => row.kind === 'status' && describesScope(row.text + ' ' + (row.detail ?? ''))),
+              detail: { diagnostic: stopped.native?.diagnostic?.message, timeline: forcedStatus } },
+            { name: 'the frozen runtime exited and the run was forcibly interrupted within the stop window', ok: accepted.statusCode === 202
+              && exited && stopElapsedMs <= limit && stopped.state === 'interrupted' && receipt.state === 'stopped'
+              && stopped.native?.diagnostic?.code === 'NATIVE_STOP_FORCED',
+              detail: { exited, state: stopped.state, receipt: receipt.state, diagnostic: stopped.native?.diagnostic?.code,
+                error: readStopReceipt(store, session.id, request)?.error, stopElapsedMs, limit,
+                lockMs: stages[0] ? stages[0].startedAt - stopRequestedAt : undefined, stages } },
+            { name: 'the queued message waited for stop and completed on the resumed runtime', ok: whileStopping && finished.state === 'completed'
+              && Boolean(originalNativeSessionId) && store.getSession(session.id).nativeSessionId === originalNativeSessionId
+              && followups.length === 1 && interruptedAt !== undefined && followups[0].receivedAt >= interruptedAt,
+              detail: { whileStopping, state: finished.state, followups: followups.length, followupRequests: followupRequests.length,
+                resumed: store.getSession(session.id).nativeSessionId === originalNativeSessionId } },
+            { name: 'the model did not execute the original turn again', ok: beforeSuspend > 0 && beforeSuspend === afterStop && afterStop === originalExecutions.length,
+              detail: { beforeSuspend, afterStop, afterResume: originalExecutions.length,
+                requestsMentioningOriginal: ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(original)).length } },
+          ];
+          return { ok: checks.every(check => check.ok), checks };
+        } finally {
+          stream.close();
+        }
       } finally {
         native.supportsTargetedStop = supportsTargetedStop;
         native.interrupt = interrupt;
