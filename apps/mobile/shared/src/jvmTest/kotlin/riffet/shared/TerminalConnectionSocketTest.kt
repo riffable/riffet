@@ -181,6 +181,15 @@ class TerminalConnectionSocketTest {
                 assertEquals("false:7:hello\r\n", events.receive())
                 val pongFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.PONG, pongFrame[0])
+                // Protocol 5: parser query replies are suppressed, while ?1004 focus reports pass through.
+                connection.sendReply("\u001b[?62;c")
+                connection.sendReply("\u001b[12;34R")
+                connection.sendReply("\u001b[I")
+                val focusFrame = server.receivedBinary.receive()
+                assertEquals(TerminalWireFrame.INPUT, focusFrame[0])
+                val focusIdLen = focusFrame[5].toInt() and 0xFF
+                assertEquals("phone", focusFrame.decodeToString(6, 6 + focusIdLen))
+                assertEquals("\u001b[I", focusFrame.decodeToString(6 + focusIdLen, focusFrame.size))
                 connection.sendInput("ls\r")
                 val inputFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.INPUT, inputFrame[0])
@@ -213,7 +222,7 @@ private class BinaryTerminalFixture(private val info: TerminalInfo, private val 
         val rawIn = socket.getInputStream()
         val headers = linkedMapOf<String, String>()
         val requestLine = readAsciiLine(rawIn) ?: return
-        check(requestLine.contains("protocol=4")) { "expected protocol=4 in $requestLine" }
+        check(requestLine.contains("protocol=$TERMINAL_NO_REPLIES_PROTOCOL")) { "expected protocol=$TERMINAL_NO_REPLIES_PROTOCOL in $requestLine" }
         while (true) {
             val line = readAsciiLine(rawIn) ?: return
             if (line.isEmpty()) break

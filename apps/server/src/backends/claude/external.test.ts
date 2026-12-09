@@ -1,8 +1,10 @@
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { scanClaudeSessions } from './external.js';
+import { processStarts } from '../shared/process-identity.js';
+import { claudeHolders, scanClaudeSessions } from './external.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -26,4 +28,61 @@ it('lists interactive sessions with the last rename as title and skips subagents
   expect(interactive.map(entry => [entry.nativeSessionId, entry.title, entry.preview, entry.source])).toEqual([[ID(1), 'Renamed', 'fix the build', 'cli']]);
   const all = await scanClaudeSessions(root, { ...options, includeNonInteractive: true });
   expect(all.map(entry => entry.nativeSessionId).sort()).toEqual([ID(1), ID(3)]);
+});
+
+it('attributes ownership via managed terminal process tree + procStart and keeps legacy cw- tmux fallback', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'claude-external-holders-'));
+  roots.push(root);
+  const sessionsDir = join(root, 'sessions');
+  mkdirSync(sessionsDir, { recursive: true });
+
+  // Spawn a real child under the current process so we test root -> descendant attribution and OS procStart matching.
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  try {
+    const childPid = child.pid!;
+    const starts = await processStarts([process.pid, childPid]);
+    const childStart = starts?.get(childPid);
+    const selfStart = starts?.get(process.pid);
+
+    // 1. Owned via descendant tree (no tmux field, simulating riffet-mux host).
+    writeFileSync(join(sessionsDir, '1.json'), JSON.stringify({
+      pid: childPid,
+      sessionId: ID(10),
+      status: 'busy',
+      ...(childStart ? { procStart: childStart } : {}),
+    }));
+    // 2. Stale recycled PID whose procStart does not match.
+    writeFileSync(join(sessionsDir, '2.json'), JSON.stringify({
+      pid: childPid,
+      sessionId: ID(11),
+      status: 'idle',
+      procStart: 'Mon Jan 01 00:00:00 2001',
+    }));
+    // 3. Legacy tmux cw- session match.
+    writeFileSync(join(sessionsDir, '3.json'), JSON.stringify({
+      pid: process.pid,
+      sessionId: ID(12),
+      status: 'idle',
+      tmux: 'cw-0123456789abcdef0123:0.0',
+      ...(selfStart ? { procStart: selfStart } : {}),
+    }));
+
+    const ownedHolders = await claudeHolders(root, {
+      fresh: true,
+      paneProcesses: async () => ({ panes: [{ terminalId: 'term-1', pid: process.pid }] }),
+    });
+    expect(ownedHolders.get(ID(10))).toMatchObject({ pid: childPid, status: 'busy', ours: true });
+    expect(ownedHolders.get(ID(11))).toBeUndefined();
+    expect(ownedHolders.get(ID(12))).toMatchObject({ pid: process.pid, status: 'idle', ours: true });
+
+    // Without our terminal PID in paneProcesses, the mux child is external (ours absent), while legacy cw- still matches.
+    const externalHolders = await claudeHolders(root, {
+      fresh: true,
+      paneProcesses: async () => ({ panes: [] }),
+    });
+    expect(externalHolders.get(ID(10))).toEqual({ pid: childPid, status: 'busy' });
+    expect(externalHolders.get(ID(12))).toMatchObject({ pid: process.pid, ours: true });
+  } finally {
+    child.kill('SIGKILL');
+  }
 });

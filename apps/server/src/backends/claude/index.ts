@@ -34,7 +34,7 @@ import { ClaudeTranscriptChanges, ClaudeTranscriptSource, hasClaudeConversation 
 import { servingClaudeCursor } from './transcript-reads.js';
 import { cursorTurn, decode, sameFile } from './lane-read.js';
 import { ClaudeScreenFeed } from './live/feed.js';
-import { claudeHolders, scanClaudeSessions } from './external.js';
+import { claudeHolders, scanClaudeSessions, type ClaudePaneProcessProvider } from './external.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import { readClaudeRequests } from './request-records.js';
 import { ClaudeAutoModeChecks } from './auto-mode.js';
@@ -222,10 +222,12 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   /** What a shell command changed, seen around it; only a served state directory keeps snapshots. */
   private readonly observer?: WorkspaceObserver;
   private readonly autoMode: ClaudeAutoModeChecks;
+  private readonly paneProcesses?: ClaudePaneProcessProvider;
 
-  constructor(options: { stateDir?: string } = {}) {
+  constructor(options: { stateDir?: string; paneProcesses?: ClaudePaneProcessProvider } = {}) {
     this.bridge = new ClaudeHookBridge(options);
     this.autoMode = new ClaudeAutoModeChecks(options.stateDir);
+    this.paneProcesses = options.paneProcesses;
     if (options.stateDir) this.observer = workspaceObserver(options.stateDir);
     // The descriptor is how a CLI that outlived the previous server finds this one, so it is published as soon as
     // the server is up, not when the first conversation happens to open. Never blocks start-up.
@@ -263,12 +265,20 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   /** Profiles sharing a config directory resume each other's conversations: `--resume` reads the same transcript. */
   continuationKey(profile: NativeBackendProfileConfig): string { return configDirOf(profile); }
 
-  private listExternalSessions(_host: NativeBackendHost, profile: NativeBackendProfileConfig, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
-    return scanClaudeSessions(configDirOf(profile), options);
+  private paneProcessProvider(host: NativeBackendHost): ClaudePaneProcessProvider | undefined {
+    if (this.paneProcesses) return this.paneProcesses;
+    const candidate = (host.terminal as { paneProcesses?: ClaudePaneProcessProvider }).paneProcesses;
+    return typeof candidate === 'function' ? () => candidate.call(host.terminal) : undefined;
   }
 
-  private async externalHolder(_host: NativeBackendHost, profile: NativeBackendProfileConfig, nativeSessionId: string): Promise<ExternalHolder | undefined> {
-    return (await claudeHolders(configDirOf(profile))).get(nativeSessionId);
+  private listExternalSessions(host: NativeBackendHost, profile: NativeBackendProfileConfig, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
+    const paneProcesses = this.paneProcessProvider(host);
+    return scanClaudeSessions(configDirOf(profile), options, paneProcesses ? { paneProcesses } : undefined);
+  }
+
+  private async externalHolder(host: NativeBackendHost, profile: NativeBackendProfileConfig, nativeSessionId: string): Promise<ExternalHolder | undefined> {
+    const paneProcesses = this.paneProcessProvider(host);
+    return (await claudeHolders(configDirOf(profile), paneProcesses ? { paneProcesses } : undefined)).get(nativeSessionId);
   }
 
   private async terminalLaunch(_host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<{ spec: NativePtyLaunchSpec }> {

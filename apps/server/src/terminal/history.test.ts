@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../store.js';
 import { SettingsService } from '../settings/index.js';
 import { sendKeysLines } from './control.js';
@@ -51,7 +51,11 @@ const agentPanes: TerminalBehaviour = {
 
 describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
-  afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+  beforeEach(() => { vi.stubEnv('RIFFET_TERMINAL_BACKEND', 'tmux'); });
+  afterEach(async () => {
+    try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); }
+    finally { vi.unstubAllEnvs(); }
+  });
 
   async function shell() {
     const directory = mkdtempSync(join(tmpdir(), 'riffet-history-'));

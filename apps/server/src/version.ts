@@ -51,3 +51,11 @@ export const BUNDLED_NODE = process.env.RIFFET_BUNDLED_NODE === '1';
  */
 export const BUNDLED_TMUX: string | undefined = process.env.RIFFET_BUNDLED_TMUX?.trim() || undefined;
 delete process.env.RIFFET_BUNDLED_TMUX;
+
+/**
+ * Path to the private `riffet-mux` binary bundled inside the macOS App or distribution package
+ * (`RIFFET_BUNDLED_MUX`), read once and removed from the environment so user terminals and agents
+ * never inherit the host override.
+ */
+export const BUNDLED_MUX: string | undefined = process.env.RIFFET_BUNDLED_MUX?.trim() || undefined;
+delete process.env.RIFFET_BUNDLED_MUX;

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { ControlClient, tmuxTooOld } from './control.js';
+import { muxExecutable } from './mux-bin.js';
 import { Store } from '../store.js';
 import { TerminalService } from './service.js';
 import { SurfaceFrameCache, type SurfaceSource } from './surface-frame.js';
@@ -18,6 +19,7 @@ const tmuxAvailable = (() => {
 })();
 
 it.skipIf(!tmuxAvailable)('samples the active tmux pane and its cursor on the same control boundary', async () => {
+  vi.stubEnv('RIFFET_TERMINAL_BACKEND', 'tmux');
   const dir = mkdtempSync(join(tmpdir(), 'riffet-surface-'));
   const store = new Store(join(dir, 'db.sqlite'));
   const service = new TerminalService(store, { stateDir: dir, ephemeral: true });
@@ -110,7 +112,69 @@ it.skipIf(!tmuxAvailable)('samples the active tmux pane and its cursor on the sa
     expect(detached?.streamId).toBeUndefined();
     expect(detached?.grid.rowText(1)).toBe(resized.grid.rowText(1));
   } finally {
+    vi.unstubAllEnvs();
     emulator.dispose();
+    await service.closeAll();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+it.skipIf(!muxExecutable())('samples an active riffet-mux pane directly into a read-only CellGrid without VT reparsing', async () => {
+  vi.stubEnv('RIFFET_TERMINAL_BACKEND', 'mux');
+  const dir = mkdtempSync(join(tmpdir(), 'riffet-surface-mux-'));
+  const store = new Store(join(dir, 'db.sqlite'));
+  const service = new TerminalService(store, { stateDir: dir, ephemeral: true });
+  const cols = 100, rows = 40;
+  const paint = '\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l\x1b[1;31m' + 'A'.repeat(cols) + '\r\n中文 B\x1b[0m';
+  try {
+    const project = store.createProject(dir, 'frame-mux');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const script = `process.stdin.setRawMode(true); process.stdin.on('data', b => { if (b.toString() === 'p') process.stdout.write(${JSON.stringify(paint)}); }); process.stdout.write('ready');`;
+    const created = await service.create(project, {
+      kind: 'native',
+      sessionId: session.id,
+      cols,
+      rows,
+      launchSpec: { command: process.execPath, args: ['-e', script], cwd: dir },
+    });
+    expect(created.host).toBe('mux');
+    const lease = await service.claim(created.id, 'viewer');
+    const fresh = () => service.surfaceFrame(created.id, { fresh: true });
+    await vi.waitFor(async () => expect((await fresh())?.grid.rowText(0)?.trimEnd()).toBe('ready'));
+    await service.input(created.id, 'viewer', lease.epoch, 'p');
+    await vi.waitFor(async () => expect((await fresh())?.grid.rowText(1)?.trimEnd()).toBe('中文 B'));
+    await delay(30);
+    const frame = (await fresh())!;
+    expect(frame).toMatchObject({
+      terminalId: created.id,
+      epoch: lease.epoch,
+      cols,
+      rows,
+      cursorVisible: false,
+      alternateScreen: true,
+      paneInMode: false,
+      paneDead: false,
+      coverage: 'continuous',
+    });
+    expect(frame.lastOutputAt).toBeLessThanOrEqual(frame.capturedAt);
+    expect(frame.quietMs).toBeGreaterThanOrEqual(20);
+    expect(frame.grid.cell(0, 1)).toMatchObject({ char: '中', width: 2, continuation: false, style: { fg: { kind: 'indexed', value: 1 }, bold: true } });
+    expect(frame.grid.cell(1, 1)).toMatchObject({ char: '', width: 0, continuation: true });
+    expect(frame.grid.cell(5, 1)).toMatchObject({ char: 'B', width: 1, continuation: false });
+
+    await service.resize(created.id, 'viewer', lease.epoch, 110, 42);
+    const resized = (await service.surfaceFrame(created.id))!;
+    expect(resized).toMatchObject({ cols: 110, rows: 42 });
+    expect(resized.frameId).toBeGreaterThan(frame.frameId);
+
+    const detachedService = new TerminalService(store, { stateDir: dir });
+    const detached = await detachedService.surfaceFrame(created.id);
+    expect(detached).toMatchObject({ paneId: frame.paneId, coverage: 'continuous', paneInMode: false });
+    expect(detached?.streamId).toBeUndefined();
+    expect(detached?.grid.rowText(1)).toBe(resized.grid.rowText(1));
+  } finally {
+    vi.unstubAllEnvs();
     await service.closeAll();
     store.close();
     rmSync(dir, { recursive: true, force: true });

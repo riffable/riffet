@@ -1,6 +1,6 @@
 import { constants as osConstants } from 'node:os';
 import type {
-  NativeBackendId, TerminalAppearance, TerminalInfo, TerminalServerMessage, TerminalServerSettings,
+  NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
@@ -9,7 +9,9 @@ import { AppError } from '../errors.js';
 import { exec, ExecError } from '../exec.js';
 import { terminalColorFgBg } from './appearance.js';
 import type { ControlClient } from './control.js';
+import type { MuxSessionClient } from './mux-client.js';
 import type { OuterTerminalState } from './protocol-state.js';
+import type { QueryStripper } from './query-stripper.js';
 
 /**
  * How the terminal service reads the panes of an Agent: pure functions of the pane's recent text
@@ -122,10 +124,18 @@ export interface TerminalInteractionControl {
   paste(text: string, submit: boolean): Promise<void>;
 }
 
+export function hostOf(info: Pick<TerminalInfo, 'host'> | undefined): TerminalHostKind {
+  return info?.host === 'mux' ? 'mux' : 'tmux';
+}
+
 export interface TerminalRuntime {
   terminalId: string;
-  control: ControlClient;
-  /** tmux's id of the session's pane (`%3`): the target of keys and the filter of control output. */
+  host: TerminalHostKind;
+  /** Present when `host === 'tmux'`. */
+  control?: ControlClient;
+  /** Present when `host === 'mux'`. */
+  mux?: MuxSessionClient;
+  /** tmux's id of the session's pane (`%3`) or stable mux pane id (`mux:cw-...`). */
   pane: string;
   kind: TerminalInfo['kind'];
   sequence: number;
@@ -157,6 +167,17 @@ export interface TerminalRuntime {
   behaviour?: TerminalBehaviour;
   /** Once ready, transcript text must never be reinterpreted as a startup failure. */
   agentReady?: boolean;
+  /** Latest `EVT_OUTPUT` sequence observed from `riffet-mux`. */
+  muxLastSeq?: number;
+  /** Streaming UTF-8 decoder for `riffet-mux` `EVT_OUTPUT` chunks. */
+  muxDecoder?: TextDecoder;
+  /** True while `riffet-mux` raw output streaming (`subscribe`) is active. */
+  muxSubscribed?: boolean;
+}
+
+export function closeRuntimeTransport(runtime: TerminalRuntime): void {
+  runtime.control?.kill();
+  runtime.mux?.close();
 }
 
 type SurfaceFrameTiming = Pick<TerminalSurfaceFrame, 'capturedAt' | 'outputRevision' | 'lastOutputAt' | 'coverage' | 'quietMs'>;
@@ -196,7 +217,11 @@ export interface InteractionTransaction {
 export interface Viewer {
   send: (message: TerminalServerMessage) => void;
   protocol: number;
-  /** Characters sent (protocol 3) that the client has not yet confirmed writing. */
+  /** Outbound allowlist query stripper enabled for legacy clients (`protocol <= 4`). */
+  stripper?: QueryStripper;
+  /** For `mux` terminals, drops `EVT_OUTPUT` frames at or before the viewer's seed sequence. */
+  minMuxSeq?: number;
+  /** Characters sent (protocol 3+) that the client has not yet confirmed writing. */
   unacked: number;
   /** Length of the last snapshot sent: the client acks it too, and it is not a sign of falling behind. */
   seedChars: number;

@@ -1,12 +1,14 @@
 #!/bin/bash
 # Builds what Riffet.app carries in Contents/Resources/server (docs/MACOS.md, S1): the official
-# Node runtime, a private arm64 tmux (3.2+) with relocated dylibs, the server's dist/ and only
-# the server's production dependencies.
+# Node runtime, the bundled arm64 riffet-mux single binary, an optional transitional arm64 tmux
+# (3.2+) with relocated dylibs, the server's dist/ and only the server's production dependencies.
 #
 #   apps/macos/scripts/build-server-payload.sh [--skip-build]
 #
 # The Node version comes from the repository's .node-version; NODE_VERSION overrides it.
-# Set RIFFET_TMUX_BIN to pick a specific arm64 tmux binary, or RIFFET_BUNDLE_TMUX=0 to omit it.
+# Set RIFFET_MUX_BIN to pick a specific arm64 riffet-mux binary, or RIFFET_BUNDLE_MUX=0|1|auto.
+# Set RIFFET_TMUX_BIN to pick a specific arm64 tmux binary, or RIFFET_BUNDLE_TMUX=0 to build a
+# pure single-binary riffet-mux payload without tmux.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +20,50 @@ NODE_VERSION="${NODE_VERSION:-$(cat "$REPO/.node-version")}"
 NODE_VERSION="v${NODE_VERSION#v}"
 ARCH=arm64
 BUNDLE_TMUX="${RIFFET_BUNDLE_TMUX:-1}"
+BUNDLE_MUX="${RIFFET_BUNDLE_MUX:-auto}"
+
+list_non_system_deps() {
+  otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@executable_path/|@loader_path/|@rpath/)' || true
+}
+
+resolve_mux_bin() {
+  local candidate
+  for candidate in \
+    "${RIFFET_MUX_BIN:-}" \
+    "$REPO/crates/riffet-mux/target/release/riffet-mux" \
+    "$REPO/crates/riffet-mux/dist/riffet-mux-darwin-arm64"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+MUX_BIN=""
+MUX_VERSION=""
+if [[ "$BUNDLE_MUX" != "0" ]]; then
+  MUX_BIN="$(resolve_mux_bin || true)"
+  if [[ -z "$MUX_BIN" ]]; then
+    if [[ "$BUNDLE_MUX" == "1" || "$BUNDLE_TMUX" == "0" ]]; then
+      echo "error: arm64 riffet-mux binary is required (set RIFFET_MUX_BIN or build crates/riffet-mux/target/release/riffet-mux / crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
+      exit 1
+    fi
+    echo "note: riffet-mux binary not found; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2
+  else
+    if ! lipo -archs "$MUX_BIN" 2>/dev/null | grep -qw "$ARCH"; then
+      echo "error: bundled riffet-mux at $MUX_BIN does not contain $ARCH slice" >&2
+      exit 1
+    fi
+    leftover="$(list_non_system_deps "$MUX_BIN")"
+    if [[ -n "$leftover" ]]; then
+      echo "error: bundled riffet-mux at $MUX_BIN links non-system dylibs: $leftover" >&2
+      exit 1
+    fi
+    MUX_VERSION="$("$MUX_BIN" version 2>/dev/null || "$MUX_BIN" --version 2>/dev/null || true)"
+    MUX_VERSION="$(printf '%s\n' "$MUX_VERSION" | head -n 1)"
+  fi
+fi
 
 resolve_tmux_bin() {
   local candidate
@@ -70,6 +116,8 @@ fi
 fingerprint() {
   {
     echo "$NODE_VERSION"
+    echo "bundle-mux=$BUNDLE_MUX"
+    [[ -n "$MUX_BIN" ]] && echo "mux=$MUX_VERSION" && stat -L -f '%m %z' "$MUX_BIN" 2>/dev/null
     echo "bundle-tmux=$BUNDLE_TMUX"
     [[ -n "$TMUX_BIN" ]] && echo "tmux=$TMUX_VERSION" && stat -L -f '%m %z' "$TMUX_BIN" 2>/dev/null
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
@@ -120,6 +168,115 @@ fi
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/bin/node" "$OUT/bin/node"
 cp "$CACHE/node-$NODE_VERSION-darwin-$ARCH/LICENSE" "$OUT/bin/NODE-LICENSE"
 
+# Private riffet-mux single binary (zero non-system dylibs, ad-hoc signed before app signing).
+# Kept out of PATH; the launcher passes RIFFET_BUNDLED_MUX and the server scrubs it from child env.
+write_mux_licenses() {
+  local dir="$1"
+  mkdir -p "$dir"
+  cat > "$dir/libghostty-vt.txt" <<'EOF'
+MIT License
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+EOF
+  cat > "$dir/uucode.txt" <<'EOF'
+uucode (https://github.com/jacobsandlund/uucode)
+License: MIT AND Unicode-3.0
+
+--- MIT License ---
+
+Copyright (c) Jacob Sandlund and uucode contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- UNICODE LICENSE V3 (Unicode-3.0) ---
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2025 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+EOF
+}
+
+if [[ -n "$MUX_BIN" ]]; then
+  cp -L "$MUX_BIN" "$OUT/bin/riffet-mux"
+  chmod 755 "$OUT/bin/riffet-mux"
+  leftover="$(list_non_system_deps "$OUT/bin/riffet-mux")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: unresolved non-system dylib in $OUT/bin/riffet-mux: $leftover" >&2
+    exit 1
+  fi
+  codesign --force --sign - "$OUT/bin/riffet-mux" >/dev/null
+  "$OUT/bin/riffet-mux" version >/dev/null 2>&1 || "$OUT/bin/riffet-mux" --version >/dev/null
+  write_mux_licenses "$OUT/bin/MUX-LICENSES"
+fi
+
 # Private tmux binary and its non-system dylibs (relocated via @executable_path/../lib and @loader_path).
 # Kept out of PATH; the launcher passes RIFFET_BUNDLED_TMUX and the server scrubs it from child env.
 if [[ -n "$TMUX_BIN" ]]; then
@@ -142,10 +299,6 @@ if [[ -n "$TMUX_BIN" ]]; then
     return 0
   }
   copy_formula_license "$TMUX_BIN" "tmux"
-
-  list_non_system_deps() {
-    otool -L "$1" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/|@executable_path/|@loader_path/|@rpath/)' || true
-  }
 
   SEEN_DYLIBS=""
   QUEUE=("$OUT/bin/tmux")
@@ -222,4 +375,4 @@ node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 cp "$RIFFET_BUILD_INFO_FILE" "$OUT/RiffetBuildInfo.json"
 echo "$CURRENT" > "$STAMP"
 
-echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${TMUX_VERSION:+, $TMUX_VERSION})"
+echo "server payload: $OUT ($(du -sh "$OUT" | awk '{print $1}'), node $NODE_VERSION${MUX_VERSION:+, $MUX_VERSION}${TMUX_VERSION:+, $TMUX_VERSION})"

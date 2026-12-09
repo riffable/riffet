@@ -1,4 +1,5 @@
 import { recordTerminalAppearance } from '../terminal/appearance.js';
+import { NATIVE_ALLOWED_KEY_SET } from '../terminal/key-names.js';
 import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
@@ -290,7 +291,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     await nativeBackends.catalog.releasePrewarm(backendId,claimId);
     reply.code(204);
   });
-  const nativeKeys=new Set(['Escape','Enter','Up','Down','Left','Right','Tab','BTab','Space','C-c']);
+  const nativeKeys=NATIVE_ALLOWED_KEY_SET;
   app.get<{Params:{id:string}}>('/api/sessions/:id/native/interaction',async(request)=>{
     const session=store.getSession(request.params.id);
     if(session.kind!=='native')throw new AppError('NOT_NATIVE','Only native conversations have terminal interactions',409);

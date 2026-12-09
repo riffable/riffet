@@ -88,6 +88,16 @@ function disposeWebgl(addon: WebglAddon): void {
   try { addon.dispose(); } catch { /* xterm may already have disposed a lost renderer */ }
 }
 
+/**
+ * xterm.js emits DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports through `onData`
+ * without `onUserInput`. Under protocol 5 the host answers terminal queries itself, so non-user
+ * `onData` drops parser replies (DA, DSR/CPR, DECRQM, OSC colour replies, etc.) and forwards only
+ * these focus reports while this client holds control.
+ */
+export function isTerminalFocusReport(data: string): boolean {
+  return data === '\x1b[I' || data === '\x1b[O';
+}
+
 /** The colours this page last asked each conversation's pane for. */
 const requestedAppearances = boundedCache<string, { key: string } | null>({ limit: REQUESTED_APPEARANCE_LIMIT });
 
@@ -151,7 +161,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
-  /** True once the current socket receives a protocol 4 binary frame; older linked servers stay on JSON. */
+  /** True once the current socket receives a protocol 4+ binary frame; older linked servers stay on JSON. */
   const binaryProtocolRef = useRef(false);
   const pendingWriteCharsRef = useRef(0);
   const clientId = useMemo(createClientId, [terminal.id]);
@@ -594,9 +604,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     });
     const syncBottom = () => setAtBottom(term.buffer.active.viewportY >= term.buffer.active.baseY);
     const scrollSubscription = term.onScroll(syncBottom);
-    // xterm 6's public onData merges parser replies with user input. Its pinned CoreService
-    // emits onUserInput synchronously immediately before user onData, including delayed IME
-    // commits. Keep this adapter narrow: DOM event timing cannot classify composition reliably.
+    // xterm 6's public onData merges parser replies and ?1004 focus reports with user input. Its
+    // pinned CoreService emits onUserInput synchronously immediately before user onData, including
+    // delayed IME commits. Under protocol 5 the host answers terminal queries itself, so non-user
+    // data forwards only focus reports while this client holds control.
     const inputSource = (term as unknown as { _core: { coreService: { onUserInput: (listener: () => void) => IDisposable } } })._core.coreService;
     let userInput = false;
     const sourceSubscription = inputSource.onUserInput(() => { userInput = true; });
@@ -604,7 +615,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const fromUser = userInput;
       userInput = false;
       if (fromUser) sendInputRef.current(data);
-      else if (controlRef.current) send({ type: 'input', clientId, epoch: epochRef.current, data });
+      else if (controlRef.current && isTerminalFocusReport(data)) send({ type: 'input', clientId, epoch: epochRef.current, data });
     });
     const onPaste = (event: ClipboardEvent) => {
       const files = clipboardFiles(event.clipboardData);

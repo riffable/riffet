@@ -18,6 +18,7 @@ import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/s
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
+import { preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
 import { probeTmux, tmuxInstallCommand } from './terminal/tmux-bin.js';
 import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
@@ -228,17 +229,34 @@ async function storageChecks(stateDir: string): Promise<DoctorCheck[]> {
   });
 }
 
-export async function machineReport(): Promise<MachineReport> {
+/** MachineReport extended with riffet-mux host diagnostics while keeping legacy fields intact. */
+export type DoctorMachineReport = MachineReport & {
+  mux?: boolean;
+  muxInfo?: MachineMuxInfo;
+};
+
+export async function machineReport(): Promise<DoctorMachineReport> {
   const cwd = process.cwd();
-  const [tmuxInfo, tailscale] = await Promise.all([probeTmux({ fresh: true, cwd }), detectTailscale(cwd)]);
+  const [muxInfo, tmuxInfo, tailscale] = await Promise.all([probeMux({ fresh: true, cwd }), probeTmux({ fresh: true, cwd }), detectTailscale(cwd)]);
   const minVersion = packageManifest()?.engines?.node?.replace(/^>=\s*/, '').trim();
-  const warnings = tmuxInfo.status === 'missing'
-    ? ['tmux was not found or could not be started.']
-    : tmuxInfo.status === 'too_old'
-      ? [`tmux ${tmuxInfo.version ?? 'unknown'} is too old: terminals need tmux ${tmuxInfo.minVersion} or newer.`]
-      : [];
+  const preferredHost = preferredTerminalHost();
+  const muxOk = muxInfo.status === 'ok';
+  const tmuxOk = tmuxInfo.status === 'ok';
+  const warnings: string[] = [];
+  if (preferredHost === 'tmux' || !muxOk) {
+    if (preferredHost === 'mux' && !muxOk && !tmuxOk) {
+      warnings.push(muxInfo.reason ?? (muxInfo.status === 'unsupported' ? 'riffet-mux is not supported on this platform.' : 'riffet-mux was not found or could not be started.'));
+    }
+    if (tmuxInfo.status === 'missing') {
+      warnings.push('tmux was not found or could not be started.');
+    } else if (tmuxInfo.status === 'too_old') {
+      warnings.push(`tmux ${tmuxInfo.version ?? 'unknown'} is too old: terminals need tmux ${tmuxInfo.minVersion} or newer.`);
+    }
+  }
   return {
-    tmux: tmuxInfo.status === 'ok',
+    mux: muxOk,
+    muxInfo,
+    tmux: tmuxOk,
     tmuxInfo,
     node: { version: process.version, ...(minVersion ? { minVersion } : {}), ...(BUNDLED_NODE ? { bundled: true } : {}) },
     tailscale,
@@ -247,31 +265,89 @@ export async function machineReport(): Promise<MachineReport> {
   };
 }
 
+/** Terminal-host checks for the Runtime section: riffet-mux is preferred; missing tmux only blocks when mux is unavailable or tmux is explicitly forced. */
+export function runtimeTerminalChecks(input: {
+  machine: DoctorMachineReport;
+  affectedTmuxAgents: string[];
+  hasLegacyTmuxSocket?: boolean;
+  preferredHost?: 'tmux' | 'mux';
+}): DoctorCheck[] {
+  const muxInfo = input.machine.muxInfo;
+  const muxOk = muxInfo ? muxInfo.status === 'ok' : Boolean(input.machine.mux);
+  const tmuxInfo = input.machine.tmuxInfo;
+  const tmuxOk = input.machine.tmux;
+  const preferredHost = input.preferredHost ?? preferredTerminalHost();
+  const installCmd = tmuxInfo?.installCommand ?? tmuxInstallCommand();
+  const tmuxAvailableDetail = [tmuxInfo?.version ?? 'available', tmuxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ');
+  const tmuxMissingDetail = `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; ${input.affectedTmuxAgents.length ? `${input.affectedTmuxAgents.join(', ')} and shell terminals` : 'only shell terminals'} need tmux ${TMUX_MIN_VERSION}+`;
+  const checks: DoctorCheck[] = [];
+
+  if (muxInfo || input.machine.mux !== undefined) {
+    if (muxOk) {
+      const muxDetail = [muxInfo?.version ?? 'available', muxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ');
+      checks.push({ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail });
+    } else {
+      const reason = muxInfo?.reason ?? (muxInfo?.status === 'unsupported' ? 'not supported on this platform' : 'not found');
+      checks.push(tmuxOk
+        ? { id: 'mux', label: 'riffet-mux', status: 'warn', detail: `${reason}; falling back to tmux` }
+        : { id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.' });
+    }
+  }
+
+  if (tmuxOk) {
+    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: muxOk && preferredHost === 'mux' ? `${tmuxAvailableDetail} (legacy fallback)` : tmuxAvailableDetail });
+  } else if (muxOk && preferredHost === 'mux') {
+    if (input.hasLegacyTmuxSocket) {
+      checks.push({
+        id: 'tmux',
+        label: 'tmux',
+        status: 'warn',
+        detail: `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; legacy tmux sessions may still be draining`,
+        fix: `Install or upgrade tmux with \`${installCmd}\` to drain remaining tmux sessions.`,
+      });
+    } else {
+      checks.push({
+        id: 'tmux',
+        label: 'tmux',
+        status: 'ok',
+        detail: `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version}` : 'not installed'} (optional; riffet-mux is active)`,
+      });
+    }
+  } else {
+    checks.push({
+      id: 'tmux',
+      label: 'tmux',
+      status: !muxOk || preferredHost === 'tmux' ? 'fail' : 'warn',
+      detail: tmuxMissingDetail,
+      fix: `Install or upgrade tmux with \`${installCmd}\`.`,
+    });
+  }
+
+  return checks;
+}
+
 export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Storage' | 'Plugins'; checks: DoctorCheck[] }
 
 /**
  * The rows of every enabled integration, grouped. An Agent that a plugin provides (Cursor) reports with the
  * Agents, where the core's own CLIs are listed; any other plugin's rows come last.
  */
-export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: MachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
+export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: DoctorMachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
   const affectedTmuxAgents = [
     ...core.filter(check => check.installed && BACKENDS[check.id]?.requiresTmux).map(check => check.label),
     ...agents.filter(check => check.installed && check.requiresTmux !== false).map(check => check.label),
   ];
-  const tmuxInfo = input.machine.tmuxInfo;
-  const installCmd = tmuxInfo?.installCommand ?? tmuxInstallCommand();
-  const tmuxDetail = input.machine.tmux
-    ? [tmuxInfo?.version ?? 'available', tmuxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ')
-    : `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; ${affectedTmuxAgents.length ? `${affectedTmuxAgents.join(', ')} and shell terminals` : 'only shell terminals'} need tmux ${TMUX_MIN_VERSION}+`;
-  const tmux: DoctorCheck = input.machine.tmux
-    ? { id: 'tmux', label: 'tmux', status: 'ok', detail: tmuxDetail }
-    : { id: 'tmux', label: 'tmux', status: 'warn', detail: tmuxDetail, fix: `Install or upgrade tmux with \`${installCmd}\`.` };
+  const terminalChecks = runtimeTerminalChecks({
+    machine: input.machine,
+    affectedTmuxAgents,
+    hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
+  });
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), tmux] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...terminalChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],

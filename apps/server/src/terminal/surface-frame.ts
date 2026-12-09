@@ -1,3 +1,4 @@
+import type { TerminalHostKind } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { unescapeOctal } from './control.js';
@@ -12,21 +13,38 @@ const CACHE_BYTES = TERMINAL_BUDGET.surfaceCacheBytes;
 
 export interface SurfaceSource {
   epoch: number;
+  host?: TerminalHostKind;
   runtime?: TerminalRuntime;
   /** Scoped to one terminal. Includes stream, received output, coverage and local mutation generations. */
   key: string;
+  /** When true, Node is not tracking live output revisions so cached frames must never be reused. */
+  bypassCache?: boolean;
 }
 
 type RunTmux = (args: string[], timeout: number, env: undefined, maxBuffer: number) => Promise<string>;
+export type MuxSurfaceCapture = (
+  id: string,
+  source: SurfaceSource,
+  nextId: () => number,
+) => Promise<{ frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined>;
 
-async function captureSurfaceFrame(id: string, source: SurfaceSource, runTmux: RunTmux, nextId: () => number): Promise<{ frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined> {
+async function captureSurfaceFrame(
+  id: string,
+  source: SurfaceSource,
+  runTmux: RunTmux,
+  nextId: () => number,
+  captureMux?: MuxSurfaceCapture,
+): Promise<{ frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined> {
+  if (source.host === 'mux') {
+    return captureMux ? await captureMux(id, source, nextId) : undefined;
+  }
   const { runtime, epoch } = source;
   const target = runtime?.pane ?? terminalName(id);
   const capture = ['capture-pane', '-p', '-e', '-C', '-N', '-t', target];
   let timing: ReturnType<typeof surfaceFrameTiming> | undefined;
   let header: string;
   let lines: Buffer[] | string[];
-  if (runtime) {
+  if (runtime?.control) {
     const command = `display-message -p -t ${target} '${FRAME_FORMAT}' ; ${capture.join(' ')}`;
     const [meta, contents] = await runtime.control.request(command, 2, () => { timing = surfaceFrameTiming(runtime); }, CAPTURE_BYTES);
     if (meta?.length !== 1 || !contents || !timing) return undefined;
@@ -80,6 +98,7 @@ export class SurfaceFrameCache {
   constructor(
     private readonly source: (id: string) => SurfaceSource | undefined,
     private readonly runTmux: RunTmux,
+    private readonly captureMux?: MuxSurfaceCapture,
   ) {}
 
   readonly registration = {
@@ -100,11 +119,12 @@ export class SurfaceFrameCache {
     let source: SurfaceSource | undefined = initial;
     for (;;) {
       if (!source || source.epoch !== initial.epoch || source.runtime !== initial.runtime) return undefined;
+      const mustFetch = fresh || source.bypassCache === true;
       const entry = this.cached.get(id);
-      if (!fresh && entry?.key === source.key && performance.now() - entry.at < SCREEN_CACHE_MS) return entry.frame;
+      if (!mustFetch && entry?.key === source.key && performance.now() - entry.at < SCREEN_CACHE_MS) return entry.frame;
       const pending = this.pending.get(id);
       if (pending) {
-        if (!fresh && pending.key === source.key) return pending.task;
+        if (!mustFetch && pending.key === source.key) return pending.task;
         await pending.task;
         source = this.source(id);
         continue;
@@ -136,12 +156,12 @@ export class SurfaceFrameCache {
       const current = this.source(id);
       if (!current || current.runtime !== source.runtime || current.epoch !== source.epoch) return undefined;
       const at = performance.now();
-      const captured = await captureSurfaceFrame(id, current, this.runTmux, () => ++this.lastId);
+      const captured = await captureSurfaceFrame(id, current, this.runTmux, () => ++this.lastId, this.captureMux);
       const after = this.source(id);
       if (!captured || !after || after.epoch !== current.epoch || after.runtime !== current.runtime) return undefined;
       const { frame, raw } = captured;
       onRawLines?.(raw);
-      if (current.key === after.key) this.remember(id, after.key, at, frame);
+      if (!current.bypassCache && !after.bypassCache && current.key === after.key) this.remember(id, after.key, at, frame);
       return frame;
     } catch {
       // A missing pane, unsupported capture flags or a failed/oversized detached reply supplies no evidence.

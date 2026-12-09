@@ -110,6 +110,20 @@ export const TERMINAL_BUDGET = {
   surfaceConcurrentCaptures: 4,
   /** Maximum queued or active terminal panes accepted for surface capture. */
   surfaceMaxPendingPanes: 68,
+  /** Maximum scrollback bytes kept in `riffet-mux` for agent terminals. */
+  muxScrollbackBytesAgent: 8 * MIB,
+  /** Maximum scrollback bytes kept in `riffet-mux` for interactive shell terminals. */
+  muxScrollbackBytesShell: 16 * MIB,
+  /** Maximum scrollback lines kept in `riffet-mux` for agent terminals. */
+  muxScrollbackLinesAgent: 10_000,
+  /** Maximum scrollback lines kept in `riffet-mux` for interactive shell terminals. */
+  muxScrollbackLinesShell: 10_000,
+  /** Maximum bytes buffered by `riffet-mux` for an incomplete escape/continuation sequence. */
+  muxContinuationMaxBytes: 4 * KIB,
+  /** Maximum raw output tail bytes retained per `riffet-mux` terminal for observer backfill. */
+  muxOutputTailBytes: 512 * KIB,
+  /** How long a `riffet-mux` daemon stays alive after child exit awaiting `ackDestroy` (ms). */
+  muxDeadRetentionMs: 5 * 60_000,
 } as const;
 
 /**

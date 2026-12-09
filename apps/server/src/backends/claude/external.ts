@@ -1,9 +1,23 @@
+import { execFile } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { TERMINAL_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { ExternalSessionEntry, ExternalHolder, ExternalSessionScan } from '../types.js';
 import { processAlive, processStarts, sameStart } from '../shared/process-identity.js';
 import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { stripPastedContent, stripPastedSpans } from './rows.js';
+
+const execFileAsync = promisify(execFile);
+
+export type ClaudePaneProcessProvider = () => Promise<{ panes: Array<{ terminalId: string; pid: number }> }>;
+
+export interface ClaudeHolderOptions {
+  /** Lists root PIDs of live terminals managed by this service (both `mux` and `tmux`). */
+  paneProcesses?: ClaudePaneProcessProvider;
+  /** Bypass the 1 s holder cache (primarily for tests). */
+  fresh?: boolean;
+}
 
 /** Bytes read from each end of a transcript: the first prompt lives in the head, renames and the branch in the tail. */
 const EDGE_BYTES = 256 * 1024;
@@ -134,11 +148,15 @@ async function listFiles(configDir: string, signal: AbortSignal): Promise<string
   return files;
 }
 
-export async function scanClaudeSessions(configDir: string, options: ExternalSessionScan): Promise<ExternalSessionEntry[]> {
+export async function scanClaudeSessions(
+  configDir: string,
+  options: ExternalSessionScan,
+  holderOptions?: ClaudeHolderOptions,
+): Promise<ExternalSessionEntry[]> {
   const { signal } = options;
   signal.throwIfAborted();
   const files = await listFiles(configDir, signal);
-  const holders = await claudeHolders(configDir);
+  const holders = await claudeHolders(configDir, holderOptions);
   const found: ExternalSessionEntry[] = [];
   let handled = 0;
   for (const file of files) {
@@ -166,7 +184,54 @@ export async function scanClaudeSessions(configDir: string, options: ExternalSes
   return found.slice(0, Math.max(0, options.limit));
 }
 
-async function readHolders(configDir: string): Promise<Map<string, ExternalHolder>> {
+/**
+ * Atomically reads the live process table once (`pid`, `ppid`, UTC `lstart`) so descendant
+ * attribution and `procStart` verification observe the exact same process-table snapshot
+ * without contending across two `ps` forks.
+ */
+async function readProcessTreeAndStarts(
+  rootPids: readonly number[],
+): Promise<{ ownedPids: Set<number>; starts: Map<number, string> | undefined }> {
+  const ownedPids = new Set<number>(rootPids.filter(pid => Number.isSafeInteger(pid) && pid > 0));
+  if (!ownedPids.size) return { ownedPids, starts: undefined };
+  let stdout = '';
+  try {
+    ({ stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,lstart='], {
+      timeout: 5_000,
+      encoding: 'utf8',
+      maxBuffer: TERMINAL_BUDGET.snapshotInflateMaxBytes,
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' },
+    }));
+  } catch {
+    return { ownedPids, starts: undefined };
+  }
+  const children = new Map<number, number[]>();
+  const starts = new Map<number, string>();
+  for (const line of stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    if (pid <= 0) continue;
+    starts.set(pid, match[3]!.replace(/\s+/g, ' '));
+    if (pid <= 1 || ppid < 1) continue;
+    let list = children.get(ppid);
+    if (!list) { list = []; children.set(ppid, list); }
+    list.push(pid);
+  }
+  const queue = [...ownedPids];
+  for (let i = 0; i < queue.length; i += 1) {
+    for (const child of children.get(queue[i]!) ?? []) {
+      if (!ownedPids.has(child)) {
+        ownedPids.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return { ownedPids, starts };
+}
+
+async function readHolders(configDir: string, options?: ClaudeHolderOptions): Promise<Map<string, ExternalHolder>> {
   const holders = new Map<string, ExternalHolder>();
   const directory = join(configDir, 'sessions');
   let names: string[];
@@ -180,15 +245,43 @@ async function readHolders(configDir: string): Promise<Map<string, ExternalHolde
       return { pid, sessionId, record };
     } catch { return undefined; /* a half-written or foreign file */ }
   }))).filter(row => row !== undefined);
+  if (!rows.length) return holders;
+
+  const paneRoots = options?.paneProcesses
+    ? (await options.paneProcesses().catch(() => ({ panes: [] }))).panes
+        .map(pane => pane.pid)
+        .filter(pid => Number.isSafeInteger(pid) && pid > 0)
+    : [];
+
+  const needsTreeLookup = paneRoots.length > 0 && rows.some(({ record }) => {
+    const tmux = text(record.tmux);
+    return !(tmux && RIFFET_TMUX_SESSION.test(tmux));
+  });
+
   // A file left by a CLI that crashed names a pid a later process may have taken; its start time tells them apart.
-  const starts = await processStarts(rows.map(row => row.pid));
+  let starts: Map<number, string> | undefined;
+  let ownedPids = new Set<number>();
+  if (needsTreeLookup) {
+    ({ ownedPids, starts } = await readProcessTreeAndStarts(paneRoots));
+  } else {
+    starts = await processStarts(rows.map(row => row.pid));
+  }
+
   for (const { pid, sessionId, record } of rows) {
     const recorded = text(record.procStart);
     // Without `ps` the file is believed: a live holder missed would let a second writer launch.
     if (starts && recorded && DATE_START.test(recorded) && !sameStart(starts.get(pid), recorded)) continue;
     const status = record.status === 'idle' || record.status === 'busy' ? record.status : undefined;
     const tmux = text(record.tmux);
-    const holder: ExternalHolder = { pid, ...(status ? { status } : {}), ...(tmux && RIFFET_TMUX_SESSION.test(tmux) ? { ours: true } : {}) };
+    // Owned by this service if the PID belongs to any managed terminal process tree (mux or tmux)
+    // verified against `procStart`, or matches a legacy `cw-` tmux session name.
+    const ownedByTree = ownedPids.has(pid) && (!starts || starts.has(pid));
+    const ownedByLegacyTmux = Boolean(tmux && RIFFET_TMUX_SESSION.test(tmux));
+    const holder: ExternalHolder = {
+      pid,
+      ...(status ? { status } : {}),
+      ...(ownedByTree || ownedByLegacyTmux ? { ours: true } : {}),
+    };
     // A stale file of a recycled session id loses to the one that is busy.
     const existing = holders.get(sessionId);
     if (!existing || (holder.status === 'busy' && existing.status !== 'busy')) holders.set(sessionId, holder);
@@ -197,10 +290,11 @@ async function readHolders(configDir: string): Promise<Map<string, ExternalHolde
 }
 
 /** Live Claude processes of a config directory by conversation, read at most once a second. */
-export function claudeHolders(configDir: string): Promise<Map<string, ExternalHolder>> {
+export function claudeHolders(configDir: string, options?: ClaudeHolderOptions): Promise<Map<string, ExternalHolder>> {
+  if (options?.fresh) return readHolders(configDir, options);
   const cached = holderReads.get(configDir);
   if (cached && Date.now() - cached.at < HOLDER_TTL_MS) return cached.read;
-  const read = readHolders(configDir);
+  const read = readHolders(configDir, options);
   holderReads.set(configDir, { at: Date.now(), read });
   return read;
 }

@@ -13,6 +13,10 @@ import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { sendKeysLines, tmuxTooOld, TMUX_MIN_VERSION } from './control.js';
+import { normalizeTerminalKeys } from './key-names.js';
+import { preferredTerminalHost } from './mux-bin.js';
+import { MAX_UNIX_SOCKET_PATH_BYTES } from './mux-client.js';
+import { MuxHost } from './mux-host.js';
 import { invalidateTmuxProbe, parseTmuxVersion, tmuxExecutable, tmuxInstallCommand } from './tmux-bin.js';
 import { resolveTerminalAppearance, sameTerminalAppearance, terminalColorFgBg } from './appearance.js';
 import { claimTmuxServerCommands, processExists } from './orphans.js';
@@ -21,11 +25,11 @@ import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { PaneInspector } from './pane-inspection.js';
 import { TerminalStream } from './stream.js';
 import {
-  appearanceCommands, BACKGROUND_COLS, BACKGROUND_ROWS, defaultShell, HISTORY_LIMIT, HOST_TERMINAL_ENV,
-  isAgentTerminal, isWarmupTerminal, LAUNCH_MARKER, LAUNCH_MARKER_OPTION, LAUNCH_PID_OPTION,
-  MAX_INPUT_CHARS, MAX_UNACKED_CHARS, PANE_HANGUP_GRACE_MS, run, SCREEN_CACHE_MS, terminalName,
-  tmuxTargetMissing, trimTrailingBlankLines, validDimension, warmupOf,
-  type InteractionTransaction, type PaneProcess, type ScreenRead, type TerminalBehaviour,
+  appearanceCommands, BACKGROUND_COLS, BACKGROUND_ROWS, closeRuntimeTransport, defaultShell,
+  HISTORY_LIMIT, hostOf, HOST_TERMINAL_ENV, isAgentTerminal, isWarmupTerminal, LAUNCH_MARKER,
+  LAUNCH_MARKER_OPTION, LAUNCH_PID_OPTION, MAX_INPUT_CHARS, MAX_UNACKED_CHARS, PANE_HANGUP_GRACE_MS,
+  run, SCREEN_CACHE_MS, terminalName, tmuxTargetMissing, trimTrailingBlankLines, validDimension,
+  warmupOf, type InteractionTransaction, type PaneProcess, type ScreenRead, type TerminalBehaviour,
   type TerminalBehaviourSource, type TerminalCreateInput, type TerminalInteractionControl,
   type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
   type TerminalServiceOptions, type TerminalSubscription, type TerminalWarmupMetadata,
@@ -74,6 +78,7 @@ export class TerminalService {
   /** Fires when browser control clears or tmux reconnects on a bound native session's terminal. */
   onSessionInputAvailable?: (sessionId: string) => void;
 
+  private readonly muxHost: MuxHost;
   private readonly inspector: PaneInspector;
   private readonly streams: TerminalStream;
 
@@ -83,18 +88,30 @@ export class TerminalService {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     chmodSync(stateDir, 0o700);
     const candidate = join(stateDir, 'tmux.sock');
-    if (Buffer.byteLength(candidate) <= 90) {
+    const muxCandidate = join(stateDir, 'cw-00000000000000000000.sock');
+    if (Buffer.byteLength(candidate) <= 90 && Buffer.byteLength(muxCandidate) <= MAX_UNIX_SOCKET_PATH_BYTES) {
       this.socketPath = candidate;
       this.socketDirectory = stateDir;
     } else {
-      this.socketDirectory = join(tmpdir(), `riffet-${process.getuid?.() ?? 'user'}-${createHash('sha256').update(stateDir).digest('hex').slice(0, 12)}`);
+      const folder = `riffet-${process.getuid?.() ?? 'user'}-${createHash('sha256').update(stateDir).digest('hex').slice(0, 12)}`;
+      const tmpCandidate = join(tmpdir(), folder);
+      this.socketDirectory = Buffer.byteLength(join(tmpCandidate, 'cw-00000000000000000000.sock')) <= MAX_UNIX_SOCKET_PATH_BYTES
+        ? tmpCandidate
+        : join('/tmp', folder);
       this.socketPath = join(this.socketDirectory, 'tmux.sock');
       mkdirSync(this.socketDirectory, { recursive: true, mode: 0o700 });
       chmodSync(this.socketDirectory, 0o700);
     }
+    this.muxHost = new MuxHost({
+      stateDir: this.stateDir,
+      socketDirectory: this.socketDirectory,
+      runtime: this.runtime,
+      getTerminalIds: () => new Map(this.store.listTerminals().map(item => [item.id, item])),
+    });
     this.inspector = new PaneInspector({
       store,
       runtime: this.runtime,
+      muxHost: this.muxHost,
       ready: this.ready,
       surfaceGeneration: id => this.shuttingDown || this.stopping.has(id) || this.surfaceMutations.has(id)
         || this.externalMutations.has(id) || this.pasteBuffers.has(id) ? undefined : this.screenGenerations.get(id) ?? 0,
@@ -106,6 +123,7 @@ export class TerminalService {
     this.streams = new TerminalStream({
       store,
       socketPath: this.socketPath,
+      muxHost: this.muxHost,
       idleDetachMs: options.idleDetachMs,
       runtime: this.runtime,
       listeners: this.listeners,
@@ -179,7 +197,8 @@ export class TerminalService {
 
   private async createTerminal(currentProject: Project, input: TerminalCreateInput & { kind: TerminalInfo['kind'] }): Promise<TerminalInfo> {
     await assertTaskWorkspaceAvailable(currentProject);
-    await this.assertTmuxVersion();
+    const host = preferredTerminalHost();
+    if (host === 'tmux') await this.assertTmuxVersion();
     const kind = input.kind;
     const cols = validDimension(input.cols, isAgentTerminal(kind) ? BACKGROUND_COLS : 80);
     const rows = validDimension(input.rows, isAgentTerminal(kind) ? BACKGROUND_ROWS : 24);
@@ -195,6 +214,7 @@ export class TerminalService {
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
       title,
       kind,
+      host,
       state: 'running',
       persistent: true,
       epoch: 0,
@@ -215,24 +235,50 @@ export class TerminalService {
     const launchMarker = kind !== 'shell' && LAUNCH_MARKER.test(input.launchSpec?.launchMarker ?? '') ? input.launchSpec!.launchMarker : undefined;
     try {
       const colorFgBg = terminalColorFgBg(appearance);
-      const sessionEnv = { ...terminalEnvironment(), ...(colorFgBg ? { COLORFGBG: colorFgBg } : {}), ...(tmuxEnv ?? {}) };
-      const updateEnvironment = [...new Set([...launchEnv.managed, ...secretNames])].flatMap(name => [
-        ';', 'if-shell', '-F', `#{m/r:(^| )${name}( |$),#{update-environment}}`, '', `set-option -ga update-environment ${name}`,
-      ]);
-      const clearGlobalEnv = [...new Set([...launchEnv.secrets, ...HOST_TERMINAL_ENV])].flatMap(name => [';', 'set-environment', '-gu', name]);
-      await this.launchPane(async () => [
-        ...claimTmuxServerCommands(this.stateDir), ...clearGlobalEnv, ...updateEnvironment,
-        ';', 'set-option', '-s', 'escape-time', '10', ';', 'set-option', '-g', 'focus-events', 'on',
-        ';', 'set-option', '-g', 'history-limit', String(HISTORY_LIMIT), ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session',
-        ...Object.entries(sessionEnv).flatMap(([key, value]) => ['-e', tmuxArgument(`${key}=${value}`)]), '-d', '-P', '-F', '#{session_id}',
-        '-x', String(cols), '-y', String(rows), '-s', terminalName(terminalId), '-c', tmuxArgument(launchCwd), tmuxArgument(command), ...args.map(tmuxArgument),
-        ';', 'set-option', '-w', '-t', terminalName(terminalId), 'window-size', 'manual',
-        ...(launchMarker ? this.launchRecordCommands(terminalId, launchMarker) : []),
-        ...(await this.paneFeatures().catch(() => false) ? appearanceCommands(terminalId, appearance) : []),
-      ], env);
-      await this.ensureModernServerOptions();
-      if (launchMarker) this.inspector.invalidateLaunchRecords();
-      await this.runTmux(['set-hook', '-t', terminalName(terminalId), 'pane-died', `detach-client -s ${terminalName(terminalId)}`]);
+      if (host === 'mux') {
+        const muxEnv: Record<string, string> = {};
+        for (const [k, v] of Object.entries(this.tmuxProcessEnv(commandEnv))) {
+          if (v !== undefined) muxEnv[k] = v;
+        }
+        for (const name of HOST_TERMINAL_ENV) delete muxEnv[name];
+        delete muxEnv.TMUX;
+        delete muxEnv.TMUX_PANE;
+        for (const [k, v] of Object.entries({ ...terminalEnvironment(), ...(colorFgBg ? { COLORFGBG: colorFgBg } : {}), ...(tmuxEnv ?? {}) })) {
+          muxEnv[k] = v;
+        }
+        await this.muxHost.create({
+          terminalId,
+          kind,
+          command,
+          args,
+          cwd: launchCwd,
+          cols,
+          rows,
+          env: muxEnv,
+          ...(secretNames.length ? { secretEnv } : {}),
+          ...(appearance ? { appearance } : {}),
+          ...(launchMarker ? { launchMarker } : {}),
+        });
+      } else {
+        const sessionEnv = { ...terminalEnvironment(), ...(colorFgBg ? { COLORFGBG: colorFgBg } : {}), ...(tmuxEnv ?? {}) };
+        const updateEnvironment = [...new Set([...launchEnv.managed, ...secretNames])].flatMap(name => [
+          ';', 'if-shell', '-F', `#{m/r:(^| )${name}( |$),#{update-environment}}`, '', `set-option -ga update-environment ${name}`,
+        ]);
+        const clearGlobalEnv = [...new Set([...launchEnv.secrets, ...HOST_TERMINAL_ENV])].flatMap(name => [';', 'set-environment', '-gu', name]);
+        await this.launchPane(async () => [
+          ...claimTmuxServerCommands(this.stateDir), ...clearGlobalEnv, ...updateEnvironment,
+          ';', 'set-option', '-s', 'escape-time', '10', ';', 'set-option', '-g', 'focus-events', 'on',
+          ';', 'set-option', '-g', 'history-limit', String(HISTORY_LIMIT), ';', 'set-option', '-g', 'remain-on-exit', 'on', ';', 'new-session',
+          ...Object.entries(sessionEnv).flatMap(([key, value]) => ['-e', tmuxArgument(`${key}=${value}`)]), '-d', '-P', '-F', '#{session_id}',
+          '-x', String(cols), '-y', String(rows), '-s', terminalName(terminalId), '-c', tmuxArgument(launchCwd), tmuxArgument(command), ...args.map(tmuxArgument),
+          ';', 'set-option', '-w', '-t', terminalName(terminalId), 'window-size', 'manual',
+          ...(launchMarker ? this.launchRecordCommands(terminalId, launchMarker) : []),
+          ...(await this.paneFeatures().catch(() => false) ? appearanceCommands(terminalId, appearance) : []),
+        ], env);
+        await this.ensureModernServerOptions();
+        if (launchMarker) this.inspector.invalidateLaunchRecords();
+        await this.runTmux(['set-hook', '-t', terminalName(terminalId), 'pane-died', `detach-client -s ${terminalName(terminalId)}`]);
+      }
       this.store.saveTerminal(info);
       if (input.sessionId) {
         const linked = this.store.getSession(input.sessionId);
@@ -246,7 +292,7 @@ export class TerminalService {
       await this.streams.attach(info, currentProject);
       return this.store.getTerminal(terminalId);
     } catch (error) {
-      await this.killSession(terminalId).catch(() => undefined);
+      await this.killSession(terminalId, host).catch(() => undefined);
       const stored = this.store.listTerminals().find(item => item.id === terminalId);
       if (stored) {
         const updated = this.store.updateTerminal(terminalId, { state: 'exited', ownerId: undefined, epoch: stored.epoch + 1 });
@@ -381,6 +427,11 @@ export class TerminalService {
   }
 
   private async resizeWindow(id: string, cols: number, rows: number): Promise<void> {
+    const info = this.store.findTerminal(id);
+    if (hostOf(info) === 'mux') {
+      await this.runSurfaceMutation(id, () => this.muxHost.resize(id, cols, rows));
+      return;
+    }
     await this.mutateSurface(id, ['resize-window', '-t', terminalName(id), '-x', String(cols), '-y', String(rows)]);
   }
 
@@ -423,8 +474,11 @@ export class TerminalService {
       }),
       screen: options => step(async () => {
         this.assertInteractionCurrent(id, transaction);
+        const isMux = hostOf(this.store.findTerminal(id)) === 'mux';
         const result = options?.styled
-          ? await this.tmux(['capture-pane', '-p', '-e', '-t', terminalName(id)]).then(trimTrailingBlankLines, () => undefined)
+          ? (isMux
+            ? await this.muxHost.readText(id, 'styled')
+            : await this.tmux(['capture-pane', '-p', '-e', '-t', terminalName(id)]).then(trimTrailingBlankLines, () => undefined))
           : await this.screen(id, { fresh: true });
         this.assertInteractionCurrent(id, transaction);
         return result;
@@ -433,7 +487,12 @@ export class TerminalService {
         this.assertInteractionCurrent(id, transaction);
         if (keys.length) {
           this.beforeInteractionWrite(id, transaction);
-          await this.mutateSurface(id, ['send-keys', '-t', terminalName(id), ...keys]);
+          const normalized = normalizeTerminalKeys(keys);
+          if (hostOf(this.store.findTerminal(id)) === 'mux') {
+            await this.runSurfaceMutation(id, () => this.muxHost.sendKeys(id, normalized));
+          } else {
+            await this.mutateSurface(id, ['send-keys', '-t', terminalName(id), ...normalized]);
+          }
         } else this.invalidateScreen(id);
         this.assertInteractionCurrent(id, transaction);
       }),
@@ -474,6 +533,11 @@ export class TerminalService {
   }
 
   private writeToPane(runtime: TerminalRuntime, bytes: Buffer): void {
+    if (runtime.host === 'mux') {
+      runtime.mux?.writeInput(bytes);
+      return;
+    }
+    if (!runtime.control) return;
     for (const line of sendKeysLines(runtime.pane, bytes)) void runtime.control.request(line).catch(() => undefined);
   }
 
@@ -524,6 +588,7 @@ export class TerminalService {
       if (info.state !== 'running') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
       const attached = this.runtime.get(id);
       if (attached) this.writeToPane(attached, Buffer.from([0x03]));
+      else if (hostOf(info) === 'mux') await this.muxHost.sendKeys(id, ['C-c']);
       else await this.tmux(['send-keys', '-t', terminalName(id), 'C-c']);
     } finally {
       this.invalidateScreen(id);
@@ -547,13 +612,35 @@ export class TerminalService {
   private async pasteToTerminal(id: string, text: string, submit: boolean, transaction?: InteractionTransaction): Promise<void> {
     if (typeof text !== 'string' || text.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     if (transaction) this.assertInteractionCurrent(id, transaction);
-    // tmux `paste-buffer -p` wraps the payload in ESC[200~ … ESC[201~ without sanitizing embedded
-    // markers; strip real ESC-prefixed paste delimiters so text cannot break out of bracketed paste.
+    // Strip embedded bracketed-paste markers so text cannot break out of bracketed paste.
     const payload = text.replace(/\x1b\[20[01]~/g, '');
-    const buffer = `${terminalName(id)}-paste`;
-    let loaded = false;
     if (this.pasteBuffers.has(id)) throw this.interactionBusy();
     this.pasteBuffers.add(id);
+    const isMux = hostOf(this.store.findTerminal(id)) === 'mux';
+    if (isMux) {
+      try {
+        if (payload) {
+          if (transaction) this.beforeInteractionWrite(id, transaction);
+          await this.muxHost.paste(id, payload);
+          if (transaction) this.assertInteractionCurrent(id, transaction);
+        }
+        if (submit) {
+          if (payload) {
+            await new Promise((wait) => setTimeout(wait, 80));
+            if (transaction) this.assertInteractionCurrent(id, transaction);
+          }
+          if (transaction) this.beforeInteractionWrite(id, transaction);
+          await this.muxHost.sendKeys(id, ['Enter']);
+          if (transaction) this.assertInteractionCurrent(id, transaction);
+        }
+      } finally {
+        this.invalidateScreen(id);
+        this.pasteBuffers.delete(id);
+      }
+      return;
+    }
+    const buffer = `${terminalName(id)}-paste`;
+    let loaded = false;
     try {
       if (payload) {
         loaded = true; // A failed tmux reply can still have created the buffer.
@@ -595,7 +682,11 @@ export class TerminalService {
     try {
       const info = this.store.getTerminal(id);
       if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
-      if (keys.length) await this.tmux(['send-keys', '-t', terminalName(id), ...keys]);
+      if (keys.length) {
+        const normalized = normalizeTerminalKeys(keys);
+        if (hostOf(info) === 'mux') await this.muxHost.sendKeys(id, normalized);
+        else await this.tmux(['send-keys', '-t', terminalName(id), ...normalized]);
+      }
     } finally {
       this.invalidateScreen(id);
       this.endExternalMutation(id);
@@ -604,8 +695,10 @@ export class TerminalService {
 
   async screen(id: string, options: { fresh?: boolean; scrollback?: number } = {}): Promise<string | undefined> {
     await this.ensureRestored(id);
+    const isMux = hostOf(this.store.findTerminal(id)) === 'mux';
     const scrollback = Math.min(options.scrollback ?? 0, HISTORY_LIMIT);
     if (Number.isInteger(scrollback) && scrollback > 0) {
+      if (isMux) return this.muxHost.readText(id, 'tail', scrollback);
       return this.tmux(['capture-pane', '-p', '-S', `-${scrollback}`, '-t', terminalName(id)]).then(trimTrailingBlankLines, () => undefined);
     }
     const generation = this.screenGenerations.get(id) ?? 0;
@@ -617,7 +710,9 @@ export class TerminalService {
     }
     const read: ScreenRead = {
       generation, runtime, sequence: runtime?.sequence, startedAt: Date.now(), settled: false,
-      task: this.tmux(['capture-pane', '-p', '-t', terminalName(id)]).then(trimTrailingBlankLines, () => undefined),
+      task: isMux
+        ? this.muxHost.readText(id, 'plain_trimmed')
+        : this.tmux(['capture-pane', '-p', '-t', terminalName(id)]).then(trimTrailingBlankLines, () => undefined),
     };
     this.screenReads.set(id, read);
     const text = await read.task;
@@ -634,15 +729,19 @@ export class TerminalService {
 
   get surfaceFrameCache() { return this.inspector.surfaceFrames.registration; }
 
-  private async mutateSurface(id: string, args: string[]): Promise<void> {
+  private async runSurfaceMutation(id: string, action: () => Promise<unknown>): Promise<void> {
     this.surfaceMutations.set(id, (this.surfaceMutations.get(id) ?? 0) + 1);
-    try { await this.tmux(args); }
+    try { await action(); }
     finally {
       const remaining = this.surfaceMutations.get(id)! - 1;
       if (remaining) this.surfaceMutations.set(id, remaining);
       else this.surfaceMutations.delete(id);
       this.invalidateScreen(id);
     }
+  }
+
+  private async mutateSurface(id: string, args: string[]): Promise<void> {
+    await this.runSurfaceMutation(id, () => this.tmux(args));
   }
 
   private invalidateScreen(id: string): void {
@@ -655,7 +754,7 @@ export class TerminalService {
   tail(id: string, rows: number): Promise<{ text: string; cols: number } | undefined> { return this.inspector.tail(id, rows); }
   paneText(id: string, timeoutMs = 2000): Promise<string | undefined> { return this.inspector.paneText(id, timeoutMs); }
   reapStraySessions(minAgeMs: number, now = Date.now(), timeoutMs = 2000): Promise<string[]> { return this.inspector.reapStraySessions(minAgeMs, now, timeoutMs); }
-  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number }> }> { return this.inspector.paneProcesses(timeoutMs); }
+  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number }>; muxMissingIds?: string[] }> { return this.inspector.paneProcesses(timeoutMs); }
   viewerCount(): number { return this.streams.viewerCount(); }
   hasViewer(id: string): boolean { return this.streams.hasViewer(id); }
   inspectPane(terminalId: string, sessionId: string, options: { deadline: number; select: (argv: string[], launchMarker: string | undefined) => boolean }): Promise<PaneProcess[] | undefined> {
@@ -673,7 +772,11 @@ export class TerminalService {
     await this.ensureRestored(id);
     const info = this.store.getTerminal(id);
     if (info.state === 'exited' || sameTerminalAppearance(info.appearance, appearance)) return info;
-    if (await this.paneFeatures()) await this.tmux(appearanceCommands(id, appearance).slice(1));
+    if (hostOf(info) === 'mux') {
+      await this.muxHost.setAppearance(id, appearance);
+    } else if (await this.paneFeatures()) {
+      await this.tmux(appearanceCommands(id, appearance).slice(1));
+    }
     const updated = this.store.updateTerminal(id, { appearance });
     this.streams.emit(id, { type: 'state', terminal: updated });
     return updated;
@@ -698,19 +801,20 @@ export class TerminalService {
     if (attached) attached.snapshotGeneration += 1;
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
+      const host = hostOf(info);
       if (expectedEpoch !== undefined) {
         await this.forceStopPane(id);
-        await this.killSession(id);
+        await this.killSession(id, host, true);
       } else {
         const panePid = await this.inspector.livePanePid(id, 2000);
-        await this.killSession(id);
+        await this.killSession(id, host, false);
         if (panePid) await stopProcessGroup(panePid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
       }
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);
         clearTimeout(currentRuntime.shellTitleTimer);
-        currentRuntime.control.kill();
+        closeRuntimeTransport(currentRuntime);
       }
       const updated = this.store.updateTerminal(id, { state: 'exited', ownerId: undefined });
       this.streams.emit(id, { type: 'state', terminal: updated });
@@ -736,7 +840,7 @@ export class TerminalService {
       const info = this.store.getTerminal(id);
       const updated = this.store.updateTerminal(id, { state: 'detached', ownerId: undefined, epoch: info.epoch + 1 });
       this.streams.emit(id, { type: 'state', terminal: updated });
-      attached.control.kill();
+      closeRuntimeTransport(attached);
     }
     this.runtime.clear();
     for (const info of this.store.listTerminals()) {
@@ -749,10 +853,16 @@ export class TerminalService {
     this.snapshotTimers.clear();
     for (const timer of this.idleDetachTimers.values()) clearTimeout(timer);
     this.idleDetachTimers.clear();
-    if (this.options.ephemeral) await this.runTmux(['kill-server'], 3000).catch(() => undefined);
+    if (this.options.ephemeral) {
+      await Promise.allSettled([
+        this.runTmux(['kill-server'], 3000),
+        this.muxHost.killAllInSocketDir(),
+      ]);
+    }
   }
 
   get socket(): string { return this.socketPath; }
+  get socketDir(): string { return this.socketDirectory; }
 
   async claimServer(): Promise<void> {
     await this.runTmux(claimTmuxServerCommands(this.stateDir), 2000).catch(() => undefined);
@@ -992,6 +1102,10 @@ export class TerminalService {
   }
 
   private async hasSession(id: string): Promise<boolean> {
+    const info = this.store.findTerminal(id);
+    if (hostOf(info) === 'mux') {
+      return this.muxHost.hasSession(id);
+    }
     try {
       await this.tmux(['has-session', '-t', terminalName(id)]);
       return true;
@@ -1001,7 +1115,12 @@ export class TerminalService {
     }
   }
 
-  private async killSession(id: string): Promise<void> {
+  private async killSession(id: string, host?: 'tmux' | 'mux', force = false): Promise<void> {
+    const targetHost = host ?? hostOf(this.store.findTerminal(id));
+    if (targetHost === 'mux') {
+      await this.muxHost.kill(id, force ? 'SIGKILL' : 'SIGTERM', force ? 0 : PANE_HANGUP_GRACE_MS);
+      return;
+    }
     try { await this.tmux(['kill-session', '-t', terminalName(id)]); }
     catch (error) {
       if (tmuxTargetMissing(error)) return;
@@ -1010,7 +1129,12 @@ export class TerminalService {
   }
 
   private async forceStopPane(id: string): Promise<void> {
+    const isMux = hostOf(this.store.findTerminal(id)) === 'mux';
     const livePid = async () => {
+      if (isMux) {
+        const pid = await this.muxHost.livePanePid(id, SERVER_BUDGET.nativeStopProcessLookupMs);
+        return pid && pid > 1 ? pid : undefined;
+      }
       try {
         const [pid, dead] = (await this.runTmux(['list-panes', '-t', terminalName(id), '-F', '#{pane_pid} #{pane_dead}'],
           SERVER_BUDGET.nativeStopProcessLookupMs)).trim().split(' ');

@@ -104,6 +104,12 @@ const val TERMINAL_PROTOCOL = 3
  */
 const val TERMINAL_BINARY_PROTOCOL = 4
 
+/**
+ * Terminal socket protocol 5 (docs/RIFFET-MUX.md §5): uses the same binary framing as protocol 4,
+ * and suppresses terminal parser query replies on the client so the host is the sole responder.
+ */
+const val TERMINAL_NO_REPLIES_PROTOCOL = 5
+
 /** Leading type byte for protocol 4 binary WebSocket frames. */
 object TerminalWireFrame {
     const val OUTPUT: Byte = 0x01

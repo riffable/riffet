@@ -92,6 +92,122 @@ const GRAPHVIZ_TEXTS: ReadonlyArray<readonly [string, string]> = [
 ];
 const LICENSE_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), 'licenses');
 
+interface NativeBundledLibrary {
+  name: string;
+  version: string;
+  license: string;
+  shippedIn: string;
+  source: string;
+  licenseTexts: ReadonlyArray<readonly [label: string, text: string]>;
+}
+
+const LIBGHOSTTY_VT_MIT_TEXT = `MIT License
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+const UUCODE_MIT_TEXT = `MIT License
+
+Copyright (c) Jacob Sandlund and uucode contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+const UNICODE_3_0_TEXT = `UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2025 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.`;
+
+/** Native libraries statically linked into the bundled `riffet-mux` binary (docs/RIFFET-MUX.md §3). */
+const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
+  {
+    name: 'libghostty-vt',
+    version: '1.0.2',
+    license: 'MIT',
+    shippedIn: 'bin/mux (riffet-mux)',
+    source: 'https://github.com/ghostty-org/ghostty',
+    licenseTexts: [['LICENSE (MIT)', LIBGHOSTTY_VT_MIT_TEXT]],
+  },
+  {
+    name: 'uucode',
+    version: '0.2.0',
+    license: 'MIT AND Unicode-3.0',
+    shippedIn: 'bin/mux (riffet-mux via libghostty-vt)',
+    source: 'https://github.com/jacobsandlund/uucode',
+    licenseTexts: [
+      ['LICENSE (MIT)', UUCODE_MIT_TEXT],
+      ['Unicode-3.0 (Unicode License v3)', UNICODE_3_0_TEXT],
+    ],
+  },
+];
+
 function add(packages: Map<string, Shipped>, directory: string, output: string): Manifest {
   const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as Manifest;
   const license = licenseOf(manifest);
@@ -231,11 +347,23 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
     const text = legalText(entry);
     groups.set(text, [...groups.get(text) ?? [], entry]);
   }
+  for (const lib of NATIVE_BUNDLED_LIBRARIES) {
+    if (isProhibitedLicense(lib.license)) {
+      throw new Error(`${lib.name}@${lib.version} declares a prohibited license (${lib.license})`);
+    }
+  }
+  const nativeRows = NATIVE_BUNDLED_LIBRARIES.map(
+    lib => `| ${lib.name} | ${lib.version} | ${lib.license.replace(/\|/g, '\\|')} | ${lib.shippedIn} |`,
+  );
+  const nativeLicenseSections = NATIVE_BUNDLED_LIBRARIES.map(lib =>
+    `### ${lib.name} ${lib.version}\n\nSource: ${lib.source}\n\n${lib.licenseTexts.map(([name, text]) => fenced(name, text)).join('\n\n')}`,
+  );
   return [
     '# Third-party notices',
-    `Riffet ${runtime.version} includes the npm packages below. "Shipped in" names the directory under dist/ a package is bundled into, or ${RUNTIME} for the runtime dependencies installed next to dist/. Generated by scripts/third-party-notices.ts.`,
-    ['| Package | Version | License | Shipped in |', '| --- | --- | --- | --- |', ...shipped.map(({ manifest, outputs }) => `| ${manifest.name} | ${manifest.version} | ${(licenseName(manifest) ?? 'Not declared; see its text').replace(/\|/g, '\\|')} | ${[...outputs].sort().join(', ')} |`)].join('\n'),
+    `Riffet ${runtime.version} includes the npm packages and statically linked native libraries below. "Shipped in" names the directory under dist/ a package is bundled into, ${RUNTIME} for the runtime dependencies installed next to dist/, or bin/mux for libraries statically linked into riffet-mux. Generated by scripts/third-party-notices.ts.`,
+    ['| Package | Version | License | Shipped in |', '| --- | --- | --- | --- |', ...shipped.map(({ manifest, outputs }) => `| ${manifest.name} | ${manifest.version} | ${(licenseName(manifest) ?? 'Not declared; see its text').replace(/\|/g, '\\|')} | ${[...outputs].sort().join(', ')} |`), ...nativeRows].join('\n'),
     '## License texts',
+    ...nativeLicenseSections,
     ...[...groups].map(([text, entries]) => `### ${entries.map(label).join(', ')}\n\n${text || 'The package contains no license file; its license is the one listed above.'}`),
   ].join('\n\n') + '\n';
 }

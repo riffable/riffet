@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CapabilityReport, CommandResult } from '@contracts';
 import { AppError, TMUX_MIN_VERSION, detectTailscale, runProcess, tmuxTooOld } from '@riffet/plugin-api/kit';
 import { cursorCommand, cursorLaunchProfileOf, runCursor, type CursorLaunchProfile } from './cli-driver.js';
@@ -143,17 +145,54 @@ export async function cursorNeedsLogin(profile: CursorLaunchProfile): Promise<bo
   return !statusAuthenticated(await runCursor(profile, ['status', '--format', 'json'], { cwd: process.cwd(), timeoutMs: 7000, maxOutputBytes: 64 * 1024 }));
 }
 
+function bundledMuxCandidates(): string[] {
+  const candidates: string[] = [];
+  const platformName = `riffet-mux-${process.platform}-${process.arch}`;
+  let directory = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth++) {
+    candidates.push(path.join(directory, 'bin', 'riffet-mux'));
+    candidates.push(path.join(directory, 'bin', 'mux', platformName));
+    candidates.push(path.join(directory, 'bin', platformName));
+    candidates.push(path.join(directory, 'crates', 'riffet-mux', 'dist', platformName));
+    candidates.push(path.join(directory, 'crates', 'riffet-mux', 'target', 'release', 'riffet-mux'));
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return candidates;
+}
+
+async function probeMuxBinary(executable: string, cwd: string): Promise<boolean> {
+  const opts = { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 };
+  const sub = await runProcess(executable, ['version'], opts);
+  if (sub.code === 0) return true;
+  const flag = await runProcess(executable, ['--version'], opts);
+  return flag.code === 0;
+}
+
+async function probeMuxAvailable(cwd: string): Promise<boolean> {
+  const explicit = process.env.RIFFET_MUX?.trim();
+  if (explicit) return probeMuxBinary(explicit, cwd);
+  for (const candidate of bundledMuxCandidates()) {
+    if (!existsSync(candidate)) continue;
+    if (await probeMuxBinary(candidate, cwd)) return true;
+  }
+  return probeMuxBinary('riffet-mux', cwd);
+}
+
 /** What this machine can do for the Cursor CLI: its version, sign-in, models, and the tools around it. */
 export async function cursorCapabilityReport(profile: CursorLaunchProfile): Promise<CapabilityReport> {
   const checkedAt = new Date().toISOString();
   const warnings: string[] = [];
   const cwd = process.cwd();
-  const [version, help, status, models, tmux, tailscale] = await Promise.all([
+  const forceTmux = process.env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase() === 'tmux';
+  const [version, help, status, models, tmux, muxAvailable, tailscale] = await Promise.all([
     runCursor(profile, ['--version'], { cwd, timeoutMs: 5000, maxOutputBytes: 16 * 1024 }),
     runCursor(profile, ['--help'], { cwd, timeoutMs: 7000, maxOutputBytes: 128 * 1024 }),
     runCursor(profile, ['status', '--format', 'json'], { cwd, timeoutMs: 7000, maxOutputBytes: 64 * 1024 }),
     runCursor(profile, ['--list-models'], { cwd, timeoutMs: 7000, maxOutputBytes: 256 * 1024 }),
     runProcess('tmux', ['-V'], { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 }),
+    forceTmux ? Promise.resolve(false) : probeMuxAvailable(cwd),
     detectTailscale(cwd),
   ]);
   const cliAvailable = version.code === 0;
@@ -167,8 +206,13 @@ export async function cursorCapabilityReport(profile: CursorLaunchProfile): Prom
   if (cliAvailable && !authenticated) warnings.push(customGateway ? 'Custom Cursor provider readiness could not be determined.' : 'Cursor Agent CLI is not authenticated or its status could not be determined.');
   if (models.code !== 0 || models.timedOut) warnings.push('Available model list could not be read.');
   const tmuxOld = tmux.code === 0 && tmuxTooOld(tmux.stdout);
-  if (tmux.code !== 0) warnings.push('tmux was not found or could not be started.');
-  else if (tmuxOld) warnings.push(`${onlyOneLine(tmux.stdout)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`);
+  if (forceTmux) {
+    if (tmux.code !== 0) warnings.push('tmux was not found or could not be started.');
+    else if (tmuxOld) warnings.push(`${onlyOneLine(tmux.stdout)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`);
+  } else if (!muxAvailable) {
+    if (tmux.code !== 0) warnings.push('Neither riffet-mux nor tmux was detected on PATH (Riffet uses bundled riffet-mux when available, or tmux 3.2+ as legacy fallback).');
+    else if (tmuxOld) warnings.push(`${onlyOneLine(tmux.stdout)} is too old for legacy tmux fallback (needs tmux ${TMUX_MIN_VERSION}+ unless riffet-mux is available).`);
+  }
   return {
     cliPath: profile.executable,
     ...(cliVersion ? { cliVersion } : {}),

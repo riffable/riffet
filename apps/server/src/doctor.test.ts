@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { compatSignalChecks, satisfiesMinimum } from './doctor.js';
+import { compatSignalChecks, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
 import { readSurfaceDriftSamples } from './surface-drift.js';
@@ -135,5 +135,55 @@ describe('doctor', () => {
     // Cursor's hyphen suffix is a commit, not a prerelease.
     expect(versionAtLeast('2026.10.01-e373342', '2026.10.01')).toBe(true);
     expect(cliVersionStatus({ testedThrough: '2026.10.01' }, '2026.10.02-a1b2c3d')).toBe('untested');
+  });
+
+  it('prefers riffet-mux over tmux in Runtime checks and only fails when both are unavailable', () => {
+    const base: DoctorMachineReport = {
+      tmux: false,
+      tmuxInfo: { status: 'missing', minVersion: '3.2', installCommand: 'brew install tmux' },
+      tailscale: { present: false, message: 'not found' },
+      warnings: [],
+      checkedAt: '2026-12-10T00:00:00.000Z',
+    };
+
+    const muxActive = runtimeTerminalChecks({
+      machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0', bundled: true } },
+      affectedTmuxAgents: ['Claude Code'],
+      hasLegacyTmuxSocket: false,
+      preferredHost: 'mux',
+    });
+    expect(muxActive.find(check => check.id === 'mux')).toMatchObject({ status: 'ok', detail: '0.1.0 · bundled' });
+    expect(muxActive.find(check => check.id === 'tmux')).toMatchObject({ status: 'ok' });
+
+    const muxWithLegacySock = runtimeTerminalChecks({
+      machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0' } },
+      affectedTmuxAgents: ['Claude Code'],
+      hasLegacyTmuxSocket: true,
+      preferredHost: 'mux',
+    });
+    expect(muxWithLegacySock.find(check => check.id === 'mux')?.status).toBe('ok');
+    expect(muxWithLegacySock.find(check => check.id === 'tmux')?.status).toBe('warn');
+
+    const fallbackToTmux = runtimeTerminalChecks({
+      machine: {
+        ...base,
+        mux: false,
+        muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' },
+        tmux: true,
+        tmuxInfo: { status: 'ok', version: '3.5a', minVersion: '3.2' },
+      },
+      affectedTmuxAgents: ['Claude Code'],
+      preferredHost: 'mux',
+    });
+    expect(fallbackToTmux.find(check => check.id === 'mux')?.status).toBe('warn');
+    expect(fallbackToTmux.find(check => check.id === 'tmux')?.status).toBe('ok');
+
+    const bothMissing = runtimeTerminalChecks({
+      machine: { ...base, mux: false, muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' } },
+      affectedTmuxAgents: ['Claude Code'],
+      preferredHost: 'mux',
+    });
+    expect(bothMissing.find(check => check.id === 'mux')?.status).toBe('fail');
+    expect(bothMissing.find(check => check.id === 'tmux')?.status).toBe('fail');
   });
 });

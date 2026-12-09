@@ -38,6 +38,8 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | Inter (variable) | `Fonts/InterVariable.ttf` | 4.1 | OFL-1.1 | https://github.com/rsms/inter | `Licenses/Inter.txt` |
 | JetBrains Mono (variable) | `Fonts/JetBrainsMono-Variable.ttf` | 2.304 | OFL-1.1 | https://github.com/JetBrains/JetBrainsMono | `Licenses/JetBrainsMono.txt` |
 | Lucide icons, in `Icons.xcassets` | `lucide-react` | package.json | ISC | https://github.com/lucide-icons/lucide | `Licenses/lucide.txt` |
+| libghostty-vt (bundled in `riffet-mux`) | `libghostty-vt` | 1.0.2 | MIT | https://github.com/ghostty-org/ghostty | `server/bin/MUX-LICENSES/libghostty-vt.txt` |
+| uucode (bundled in `riffet-mux` via libghostty-vt) | `uucode` | 0.2.0 | MIT AND Unicode-3.0 | https://github.com/jacobsandlund/uucode | `server/bin/MUX-LICENSES/uucode.txt` |
 | tmux (bundled private binary) | `tmux` | Homebrew arm64 | ISC | https://github.com/tmux/tmux | `server/bin/TMUX-LICENSES/` |
 | libevent (bundled for tmux) | `libevent` | Homebrew arm64 | BSD-3-Clause | https://libevent.org/ | `server/bin/TMUX-LICENSES/` |
 | ncurses (bundled for tmux) | `ncurses` | Homebrew arm64 | MIT (X11) | https://invisible-island.net/ncurses/ | `server/bin/TMUX-LICENSES/` |

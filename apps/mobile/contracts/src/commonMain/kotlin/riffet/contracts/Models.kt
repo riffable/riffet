@@ -562,6 +562,7 @@ data class TerminalInfo(
     val cwd: String? = null,
     val foregroundCommand: String? = null,
     val paneTitle: String? = null,
+    val host: String? = null,
 )
 
 /**

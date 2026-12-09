@@ -7,7 +7,7 @@ import type { Store } from '../store.js';
 import type { TerminalService } from '../terminal/service.js';
 import { isWarmupTerminal } from '../terminal/service.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
-import type { TmuxServerProcess } from '../terminal/orphans.js';
+import type { MuxDaemonProcess, TmuxServerProcess } from '../terminal/orphans.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativeAppServerRuntime } from '../backends/types.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
@@ -37,15 +37,15 @@ export interface AgentReclaimDeps {
   memory?: (roots: ReadonlyMap<string, AgentProcessRoots>) => Promise<Map<string, number>>;
   /** `memoryPressure` when absent. */
   pressure?: () => Promise<MemoryPressure>;
-  /** Ends unreachable tmux servers of other instances; not run when absent. */
-  sweepOrphans?: () => Promise<TmuxServerProcess[]>;
+  /** Ends unreachable tmux servers and `riffet-mux` daemons of other instances; not run when absent. */
+  sweepOrphans?: () => Promise<Array<TmuxServerProcess | MuxDaemonProcess>>;
 }
 
 interface LiveAgent {
   session: Session; terminal?: TerminalInfo;
   appServer?: Pick<WorkbenchAppServer, 'address' | 'pgid'> & { lastUsedAt?: number };
   lastUsed: number; retainedBy: AgentRetention[]; rssBytes: number;
-  /** True when the live tmux server confirmed this terminal's pane no longer exists. */
+  /** True when the terminal host confirmed this terminal's pane no longer exists. */
   paneMissing?: boolean;
 }
 
@@ -169,6 +169,7 @@ export class AgentReclaimer {
     // its screen is the one witness that it is busy.
     const [drawn, panes] = await Promise.all([this.deps.terminal.paneActivity(), this.deps.terminal.paneProcesses()]);
     const panePids = new Map(panes.panes.map(pane => [pane.terminalId, pane.pid]));
+    const muxMissing = new Set(panes.muxMissingIds ?? []);
     const live: LiveAgent[] = [];
     for (const session of sessions) {
       const terminal = this.liveTerminal(session);
@@ -180,7 +181,13 @@ export class AgentReclaimer {
       if (!terminal && !appServer) continue;
       const record = this.record(session.id);
       if (this.subscribed(session, terminal, runtime)) this.touch(record, now);
-      const paneMissing = Boolean(terminal && panes.serverPid !== undefined && !panePids.has(terminal.id) && !drawn.has(terminal.id));
+      const paneMissing = Boolean(
+        terminal && (
+          terminal.host === 'mux'
+            ? muxMissing.has(terminal.id) && !panePids.has(terminal.id)
+            : panes.serverPid !== undefined && !panePids.has(terminal.id) && !drawn.has(terminal.id)
+        ),
+      );
       const screen = terminal ? (paneMissing ? 'same' : await this.observe(record, terminal.id, drawn.get(terminal.id), now)) : 'same';
       const lastUsed = Math.max(Date.parse(session.lastActivityAt ?? session.createdAt) || 0, record.lastUsedAt, terminal ? Date.parse(terminal.createdAt) || 0 : 0, appServer?.lastUsedAt ?? 0);
       live.push({ session, ...(terminal ? { terminal } : {}), ...(appServer ? { appServer } : {}), lastUsed, retainedBy: this.retention(session, terminal, screen, now, runtime), rssBytes: 0, ...(paneMissing ? { paneMissing: true } : {}) });

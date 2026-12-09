@@ -1,9 +1,12 @@
 /** Opaque RGB colours, normalized as #rrggbb. Bound to the CLI process, not a viewer's theme. */
 export interface TerminalAppearance { foreground: string; background: string; }
 export const TERMINAL_APPEARANCE_HEADER = 'x-riffet-terminal-appearance';
+export type TerminalHostKind = 'tmux' | 'mux';
 export interface TerminalInfo {
   id: string; projectId: string; sessionId?: string; title: string;
   kind: 'shell' | 'cursor' | 'native' | 'login'; state: 'running' | 'exited' | 'detached';
+  /** Backend terminal multiplexer hosting this pane. Omitted in legacy records (treated as `'tmux'`). */
+  host?: TerminalHostKind;
   persistent: boolean; ownerId?: string; epoch: number; cols: number; rows: number;
   createdAt: string; exitCode?: number;
   appearance?: TerminalAppearance;
@@ -38,7 +41,13 @@ export const TERMINAL_PROTOCOL = 3;
  * Control messages (`claim`, `release`, `resize`, `paste`, `ack`, `state`, `error`, `exit`) stay JSON.
  */
 export const TERMINAL_BINARY_PROTOCOL = 4;
-/** Leading type byte for protocol 4 binary WebSocket frames. */
+/**
+ * Terminal socket protocol 5 (docs/RIFFET-MUX.md): same binary framing as protocol 4, plus the
+ * client guarantees it does not emit automatic emulator query replies (DA/DSR/OSC color/etc.) back
+ * to the PTY, allowing the server to bypass outbound query stripping with zero filtering.
+ */
+export const TERMINAL_NO_REPLIES_PROTOCOL = 5;
+/** Leading type byte for protocol 4/5 binary WebSocket frames. */
 export const TERMINAL_WIRE_FRAME = {
   OUTPUT: 0x01,
   SNAPSHOT_RAW: 0x02,

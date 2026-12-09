@@ -6,16 +6,20 @@ verify:
 
 ## 职责
 
-Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mode 读原始字节，给每个客户端种一次完整状态再转发输出，接收输入、尺寸与外观。
+Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-mux`（每终端一个 `setsid` 进程 + `libghostty-vt`，设计见 `docs/RIFFET-MUX.md`），并保留对存量私有 tmux 服务器的兼容路由。负责创建与回收终端、经二进制 RPC 或 `tmux -C` 读原始字节、给每个查看者种一次完整状态再转发输出、接收输入/尺寸/外观，以及向 Agent 驱动提供原子物理屏幕帧。
 
 ## 入口
 
-- `service.ts#TerminalService`：所有终端操作；Agent CLI、shell 与预热终端共用。
-- `control.ts#ControlClient`：每个 tmux 会话一条 `tmux -C` 连接，命令回复与 `%output` 严格有序。
-- `seed.ts#seedCommands`：新连接的快照由 tmux 生成，客户端不回放历史，并同步 `pane_current_path`、`pane_current_command`、`pane_title`。
-- `wire.ts#encodeSnapshotFrame`：`protocol=4` 二进制帧编解码（输出、raw deflate 大快照压缩、原始输入、应用层心跳）。
+- `service.ts#TerminalService`：所有终端操作；按 `TerminalInfo.host ?? 'tmux'` 路由至 `MuxHost` 或 tmux 路径，Agent CLI、shell 与预热终端共用。
+- `mux-bin.ts#muxExecutable` / `preferredTerminalHost`：`riffet-mux` 二进制解析（经 `apps/server/src/exec.ts` worker 探测版本）与默认宿主选择。
+- `mux-client.ts#MuxSessionClient` / `mux-host.ts#MuxHost`：每终端单连接二进制帧 RPC 客户端、原生零二次解析 `MuxCellGrid` 与宿主操作实现。
+- `query-stripper.ts#QueryStripper`：仅对未升至 `protocol=5` 的旧客户端在 `stream.ts` 出口剥离白名单终端查询序列，防止与宿主 `OPT_WRITE_PTY` 形成双重应答。
+- `key-names.ts#parseTerminalKey`：强类型终端键名枚举（覆盖 `Enter`/`BTab`/`S-Tab`/`C-*`/`M-*` 等），同时兼容外部 `string[]` 接口。
+- `control.ts#ControlClient`：存量 tmux 会话的 `tmux -C` 连接，命令回复与 `%output` 严格有序。
+- `seed.ts#seedCommands`：tmux 路径的快照生成与拼装；`mux` 路径由宿主原生按屏幕/行范围只读导出并附带半序列 `continuation`。
+- `wire.ts#encodeSnapshotFrame`：`protocol=4/5` 二进制帧编解码（输出、raw deflate 大快照压缩、原始输入、应用层心跳）。
 - `shell-integration.ts#prepareShellLaunch`：zsh/bash/fish 的非侵入式 OSC 133/7 注入（脚本留在私有 `stateDir`，不改 `$HOME`）。
-- `orphans.ts#claimTmuxServerCommands`：tmux 服务器的归属标记，回收规则见 docs/guide/performance.md §3.10。
+- `orphans.ts#claimTmuxServerCommands` / `sweepOrphanMuxDaemons`：tmux 服务器与 `riffet-mux` 孤儿宿主的归属标记与回收，规则见 `docs/guide/performance.md` §3.10。
 
 ## 不变量
 
@@ -29,6 +33,10 @@ Riffet 私有 tmux 服务器上的终端：创建与回收 pane，经 control mo
 - 多个轮询方共享一次 120 ms 内的 `capture-pane`，任何写入或输出提前作废（`service.ts#SCREEN_CACHE_MS`）。要读最新画面传 `fresh`。
 - 所有外部命令走 `apps/server/src/exec.ts` 的 worker，不在主线程 `execFile`；主线程 spawn 曾造成 0.8 至 3.5 s 的事件循环阻塞，使投递证据「迟到」变成「没看到」。
 - 终端的 CLI 启动失败时，在销毁保留的 pane 前读它最后的行，用驱动的 `TerminalBehaviour` 判断，pane 已显示就绪的不算失败启动（`stream.ts#finishExit`）。
+- `mux` 路径的 `subscribe` 必须使用 `mux-client.ts` 的同步线序回调 `onWireResolve`：在 `RES_BYTES(seq = N)` 帧边界处先排空 `<= N` 输出再发送快照解除 `seeding`，不能等异步 `Promise.then` 否则紧随其后的 `EVT_OUTPUT(seq = N + 1)` 会在 `seeding` 仍为 `true` 时被静默丢弃。
+- `mux` 宿主终止子进程组（`kill`）后只进入 `dead_retention_ms` 等待态；所有显式清理路径（`MuxHost.kill`、`reapStraySessions`、`killAllInSocketDir`）必须追加 `ack_destroy` 再删 socket 与 `.sock.lock`，否则宿主会残留满 5 分钟。
+- `mux` 路径在无 viewer 暂停字节推流（`muxSubscribed === false`）时，`SurfaceFrameCache` 必须跳过基于 Node 冻结计数的缓存命中并直接采用宿主返回的权威 `outputRevision` / `quietMs`，同时 `attachMux` 事件回调必须带 `!runtime` 守卫防止握手期间早到事件污染状态。
+- `mux` 创建终端前必须清理外层继承的 `TMUX` 与 `TMUX_PANE` 环境变量；`protocol <= 4` viewer 的 `QueryStripper` 只在写入快照前 `reset()`，喂入快照后不得立即清空状态，以保留快照末尾可能跨界的半截查询序列。
 
 ## 外部行为
 

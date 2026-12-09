@@ -3,7 +3,10 @@ import { LEGACY_DEFAULT_BACKEND_ID } from '../session-identity.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { FastifyInstance } from 'fastify';
 import { AppError, requireString } from '../errors.js';
-import { TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, type TerminalClientMessage, type TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import {
+  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL,
+  type TerminalClientMessage, type TerminalServerMessage,
+} from '../../../../packages/contracts/src/index.js';
 import { revisionedList } from './params.js';
 import type { RouteDeps } from './deps.js';
 import { localRequest } from '../auth.js';
@@ -82,7 +85,10 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
       const e=error as AppError;
       if(socket.readyState===1)socket.send(JSON.stringify({type:'error',code:e.code??'TERMINAL_ERROR',message:e.message,...(requestType?{request:requestType}:{})} satisfies TerminalServerMessage));
     };
-    const protocol=Number(request.query.protocol)||1;
+    const rawProtocol=Number(request.query.protocol);
+    const protocol=Number.isInteger(rawProtocol)&&rawProtocol>=1
+      ? Math.min(rawProtocol,TERMINAL_NO_REPLIES_PROTOCOL)
+      : 1;
     const binaryProtocol=protocol>=TERMINAL_BINARY_PROTOCOL;
     let heartbeatTimer:NodeJS.Timeout|undefined;
     let heartbeatTimeout:NodeJS.Timeout|undefined;
@@ -109,12 +115,10 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
         if(event.type==='output'){socket.send(encodeOutputFrame(event.sequence,event.streamId??'',event.data));return;}
         if(event.type==='snapshot'){socket.send(encodeSnapshotFrame(event.sequence,event.cols,event.rows,event.streamId,event.data));return;}
       }
-      // Older clients only understand output frames. New clients opt into explicit replacement
-      // boundaries and geometry; the pane bytes are compatible with legacy viewers.
-      const message = protocol>=2 ? event
-        : event.type === 'snapshot' ? { type: 'output', data: event.data, sequence: event.sequence }
-        : event.type === 'exit' ? { ...event, exitCode: event.exitCode ?? -1 } : event;
-      socket.send(JSON.stringify(message));
+      const outbound=protocol===1
+        ? (event.type==='snapshot'?{type:'output',data:event.data}:event.type==='exit'?{type:'exit',exitCode:event.exitCode??-1}:event)
+        : event;
+      socket.send(JSON.stringify(outbound));
     },{protocol});
     socket.on('message',(raw,isBinary)=>{
       clearHeartbeatTimeout();

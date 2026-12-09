@@ -1,0 +1,421 @@
+--- a/include/ghostty/vt/formatter.h	2026-11-25 01:55:27
++++ b/include/ghostty/vt/formatter.h	2026-12-10 02:26:32
+@@ -402,6 +402,81 @@
+  */
+ GHOSTTY_API void ghostty_formatter_free(GhosttyFormatter formatter);
+ 
++/**
++ * Read-only screen formatting options used by riffet-mux to export a specific
++ * screen (primary or alternate) with bounded scrollback without cloning or
++ * mutating the live terminal.
++ */
++typedef struct {
++  /** Screen to format: GHOSTTY_TERMINAL_SCREEN_PRIMARY (0) or ALTERNATE (1). */
++  GhosttyTerminalScreen screen;
++  /** Maximum scrollback rows above the active area to include. */
++  size_t max_scrollback_rows;
++  /** Output format (plain, vt, html). */
++  GhosttyFormatterFormat emit;
++  /** Unwrap soft-wrapped lines. */
++  bool unwrap;
++  /** Trim trailing whitespace and trailing blank rows. */
++  bool trim;
++  /** Screen extras bitmask (GHOSTTY_FORMATTER_EXTRA_CURSOR..CHARSETS). */
++  GhosttyFormatterExtras extras;
++  /** Emit screen content cells when true. */
++  bool include_content;
++  /** Emit non-default terminal modes excluding ?2026, ?2048, ?47/?1047/?1049, ?1048, ?3. */
++  bool include_safe_modes;
++  /** Emit scrolling region (DECSTBM / DECSLRM) before screen extras. */
++  bool include_scrolling_region;
++  /** Emit keyboard modes (modifyOtherKeys) before screen extras. */
++  bool include_keyboard;
++  /** Emit pwd (OSC 7) before screen extras. */
++  bool include_pwd;
++  /** Emit non-default tabstops before content/extras. */
++  bool include_tabstops;
++  /** Position cursor and style at screen.saved_cursor (if present). */
++  bool park_saved_cursor;
++  /** When park_saved_cursor is true, also emit DECSC (ESC 7) and reset pen. */
++  bool emit_decsc;
++} RiffetGhosttyFormatScreenOpts;
++
++/**
++ * Read-only snapshot of primary/alternate screen metadata required for exact
++ * seed reconstruction.
++ */
++typedef struct {
++  /** Active alternate screen mode: 0 (primary active), 47, 1047, or 1049. */
++  uint16_t active_alt_mode;
++  size_t primary_total_rows;
++  size_t primary_scrollback_rows;
++  uint16_t primary_cursor_x;
++  uint16_t primary_cursor_y;
++  bool primary_cursor_pending_wrap;
++  bool primary_has_saved_cursor;
++  uint16_t primary_saved_x;
++  uint16_t primary_saved_y;
++  bool primary_saved_pending_wrap;
++  bool primary_saved_origin;
++  bool alt_has_saved_cursor;
++  uint16_t alt_saved_x;
++  uint16_t alt_saved_y;
++  bool alt_saved_pending_wrap;
++  bool alt_saved_origin;
++  /** Active cursor DECSCUSR code (1..6). */
++  uint8_t cursor_style_code;
++} RiffetGhosttyScreenState;
++
++/** Format a specific terminal screen read-only into a ghostty_free()-owned buffer. */
++GHOSTTY_API GhosttyResult riffet_ghostty_format_screen(
++    GhosttyTerminal terminal,
++    const RiffetGhosttyFormatScreenOpts* opts,
++    const GhosttyAllocator* allocator,
++    uint8_t** out_ptr,
++    size_t* out_len);
++
++/** Read primary/alternate screen cursor and mode metadata without mutating state. */
++GHOSTTY_API GhosttyResult riffet_ghostty_get_screen_state(
++    GhosttyTerminal terminal,
++    RiffetGhosttyScreenState* out);
++
+ /** @} */
+ 
+ #ifdef __cplusplus
+--- a/src/lib_vt.zig	2026-11-25 01:55:27
++++ b/src/lib_vt.zig	2026-12-10 02:26:31
+@@ -282,6 +282,8 @@
+         @export(&c.formatter_format_buf, .{ .name = "ghostty_formatter_format_buf" });
+         @export(&c.formatter_format_alloc, .{ .name = "ghostty_formatter_format_alloc" });
+         @export(&c.formatter_free, .{ .name = "ghostty_formatter_free" });
++        @export(&c.riffet_format_screen, .{ .name = "riffet_ghostty_format_screen" });
++        @export(&c.riffet_get_screen_state, .{ .name = "riffet_ghostty_get_screen_state" });
+         @export(&c.render_state_new, .{ .name = "ghostty_render_state_new" });
+         @export(&c.render_state_update, .{ .name = "ghostty_render_state_update" });
+         @export(&c.render_state_begin_update, .{ .name = "ghostty_render_state_begin_update" });
+--- a/src/terminal/c/main.zig	2026-11-25 01:55:27
++++ b/src/terminal/c/main.zig	2026-12-10 02:26:33
+@@ -90,6 +90,8 @@
+ pub const formatter_format_buf = formatter.format_buf;
+ pub const formatter_format_alloc = formatter.format_alloc;
+ pub const formatter_free = formatter.free;
++pub const riffet_format_screen = formatter.riffet_format_screen;
++pub const riffet_get_screen_state = formatter.riffet_get_screen_state;
+ 
+ pub const render_state_new = render.new;
+ pub const render_state_free = render.free;
+--- a/src/terminal/c/formatter.zig	2026-11-25 01:55:27
++++ b/src/terminal/c/formatter.zig	2026-12-10 02:27:25
+@@ -8,6 +8,9 @@
+ const selection_c = @import("selection.zig");
+ const ZigTerminal = @import("../Terminal.zig");
+ const formatterpkg = @import("../formatter.zig");
++const charsets = @import("../charsets.zig");
++const modespkg = @import("../modes.zig");
++const ScreenSet = @import("../ScreenSet.zig");
+ const Result = @import("result.zig").Result;
+ 
+ /// Wrapper around formatter that tracks the allocator for C API usage.
+@@ -365,6 +368,302 @@
+     const wrapper = formatter_ orelse return;
+     const alloc = wrapper.alloc;
+     alloc.destroy(wrapper);
++}
++
++pub const RiffetFormatScreenOpts = extern struct {
++    screen: ScreenSet.Key,
++    max_scrollback_rows: usize,
++    emit: Format,
++    unwrap: bool,
++    trim: bool,
++    extras: Extras,
++    include_content: bool,
++    include_safe_modes: bool,
++    include_scrolling_region: bool,
++    include_keyboard: bool,
++    include_pwd: bool,
++    include_tabstops: bool,
++    park_saved_cursor: bool,
++    emit_decsc: bool,
++};
++
++pub const RiffetScreenState = extern struct {
++    active_alt_mode: u16,
++    primary_total_rows: usize,
++    primary_scrollback_rows: usize,
++    primary_cursor_x: u16,
++    primary_cursor_y: u16,
++    primary_cursor_pending_wrap: bool,
++    primary_has_saved_cursor: bool,
++    primary_saved_x: u16,
++    primary_saved_y: u16,
++    primary_saved_pending_wrap: bool,
++    primary_saved_origin: bool,
++    alt_has_saved_cursor: bool,
++    alt_saved_x: u16,
++    alt_saved_y: u16,
++    alt_saved_pending_wrap: bool,
++    alt_saved_origin: bool,
++    cursor_style_code: u8,
++};
++
++pub fn riffet_format_screen(
++    terminal_: terminal_c.Terminal,
++    opts_: ?*const RiffetFormatScreenOpts,
++    alloc_: ?*const CAllocator,
++    out_ptr_: ?*?[*]u8,
++    out_len_: ?*usize,
++) callconv(lib.calling_conv) Result {
++    if (comptime !lib.feature(.formatter)) return .unsupported;
++    const wrapper = terminal_ orelse return .invalid_value;
++    const opts = opts_ orelse return .invalid_value;
++    const out_ptr = out_ptr_ orelse return .invalid_value;
++    const out_len = out_len_ orelse return .invalid_value;
++
++    const screen_key = lib.enumFromPtr(ScreenSet.Key, &opts.screen) orelse return .invalid_value;
++    const emit = lib.enumFromPtr(Format, &opts.emit) orelse return .invalid_value;
++
++    const t: *const ZigTerminal = wrapper.terminal;
++    const screen = t.screens.get(screen_key) orelse return .no_value;
++    const alloc = lib.alloc.default(alloc_);
++
++    var aw: std.Io.Writer.Allocating = .init(alloc);
++    defer aw.deinit();
++
++    const f_opts: formatterpkg.Options = .{
++        .emit = emit,
++        .unwrap = opts.unwrap,
++        .trim = opts.trim,
++    };
++
++    if (emit == .vt and opts.include_tabstops) {
++        var non_default = false;
++        for (0..t.cols) |col| {
++            const expected = (col >= 8 and col + 1 < t.cols and (col % 8 == 0));
++            if (t.tabstops.get(col) != expected) {
++                non_default = true;
++                break;
++            }
++        }
++        if (non_default) {
++            aw.writer.writeAll("\x1b[3g") catch return .out_of_memory;
++            for (0..t.cols) |col| {
++                if (t.tabstops.get(col)) {
++                    aw.writer.print("\x1b[{d}G\x1bH", .{col + 1}) catch return .out_of_memory;
++                }
++            }
++            aw.writer.writeAll("\x1b[H") catch return .out_of_memory;
++        }
++    }
++
++    if (opts.include_content) {
++        const active_tl = screen.pages.getTopLeft(.active);
++        const history_rows: usize = screen.pages.total_rows -| t.rows;
++        const keep_rows: usize = @min(history_rows, opts.max_scrollback_rows);
++        const tl = if (keep_rows > 0) switch (active_tl.upOverflow(keep_rows)) {
++            .offset => |p| p,
++            .overflow => |o| o.end,
++        } else active_tl;
++        const br = screen.pages.getBottomRight(.active) orelse return .no_value;
++
++        var list_formatter: formatterpkg.PageListFormatter = .init(&screen.pages, f_opts);
++        list_formatter.top_left = tl;
++        list_formatter.bottom_right = br;
++        list_formatter.format(&aw.writer) catch return .out_of_memory;
++        if (emit == .vt) {
++            aw.writer.writeAll("\x1b[0m") catch return .out_of_memory;
++        }
++    }
++
++    if (emit == .vt) {
++        if (opts.park_saved_cursor) {
++            if (screen.saved_cursor) |saved| {
++                const sx: u16 = @min(saved.x, t.cols -| 1);
++                const sy: u16 = @min(saved.y, t.rows -| 1);
++                aw.writer.print("\x1b[0m\x1b[{d};{d}H", .{ sy + 1, sx + 1 }) catch return .out_of_memory;
++                aw.writer.print("{f}", .{saved.style.formatterVt()}) catch return .out_of_memory;
++                if (saved.protected) {
++                    aw.writer.writeAll("\x1b[1\"q") catch return .out_of_memory;
++                }
++                for (std.enums.values(charsets.Slots)) |slot| {
++                    const cs = saved.charset.charsets.get(slot);
++                    if (cs != .utf8) {
++                        const inter: u8 = switch (slot) {
++                            .G0 => '(',
++                            .G1 => ')',
++                            .G2 => '*',
++                            .G3 => '+',
++                        };
++                        const fin: u8 = switch (cs) {
++                            .ascii => 'B',
++                            .british => 'A',
++                            .dec_special => '0',
++                            else => continue,
++                        };
++                        aw.writer.print("\x1b{c}{c}", .{ inter, fin }) catch return .out_of_memory;
++                    }
++                }
++                if (saved.charset.gl != .G0) {
++                    const seq: []const u8 = switch (saved.charset.gl) {
++                        .G0 => unreachable,
++                        .G1 => "\x0e",
++                        .G2 => "\x1bn",
++                        .G3 => "\x1bo",
++                    };
++                    aw.writer.writeAll(seq) catch return .out_of_memory;
++                }
++                if (saved.charset.gr != .G2) {
++                    const seq: []const u8 = switch (saved.charset.gr) {
++                        .G0 => "",
++                        .G1 => "\x1b~",
++                        .G2 => unreachable,
++                        .G3 => "\x1b|",
++                    };
++                    if (seq.len > 0) {
++                        aw.writer.writeAll(seq) catch return .out_of_memory;
++                    }
++                }
++                if (opts.emit_decsc) {
++                    aw.writer.writeAll("\x1b7\x1b[0m\x1b[0\"q\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b}") catch return .out_of_memory;
++                }
++            }
++        }
++
++        if (opts.include_safe_modes) {
++            inline for (
++                @typeInfo(modespkg.Mode).@"enum".field_names,
++                @typeInfo(modespkg.Mode).@"enum".field_values,
++            ) |field, field_value| {
++                const mode: modespkg.Mode = @fromBackingInt(field_value);
++                switch (mode) {
++                    .synchronized_output,
++                    .alt_screen_legacy,
++                    .alt_screen,
++                    .alt_screen_save_cursor_clear_enter,
++                    .save_cursor,
++                    .@"132_column",
++                    .in_band_size_reports,
++                    => {},
++                    else => {
++                        const current = t.modes.get(mode);
++                        const default_val = @field(t.modes.default, field);
++                        if (current != default_val) {
++                            const tag: modespkg.ModeTag = @bitCast(@backingInt(mode));
++                            const prefix = if (tag.ansi) "" else "?";
++                            const suffix = if (current) "h" else "l";
++                            aw.writer.print("\x1b[{s}{d}{s}", .{ prefix, tag.value, suffix }) catch return .out_of_memory;
++                        }
++                    },
++                }
++            }
++        }
++
++        if (opts.include_scrolling_region) {
++            const region = &t.scrolling_region;
++            if (region.top != 0 or region.bottom != t.rows -| 1) {
++                aw.writer.print("\x1b[{d};{d}r", .{ region.top + 1, region.bottom + 1 }) catch return .out_of_memory;
++            }
++            if (region.left != 0 or region.right != t.cols -| 1) {
++                aw.writer.print("\x1b[{d};{d}s", .{ region.left + 1, region.right + 1 }) catch return .out_of_memory;
++            }
++        }
++
++        if (opts.include_keyboard and t.flags.modify_other_keys_2) {
++            aw.writer.writeAll("\x1b[>4;2m") catch return .out_of_memory;
++        }
++
++        if (opts.include_pwd and t.pwd.items.len > 0) {
++            aw.writer.print("\x1b]7;{s}\x1b\\", .{t.pwd.items}) catch return .out_of_memory;
++        }
++
++        const screen_bits: u6 = @truncate(opts.extras >> 6);
++        const screen_extra: formatterpkg.ScreenFormatter.Extra = @bitCast(screen_bits);
++        if (screen_bits != 0) {
++            var sf: formatterpkg.ScreenFormatter = .init(screen, f_opts);
++            sf.content = .none;
++            sf.extra = screen_extra;
++            const use_origin = opts.include_safe_modes and opts.include_scrolling_region and t.modes.get(.origin);
++            if (use_origin) {
++                sf.cursor_origin = .{
++                    .x = t.scrolling_region.left,
++                    .y = t.scrolling_region.top,
++                };
++            }
++            if (opts.include_safe_modes and opts.include_scrolling_region and screen.cursor.x <= t.scrolling_region.right) {
++                sf.wrap_column = t.scrolling_region.right;
++            }
++            const wrap_column: u16 = sf.wrap_column orelse (screen.pages.cols -| 1);
++            const blank_pending_wrap_clobbers_decsc = sf.extra.cursor and
++                opts.park_saved_cursor and
++                opts.emit_decsc and
++                screen.saved_cursor != null and
++                screen.cursor.pending_wrap and
++                screen.cursor.x == wrap_column and
++                screen.cursor.page_cell.wide != .spacer_tail and
++                !screen.cursor.page_cell.hasText();
++            if (blank_pending_wrap_clobbers_decsc) {
++                const ox: u16 = if (use_origin) t.scrolling_region.left else 0;
++                const oy: u16 = if (use_origin) t.scrolling_region.top else 0;
++                aw.writer.print("\x1b[{d};{d}H", .{
++                    (screen.cursor.y -| oy) + 1,
++                    (screen.cursor.x -| ox) + 1,
++                }) catch return .out_of_memory;
++                sf.extra.cursor = false;
++            }
++            sf.format(&aw.writer) catch return .out_of_memory;
++        }
++    }
++
++    const buf = aw.toOwnedSlice() catch return .out_of_memory;
++    out_ptr.* = if (buf.len == 0) null else buf.ptr;
++    out_len.* = buf.len;
++    return .success;
++}
++
++pub fn riffet_get_screen_state(
++    terminal_: terminal_c.Terminal,
++    out_: ?*RiffetScreenState,
++) callconv(lib.calling_conv) Result {
++    const wrapper = terminal_ orelse return .invalid_value;
++    const out = out_ orelse return .invalid_value;
++    const t: *const ZigTerminal = wrapper.terminal;
++    const primary = t.screens.get(.primary) orelse return .no_value;
++    const alt = t.screens.get(.alternate);
++
++    const alt_mode: u16 = if (t.screens.active_key == .alternate) blk: {
++        if (t.modes.get(.alt_screen_save_cursor_clear_enter)) break :blk 1049;
++        if (t.modes.get(.alt_screen)) break :blk 1047;
++        if (t.modes.get(.alt_screen_legacy)) break :blk 47;
++        break :blk 1049;
++    } else 0;
++
++    const blink = t.modes.get(.cursor_blinking);
++    const cstyle: u8 = switch (t.screens.active.cursor.cursor_style) {
++        .block, .block_hollow => if (blink) 1 else 2,
++        .underline => if (blink) 3 else 4,
++        .bar => if (blink) 5 else 6,
++    };
++
++    out.* = .{
++        .active_alt_mode = alt_mode,
++        .primary_total_rows = primary.pages.total_rows,
++        .primary_scrollback_rows = primary.pages.total_rows -| t.rows,
++        .primary_cursor_x = primary.cursor.x,
++        .primary_cursor_y = primary.cursor.y,
++        .primary_cursor_pending_wrap = primary.cursor.pending_wrap,
++        .primary_has_saved_cursor = primary.saved_cursor != null,
++        .primary_saved_x = if (primary.saved_cursor) |s| s.x else 0,
++        .primary_saved_y = if (primary.saved_cursor) |s| s.y else 0,
++        .primary_saved_pending_wrap = if (primary.saved_cursor) |s| s.pending_wrap else false,
++        .primary_saved_origin = if (primary.saved_cursor) |s| s.origin else false,
++        .alt_has_saved_cursor = if (alt) |a| a.saved_cursor != null else false,
++        .alt_saved_x = if (alt) |a| (if (a.saved_cursor) |s| s.x else 0) else 0,
++        .alt_saved_y = if (alt) |a| (if (a.saved_cursor) |s| s.y else 0) else 0,
++        .alt_saved_pending_wrap = if (alt) |a| (if (a.saved_cursor) |s| s.pending_wrap else false) else false,
++        .alt_saved_origin = if (alt) |a| (if (a.saved_cursor) |s| s.origin else false) else false,
++        .cursor_style_code = cstyle,
++    };
++    return .success;
+ }
+ 
+ test "terminal_new/free" {

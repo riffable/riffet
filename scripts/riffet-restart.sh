@@ -16,7 +16,7 @@
 #
 # Waiting for idle asks the daemon what a restart would actually end
 # (GET /api/service/restartable) instead of "any session running": turns of
-# Claude, Cursor, Codex and Traex live in tmux or a detached app-server, survive
+# Claude, Cursor, Codex and Traex live in riffet-mux, tmux or a detached app-server, survive
 # the restart and are picked up again after it, so they do not block. Writes
 # still being confirmed, and turns or background tasks of Droid, Pi, DSH and chat,
 # do. While waiting the daemon is drained (POST /api/service/drain): new messages
@@ -449,10 +449,31 @@ health_ok() {
   fi
 }
 
-terminal_count() {
+mux_terminal_count() {
+  local real_state=$STATE_DIR
+  if [[ -d $STATE_DIR ]]; then
+    real_state=$(cd -- "$STATE_DIR" 2>/dev/null && pwd -P || printf '%s' "$STATE_DIR")
+  fi
+  ps -Aww -o args= 2>/dev/null | awk -v s1="$STATE_DIR" -v s2="$real_state" '
+    /(^|[[:space:]\/])riffet-mux(-[^[:space:]\/]+)?([[:space:]]|$)/ && index($0, "--terminal-id") > 0 {
+      line = $0 " "
+      if (index(line, "--state-dir " s1 " ") > 0 || index(line, "--state-dir=" s1 " ") > 0 ||
+          index(line, "--state-dir " s2 " ") > 0 || index(line, "--state-dir=" s2 " ") > 0) {
+        c++
+      }
+    }
+    END { print c + 0 }
+  '
+}
+
+tmux_terminal_count() {
   command -v tmux >/dev/null 2>&1 || { printf '0\n'; return 0; }
   [[ -S $SOCK ]] || { printf '0\n'; return 0; }
   tmux -S "$SOCK" ls 2>/dev/null | wc -l | tr -d ' '
+}
+
+terminal_count() {
+  printf '%d\n' $(( $(mux_terminal_count) + $(tmux_terminal_count) ))
 }
 
 # Sessions with a turn in flight, asked of the daemon at $1.
@@ -661,10 +682,19 @@ report_environment() {
 # Report the deployment's state. Returns non-zero only when it is unhealthy;
 # a loopback-only bind or an unclean environment is a warning, not a failure.
 report_state() {
-  local url lan busy count titles token='' healthy=0
+  local url lan busy count titles token='' healthy=0 mux_count tmux_count total_count
   read_daemon
   log "数据目录：$STATE_DIR"
-  log "持久终端：$(terminal_count) 个（存放在 ${SOCK}，重启服务不影响）"
+  mux_count=$(mux_terminal_count)
+  tmux_count=$(tmux_terminal_count)
+  total_count=$(( mux_count + tmux_count ))
+  if (( mux_count > 0 && tmux_count > 0 )); then
+    log "持久终端：${total_count} 个（riffet-mux ${mux_count} 个 + 存量 tmux ${tmux_count} 个于 ${SOCK}，重启服务不影响）"
+  elif (( tmux_count > 0 )); then
+    log "持久终端：${tmux_count} 个（存量 tmux 于 ${SOCK}，重启服务不影响）"
+  else
+    log "持久终端：${mux_count} 个（riffet-mux，重启服务不影响）"
+  fi
   if [[ -z $DAEMON_PID ]] || ! pid_alive "$DAEMON_PID"; then
     log "服务状态：已停止"
     return 1

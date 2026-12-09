@@ -62,9 +62,10 @@ sealed interface TerminalLink {
  *   [takeOver] is the explicit takeover.
  * - `resize` is only sent while this client holds the lease; the server rejects anything else.
  * - [sendInput] is the user's: without control it claims with takeover and sends what was typed
- *   once the lease arrives (the web's `pendingInputRef`). [sendReply] is the engine's answer to a
- *   query: it goes out only while this client already holds control and never claims, so a cursor
- *   position report can never take a terminal away from the Mac.
+ *   once the lease arrives (the web's `pendingInputRef`). [sendReply] receives engine-generated
+ *   responses: under protocol 5 the host answers terminal queries itself, so parser query replies
+ *   are dropped and only DECSET `?1004` focus reports (`ESC[I` / `ESC[O`) are forwarded while this
+ *   client already holds control (never claiming control).
  * - Reconnection is the same endless backoff as the native stream ([RetryPolicy]); an `exit`
  *   frame, a rejected token or [close] stops it. The WebSocket handshake hides its HTTP status, so a
  *   failed dial asks the REST endpoint whether the token still works.
@@ -77,6 +78,15 @@ sealed interface TerminalLink {
  */
 /** The colours this process last asked each conversation's pane for. */
 private val requestedAppearances = MutableStateFlow<Map<String, TerminalAppearance>>(emptyMap())
+
+/**
+ * DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports arrive through the terminal
+ * engine's reply callback on SwiftTerm and Termux. Under protocol 5 the host answers all terminal
+ * queries itself, so [TerminalConnection.sendReply] drops parser replies and forwards only these
+ * focus reports while this client holds control.
+ */
+internal fun isTerminalFocusReport(data: String): Boolean =
+    data == "\u001b[I" || data == "\u001b[O"
 
 class TerminalConnection(
     private val api: RiffetApi,
@@ -155,7 +165,10 @@ class TerminalConnection(
         commands.trySend(Command.Paste(text))
     }
 
-    /** The engine's reply to the program's query; dropped unless this client holds control. */
+    /**
+     * Engine-generated output callback; under protocol 5 parser query replies are dropped (the host
+     * answers queries itself) and only `?1004` focus reports go out while this client holds control.
+     */
     fun sendReply(data: String) {
         commands.trySend(Command.Reply(data))
     }
@@ -220,7 +233,7 @@ class TerminalConnection(
             Command.Release -> if (mine) TerminalClientMessage.Release(clientId = clientId, epoch = info.epoch) else null
             Command.Size -> sizeIfOwner()
             Command.Appearance -> { info?.let(::followAppearance); null }
-            is Command.Reply -> if (mine) TerminalClientMessage.Input(clientId = clientId, epoch = info.epoch, data = command.data) else null
+            is Command.Reply -> if (mine && isTerminalFocusReport(command.data)) TerminalClientMessage.Input(clientId = clientId, epoch = info.epoch, data = command.data) else null
             is Command.Input, is Command.Paste -> when {
                 mine -> userMessage(command, info.epoch)
                 else -> {
@@ -269,7 +282,7 @@ class TerminalConnection(
                 AppLog.log(TAG, "dial attempt=$attempt terminal=$terminalId")
                 api.terminalSocket(terminalId) {
                     _notice.value = null
-                    // Flips to true once the server sends a protocol 4 binary frame; older servers stay on JSON.
+                    // Flips to true once the server sends a protocol 4+ binary frame; older servers stay on JSON.
                     var binaryProtocol = false
                     suspend fun emit(message: TerminalClientMessage?) {
                         if (message == null) return

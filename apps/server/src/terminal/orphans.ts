@@ -24,9 +24,22 @@ export interface TmuxServerProcess {
   ownerPid?: number;
 }
 
+export interface MuxDaemonProcess {
+  pid: number;
+  /** Seconds since it started. */
+  ageSec: number;
+  socket: string;
+  stateDir?: string;
+  terminalId?: string;
+}
+
 export interface OrphanSweepOptions {
   /** The calling service's own socket: never touched. */
   ownSocket?: string;
+  /** The calling service's own socket directory (used when sweeping `riffet-mux` daemons). */
+  ownSocketDir?: string;
+  /** The calling service's own state directory: never touched. */
+  ownStateDir?: string;
   /** A server younger than this is left alone; it may be starting up for a test or a probe. */
   graceMs: number;
   /** Lists servers without ending any. */
@@ -101,6 +114,81 @@ async function serverMarkers(socket: string): Promise<{ stateDir?: string; owner
 /** Riffet tmux servers of this user, as `ps` lists them. */
 export async function listRiffetTmuxServers(): Promise<TmuxServerProcess[]> {
   return (await listRiffetTmux()).servers;
+}
+
+/**
+ * Ends unreachable `riffet-mux serve` daemons belonging to other instances.
+ * Uses the same reachability rules as `sweepOrphanTmuxServers`:
+ *  - skip daemons younger than `graceMs` or belonging to `ownSocketDir` / `ownStateDir`;
+ *  - keep daemons whose `stateDir`'s `server.lock` holder process is still alive;
+ *  - end daemons whose socket is gone, whose state directory is gone, or whose state directory
+ *    lives inside the system temp directory.
+ */
+export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions): Promise<MuxDaemonProcess[]> {
+  if (process.platform === 'win32') return [];
+  const daemons = await listRiffetMuxDaemons();
+  const temps = tempRoots();
+  const ownSocketDir = options.ownSocketDir
+    ? canonical(options.ownSocketDir)
+    : options.ownSocket
+      ? canonical(dirname(options.ownSocket))
+      : undefined;
+  const ownStateDir = options.ownStateDir ? canonical(options.ownStateDir) : undefined;
+  const ended: MuxDaemonProcess[] = [];
+
+  for (const daemon of daemons) {
+    if (!(daemon.ageSec * 1000 >= options.graceMs)) continue;
+    if (ownSocketDir && canonical(dirname(daemon.socket)) === ownSocketDir) continue;
+    if (ownStateDir && daemon.stateDir && canonical(daemon.stateDir) === ownStateDir) continue;
+    if (!muxDaemonUnreachable(daemon, temps)) continue;
+    if (!options.dryRun) {
+      try { process.kill(daemon.pid, 'SIGTERM'); }
+      catch { continue; }
+    }
+    ended.push(daemon);
+  }
+  return ended;
+}
+
+function muxDaemonUnreachable(daemon: MuxDaemonProcess, temps: readonly string[]): boolean {
+  const stateDir = daemon.stateDir ?? dirname(daemon.socket);
+  if (processExists(lockHolder(stateDir))) return false;
+  if (!existsSync(daemon.socket)) return true;
+  return !existsSync(stateDir) || inside(stateDir, temps);
+}
+
+/** Riffet `riffet-mux serve` daemons of this user, as `ps` lists them. */
+export async function listRiffetMuxDaemons(): Promise<MuxDaemonProcess[]> {
+  const daemons: MuxDaemonProcess[] = [];
+  // perf-rules: allow a one-off read of `ps`'s full command lines, not a resident buffer
+  const listed = await exec('ps', ['-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,command='], { timeout: 3000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }).catch(() => undefined);
+  if (!listed) return daemons;
+  const uid = process.getuid?.();
+  for (const line of listed.stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (!match || (uid !== undefined && Number(match[3]) !== uid)) continue;
+    const command = match[5]!;
+    if (!/(?:^|\/)riffet-mux(?:-[^\s/]+)?\s+serve\b/.test(command)) continue;
+    const socket = extractFlagValue(command, '--socket');
+    if (!socket) continue;
+    const stateDir = extractFlagValue(command, '--state-dir');
+    const terminalId = extractFlagValue(command, '--terminal-id');
+    daemons.push({
+      pid: Number(match[1]),
+      ageSec: elapsedSeconds(match[4]!),
+      socket,
+      ...(stateDir ? { stateDir } : {}),
+      ...(terminalId ? { terminalId } : {}),
+    });
+  }
+  return daemons;
+}
+
+function extractFlagValue(command: string, flag: string): string | undefined {
+  const pattern = new RegExp(`(?:^|\\s)${flag}(?:=|\\s+)(.+?)(?=\\s+--[a-zA-Z0-9-]+(?:=|\\s|$)|$)`);
+  const value = pattern.exec(command)?.[1]?.trim();
+  if (!value) return undefined;
+  return value.replace(/^['"]|['"]$/g, '');
 }
 
 /** Riffet tmux servers of this user, and the sockets a client process is attached to. */

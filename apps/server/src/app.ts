@@ -47,7 +47,7 @@ import { ClientLogs } from './clientLogs.js';
 import { ServiceMonitor } from './monitor.js';
 import { AgentReclaimer } from './native/reclaim.js';
 import { TerminalHolds } from './native/terminal-hold.js';
-import { isTempStateDir, sweepOrphanTmuxServers } from './terminal/orphans.js';
+import { isTempStateDir, sweepOrphanMuxDaemons, sweepOrphanTmuxServers } from './terminal/orphans.js';
 import { ExternalSessions } from './native/external-sessions.js';
 import { registerExternalSessionRoutes } from './routes/external-sessions.js';
 import { setAppServerOwner } from './backends/shared/codex-app-server.js';
@@ -360,7 +360,7 @@ export async function createApp(options: AppOptions = {}) {
     backendProtocols:id=>nativeBackends.catalog.consumesProtocols(id),
     serverPorts:plugins.serverPorts,
   });
-  const claudeAdapter=new ClaudeBackendAdapter({stateDir});
+  const claudeAdapter=new ClaudeBackendAdapter({stateDir,paneProcesses:()=>terminal.paneProcesses()});
   const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>session.backendId==='chat'&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
   const backendRegistry=new NativeBackendRegistry()
     .register(new CodexBackendAdapter(undefined, undefined, plugins, {stateDir}))
@@ -751,7 +751,7 @@ export async function createApp(options: AppOptions = {}) {
   // Not app.log: the daemon runs without a Fastify logger, and a stall nobody sees is the problem this reports.
   const loopHealthMonitor=startLoopHealth({warn:(fields,message)=>console.warn(`[riffet] ${message}`,fields)},options.profileStalls?join(stateDir,'diagnostics'):undefined);
   monitor.start();
-  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostTmux===false?undefined:()=>sweepOrphanTmuxServers({ownSocket:terminal.socket,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000})});
+  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostTmux===false?undefined:async()=>[...await sweepOrphanTmuxServers({ownSocket:terminal.socket,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000}),...await sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000})]});
   reclaimer.start();
   reclaimerRef=reclaimer;
   // Made before anyone can ask for it, so a phone opening the list sees it at once. A failure costs quick chat, not the server.
