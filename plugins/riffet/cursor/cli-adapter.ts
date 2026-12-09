@@ -155,13 +155,30 @@ function matchesCursorRows(rows: readonly string[], text: string): boolean {
   return false;
 }
 
+function canPrecedingWhitespaceMakeBlankRows(expected: string, offset: number, count: number): boolean {
+  let pos = offset - 1;
+  let newlines = 0;
+  let hasSpace = false;
+  while (pos >= 0 && (expected[pos] === ' ' || expected[pos] === '\n')) {
+    if (expected[pos] === '\n') newlines += 1;
+    else hasSpace = true;
+    pos -= 1;
+  }
+  const blankNewlines = pos < 0 ? newlines : Math.max(0, newlines - 1);
+  return blankNewlines + (hasSpace ? 1 : 0) >= count;
+}
+
 function matchesScrolledTail(bar: readonly string[], visible: readonly string[], expected: string): boolean {
   if (bar.length !== 6) return false;
   const normalized = expected.split('\n').map(line => line.trimEnd());
   if (normalized.length > bar.length && normalized.slice(-bar.length).join('\n') === visible.join('\n')) return true;
-  if (visible[0] && visible.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
-    for (let offset = expected.indexOf(visible[0], 1); offset >= 0; offset = expected.indexOf(visible[0], offset + 1)) {
-      if (matchesCursorRows(visible, expected.slice(offset).trimEnd())) return true;
+  const leadingEmpty = visible.findIndex(line => line.length > 0);
+  if (leadingEmpty < 0) return false;
+  const tail = leadingEmpty > 0 ? visible.slice(leadingEmpty) : visible;
+  if (tail[0] && tail.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
+    for (let offset = expected.indexOf(tail[0], 1); offset >= 0; offset = expected.indexOf(tail[0], offset + 1)) {
+      if (leadingEmpty > 0 && !canPrecedingWhitespaceMakeBlankRows(expected, offset, leadingEmpty)) continue;
+      if (matchesCursorRows(tail, expected.slice(offset).trimEnd())) return true;
     }
   }
   return false;

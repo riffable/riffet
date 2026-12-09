@@ -32,7 +32,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 外部行为
 
-- `2026.12.02-5c6ebdc` 的正文按折叠行数、完整草稿或六行可视区中的匹配后缀核对，可视区里的空白行也参与核对。`assets/live-tap.cjs` 在交给 CLI 前合并同一次 bracketed paste 的 TTY 分段，保留完整 UTF-8 字符。CLI 将 Tab 展开成两个空格，粘贴核对仍须匹配整段草稿或完整可视尾部。此外 CLI 的 `use-text-input` 会把不带 ESC 的裸 `[200~` / `[201~` 也当成 bracketed paste 边界，遇到正文含该字面量时，`cli-adapter.ts#splitCursorPasteChunks` 在 `[` 后分段、`native/input-delivery.ts#writePrompt` 逐段等待输入框回显后再贴下一段，`native/steer-surface.ts#cursorSteerTextReadable` 拒走终端 steer 回退常规投递，保证原文无损送达。
+- `2026.12.02-5c6ebdc` 的正文按折叠行数、完整草稿或六行可视区中的匹配后缀核对，可视区里的空白行（包括因窄屏空格折行或空行滚至首行形成的空白 `→` 行，须校验其前方确实存在对应空格或连续换行）也参与核对。`assets/live-tap.cjs` 在交给 CLI 前合并同一次 bracketed paste 的 TTY 分段，保留完整 UTF-8 字符。CLI 将 Tab 展开成两个空格，粘贴核对仍须匹配整段草稿或完整可视尾部。此外 CLI 的 `use-text-input` 会把不带 ESC 的裸 `[200~` / `[201~` 也当成 bracketed paste 边界，遇到正文含该字面量时，`cli-adapter.ts#splitCursorPasteChunks` 在 `[` 后分段、`native/input-delivery.ts#writePrompt` 逐段等待输入框回显后再贴下一段，`native/steer-surface.ts#cursorSteerTextReadable` 拒走终端 steer 回退常规投递，保证原文无损送达。
 - `/clear` 的命令菜单会把带参数提示的候选项放在选中行下方。输入核对用草稿行和选中项定位菜单，然后核对草稿全文。
 - 读取 Cursor 本地 `store.db` / `-wal` 与 CLI 终端输出，按 `AgentLaneWriter` 契约写入时间线日志。
 - 发消息前用当前聊天和终端租约的 `TerminalSurfaceFrame` 判断能否发送。已确认的空输入栏返回 `null`。已连接的终端画面未知时暂缓投递，持续 8 秒后提示打开终端。识别恢复后自动唤醒队列。
