@@ -15,7 +15,7 @@ co-change:
   - when: ingest.ts#TranscriptSource
     with:
       - packages/plugin-api/src/agent.ts#AgentTranscriptSource
-      - apps/server/src/backends/plugin-backend.ts#PluginLaneSource
+      - apps/server/src/backends/plugin-transcript.ts#PluginLaneSource
     reason: 核心与插件共用转写源接口（含 settleTurnEnd / transaction / ended），增改字段须同步三处
 ---
 

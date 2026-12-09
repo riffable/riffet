@@ -253,7 +253,7 @@ struct ConversationView: View {
            let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id))) {
             let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
             let canOpenSettings = (required.target == "settings" || required.target == "provider")
-                && workbench.serverOf(current.id).isEmpty && AgentID.builtin(current.agentID).map(managementBackends.contains) == true
+                && workbench.serverOf(current.id).isEmpty && AgentID.builtin(current.agentID).map(availableManagementBackends(workbench).contains) == true
             let queued = workbench.status?.phase == .attention
                 && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
             let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: canOpenTerminal || canOpenSettings, hasQueuedMessages: queued)

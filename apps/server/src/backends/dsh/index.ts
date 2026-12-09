@@ -7,7 +7,7 @@ import type {
   NativeInteractionResult, NativeStatus,
   Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { hasCompletedLaterRun } from '../shared/input-release.js';
+import { hasCompletedLaterRun } from '../input-release.js';
 import { AppError } from '../../errors.js';
 import { readDshShare } from './share-read.js';
 import { DshTranscriptSource } from './journal-source.js';

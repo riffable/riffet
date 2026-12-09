@@ -189,10 +189,13 @@ internal fun BackendSettingsPage(
     val state by controller.state.collectAsState()
     val title = stringResource(if (agentSettings) Res.string.settings_agent_settings else Res.string.settings_model_providers)
     LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
-    // The values in the rows: each Agent's providers, read once when the directory opens.
-    LaunchedEffect(controller) { backendOrder.forEach { if (controller.state.value.profileLists[it] == null) controller.loadProfiles(it) } }
-    // Plugins' Agents, after the built-in ones, as the server lists them.
     val rosterState = riffet.ui.agents.rememberAgentRosterState()
+    val managedBackends = backendOrder.filter { it != NativeBackendId.DROID || rosterState.roster.entry("droid") != null }
+    // The values in the rows: each Agent's providers, read once when its row becomes available.
+    LaunchedEffect(controller, managedBackends) {
+        managedBackends.forEach { if (controller.state.value.profileLists[it] == null) controller.loadProfiles(it) }
+    }
+    // Namespaced plugin Agents follow the standard Agent IDs.
     val pluginAgents = rosterState.roster.entries.filter { it.isPlugin }
     val pluginServer = riffet.ui.agents.rememberPluginServer()
     val directory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsState()
@@ -207,18 +210,18 @@ internal fun BackendSettingsPage(
     val setDefaultMessage = stringResource(Res.string.settings_set_as_default_done)
     val tablet = LocalTabletSettingsDismiss.current != null
     SettingsPage(title, onBack, refreshing = !tablet && state.profilesLoading.values.any { it },
-        onRefresh = { backendOrder.forEach { controller.loadProfiles(it) } }) {
+        onRefresh = { managedBackends.forEach { controller.loadProfiles(it) } }) {
         ControllerMessages(controller)
         if (agentSettings) SettingsGroup("") {
-            val current = settings.defaultAgent ?: riffet.contracts.AgentIds.wire(backendOrder.first())
-            val choices = backendOrder.map { riffet.contracts.AgentIds.wire(it) to backendLabel(it) } +
+            val current = settings.defaultAgent ?: riffet.contracts.AgentIds.wire(managedBackends.first())
+            val choices = managedBackends.map { riffet.contracts.AgentIds.wire(it) to backendLabel(it) } +
                 pluginAgents.filter { it.available || it.id == current }.map { it.id to it.label }
             SettingsChoiceRow(stringResource(Res.string.settings_default_agent), choices, current, enabled = !state.saving) { next ->
                 controller.saveSettings(riffet.shared.defaultAgentUpdate(next), setDefaultMessage)
             }
         }
         SettingsGroup(if (agentSettings) "Agent" else "") {
-            backendOrder.forEach { backend ->
+            managedBackends.forEach { backend ->
                 val profiles = state.profileLists[backend]
                 val value = when {
                     profiles == null -> null

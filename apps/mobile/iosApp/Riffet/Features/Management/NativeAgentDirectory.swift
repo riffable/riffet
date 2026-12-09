@@ -25,7 +25,7 @@ struct NativeAgentDirectory: View {
                 }
             }
             Section {
-                ForEach(managementBackends, id: \.self) { backend in
+                ForEach(availableManagementBackends(workbench), id: \.self) { backend in
                     NavigationLink { NativeProvidersView(workbench: workbench, backend: backend, agentSettings: agentSettings) } label: {
                         AgentDirectoryLabel(agent: wireID(backend), title: managementBackendName(backend, workbench), value: value(backend))
                     }
@@ -48,7 +48,7 @@ struct NativeAgentDirectory: View {
         }
         .navigationTitle(agentSettings ? String(localized: "Agent", bundle: .riffet) : String(localized: "模型提供商", bundle: .riffet))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task(id: availableManagementBackends(workbench)) { await load() }
         .refreshable { await load() }
     }
 
@@ -72,7 +72,7 @@ struct NativeAgentDirectory: View {
     private func load() async {
         guard let api = workbench.api else { return }
         var failure: String?
-        for backend in managementBackends where backend != .cursor {
+        for backend in availableManagementBackends(workbench) where backend != .cursor {
             do {
                 let result = try await api.backendProfiles(backendId: backend)
                 profiles[backend] = result.profiles

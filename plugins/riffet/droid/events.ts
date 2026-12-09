@@ -1,6 +1,5 @@
-import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
-import { activityId, activityTitle, clipDetail } from '../../journal/activity.js';
-import { toolImageContent } from '../shared/tool-images.js';
+import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
+import { activityId, activityTitle, clipDetail, toolImageContent } from '@riffet/plugin-api/kit';
 
 /** Diffs are shown inline, so a pathological edit is clipped rather than shipped whole. */
 const EDIT_LIMIT = 256 * 1024;

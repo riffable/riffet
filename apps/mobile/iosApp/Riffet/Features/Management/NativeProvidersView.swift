@@ -39,7 +39,7 @@ struct NativeProvidersView: View {
     /// no page of its own falls back to the default Agent's.
     init(workbench: Workbench, agentSettings: Bool = false, initialBackend: NativeBackendId?) {
         let preferred = initialBackend ?? workbench.settings?.defaultBackendId
-        self.init(workbench: workbench, backend: preferred.flatMap { managementBackends.contains($0) ? $0 : nil } ?? .cursor, agentSettings: agentSettings)
+        self.init(workbench: workbench, backend: preferred.flatMap { availableManagementBackends(workbench).contains($0) ? $0 : nil } ?? .cursor, agentSettings: agentSettings)
     }
     private var currentCapabilities: NativeBackendCapabilities? { capabilities?.backendId == backend ? capabilities : nil }
     private var currentProfiles: [NativeBackendProfileSettings] { profiles.filter { $0.backendId == backend } }

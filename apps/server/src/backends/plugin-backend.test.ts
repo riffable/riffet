@@ -645,4 +645,70 @@ describe('an Agent backend from a plugin', () => {
     stop();
     expect(disposed).toBe(true);
   });
+
+  it('keeps tracked state when terminateRuntime fails and isolates runIdOfMessage / hasCompletedLater by session', async () => {
+    let failTerminate = true;
+    let capturedHost: AgentHost | undefined;
+    const backend = {
+      id: 'test.agent',
+      label: 'Memory agent',
+      observe: (host: AgentHost) => {
+        capturedHost = host;
+        host.emit('s-1', { type: 'status', status: { phase: 'busy' } });
+        return () => undefined;
+      },
+      terminateRuntime: async () => {
+        if (failTerminate) throw new Error('kill failed');
+      },
+    } as unknown as AgentBackend;
+
+    const driver = new PluginBackendDriver(backend, 'test.agent');
+    const session = { id: 's-1', projectId: 'p-1', kind: 'native', backendId: 'test.agent', mode: 'agent', state: 'running', nativeSessionId: 'ns-1' };
+    const foreign = { id: 's-other', projectId: 'p-1', kind: 'native', backendId: 'claude', mode: 'agent', state: 'idle', nativeSessionId: 'ns-2' };
+    const project = { id: 'p-1', name: 'Repo', cwd: '/repo', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    const profile = { id: 'default', backendId: 'test.agent', name: 'Memory', isDefault: true, config: {} };
+    const r1 = {
+      id: 'r-1', sessionId: 's-1', commandId: 'c-1', state: 'running', createdAt: '2026-01-01T00:00:00.000Z',
+      native: { backendId: 'test.agent', nativeSessionId: 'ns-1', timings: { dispatchAt: 1_000 } },
+    } as unknown as Run;
+    const r2 = {
+      id: 'r-2', sessionId: 's-1', commandId: 'c-2', state: 'completed', createdAt: '2026-01-01T00:00:02.000Z',
+      native: { backendId: 'test.agent', nativeSessionId: 'ns-1', timings: { dispatchAt: 2_000 } },
+    } as unknown as Run;
+    const rForeign = {
+      id: 'r-other', sessionId: 's-other', commandId: 'c-other', state: 'running', createdAt: '2026-01-01T00:00:00.000Z',
+      native: { backendId: 'claude', nativeSessionId: 'ns-2', timings: { dispatchAt: 1_000 } },
+    } as unknown as Run;
+    const host = {
+      getSession: (id: string) => (id === 's-1' ? session : foreign),
+      getProject: () => project,
+      emit: () => undefined,
+      findRunIdByNativeMessage: (id: string, msgId: string) => (id === 's-1' && msgId === 'msg-1' ? 'r-1' : 'r-other'),
+      getRun: (id: string) => (id === 'r-1' ? r1 : id === 'r-2' ? r2 : rForeign),
+      listRuns: (id: string) => (id === 's-1' ? [r1, r2] : [rForeign]),
+      terminal: {},
+      withSessionLock: <T>(_id: string, operation: () => Promise<T>) => operation(),
+    } as unknown as NativeBackendHost;
+
+    const unsubscribe = driver.subscribe(host, session as never, profile as never, () => undefined);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'busy' });
+
+    // Cross-session isolation for view.runIdOfMessage and runs.hasCompletedLater.
+    expect(capturedHost!.view.runIdOfMessage?.('s-1', 'msg-1')).toBe('r-1');
+    expect(capturedHost!.view.runIdOfMessage?.('s-other', 'msg-1')).toBeUndefined();
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-1', 'r-1')).resolves.toBe(true);
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-1', 'r-other')).resolves.toBe(false);
+    await expect(capturedHost!.runs.hasCompletedLater?.('s-other', 'r-other')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+
+    // Failed terminateRuntime must preserve tracked driver status; successful terminateRuntime clears it.
+    await expect(driver.terminateRuntime!(host, session as never)).rejects.toThrow('kill failed');
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'busy' });
+
+    failTerminate = false;
+    await driver.terminateRuntime!(host, session as never);
+    expect(driver.status(host, session as never, profile as never)).toEqual({ phase: 'offline' });
+    unsubscribe();
+  });
 });

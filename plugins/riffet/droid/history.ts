@@ -2,11 +2,12 @@ import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
-import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
-import { projectTranscript, type Projection } from '../shared/context-transcript.js';
+import type { NativeWorkbenchEvent } from '@contracts';
+import {
+  AppError, captureTranscriptFile, projectTranscript, transcriptChunks, transcriptLines,
+  type Projection, type TranscriptFileStamp, type TranscriptLine,
+} from '@riffet/plugin-api/kit';
+import { SERVER_BUDGET } from '@contracts';
 import { droidSubagentReport, isDroidPrompt, isHiddenMessage, messageFromJsonl, projectDroidMessage, projectDroidTurnEnd, type DroidMessage, type DroidProjectionOptions } from './events.js';
 
 const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

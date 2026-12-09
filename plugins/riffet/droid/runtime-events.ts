@@ -1,10 +1,10 @@
+import type { AgentHost, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { dirname, join } from 'node:path';
-import type { NativeContext, NativeInteraction, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
-import { activityId } from '../../journal/activity.js';
-import { agentTitlePatch, firstHumanMessage, firstMessageTitlePatch } from '../../session-title.js';
-import { nativeModelEffort, parseNativeModelSelection } from '../shared/model-selection.js';
-import type { NativeBackendHost } from '../types.js';
+import type { NativeContext, NativeInteraction, NativeWorkbenchEvent } from '@contracts';
+import {
+  activityId, agentTitlePatch, AppError, firstHumanMessage, firstMessageTitlePatch, nativeModelEffort,
+  parseNativeModelSelection,
+} from '@riffet/plugin-api/kit';
 import {
   droidBackgroundActivity, droidBackgroundEnd, droidFireAndForgetResult, droidProviderNotice, droidToolResultEvent,
   droidUserEventId, isHiddenMessage, messageFromProtocol, projectDroidMessage, type DroidAttachmentInfo,
@@ -20,7 +20,7 @@ import {
 } from './runtime-shared.js';
 
 export interface DroidEventHost {
-  readonly host: NativeBackendHost;
+  readonly host: AgentHost;
   emitStatus(state: DroidConversation): void;
   stop(state: DroidConversation, proc: DroidProcess): Promise<void>;
   scheduleIdleStop(state: DroidConversation): void;
@@ -71,10 +71,10 @@ function noteSeq(state: DroidConversation, seq: number | undefined): void {
   state.lastSeq = seq;
 }
 
-function patchSession(host: NativeBackendHost, state: DroidConversation, patch: Partial<Session> | undefined): void {
-  if (!patch || !Object.keys(patch).length) return;
-  state.session = host.updateSession(state.workbenchSessionId, patch);
-  notify(state, { type: 'session', session: state.session });
+function patchSession(host: AgentHost, state: DroidConversation, patch: Partial<AgentSessionView> | undefined, bump = false): void {
+  if (state.disposed || !patch || !Object.keys(patch).length) return;
+  // The host commits before returning the promise so the next notification reads the updated record.
+  void host.updateSession(state.workbenchSessionId, patch, { bump }).then(() => notify(state, { type: 'session' })).catch(() => undefined);
 }
 
 /** Droid's `compacting_conversation` working state is the only signal of context compaction; it carries no token counts. */
@@ -129,7 +129,7 @@ function watchBackground(state: DroidConversation): void {
 }
 
 export function handleDroidNotification(eventHost: DroidEventHost, state: DroidConversation, proc: DroidProcess, notification: Record<string, unknown>): void {
-  if (state.proc !== proc) return;
+  if (state.disposed || state.proc !== proc) return;
   switch (notification.type) {
     case 'droid_working_state_changed': {
       const previous = state.working;
@@ -172,7 +172,7 @@ export function handleDroidNotification(eventHost: DroidEventHost, state: DroidC
     }
     case 'session_title_updated':
       if (notification.updateType === 'llm_generated') {
-        patchSession(eventHost.host, state, agentTitlePatch(eventHost.host.getSession(state.workbenchSessionId), str(notification.title), state.firstMessage));
+        patchSession(eventHost.host, state, agentTitlePatch(eventHost.host.view.session(state.workbenchSessionId) ?? state.session, str(notification.title), state.firstMessage));
       }
       return;
     case 'settings_updated': {
@@ -236,7 +236,7 @@ function handleMessage(eventHost: DroidEventHost, state: DroidConversation, noti
     const text = firstHumanMessage(events);
     if (text) {
       state.firstMessage ??= text;
-      patchSession(host, state, firstMessageTitlePatch(host.getSession(state.workbenchSessionId), text));
+      patchSession(host, state, firstMessageTitlePatch(host.view.session(state.workbenchSessionId) ?? state.session, text));
     }
     if (events.length) wake(state);
     return;
@@ -252,7 +252,7 @@ function handleMessage(eventHost: DroidEventHost, state: DroidConversation, noti
   wake(state);
 }
 
-function handleDelta(host: NativeBackendHost, state: DroidConversation, notification: Record<string, unknown>): void {
+function handleDelta(host: AgentHost, state: DroidConversation, notification: Record<string, unknown>): void {
   const messageId = str(notification.messageId);
   const delta = str(notification.textDelta);
   if (!messageId || !delta) return;
@@ -351,7 +351,7 @@ function handleTurnEnd(eventHost: DroidEventHost, state: DroidConversation, noti
         if (change) await eventHost.applySettings(state, proc, change, deferred);
       }
       if (state.deferred === deferred) state.deferred = undefined;
-    }).catch(error => { state.failure = errorMessage(error); eventHost.emitStatus(state); });
+    }, { detached: true }).catch(error => { state.failure = errorMessage(error); eventHost.emitStatus(state); });
   }
   eventHost.emitStatus(state);
   void refreshDroidContext(state);
@@ -366,8 +366,8 @@ function adoptReportedSettings(eventHost: DroidEventHost, state: DroidConversati
   // The CLI still reports the settings of its in-flight turn after a picker change was saved.
   // Keep that observation for the eventual diff, without undoing the deferred desired settings.
   if (state.configuring > 0 || state.deferred) return;
-  const session = eventHost.host.getSession(state.workbenchSessionId);
-  const patch: Partial<Session> = {};
+  const session = eventHost.host.view.session(state.workbenchSessionId) ?? state.session;
+  const patch: Partial<AgentSessionView> = {};
   if (reported.autonomyLevel && reported.autonomyLevel !== droidAutonomy(session.approval)) patch.approval = reported.autonomyLevel;
   if (reported.interactionMode) {
     const mode = reported.interactionMode === 'spec' ? 'spec' : 'agent';
@@ -381,8 +381,7 @@ function adoptReportedSettings(eventHost: DroidEventHost, state: DroidConversati
     if (next !== session.model) patch.model = next;
   }
   if (!Object.keys(patch).length) return;
-  state.session = eventHost.host.bumpConfig(state.workbenchSessionId, patch);
-  notify(state, { type: 'session', session: state.session });
+  patchSession(eventHost.host, state, patch, true);
   eventHost.emitStatus(state);
 }
 
@@ -526,7 +525,7 @@ async function syncSubagent(eventHost: DroidEventHost | undefined, state: DroidC
 }
 
 /** Droid reports what a turn's subagents spent only in total, at the end of the turn. */
-function recordChildUsage(host: NativeBackendHost, state: DroidConversation, turnId: string | undefined, notification: Record<string, unknown>): void {
+function recordChildUsage(host: AgentHost, state: DroidConversation, turnId: string | undefined, notification: Record<string, unknown>): void {
   const usage = record(notification.childTokenUsage);
   const outputTokens = finite(usage?.outputTokens);
   if (!turnId || !usage || !outputTokens) return;

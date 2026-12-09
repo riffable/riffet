@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Factory Droid is now a built-in plugin that starts disabled. Enable Droid in Plugins to run sessions. Saved conversation history remains readable.
 - On iPhone, tapping or holding voice input for the first time no longer keeps the bar loading or makes the app stop responding after granting microphone permission, and voice input errors stay visible with Retry and Discard after you lift your finger.
 - Agent calls now disclose the 24,000-character per-answer delivery ceiling to both the caller and callee upfront, and provide `agent_read` so callers can page through truncated answers instead of asking the called Agent again.
 - Idle Antigravity conversations no longer jump into In Progress and show loading when a background system process check times out under load.

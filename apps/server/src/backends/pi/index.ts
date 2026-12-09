@@ -8,7 +8,7 @@ import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
   NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { hasCompletedLaterRun } from '../shared/input-release.js';
+import { hasCompletedLaterRun } from '../input-release.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import type { UsageEntry, UsageTranscript } from '../../stats/types.js';

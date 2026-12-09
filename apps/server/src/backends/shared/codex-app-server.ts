@@ -8,6 +8,9 @@ import { promisify } from 'node:util';
 import WebSocket from 'ws';
 import { parsePsCommandLine } from '../../terminal/ps-argv.js';
 import { SERVER_VERSION } from '../../version.js';
+import { stopProcessGroup, waitForProcessGroupExit } from './child-process.js';
+
+export { stopProcessGroup } from './child-process.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -526,45 +529,6 @@ async function stopProcess(child: ChildProcess): Promise<void> {
   catch {
     child.kill('SIGKILL');
     await waitForExit(child, 2_000);
-  }
-}
-
-/** [graceMs] first waits for a group already told to stop (a hang-up, say) to exit on its own. */
-export async function stopProcessGroup(pid: number, graceMs = 0): Promise<void> {
-  if (graceMs > 0 && await waitForProcessGroupExit(pid, graceMs)) return;
-  signalProcessGroup(pid, 'SIGTERM');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  signalProcessGroup(pid, 'SIGKILL');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  throw new Error(`Process group ${pid} did not exit after SIGKILL`);
-}
-
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
-  try { process.kill(-pid, signal); }
-  catch (error) {
-    if (isErrnoException(error) && error.code === 'ESRCH') return;
-    throw error;
-  }
-}
-
-async function waitForProcessGroupExit(pid: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (processGroupExists(pid)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return false;
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(25, remaining)));
-  }
-  return true;
-}
-
-function processGroupExists(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    if (isErrnoException(error) && error.code === 'ESRCH') return false;
-    if (isErrnoException(error) && error.code === 'EPERM') return true;
-    throw error;
   }
 }
 

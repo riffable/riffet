@@ -1,7 +1,5 @@
-import type { NativeControlMessage } from '../types.js';
-import type { NativeBackendHost } from '../types.js';
-import { estimateTokens } from '../../metrics/tokens.js';
-import { measuredWindow, runTracker, type RunMetricsTracker } from '../../metrics/turn-metrics.js';
+import type { AgentControlMessage, AgentHost } from '@riffet/plugin-api/experimental/agent';
+import { estimateTokens, measuredWindow, runTracker, type RunMetricsTracker } from '@riffet/plugin-api/kit';
 
 /** One streamed Droid assistant message, measured from its first delta to its last or request start. */
 export interface DroidStep {
@@ -47,21 +45,21 @@ export function droidStepWindow(step: DroidStep, outputTokens?: number, now = Da
 }
 
 function metricsFor(
-  host: Pick<NativeBackendHost, 'saveRunMetrics'>,
-  emit: (message: NativeControlMessage) => void,
+  host: Pick<AgentHost, 'stats'>,
+  emit: (message: AgentControlMessage) => void,
   state: DroidMeterState,
   runId: string | undefined,
   key: string,
 ): RunMetricsTracker {
   return runTracker(state.metrics, runId ?? key, { runId }, {
     emit,
-    save: (id, run) => host.saveRunMetrics(id, run),
+    save: (id, run) => host.stats.saveRunMetrics(id, run),
   });
 }
 
 export function publishDroidStep(
-  host: Pick<NativeBackendHost, 'saveRunMetrics'>,
-  emit: (message: NativeControlMessage) => void,
+  host: Pick<AgentHost, 'stats'>,
+  emit: (message: AgentControlMessage) => void,
   state: DroidMeterState,
   messageId: string,
   step: DroidStep,
@@ -83,8 +81,8 @@ export function publishDroidStep(
 
 /** Publishes a finished Droid assistant message once, with the count Droid reported just before committing it. */
 export function settleDroidStep(
-  host: Pick<NativeBackendHost, 'saveRunMetrics' | 'stats'>,
-  emit: (message: NativeControlMessage) => void,
+  host: Pick<AgentHost, 'stats'>,
+  emit: (message: AgentControlMessage) => void,
   state: DroidMeterState,
   messageId: string,
   useCallUsage = true,

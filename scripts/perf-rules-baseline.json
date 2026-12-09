@@ -31,9 +31,6 @@
     "apps/server/src/backends/codex/config.ts": 1,
     "apps/server/src/backends/codex/external.ts": 1,
     "apps/server/src/backends/codex/item-spans.ts": 1,
-    "apps/server/src/backends/droid/history.ts": 1,
-    "apps/server/src/backends/droid/rpc.ts": 1,
-    "apps/server/src/backends/droid/transcript.ts": 1,
     "apps/server/src/backends/dsh/bridge-runtime/index.mjs": 1,
     "apps/server/src/backends/dsh/index.ts": 1,
     "apps/server/src/backends/dsh/rpc.ts": 1,
@@ -87,7 +84,10 @@
     "plugins/riffet/cursor/config.ts": 1,
     "plugins/riffet/cursor/native/chat-store.ts": 1,
     "plugins/riffet/cursor/native/open-stores.ts": 1,
-    "plugins/riffet/cursor/native/transcript.ts": 1
+    "plugins/riffet/cursor/native/transcript.ts": 1,
+    "plugins/riffet/droid/history.ts": 1,
+    "plugins/riffet/droid/rpc.ts": 1,
+    "plugins/riffet/droid/transcript.ts": 1
   },
   "moduleCollection": {
     "apps/server/src/appearance/index.ts": 1,
@@ -99,7 +99,6 @@
     "apps/server/src/backends/codex/item-spans.ts": 1,
     "apps/server/src/backends/codex/observation.ts": 2,
     "apps/server/src/backends/codex/rollout-usage.ts": 1,
-    "apps/server/src/backends/droid/history.ts": 2,
     "apps/server/src/backends/pi/history.ts": 2,
     "apps/server/src/backends/pi/models.ts": 1,
     "apps/server/src/backends/shared/workspace-observer.ts": 1,
@@ -134,7 +133,8 @@
     "packages/plugin-api/src/kit/config-documents.ts": 1,
     "plugins/riffet/antigravity/config.ts": 1,
     "plugins/riffet/cursor/backend/launch-plugin.ts": 1,
-    "plugins/riffet/channel-feishu/openapi.ts": 2
+    "plugins/riffet/channel-feishu/openapi.ts": 2,
+    "plugins/riffet/droid/history.ts": 2
   },
   "staticDictionary": {
     "apps/macos/Riffet/App/SidebarViewPrefs.swift": 1,

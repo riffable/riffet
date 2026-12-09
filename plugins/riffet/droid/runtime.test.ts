@@ -2,9 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
-import type { NativeControlMessage } from '../types.js';
-import type { NativeBackendHost } from '../types.js';
+import type { Project, Session } from '@contracts';
+import type { AgentControlMessage, AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { DroidRuntime, droidAutonomy, droidModelInfos, droidModelValue, droidSettingsOverlay } from './runtime.js';
 import { streamDroidDiscussion } from './discussion.js';
 import { findDroidTranscript, readDroidSessionSettings } from './history.js';
@@ -174,19 +173,19 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   };
   const host = {
     withSessionLock,
-    getSession: () => session,
-    updateSession: (_id: string, patch: Partial<Session>) => (session = { ...session, ...patch }),
-    bumpConfig: (_id: string, patch: Partial<Session>) => (session = { ...session, ...patch }),
-    setNativeSessionId: (_id: string, nativeSessionId: string) => (session = { ...session, nativeSessionId }),
-    saveRunMetrics: () => undefined,
-  } as unknown as NativeBackendHost;
+    view: { session: () => session, project: () => project },
+    updateSession: async (_id: string, patch: Partial<Session>) => (session = { ...session, ...patch }),
+    setNativeSessionId: async (_id: string, nativeSessionId: string) => (session = { ...session, nativeSessionId }),
+    stats: { saveRunMetrics: () => undefined },
+    riffetMcp: async () => undefined,
+  } as unknown as AgentHost;
   const runtime = new DroidRuntime(host);
   const dispatches: unknown[] = [];
   const calls = async () => (await readFile(callsFile, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as Record<string, any>);
   const send = async (cancelBeforeDispatch = false) => {
     let checks = 0;
     let resolved: unknown;
-    await withSessionLock(session.id, () => runtime.send({ session, project, profile, commandId: `cmd-${Date.now()}`, runId: 'r1', input: { text: 'fake prompt', attachmentIds: [], context: [] }, config: { model: session.model, mode: 'agent', approval: 'off' }, isCancelled: () => cancelBeforeDispatch && ++checks > 1, commitDispatchFence: value => { resolved = value?.resolvedConfig; dispatches.push(value); } }));
+    await withSessionLock(session.id, () => runtime.send({ session, project, profile, commandId: `cmd-${Date.now()}`, runId: 'r1', input: { text: 'fake prompt', attachmentIds: [], context: [] }, config: { model: session.model, mode: 'agent', approval: 'off' }, isCancelled: async () => cancelBeforeDispatch && ++checks > 1, commitDispatchFence: async value => { resolved = value?.resolvedConfig; dispatches.push(value); } }));
     return resolved;
   };
   const configure = (patch: { model?: string; mode?: string; approval?: string }) => withSessionLock(session.id, async () => {
@@ -226,13 +225,15 @@ describe('Droid context budget protocol', () => {
   it('keeps a replacement turn and its deferred settings when the previous turn ends late', async () => {
     const h = await harness(true, false, [], { holdTurnEnd: true });
     try {
+      expect(h.runtime.configWait(h.session)).toBeUndefined();
       await h.send();
+      expect(h.runtime.configWait(h.session)).toEqual({ cause: 'foreground_busy', needsTerminal: false });
       await h.send();
       const sends = (await h.calls()).filter(call => call.method === 'droid.add_user_message');
       // The fake CLI echoes the add request id as its user message / native turn id.
       const oldTurn = sends[0]!.id as string;
       const newTurn = sends[1]!.id as string;
-      const source = h.runtime.transcriptSource(h.session, h.profile);
+      const source = h.runtime.transcriptSource(h.session, h.project, h.profile);
       await vi.waitFor(() => expect(source.live?.command(newTurn)).toBeDefined());
       await h.emitNotification({ type: 'assistant_text_delta', messageId: 'replacement-answer', blockIndex: 0, textDelta: 'still working' });
       await vi.waitFor(() => expect(source.live?.streaming()).toMatchObject([{ messageId: 'replacement-answer', text: 'still working' }]));
@@ -350,7 +351,7 @@ describe('Droid context budget protocol', () => {
 
   it('stops unexpected main-model changes once, preserves the requested model, and exposes the budget notice without inventing a user turn', async () => {
     const h = await harness(true, false, undefined, { driftModel: 'kimi-k3' });
-    const messages: NativeControlMessage[] = [];
+    const messages: AgentControlMessage[] = [];
     const unsubscribe = h.runtime.subscribe(h.session, h.project, h.profile, message => messages.push(message));
     try {
       await h.send();
@@ -474,7 +475,7 @@ describe('Droid context budget protocol', () => {
       { result: { contextBudget: 250000, ...estimates } },
     ]);
     try {
-      const messages: NativeControlMessage[] = [];
+      const messages: AgentControlMessage[] = [];
       h.runtime.subscribe(h.session, h.project, h.profile, message => messages.push(message));
       expect(messages).toEqual([{ type: 'context' }]);
       // A brand-new session can confirm its threshold before it has made any model call.
@@ -542,7 +543,7 @@ describe('Droid context budget protocol', () => {
 
   it('counts a fireAndForget Execute as a running background task and compaction as compacting', async () => {
     const h = await harness(true, false, []);
-    const messages: NativeControlMessage[] = [];
+    const messages: AgentControlMessage[] = [];
     h.runtime.subscribe(h.session, h.project, h.profile, message => messages.push(message));
     try {
       await h.send();

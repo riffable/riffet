@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { activityOfEvent } from '../../journal/activity.js';
-import { JournalLaneWriter, pullLane } from '../../journal/ingest.js';
-import { checkSession, runIngestContract, visibleLanes, type IngestContractFixture } from '../../journal/ingest-contract.js';
-import { DRAFT_KIND, Journal, laneKey } from '../../journal/journal.js';
-import { parseDroidTranscript, projectDroidChain } from './history.js';
-import { DroidTranscriptSource, type DroidLiveFeed, type DroidStreamingBlock } from './transcript.js';
+import { SERVER_BUDGET } from '@contracts';
+import { activityOfEvent } from '../apps/server/src/journal/activity.js';
+import { JournalLaneWriter, pullLane } from '../apps/server/src/journal/ingest.js';
+import { checkSession, runIngestContract, visibleLanes, type IngestContractFixture } from '../apps/server/src/journal/ingest-contract.js';
+import { DRAFT_KIND, Journal, laneKey } from '../apps/server/src/journal/journal.js';
+import { parseDroidTranscript, projectDroidChain } from '../plugins/riffet/droid/history.js';
+import { DroidTranscriptSource, type DroidLiveFeed, type DroidStreamingBlock } from '../plugins/riffet/droid/transcript.js';
+
+import { PluginLaneSource } from '../apps/server/src/backends/plugin-transcript.js';
+import { runReadPipelineContract, type ReadPipelineFixture } from '../apps/server/src/sync/pipeline-contract.js';
 
 /** A Droid session file as Droid writes it: one record per line, each message naming its parent. */
 class SessionFile {
@@ -277,4 +280,47 @@ describe('Droid transcript source', () => {
     checkSession(journal, 'wb');
     db.close();
   });
+});
+
+const ts = (offsetSec: number) => new Date(Date.UTC(2026, 9, 24, 10, 0, 0) + offsetSec * 1000).toISOString();
+
+const droidFixture: ReadPipelineFixture = {
+  name: 'droid',
+  prepare() {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-pipe-droid-'));
+    const file = join(dir, 'droid-1.jsonl');
+    let seq = 0;
+    let leaf: string | undefined;
+    writeFileSync(file, `${JSON.stringify({ type: 'session_start', id: 'droid-1', title: 'Pipeline', cwd: '/repo' })}\n`);
+    const msg = (id: string, role: string, content: unknown[]) => {
+      const parentId = leaf;
+      leaf = id;
+      appendFileSync(file, `${JSON.stringify({ type: 'message', id, ...(parentId ? { parentId } : {}), seq: seq++, timestamp: ts(seq), message: { role, content } })}\n`);
+    };
+    const outcome = (turnId: string, reason = 'completed') => {
+      appendFileSync(file, `${JSON.stringify({ type: 'agent_turn_outcome', turnId, reason })}\n`);
+    };
+    return {
+      sessionId: 'pipe-droid',
+      source: () => new PluginLaneSource(new DroidTranscriptSource({ sessionId: 'pipe-droid', nativeSessionId: () => 'droid-1', locate: async () => file }), () => true),
+      stopLifecycle: {
+        async startMidTurn(ctx) {
+          msg('u1', 'user', [{ type: 'text', text: 'run droid task' }]);
+          msg('a1', 'assistant', [{ type: 'text', text: 'droid working step' }]);
+          await ctx.pull();
+          return { turnId: 'u1', mustPreserveText: 'droid working step', stopAt: ts(++seq) };
+        },
+        appendNextTurn() {
+          msg('u2', 'user', [{ type: 'text', text: 'next droid turn' }]);
+          msg('a2', 'assistant', [{ type: 'text', text: 'droid turn two answer' }]);
+          outcome('u2', 'completed');
+        },
+      },
+      cleanup() { rmSync(dir, { recursive: true, force: true }); },
+    };
+  },
+};
+
+it('preserves the read-pipeline contract through the plugin lane', async () => {
+  await runReadPipelineContract(droidFixture);
 });

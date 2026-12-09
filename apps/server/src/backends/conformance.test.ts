@@ -29,7 +29,6 @@ import { ClaudeBackendAdapter } from './claude/index.js';
 import { traexFlavor } from './codex/flavors.js';
 import { CodexBackendAdapter } from './codex/index.js';
 import { DispatchFeed } from './dispatch-feed.js';
-import { DroidBackendAdapter } from './droid/index.js';
 import { DshBackendAdapter } from './dsh/index.js';
 import { PiBackendAdapter } from './pi/index.js';
 import { PluginBackends } from './plugin-backends.js';
@@ -43,8 +42,8 @@ import type { NativeBackendDriver, NativeBackendProfileConfig, NativeControlMess
  * + `PluginBackends` to honor `pnpm check:plugins` boundaries without spawning external CLIs.
  */
 
-const CORE_BACKEND_IDS: readonly NativeBackendId[] = ['claude', 'codex', 'traex', 'dsh', 'droid', 'pi', 'chat'];
-const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity', 'riffet.grok'];
+const CORE_BACKEND_IDS: readonly NativeBackendId[] = ['claude', 'codex', 'traex', 'dsh', 'pi', 'chat'];
+const EXPECTED_PLUGIN_BACKEND_IDS: readonly NativeBackendId[] = ['cursor', 'antigravity', 'riffet.grok', 'droid'];
 const ALL_EXPECTED_BACKEND_IDS: readonly NativeBackendId[] = [...CORE_BACKEND_IDS, ...EXPECTED_PLUGIN_BACKEND_IDS];
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
@@ -62,6 +61,8 @@ const safeExecutableConfig = (backendId: NativeBackendId): Record<string, unknow
       return { executable: '/nonexistent/cursor-agent' };
     case 'antigravity':
       return { executable: '/nonexistent/agy' };
+    case 'droid':
+      return { executable: '/nonexistent/droid' };
     case 'riffet.grok':
       return { executable: '/nonexistent/grok' };
     default:
@@ -86,7 +87,6 @@ async function createFullBackendHarness(options: { traeVersion?: string } = {}) 
     .register(new CodexBackendAdapter(undefined, undefined, plugins, { stateDir }))
     .register(new ClaudeBackendAdapter({ stateDir }))
     .register(new DshBackendAdapter())
-    .register(new DroidBackendAdapter())
     .register(new PiBackendAdapter({ stateDir }))
     .register(new CodexBackendAdapter(undefined, traexFlavor, plugins))
     .register(new ChatBackendAdapter({

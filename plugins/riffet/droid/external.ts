@@ -1,17 +1,9 @@
+import type { AgentExternalHolder, AgentExternalSession, AgentHost, AgentLaunchSpec, AgentProfile, AgentProjectView, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { execFile } from 'node:child_process';
 import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
-import { isPlaceholderTitle } from '../../session-title.js';
-import type {
-  ExternalHolder,
-  ExternalSessionEntry,
-  NativeBackendHost,
-  NativeBackendProfileConfig,
-  NativePtyLaunchSpec,
-} from '../types.js';
+import { AppError, isPlaceholderTitle } from '@riffet/plugin-api/kit';
 import { droidSessionsRoot, findDroidTranscript } from './history.js';
 import { launchCommand } from './runtime-shared.js';
 
@@ -229,7 +221,7 @@ export function droidHoldersFromProcesses(
   processes: readonly ProcessEntry[],
   ownPids: ReadonlySet<number>,
   executable?: string,
-): Map<string, ExternalHolder> {
+): Map<string, AgentExternalHolder> {
   const names = new Set(['droid']);
   if (executable && !executable.startsWith('shell:')) {
     const base = basename(executable);
@@ -238,7 +230,7 @@ export function droidHoldersFromProcesses(
   const parentByPid = new Map<number, number>();
   for (const proc of processes) parentByPid.set(proc.pid, proc.ppid);
 
-  const holders = new Map<string, ExternalHolder>();
+  const holders = new Map<string, AgentExternalHolder>();
   for (const proc of processes) {
     const tokens = tokenizeArgs(proc.args);
     if (!tokens.length || !isDroidProcess(tokens, names)) continue;
@@ -293,16 +285,16 @@ export class DroidExternalSessions {
   }
 
   async list(
-    profile: NativeBackendProfileConfig,
+    profile: AgentProfile,
     ownPids: ReadonlySet<number>,
     options: { includeNonInteractive: boolean; limit: number; signal: AbortSignal },
     root = droidSessionsRoot(),
-  ): Promise<ExternalSessionEntry[]> {
+  ): Promise<AgentExternalSession[]> {
     const [files, processes] = await Promise.all([collectSessionFiles(root), listProcesses()]);
     const configured = typeof profile.config.executable === 'string' ? profile.config.executable : undefined;
     const holders = droidHoldersFromProcesses(processes, ownPids, configured);
 
-    const results: ExternalSessionEntry[] = [];
+    const results: AgentExternalSession[] = [];
     let readCount = 0;
 
     for (const filePath of files) {
@@ -343,13 +335,13 @@ export class DroidExternalSessions {
     return options.limit > 0 ? results.slice(0, options.limit) : results;
   }
 
-  async holder(profile: NativeBackendProfileConfig, ownPids: ReadonlySet<number>, nativeSessionId: string): Promise<ExternalHolder | undefined> {
+  async holder(profile: AgentProfile, ownPids: ReadonlySet<number>, nativeSessionId: string): Promise<AgentExternalHolder | undefined> {
     const processes = await listProcesses();
     const configured = typeof profile.config.executable === 'string' ? profile.config.executable : undefined;
     return droidHoldersFromProcesses(processes, ownPids, configured).get(nativeSessionId);
   }
 
-  resumeCommand(session: Session, profile: NativeBackendProfileConfig): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
+  resumeCommand(session: AgentSessionView, profile: AgentProfile): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
     if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
     const configured = typeof profile.config.executable === 'string' && profile.config.executable.trim()
       ? profile.config.executable.trim()
@@ -363,7 +355,7 @@ export class DroidExternalSessions {
     };
   }
 
-  async terminalLaunch(session: Session, project: Project, profile: NativeBackendProfileConfig, root = droidSessionsRoot()): Promise<{ spec: NativePtyLaunchSpec }> {
+  async terminalLaunch(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile, root = droidSessionsRoot()): Promise<{ spec: AgentLaunchSpec }> {
     const id = session.nativeSessionId;
     const file = id ? await findDroidTranscript(id, project.cwd, root) : undefined;
     if (!id || !file) throw new AppError('DROID_SESSION_NOT_FOUND', 'The saved Droid session could not be found in this profile', 404);
@@ -380,7 +372,7 @@ export class DroidExternalSessions {
     };
   }
 
-  follow(host: NativeBackendHost, session: Session, onChange: () => void, root = droidSessionsRoot()): () => void {
+  follow(host: AgentHost, session: AgentSessionView, onChange: () => void, root = droidSessionsRoot()): () => void {
     let file: string | undefined;
     let located: string | undefined;
     let seen = '';
@@ -389,9 +381,11 @@ export class DroidExternalSessions {
       if (busy) return;
       busy = true;
       void (async () => {
-        const current = host.getSession(session.id);
-        const id = current?.nativeSessionId ?? session.nativeSessionId;
-        const cwd = host.getProject(current?.projectId ?? session.projectId).cwd;
+        const current = host.view.session(session.id);
+        if (!current) return;
+        const id = current.nativeSessionId;
+        const cwd = host.view.project(current.projectId)?.cwd;
+        if (!cwd) return;
         if (id !== located || !file) {
           located = id;
           file = id ? await findDroidTranscript(id, cwd, root) : undefined;

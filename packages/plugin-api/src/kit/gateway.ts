@@ -36,3 +36,14 @@ export function sourceEndpoint(resolved: ResolvedSource | undefined, protocol: G
   const headers = own?.headers ?? (backend ? resolved?.headers?.[backend] : undefined);
   return { baseUrl, ...(headers ? { headers } : {}) };
 }
+
+/** Strips credentials, tokens, keys, and URL secrets from header values or persisted error text. */
+export function redactProviderError(text: string): string {
+  return text
+    .replace(/(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1[REDACTED]@')
+    .replace(/([?&](?:api[-_]?key|access[-_]?token|auth[-_]?token|token|key|secret|password|passwd|sig|signature|jwt)=)[^&\s#'"]+/gi, '$1[REDACTED]')
+    .replace(/\b(Bearer)\s+[^\s,;'"`]+/gi, '$1 [REDACTED]')
+    .replace(/\b(Basic)\s+[A-Za-z0-9+/=]{8,}/gi, '$1 [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{4,}/gi, '[REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g, '[REDACTED]');
+}

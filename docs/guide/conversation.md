@@ -144,7 +144,7 @@ Agent 已交付最终答复、仍在等待本轮结束时，工作行在 10 秒�
 
 指标同时携带 Riffet run 或原生用户消息的身份，终端直接发送的回合也能显示速度。已完成测量写入统计账本，重连后按原生消息恢复；Claude 的历史 transcript 可按精确消息身份补录。Cursor 缺少原生精细时间戳，未观测的历史及工具响应仍可能无法测量；旧 Codex 回合若仅有 token 总量而没有生成计时，也不会用整轮运行时长填一个 TPS。
 
-各后端能拿到的数据差别很大，界面如实区分（TRAE CLI 与 Codex 共用驱动，口径相同；Droid 的口径见 `apps/server/src/backends/droid/runtime.ts`）：
+各后端能拿到的数据差别很大，界面如实区分（TRAE CLI 与 Codex 共用驱动，口径相同；Droid 的口径见 `plugins/riffet/droid/runtime.ts`）：
 
 | 后端 | token 数 | 时间窗口 |
 | --- | --- | --- |

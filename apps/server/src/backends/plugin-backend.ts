@@ -1,17 +1,19 @@
 import type {
-  AgentBackend, AgentContext, AgentControlMessage, AgentDelivery, AgentDispatchBinding, AgentDispatchHold, AgentEvent, AgentHost, AgentInterruptOutcome, AgentProfile, AgentReservation, AgentRunRef, AgentSessionView,
-  AgentTerminalView, AgentTranscript, AgentTranscriptBatch, AgentTranscriptSource,
+  AgentBackend, AgentContext, AgentControlMessage, AgentDelivery, AgentDispatchBinding, AgentDispatchHold, AgentHost, AgentInterruptOutcome, AgentProfile, AgentReservation, AgentRunRef, AgentSessionView,
+  AgentTerminalView, AgentTranscriptBatch,
 } from '@riffet/plugin-api/experimental/agent';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename } from 'node:path';
 import { sourceProtocols, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
-import type { NativeBackendId, NativeInteractionResult, NativeStatus, NativeWorkbenchEvent, Project, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import type { NativeBackendId, NativeInteractionResult, NativeStatus, Project, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
-import type { LaneWriter, TranscriptSource } from '../journal/ingest.js';
+import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
 import { backendIdOf } from '../session-identity.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
+import { hasCompletedLaterRun } from './input-release.js';
+import { PluginLaneSource, PluginTranscriptSource, stamped, writeBatch } from './plugin-transcript.js';
 import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, sourceEndpoint } from './shared/model-source.js';
 import { isWarmupTerminal, warmupOf, type WarmupTerminalInfo } from '../terminal/service.js';
 import type {
@@ -29,9 +31,6 @@ import type {
  * and the outcome reach the dispatcher as the events it already reads, and the transcript is written
  * through the journal's lane writer. The plugin never holds any of them.
  */
-
-/** Batches one `pull` reads before it hands control back; a long first import continues on the next pull. */
-const MAX_BATCHES = 64;
 
 const sessionView = (session: Session): AgentSessionView => ({
   id: session.id, projectId: session.projectId, title: session.title, state: session.state,
@@ -126,77 +125,9 @@ const runRef = (run: Run): AgentRunRef => ({
   ...(run.native?.nativeInputBoundary !== undefined ? { nativeInputBoundary: run.native.nativeInputBoundary } : {}),
 });
 
-/** What the journal stores: it numbers the event and stamps the session, so the plugin supplies neither. */
-const stamped = (sessionId: string, event: AgentEvent, sequence = 0): NativeWorkbenchEvent => ({ ...event, sequence, sessionId });
-
-/** The conversation as the journal reads it: the plugin's batches written through the lane writer. */
-class PluginTranscriptSource implements TranscriptSource {
-  constructor(private readonly options: {
-    transcript: AgentTranscript; sessionId: string; nativeSessionId(): string | undefined; transaction<T>(fn: () => T): T;
-    /** False once the plugin was turned off: a source still held by the journal's follow must not call it again. */
-    active(): boolean;
-  }) {}
-
-  identity(): string | undefined { return this.options.nativeSessionId(); }
-
-  pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> { return this.read(w, signal); }
-
-  /** What is stored goes into the log that serves, after any read in flight. */
-  async drain(w: LaneWriter): Promise<void> {
-    for (let attempt = 0; attempt < 4; attempt += 1) if ((await this.read(w.scratch ?? w, new AbortController().signal)).caughtUp) return;
-  }
-
-  private async read(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
-    const nativeSessionId = this.identity();
-    if (!nativeSessionId || !this.options.active()) return { caughtUp: true };
-    for (let step = 0; step < MAX_BATCHES; step += 1) {
-      const batch = await this.options.transcript.read({ nativeSessionId, cursor: w.cursor }, signal);
-      // A conversation switched meanwhile belongs to the next read, which starts the lane over.
-      if (signal.aborted || this.identity() !== nativeSessionId) return { caughtUp: false };
-      writeBatch(w, this.options.sessionId, batch, this.options.transaction);
-      if (batch.caughtUp) return { caughtUp: true };
-    }
-    return { caughtUp: false };
-  }
-}
-
-/**
- * A source the plugin wrote against the lane writer, handed to the journal as it is, except that once the
- * plugin is turned off nothing in it is called again: the journal may still hold the source in a follow.
- */
-export class PluginLaneSource implements TranscriptSource {
-  readonly watch: TranscriptSource['watch'];
-  readonly settleTurnEnd: TranscriptSource['settleTurnEnd'];
-  private lastIdentity: string | undefined;
-
-  constructor(readonly inner: AgentTranscriptSource, private readonly active: () => boolean) {
-    if (inner.watch) this.watch = (w, wake) => this.active() ? inner.watch!(w, wake) : () => undefined;
-    if (inner.settleTurnEnd) this.settleTurnEnd = (w, end) => this.active() ? inner.settleTurnEnd!(w, end) : Promise.resolve(false);
-  }
-
-  identity(): string | undefined { return this.active() ? (this.lastIdentity = this.inner.identity()) : this.lastIdentity; }
-  async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> { return this.active() ? this.inner.pull(w, signal) : { caughtUp: true }; }
-  async drain(w: LaneWriter): Promise<void> { if (this.active()) await this.inner.drain(w); }
-}
-
 /** The control message a core listener takes: a bare `session` report is completed with the record. */
 const controlOf = (native: NativeBackendHost, sessionId: string, message: AgentControlMessage): NativeControlMessage =>
   message.type === 'session' ? { type: 'session', session: native.getSession(sessionId) } : message;
-
-/** Rows, cursor and turn edges in one transaction: a restart never holds one without the others. */
-function writeBatch(w: LaneWriter, sessionId: string, batch: AgentTranscriptBatch, transaction: <T>(fn: () => T) => T): void {
-  const drafts = batch.drafts?.map(({ finalId, event }) => ({ finalId, event: stamped(sessionId, event) }));
-  transaction(() => {
-    if (batch.events.length || drafts?.length || batch.retire?.length || batch.cursor !== w.cursor) {
-      w.commit({ events: batch.events.map(event => stamped(sessionId, event)), ...(drafts?.length ? { drafts } : {}), ...(batch.retire?.length ? { retire: batch.retire } : {}), cursor: batch.cursor });
-    }
-    for (const turn of batch.turns ?? []) {
-      if (turn.edge === 'started') w.turnStarted(turn.turnId, turn.at, turn.runId);
-      else if (turn.edge === 'continued') w.turnContinued(turn.turnId, turn.from, turn.at);
-      else w.turnEnded(turn.turnId, turn.status, turn.at, turn.error);
-    }
-  });
-}
 
 /**
  * The host as the plugin sees it, with every call refused once `revoked()`: a timer or listener that outlived its
@@ -263,6 +194,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly sendsNow: boolean | undefined;
   readonly steer: NativeBackendDriver['steer'];
   readonly streamDiscussion: NativeBackendDriver['streamDiscussion'];
+  readonly resolveDiscussionModel: NativeBackendDriver['resolveDiscussionModel'];
   readonly discussionModelScope: NativeBackendDriver['discussionModelScope'];
   private readonly discussionLifetime = new AbortController();
   readonly requestInterrupt: NativeBackendDriver['requestInterrupt'];
@@ -293,6 +225,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly extensions: NativeBackendDriver['extensions'];
   readonly external: NativeBackendDriver['external'];
   readonly stored: NativeBackendDriver['stored'];
+  readonly terminateRuntime: NativeBackendDriver['terminateRuntime'];
   readonly admin: NativeBackendDriver['admin'];
   readonly start: NativeBackendDriver['start'];
 
@@ -335,6 +268,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
     if (backend.streamDiscussion) this.streamDiscussion = (host, profile, request) => backend.streamDiscussion!(this.hostFor(host), profileView(profile), {
       ...request, signal: AbortSignal.any([request.signal, this.discussionLifetime.signal]),
     });
+    if (backend.resolveDiscussionModel) this.resolveDiscussionModel = (profile, selection, confirmed) => backend.resolveDiscussionModel!(profileView(profile), selection, confirmed);
     if (backend.discussionModelScope) this.discussionModelScope = (profile, model) => backend.discussionModelScope!(profileView(profile), model);
     if (backend.normalizeModel) this.normalizeModel = (model, profile) => backend.normalizeModel!(model, profileView(profile));
     if (backend.validateNativeSessionId) this.validateNativeSessionId = id => backend.validateNativeSessionId!(id);
@@ -348,6 +282,10 @@ export class PluginBackendDriver implements NativeBackendDriver {
         await backend.stop!(this.hostFor(host), sessionId);
       };
     }
+    if (backend.terminateRuntime) this.terminateRuntime = async (host, session) => {
+      await backend.terminateRuntime!(this.hostFor(host), session.id);
+      this.forget(session.id);
+    };
     // Shutdown releases each session with `detach`, never `stop`: a CLI the plugin keeps in tmux outlives the service.
     this.close = async host => {
       await this.detachAll(host);
@@ -399,6 +337,10 @@ export class PluginBackendDriver implements NativeBackendDriver {
         } satisfies NativeShareTranscript;
       };
     }
+    if (backend.readContextHistory) stored.context = async (host, session, profile, options) => {
+      const events = await backend.readContextHistory!(this.hostFor(host), this.context(host, session, profile), options);
+      return events.map((event, index) => stamped(session.id, event, index + 1));
+    };
     if (Object.keys(stored).length) this.stored = stored;
     const admin: NativeDriverAdmin = {};
     if (backend.loginLaunch) admin.loginLaunch = (host, project, profile) => backend.loginLaunch!(this.hostFor(host), projectView(project), profileView(profile));
@@ -750,6 +692,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
           return (native.listTerminals?.() ?? []).filter(info => !isWarmupTerminal(info) && info.sessionId !== undefined && mine.has(info.sessionId)).map(terminalView);
         },
         firstUserMessage: id => ownSession(id) ? native.firstUserMessage?.(id) : undefined,
+        runIdOfMessage: (id, nativeMessageId) => ownSession(id) ? native.findRunIdByNativeMessage?.(id, nativeMessageId) : undefined,
         runsOfTurn: (id, nativeSessionId, nativeTurnId) => ownSession(id) ? (native.findRunsByNativeTurn?.(id, nativeSessionId, nativeTurnId) ?? []).map(runRef) : [],
       },
       dialogs: {
@@ -815,6 +758,12 @@ export class PluginBackendDriver implements NativeBackendDriver {
         return native.isRunCancelled(runId);
       },
       runs: {
+        hasCompletedLater: async (id, runId) => {
+          const session = own(id);
+          let run: Run | undefined;
+          try { run = native.getRun?.(runId); } catch { return false; }
+          return run?.sessionId === id && hasCompletedLaterRun(native, session, run);
+        },
         find: async (id, query) => {
           own(id);
           if ('commandId' in query && native.getRun) {

@@ -58,7 +58,6 @@ import { OUTPUT_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { traexFlavor } from './backends/codex/flavors.js';
 import { ClaudeBackendAdapter } from './backends/claude/index.js';
 import { DshBackendAdapter } from './backends/dsh/index.js';
-import { DroidBackendAdapter } from './backends/droid/index.js';
 import { PiBackendAdapter } from './backends/pi/index.js';
 import { ChatBackendAdapter } from './backends/chat/index.js';
 import { QuickChatSweeper, quickChatProject } from './chat/quick-chat.js';
@@ -367,7 +366,6 @@ export async function createApp(options: AppOptions = {}) {
     .register(new CodexBackendAdapter(undefined, undefined, plugins, {stateDir}))
     .register(claudeAdapter)
     .register(new DshBackendAdapter())
-    .register(new DroidBackendAdapter())
     .register(new PiBackendAdapter({stateDir}))
     .register(new CodexBackendAdapter(undefined, traexFlavor, plugins))
     .register(chatAdapter);

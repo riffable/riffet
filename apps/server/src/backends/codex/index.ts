@@ -6,7 +6,7 @@ import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
   NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import { hasCompletedLaterRun } from '../shared/input-release.js';
+import { hasCompletedLaterRun } from '../input-release.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { str } from './util.js';
 import { listWorkbenchAppServers } from '../shared/app-server-daemons.js';

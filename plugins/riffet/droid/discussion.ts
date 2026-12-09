@@ -1,17 +1,16 @@
+import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
-import { discussionPrompt } from '@riffet/plugin-api/kit';
-import type { NativeBackendProfileConfig } from '../types.js';
-import { waitForExit } from '../shared/child-process.js';
+import { discussionPrompt, waitForExit } from '@riffet/plugin-api/kit';
 import { droidProjectSessionDir } from './history.js';
 import { isHiddenMessage, messageFromProtocol } from './events.js';
 import { DroidRpcClient } from './rpc.js';
 import { confirmDroidSettings, desiredSettings, droidSettingsOverlay, readSettings, record, spawnDroid, START_TIMEOUT_MS, str } from './runtime-shared.js';
 
 /** A fresh RPC session is fenced before receiving the discussion. An empty Droid allowlist means its defaults. */
-export async function streamDroidDiscussion(profile: NativeBackendProfileConfig, request: AgentDiscussionRequest): Promise<void> {
+export async function streamDroidDiscussion(profile: AgentProfile, request: AgentDiscussionRequest): Promise<void> {
   request.signal.throwIfAborted();
   if (!request.model) throw new Error('The original Droid model is unavailable for this side chat');
   const cwd = await mkdtemp(join(tmpdir(), 'riffet-droid-discussion-'));

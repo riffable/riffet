@@ -252,7 +252,7 @@ const BUILTIN_CLI_VERSION_SOURCES: Record<BuiltinCliBackendId, DeclaredSourceSpe
   traex: { file: 'apps/server/src/backends/codex/flavors.ts', kind: 'object-property', container: 'traexFlavor', property: 'cliVersions' },
   pi: { file: 'apps/server/src/backends/pi/index.ts', kind: 'variable', container: 'PI_CLI_VERSIONS' },
   dsh: { file: 'apps/server/src/backends/dsh/settings.ts', kind: 'variable', container: 'DSH_CLI_VERSIONS' },
-  droid: { file: 'apps/server/src/backends/droid/index.ts', kind: 'variable', container: 'DROID_CLI_VERSIONS' },
+  droid: { file: 'plugins/riffet/droid/backend.ts', kind: 'variable', container: 'DROID_CLI_VERSIONS' },
   antigravity: { file: 'plugins/riffet/antigravity/backend.ts', kind: 'class-property', container: 'AntigravityBackend', property: 'cliVersions' },
   cursor: { file: 'plugins/riffet/cursor/cli-adapter.ts', kind: 'variable', container: 'CURSOR_CLI_VERSIONS' },
 };

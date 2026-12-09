@@ -122,7 +122,7 @@
 
 ## 代码结构
 
-`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，包含 Codex/Claude/DSH/Droid 等适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor 是官方插件 `plugins/riffet/cursor/`，转录、交互、模型目录与标题回填都在其中；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 tmux 与 PTY（`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
+`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，包含 Codex、Claude、DSH 等适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor 和 Droid 由各自的官方插件提供（`plugins/riffet/cursor/`、`plugins/riffet/droid/`）；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 tmux 与 PTY（`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
 
 ### 服务端分层
 

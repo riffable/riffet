@@ -163,6 +163,7 @@ describe('backend compat specs', () => {
     expect(specs.map(s => s.id)).toEqual([...BUILTIN_CLI_BACKENDS, 'riffet.grok']);
     expect(BUILTIN_BACKEND_SPECS.antigravity.requiresPlugin).toBe('riffet.antigravity');
     expect(BUILTIN_BACKEND_SPECS.cursor.requiresPlugin).toBe('riffet.cursor');
+    expect(BUILTIN_BACKEND_SPECS.droid.requiresPlugin).toBe('riffet.droid');
     expect(BUILTIN_BACKEND_SPECS.cursor.tier).toBe('C');
     expect(BUILTIN_BACKEND_SPECS.traex.tier).toBe('A');
     expect(BUILTIN_BACKEND_SPECS.traex.toolMap.argProfile).toBe('traex');

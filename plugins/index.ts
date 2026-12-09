@@ -10,6 +10,7 @@ import { canvas } from './riffet/canvas/index.js';
 import { channelFeishu } from './riffet/channel-feishu/index.js';
 import { codeStudio } from './riffet/code-studio/index.js';
 import { cursor } from './riffet/cursor/index.js';
+import { droid } from './riffet/droid/index.js';
 import { grok } from './riffet/grok/index.js';
 import { trace } from './riffet/trace/index.js';
 import { translate } from './riffet/translate/index.js';
@@ -18,6 +19,7 @@ export const builtinPlugins: Plugin[] = [
   cursor,
   antigravity,
   grok,
+  droid,
   canvas,
   trace,
   codeStudio,

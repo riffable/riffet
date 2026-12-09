@@ -1,9 +1,9 @@
+import type { AgentAvailability, AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import type { ModelInfo, NativeSlashItem } from '../../../../../packages/contracts/src/index.js';
-import { waitForExit } from '../shared/child-process.js';
-import type { NativeBackendAvailability, NativeBackendProfileConfig } from '../types.js';
+import type { ModelInfo, NativeSlashItem } from '@contracts';
+import { waitForExit } from '@riffet/plugin-api/kit';
 import { DroidRpcClient } from './rpc.js';
 import {
   droidEnvironment, errorMessage, isMissingCliError, launchCommand, MODEL_CACHE_MS, record, spawnDroid, str,
@@ -44,7 +44,7 @@ class BoundedModelCache {
 const modelCache = new BoundedModelCache();
 
 /** Probes the configured CLI without starting a session. */
-export async function probeDroidCli(profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {
+export async function probeDroidCli(profile: AgentProfile): Promise<AgentAvailability> {
   const launch = launchCommand(profile);
   const run = (args: string[]) => new Promise<string>((resolvePromise, reject) => {
     const child = spawn(launch.command, [...launch.args, ...args], { env: droidEnvironment(profile), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -70,7 +70,7 @@ export async function probeDroidCli(profile: NativeBackendProfileConfig): Promis
 }
 
 /** Droid's model catalog. `droid.list_models` answers without a session, so a short-lived process serves it. */
-export async function listDroidModels(profile: NativeBackendProfileConfig): Promise<ModelInfo[]> {
+export async function listDroidModels(profile: AgentProfile): Promise<ModelInfo[]> {
   const key = JSON.stringify([str(profile.config.executable) ?? 'droid', createHash('sha256').update(str(profile.config.apiKey) ?? '').digest('hex')]);
   const cached = modelCache.get(key);
   if (cached) return await cached;
@@ -79,7 +79,7 @@ export async function listDroidModels(profile: NativeBackendProfileConfig): Prom
   return await models;
 }
 
-async function fetchDroidModels(profile: NativeBackendProfileConfig): Promise<ModelInfo[]> {
+async function fetchDroidModels(profile: AgentProfile): Promise<ModelInfo[]> {
   const child = spawnDroid(profile, homedir());
   const rpc = new DroidRpcClient(child.stdin!, child.stdout!, { onNotification: () => undefined, onRequest: async () => ({}) });
   child.once('error', error => rpc.close(error));
@@ -99,7 +99,7 @@ async function fetchDroidModels(profile: NativeBackendProfileConfig): Promise<Mo
  * a session, so a short-lived process serves them. Droid invokes a skill wherever `/name` sits in
  * the message, so every skill is offered mid-message too.
  */
-export async function listDroidSlashItems(profile: NativeBackendProfileConfig, cwd: string): Promise<NativeSlashItem[]> {
+export async function listDroidSlashItems(profile: AgentProfile, cwd: string): Promise<NativeSlashItem[]> {
   const child = spawnDroid(profile, cwd);
   const rpc = new DroidRpcClient(child.stdin!, child.stdout!, { onNotification: () => undefined, onRequest: async () => ({}) });
   child.once('error', error => rpc.close(error));

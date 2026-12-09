@@ -494,6 +494,7 @@ export const BUILTIN_BACKEND_SPECS: Record<BuiltinCliBackendId, BackendCompatSpe
   droid: {
     id: 'droid',
     label: 'Factory Droid',
+    requiresPlugin: 'riffet.droid',
     tier: 'A',
     protocol: 'anthropic-messages',
     turnErrorEvidence: 'reason-only',

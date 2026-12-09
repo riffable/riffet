@@ -1,21 +1,11 @@
+import type { AgentControlMessage, AgentProfile, AgentProjectView, AgentRiffetMcpServer, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { spawn, type ChildProcess } from 'node:child_process';
-import type {
-  NativeContext,
-  NativeInteraction,
-  NativeInteractionResponse,
-  NativeStatus,
-  NativeWorkbenchEvent,
-  Project,
-  Session,
-} from '../../../../../packages/contracts/src/index.js';
-import { AGENT_CALL_BUDGET, AGENT_PROCESS_BUDGET } from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
-import type { ActivityLedger } from '../../journal/activity.js';
-import { type RunMetricsTracker } from '../../metrics/turn-metrics.js';
-import { isCliMissing, resolveCliExecutable, shellFunctionInvocation } from '../shared/cli-resolve.js';
-import { nativeModelEffort, parseNativeModelSelection } from '../shared/model-selection.js';
-import { KeyedTurnTrackers } from '../shared/turn-tracker.js';
-import type { NativeBackendProfileConfig, NativeControlMessage, RiffetMcpServerSpec } from '../types.js';
+import type { NativeContext, NativeInteraction, NativeInteractionResponse, NativeStatus, NativeWorkbenchEvent } from '@contracts';
+import { AGENT_CALL_BUDGET, AGENT_PROCESS_BUDGET } from '@contracts';
+import {
+  AppError, isCliMissing, KeyedTurnTrackers, nativeModelEffort, parseNativeModelSelection,
+  resolveCliExecutable, shellFunctionInvocation, type ActivityLedger, type RunMetricsTracker,
+} from '@riffet/plugin-api/kit';
 import { isDroidPrompt, type DroidAttachmentInfo } from './events.js';
 import type { DroidTranscript } from './history.js';
 import type { DroidCallUsage, DroidStep } from './metering.js';
@@ -106,12 +96,12 @@ export const droidTurns = new KeyedTurnTrackers<object>();
 
 export interface DroidConversation {
   readonly workbenchSessionId: string;
-  session: Session;
-  project: Project;
-  profile: NativeBackendProfileConfig;
+  session: AgentSessionView;
+  project: AgentProjectView;
+  profile: AgentProfile;
   nativeSessionId?: string;
   /** The control path's listeners (`subscribe`). */
-  readonly listeners: Set<(message: NativeControlMessage) => void>;
+  readonly listeners: Set<(message: AgentControlMessage) => void>;
   /** What moved the transcript (`transcriptSource` reads it into the journal). */
   readonly wakers: Set<() => void>;
   /** This process's events by identity, for what later ones need of them (see `REMEMBERED_EVENTS`). */
@@ -206,7 +196,7 @@ export function droidModelValue(modelId: string, reasoningEffort?: string, compa
   return params.length ? `${modelId}[${params.join(',')}]` : modelId;
 }
 
-export function desiredSettings(profile: NativeBackendProfileConfig, config: { model?: string; mode?: string; approval?: string }): DroidSettings {
+export function desiredSettings(profile: AgentProfile, config: { model?: string; mode?: string; approval?: string }): DroidSettings {
   const selection = parseNativeModelSelection(config.model ?? str(profile.config.defaultModel));
   const effort = nativeModelEffort(selection);
   const context = selection.params.context;
@@ -254,7 +244,7 @@ export function confirmDroidSettings(reported: Partial<DroidSettings> | undefine
   }
 }
 
-export function launchCommand(profile: NativeBackendProfileConfig): { command: string; args: string[]; configured: string } {
+export function launchCommand(profile: AgentProfile): { command: string; args: string[]; configured: string } {
   const configured = str(profile.config.executable) ?? 'droid';
   const resolution = resolveCliExecutable({ command: configured });
   if (resolution.source === 'shell-function') {
@@ -264,13 +254,13 @@ export function launchCommand(profile: NativeBackendProfileConfig): { command: s
   return { command: resolution.executable, args: [], configured };
 }
 
-export function droidEnvironment(profile: NativeBackendProfileConfig): NodeJS.ProcessEnv {
+export function droidEnvironment(profile: AgentProfile): NodeJS.ProcessEnv {
   const apiKey = str(profile.config.apiKey);
   return { ...process.env, ...(apiKey ? { FACTORY_API_KEY: apiKey } : {}) };
 }
 
 /** The process-only `--settings` overlay, when this launch needs one. */
-export function droidSettingsOverlay(desired: Pick<DroidSettings, 'modelId' | 'compactionTokenLimit'>, riffetMcp?: RiffetMcpServerSpec): Record<string, unknown> | undefined {
+export function droidSettingsOverlay(desired: Pick<DroidSettings, 'modelId' | 'compactionTokenLimit'>, riffetMcp?: AgentRiffetMcpServer): Record<string, unknown> | undefined {
   const overlay: Record<string, unknown> = {
     // The RPC setter writes the user's global file instead. Override only this model; Spec,
     // fallback and custom models keep their native limits.
@@ -288,7 +278,7 @@ export function droidSettingsOverlay(desired: Pick<DroidSettings, 'modelId' | 'c
   return Object.keys(overlay).length ? overlay : undefined;
 }
 
-export function spawnDroid(profile: NativeBackendProfileConfig, cwd: string, settingsFile?: string, detached = false): ChildProcess {
+export function spawnDroid(profile: AgentProfile, cwd: string, settingsFile?: string, detached = false): ChildProcess {
   const launch = launchCommand(profile);
   return spawn(launch.command, [...launch.args, 'exec', '--input-format', 'stream-jsonrpc', '--output-format', 'stream-jsonrpc', '--cwd', cwd, ...(settingsFile ? ['--settings', settingsFile] : [])], {
     cwd,
@@ -420,7 +410,7 @@ export function dropPending(state: DroidConversation): void {
   for (const pending of state.pending.splice(0)) pending.resolve(DROID_NO_REPLY);
 }
 
-export function notify(state: DroidConversation, message: NativeControlMessage): void {
+export function notify(state: DroidConversation, message: AgentControlMessage): void {
   for (const listener of state.listeners) {
     try { listener(message); } catch { /* one subscriber must not stop the others */ }
   }

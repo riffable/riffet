@@ -86,7 +86,7 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^(packages\/plugin|plugins\/|apps\/server\/src\/plugins)/, run: 'pnpm check:plugins' },
   { when: /\.md$/, run: 'pnpm check:docs' },
   { when: /(^|\/)AGENTS\.md$|^scripts\/aif/, run: 'pnpm check:modules' },
-  { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
+  { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor|droid)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
 ];
 
 /**
@@ -97,8 +97,8 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
 const DELIVERY_SCENARIOS = 'basic-turn,multiline-boundary,long-paste,paste-boundaries,image-attachment,slash-compact,slash-clear,busy-queue,interrupt-mid-stream,interrupt-and-send,bg-send-after-prose,configure-while-bg,turn-error-settles,healthy-stop,stop-always-releases';
 const DELIVERY_CHECKS: { when: RegExp; backend: string }[] = [
   { when: /^apps\/server\/src\/(?:backends\/claude\/|adapters\/cli\/claude-code\.ts$)/, backend: 'claude' },
-  { when: /^apps\/server\/src\/backends\/(codex|droid|dsh|pi)\//, backend: '$1' },
-  { when: /^plugins\/riffet\/(antigravity|cursor|grok)\//, backend: '$1' },
+  { when: /^apps\/server\/src\/backends\/(codex|dsh|pi)\//, backend: '$1' },
+  { when: /^plugins\/riffet\/(antigravity|cursor|droid|grok)\//, backend: '$1' },
   { when: /^(?:apps\/server\/src\/(?:native|terminal|backends\/shared)\/|apps\/server\/src\/backends\/[^/]+\.ts$|packages\/plugin-api\/src\/kit\/(?:surface|terminal)|scripts\/cli-compat\/)/, backend: 'all' },
 ];
 

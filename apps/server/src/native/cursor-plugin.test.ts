@@ -175,7 +175,7 @@ describe('Cursor as the official plugin', () => {
 
     // Project configs: the list is empty, and everything else says why there is nothing to read or change.
     expect((await call('GET', `/api/projects/${project.id}/configs`)).json()).toEqual([]);
-    const reason = { backendId: 'cursor', reason: 'plugin riffet.cursor is off' };
+    const reason = { backendId: 'cursor', reason: expect.stringContaining('plugin riffet.cursor is off') };
     for (const [method, url, payload] of [
       ['GET', `/api/projects/${project.id}/configs/any`],
       ['POST', `/api/projects/${project.id}/configs`, { kind: 'rules', path: '.cursor/rules/a.mdc', content: 'x' }],
@@ -291,7 +291,7 @@ describe('Cursor as the official plugin', () => {
     const stop = vi.spyOn(terminal, 'stop');
 
     expect((await call('PATCH', '/api/integrations/riffet.cursor', { enablement: 'off' })).statusCode).toBe(200);
-    const reason = { backendId: 'cursor', reason: 'plugin riffet.cursor is off' };
+    const reason = { backendId: 'cursor', reason: expect.stringContaining('plugin riffet.cursor is off') };
     for (const [method, url, payload] of [
       ['POST', '/api/sessions', { projectId: project.id, kind: 'native', backendId: 'cursor' }],
       ['GET', '/api/cursor/capabilities'], ['GET', '/api/cursor/models'], ['POST', '/api/cursor/command', { operation: 'status' }],

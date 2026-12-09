@@ -104,7 +104,7 @@ struct NativeExtensionsView: View {
     }
     /// The built-in Agents this page manages, then the plugin Agents the server lists.
     private static func agents(_ workbench: Workbench) -> [String] {
-        managementBackends.map(AgentID.wire) + workbench.backends.map(\.agent).filter(AgentID.isPlugin)
+        availableManagementBackends(workbench).map(AgentID.wire) + workbench.backends.map(\.agent).filter(AgentID.isPlugin)
     }
     private var context: ExtensionContext {
         ExtensionContext.companion.of(agentId: agent, profileId: profileID, projectId: projectID.isEmpty ? nil : projectID)

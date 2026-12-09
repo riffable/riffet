@@ -3,6 +3,10 @@ import RiffetKit
 
 let managementBackends: [NativeBackendId] = [.claude, .codex, .antigravity, .cursor, .pi, .traex, .droid, .dsh]
 
+@MainActor func availableManagementBackends(_ workbench: Workbench) -> [NativeBackendId] {
+    managementBackends.filter { $0 != .droid || workbench.backends.contains { $0.agent == "droid" } }
+}
+
 func managementSettingsPatch(defaultBackend: NativeBackendId? = nil, defaults: [NativeBackendId: NativeBackendDefaults]? = nil,
                              cursor: CursorCliSettingsUpdate? = nil, defaultModel: String? = nil,
                              composerRunningBehavior: String? = nil, idleReclaimMinutes: Int32? = nil,

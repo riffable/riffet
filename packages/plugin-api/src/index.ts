@@ -788,6 +788,8 @@ export interface DoctorCheck {
   id: string; label: string; status: DoctorStatus; detail: string; fix?: string;
   /** An Agent's check sets it when its CLI is on this machine; `riffet doctor` reports "no agent CLI" only when no check did. */
   installed?: boolean;
+  /** Set to false for an Agent whose CLI does not need tmux. */
+  requiresTmux?: false;
 }
 
 // ── Task providers ───────────────────────────────────────────────────────────

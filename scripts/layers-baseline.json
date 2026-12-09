@@ -24,7 +24,6 @@
   "backends/codex -> stats": 1,
   "backends/pi -> stats": 1,
   "backends/shared -> backends/claude": 1,
-  "backends/shared -> backends/droid": 1,
   "backends/shared -> backends/dsh": 1,
   "backends/shared -> builtin backend ids": 1,
   "backends/shared -> git": 1,

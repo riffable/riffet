@@ -19,6 +19,7 @@ import type { Plugin, PluginAgentHost, PluginAgentRunProgress } from '@riffet/pl
 import type { NativeStatus, NativeWorkbenchEvent } from '../../../packages/contracts/src/index.js';
 import { Store } from './store.js';
 import { NativeEventLog } from './journal/native-log.js';
+import { JournalLaneWriter } from './journal/ingest.js';
 import { JournalSessionDeleted, laneKey } from './journal/journal.js';
 import { SessionReferenceService } from './context-references/service.js';
 import * as imageOcr from './previews/image-ocr.js';
@@ -62,6 +63,41 @@ async function boot(savedSettings?: Record<string, unknown>, webHtml?: string, p
   });
   return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
 }
+
+describe('the official Droid plugin', () => {
+  it('preserves stored sessions and profiles while the backend is off by default', async () => {
+    const { call, nativeBackends, projectDir, stateDir, store } = await boot();
+    await writeFile(join(stateDir, 'native-backend-profiles.json'), JSON.stringify({
+      droid: [{ id: 'local', backendId: 'droid', name: 'Droid', executable: '/nonexistent/fixture-droid' }],
+    }), { mode: 0o600 });
+    const project = store.createProject(projectDir, 'Droid project');
+    const session = store.createSession({
+      projectId: project.id, kind: 'native', backendId: 'droid', backendProfileId: 'local', nativeSessionId: 'legacy-droid',
+    });
+    JournalLaneWriter.open(store.journal, session.id).commit({
+      events: [{ sequence: 0, sessionId: session.id, type: 'agent_message_chunk', nativeId: 'old-answer',
+        createdAt: session.createdAt, data: { content: { type: 'text', text: 'Saved Droid answer' } } }],
+      cursor: null,
+    });
+
+    expect((await call('GET', '/api/backends')).json()).not.toContainEqual(expect.objectContaining({ backendId: 'droid' }));
+    expect((await call('GET', '/api/integrations')).json().integrations).toContainEqual(expect.objectContaining({ id: 'riffet.droid', enabled: false }));
+    expect((await call('GET', '/api/sessions')).json()).toContainEqual(expect.objectContaining({ id: session.id, backendId: 'droid', nativeSessionId: 'legacy-droid' }));
+    const page = await call('GET', `/api/v3/sessions/${session.id}/timeline?lane=main&before=999999999`);
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('Saved Droid answer');
+
+    const refused = await call('POST', `/api/sessions/${session.id}/native/send`, { commandId: 'off', text: 'hello' });
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json().error).toMatchObject({ code: 'NATIVE_BACKEND_UNAVAILABLE', details: { backendId: 'droid' } });
+    expect(store.findRunByCommand(session.id, 'off')).toBeUndefined();
+
+    expect((await call('PATCH', '/api/integrations/riffet.droid', { enablement: 'on' })).statusCode).toBe(200);
+    expect(nativeBackends.catalog.validateProfile('droid')).toMatchObject({ id: 'local', config: { executable: '/nonexistent/fixture-droid' } });
+    expect((await call('PATCH', '/api/integrations/riffet.droid', { enablement: 'off' })).statusCode).toBe(200);
+    expect((await call('POST', `/api/sessions/${session.id}/start`)).statusCode).toBe(503);
+  });
+});
 
 describe('plugin agent run progress', () => {
   async function setup(previousTurnNamed = true) {
@@ -453,6 +489,8 @@ describe('app route surface after ACP removal', () => {
       store.updateSession(child, { model: `pi:${profile.id}:` });
       const old = await app.inject({ method: 'GET', url: `/api/sessions/${child}/discussions/models`, headers });
       expect(old.json().error.code).toBe('DISCUSSION_PROVIDER_UNAVAILABLE');
+      const enabled = await app.inject({ method: 'PATCH', url: '/api/integrations/riffet.droid', headers, payload: { enablement: 'on' } });
+      expect(enabled.statusCode).toBe(200);
       const otherProfile = nativeBackends.catalog.validateProfile('droid');
       await expect(nativeBackends.catalog.validateDiscussionModel(otherProfile, '', '')).rejects.toMatchObject({ code: 'DISCUSSION_PROVIDER_UNAVAILABLE' });
     } finally { stream.mockRestore(); catalog.mockRestore(); }

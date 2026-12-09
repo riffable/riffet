@@ -1,11 +1,10 @@
-import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { transcriptBatch } from '../shared/transcript-batch.js';
-import { captureTranscriptFile, transcriptLines, type TranscriptLine } from '../shared/transcript-file.js';
+import type { AgentLaneWriter, AgentSubagentInfo, AgentTranscriptSource, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
+import { SERVER_BUDGET } from '@contracts';
+import {
+  activityId, AppError, captureTranscriptFile, transcriptBatch, transcriptLines, type TranscriptLine,
+} from '@riffet/plugin-api/kit';
 import { dirname, join } from 'node:path';
-import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
-import { activityId } from '../../journal/activity.js';
-import { AppError } from '../../errors.js';
-import type { LaneWriter, SubagentInfo, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
+import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
 import {
   droidBackgroundActivity, droidBackgroundEnd, droidBlockEventId, droidFireAndForgetResult, droidTurnEndId, isDroidPrompt, isHiddenMessage,
   messageFromJsonl, projectDroidMessage, projectDroidTurnEnd, type DroidMessage,
@@ -85,7 +84,7 @@ interface ReadState {
   /** Subagents still being followed: `Task` tool use id -> child session id. */
   kids?: Record<string, string>;
   /** `Task` calls whose result has not named their child yet: what the call says of it. */
-  sa?: Record<string, SubagentInfo>;
+  sa?: Record<string, AgentSubagentInfo>;
 }
 
 function encode(state: ReadState, offset: number): string {
@@ -123,7 +122,7 @@ function entryOf(text: string): Record<string, unknown> | undefined {
   try { return record(JSON.parse(text)); } catch { return undefined; }
 }
 
-function turnStatus(reason: string): TurnEndStatus {
+function turnStatus(reason: string): AgentTurnStatus {
   return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
 }
 
@@ -151,7 +150,7 @@ async function tailStart(path: string, size: number, signal: AbortSignal): Promi
 }
 
 /** Droid's session file of one conversation, read into its lanes. */
-export class DroidTranscriptSource implements TranscriptSource {
+export class DroidTranscriptSource implements AgentTranscriptSource {
   constructor(private readonly options: DroidTranscriptOptions) {}
 
   get sessionId(): string { return this.options.sessionId; }
@@ -159,7 +158,7 @@ export class DroidTranscriptSource implements TranscriptSource {
 
   identity(): string | undefined { return this.options.nativeSessionId(); }
 
-  async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
+  async pull(w: AgentLaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
     const path = await this.path();
     const size = path ? await sizeOf(path) : undefined;
     if (!path || size === undefined) return { caughtUp: true };
@@ -183,7 +182,7 @@ export class DroidTranscriptSource implements TranscriptSource {
     return { caughtUp: caughtUp && !signal.aborted };
   }
 
-  watch(_w: LaneWriter, wake: () => void): () => void {
+  watch(_w: AgentLaneWriter, wake: () => void): () => void {
     let settle: NodeJS.Timeout | undefined;
     const stop = this.options.live?.watch(() => {
       wake();
@@ -194,7 +193,7 @@ export class DroidTranscriptSource implements TranscriptSource {
     return () => { clearTimeout(settle); stop?.(); };
   }
 
-  async drain(w: LaneWriter): Promise<void> {
+  async drain(w: AgentLaneWriter): Promise<void> {
     const path = await this.path();
     if (!path) return;
     const isScratch = w.scratch !== undefined;
@@ -212,7 +211,7 @@ export class DroidTranscriptSource implements TranscriptSource {
    * the log has open ends as `status`, and any turn it had overtaken as interrupted, on the log that serves.
    * The cursor no longer holds them open, so an outcome line read later writes nothing. Resolves the turns ended.
    */
-  async endOpenTurns(w: LaneWriter, status: TurnEndStatus, at: string, error?: string): Promise<string[]> {
+  async endOpenTurns(w: AgentLaneWriter, status: AgentTurnStatus, at: string, error?: string): Promise<string[]> {
     await this.drain(w);
     const target = w.scratch ?? w;
     const state = decode(target.cursor);
@@ -221,16 +220,18 @@ export class DroidTranscriptSource implements TranscriptSource {
     const overtaken = state.pending ?? [];
     if (!open && !overtaken.length) return [];
     Object.assign(state, { open: undefined, run: undefined, auto: undefined, pending: undefined });
-    target.transaction(() => {
+    const settle = () => {
       target.commit({ events: [], cursor: encode(state, state.o) });
       for (const turn of overtaken) target.turnEnded(turn, 'interrupted', at);
       if (open) target.turnEnded(open, status, at, error);
-    });
+    };
+    if (target.transaction) target.transaction(settle);
+    else settle();
     return [...overtaken, ...open ? [open] : []];
   }
 
   /** External turn-end settlement (G6 / D2): drains disk and clears matching open/pending cursor state atomically. */
-  async settleTurnEnd(w: LaneWriter, end: { turnId: string; status: TurnEndStatus; at: string; error?: string }): Promise<boolean> {
+  async settleTurnEnd(w: AgentLaneWriter, end: { turnId: string; status: AgentTurnStatus; at: string; error?: string }): Promise<boolean> {
     await this.drain(w);
     const target = w.scratch ?? w;
     const state = decode(target.cursor);
@@ -243,10 +244,12 @@ export class DroidTranscriptSource implements TranscriptSource {
       const nextPending = state.pending.filter(id => id !== end.turnId);
       state.pending = nextPending.length ? nextPending : undefined;
     }
-    target.transaction(() => {
+    const settle = () => {
       target.commit({ events: [], cursor: encode(state, state.o) });
       target.turnEnded(end.turnId, end.status, end.at, end.error);
-    });
+    };
+    if (target.transaction) target.transaction(settle);
+    else settle();
     return true;
   }
 
@@ -256,7 +259,7 @@ export class DroidTranscriptSource implements TranscriptSource {
   }
 
   /** Reads `path` into `w` from `state`; resolves whether it reached the end. `live` adds what the process knows to a log that serves. */
-  private async read(w: LaneWriter, path: string, state: ReadState, limit: number, signal: AbortSignal | undefined, live: boolean, isScratch: boolean): Promise<boolean> {
+  private async read(w: AgentLaneWriter, path: string, state: ReadState, limit: number, signal: AbortSignal | undefined, live: boolean, isScratch: boolean): Promise<boolean> {
     return await new LaneRead(this, w, path, state, w.lane === 'main', isScratch, signal).run(limit, live);
   }
 }
@@ -268,7 +271,7 @@ class LaneRead {
 
   constructor(
     private readonly source: DroidTranscriptSource,
-    private readonly w: LaneWriter,
+    private readonly w: AgentLaneWriter,
     private readonly path: string,
     readonly state: ReadState,
     /** The conversation's own lane: its turns are runs, with outcomes to show. */
@@ -478,7 +481,7 @@ class LaneRead {
     const parentRow = message.parentId ? byId.get(message.parentId) : undefined;
     const missingAncestor = Boolean(parentRow && parentRow.start < windowStart)
       || ancestors.some(ancestor => ancestor.start >= windowStart
-        && ancestor.eventIds.some(id => !buffered.has(id) && !this.w.event(id)));
+        && ancestor.eventIds.some(id => !buffered.has(id) && !this.w.event?.(id)));
     if (missingAncestor) {
       this.w.rebuild('identity-changed');
       if (this.isScratch) return false;
@@ -534,7 +537,7 @@ class LaneRead {
   }
 
   /** Reads a subagent's own session file into its lane; resolves whether it is still worth following. */
-  private async follow(toolCallId: string, childId: string, settled: boolean, info: SubagentInfo = {}): Promise<boolean> {
+  private async follow(toolCallId: string, childId: string, settled: boolean, info: AgentSubagentInfo = {}): Promise<boolean> {
     try { validateDroidSessionId(childId); } catch { return false; }
     const child = this.w.child(toolCallId, childId, { ...this.state.sa?.[toolCallId], ...info });
     const read = new LaneRead(this.source, child, join(dirname(this.path), `${childId}.jsonl`), decode(child.cursor) ?? { o: 0 }, false, false, this.signal);

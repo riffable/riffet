@@ -28,7 +28,7 @@ verify:
 - 插件被关闭后，它的 host 在激活释放前仍可被调用，之后一律拒绝；已关闭的驱动不会再注册，新激活建新驱动（`plugin-backend.ts#PluginBackendDriver`）。
 - 驱动不在时，等它的工作按插件激活的时限排队而不是立即失败（`registry.ts#NativeBackendRegistry` 的 `pending`）；撤回后新请求立刻失败。
 - 会话绑定的原生会话 id 只因能对应到本次启动的证据改变：Riffet 指定的 id、协议返回的 id、带本次启动归属的 hook 或进程信号。按工作区、目录或修改时间推断的候选不算，问不到就保持原绑定，也不把「无法确认」报给用户（[NATIVE-BINDING.md](../../../../docs/NATIVE-BINDING.md) §3；`plugins/riffet/cursor/native/service.ts#scan` 曾按修改时间猜，成员的 `/new` 会认回刚归档的 chat）。
-- 核心不带 Cursor 插件也必须能启动：它留下的会话、历史与存储的配置保留，需要 CLI 的操作被拒并写明后端（`no-cursor.test.ts`）。
+- 核心在 Agent 插件关闭或缺失时仍启动。会话、已写入 Riffet 的历史和配置保留，需要后端的操作报 `NATIVE_BACKEND_UNAVAILABLE`（`no-cursor.test.ts`、[Droid](../../../../plugins/riffet/droid/AGENTS.md)）。
 - 停服不是会话的结束：`service.ts#NativeBackendService.closeAll` 只调用各驱动的 `close`，插件驱动的 `close` 先对每个会话 `detach`（`plugin-backend.ts`）；`dispose` 和插件的 `stop` 结束原生进程，只留给归档、删除、关闭终端。停服时逐个 `dispose` 曾让插件的 `stop` 关掉 tmux 里的 Antigravity 等插件 Agent，每次重启都中断它们的回合。
 - 用户显式配置的标准目录适配器按档案的 API 连接探测可用性。其他模型源在探测后端可用性之前先完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
 
@@ -38,10 +38,9 @@ verify:
 - 额度在 30 秒内复用服务端缓存。`wait=1` 在缓存过期后等待同一趟上游读取，默认调用可在陈旧期内先返回旧值。`refresh=1` 跳过新鲜期，复用在途读取。普通驱动保留项目与全局缓存隔离。
 
 - App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。
-- Droid 的回合结束记录可带 `reason` 和 `resultKind`。1.21.1 的模型拒绝给出 `error` 或 `model_request_rejected`，对应 Run 显示协议原因；结束记录没有附原始模型错误。
-- Pi 的项目初次信任报告待操作，终端确认后恢复原队列。Droid 启动时收到 RPC 未授权会保留发送失败与提供商入口。profile 或环境变量 `FACTORY_API_KEY` 设有密钥时提示检查提供商凭据，否则提示在终端登录 Droid 或设置密钥。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
+- Pi 的项目初次信任报告待操作，终端确认后恢复原队列。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
 
-- DSH 和 Droid 的斜杠技能分别来自原生 `runtime/skills` 和 `droid.list_skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。Droid 同时读取 `.factory/skills`、`.agents/skills` 和 `.agent/skills`。
+- DSH 的斜杠技能来自原生 `runtime/skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。
 
 - Pi 1.7 的斜杠菜单把技能列为命令 `/skill:name`。同名技能先取当前项目的 `.pi/skills`，再沿父目录找 `.agents/skills`（含最近的 Git 根），最后找 profile 的 `skills` 和用户的 `~/.agents/skills`。
 

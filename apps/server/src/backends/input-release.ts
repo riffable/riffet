@@ -1,5 +1,5 @@
-import type { Run, Session } from '../../../../../packages/contracts/src/index.js';
-import type { NativeBackendHost } from '../types.js';
+import type { Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeBackendHost } from './types.js';
 
 /**
  * True when an independently sent non-steer run on the same native session completed strictly after
@@ -13,5 +13,5 @@ export function hasCompletedLaterRun(host: NativeBackendHost, session: Session, 
     && other.state === 'completed'
     && other.native?.intent !== 'steer'
     && other.native?.nativeSessionId === session.nativeSessionId
-    && (other.native.timings?.dispatchAt ?? other.native.timings?.inputSentAt ?? Date.parse(other.createdAt)) > anchor);
+    && (other.native?.timings?.dispatchAt ?? other.native?.timings?.inputSentAt ?? Date.parse(other.createdAt)) > anchor);
 }

@@ -11,7 +11,6 @@ import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
 import { detectTailscale } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
-import { DROID_CLI_VERSIONS } from './backends/droid/index.js';
 import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
 import { PI_CLI_VERSIONS } from './backends/pi/index.js';
 import { cliCheck } from './backends/shared/cli-check.js';
@@ -34,7 +33,6 @@ const BACKENDS: Record<string, { label: string; env?: string; command: string; i
   codex: { label: 'Codex CLI', env: 'CODEX_CLI', command: 'codex', install: 'Install it with `npm i -g @openai/codex`, or set CODEX_CLI / the profile executable.', versions: codexFlavor.cliVersions },
   claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS, requiresTmux: true },
   dsh: { label: 'DeepSeek Harness', command: 'dsh', install: `Install it with \`npm i -g @deepseek-ai/dsh@${DSH_CLI_VERSIONS.minimum}\`, or set the profile executable.`, versions: DSH_CLI_VERSIONS },
-  droid: { label: 'Factory Droid', command: 'droid', install: 'Install the Factory Droid CLI (`droid`), or set the profile executable.', versions: DROID_CLI_VERSIONS },
   traex: { label: 'TRAE CLI', env: 'TRAEX_CLI', command: 'traex', install: 'Install the TRAE CLI (`traex`), or set TRAEX_CLI / the profile executable.', versions: traexFlavor.cliVersions },
   pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS, requiresTmux: true },
 };
@@ -260,7 +258,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const core = await backendChecks(input.settings);
   const affectedTmuxAgents = [
     ...core.filter(check => check.installed && BACKENDS[check.id]?.requiresTmux).map(check => check.label),
-    ...agents.filter(check => check.installed).map(check => check.label),
+    ...agents.filter(check => check.installed && check.requiresTmux !== false).map(check => check.label),
   ];
   const tmuxInfo = input.machine.tmuxInfo;
   const installCmd = tmuxInfo?.installCommand ?? tmuxInstallCommand();
@@ -271,7 +269,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
     ? { id: 'tmux', label: 'tmux', status: 'ok', detail: tmuxDetail }
     : { id: 'tmux', label: 'tmux', status: 'warn', detail: tmuxDetail, fix: `Install or upgrade tmux with \`${installCmd}\`.` };
   const installed = [...agents, ...core, ...others].some(check => check.installed);
-  const strip = (checks: Array<DoctorCheck & { installed?: boolean }>) => checks.map(({ installed: _installed, ...check }) => check);
+  const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
     { title: 'Runtime' as const, checks: [nodeCheck(), tmux] },
     { title: 'Agents' as const, checks: strip([

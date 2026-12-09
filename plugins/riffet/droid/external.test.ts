@@ -1,9 +1,8 @@
+import type { AgentProfile, AgentProjectView, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
-import type { NativeBackendProfileConfig } from '../types.js';
 import { DroidExternalSessions, droidHoldersFromProcesses, parsePsOutput } from './external.js';
 
 const tempDirs: string[] = [];
@@ -49,7 +48,7 @@ describe('DroidExternalSessions', () => {
     ]);
 
     const scanner = new DroidExternalSessions();
-    const profile: NativeBackendProfileConfig = { id: 'local', backendId: 'droid', name: 'Droid', isDefault: true, config: {} };
+    const profile: AgentProfile = { id: 'local', name: 'Droid', isDefault: true, config: {} };
     const found = await scanner.list(profile, new Set(), { includeNonInteractive: false, limit: 50, signal: new AbortController().signal }, sessionsRoot);
     expect(found.map(item => item.nativeSessionId).sort()).toEqual(['droid-named', 'droid-placeholder']);
 
@@ -82,15 +81,14 @@ describe('DroidExternalSessions', () => {
     ]);
 
     const scanner = new DroidExternalSessions();
-    const profile: NativeBackendProfileConfig = {
+    const profile: AgentProfile = {
       id: 'local',
-      backendId: 'droid',
       name: 'Droid',
       isDefault: true,
       config: { executable: 'droid', apiKey: 'secret-factory-key' },
     };
-    const session = { id: 's1', projectId: 'p1', kind: 'native', backendId: 'droid', mode: 'agent', state: 'idle', nativeSessionId: 'droid-1' } as Session;
-    const project = { id: 'p1', name: 'repo', cwd } as Project;
+    const session = { id: 's1', projectId: 'p1', title: 'Droid', mode: 'agent', state: 'idle', nativeSessionId: 'droid-1' } as AgentSessionView;
+    const project = { id: 'p1', name: 'repo', cwd } as AgentProjectView;
 
     const cmd = scanner.resumeCommand(session, profile);
     expect(cmd.argv).toEqual(['droid', '--resume', 'droid-1']);

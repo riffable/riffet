@@ -1,18 +1,13 @@
+import type { AgentControlMessage, AgentDispatchBinding, AgentHost, AgentProfile, AgentProjectView, AgentRunRef, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import type {
-  NativeContext, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRunConfig,
-  NativeRunInput, NativeStatus, Project, Run, Session,
-} from '../../../../../packages/contracts/src/index.js';
-import { AppError } from '../../errors.js';
-import { redactSensitiveText } from '../../auxiliary/gateway.js';
-import { ActivityLedger, withActivity } from '../../journal/activity.js';
-import { firstHumanMessage, firstMessageTitlePatch, providerTitlePatch } from '../../session-title.js';
-import { childHasExited, waitForExit } from '../shared/child-process.js';
-import { stopProcessGroup } from '../shared/codex-app-server.js';
-import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, NativeDispatchBinding } from '../types.js';
+import type { NativeContext, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRunConfig, NativeRunInput, NativeStatus } from '@contracts';
+import {
+  ActivityLedger, AppError, childHasExited, firstHumanMessage, firstMessageTitlePatch, providerTitlePatch,
+  redactProviderError, stopProcessGroup, waitForExit, withActivity,
+} from '@riffet/plugin-api/kit';
 import { droidUserEventId, projectDroidMessage, projectDroidTurnEnd, type DroidAttachmentInfo } from './events.js';
 import { findDroidTranscript, readDroidSessionSettings, readDroidTranscript, type DroidTranscript } from './history.js';
 import { DROID_RPC_ERRORS, DroidRpcClient, DroidRpcError } from './rpc.js';
@@ -35,9 +30,10 @@ export { probeDroidCli, listDroidModels, listDroidSlashItems, droidSlashItems, d
 /** Owns one `droid exec` process per open conversation and routes its stream to the workbench. */
 export class DroidRuntime {
   private readonly conversations = new Map<string, DroidConversation>();
+  private closed = false;
   private readonly interruptEpochs = new Map<string, number>();
 
-  constructor(private readonly host: NativeBackendHost) {}
+  constructor(private readonly host: AgentHost) {}
 
   private eventHost(): DroidEventHost {
     return {
@@ -52,7 +48,8 @@ export class DroidRuntime {
     };
   }
 
-  conversation(session: Session, project: Project, profile: NativeBackendProfileConfig): DroidConversation {
+  conversation(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile): DroidConversation {
+    if (this.closed) throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid backend is closing', 503);
     const existing = this.conversations.get(session.id);
     if (existing) {
       if (existing.nativeSessionId && session.nativeSessionId && existing.nativeSessionId !== session.nativeSessionId) {
@@ -95,15 +92,15 @@ export class DroidRuntime {
     return state;
   }
 
-  status(session: Session): NativeStatus {
+  status(session: AgentSessionView): NativeStatus {
     return this.conversations.get(session.id)?.status ?? { phase: 'idle' };
   }
 
-  interaction(session: Session): NativeInteraction | undefined {
+  interaction(session: AgentSessionView): NativeInteraction | undefined {
     return this.conversations.get(session.id)?.pending[0]?.interaction;
   }
 
-  context(session: Session): NativeContext | undefined {
+  context(session: AgentSessionView): NativeContext | undefined {
     return this.conversations.get(session.id)?.context;
   }
 
@@ -112,7 +109,7 @@ export class DroidRuntime {
     return Boolean(proc && !proc.exited);
   }
 
-  subscribe(session: Session, project: Project, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void {
+  subscribe(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile, listener: (message: AgentControlMessage) => void): () => void {
     const state = this.conversation(session, project, profile);
     state.listeners.add(listener);
     listener({ type: 'context', ...(state.context ? { context: state.context } : {}) });
@@ -124,20 +121,22 @@ export class DroidRuntime {
    * The conversation's transcript for the session journal (sync v3): Droid's session file, woken by this
    * process's notifications, with the text it is streaming and the subagents it has running.
    */
-  transcriptSource(session: Session, profile: NativeBackendProfileConfig): DroidTranscriptSource {
+  transcriptSource(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile): DroidTranscriptSource {
     const sessionId = session.id;
-    const current = () => { try { return this.host.getSession(sessionId); } catch { return undefined; } };
+    const current = () => this.host.view.session(sessionId);
     return new DroidTranscriptSource({
       sessionId,
       nativeSessionId: () => current()?.nativeSessionId,
       locate: async nativeSessionId => {
         const latest = current();
-        return latest ? await findDroidTranscript(nativeSessionId, this.host.getProject(latest.projectId).cwd) : undefined;
+        if (!latest) return undefined;
+        const cwd = this.host.view.project(latest.projectId)?.cwd ?? project.cwd;
+        return await findDroidTranscript(nativeSessionId, cwd);
       },
       live: {
         watch: wake => {
-          const latest = this.host.getSession(sessionId);
-          const state = this.conversation(latest, this.host.getProject(latest.projectId), profile);
+          const latest = current() ?? session;
+          const state = this.conversation(latest, this.host.view.project(latest.projectId) ?? project, profile);
           state.wakers.add(wake);
           return () => { state.wakers.delete(wake); };
         },
@@ -148,7 +147,7 @@ export class DroidRuntime {
           const known = this.conversations.get(sessionId)?.turns.get(messageId);
           if (known) return known;
           // After a restart only the run the dispatcher bound to the echoed prompt knows it.
-          const runId = this.host.findRunIdByNativeMessage(sessionId, droidUserEventId(messageId));
+          const runId = this.host.view.runIdOfMessage?.(sessionId, droidUserEventId(messageId));
           return runId ? { runId } : undefined;
         },
       },
@@ -159,27 +158,27 @@ export class DroidRuntime {
    * Binds the conversation without starting Droid: its transcript reads from disk, and the process
    * (which also creates the Droid session of a new conversation) starts with the first send.
    */
-  open(session: Session, project: Project, profile: NativeBackendProfileConfig): { nativeSessionId?: string; status: NativeStatus } {
+  open(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile): { nativeSessionId?: string; status: NativeStatus } {
     const state = this.conversation(session, project, profile);
     return { ...(state.nativeSessionId ? { nativeSessionId: state.nativeSessionId } : {}), status: state.status };
   }
 
   async send(input: {
-    session: Session;
-    project: Project;
-    profile: NativeBackendProfileConfig;
+    session: AgentSessionView;
+    project: AgentProjectView;
+    profile: AgentProfile;
     commandId: string;
     runId: string;
     input: NativeRunInput;
     config: NativeRunConfig;
-    isCancelled(): boolean;
-    commitDispatchFence(binding?: NativeDispatchBinding): unknown;
+    isCancelled(): Promise<boolean>;
+    commitDispatchFence(binding: AgentDispatchBinding): Promise<void>;
   }): Promise<void> {
     const stopEpoch = this.interruptEpochs.get(input.session.id) ?? 0;
     const stopRequested = () => (this.interruptEpochs.get(input.session.id) ?? 0) !== stopEpoch;
     const state = this.conversation(input.session, input.project, input.profile);
     const prompt = await this.materialize(input.input);
-    if (input.isCancelled()) return;
+    if (await input.isCancelled()) return;
     if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Droid.', 409);
     const desired = desiredSettings(input.profile, input.config);
     const proc = await this.ensureProcess(state, desired);
@@ -191,7 +190,7 @@ export class DroidRuntime {
     if (proc.stopping || proc.exited || proc.modelMismatch) throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', state.failure ?? 'Droid stopped before dispatch. No prompt was sent.', 503);
     // This send has adopted the latest persisted selection, replacing any older deferred change.
     state.deferred = undefined;
-    if (input.isCancelled()) return;
+    if (await input.isCancelled()) return;
     if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Droid.', 409);
     const modelId = desired.modelId ?? state.reported?.modelId;
     const resolvedConfig: NativeRunConfig = {
@@ -199,14 +198,15 @@ export class DroidRuntime {
       mode: desired.interactionMode === 'spec' ? 'spec' : 'agent',
       approval: desired.autonomyLevel,
     };
-    input.commitDispatchFence({
-      backendId: 'droid',
+    if (state.disposed) throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid runtime is closing', 503);
+    await input.commitDispatchFence({
       ...(state.nativeSessionId ? { nativeSessionId: state.nativeSessionId } : {}),
-      // Where the receipt is looked for; the service starts it at the end of the conversation's log.
-      baselineSequence: 0,
       renderedText: prompt.text,
       resolvedConfig,
     });
+    if (state.disposed || proc.exited || proc.stopping) {
+      throw new AppError('NATIVE_START_FAILED', 'Droid stopped before the prompt could be written.', 503);
+    }
     // Droid echoes this id on the user message it creates, which is how the turn finds its command.
     const rpcId = `add:${input.commandId}`;
     state.commands.set(rpcId, { commandId: input.commandId, runId: input.runId, ...(prompt.attachments.length ? { attachments: prompt.attachments } : {}) });
@@ -235,7 +235,7 @@ export class DroidRuntime {
     this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
   }
 
-  configWait(session: Session) {
+  configWait(session: AgentSessionView) {
     const state = this.conversations.get(session.id);
     if (!state || !state.proc || state.proc.exited) return undefined;
     if (state.pending.length) return { cause: 'interaction', needsTerminal: false };
@@ -244,19 +244,21 @@ export class DroidRuntime {
     return state.deferred ? { cause: 'foreground_busy', needsTerminal: false } : undefined;
   }
 
-  canReleaseInput(session: Session, run: Run): boolean {
+  canReleaseInput(session: AgentSessionView, run: AgentRunRef): boolean {
     const state = this.conversations.get(session.id);
     const proc = state?.proc;
     if (!state || !proc || proc.exited || proc.stopping) return false;
     if (state.status.phase !== 'idle' || state.turnActive || state.activeTurn || state.commands.size > 0 || state.pending.length > 0) return false;
-    return !run.native?.nativeSessionId || state.nativeSessionId === run.native.nativeSessionId;
+    return !run.nativeSessionId || state.nativeSessionId === run.nativeSessionId;
   }
 
-  async interrupt(session: Session, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {
+  async interrupt(session: AgentSessionView, beforeWrite: () => Promise<void>, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {
     const state = this.conversations.get(session.id);
     const proc = state?.proc;
     if (!state || !proc || proc.exited) return;
     const turnId = state.activeTurn;
+    await beforeWrite();
+    if (state.proc !== proc || proc.exited || state.activeTurn !== turnId) return;
     for (const pending of state.pending.splice(0)) pending.resolve(cancelResult(pending));
     try {
       await proc.rpc.request('droid.interrupt_session', {}, { timeoutMs: 10_000 });
@@ -271,7 +273,7 @@ export class DroidRuntime {
    * Switches model, effort, mode or autonomy. A running process takes it at once, or at the end of
    * the turn in flight; a stopped one takes it when it next starts, from the session record.
    */
-  async configure(session: Session, project: Project, profile: NativeBackendProfileConfig, patch: { model?: string; mode?: string; approval?: string }): Promise<void> {
+  async configure(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile, patch: { model?: string; mode?: string; approval?: string }): Promise<void> {
     const state = this.conversation(session, project, profile);
     const desired = desiredSettings(profile, {
       model: patch.model ?? session.model,
@@ -299,13 +301,13 @@ export class DroidRuntime {
     if (state.deferred === desired) state.deferred = undefined;
   }
 
-  async rename(session: Session): Promise<void> {
+  async rename(session: AgentSessionView): Promise<void> {
     const proc = this.conversations.get(session.id)?.proc;
     if (!proc || proc.exited || !session.title.trim()) return;
     await proc.rpc.request('droid.rename_session', { title: session.title }, { timeoutMs: 10_000 }).catch(() => undefined);
   }
 
-  async respond(session: Session, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
+  async respond(session: AgentSessionView, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
     if (typeof response.requestId !== 'string' || !response.requestId || response.requestId.length > 200 || /[\0\r\n]/.test(response.requestId)) {
       throw new AppError('INVALID_INTERACTION_REQUEST_ID', 'Interaction request id is invalid');
     }
@@ -316,7 +318,7 @@ export class DroidRuntime {
       selectedIds: response.selectedIds ?? [],
       otherText: response.otherText ?? '',
     })).digest('hex');
-    const previous = this.host.getInteractionReceipt(session.id, response.requestId);
+    const previous = await this.host.interactionReceipts.get(session.id, response.requestId);
     if (previous) {
       if (previous.fingerprint !== fingerprint || previous.interactionId !== response.interactionId || previous.revision !== response.revision) {
         throw new AppError('NATIVE_INTERACTION_REQUEST_CONFLICT', 'This interaction retry id was already used for a different answer', 409);
@@ -332,8 +334,8 @@ export class DroidRuntime {
     if (!current.actions.some(action => action.id === response.action)) {
       return { status: 'uncertain', interaction: current, message: 'The selected action is not available for this request.' };
     }
-    const save = (result: NativeInteractionResult) => {
-      this.host.saveInteractionReceipt(session.id, response.requestId, { fingerprint, interactionId: response.interactionId, revision: response.revision, result, createdAt: new Date().toISOString() });
+    const save = async (result: NativeInteractionResult) => {
+      await this.host.interactionReceipts.save(session.id, response.requestId, { fingerprint, interactionId: response.interactionId, revision: response.revision, result, createdAt: new Date().toISOString() });
       return result;
     };
     let answer: unknown;
@@ -347,7 +349,7 @@ export class DroidRuntime {
         if (pending.questionIndex + 1 < questions.length) {
           pending.questionIndex += 1;
           pending.interaction = questionInteraction(current.id, pending.rpcId, questions, pending.questionIndex);
-          const advanced = save({ status: 'advanced', interaction: pending.interaction });
+          const advanced = await save({ status: 'advanced', interaction: pending.interaction });
           this.emitStatus(state);
           return advanced;
         }
@@ -360,7 +362,7 @@ export class DroidRuntime {
     }
     state.pending.shift();
     const next = state.pending[0];
-    const result = save(next ? { status: 'advanced', interaction: next.interaction } : { status: 'completed' });
+    const result = await save(next ? { status: 'advanced', interaction: next.interaction } : { status: 'completed' });
     pending.resolve(answer);
     this.emitStatus(state);
     return result;
@@ -370,6 +372,7 @@ export class DroidRuntime {
     const state = this.conversations.get(sessionId);
     if (!state) return;
     this.conversations.delete(sessionId);
+    this.interruptEpochs.delete(sessionId);
     state.disposed = true;
     if (state.idleTimer) clearTimeout(state.idleTimer);
     if (state.backgroundWatch) clearInterval(state.backgroundWatch);
@@ -378,9 +381,11 @@ export class DroidRuntime {
     state.listeners.clear();
     state.wakers.clear();
     if (state.proc) await this.stop(state, state.proc, forced);
+    await state.starting?.catch(() => undefined);
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     await Promise.allSettled([...this.conversations.keys()].map(id => this.dispose(id)));
   }
 
@@ -400,6 +405,7 @@ export class DroidRuntime {
   /** What the session file says of the conversation: where its numbering stands, its subagents, its title and its settings. */
   private async loadTranscript(state: DroidConversation): Promise<void> {
     const transcript = await this.transcript(state);
+    if (state.disposed) return;
     if (!transcript) {
       state.loaded = Boolean(state.proc);
       return;
@@ -408,33 +414,36 @@ export class DroidRuntime {
     keepDroidEvents(state, events, this.eventHost());
     state.lastSeq = transcript.lastSeq;
     state.loaded = true;
+    state.session = this.host.view.session(state.workbenchSessionId) ?? state.session;
     const first = firstHumanMessage(events);
     if (first && !state.firstMessage) state.firstMessage = first;
-    if (first) this.patchSession(state, firstMessageTitlePatch(this.host.getSession(state.workbenchSessionId), first));
-    if (transcript.title) this.patchSession(state, providerTitlePatch(this.host.getSession(state.workbenchSessionId), transcript.title));
+    if (first) await this.patchSession(state, firstMessageTitlePatch(state.session, first));
+    if (transcript.title) await this.patchSession(state, providerTitlePatch(this.host.view.session(state.workbenchSessionId) ?? state.session, transcript.title));
     await this.adoptStoredSettings(state, transcript.path);
   }
 
   /** A session imported from Droid takes the settings Droid last used for whatever the record leaves open. */
   private async adoptStoredSettings(state: DroidConversation, path: string): Promise<void> {
-    const initial = this.host.getSession(state.workbenchSessionId);
+    const initial = this.host.view.session(state.workbenchSessionId);
+    if (!initial || state.disposed) return;
     if (initial.model && initial.approval) return;
     const stored = await readDroidSessionSettings(path);
     if (!stored) return;
     // Import can overlap a picker change while the sidecar is being read. Only fill fields that
     // are still unspecified now, rather than replacing the user's newer selection.
-    const session = this.host.getSession(state.workbenchSessionId);
-    const patch: Partial<Session> = {
+    const session = this.host.view.session(state.workbenchSessionId);
+    if (!session || state.disposed) return;
+    const patch: Partial<AgentSessionView> = {
       ...(!session.model && stored.model ? { model: droidModelValue(stored.model, stored.reasoningEffort) } : {}),
       ...(!session.approval && stored.autonomyLevel ? { approval: droidAutonomy(stored.autonomyLevel) } : {}),
     };
-    if (Object.keys(patch).length) this.patchSession(state, patch);
+    if (Object.keys(patch).length) await this.patchSession(state, patch);
   }
 
-  private patchSession(state: DroidConversation, patch: Partial<Session> | undefined): void {
-    if (!patch || !Object.keys(patch).length) return;
-    state.session = this.host.updateSession(state.workbenchSessionId, patch);
-    notify(state, { type: 'session', session: state.session });
+  private async patchSession(state: DroidConversation, patch: Partial<AgentSessionView> | undefined): Promise<void> {
+    if (state.disposed || !patch || !Object.keys(patch).length) return;
+    await this.host.updateSession(state.workbenchSessionId, patch);
+    notify(state, { type: 'session' });
   }
 
   private async materialize(input: NativeRunInput): Promise<{ text: string; images: Array<{ type: 'base64'; data: string; mediaType: string }>; attachments: DroidAttachmentInfo[] }> {
@@ -449,7 +458,7 @@ export class DroidRuntime {
         ...(attachment.height !== undefined ? { height: attachment.height } : {}),
       });
       if (IMAGE_MEDIA_TYPES.has(attachment.mimeType.toLowerCase()) && data.length <= MAX_INLINE_IMAGE_BYTES) {
-        images.push({ type: 'base64', data: data.toString('base64'), mediaType: attachment.mimeType.toLowerCase() });
+        images.push({ type: 'base64', data: Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('base64'), mediaType: attachment.mimeType.toLowerCase() });
         continue;
       }
       const directory = join(tmpdir(), 'riffet-attachments', attachment.id);
@@ -462,6 +471,7 @@ export class DroidRuntime {
   }
 
   private async ensureProcess(state: DroidConversation, desired?: DroidSettings): Promise<DroidProcess> {
+    if (state.disposed) throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid runtime is closing', 503);
     const previous = state.proc;
     if (previous?.stopTask) await previous.stopTask;
     if (state.proc && !state.proc.exited && desired && this.contextBudgetChanged(state.proc, desired)) {
@@ -493,7 +503,7 @@ export class DroidRuntime {
     const cwd = resolve(state.project.cwd);
     let settingsDirectory: string | undefined;
     let settingsFile: string | undefined;
-    const overlay = droidSettingsOverlay(desired, this.host.riffetMcp?.server(state.workbenchSessionId));
+    const overlay = droidSettingsOverlay(desired, await this.host.riffetMcp(state.workbenchSessionId));
     if (overlay) {
       settingsDirectory = await mkdtemp(join(tmpdir(), 'riffet-droid-settings-'));
       settingsFile = join(settingsDirectory, 'settings.json');
@@ -503,6 +513,10 @@ export class DroidRuntime {
         await rm(settingsDirectory, { recursive: true, force: true });
         throw error;
       }
+    }
+    if (state.disposed) {
+      if (settingsDirectory) await rm(settingsDirectory, { recursive: true, force: true });
+      throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid runtime is closing', 503);
     }
     const child = spawnDroid(state.profile, cwd, settingsFile, process.platform !== 'win32');
     const eventHost = this.eventHost();
@@ -555,8 +569,9 @@ export class DroidRuntime {
         state.nativeSessionId = nativeSessionId;
         state.loaded = true;
         state.reported = readSettings(created.settings);
-        state.session = this.host.setNativeSessionId(state.workbenchSessionId, nativeSessionId);
-        notify(state, { type: 'session', session: state.session });
+        if (state.disposed) throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid runtime is closing', 503);
+        state.session = await this.host.setNativeSessionId(state.workbenchSessionId, nativeSessionId);
+        if (!state.disposed) notify(state, { type: 'session' });
       }
       if (desired.compactionTokenLimit !== undefined) await refreshDroidContext(state, true);
     } catch (error) {
@@ -592,7 +607,7 @@ export class DroidRuntime {
       || [...state.subagents.values()].some(child => child.running);
   }
 
-  private async validateContextBudget(profile: NativeBackendProfileConfig, desired: DroidSettings): Promise<void> {
+  private async validateContextBudget(profile: AgentProfile, desired: DroidSettings): Promise<void> {
     if (desired.compactionTokenLimit === undefined) return;
     const model = (await listDroidModels(profile)).find(item => item.value === desired.modelId);
     if (!model?.configOptions.some(option => option.id === 'context')) {
@@ -746,7 +761,7 @@ export class DroidRuntime {
       permission: approval,
       ...(interaction ? { interaction } : {}),
       ...(startupError ? {
-        connection: { state: 'failed' as const, message: redactSensitiveText(startupError.message) },
+        connection: { state: 'failed' as const, message: redactProviderError(startupError.message) },
       } : {}),
       ...(startupError instanceof AppError && startupError.code === 'NATIVE_AUTH_REQUIRED'
         ? { requiredAction: {
@@ -766,36 +781,12 @@ export class DroidRuntime {
     return pids;
   }
 
-  wakeSession(sessionId: string): void {
-    const state = this.conversations.get(sessionId);
-    if (!state) return;
-    for (const waker of state.wakers) {
-      try { waker(); } catch { /* one reader must not stop the others */ }
-    }
-  }
-
   private emitStatus(state: DroidConversation): void {
     if (state.disposed) return;
-    try { state.session = this.host.getSession(state.workbenchSessionId); } catch { /* deleted; keep the last record */ }
+    state.session = this.host.view.session(state.workbenchSessionId) ?? state.session;
     state.status = this.statusOf(state);
     notify(state, { type: 'status', status: state.status });
     this.scheduleIdleStop(state);
   }
 }
 
-const runtimes = new WeakMap<NativeBackendHost, DroidRuntime>();
-
-export function getDroidRuntime(host: NativeBackendHost): DroidRuntime {
-  let runtime = runtimes.get(host);
-  if (!runtime) {
-    runtime = new DroidRuntime(host);
-    runtimes.set(host, runtime);
-  }
-  return runtime;
-}
-
-export async function closeDroidRuntime(host: NativeBackendHost): Promise<void> {
-  const runtime = runtimes.get(host);
-  runtimes.delete(host);
-  await runtime?.close();
-}
