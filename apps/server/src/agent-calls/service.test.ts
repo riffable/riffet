@@ -6,7 +6,7 @@ import { NoticeLog } from '../riffet-mcp/notices.js';
 import { registerAgentCallRoutes } from '../routes/agent-calls.js';
 import { SESSION_TITLE_LIMIT } from '../session-title.js';
 import { Store } from '../store.js';
-import { AgentCallService, type AgentCallDeps } from './service.js';
+import { AgentCallService, type AgentCallDeps, type AgentCallSteerAttempt } from './service.js';
 
 const CODEX: NativeBackendCatalogEntry = {
   backendId: 'codex', label: 'Codex', available: true, models: [],
@@ -33,6 +33,7 @@ function harness(members: AgentMember[] = [], options: {
   beforeRead?(): void | Promise<void>;
   beforeCatalog?(): void | Promise<void>;
   onMessage?(sessionId: string, body: string, commandId: string): void;
+  onSteer?(sessionId: string, body: string, commandId: string, store: Store): Promise<AgentCallSteerAttempt> | AgentCallSteerAttempt;
   outlineStatus?: (run: Run) => 'running' | 'completed';
   worktreePath?: string;
 } = {}) {
@@ -94,6 +95,11 @@ function harness(members: AgentMember[] = [], options: {
         messages.push({ sessionId, text: body, commandId });
         return store.acceptNativeRun(sessionId, commandId, text(body), { mode: 'default' });
       },
+      ...(options.onSteer ? {
+        async steer(sessionId: string, body: string, commandId: string) {
+          return await options.onSteer!(sessionId, body, commandId, store);
+        },
+      } : {}),
     },
     agents: async () => [CODEX, DROID],
     capabilities: async backendId => backendId === CODEX.backendId ? CODEX.capabilities : DROID.capabilities,
@@ -1177,5 +1183,213 @@ describe('AgentCallService', () => {
     await expect(h.service.agentRead(stranger, { call })).rejects.toMatchObject({ code: 'CALL_NOT_FOUND' });
     const called = h.store.getSession(call);
     await expect(h.service.agentRead(called, { call })).rejects.toMatchObject({ code: 'TOOL_NOT_AVAILABLE' });
+  });
+
+  it('steers a running call via agent_call, handles sync/async steer_fallback, and reports precise CALL_BUSY reasons', async () => {
+    const steers: Array<{ sessionId: string; body: string; commandId: string }> = [];
+    let mode: 'steer' | 'sync_fallback' | 'unsupported' | 'waiting' | 'no_active_turn' | 'failed' = 'steer';
+    const h = open = harness([], {
+      onSteer(sessionId, body, commandId, store) {
+        const owner = store.listRuns(sessionId).findLast(item => item.native?.intent !== 'steer' && item.state === 'running');
+        if (!owner) return { status: 'unavailable', reason: 'no_active_turn' };
+        if (mode === 'unsupported' || mode === 'waiting' || mode === 'no_active_turn') {
+          steers.push({ sessionId, body, commandId });
+          return { status: 'unavailable', reason: mode };
+        }
+        const nativeSessionId = store.getSession(sessionId).nativeSessionId ?? `native-${sessionId}`;
+        if (!store.getSession(sessionId).nativeSessionId) store.updateSession(sessionId, { nativeSessionId });
+        const run = store.acceptNativeRun(
+          sessionId,
+          commandId,
+          text(body),
+          { mode: 'default' },
+          undefined,
+          { target: { nativeSessionId, turnId: `turn-${owner.id}` }, ownerRunId: owner.id },
+        );
+        steers.push({ sessionId, body, commandId });
+        if (mode === 'failed') {
+          const failed = store.transitionNativeRun(run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Steer rejected by CLI' })!;
+          return { status: 'failed', run: failed };
+        }
+        if (mode === 'sync_fallback') {
+          const queued = store.requeueSteer(run.id)!;
+          return { status: 'queued', run: queued };
+        }
+        const sent = store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation', nativeMessageId: 'msg-steer-1' }, { state: 'running' })!;
+        return { status: 'steered', run: sent };
+      },
+    });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'update plugin code', wait: 0 });
+    const first = h.store.listRuns(call)[0]!;
+    h.start(first);
+
+    // Mid-turn steer injects into the running turn without opening a second call turn.
+    const steered = await h.service.agentCall(caller, { call, prompt: 'do not modify README.md', wait: 0 });
+    expect(steered).toMatchObject({
+      call,
+      state: 'working',
+      delivery: 'steered',
+      received: true,
+      note: expect.stringContaining('Guidance sent into the running turn'),
+    });
+    expect(steered.steerRunId).toBeTruthy();
+    expect(steers[0]?.commandId).toMatch(/^call-follow-steer-/);
+    expect(h.service.list(caller.id)[0]?.turns).toHaveLength(1);
+
+    // Async steer_fallback (e.g. deferred hook steer missing turn end) is adopted as a tracked background turn and delivers its answer.
+    const deferredRun = h.store.acceptNativeRun(
+      call,
+      `call-follow-steer-${crypto.randomUUID()}`,
+      text('also revert README'),
+      { mode: 'default' },
+      undefined,
+      { target: { nativeSessionId: h.store.getSession(call).nativeSessionId!, turnId: `turn-${first.id}` }, ownerRunId: first.id },
+    );
+    h.finish(first, 'First turn done.');
+    h.store.requeueSteer(deferredRun.id);
+    await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ commandId: `call-${first.id}`, text: expect.stringContaining('First turn done.') }),
+    ])));
+    // Complete the caller's delivery run so the caller is idle again when the adopted fallback turn finishes.
+    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) h.store.updateRun(run.id, { state: 'completed' });
+    expect(h.service.list(caller.id)[0]?.turns).toHaveLength(2);
+    h.finish(deferredRun, 'Reverted README.');
+    await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ commandId: `call-${first.id}`, text: expect.stringContaining('First turn done.') }),
+      expect.objectContaining({ commandId: `call-${deferredRun.id}`, text: expect.stringContaining('Reverted README.') }),
+    ])));
+
+    // Sync steer_fallback when the target turn finishes right before steer write registers the fallback run and waits on it.
+    h.store.updateSession(call, { state: 'idle' });
+    const { call: call2 } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'run checks', wait: 0 });
+    const run2 = h.store.listRuns(call2)[0]!;
+    h.start(run2);
+    mode = 'sync_fallback';
+    const fallback = await h.service.agentCall(caller, { call: call2, prompt: 'check lint too', wait: 0 });
+    expect(fallback).toMatchObject({
+      call: call2,
+      state: 'working',
+      delivery: 'queued',
+      note: expect.stringContaining('queued as the next turn'),
+    });
+    expect(h.service.list(caller.id).find(item => item.id === call2)?.turns).toHaveLength(2);
+
+    // Unavailable & failed steer paths return specific errors instead of generic busy text.
+    const { call: call3 } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'investigate', wait: 0 });
+    const run3 = h.store.listRuns(call3)[0]!;
+    h.start(run3);
+    mode = 'unsupported';
+    await expect(h.service.agentCall(caller, { call: call3, prompt: 'nudge', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.stringContaining('does not support steering'),
+    });
+    mode = 'no_active_turn';
+    await expect(h.service.agentCall(caller, { call: call3, prompt: 'nudge', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.stringContaining('still starting its turn'),
+    });
+    mode = 'waiting';
+    await expect(h.service.agentCall(caller, { call: call3, prompt: 'nudge', wait: 0 })).rejects.toMatchObject({
+      code: 'CALL_BUSY',
+      message: expect.stringContaining('waiting for user input'),
+    });
+    mode = 'failed';
+    await expect(h.service.agentCall(caller, { call: call3, prompt: 'nudge', wait: 0 })).rejects.toMatchObject({
+      code: 'STEER_FAILED',
+      message: 'Steer rejected by CLI',
+    });
+  });
+
+  it('steers background results into a busy caller with compact steerAnswerChars cap, ForegroundLease exclusion, and idle fallback', async () => {
+    const steeredDeliveries: Array<{ sessionId: string; body: string; commandId: string }> = [];
+    let callerSteerMode: 'steer' | 'failed' | 'unsupported' = 'steer';
+    const h = open = harness([], {
+      onSteer(sessionId, body, commandId, store) {
+        if (callerSteerMode === 'unsupported') {
+          steeredDeliveries.push({ sessionId, body, commandId });
+          return { status: 'unavailable', reason: 'unsupported' };
+        }
+        const nativeSessionId = store.getSession(sessionId).nativeSessionId ?? `native-${sessionId}`;
+        if (!store.getSession(sessionId).nativeSessionId) store.updateSession(sessionId, { nativeSessionId });
+        const owner = store.listRuns(sessionId).findLast(item => item.native?.intent !== 'steer');
+        const run = store.acceptNativeRun(
+          sessionId,
+          commandId,
+          text(body),
+          { mode: 'default' },
+          undefined,
+          { target: { nativeSessionId, turnId: `turn-${owner?.id ?? 'active'}` }, ownerRunId: owner?.id },
+        );
+        steeredDeliveries.push({ sessionId, body, commandId });
+        if (callerSteerMode === 'failed') {
+          const failed = store.transitionNativeRun(run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Cannot steer' })!;
+          return { status: 'failed', run: failed };
+        }
+        const sent = store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation' }, { state: 'running' })!;
+        return { status: 'steered', run: sent };
+      },
+    });
+    const caller = h.caller([{ backendId: 'codex' }]);
+
+    // 1. Busy steerable caller receives a compact (<=4000-char answer + agent_read pointer) steer delivery for a 15KB answer.
+    const { call: bigCall } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'audit', wait: 0 });
+    const bigRun = h.store.listRuns(bigCall)[0]!;
+    h.store.updateSession(caller.id, { state: 'running' });
+    const hugeAnswer = 'X'.repeat(15_000);
+    h.finish(bigRun, hugeAnswer);
+    await vi.waitFor(() => expect(steeredDeliveries).toHaveLength(1));
+    expect(steeredDeliveries[0]!.commandId).toBe(`call-${bigRun.id}-steer`);
+    expect(steeredDeliveries[0]!.body).toContain('agent_read');
+    expect(steeredDeliveries[0]!.body).toContain('offset: 4000');
+    expect(steeredDeliveries[0]!.body.length).toBeLessThan(4_500);
+    // Calling agent_wait afterward reports it was already delivered and does not queue a second message.
+    await expect(h.service.agentWait(caller, { call: bigCall, wait: 0 })).resolves.toMatchObject({
+      state: 'completed',
+      note: expect.stringContaining('already sent'),
+    });
+
+    // 2. ForegroundLease exclusion: an active agent_wait prevents background steer from also injecting the same result.
+    const { call: fgCall } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'check', wait: 0 });
+    const fgRun = h.store.listRuns(fgCall)[0]!;
+    const waiting = h.service.agentWait(caller, { call: fgCall, wait: 5 });
+    h.finish(fgRun, 'Taken in foreground.');
+    await expect(waiting).resolves.toMatchObject({ state: 'completed', answer: 'Taken in foreground.' });
+    await h.settle();
+    expect(steeredDeliveries.filter(item => item.commandId.includes(fgRun.id))).toHaveLength(0);
+    expect(h.messages.filter(item => item.commandId.includes(fgRun.id))).toHaveLength(0);
+
+    // 3. Failed steer does not advance delivered_at and falls back to normal queued delivery (`call-<runId>`) once caller is idle.
+    callerSteerMode = 'failed';
+    const { call: fallbackCall } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'fallback test', wait: 0 });
+    const fallbackRun = h.store.listRuns(fallbackCall)[0]!;
+    h.finish(fallbackRun, 'Recovered on idle.');
+    await vi.waitFor(() => expect(steeredDeliveries.some(item => item.commandId === `call-${fallbackRun.id}-steer`)).toBe(true));
+    expect(h.messages.filter(item => item.commandId === `call-${fallbackRun.id}`)).toHaveLength(0);
+    // Settle the caller's active turn (and its attached steer runs) as it becomes idle.
+    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) h.store.updateRun(run.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ commandId: `call-${fallbackRun.id}`, text: expect.stringContaining('Recovered on idle.') }),
+    ])));
+
+    // 4. Caller holding an `uncertain` delivery is never steered; result waits until cleared and idle.
+    callerSteerMode = 'steer';
+    const uncertainCallerRun = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('stuck'), { mode: 'default' });
+    h.store.transitionNativeRun(uncertainCallerRun.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    h.store.updateSession(caller.id, { state: 'running' });
+    const { call: heldCall } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'wait for clear', wait: 0 });
+    const heldRun = h.store.listRuns(heldCall)[0]!;
+    h.finish(heldRun, 'Delivered after release.');
+    await h.settle();
+    expect(steeredDeliveries.filter(item => item.commandId.includes(heldRun.id))).toHaveLength(0);
+    h.store.transitionNativeRun(uncertainCallerRun.id, ['uncertain'], { queueReleasedAt: new Date().toISOString() });
+    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) {
+      if (!run.native?.queueReleasedAt) h.store.updateRun(run.id, { state: 'completed' });
+    }
+    h.store.updateSession(caller.id, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ commandId: `call-${heldRun.id}`, text: expect.stringContaining('Delivered after release.') }),
+    ])));
   });
 });

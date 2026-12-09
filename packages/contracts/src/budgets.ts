@@ -751,6 +751,8 @@ export const AGENT_CALL_BUDGET = {
   promptChars: 100_000,
   /** Longest answer handed back; the rest stays in the called conversation. */
   answerChars: 24_000,
+  /** Longest answer injected inline when steering a busy caller; longer answers point to `agent_read`. */
+  steerAnswerChars: 4_000,
   /** Default and maximum characters returned by one `agent_read` page. */
   readDefaultChars: 24_000,
   readMaxChars: 48_000,

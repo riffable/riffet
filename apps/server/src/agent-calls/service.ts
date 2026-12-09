@@ -24,12 +24,19 @@ import { AgentCallStore, type CallTurnRow } from './store.js';
  * delegating result delivery, T7/T8 recovery and user-continuation adoption to `DeliveryCoordinator`.
  */
 
+export type AgentCallSteerAttempt =
+  | { status: 'steered'; run: Run }
+  | { status: 'queued'; run: Run }
+  | { status: 'failed'; run: Run }
+  | { status: 'unavailable'; reason: 'unsupported' | 'waiting' | 'no_active_turn' };
+
 export interface AgentCallDeps {
   store: Store;
   timeline: Pick<TimelineService, 'ready' | 'outline' | 'page' | 'turnText'> & Partial<Pick<TimelineService, 'runTurn'>>;
   orchestration: {
     start(body: NativeSessionRequest, text: string, origin: { kind: 'call'; sessionId: string; runId?: string }, ids: { sessionId: string; commandId: string }, options?: { titleSource?: SessionTitleSource }): Promise<{ id: string }>;
     message(sessionId: string, text: string, commandId: string): Run;
+    steer?(sessionId: string, text: string, commandId: string): Promise<AgentCallSteerAttempt>;
   };
   /** Team members registry (docs/TEAM.md): resolves `@member` and `member/<id>` targets. */
   team?: () => {
@@ -186,13 +193,33 @@ export class AgentCallService {
     const callId = stringArg(args, 'call', 200, false);
     if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
 
-    const turn = callId
-      ? this.follow(caller, callId, prompt, callerRunId)
-      : await this.open(caller, args, prompt, callerRunId, signal);
+    const opened = callId
+      ? await this.follow(caller, callId, prompt, callerRunId)
+      : { turn: await this.open(caller, args, prompt, callerRunId, signal) };
     const waitMs = this.remainingWaitMs(caller, wait, startedAt);
-    const result = await this.await(turn, waitMs, callerRunId, signal);
-    const notes = (turn as { notes?: string[] }).notes;
-    return notes?.length ? { ...result, note: [...notes, result.note].filter(Boolean).join(' ') } : result;
+    const result = await this.await(opened.turn, waitMs, callerRunId, signal);
+    const notes: string[] = [...((opened.turn as { notes?: string[] }).notes ?? [])];
+    let delivery = opened.delivery;
+    let received = opened.received;
+    if (opened.steerRunId) {
+      const latestSteer = runOf(this.deps.store, opened.steerRunId);
+      received = Boolean(latestSteer?.native?.nativeMessageId);
+      if (latestSteer && latestSteer.native?.intent !== 'steer' && latestSteer.native?.stage === 'steer_fallback') {
+        delivery = 'queued';
+        notes.push('The previous turn finished before the guidance arrived, so your message was queued as the next turn; its answer will arrive separately when it finishes.');
+      } else {
+        notes.push('Guidance sent into the running turn.');
+      }
+    } else if (delivery === 'queued') {
+      notes.push('The previous turn finished before the guidance arrived, so your message was queued as the next turn.');
+    }
+    const mergedNote = [...notes, result.note].filter(Boolean).join(' ');
+    return {
+      ...result,
+      ...(delivery ? { delivery } : {}),
+      ...(opened.steerRunId ? { steerRunId: opened.steerRunId, received: Boolean(received) } : {}),
+      ...(mergedNote ? { note: mergedNote } : {}),
+    };
   }
 
   async agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<TurnResult> {
@@ -506,19 +533,104 @@ export class AgentCallService {
     }
   }
 
-  private follow(caller: Session, callId: string, prompt: string, callerRunId: string | undefined): CallTurnRow {
+  private async follow(caller: Session, callId: string, prompt: string, callerRunId: string | undefined): Promise<{
+    turn: CallTurnRow;
+    delivery?: 'steered' | 'queued';
+    steerRunId?: string;
+    received?: boolean;
+  }> {
     const session = this.owned(caller, callId);
     const turns = this.calls.turns(session.id);
     const unfinished = this.unfinishedRuns(session.id);
+    const last = turns.at(-1);
     if (ACTIVE_SESSION_STATES.has(session.state) || unfinished.length > 0) {
-      const last = turns.at(-1);
-      const message = last && !this.ended(last.activeRunId) ? 'This call is still working; agent_wait for it or agent_stop it first'
-        : unfinished.some(run => run.native?.delivery === 'uncertain') ? 'This conversation has an unconfirmed message; check its delivery status or start a new call'
-        : unfinished.length > 0 ? 'This conversation is busy with another run; wait for it to finish or start a new call'
-        : session.state === 'waiting' ? 'This conversation is waiting for user input; wait for it to settle or start a new call'
-        : 'This conversation is busy; wait for it to become idle or start a new call';
-      throw new AppError('CALL_BUSY', message, 409);
+      if (unfinished.some(run => run.native?.delivery === 'uncertain')) {
+        throw new AppError('CALL_BUSY', 'This conversation has an unconfirmed message; check its delivery status or start a new call', 409);
+      }
+      if (session.state === 'waiting') {
+        throw new AppError(
+          'CALL_BUSY',
+          last && !this.ended(last.activeRunId)
+            ? 'This call is waiting for user input; ask the user to respond in its conversation or agent_stop it first'
+            : 'This conversation is waiting for user input; wait for it to settle or start a new call',
+          409,
+        );
+      }
+      if (!last || this.ended(last.activeRunId)) {
+        throw new AppError(
+          'CALL_BUSY',
+          unfinished.length > 0
+            ? 'This conversation is busy with another run; wait for it to finish or start a new call'
+            : 'This conversation is busy; wait for it to become idle or start a new call',
+          409,
+        );
+      }
+      const steered = await this.steerRunning(caller, session, turns, last, prompt, callerRunId);
+      if (steered) return steered;
+      // The running turn finished while checking steer capability and the conversation is now idle: fall through to a normal follow-up.
     }
+    return { turn: this.queueFollowUp(caller, session, prompt, callerRunId) };
+  }
+
+  private async steerRunning(
+    caller: Session,
+    session: Session,
+    turns: CallTurnRow[],
+    last: CallTurnRow,
+    prompt: string,
+    callerRunId: string | undefined,
+  ): Promise<{ turn: CallTurnRow; delivery: 'steered' | 'queued'; steerRunId?: string; received?: boolean } | undefined> {
+    const agent = this.results.agentName(session);
+    if (!this.deps.orchestration.steer) {
+      throw new AppError('CALL_BUSY', `This call is still working and ${agent} does not support steering a running turn; agent_wait for it to finish or agent_stop it first`, 409);
+    }
+    const existingSteers = this.deps.store.listRuns(session.id).filter(
+      run => run.commandId.startsWith('call-follow-steer-')
+        && (run.native?.ownerRunId === last.activeRunId || (!run.native?.ownerRunId && run.createdAt >= last.createdAt)),
+    ).length;
+    if (existingSteers >= AGENT_CALL_BUDGET.callsPerCallerTurn) {
+      throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.callsPerCallerTurn} steer messages may be sent to one running turn`, 429);
+    }
+    const attempt = await this.deps.orchestration.steer(session.id, prompt, `call-follow-steer-${randomUUID()}`);
+    if (attempt.status === 'steered') {
+      return {
+        turn: this.calls.get(last.runId) ?? last,
+        delivery: 'steered',
+        steerRunId: attempt.run.id,
+        received: Boolean(attempt.run.native?.nativeMessageId),
+      };
+    }
+    if (attempt.status === 'queued') {
+      const first = turns[0];
+      this.calls.insert({
+        runId: attempt.run.id,
+        callId: session.id,
+        callerSessionId: caller.id,
+        ...(callerRunId ? { callerRunId } : {}),
+        prompt,
+        mode: first?.mode ?? 'consult',
+        createdAt: attempt.run.createdAt,
+      });
+      return { turn: this.calls.get(attempt.run.id)!, delivery: 'queued' };
+    }
+    if (attempt.status === 'failed') {
+      throw new AppError('STEER_FAILED', attempt.run.error ?? 'The running call rejected the steer message; agent_wait for it or agent_stop it first', 409);
+    }
+    if (attempt.reason === 'waiting') {
+      throw new AppError('CALL_BUSY', 'This call is waiting for user input; ask the user to respond in its conversation or agent_stop it first', 409);
+    }
+    if (attempt.reason === 'unsupported') {
+      throw new AppError('CALL_BUSY', `This call is still working and ${agent} does not support steering a running turn; agent_wait for it to finish or agent_stop it first`, 409);
+    }
+    const freshSession = this.deps.store.getSession(session.id);
+    if (!ACTIVE_SESSION_STATES.has(freshSession.state) && this.unfinishedRuns(session.id).length === 0) {
+      return undefined;
+    }
+    throw new AppError('CALL_BUSY', 'This call is still starting its turn and cannot be steered yet; retry shortly, agent_wait for it, or agent_stop it first', 409);
+  }
+
+  private queueFollowUp(caller: Session, session: Session, prompt: string, callerRunId: string | undefined): CallTurnRow {
+    const turns = this.calls.turns(session.id);
     if (turns.length >= AGENT_CALL_BUDGET.turnsPerCall) throw new AppError('CALL_TURN_LIMIT', `A call takes at most ${AGENT_CALL_BUDGET.turnsPerCall} turns; start another call`, 429);
     const reservation = this.reserveSlots(caller.id, callerRunId);
     try {

@@ -21,6 +21,12 @@ export interface TurnResult extends Record<string, unknown> {
   /** The model selection the called conversation runs on (`model[effort=high]`), when one was set. */
   model?: string;
   state: AgentCallState;
+  /** Present when sending into a running call: `steered` injected into the running turn, `queued` fell back to the next turn. */
+  delivery?: 'steered' | 'queued';
+  /** Run id of the steer message injected into a running call turn. */
+  steerRunId?: string;
+  /** Whether Riffet had already observed a native receipt for the steer message when the tool returned. */
+  received?: boolean;
   answer?: string;
   answerTruncated?: boolean;
   totalChars?: number;
@@ -93,13 +99,14 @@ export class CallResults {
   constructor(private readonly deps: CallResultsDeps) {}
 
   /** Read after the timeline is ready, since a run can recover while the timeline is being read. */
-  result(turn: CallTurnRow, session: Session): TurnResult | undefined {
+  result(turn: CallTurnRow, session: Session, options: { maxAnswerChars?: number } = {}): TurnResult | undefined {
     const agent = this.agentName(session);
     const run = runOf(this.deps.store, turn.activeRunId);
     if (run && !resultReady(run)) return undefined;
     const state = run ? turnState(run, session) : 'failed';
     const answer = run ? this.answer(session.id, run.id) : '';
-    const clipped = answer && run ? clipAnswer(answer, AGENT_CALL_BUDGET.answerChars, { call: session.id, runId: run.id }) : undefined;
+    const maxChars = options.maxAnswerChars ?? AGENT_CALL_BUDGET.answerChars;
+    const clipped = answer && run ? clipAnswer(answer, maxChars, { call: session.id, runId: run.id }) : undefined;
     const project = turn.mode === 'work' ? this.deps.store.getProject(session.projectId) : undefined;
     return {
       call: session.id,

@@ -78,13 +78,15 @@ export class DeliveryCoordinator {
   /**
    * Reacts to run store changes:
    * 1) Re-arms a call turn whose tracked run reopened or completed after an earlier tentative failure/stop (T7/T8).
-   * 2) Adopts a user's continuation run in a called conversation when the latest call turn ended without completing
+   * 2) Adopts a caller steer (`call-follow-steer-*`) that asynchronously fell back to the next queued turn (`steer_fallback`).
+   * 3) Adopts a user's continuation run in a called conversation when the latest call turn ended without completing
    *    and was not explicitly abandoned via `agent_stop`.
-   * 3) Clears transient backoff timers so recovery happens immediately on state changes.
+   * 4) Clears transient backoff timers so recovery happens immediately on state changes.
    */
   onRunChanged(run: Run): void {
     if (this.closed) return;
     this.handleTrackedRunReopen(run);
+    this.handleSteerFallbackAdoption(run);
     this.handleContinuationAdoption(run);
     this.clearTransientBackoff();
     this.schedule();
@@ -130,6 +132,27 @@ export class DeliveryCoordinator {
       this.host.calls.rearm(tracked.runId, run.id);
       this.retries.delete(tracked.runId);
     }
+  }
+
+  private handleSteerFallbackAdoption(run: Run): void {
+    if (!run.commandId.startsWith('call-follow-steer-')) return;
+    if (run.native?.intent === 'steer' || run.native?.stage !== 'steer_fallback') return;
+    if (this.host.calls.get(run.id)) return;
+    const { store } = this.host.deps;
+    let session: Session;
+    try { session = store.getSession(run.sessionId); } catch { return; }
+    if (session.origin?.kind !== 'call' || session.archivedAt) return;
+    const first = this.host.calls.turns(session.id)[0];
+    if (!first || first.byServer) return;
+    this.host.calls.insert({
+      runId: run.id,
+      callId: session.id,
+      callerSessionId: first.callerSessionId,
+      prompt: run.prompt,
+      mode: first.mode,
+      createdAt: run.createdAt,
+    });
+    this.host.calls.background(run.id);
   }
 
   private handleContinuationAdoption(run: Run): void {
@@ -271,19 +294,40 @@ export class DeliveryCoordinator {
 
     for (const { turn, activeRun, caller, callee } of readyTurns) {
       if (this.closed) return;
-      const idle = (): CallTurnRow | undefined => {
-        if (this.closed || this.host.isStopping(turn.activeRunId) || this.hasForeground(turn.runId) || this.host.isCallerActive(caller.id)) {
-          return undefined;
-        }
+      const baseCommandId = deliveryCommandId(turn);
+      const steerCommandId = `${baseCommandId}-steer`;
+      const canAttemptSteer = (targetCaller: Session): boolean => {
+        if (!this.host.deps.orchestration.steer) return false;
+        if (targetCaller.state === 'waiting') return false;
+        const unfinishedCaller = store.listUnfinishedNativeRuns(targetCaller.id).filter(item => !item.native?.queueReleasedAt);
+        if (unfinishedCaller.some(item => item.native?.delivery === 'uncertain')) return false;
+        const priorSteer = store.findRunByCommand(targetCaller.id, steerCommandId);
+        if (priorSteer?.native?.delivery === 'failed') return false;
+        return true;
+      };
+      const eligible = (): { turn: CallTurnRow; caller: Session; callerActive: boolean } | undefined => {
+        if (this.closed || this.host.isStopping(turn.activeRunId) || this.hasForeground(turn.runId)) return undefined;
         const current = calls.get(turn.runId);
         if (!current || current.deliveredAt || current.suppressed || current.activeRunId !== turn.activeRunId) return undefined;
-        return current;
+        let freshCaller: Session;
+        try { freshCaller = store.getSession(caller.id); } catch { return undefined; }
+        if (freshCaller.archivedAt) return undefined;
+        const callerActive = this.host.isCallerActive(freshCaller.id);
+        return { turn: current, caller: freshCaller, callerActive };
       };
-      if (!idle()) continue;
+      const initial = eligible();
+      if (!initial) continue;
+      // Crash-recovery idempotency: if a previous attempt already submitted a non-failed run, just advance the watermark.
+      const priorBase = store.findRunByCommand(initial.caller.id, baseCommandId);
+      const priorSteer = store.findRunByCommand(initial.caller.id, steerCommandId);
+      const alreadyAccepted = (priorBase && priorBase.native?.delivery !== 'failed')
+        || (priorSteer && priorSteer.native?.delivery !== 'failed');
+      if (initial.callerActive && !alreadyAccepted && !canAttemptSteer(initial.caller)) continue;
       try {
         await this.host.deps.timeline.ready(callee.id, 'main');
-        const freshTurn = idle();
-        if (!freshTurn) continue;
+        const ready = eligible();
+        if (!ready) continue;
+        const { turn: freshTurn, caller: freshCaller, callerActive } = ready;
         // Re-read the active run in case it reopened while waiting for timeline readiness.
         const latestRun = runOf(store, freshTurn.activeRunId);
         if (!latestRun || !resultReady(latestRun)) continue;
@@ -300,20 +344,44 @@ export class DeliveryCoordinator {
         }
         const result = results.result(freshTurn, callee);
         if (!result || !isTerminalCallState(result.state)) continue;
-        if (!shouldDeliver(freshTurn, result.state)) {
+        const terminalState = result.state;
+        if (!shouldDeliver(freshTurn, terminalState)) {
           this.retries.delete(freshTurn.runId);
           continue;
         }
+        const markDelivered = () => {
+          calls.recordDelivery(freshTurn.runId, {
+            state: terminalState,
+            deliveredRunId: latestRun.id,
+            at: new Date().toISOString(),
+            incrementRevision: true,
+          });
+          this.retries.delete(freshTurn.runId);
+        };
+        if (alreadyAccepted) {
+          markDelivered();
+          continue;
+        }
         const resumed = freshTurn.deliveredRevision > 0 && result.state === 'completed';
-        const commandId = deliveryCommandId(freshTurn);
-        this.host.deps.orchestration.message(caller.id, deliveryText(result, { resumed }), commandId);
-        calls.recordDelivery(freshTurn.runId, {
-          state: result.state,
-          deliveredRunId: latestRun.id,
-          at: new Date().toISOString(),
-          incrementRevision: true,
-        });
-        this.retries.delete(freshTurn.runId);
+        if (!callerActive) {
+          this.host.deps.orchestration.message(freshCaller.id, deliveryText(result, { resumed }), baseCommandId);
+          markDelivered();
+          continue;
+        }
+        if (!canAttemptSteer(freshCaller)) continue;
+        const compact = results.result(freshTurn, callee, { maxAnswerChars: AGENT_CALL_BUDGET.steerAnswerChars });
+        if (!compact || !isTerminalCallState(compact.state) || this.hasForeground(freshTurn.runId)) continue;
+        const attempt = await this.host.deps.orchestration.steer!(freshCaller.id, deliveryText(compact, { resumed }), steerCommandId);
+        if (attempt.status === 'steered' || attempt.status === 'queued') {
+          markDelivered();
+          continue;
+        }
+        // Steer failed or was unavailable: do not advance watermark; if caller became idle in the meantime, deliver via queue now.
+        const afterSteer = eligible();
+        if (afterSteer && !afterSteer.callerActive) {
+          this.host.deps.orchestration.message(afterSteer.caller.id, deliveryText(result, { resumed }), baseCommandId);
+          markDelivered();
+        }
       } catch (error) {
         if (isPermanentDeliveryError(error)) {
           calls.suppress(turn.runId);
