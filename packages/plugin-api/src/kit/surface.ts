@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { awakeClock, type AwakeClock } from './awake-clock.js';
 import { decodeSurfaceGrid, type Cell, type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
 import { stripTerminalSequences } from './terminal-text.js';
 
@@ -408,7 +409,11 @@ export class SurfaceTracker {
   private baseline?: SurfaceSample;
   private unknown?: UnknownHold;
 
-  constructor(private readonly profile: TuiSurfaceProfile, private readonly unknownEscalationMs = UNKNOWN_ESCALATION_MS) {}
+  constructor(
+    private readonly profile: TuiSurfaceProfile,
+    private readonly unknownEscalationMs = UNKNOWN_ESCALATION_MS,
+    private readonly clock: Pick<AwakeClock, 'elapsedSince'> = awakeClock(),
+  ) {}
 
   reset(): void {
     this.last = undefined;
@@ -441,7 +446,7 @@ export class SurfaceTracker {
     let resolved = reading;
     if (moving && reading.foreground !== 'busy') resolved = { ...reading, foreground: 'busy', reason: moving };
     else if (ambiguousSince !== undefined && !context.nativeTurnOpen
-      && frame.capturedAt - ambiguousSince >= PROSE_SETTLE_MS
+      && this.clock.elapsedSince(ambiguousSince, frame.capturedAt) >= PROSE_SETTLE_MS
       && quietEnough(frame)) {
       resolved = { ...reading, foreground: 'ready', reason: undefined };
     }
@@ -487,7 +492,7 @@ export class SurfaceTracker {
   private withUnknown(reading: SurfaceReading, binding: ObservedBinding, capturedAt = binding.capturedAt): SurfaceReading {
     if (reading.foreground !== 'unknown') return reading;
     const unknownSince = this.unknownFor(binding)?.since ?? capturedAt;
-    return { ...reading, unknownSince, escalationReady: capturedAt - unknownSince >= this.unknownEscalationMs };
+    return { ...reading, unknownSince, escalationReady: this.clock.elapsedSince(unknownSince, capturedAt) >= this.unknownEscalationMs };
   }
 
   private rememberUnknown(reading: SurfaceReading, binding: ObservedBinding, gapAt?: number): SurfaceReading {

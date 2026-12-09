@@ -1,6 +1,6 @@
 import type { ApprovalMode, NativeStatus } from '@contracts';
 import type { AgentDispatchHold, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { awakeClock, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
@@ -161,7 +161,7 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     }
   } else if (monitorUnknown && phase === 'attention') {
     phase = watch.status.phase === 'busy' ? 'busy' : watch.status.phase === 'idle' ? 'idle' : 'starting';
-    if (reading.unknownSince !== undefined && (frame?.capturedAt ?? Date.now()) - reading.unknownSince >= UNRECOGNIZED_PANE_NOTICE_MS) {
+    if (reading.unknownSince !== undefined && awakeClock().elapsedSince(reading.unknownSince, frame?.capturedAt ?? Date.now()) >= UNRECOGNIZED_PANE_NOTICE_MS) {
       startupNotice = UNRECOGNIZED_PANE_NOTICE;
       startupNoticeLevel = 'info';
     }

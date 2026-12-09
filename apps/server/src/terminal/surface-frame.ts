@@ -1,13 +1,14 @@
+import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { decodeSurfaceGrid, type TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { unescapeOctal } from './control.js';
 import { SCREEN_CACHE_MS, surfaceFrameTiming, terminalName, type TerminalRuntime } from './shared.js';
 
 const FRAME_FORMAT = '#{pane_id} #{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag} #{alternate_on} #{pane_in_mode} #{pane_dead}';
-const CAPTURE_BYTES = 2 * 1024 * 1024;
-const CONCURRENT_CAPTURES = 4;
-const MAX_PENDING_PANES = 68;
-const CACHED_FRAMES = 8;
-const CACHE_BYTES = 8 * 1024 * 1024;
+const CAPTURE_BYTES = TERMINAL_BUDGET.surfaceCaptureBytes;
+const CONCURRENT_CAPTURES = TERMINAL_BUDGET.surfaceConcurrentCaptures;
+const MAX_PENDING_PANES = TERMINAL_BUDGET.surfaceMaxPendingPanes;
+const CACHED_FRAMES = TERMINAL_BUDGET.surfaceCachedFrames;
+const CACHE_BYTES = TERMINAL_BUDGET.surfaceCacheBytes;
 
 export interface SurfaceSource {
   epoch: number;

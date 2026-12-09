@@ -303,4 +303,23 @@ describe('SurfaceTracker', () => {
     expect(tracker.observe(at(9_000, ''))).toMatchObject({ foreground: 'ready', escalationReady: false });
     expect(tracker.observe(hidden(9_100))).toMatchObject({ unknownSince: 9_100, escalationReady: false });
   });
+
+  it('excludes suspended process time when settling ambiguous prose and unknown escalations (T9)', () => {
+    let suspendedMs = 0;
+    const clock = { elapsedSince: (since: number, now = Date.now()) => now - since - suspendedMs };
+    const tracker = new SurfaceTracker(profile, UNKNOWN_ESCALATION_MS, clock);
+    const hidden = (time: number) => at(time, '', { cursorVisible: false });
+    expect(tracker.observe(hidden(0))).toMatchObject({ unknownSince: 0, escalationReady: false });
+    // Process slept for 30 s: wall time crossed 8 s, awake time is only 1 s.
+    suspendedMs = 30_000;
+    expect(tracker.observe(hidden(31_000))).toMatchObject({ unknownSince: 0, escalationReady: false });
+    expect(tracker.observe(hidden(38_000))).toMatchObject({ unknownSince: 0, escalationReady: true });
+
+    const proseTracker = new SurfaceTracker(profile, UNKNOWN_ESCALATION_MS, clock);
+    suspendedMs = 0;
+    expect(proseTracker.observe(at(0, '  Static prose')).foreground).toBe('unknown');
+    suspendedMs = 10_000;
+    expect(proseTracker.observe(at(11_000, '  Static prose')).foreground).toBe('unknown');
+    expect(proseTracker.observe(at(12_000, '  Static prose')).foreground).toBe('ready');
+  });
 });

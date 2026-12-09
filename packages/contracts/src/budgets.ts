@@ -100,6 +100,16 @@ export const TERMINAL_BUDGET = {
   snapshotInflateMaxBytes: 32 * MIB,
   /** Maximum unterminated escape sequence buffered by `OuterTerminalState` before resetting. */
   protocolStatePendingBytes: 4 * KIB,
+  /** Maximum byte size retained from one tmux surface frame capture. */
+  surfaceCaptureBytes: 2 * MIB,
+  /** Maximum estimated byte size of short-lived cached surface frames. */
+  surfaceCacheBytes: 8 * MIB,
+  /** Maximum cached surface frames kept across terminals. */
+  surfaceCachedFrames: 8,
+  /** Maximum tmux surface captures in flight simultaneously. */
+  surfaceConcurrentCaptures: 4,
+  /** Maximum queued or active terminal panes accepted for surface capture. */
+  surfaceMaxPendingPanes: 68,
 } as const;
 
 /**
