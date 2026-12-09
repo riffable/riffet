@@ -42,6 +42,8 @@ interface CallsIndex {
 interface CallsSource extends CallsIndex {
   /** The caller's project, whose model lists the composer already read: they name a call's model. */
   projectId: string;
+  /** The called conversation currently visible beside this one, if any. */
+  activeCallId?: string;
   open(callId: string): void;
   /** A row that names no known call yet asks for the list again. */
   refresh(): void;
@@ -76,12 +78,14 @@ function indexCalls(calls: AgentCall[], previous: CallsIndex): CallsIndex {
  * The calls a conversation made, read while one of them runs or a row asks. Polled, at
  * `AGENT_CALL_BUDGET.cardPollMs` while a call or an active row is unresolved and the page is shown.
  */
-export function AgentCallsProvider({ sessionId, projectId, onOpenSession, children }: { sessionId: string; projectId: string; onOpenSession?: (id: string) => void; children: ReactNode }) {
+export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenSession, children }: { sessionId: string; projectId: string; activeCallId?: string; onOpenSession?: (id: string) => void; children: ReactNode }) {
   const [loaded, setLoaded] = useState<{ sessionId: string; calls: CallsIndex }>();
   const [missing, setMissing] = useState(0);
   const validator = useRef<{ sessionId: string; etag?: string }>(undefined);
   const inFlight = useRef<{ sessionId: string; controller: AbortController }>(undefined);
   const lastAsk = useRef<{ sessionId: string; at: number }>(undefined);
+  const openRef = useRef(onOpenSession);
+  openRef.current = onOpenSession;
   const refresh = useCallback(() => {
     if (inFlight.current?.sessionId === sessionId) return;
     inFlight.current?.controller.abort();
@@ -113,7 +117,7 @@ export function AgentCallsProvider({ sessionId, projectId, onOpenSession, childr
     setMissing(count => count + 1);
     return () => setMissing(count => count - 1);
   }, []);
-  const open = useCallback((id: string) => onOpenSession?.(id), [onOpenSession]);
+  const open = useCallback((id: string) => openRef.current?.(id), []);
   useEffect(() => () => {
     if (lastAsk.current?.sessionId === sessionId) lastAsk.current = undefined;
     if (inFlight.current?.sessionId === sessionId) {
@@ -125,10 +129,11 @@ export function AgentCallsProvider({ sessionId, projectId, onOpenSession, childr
   const value = useMemo<CallsSource>(() => ({
     ...calls,
     projectId,
+    ...(activeCallId ? { activeCallId } : {}),
     open,
     refresh: ask,
     watchMissing,
-  }), [calls, projectId, open, ask, watchMissing]);
+  }), [calls, projectId, activeCallId, open, ask, watchMissing]);
   return <AgentCallsContext.Provider value={value}>{children}</AgentCallsContext.Provider>;
 }
 
@@ -173,16 +178,17 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     if (rowActive) return watchMissing?.();
   }, [missing, refresh, watchMissing, reportedCallId, rowActive]);
   return <AgentCallCard itemKey={item.key} call={call} input={input} output={output} status={view.status}
-    rowActive={rowActive} projectId={source?.projectId} open={source?.open} />;
+    rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} />;
 });
 
-const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output, status, rowActive, projectId, open }: {
+const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output, status, rowActive, current, projectId, open }: {
   itemKey: string;
   call?: AgentCall;
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
   status: string;
   rowActive: boolean;
+  current?: boolean;
   projectId?: string;
   open?: (id: string) => void;
 }) {
@@ -206,6 +212,7 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, call, input, output
       <Disclosure
         touchCompact
         opensPage={Boolean(call && open)}
+        current={current}
         expandable={false}
         icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <Spinner className="size-3.5" />}
         title={title}

@@ -101,6 +101,7 @@ export const SessionSchema = z.object({
   pinnedAt: z.string().optional(),
   /** Pin order, smaller first. */
   pinRank: z.number().int().optional(),
+  listed: z.boolean().optional(),
   origin: SessionOriginSchema.optional(),
   handedOffTo: z.string().optional(),
   /** `riffet.core` or `device:<id>`; kept as strings so a newer group never fails decoding. */

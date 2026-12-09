@@ -656,4 +656,25 @@ describe('workspace invariants', () => {
     expect(reloaded.get().panes[0]!.activeTabId).toBe('session:one');
     expect(reloaded.get().panes[0]!.tabs.some((tab) => tab.kind === 'home')).toBe(false);
   });
+
+  it('opens called sessions beside a specified source pane and declines excluded sessions', () => {
+    const memberCall: Session = { ...session('member-call'), agentMemberId: 'member-1' };
+    const archivedCall: Session = { ...session('archived-call'), archivedAt: '2026-01-02T00:00:00.000Z' };
+    const workspace = createWorkspaceStore(dependencies([session('caller'), session('call-a'), session('call-b'), memberCall, archivedCall], 'caller'));
+
+    // Single pane splits beside the caller pane and focuses the called session.
+    expect(workspace.openSession('call-a', { split: true, fromPaneId: 'pane-1' })).toBe(true);
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call-a']);
+    expect(workspace.get().activePaneId).toBe('pane-2');
+
+    // Even while pane-2 holds focus, opening a second call from pane-1 replaces pane-2 and keeps pane-1 intact.
+    expect(workspace.openSession('call-b', { split: true, fromPaneId: 'pane-1' })).toBe(true);
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call-b']);
+    expect(workspace.get().panes[1]!.tabs.map((tab) => tab.id)).toEqual(['session:call-b']);
+
+    // Member and archived calls return false so the caller can fall back to full-page navigation.
+    expect(workspace.openSession('member-call', { split: true, fromPaneId: 'pane-1' })).toBe(false);
+    expect(workspace.openSession('archived-call', { split: true, fromPaneId: 'pane-1' })).toBe(false);
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call-b']);
+  });
 });

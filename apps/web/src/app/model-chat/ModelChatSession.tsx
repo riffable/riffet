@@ -67,6 +67,8 @@ export interface ModelChatSessionProps {
   onError: (message: string) => void;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   paneActive?: boolean;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
   enterBehavior?: string;
   panelSlot?: HTMLDivElement | null;
@@ -92,6 +94,7 @@ export function ModelChatSession({
   onError,
   renderHeader,
   paneActive = true,
+  siblingSessionId,
   onOpenSession,
   enterBehavior,
   panelSlot,
@@ -102,7 +105,7 @@ export function ModelChatSession({
   const controller = useModelChat(session.id, onError);
   const { snapshot, loading, connected, loadError } = controller;
   const archived = Boolean(session.archivedAt);
-  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
+  const returnAction = useSessionReturn({ session, paneActive, siblingSessionId, onOpenSession });
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('params');
   const [selectedWireId, setSelectedWireId] = useState<string>();

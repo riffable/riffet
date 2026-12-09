@@ -319,16 +319,18 @@ internal val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion")
 
 /**
  * Conversations the task lists leave out, as the web sidebar's `selectSidebarSessions` does: those
- * of [UNLISTED_ORIGINS], calls from team member conversations, and calls from live conversations
- * unless [openSessionId] is one of those ordinary calls.
+ * of [UNLISTED_ORIGINS], calls from team member conversations, and unpinned, unlisted calls from
+ * live conversations.
  */
-fun unlistedSessionIds(sessions: List<Session>, openSessionId: String?, projects: List<Project> = emptyList()): Set<String> {
+fun unlistedSessionIds(sessions: List<Session>, openSessionId: String? = null, projects: List<Project> = emptyList()): Set<String> {
+    @Suppress("UNUSED_PARAMETER")
+    val ignoredOpenSessionId = openSessionId
     val live = sessions.asSequence().filter { it.archivedAt == null }.mapTo(HashSet()) { it.id }
     val memberSessionIds = memberSessionIds(sessions, projects)
     return sessions.asSequence().filter { session ->
         val callerId = session.callOriginSessionId
         session.origin?.kind in UNLISTED_ORIGINS ||
-            callerId in memberSessionIds || (session.id != openSessionId && callerId in live)
+            callerId in memberSessionIds || (session.listed != true && session.pinnedAt == null && callerId in live)
     }.mapTo(HashSet()) { it.id }
 }
 

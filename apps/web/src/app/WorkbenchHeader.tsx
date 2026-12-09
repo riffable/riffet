@@ -14,6 +14,7 @@ import { useLists, useNav, useStores, useUi } from './state/stores';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { shownView, useSidebarViews } from './panels/useSidebarViews';
 import { useDeletionLoading } from './SessionDeletion';
+import { canToggleCallListed } from './useSidebarSessions';
 
 /**
  * The 变更 / 文件 toggle the header and the palette share: asking for the view already showing
@@ -43,6 +44,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
   // Resumed in a terminal it would start without the 助理's own prompt and isolation (docs/ASSISTANT.md §4).
   // None of the 个人助理's or team members' conversations is listed, tabbed or resumed outside its launch.
   const assistantOwned = project?.system === 'assistant' || Boolean(session?.agentMemberId);
+  const canToggleListed = useLists((state) => canToggleCallListed(session, state.sessions, state.projects));
   const deletable = useLists((state) => state.sessionDelete);
   const deleting = useDeletionLoading(sessionId ?? '');
   const sidebarCollapsed = useUi((state) => state.sidebarCollapsed);
@@ -104,6 +106,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
         ...(assistantOwned ? {} : {
           onEditTags: () => handlers.sessionAction(session, 'tags'),
           onTogglePin: () => handlers.sessionAction(session, 'pin'),
+          ...(canToggleListed ? { onToggleListed: () => handlers.sessionAction(session, 'listed') } : {}),
         }),
         onToggleArchive: () => handlers.sessionAction(session, 'archive'),
         ...(deletable ? { onDelete: () => handlers.sessionAction(session, 'delete'), deleteDisabled: deleting } : {}),

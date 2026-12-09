@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Trans, useLingui } from '@lingui/react/macro';
 import { isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconChevronDown, IconLink, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
+import { IconChevronDown, IconEyeOff, IconLink, IconList, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -17,6 +17,7 @@ import { useTabs } from './useTabs';
 import { useZoneDrag } from './useZoneDrag';
 import { ExpandSidebarButton } from '../ExpandSidebarButton';
 import { ServerTag, useServerBadge } from '../useServerLabel';
+import { canToggleCallListed } from '../useSidebarSessions';
 import { animationsOf, cancelAnimations, exit, settled } from '@/lib/motion';
 
 export type TabBarVariant = 'inline' | 'strip';
@@ -262,7 +263,7 @@ export const TabBar = memo(function TabBar({ variant, activeId, sidebarCollapsed
   const newHint = useShortcutHint('newSession');
   const closeHint = useShortcutHint('tabClose');
   const { t } = useLingui();
-  const { tabs: store, handlers } = useStores();
+  const { tabs: store, lists, handlers } = useStores();
   const entries = useTabs((state) => state.tabs);
   const ids = useMemo(() => new Set(entries.map((entry) => entry.sessionId)), [entries]);
   const sessions = useLists((state) => state.sessions.filter((session) => ids.has(session.id)), sameList);
@@ -467,6 +468,11 @@ export const TabBar = memo(function TabBar({ variant, activeId, sidebarCollapsed
             {menuSession && (
               <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'pin')}>
                 {menuSession.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}
+              </DropdownMenuItem>
+            )}
+            {menuSession && canToggleCallListed(menuSession, lists.get().sessions, lists.get().projects) && (
+              <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'listed')}>
+                {menuSession.listed ? <><IconEyeOff /><Trans>移出会话列表</Trans></> : <><IconList /><Trans>加入会话列表</Trans></>}
               </DropdownMenuItem>
             )}
             {menuSession && <DropdownMenuItem onSelect={() => handlers.sessionAction(menuSession, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>}

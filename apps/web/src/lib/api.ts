@@ -301,7 +301,7 @@ export const api = {
   createNativeSession: ({ draftCleared: _draftCleared, rejected: _rejected, invalidReason, ...body }: NativeSessionCreateInput, workbenchConnectionId?: string) => invalidReason ? Promise.reject(new Error(invalidReason)) : requireReferenceProtocol(body.initialMessage).then(() => request<NativeSessionCreateResult>(serverPath('/api/sessions', serverOfObject(body.projectId)), workbenchPost({ ...body, kind: 'native' }, workbenchConnectionId))),
   sessionDeletion: (id: string) => request<SessionDeletionPreview>(`/api/sessions/${encodeURIComponent(id)}/deletion`),
   deleteSession: (id: string, sessionIds: string[]) => request<SessionDeletionReceipt>(`/api/sessions/${encodeURIComponent(id)}`, json('DELETE', { sessionIds })),
-  updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
+  updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
   /** The conversation was on screen up to `activityAt`; the server keeps the latest such time for every device. */
   markSessionSeen: (id: string, activityAt: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/seen`, json('POST', { activityAt })),
   markAllSessionsSeen: () => request<{ sessionIds: string[] }>('/api/sessions/seen', json('POST', { all: true })),

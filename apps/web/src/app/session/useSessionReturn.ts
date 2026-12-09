@@ -66,10 +66,13 @@ function resolveStructuralParentId(
 export function useSessionReturn({
   session,
   paneActive = true,
+  siblingSessionId,
   onOpenSession,
 }: {
   session: Session;
   paneActive?: boolean;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
 }): SessionReturnAction | undefined {
   const { t } = useLingui();
@@ -146,8 +149,14 @@ export function useSessionReturn({
     }, { history: 'push', recordReturn: false });
   }, [onOpenSession, stores.lists, stores.nav]);
 
+  const returnSessionId = activeVisitReturn
+    ? (!activeVisitReturn.fromSearch && activeVisitReturn.route.kind === 'session' ? activeVisitReturn.route.sessionId : undefined)
+    : structuralParentId;
+
   return useMemo<SessionReturnAction | undefined>(() => {
     if (!label || (!activeVisitReturn && !structuralParentId)) return undefined;
+    // The session Back would lead to is already open beside this one.
+    if (siblingSessionId && returnSessionId === siblingSessionId) return undefined;
     return {
       label,
       onBack: () => {
@@ -160,5 +169,5 @@ export function useSessionReturn({
         if (structuralParentId) openParent(structuralParentId);
       },
     };
-  }, [label, activeVisitReturn, structuralParentId, openParent, stores.nav]);
+  }, [label, activeVisitReturn, structuralParentId, siblingSessionId, returnSessionId, openParent, stores.nav]);
 }

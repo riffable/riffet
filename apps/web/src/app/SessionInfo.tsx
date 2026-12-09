@@ -380,7 +380,7 @@ export function SessionMemberRuns({ runs, onOpen, onInspect }: { runs: readonly 
 }
 
 /** The conversations this one's Agent called (docs/AGENT-CALLS.md §6): the sidebar leaves them out while this one is listed. */
-export function SessionCalls({ calls, callerId, onOpen }: { calls: readonly Session[]; callerId?: string; onOpen: (id: string) => void }) {
+export function SessionCalls({ calls, callerId, onOpen, onOpenCall }: { calls: readonly Session[]; callerId?: string; onOpen: (id: string) => void; onOpenCall?: (id: string) => void }) {
   const { t } = useLingui();
   const statusLabel = useCallStatusLabel();
   const teamMembers = useLists((state) => state.teamMembers);
@@ -389,6 +389,7 @@ export function SessionCalls({ calls, callerId, onOpen }: { calls: readonly Sess
   const active = calls.filter(isActiveSession).length;
   const sorted = sortCalledSessions(calls);
   const shown = expanded ? sorted : sorted.slice(0, Math.max(active, 3));
+  const openCall = onOpenCall ?? onOpen;
   return (
     <InfoSection title={t({ message: '调用', context: 'session-origin' })} summary={active > 0 ? t`${active} 进行中` : calls.length || undefined}>
       <ul>
@@ -401,7 +402,7 @@ export function SessionCalls({ calls, callerId, onOpen }: { calls: readonly Sess
           const meta = label ? `${label} · ${time}` : time;
           return (
             <li key={call.id}>
-              <ListRow data-closes-overlay onClick={() => onOpen(call.id)} className="text-fg" leading={<CallSessionIcon call={call} member={member} />} meta={meta}>
+              <ListRow data-closes-overlay onClick={() => openCall(call.id)} className="text-fg" leading={<CallSessionIcon call={call} member={member} />} meta={meta}>
                 {(call.displayTitle ?? call.title) || actorName}
               </ListRow>
             </li>

@@ -66,6 +66,8 @@ export interface WorkspaceDeps {
 
 export interface SideOptions {
   paneId?: string;
+  /** Source pane whose adjacent pane should receive a split/side open instead of reading `activePaneId`. */
+  fromPaneId?: string;
   /** Prefer an existing adjacent pane. Files and reviews default to this. */
   side?: boolean;
   /** Explicitly open beside the source, creating a pane if necessary. */
@@ -599,7 +601,9 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     if (!options.split && !(options.side ?? (kind !== 'session'))) {
       return kind === 'session' ? activeSessionPaneId : activePaneId;
     }
-    const sourceId = kind === 'session' ? activePaneId : activeSessionPaneId;
+    const sourceId = options.fromPaneId && paneOf(options.fromPaneId)
+      ? options.fromPaneId
+      : kind === 'session' ? activePaneId : activeSessionPaneId;
     const at = panes.findIndex((pane) => pane.id === sourceId);
     const adjacent = panes[at + 1] ?? panes[at - 1];
     return adjacent?.id ?? (options.split ? splitAfter(sourceId) : undefined) ?? sourceId;
@@ -715,20 +719,20 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       if (at < 0 || state.panes.length < 2) return;
       focus(state.panes[(at + delta + state.panes.length) % state.panes.length]!.id);
     },
-    openSession(sessionId: string, options: OpenSessionOptions = {}) {
+    openSession(sessionId: string, options: OpenSessionOptions = {}): boolean {
       const session = sessionOf(sessionId);
-      if (!session || session.archivedAt || isMain(sessionId)) return;
+      if (!session || session.archivedAt || isMain(sessionId)) return false;
       const existing = sessionLocation(sessionId);
       if (existing) {
         if (options.keep && existing.tab.preview) actions.keepTab(existing.pane.id, existing.tab.id);
         if ((options.split || options.side || options.paneId) && existing.pane.tabs.length > 1) {
           moveTab(existing.pane.id, existing.tab.id, targetPane(options, 'session'));
         } else focus(existing.pane.id, existing.tab.id);
-        return;
+        return true;
       }
       const paneId = targetPane(options, 'session');
       const keep = options.keep === true || store.get().openMode === 'keep';
-      insertTab(paneId, { id: sessionTabId(sessionId), kind: 'session', sessionId, preview: !keep });
+      return insertTab(paneId, { id: sessionTabId(sessionId), kind: 'session', sessionId, preview: !keep });
     },
     openFile(options: OpenFileOptions) {
       const id = fileTabId(options.projectId, options.path);

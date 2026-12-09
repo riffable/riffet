@@ -58,7 +58,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   loadBootstrap: () => Promise<Bootstrap>;
 }) {
   const { t } = useLingui();
-  const { lists, nav, ui, handlers, settings: settingsStore, workItems } = useStores();
+  const { lists, nav, ui, workspace, handlers, settings: settingsStore, workItems } = useStores();
   const upsertSession = lists.upsertSession;
   const upsertTerminal = lists.upsertTerminal;
   const acceptedCreation = useRef<NativeSessionCreateInput | undefined>(undefined);
@@ -232,19 +232,26 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   }, [upsertSession, lists, ui, selectSession, nav, loadBootstrap, t]);
 
   const findSession = useCallback((id: string) => sessions.find((item) => item.id === id), [sessions]);
-  const openSessionById = useCallback((id: string, options?: { recordReturn?: boolean }) => {
+  const openResolvedSession = useCallback((target: Session, options?: { recordReturn?: boolean; split?: boolean; fromPaneId?: string }) => {
+    if (options?.split && workspace.openSession(target.id, { split: true, ...(options.fromPaneId ? { fromPaneId: options.fromPaneId } : {}) })) {
+      ui.setMobileSidebar(false);
+      return;
+    }
+    void selectSession(target, 'push', undefined, options);
+  }, [workspace, ui, selectSession]);
+  const openSessionById = useCallback((id: string, options?: { recordReturn?: boolean; split?: boolean; fromPaneId?: string }) => {
     const target = lists.get().sessions.find((item) => item.id === id);
-    if (target) { void selectSession(target, 'push', undefined, options); return; }
+    if (target) { openResolvedSession(target, options); return; }
     const intent = nav.beginNavigationIntent();
     void loadBootstrap().then(() => {
       if (intent !== nav.getNavigationRevision()) return;
       const found = lists.get().sessions.find((item) => item.id === id);
-      if (found) void selectSession(found, 'push', undefined, options);
+      if (found) openResolvedSession(found, options);
       else toast.info(t`该会话已不存在`);
     }).catch((error) => {
       if (intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法刷新会话列表`));
     });
-  }, [lists, nav, selectSession, loadBootstrap, t]);
+  }, [lists, nav, openResolvedSession, loadBootstrap, t]);
 
   /** An imported conversation may have created its project, so the lists reload before it opens. */
   const openImported = useCallback(async (imported: Session) => {
@@ -429,6 +436,8 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     try {
       if (action === 'pin') {
         upsertSession(await api.updateSession(target.id, { pinned: !target.pinnedAt }));
+      } else if (action === 'listed') {
+        upsertSession(await api.updateSession(target.id, { listed: !target.listed }));
       } else if (action === 'rename') {
         const shown = target.title, current = baseTitle(target);
         const title = await promptDialog({ title: t`重命名会话`, ...(titleShownByRule(target) ? { description: t`按标题规则显示为「${shown}」` } : {}), initial: current, confirmLabel: t`保存`, multiline: true });

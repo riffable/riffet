@@ -68,6 +68,10 @@ export interface WorkbenchSessionTarget {
   onOpenPath: (path: string, line?: number) => void;
   onOpenOutputDiff?: ((output: SessionOutput) => void) | undefined;
   onOpenFollowDiff?: (() => void) | undefined;
+  /** Opens a called Agent conversation (`agent_call`), splitting beside this pane when the canvas has room. */
+  onOpenCall?: ((id: string) => void) | undefined;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   /** Only in the workspace canvas; a full-page conversation leaves it to the session's default. */
   paneActive?: boolean;
@@ -86,6 +90,7 @@ export function sessionTerminal(session: Session, terminals: readonly TerminalIn
 export function renderWorkbenchSession(shared: WorkbenchSessionShared, target: WorkbenchSessionTarget): ReactNode {
   const { session, catalog } = target;
   const paneActive = target.paneActive === undefined ? {} : { paneActive: target.paneActive };
+  const siblingSessionId = target.siblingSessionId === undefined ? {} : { siblingSessionId: target.siblingSessionId };
   if (target.modelChat) {
     return (
       <SessionFrame sessionId={session.id}>
@@ -100,6 +105,7 @@ export function renderWorkbenchSession(shared: WorkbenchSessionShared, target: W
           onError={shared.onError}
           renderHeader={target.renderHeader}
           {...paneActive}
+          {...siblingSessionId}
           onOpenSession={shared.onOpenSession}
           enterBehavior={shared.settings.composerEnterBehavior}
           panelSlot={target.panelSlot}
@@ -144,7 +150,9 @@ export function renderWorkbenchSession(shared: WorkbenchSessionShared, target: W
         onOpenPath={target.onOpenPath}
         {...(target.onOpenOutputDiff ? { onOpenOutputDiff: target.onOpenOutputDiff } : {})}
         {...(target.onOpenFollowDiff ? { onOpenFollowDiff: target.onOpenFollowDiff } : {})}
+        {...(target.onOpenCall ? { onOpenCall: target.onOpenCall } : {})}
         {...paneActive}
+        {...siblingSessionId}
         renderHeader={target.renderHeader}
         onLaunched={shared.onLaunched}
         backends={target.backends}

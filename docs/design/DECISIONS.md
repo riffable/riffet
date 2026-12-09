@@ -1847,3 +1847,21 @@
 - **替代**：2026-12-07「手机侧栏：左栏是目录加用量，右栏是身份头部」中头部纸面在 iOS 上的部分。Android 不变。
 - **范围**：iPhone、iPad。
 - **规则**：[iOS](system/ios.md) §2.3；[移动端页面](system/mobile.md) §2.5「项目范围」、§2.7。代码见 `apps/mobile/iosApp/Riffet/Design/RiffetPane.swift`、`Features/Conversation/ConversationDetails.swift`、`Features/Team/TeamMemberPane.swift`、`Features/Sessions/`。
+
+## 2026-12-09 · Web 桌面端 Agent 调用默认在工作区分屏打开
+
+- **决定**：Web 桌面端在工作画布放得下两栏时，从调用方时间线（`AgentCallRow`）、侧列或会话信息的「调用」点开被调用的 Agent 会话，默认在相邻工作区窗格（Workspace Panes）分屏打开并聚焦，调用方留在原栏（单栏时自动建栏，已有双栏时开进另一栏；标签栏关闭时再点另一条调用在相邻栏原地替换，不积累标签）。相邻栏正在展示该被调用会话时，调用方的对应调用行标为当前（`aria-current`），被调用方与调用方同屏可见时隐藏顶部冗余的返回条（窗口收窄折叠为单栏或关掉调用方窗格后自动恢复）。画布放不下两栏、手机端、嵌入视图，或被调用方是团队成员 / 归档会话时，自动回退整页导航并保留页内返回入口。子 Agent 仍留在会话内右侧分栏，不迁入工作区窗格。
+- **原因**：被调用的 Agent 是完整的独立会话（可插话、有独立审批和终端），且不在侧栏平铺；查看它时几乎总要对照调用方的上下文，先前强制切整页会打断对照，也缺少和子 Agent 对齐的并排体验。工作区窗格已具备双焦点隔离、草稿隔离和横竖屏自适应分屏，直接承载被调用会话无需在 `NativeSession` 内再嵌套一套会话；而子 Agent 是高频、只读、流寄生于主会话的子视图，留在会话内分栏不抢占 2 栏预算、不惊动全局标签栏和面板停靠态。
+- **否决**：把被调用会话做进主会话内部的右侧分栏（在 `NativeSession` 内嵌套第二套完整会话状态与快捷键，且 2026-12-01 已否决覆盖层）；把子 Agent 一并迁入工作区窗格（抢占 2 栏上限、每次查看都会触发展开标签栏与悬浮侧边面板）；单栏点击 `agent_call` 仍强制切整页、仅提供悬停「并排打开」按钮（与子 Agent 的点击直觉割裂）。
+- **修订**：补充修订 2026-11-30「工作区只在明确分屏时建栏」：文件预览与产出 Diff 仍只在明确并排操作时建栏，`agent_call` 作为对照阅读与交互的协作会话默认直接分屏建栏。
+- **范围**：Web 桌面端。Mac、Android、iPhone 不变。
+- **规则**：[界面](system/surfaces.md) §1.4；[Agent 调用](../AGENT-CALLS.md) §6；[工作区窗格](../WORKSPACE-PANES.md)。代码见 `apps/web/src/app/workspace/workspaceStore.ts`、`WorkspaceCanvas.tsx`、`Workbench.tsx`、`use-session-actions.ts`、`session/agentCalls.tsx`、`session/useSessionReturn.ts`。
+
+## 2026-12-09 · 普通 Agent 调用不再因选中临时冒泡进侧栏，支持显式加入会话列表
+
+- **决定**：普通会话发起的 `agent_call` 在调用方仍活跃（未归档）时，不再因为被选中而临时插入主会话列表（Web `selectSidebarSessions` 与 KMP `unlistedSessionIds` 同步取消 `!selected` / `id != openSessionId` 豁免）。新增服务端持久化的可选布尔字段 `Session.listed`（经 `PATCH /api/sessions/:id` 写入），普通调用只要 `listed: true`、已置顶（`pinnedAt`）或调用方已归档/删除，就稳定显示在主会话列表；在 Web 被调用会话页头 `⋯` 菜单、窗格/标签右键菜单与侧栏行菜单中，对调用方活跃且未置顶的普通调用提供「加入会话列表 / 移出会话列表」。团队成员发起的调用仍不进主会话列表。
+- **原因**：分屏打开被调用会话后，焦点在左右窗格间切换会改变选中会话，原先「选中时临时露一行、失焦后消失」的规则会让侧栏反复插入和收起该行并顶动下方列表；且置顶一条调用后失焦仍会被隐藏。改为默认零冒泡、需要长期保留时由用户显式加入列表或置顶，侧栏在分屏与单页下都完全稳定。
+- **否决**：把豁免扩大为「任一可见分屏窗格打开时显示」（开关分屏时侧栏仍会凭空增删行）；在调用方会话行下再做三层缩进折叠（时间视图难以排布且加重侧栏层级）；读者插话后自动把调用升格进主列表（顺手纠正一句不代表要长期留存）。
+- **修订**：替代 2026-11-21「在会话里 @ 另一个 Agent 并调用它」中普通调用打开时临时出现在侧栏的行为；团队成员调用隐藏规则与 `⌘K` 搜索不变。
+- **范围**：服务端、契约、Web 与 KMP 列表模型（Mac/Android/iOS 共用 `unlistedSessionIds`）。
+- **规则**：[Agent 调用](../AGENT-CALLS.md) §6。代码见 `packages/contracts/src/session.ts`、`apps/server/src/routes/sessions.ts`、`apps/web/src/app/useSidebarSessions.ts`、`apps/web/src/app/Header.tsx`、`apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/workspace/PaneTabBar.tsx`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/sessionlist/SidebarModel.kt`。

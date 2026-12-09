@@ -1881,6 +1881,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2011,6 +2012,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2141,6 +2143,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2271,6 +2274,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2401,6 +2405,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2531,6 +2536,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2661,6 +2667,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2791,6 +2798,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -2921,6 +2929,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3051,6 +3060,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3181,6 +3191,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3311,6 +3322,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3441,6 +3453,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3571,6 +3584,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3701,6 +3715,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3831,6 +3846,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -3961,6 +3977,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -4091,6 +4108,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -4221,6 +4239,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -4351,6 +4370,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "fork",
       "sessionId": "text",
@@ -4485,6 +4505,7 @@
         "activeSince": "text",
         "pinnedAt": "text",
         "pinRank": 1,
+        "listed": true,
         "origin": {
           "kind": "fork",
           "sessionId": "text",
@@ -5626,6 +5647,7 @@
       "activeSince": "text",
       "pinnedAt": "text",
       "pinRank": 1,
+      "listed": true,
       "origin": {
         "kind": "fork",
         "sessionId": "text",
@@ -7358,6 +7380,7 @@
       "activeSince": "text",
       "pinnedAt": "text",
       "pinRank": 1,
+      "listed": true,
       "origin": {
         "kind": "fork",
         "sessionId": "text",
@@ -9631,6 +9654,7 @@
     "activeSince": "text",
     "pinnedAt": "text",
     "pinRank": 1,
+    "listed": true,
     "origin": {
       "kind": "future-value",
       "sessionId": "text",
@@ -9753,6 +9777,7 @@
         "activeSince": "text",
         "pinnedAt": "text",
         "pinRank": 1,
+        "listed": true,
         "origin": {
           "kind": "future-value",
           "sessionId": "text",
@@ -10135,6 +10160,7 @@
       "activeSince": "text",
       "pinnedAt": "text",
       "pinRank": 1,
+      "listed": true,
       "origin": {
         "kind": "future-value",
         "sessionId": "text",

@@ -115,6 +115,8 @@ interface Props {
   onOpenFollowDiff?: (() => void) | undefined;
   /** False when another workspace pane currently holds focus; gates session-local shortcuts. */
   paneActive?: boolean;
+  /** The conversation currently visible in the adjacent split pane, if any. */
+  siblingSessionId?: string;
   renderHeader: (slots: HeaderSlots) => ReactNode;
   /** A search result asked to see one message in this conversation. */
   focus?: MessageFocus;
@@ -130,6 +132,8 @@ interface Props {
   /** Resolves the conversation a fork or handoff links to, for the line naming it. */
   findSession?: (id: string) => Session | undefined;
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
+  /** Opens a called Agent conversation (`agent_call`), splitting beside this pane when the canvas has room. */
+  onOpenCall?: (id: string) => void;
   /** An attempt was merged back; a removed worktree archives the project this conversation lives in. */
   onAttemptAdopted?: (result: { originProjectId: string; removedWorktree: boolean }) => void;
   onOpenAttemptGroup?: (group: AttemptGroup) => void;
@@ -149,7 +153,7 @@ const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 /** Same conversations in the same order, as far as a list of them re-renders. */
 const sameIds = (left: readonly Session[], right: readonly Session[]) => left.length === right.length && left.every((item, index) => item === right[index]);
 
-export function NativeSession({ session, initialRun, catalog, continuations, catalogProfiles, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, paneActive = true, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
+export function NativeSession({ session, initialRun, catalog, continuations, catalogProfiles, backendCapabilities, catalogLoading, catalogError, onRetryCatalog, terminal, root, reopening, sendingInitial, onReopen, onTerminalChanged, onSessionChanged, onRememberModel, onError, notificationsEnabled, references, sessionReferences, referenceSessions, referenceProjects, onReferencesChange, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, onOpenCall, paneActive = true, siblingSessionId, renderHeader, focus, enterBehavior, runningBehavior, sendLaterEnabled, onLaunched, backends = [], findSession, onOpenSession, onAttemptAdopted, onOpenAttemptGroup, initialView, onViewChange }: Props) {
   const { t } = useLingui();
   const mobileViewport = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const recipientAlive = useRef(true);
@@ -337,7 +341,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const stores = useStores();
   const projectName = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.name);
   const callerId = session.origin?.kind === 'call' ? session.origin.sessionId : undefined;
-  const returnAction = useSessionReturn({ session, paneActive, onOpenSession });
+  const returnAction = useSessionReturn({ session, paneActive, siblingSessionId, onOpenSession });
   const calledSessions = useLists((state) => state.sessions.filter((item) => item.origin?.kind === 'call' && item.origin.sessionId === session.id && !item.archivedAt), sameIds);
   const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
@@ -532,7 +536,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, stop, switchView, setDialog,
     view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
-    imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
+    imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
   });
   const dialogs = (
     <>
@@ -662,7 +666,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
       <FileAccessContext.Provider value={fileAccess}>
       <SubagentContext.Provider value={renderer}>
       <SubagentStoreContext.Provider value={native.subagents}>
-      <AgentCallsProvider sessionId={session.id} projectId={session.projectId} onOpenSession={onOpenSession}>
+      <AgentCallsProvider sessionId={session.id} projectId={session.projectId} activeCallId={siblingSessionId} onOpenSession={onOpenCall ?? onOpenSession}>
       <NativeJobStoreContext.Provider value={native.jobs}>
         {/*
           Hidden rather than unmounted while a subagent page is open, so returning keeps the place.
@@ -900,7 +904,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           <FileAccessContext.Provider value={fileAccess}>
           <SubagentContext.Provider value={renderer}>
           <SubagentStoreContext.Provider value={native.subagents}>
-          <AgentCallsProvider sessionId={session.id} projectId={session.projectId} onOpenSession={onOpenSession}>
+          <AgentCallsProvider sessionId={session.id} projectId={session.projectId} activeCallId={siblingSessionId} onOpenSession={onOpenCall ?? onOpenSession}>
           <NativeJobStoreContext.Provider value={native.jobs}>
           {/* The answer menu a subagent's transcript offers is the conversation's, less what cannot reach a
               subagent's message: no 收藏 (it opens its message in the conversation), and no Run to fork or rewind. */}
@@ -957,8 +961,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
             reportedBackground={native.status.activity?.background ?? 0}
             subagentBriefs={subagentBriefs}
             calledSessions={calledSessions}
+            activeCallId={siblingSessionId}
             memberRuns={memberRuns}
             onOpenSession={onOpenSession}
+            onOpenCall={onOpenCall}
             onInspectRun={setInspectedMemberRun}
             syncOutputs={native.outputs}
             timeline={visibleTimeline}

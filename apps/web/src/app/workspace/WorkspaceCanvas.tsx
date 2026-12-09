@@ -40,7 +40,7 @@ export interface WorkspaceCanvasProps {
   sidebarCollapsed: boolean;
   onExpandSidebar: () => void;
   onNewSession: () => void;
-  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => ReactNode;
+  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string) => ReactNode;
   renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onError: (message: string) => void;
 }
@@ -260,6 +260,11 @@ export function WorkspaceCanvas({
           const maxLeadPx = Math.max(minPaneAxisPx, pairPx - minPaneAxisPx);
           // The global right-panel toggle lives in the top-right corner of the canvas: pane 0 in a vertical split, last pane in a horizontal split.
           const isTopRightPane = isVertical ? index === 0 : index === visiblePanes.length - 1;
+          const otherPane = visiblePanes.length > 1 ? visiblePanes[index === 0 ? 1 : 0] : undefined;
+          const otherTab = otherPane
+            ? (otherPane.tabs.find((tab) => tab.id === otherPane.activeTabId) ?? otherPane.tabs[0])
+            : undefined;
+          const siblingSessionId = otherTab?.kind === 'session' ? otherTab.sessionId : undefined;
           return (
             <div key={pane.id} className="contents">
               <WorkspacePaneSlot
@@ -269,6 +274,7 @@ export function WorkspaceCanvas({
                 isPrimaryPane={isPrimaryPane}
                 isActivePane={isActivePane}
                 isTopRightPane={isTopRightPane}
+                siblingSessionId={siblingSessionId}
                 orientation={orientation}
                 isManualOrientation={state.splitOrientation !== 'auto'}
                 onToggleOrientation={!collapsed && visiblePanes.length > 1 && canToggleOrientation ? toggleOrientation : undefined}
@@ -339,6 +345,7 @@ interface WorkspacePaneSlotProps {
   isPrimaryPane: boolean;
   isActivePane: boolean;
   isTopRightPane: boolean;
+  siblingSessionId?: string;
   orientation: ResolvedSplitOrientation;
   isManualOrientation: boolean;
   onToggleOrientation?: () => void;
@@ -353,7 +360,7 @@ interface WorkspacePaneSlotProps {
   lastDiffPathBySession: Record<string, string>;
   onExpandSidebar: () => void;
   onNewSession: () => void;
-  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean) => ReactNode;
+  renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string) => ReactNode;
   renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onSendReference: (projectId: string, reference: PromptContextReference) => void;
   onSendComment: (sessionId: string, comment: string) => void;
@@ -367,6 +374,7 @@ function WorkspacePaneSlot({
   isPrimaryPane,
   isActivePane,
   isTopRightPane,
+  siblingSessionId,
   orientation,
   isManualOrientation,
   onToggleOrientation,
@@ -409,7 +417,7 @@ function WorkspacePaneSlot({
   } else if (activeTab.kind === 'session') {
     const session = sessionById.get(activeTab.sessionId);
     body = session
-      ? renderSession(session, pane, isActivePane, isTopRightPane)
+      ? renderSession(session, pane, isActivePane, isTopRightPane, siblingSessionId)
       : <EmptyState className="flex-1" title={t`会话不可用`} />;
   } else if (activeTab.kind === 'file') {
     const fileProject = projectById.get(activeTab.projectId);

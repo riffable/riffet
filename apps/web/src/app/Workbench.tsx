@@ -1119,7 +1119,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     content = renderHome();
   }
 
-  const renderWorkspaceSession = (targetSession: Session, _pane: WorkspacePane | undefined, isActivePane: boolean, isRightmostPane: boolean, embed?: Parameters<ConversationHost['renderSession']>[1]) => {
+  const renderWorkspaceSession = (targetSession: Session, pane: WorkspacePane | undefined, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string, embed?: Parameters<ConversationHost['renderSession']>[1]) => {
     const targetProject = projects.find((item) => item.id === targetSession.projectId);
     const targetQuickChat = targetSession.backendId === 'chat' || isQuickChatProject(targetProject);
     const targetServerId = serverOfObject(targetSession.id) ?? '';
@@ -1180,6 +1180,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           workspace.openFile({ projectId: targetSession.projectId, sessionId: targetSession.id, path, line, view: 'code' });
         } else ui.preview(path, line);
       },
+      ...(embed || !pane ? {} : { onOpenCall: (id: string) => openSessionById(id, splitDirection ? { split: true, fromPaneId: pane.id } : undefined) }),
+      ...(siblingSessionId ? { siblingSessionId } : {}),
       ...(targetAssistant || embed ? {} : {
         onOpenOutputDiff: (output) => {
           const file = {
@@ -1202,7 +1204,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   /** A plugin page's conversation (`UiKit.Conversation`): the pane rendering above, with that page's header and file opener. */
   const conversationHost: ConversationHost = {
-    renderSession: (target, embed) => renderWorkspaceSession(target, undefined, true, true, embed),
+    renderSession: (target, embed) => renderWorkspaceSession(target, undefined, true, true, undefined, embed),
     renderNewComposer: (target, onCreated) => {
       // The page's project, not the one the workbench shows: its own server's agents and defaults, and this
       // browser's own pick rather than a member's. The model list is the one the workbench has read.

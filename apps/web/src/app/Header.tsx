@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconGitBranch, IconInfoOutline, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconEyeOff, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
 import { DEFAULT_AGENT_MEMBER_ID, type NativeModelFallback, type Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -90,6 +90,7 @@ export interface HeaderProps extends HeaderSlots {
   onRename?: () => void;
   onEditTags?: () => void;
   onTogglePin?: () => void;
+  onToggleListed?: () => void;
   onOpenMemberConfig?: (memberId: string) => void;
   onToggleArchive?: () => void;
   onDelete?: () => void;
@@ -112,7 +113,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onToggleListed, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
@@ -183,6 +184,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     ...(onRename ? [{ id: 'rename', icon: <IconPencilLine />, label: t`重命名`, disabled: availability.offline, onSelect: onRename }] : []),
     ...(onEditTags ? [{ id: 'tags', icon: <IconTag />, label: t`编辑标签`, disabled: availability.offline, onSelect: onEditTags }] : []),
     ...(onTogglePin ? [{ id: 'pin', icon: session.pinnedAt ? <IconPinOff /> : <IconPin />, label: session.pinnedAt ? t`取消置顶` : t`置顶会话`, disabled: availability.offline, onSelect: onTogglePin }] : []),
+    ...(onToggleListed ? [{ id: 'listed', icon: session.listed ? <IconEyeOff /> : <IconList />, label: session.listed ? t`移出会话列表` : t`加入会话列表`, disabled: availability.offline, onSelect: onToggleListed }] : []),
   ] : [];
   const archiveAction: HeaderAction | undefined = session && onToggleArchive
     ? { id: 'archive', icon: session.archivedAt ? <IconArchiveRestore /> : <IconArchive />, label: session.archivedAt ? t({ message: '恢复会话', context: 'workbench-restore-session' }) : t`归档会话`, disabled: availability.offline, onSelect: onToggleArchive }

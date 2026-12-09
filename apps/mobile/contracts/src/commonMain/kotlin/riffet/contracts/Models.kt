@@ -260,6 +260,8 @@ data class Session(
     /** A pinned conversation sorts before other conversations in its project. */
     val pinnedAt: String? = null,
     val pinRank: Int? = null,
+    /** Explicitly kept in the main session list even while its calling conversation is still active. */
+    val listed: Boolean? = null,
     /** Set when the workbench opened this conversation on someone's behalf rather than from the composer. */
     val origin: SessionOrigin? = null,
     /** The conversation this one was handed off to; this one stays readable but is no longer the live thread. */

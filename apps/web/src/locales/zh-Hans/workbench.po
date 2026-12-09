@@ -824,6 +824,13 @@ msgstr "剩余 {0}%"
 msgid "剩余 {left}%"
 msgstr "剩余 {left}%"
 
+#: src/app/Header.tsx
+#: src/app/Sidebar.tsx
+#: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "加入会话列表"
+msgstr "加入会话列表"
+
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 msgid "加入标签栏"
@@ -2973,6 +2980,13 @@ msgstr "离线 · 显示上次保存的列表"
 #: src/app/Sidebar.tsx
 msgid "离线 · 显示刚刚保存的列表"
 msgstr "离线 · 显示刚刚保存的列表"
+
+#: src/app/Header.tsx
+#: src/app/Sidebar.tsx
+#: src/app/tabs/TabBar.tsx
+#: src/app/workspace/PaneTabBar.tsx
+msgid "移出会话列表"
+msgstr "移出会话列表"
 
 #: src/app/Sidebar.tsx
 msgid "移出标签栏"

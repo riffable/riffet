@@ -19,7 +19,7 @@ import { assertNoOtherConversation, claimMainConversation } from '../assistant/s
 import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
-export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
+export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
 
 /** A durable creation receipt is the only authority for releasing a pending submission. */
 function creationRejection(error: unknown, store: RouteDeps['store'], clientSessionId: unknown): unknown {
@@ -372,6 +372,8 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   store.getSession(id);
   if(body.archived!==undefined&&typeof body.archived!=='boolean')throw new AppError('INVALID_ARCHIVED','archived must be a boolean');
   if(body.pinned!==undefined&&typeof body.pinned!=='boolean')throw new AppError('INVALID_PINNED','pinned must be a boolean');
+  if(body.listed!==undefined&&typeof body.listed!=='boolean')throw new AppError('INVALID_LISTED','listed must be a boolean');
+  if(body.listed!==undefined)patch.listed=body.listed?true:undefined;
   if(body.title!==undefined){patch.title=requireString(body.title,'title',200);patch.titleSource='user';}
   if(body.tags!==undefined)patch.tags=tags(body.tags);
   if(body.toolGroups!==undefined){

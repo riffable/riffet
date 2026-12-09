@@ -138,6 +138,8 @@ export interface Session {
   pinnedAt?: string;
   /** Pin order, smaller first. */
   pinRank?: number;
+  /** Explicitly kept in the main session list even while its calling conversation is still active. */
+  listed?: boolean;
   /** Set when the workbench opened this conversation on someone's behalf rather than from the composer. */
   origin?: SessionOrigin;
   /** The conversation this one was handed off to; this one stays readable but is no longer the live thread. */

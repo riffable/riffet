@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconColumns2, IconEllipsis, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconColumns2, IconEllipsis, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
 import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -24,7 +24,7 @@ import { cn, isJustNow, readStored, relativeTime, writeStored } from '@/lib/util
 import { createSidebarMatcher, isAssistantProject, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
 import { isActiveSession, sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { SessionHoverCard, useHoverCard } from './SessionHoverCard';
-import { inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
+import { canToggleCallListed, inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
 import { useLocale } from '@/lib/i18n';
 import { useShortcutHint } from './shortcuts';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
@@ -49,7 +49,7 @@ import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionRow, orderMemberSessions } from './team/MemberSidebarSessions';
 
 export type EntityAction = 'rename' | 'tags' | 'archive' | 'pin';
-export type SessionAction = EntityAction | 'delete' | 'work-item';
+export type SessionAction = EntityAction | 'delete' | 'work-item' | 'listed';
 
 interface Props {
   projects: ProjectRecord[];
@@ -247,7 +247,7 @@ function TaskStatusSub({ workItemId }: { workItemId: string }) {
  * One conversation row. It takes plain values and the sidebar's stable callbacks, so a list update
  * re-renders only the rows whose conversation (or label) actually changed.
  */
-export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, hideTags, onSelect, onAction, onHover }: {
+export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, hideTags, canToggleListed, onSelect, onAction, onHover }: {
   session: Session;
   selected: boolean;
   mobile: boolean;
@@ -259,6 +259,8 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   marked?: boolean;
   /** Quick chats are listed without the tag action the sidebar's conversations carry. */
   hideTags?: boolean;
+  /** True for an unpinned ordinary `agent_call` session whose caller is still live. */
+  canToggleListed?: boolean;
   onSelect: (session: Session, keep?: boolean) => void;
   onAction: (session: Session, action: SessionAction) => void;
   onHover?: (node: HTMLElement | undefined, session: Session) => void;
@@ -331,6 +333,11 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
             ? <TaskStatusSub workItemId={session.workItemId} />
             : <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
           <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
+          {canToggleListed && (
+            <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'listed')}>
+              {session.listed ? <><IconEyeOff /><Trans>移出会话列表</Trans></> : <><IconList /><Trans>加入会话列表</Trans></>}
+            </DropdownMenuItem>
+          )}
           {!mobile && !session.archivedAt && (
             <DropdownMenuItem onSelect={() => workspace.openSession(session.id, { split: true, keep: true })}><IconColumns2 /><Trans>并排打开</Trans></DropdownMenuItem>
           )}
@@ -675,6 +682,7 @@ export function Sidebar(props: Props) {
       mobile={mobile}
       projectName={project?.name}
       time={relativeTime(sessionActivityAt(session))}
+      canToggleListed={canToggleCallListed(session, sessions, projects)}
       onSelect={props.onSelectSession}
       onAction={props.onSessionAction}
       onHover={hover.onHover}

@@ -1410,6 +1410,18 @@ describe('app route surface after ACP removal', () => {
 
     expect((await pin(a, false)).pinRank).toBeUndefined();
     expect(store.getSession(a).pinnedAt).toBeUndefined();
+
+    const listed = await call('PATCH', `/api/sessions/${a}`, { listed: true });
+    expect(listed.statusCode).toBe(200);
+    expect((listed.json() as { listed?: boolean }).listed).toBe(true);
+    expect(store.getSession(a).listed).toBe(true);
+    const unlisted = await call('PATCH', `/api/sessions/${a}`, { listed: false });
+    expect(unlisted.statusCode).toBe(200);
+    expect('listed' in (unlisted.json() as Record<string, unknown>)).toBe(false);
+    expect(store.getSession(a).listed).toBeUndefined();
+    const badListed = await call('PATCH', `/api/sessions/${a}`, { listed: 'yes' });
+    expect(badListed.statusCode).toBe(400);
+    expect((badListed.json() as { error: { code: string } }).error.code).toBe('INVALID_LISTED');
   });
 
   it('advertises protocol v3 and answers an unchanged session or terminal list with 304', async () => {

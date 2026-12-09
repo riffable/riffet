@@ -1228,6 +1228,9 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "listed": {
+            "type": "boolean"
+          },
           "origin": {
             "type": "object",
             "properties": {
@@ -1729,6 +1732,9 @@
                   "type": "integer",
                   "minimum": -9007199254740991,
                   "maximum": 9007199254740991
+                },
+                "listed": {
+                  "type": "boolean"
                 },
                 "origin": {
                   "type": "object",
@@ -3454,6 +3460,9 @@
                     "type": "integer",
                     "minimum": -9007199254740991,
                     "maximum": 9007199254740991
+                  },
+                  "listed": {
+                    "type": "boolean"
                   },
                   "origin": {
                     "type": "object",
@@ -12583,6 +12592,9 @@
                     "type": "integer",
                     "minimum": -9007199254740991,
                     "maximum": 9007199254740991
+                  },
+                  "listed": {
+                    "type": "boolean"
                   },
                   "origin": {
                     "type": "object",

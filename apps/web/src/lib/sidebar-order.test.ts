@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@contracts';
-import { selectSidebarSessions } from '@/app/useSidebarSessions';
+import { canToggleCallListed, selectSidebarSessions } from '@/app/useSidebarSessions';
 import type { ProjectRecord } from './api';
 import {
   matchesSidebarProject,
@@ -230,14 +230,28 @@ describe('selectSidebarSessions activeOnly and unreadCount isolation', () => {
     expect(selectSidebarSessions([{ ...caller, archivedAt: T2 }, call, ordinary], visibleProjects, base, assistantProjectIds)).toEqual(expected);
   });
 
-  it('lists an ordinary call when opened or when its caller has been archived', () => {
-    const projects = sidebarProjectMap([makeProject({ id: 'p1' })], false);
+  it('hides an ordinary call while its caller is live unless listed or pinned, and lists it when its caller is archived', () => {
+    const project = makeProject({ id: 'p1' });
+    const projects = sidebarProjectMap([project], false);
     const caller = makeSession({ id: 'caller' });
     const call = makeSession({ id: 'call', origin: { kind: 'call', sessionId: caller.id } });
+    const listedCall = makeSession({ id: 'listed-call', origin: { kind: 'call', sessionId: caller.id }, listed: true });
+    const pinnedCall = makeSession({ id: 'pinned-call', origin: { kind: 'call', sessionId: caller.id }, pinnedAt: T1 });
     const filters = { serverFilter: 'all', selectedSessionId: '', showArchived: false, filterTag: '', unreadOnly: false };
+
+    // Selecting an unlisted call never bubbles it into the sidebar.
     expect(selectSidebarSessions([caller, call], projects, filters).rows).toEqual([caller]);
-    expect(selectSidebarSessions([caller, call], projects, { ...filters, selectedSessionId: call.id }).rows).toEqual([caller, call]);
+    expect(selectSidebarSessions([caller, call], projects, { ...filters, selectedSessionId: call.id }).rows).toEqual([caller]);
+    // Explicitly listed or pinned calls remain stably listed regardless of selection.
+    expect(selectSidebarSessions([caller, call, listedCall, pinnedCall], projects, filters).rows).toEqual([caller, listedCall, pinnedCall]);
+    // Once the caller is archived, the call becomes listed on its own.
     expect(selectSidebarSessions([{ ...caller, archivedAt: T2 }, call], projects, filters).rows).toEqual([call]);
+
+    expect(canToggleCallListed(call, [caller, call], [project])).toBe(true);
+    expect(canToggleCallListed(listedCall, [caller, listedCall], [project])).toBe(true);
+    expect(canToggleCallListed(pinnedCall, [caller, pinnedCall], [project])).toBe(false);
+    expect(canToggleCallListed(call, [{ ...caller, archivedAt: T2 }, call], [project])).toBe(false);
+    expect(canToggleCallListed(caller, [caller, call], [project])).toBe(false);
   });
 
   it('filters to active sessions while keeping the selected session visible and unreadCount unaffected', () => {
