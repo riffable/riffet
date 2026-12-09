@@ -65,6 +65,7 @@ export const SESSION_BLOCKAGE_REASON = {
   stopWaitingForCli: 'stop_waiting_for_cli',
   stopReleaseUnconfirmed: 'stop_release_unconfirmed',
   stopHeldByTerminal: 'stop_held_by_terminal',
+  inputUnconfirmed: 'input_unconfirmed',
 } as const;
 
 /** The current reason a session operation is waiting. Unbounded waits must offer an action. */

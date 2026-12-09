@@ -74,6 +74,7 @@ export class DshProfileRuntime {
   private readonly byNativeId = new Map<string, DshConversation>();
   /** Conversations a configuration change is being applied to right now; see {@link configAdoption}. */
   private readonly configuring = new Set<string>();
+  private readonly interruptEpochs = new Map<string, number>();
   /** Who follows a DSH session's changes without being a stream subscriber (sync v3 transcript sources); see {@link observe}. */
   private readonly observers = new Map<string, Set<DshObserver>>();
   private logStore?: DshLogStore;
@@ -349,7 +350,10 @@ export class DshProfileRuntime {
       mode: 'agent',
       approval: permission,
     };
+    const stopEpoch = this.interruptEpochs.get(input.session.id) ?? 0;
+    const stopRequested = () => (this.interruptEpochs.get(input.session.id) ?? 0) !== stopEpoch;
     await this.request('session/validate-content', { content: input.content }, 30_000);
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to DeepSeek Harness.', 409);
     const statusBeforeBaseline = state.status;
     const baseline = await this.readPage(state, undefined, 1);
     // The snapshot carries DSH's live phase as well as the transcript. Prefer it when no newer
@@ -363,6 +367,7 @@ export class DshProfileRuntime {
       state.historyTotal = baseline.total;
     }
     if (input.isCancelled()) return undefined;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to DeepSeek Harness.', 409);
     if (state.status.phase === 'busy' || state.status.phase === 'attention') {
       throw new AppError('CLI_BUSY', 'DeepSeek Harness is still processing the previous message.', 409);
     }
@@ -391,6 +396,17 @@ export class DshProfileRuntime {
     }
     state.status = { ...statusFor(state, 'busy'), model: resolvedConfig.model, approval: permission, permission };
     this.emitStatus(state);
+  }
+
+  requestInterrupt(sessionId: string): void {
+    this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
+  }
+
+  canReleaseInput(session: Session, run: { native?: { nativeSessionId?: string } }): boolean {
+    const state = this.byWorkbenchId.get(session.id);
+    if (!state || !state.active || !this.peer) return false;
+    if (state.status.phase !== 'idle' || state.interaction || state.status.activeTurn) return false;
+    return !run.native?.nativeSessionId || state.nativeSessionId === run.native.nativeSessionId;
   }
 
   async interrupt(session: Session, beforeWrite?: () => void): Promise<void> {

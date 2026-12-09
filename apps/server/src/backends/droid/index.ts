@@ -7,8 +7,9 @@ import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
-  NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
+  NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../shared/input-release.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import { readDroidShare } from '../shared/share-read.js';
@@ -172,6 +173,18 @@ export class DroidBackendAdapter implements NativeBackendDriver {
         commitDispatchFence: request.commitDispatchFence,
       });
     });
+  }
+
+  requestInterrupt(host: NativeBackendHost, session: Session): void {
+    getDroidRuntime(host).requestInterrupt(session.id);
+  }
+
+  async canReleaseInput(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return getDroidRuntime(host).canReleaseInput(session, run);
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
   }
 
   async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {

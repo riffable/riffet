@@ -12,7 +12,7 @@ export class SessionLock {
   private readonly context = new AsyncLocalStorage<LockScope[]>();
 
   /** Reentrant per-session lock; an inherited async context is ignored after its scope closes. */
-  async withSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  async withSession<T>(sessionId: string, fn: () => Promise<T>, options?: { timeoutMs?: number; onTimeout?: () => Error }): Promise<T> {
     if (this.context.getStore()?.some(scope => scope.sessionId === sessionId && scope.active)) return fn();
 
     const previous = this.tails.get(sessionId);
@@ -21,18 +21,47 @@ export class SessionLock {
     const tail = (previous ?? Promise.resolve()).catch(() => undefined).then(() => gate);
     this.tails.set(sessionId, tail);
     const scope: LockScope = { sessionId, active: true };
+    const drop = () => {
+      scope.active = false;
+      release();
+      if (this.tails.get(sessionId) === tail) this.tails.delete(sessionId);
+    };
     const run = async () => {
       const parent = (this.context.getStore() ?? []).filter(item => item.active);
       try { return await this.context.run([...parent, scope], fn); }
-      finally {
-        scope.active = false;
-        release();
-        if (this.tails.get(sessionId) === tail) this.tails.delete(sessionId);
-      }
+      finally { drop(); }
     };
     // First owner enters synchronously so it can reserve SessionState=starting before another
     // request performs its workspace availability check. A queued same-session owner waits.
-    if (previous) await previous.catch(() => undefined);
+    if (!previous) return run();
+    if (options?.timeoutMs !== undefined) {
+      let expired = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          previous.catch(() => undefined),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              expired = true;
+              reject(options.onTimeout ? options.onTimeout() : new Error('Session lock wait timed out'));
+            }, options.timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch (error) {
+        // Release this queue slot as soon as `previous` finishes without executing `fn`.
+        void previous.catch(() => undefined).finally(drop);
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (expired) {
+        drop();
+        throw (options.onTimeout ? options.onTimeout() : new Error('Session lock wait timed out'));
+      }
+    } else {
+      await previous.catch(() => undefined);
+    }
     return run();
   }
 

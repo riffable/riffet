@@ -65,4 +65,29 @@ describe('SessionLock', () => {
     expect(enteredSync).toBe(true);
     await expect(task).resolves.toBe('ok');
   });
+
+  it('rejects a timed-out waiter without running it or stalling later queued waiters', async () => {
+    const lock = new SessionLock();
+    let releaseFirst!: () => void;
+    const firstHold = new Promise<void>(resolve => { releaseFirst = resolve; });
+    const ran: string[] = [];
+
+    const first = lock.withSession('s1', async () => {
+      ran.push('first');
+      await firstHold;
+    });
+    const timedOut = lock.withSession('s1', async () => {
+      ran.push('timed-out');
+    }, { timeoutMs: 25, onTimeout: () => new Error('busy') });
+    const third = lock.withSession('s1', async () => {
+      ran.push('third');
+      return 'done';
+    });
+
+    await expect(timedOut).rejects.toThrow('busy');
+    releaseFirst();
+    await first;
+    await expect(third).resolves.toBe('done');
+    expect(ran).toEqual(['first', 'third']);
+  });
 });

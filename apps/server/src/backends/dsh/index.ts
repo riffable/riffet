@@ -5,8 +5,9 @@ import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities,
   NativeBackendId, NativeSlashItem, NativeInteraction, NativeInteractionResponse,
   NativeInteractionResult, NativeStatus,
-  Project, Session,
+  Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../shared/input-release.js';
 import { AppError } from '../../errors.js';
 import { readDshShare } from './share-read.js';
 import { DshTranscriptSource } from './journal-source.js';
@@ -200,6 +201,20 @@ export class DshBackendAdapter implements NativeBackendDriver {
         commitDispatchFence: request.commitDispatchFence,
       });
     });
+  }
+
+  requestInterrupt(host: NativeBackendHost, session: Session): void {
+    const profile = host.getProfile?.(session);
+    if (!profile) return;
+    findDshSessionRuntime(profile, host, session.id)?.requestInterrupt(session.id);
+  }
+
+  async canReleaseInput(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return findDshSessionRuntime(profile, host, session.id)?.canReleaseInput(session, run) ?? false;
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
   }
 
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { beforeWrite?: () => void }): Promise<void> {

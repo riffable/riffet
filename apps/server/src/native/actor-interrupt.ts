@@ -428,11 +428,12 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
   deps.setInterrupting(true);
   if (receipt) deps.setRecoveryActive(true);
   const withStopLock = (operation: () => Promise<Run | undefined>) => {
-    if (!accepted?.streamed || submit || queueOnly || !deps.native.terminateRuntime) return deps.runtime.withSession(sessionId, operation);
+    if (!accepted?.streamed || queueOnly || !deps.native.terminateRuntime) return deps.runtime.withSession(sessionId, operation);
     let expired = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waiting = new Promise<never>((_, reject) => {
       timer = setTimeout(() => { expired = true; reject(runStopUnconfirmed()); }, SERVER_BUDGET.nativeStopLockMs);
+      timer.unref?.();
     });
     return Promise.race([waiting, deps.runtime.withSession(sessionId, async () => {
       clearTimeout(timer);

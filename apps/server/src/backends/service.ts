@@ -671,8 +671,12 @@ export class NativeBackendService {
     else await driver?.dispose?.(this.host, sessionId);
     this.sessionProfiles.delete(sessionId);
     if (address) {
-      const stop = stopWorkbenchAppServerAt(address, appServerCredentialDirs());
-      await (forced ? stop : stop.catch(() => undefined));
+      // Never kill an App Server process still referenced by another live conversation.
+      const shared = this.options.store.listSessions().some(other => other.id !== sessionId && !other.archivedAt && other.nativeRuntime?.address === address);
+      if (!shared) {
+        const stop = stopWorkbenchAppServerAt(address, appServerCredentialDirs());
+        await (forced ? stop : stop.catch(() => undefined));
+      }
     }
     // The final transcript can depend on the very process that failed to answer Stop.
     // End its transport first so an in-flight read cannot postpone forced shutdown.

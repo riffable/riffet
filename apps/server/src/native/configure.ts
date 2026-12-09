@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { Session } from '../../../../packages/contracts/src/index.js';
 import type { SessionLock } from '../agent-host/session-lock.js';
 import type { NativeBackendService } from '../backends/service.js';
@@ -56,6 +57,9 @@ async function withNativeConfiguration(deps: ConfigureNativeDeps, id: string, ch
       if (store.getSession(id).terminalHold) throw sessionInTerminal();
       const configured = sessionCommands.beginConfigure(id);
       try { return await change(); } finally { configured(); }
+    }, {
+      timeoutMs: SERVER_BUDGET.nativeStopBindMs,
+      onTimeout: () => new AppError('NATIVE_SESSION_BUSY', 'The conversation is busy with another operation; try again shortly', 409),
     });
   } finally { release(); dispatch.kick(id); }
 }

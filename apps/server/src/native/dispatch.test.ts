@@ -3275,4 +3275,80 @@ describe('message recovery and targeted stop', () => {
       expect(store.getRun(active.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled', stage: 'interrupted' } });
     } finally { await send.close(); store.close(); }
   });
+
+  it('publishes a bounded stop blockage while a streamed stop waits for the CLI', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
+    const active = accept(session.id, 'running-task', 'still running');
+    seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
+    const bound = store.getSession(session.id);
+    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn' });
+    const stop = { requestId: 'stream-stop-blockage', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
+    let finishStop!: () => void;
+    const stopGate = new Promise<void>(resolve => { finishStop = resolve; });
+    const native = Object.assign(new FakeNative(store), {
+      terminateRuntime: async () => undefined,
+      endTurn: async () => undefined,
+    });
+    native.setStatus(session.id, { phase: 'busy', activeTurn: { nativeSessionId: stop.nativeSessionId, turnId: stop.turnId } });
+    native.interruptOperation = async () => { await stopGate; native.setStatus(session.id, { phase: 'idle' }); };
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    try {
+      let accepted = false;
+      const stopping = send.interrupt(session.id, stop, () => { accepted = true; });
+      expect(accepted).toBe(true);
+      const blockage = send.blockage(store.getSession(session.id), native.status(session.id));
+      expect(blockage).toMatchObject({
+        operation: 'stop',
+        reason: 'stop_waiting_for_cli',
+        target: { stopRequestId: 'stream-stop-blockage', runId: active.id, nativeTurnId: 'running-turn' },
+        actions: [],
+      });
+      expect(blockage?.deadline).toBeTruthy();
+      expect(Date.parse(blockage!.deadline!) - Date.parse(blockage!.since)).toBe(30_000);
+      finishStop();
+      await stopping;
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toBeNull();
+    } finally { await send.close(); store.close(); }
+  });
+
+  it('surfaces release_input blockage for ordinary uncertain deliveries and allows continuing after runtime exit', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
+    const uncertain = accept(session.id, 'timed-out-input', 'did it land');
+    seedDeliveredRun(store, session, uncertain.id, 'input_sent');
+    store.transitionNativeRun(uncertain.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted', error: 'receipt timeout' });
+    const native = Object.assign(new FakeNative(store), {
+      terminateRuntime: async () => undefined,
+    });
+    native.setStatus(session.id, { phase: 'busy' });
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    try {
+      // While the CLI is busy and holding an uncertain send, offer end-runtime.
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
+        operation: 'release_input',
+        reason: 'input_unconfirmed',
+        target: { runId: uncertain.id },
+        actions: [{ kind: 'end-runtime' }],
+      });
+      // Once the CLI is idle, fall back to check-status so the message row owns recovery.
+      native.setStatus(session.id, { phase: 'idle' });
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
+        operation: 'release_input',
+        reason: 'input_unconfirmed',
+        target: { runId: uncertain.id },
+        actions: [{ kind: 'check-status' }],
+      });
+      // Once the CLI process is proven exited and offline, check/continue releases the queue without resending.
+      store.updateTerminal(session.terminalId!, { state: 'exited' });
+      native.setStatus(session.id, { phase: 'offline' });
+      const recovery = await send.check(session.id, uncertain.id);
+      expect(recovery.canContinue).toBe(true);
+      await send.continue(session.id, uncertain.id, recovery.queuedRunIds);
+      expect(store.getRun(uncertain.id).native?.queueReleasedAt).toBeTruthy();
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toBeNull();
+    } finally { await send.close(); store.close(); }
+  });
 });

@@ -4,7 +4,7 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type {
   NativeContext, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRunConfig,
-  NativeRunInput, NativeStatus, Project, Session,
+  NativeRunInput, NativeStatus, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { redactSensitiveText } from '../../auxiliary/gateway.js';
@@ -35,6 +35,7 @@ export { probeDroidCli, listDroidModels, listDroidSlashItems, droidSlashItems, d
 /** Owns one `droid exec` process per open conversation and routes its stream to the workbench. */
 export class DroidRuntime {
   private readonly conversations = new Map<string, DroidConversation>();
+  private readonly interruptEpochs = new Map<string, number>();
 
   constructor(private readonly host: NativeBackendHost) {}
 
@@ -174,11 +175,15 @@ export class DroidRuntime {
     isCancelled(): boolean;
     commitDispatchFence(binding?: NativeDispatchBinding): unknown;
   }): Promise<void> {
+    const stopEpoch = this.interruptEpochs.get(input.session.id) ?? 0;
+    const stopRequested = () => (this.interruptEpochs.get(input.session.id) ?? 0) !== stopEpoch;
     const state = this.conversation(input.session, input.project, input.profile);
     const prompt = await this.materialize(input.input);
     if (input.isCancelled()) return;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Droid.', 409);
     const desired = desiredSettings(input.profile, input.config);
     const proc = await this.ensureProcess(state, desired);
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Droid.', 409);
     if (proc.stopping || proc.exited || proc.modelMismatch) throw new AppError('NATIVE_SETTINGS_UNCONFIRMED', state.failure ?? 'Droid stopped before confirming this send. No prompt was sent.', 503);
     const change = settingsChange(state.reported, desired);
     if (change) await this.applySettings(state, proc, change, desired);
@@ -187,6 +192,7 @@ export class DroidRuntime {
     // This send has adopted the latest persisted selection, replacing any older deferred change.
     state.deferred = undefined;
     if (input.isCancelled()) return;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Droid.', 409);
     const modelId = desired.modelId ?? state.reported?.modelId;
     const resolvedConfig: NativeRunConfig = {
       ...(modelId ? { model: droidModelValue(modelId, desired.reasoningEffort ?? state.reported?.reasoningEffort, desired.compactionTokenLimit) } : {}),
@@ -223,6 +229,18 @@ export class DroidRuntime {
       }
       throw new Error(`Droid did not acknowledge this send; its outcome may be uncertain (${errorMessage(error)})`);
     }
+  }
+
+  requestInterrupt(sessionId: string): void {
+    this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
+  }
+
+  canReleaseInput(session: Session, run: Run): boolean {
+    const state = this.conversations.get(session.id);
+    const proc = state?.proc;
+    if (!state || !proc || proc.exited || proc.stopping) return false;
+    if (state.status.phase !== 'idle' || state.turnActive || state.activeTurn || state.commands.size > 0 || state.pending.length > 0) return false;
+    return !run.native?.nativeSessionId || state.nativeSessionId === run.native.nativeSessionId;
   }
 
   async interrupt(session: Session, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {

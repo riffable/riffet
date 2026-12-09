@@ -4,8 +4,9 @@ import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeRuntimeActionRequest,
-  NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Session,
+  NativeSlashItem, NativeStatus, NativeStopRequest, NativeTurnTarget, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../shared/input-release.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { str } from './util.js';
 import { listWorkbenchAppServers } from '../shared/app-server-daemons.js';
@@ -528,6 +529,17 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   requestInterrupt(_host: NativeBackendHost, session: Session): void {
     this.runtimes.get(session.id)?.requestInterrupt();
+  }
+
+  async canReleaseInput(_host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    const runtime = this.runtimes.get(session.id);
+    if (!runtime || !runtime.transport?.isOnline) return false;
+    if (runtime.status.phase !== 'idle' || runtime.activeTurnId || runtime.interaction) return false;
+    return !run.native?.nativeSessionId || runtime.nativeSessionId === run.native.nativeSessionId;
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
   }
 
   async interrupt(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, options?: { clearPrompt?: boolean; expectedStop?: NativeStopRequest; beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {

@@ -1,7 +1,7 @@
 import type {
   ModelInfo, NativeInteractionResult,
   NativeRunConfig, NativeRunInput, NativeStatus,
-  Project, Session,
+  Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { PiStepMetering } from './metering.js';
@@ -47,6 +47,7 @@ function bridgeClosing(): AppError {
 /** Follows the Pi extension inside each conversation's tmux pane. */
 export class PiRuntime {
   private readonly conversations = new Map<string, PiConversation>();
+  private readonly interruptEpochs = new Map<string, number>();
 
   private readonly bridge: PiBridge;
   private readonly shutdown = new AbortController();
@@ -169,17 +170,23 @@ export class PiRuntime {
     isCancelled(): boolean;
     commitDispatchFence(binding?: NativeDispatchBinding): unknown;
   }): Promise<void> {
+    const stopEpoch = this.interruptEpochs.get(input.session.id) ?? 0;
+    const stopRequested = () => (this.interruptEpochs.get(input.session.id) ?? 0) !== stopEpoch;
     const state = this.conversation(input.session, input.project, input.profile);
     const prompt = await materializePiInput(this.host, input.input);
     if (input.isCancelled()) return;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Pi.', 409);
     const desired = await piDesiredSelection(state, input.config, this.shutdown.signal);
     const proc = await this.ensureProcess(state, desired);
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Pi.', 409);
     const rpc = await this.requireReady(state, proc);
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Pi.', 409);
     await this.applySelection(state, rpc, desired);
     const boundary = await rpc.request({ type: 'get_entry_boundary' }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(error => {
       throw new AppError('CLI_BUSY', `Waiting for the Pi terminal (${errorMessage(error)}).`, 409);
     });
     if (input.isCancelled()) return;
+    if (stopRequested()) throw new AppError('CLI_BUSY', 'A stop request interrupted sending to Pi.', 409);
     this.assertWritable(state, proc, rpc);
     const current = this.host.getSession(state.workbenchSessionId);
     if (current.archivedAt || current.terminalHold || current.terminalId !== proc.connection.terminalId
@@ -257,6 +264,18 @@ export class PiRuntime {
       }
     });
     await sent;
+  }
+
+  requestInterrupt(sessionId: string): void {
+    this.interruptEpochs.set(sessionId, (this.interruptEpochs.get(sessionId) ?? 0) + 1);
+  }
+
+  canReleaseInput(session: Session, run: Run): boolean {
+    const state = this.conversations.get(session.id);
+    const proc = state?.proc;
+    if (!state || !proc || proc.exited || !proc.ready) return false;
+    if (state.status.phase !== 'idle' || state.activeTurn || proc.pendingCommandId) return false;
+    return !run.native?.nativeSessionId || state.nativeSessionId === run.native.nativeSessionId;
   }
 
   async interrupt(session: Session, beforeWrite?: () => void, onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void): Promise<void> {

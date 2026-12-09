@@ -27,6 +27,7 @@ import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareSt
 import { CursorSteerBridge } from './backend/steer.js';
 import { isCursorSteerBoundary, submitCursorTerminalSteer, withdrawCursorTerminalSteer } from './backend/terminal-steer.js';
 import { cursorTerminalSteerIdle } from './native/steer-surface.js';
+import { requestCursorInterrupt } from './native/input-delivery.js';
 import { CursorRiffetTools } from './backend/riffet-tools.js';
 import { CursorApiFronts } from './backend/api-cache.js';
 import { CursorTranscriptSource, type CursorTranscriptSignals } from './backend/transcript-source.js';
@@ -932,6 +933,10 @@ export class CursorBackend implements AgentBackend {
   async interaction(host: AgentHost, context: AgentContext) {
     const { native, port } = this.parts(host, context.profile);
     return (await native.interaction(port.getSession(context.session.id))) ?? undefined;
+  }
+
+  requestInterrupt(_host: AgentHost, sessionId: string): void {
+    requestCursorInterrupt(sessionId);
   }
 
   dispatchHold(_host: AgentHost, context: AgentContext): AgentDispatchHold {

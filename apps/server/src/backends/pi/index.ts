@@ -6,8 +6,9 @@ import { contextTranscriptRows, projectTranscript, type Projection } from '../sh
 import { NATIVE_MODEL_API_PROTOCOLS } from '../../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeBackendCapabilities, NativeBackendId, NativeInteraction,
-  NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Session,
+  NativeInteractionResult, NativeSlashItem, NativeStatus, Project, Run, Session,
 } from '../../../../../packages/contracts/src/index.js';
+import { hasCompletedLaterRun } from '../shared/input-release.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
 import type { UsageEntry, UsageTranscript } from '../../stats/types.js';
@@ -221,6 +222,18 @@ export class PiBackendAdapter implements NativeBackendDriver {
         commitDispatchFence: request.commitDispatchFence,
       });
     });
+  }
+
+  requestInterrupt(host: NativeBackendHost, session: Session): void {
+    getPiRuntime(host, this.stateDir).requestInterrupt(session.id);
+  }
+
+  async canReleaseInput(host: NativeBackendHost, session: Session, _profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return getPiRuntime(host, this.stateDir).canReleaseInput(session, run);
+  }
+
+  async canReleaseAfterLaterTurn(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, run: Run): Promise<boolean> {
+    return await this.canReleaseInput(host, session, profile, run) && hasCompletedLaterRun(host, session, run);
   }
 
   async interrupt(host: NativeBackendHost, session: Session, _profile?: NativeBackendProfileConfig, options?: { beforeWrite?: () => void; onAccepted?: (target: { nativeSessionId: string; turnId: string }) => void }): Promise<void> {

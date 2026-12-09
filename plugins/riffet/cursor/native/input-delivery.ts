@@ -259,6 +259,16 @@ async function waitForClearStep(read: ReadControlSurface, before: CursorSurface,
   }
 }
 
+const promptWaiters = new Map<string, { seq: number; wakes: Set<() => void> }>();
+
+/** Wake any in-flight Cursor startup/prompt wait for `sessionId` so Stop can enter the session lock. */
+export function requestCursorInterrupt(sessionId: string): void {
+  const entry = promptWaiters.get(sessionId);
+  if (!entry) return;
+  entry.seq += 1;
+  for (const wake of [...entry.wakes]) wake();
+}
+
 /**
  * A freshly started CLI needs a few seconds before its prompt bar accepts input, and text
  * pasted into a dialog would answer the dialog instead. Busy is fine: the CLI queues prompts.
@@ -266,9 +276,15 @@ async function waitForClearStep(read: ReadControlSurface, before: CursorSurface,
  */
 export async function waitForPrompt(port: CursorPort, sessionId: string, terminalId: string, booting: () => Watch['booting'], tracker?: SurfaceTracker, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  let entry = promptWaiters.get(sessionId);
+  if (!entry) promptWaiters.set(sessionId, entry = { seq: 0, wakes: new Set() });
+  const initialSeq = entry.seq;
   let wake: (() => void) | undefined;
-  const unsubscribe = port.terminals.observe(terminalId, () => wake?.());
+  const trigger = () => wake?.();
+  entry.wakes.add(trigger);
+  const unsubscribe = port.terminals.observe(terminalId, trigger);
   try { for (;;) {
+    if (entry.seq !== initialSeq) throw new AppError('CLI_BUSY', 'A stop request interrupted waiting for the Cursor terminal', 409);
     // Terminal processes can exit between polls. Do not leave a sender waiting for the full
     // startup timeout after the pane has already reported that its CLI process is gone.
     const info = await port.terminals.get(terminalId);
@@ -287,7 +303,11 @@ export async function waitForPrompt(port: CursorPort, sessionId: string, termina
       function finish() { clearTimeout(timer); wake = undefined; done(); }
       wake = finish;
     });
-  } } finally { unsubscribe?.(); }
+  } } finally {
+    unsubscribe?.();
+    entry.wakes.delete(trigger);
+    if (!entry.wakes.size && promptWaiters.get(sessionId) === entry) promptWaiters.delete(sessionId);
+  }
 }
 
 /** Refuses a send while this terminal's CLI waits for sign-in, by the watch's boot record or the screen itself. */

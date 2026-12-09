@@ -121,6 +121,21 @@ export async function releaseAfterLaterTurn(
   return Boolean(deps.store.transitionNativeRun(runId, ['uncertain'], { queueReleasedAt: new Date().toISOString() }));
 }
 
+function runtimeProvenExited(deps: ActorControlDeps, session: Session, status: NativeStatus | undefined): boolean {
+  if (status?.phase !== 'offline' || session.nativeRuntime || session.terminalHold) return false;
+  if (!session.terminalId) return true;
+  const terminal = deps.store.findTerminal(session.terminalId);
+  return !terminal || terminal.state === 'exited';
+}
+
+function mayReleaseExitedInput(deps: ActorControlDeps, session: Session, run: Run, status: NativeStatus | undefined): boolean {
+  const native = run.native;
+  return Boolean(native && native.delivery === 'uncertain' && !native.queueReleasedAt
+    && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
+    && runtimeProvenExited(deps, session, status)
+    && (!native.nativeSessionId || native.nativeSessionId === session.nativeSessionId));
+}
+
 async function readRecovery(deps: ActorControlDeps, sessionId: string, runId: string): Promise<NativeRunRecovery> {
   recoveryRun(deps.store, sessionId, runId);
   await deps.native.reconcile?.(sessionId);
@@ -130,12 +145,13 @@ async function readRecovery(deps: ActorControlDeps, sessionId: string, runId: st
   let run = recoveryRun(deps.store, sessionId, runId);
   const session = deps.store.getSession(sessionId);
   const status = snapshot.status;
-  let canContinue = mayReleaseInput(deps, session, run, status);
-  if (canContinue) canContinue = await deps.native.canReleaseInput?.(session, run) ?? false;
+  const exitedRelease = mayReleaseExitedInput(deps, session, run, status);
+  let canContinue = exitedRelease || mayReleaseInput(deps, session, run, status);
+  if (canContinue && !exitedRelease) canContinue = await deps.native.canReleaseInput?.(session, run) ?? false;
   run = recoveryRun(deps.store, sessionId, runId);
   const latest = deps.store.getSession(sessionId);
   const currentStatus = deps.native.status(sessionId);
-  canContinue &&= mayReleaseInput(deps, latest, run, currentStatus)
+  canContinue &&= (exitedRelease ? mayReleaseExitedInput(deps, latest, run, currentStatus) : mayReleaseInput(deps, latest, run, currentStatus))
     && latest.nativeSessionId === session.nativeSessionId && latest.terminalId === session.terminalId;
   return { run, canContinue, queuedRunIds: queuedRunIds(deps.store, sessionId) };
 }

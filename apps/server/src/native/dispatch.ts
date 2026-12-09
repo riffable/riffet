@@ -264,17 +264,27 @@ export class NativeDispatcher {
   }
 
   blockage(session: Session, status: NativeStatus): SessionBlockage | null | undefined {
-    const releaseActor = this.actors.get(session.id);
-    const holdActor = !releaseActor && !this.closed && session.terminalHold ? this.actor(session.id) : undefined;
-    const releasing = (releaseActor ?? holdActor)?.inputReleaseBlockage(session);
-    if (holdActor && !this.phaseListeners.has(session.id)) holdActor.settle();
+    const existingActor = this.actors.get(session.id);
+    const needsActor = !existingActor && !this.closed && (
+      Boolean(session.terminalHold)
+      || recoverableStreamedStops(this.store, session.id).some(receipt => !receipt.result)
+      || this.store.listUnfinishedNativeRuns(session.id).some(run => !run.native?.queueReleasedAt && run.native?.delivery === 'uncertain')
+    );
+    const actor = existingActor ?? (needsActor ? this.actor(session.id) : undefined);
+    const stopping = actor?.stopBlockage(session);
+    if (stopping) {
+      if (needsActor && !this.phaseListeners.has(session.id)) actor!.settle();
+      return stopping;
+    }
+    const releasing = actor?.inputReleaseBlockage(session, status);
+    if (needsActor && !this.phaseListeners.has(session.id)) actor!.settle();
     if (releasing) return releasing;
     if (!this.traits(session.backendId).relaunchesForPendingConfig) return session.kind === 'native' ? null : undefined;
-    const actor = this.actors.get(session.id);
-    if (actor) {
-      const wasBlocked = actor.hasConfigBlockage;
-      const blockage = actor.configBlockage(session, status);
-      if (wasBlocked && !actor.hasConfigBlockage) actor.settle();
+    const configActor = this.actors.get(session.id);
+    if (configActor) {
+      const wasBlocked = configActor.hasConfigBlockage;
+      const blockage = configActor.configBlockage(session, status);
+      if (wasBlocked && !configActor.hasConfigBlockage) configActor.settle();
       return blockage;
     }
     if (!this.closed && session.configPending && !session.archivedAt && !session.terminalHold && this.phaseListeners.has(session.id)) {
