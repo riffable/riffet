@@ -741,6 +741,15 @@ export const AGENT_CALL_BUDGET = {
   latestChars: 240,
   /** How often a client asks for its calls while one of them is running and shown. */
   cardPollMs: 2_000,
+  /** Initial and maximum backoff between retries of a background result delivery. */
+  deliveryRetryBaseMs: 2_000,
+  deliveryRetryMaxMs: 60_000,
+  /** Maximum wait for timeline folding to catch up after a called run completes before delivering an empty answer. */
+  answerSettleMs: 2_000,
+  /** Tail rows scanned backward when falling back from turnText to the last assistant message of a turn. */
+  answerFallbackRows: 100,
+  /** Grace window after an MCP disconnect to recognize a concurrent caller-turn stop. */
+  abortGraceMs: 100,
 } as const;
 
 export const COUNCIL_BUDGET = {

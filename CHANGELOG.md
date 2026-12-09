@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- When an Agent call is stopped or interrupted (other than an explicit `agent_stop` from the caller) and later continued in its original conversation—or resumed by the CLI after a tentative interruption—its final answer is now delivered back to the caller once completed, with automatic retry on transient delivery failures and tail-based answer reading for long turns.
 - Opening an Agent call on desktop Web now opens the called conversation in a split pane beside the caller when space fits, and hides the redundant back bar while both are visible. Called conversations no longer pop in and out of the sidebar as focus changes, and can be added to or removed from the session list explicitly (Web).
 - The icon in a notice now lines up with its text, including when the notice carries buttons (Web).
 - When an agent process does not respond to a stop, Riffet ends that conversation's CLI process within a time limit and resumes the conversation. Queued messages are then sent, and messages already delivered are not sent again.

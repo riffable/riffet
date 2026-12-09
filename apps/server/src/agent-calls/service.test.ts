@@ -31,6 +31,9 @@ function harness(members: AgentMember[] = [], options: {
   callerMcpTimeoutSeconds?: AgentCallDeps['callerMcpTimeoutSeconds'];
   beforeOpenReturns?(run: Run): void | Promise<void>;
   beforeRead?(): void | Promise<void>;
+  beforeCatalog?(): void | Promise<void>;
+  onMessage?(sessionId: string, body: string, commandId: string): void;
+  outlineStatus?: (run: Run) => 'running' | 'completed';
   worktreePath?: string;
 } = {}) {
   const store = new Store(':memory:');
@@ -38,6 +41,7 @@ function harness(members: AgentMember[] = [], options: {
   const project = store.createProject('/tmp/agent-calls', 'Example');
   const answers = new Map<string, string>();
   const progress = new Map<string, TimelineRow[]>();
+  const pageRequests: Array<Record<string, unknown>> = [];
   const messages: Array<{ sessionId: string; text: string; commandId: string }> = [];
   const cancel = vi.fn((_sessionId: string, runId: string) => {
     const cancelled = store.transitionNativeRun(runId, ['queued', 'preparing'], { delivery: 'cancelled' }, { state: 'cancelled' });
@@ -55,9 +59,25 @@ function harness(members: AgentMember[] = [], options: {
         await options.beforeRead?.();
         return { generation: 'g', headSeq: 0 };
       },
-      outline: sessionId => ({ generation: 'g', turnCount: 0, turns: store.listRuns(sessionId).map(run => ({ turn: run.id, turnId: run.id, startPos: 0, status: 'completed' as const, at: run.createdAt, rows: 0, runId: run.id })) }),
+      outline: sessionId => ({
+        generation: 'g',
+        turnCount: 0,
+        turns: store.listRuns(sessionId).map(run => ({
+          turn: run.id,
+          turnId: run.id,
+          startPos: 0,
+          endPos: 500,
+          status: options.outlineStatus ? options.outlineStatus(run) : 'completed' as const,
+          at: run.createdAt,
+          rows: 0,
+          runId: run.id,
+        })),
+      }),
       turnText: (_sessionId, turn) => answers.has(turn) ? { question: '', answer: answers.get(turn)! } : undefined,
-      page: sessionId => ({ generation: 'g', rows: progress.get(sessionId) ?? [], hasBefore: false, hasAfter: false }),
+      page: (sessionId, _lane, request) => {
+        pageRequests.push(request as unknown as Record<string, unknown>);
+        return { generation: 'g', rows: progress.get(sessionId) ?? [], hasBefore: false, hasAfter: false };
+      },
     },
     orchestration: {
       async start(body, first, origin, ids, startOptions) {
@@ -70,6 +90,7 @@ function harness(members: AgentMember[] = [], options: {
         return session;
       },
       message(sessionId, body, commandId) {
+        options.onMessage?.(sessionId, body, commandId);
         messages.push({ sessionId, text: body, commandId });
         return store.acceptNativeRun(sessionId, commandId, text(body), { mode: 'default' });
       },
@@ -77,7 +98,10 @@ function harness(members: AgentMember[] = [], options: {
     agents: async () => [CODEX, DROID],
     capabilities: async backendId => backendId === CODEX.backendId ? CODEX.capabilities : DROID.capabilities,
     callerMcpTimeoutSeconds: options.callerMcpTimeoutSeconds,
-    catalog: async backendId => backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID,
+    catalog: async backendId => {
+      await options.beforeCatalog?.();
+      return backendId === CODEX.backendId ? ({ ...CODEX, models: MODELS, defaultModel: 'gpt-5.5' }) : DROID;
+    },
     usage: async () => undefined,
     worktree: async originProjectId => {
       if (!options.worktreePath) throw new AppError('NO_WORKTREE', 'not in this test');
@@ -106,7 +130,7 @@ function harness(members: AgentMember[] = [], options: {
     store.updateSession(run.sessionId, { state: 'running' });
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-  return { store, notices, deps, project, service, caller, finish, start, settle, messages, cancel, interruptRun, progress };
+  return { store, notices, deps, project, service, caller, finish, start, settle, messages, cancel, interruptRun, progress, pageRequests };
 }
 
 let open: ReturnType<typeof harness> | undefined;
@@ -819,5 +843,235 @@ describe('AgentCallService', () => {
     } finally {
       restarted.close();
     }
+  });
+
+  it('delivers the final answer when a non-agent_stop stopped call is continued by the user in its conversation, and ignores later chats after completion', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 0 });
+    const firstRun = h.store.listRuns(call)[0]!;
+    h.start(firstRun);
+
+    // User stops the call directly in the called conversation.
+    h.store.transitionNativeRun(firstRun.id, ['observed'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
+    h.store.updateSession(call, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toHaveLength(1));
+    expect(h.messages[0]).toMatchObject({ commandId: `call-${firstRun.id}`, text: expect.stringContaining('已停止') });
+    // Caller finishes handling the stop notice and goes idle again.
+    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+
+    // User continues the work in the original called conversation.
+    const resumedRun = h.store.acceptNativeRun(call, crypto.randomUUID(), text('continue and summarize'), { mode: 'default' });
+    h.start(resumedRun);
+    expect(h.service.list(caller.id)[0]).toMatchObject({ id: call, state: 'working' });
+
+    h.finish(resumedRun, 'Final continued answer.');
+    h.store.updateSession(call, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toHaveLength(2));
+    expect(h.messages[1]).toMatchObject({
+      sessionId: caller.id,
+      commandId: `call-${firstRun.id}-r2`,
+      text: expect.stringContaining('此前中断后已在原会话继续并完成'),
+    });
+    expect(h.messages[1]!.text).toContain('Final continued answer.');
+    expect(h.service.list(caller.id)[0]?.state).toBe('completed');
+
+    // Subsequent user messages after a completed delivery stay private to the called conversation.
+    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    const sideChat = h.store.acceptNativeRun(call, crypto.randomUUID(), text('one more private question'), { mode: 'default' });
+    h.start(sideChat);
+    h.finish(sideChat, 'Private reply.');
+    h.store.updateSession(call, { state: 'idle' });
+    await h.settle();
+    expect(h.messages).toHaveLength(2);
+  });
+
+  it('delivers the final answer when a caller-stop propagated call is continued in the original conversation, but not after explicit agent_stop', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+
+    // Case 1: Caller turn cancelled (Esc) propagated stop -> user continues in original conversation -> delivered.
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.start(own);
+    const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'analyze', wait: 30 });
+    const firstCallRun = await vi.waitFor(() => {
+      const id = h.service.list(caller.id)[0]?.id;
+      expect(id).toBeDefined();
+      return h.store.listRuns(id!)[0]!;
+    });
+    h.start(firstCallRun);
+    h.store.updateRun(own.id, { state: 'cancelled' });
+    await expect(waiting).resolves.toMatchObject({ state: 'cancelled' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+
+    const continued = h.store.acceptNativeRun(firstCallRun.sessionId, crypto.randomUUID(), text('keep going'), { mode: 'default' });
+    h.start(continued);
+    h.finish(continued, 'Recovered after caller stop.');
+    h.store.updateSession(firstCallRun.sessionId, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toHaveLength(1));
+    expect(h.messages[0]).toMatchObject({
+      sessionId: caller.id,
+      commandId: `call-${firstCallRun.id}-r2`,
+      text: expect.stringContaining('Recovered after caller stop.'),
+    });
+    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+
+    // Case 2: Caller explicitly abandoned the call with `agent_stop` -> user follow-up does not auto-deliver.
+    const second = await h.service.agentCall(caller, { agent: 'codex', prompt: 'abandoned task', wait: 0 });
+    const secondRun = h.store.listRuns(second.call)[0]!;
+    h.start(secondRun);
+    await expect(h.service.agentStop(caller, { call: second.call })).resolves.toMatchObject({ state: 'cancelled' });
+    const userAfterStop = h.store.acceptNativeRun(second.call, crypto.randomUUID(), text('finish anyway'), { mode: 'default' });
+    h.start(userAfterStop);
+    h.finish(userAfterStop, 'Should stay private.');
+    h.store.updateSession(second.call, { state: 'idle' });
+    await h.settle();
+    expect(h.messages).toHaveLength(1);
+  });
+
+  it('re-delivers the final answer when a tentatively interrupted run reopens and completes (T7/T8)', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'deep audit', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.start(run);
+
+    // Idle reconcile marks the run as turn_outcome_unknown and delivers a failure once.
+    h.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'turn_outcome_unknown' }, { state: 'interrupted', error: 'Outcome unconfirmed' });
+    h.store.updateSession(call, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toHaveLength(1));
+    expect(h.messages[0]).toMatchObject({ commandId: `call-${run.id}`, text: expect.stringContaining('没有完成') });
+    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+
+    // Native T7/T8 reopens the same run and finishes it.
+    h.store.transitionNativeRun(run.id, ['cancelled'], { delivery: 'observed', stage: 'executing' }, { state: 'running', error: undefined });
+    h.finish(run, 'Complete audit findings.');
+    await vi.waitFor(() => expect(h.messages).toHaveLength(2));
+    expect(h.messages[1]).toMatchObject({
+      commandId: `call-${run.id}-r2`,
+      text: expect.stringContaining('Complete audit findings.'),
+    });
+  });
+
+  it('adopts a replacement user run seamlessly during interrupt-and-send without sending an intermediate stop', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'initial task', wait: 0 });
+    const run = h.store.listRuns(call)[0]!;
+    h.start(run);
+
+    // Replacement run is queued before the old run settles, as in interrupt-and-send.
+    const replacement = h.store.acceptNativeRun(call, crypto.randomUUID(), text('steer to plan B'), { mode: 'default' });
+    h.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
+    h.start(replacement);
+    await h.settle();
+    expect(h.messages).toHaveLength(0);
+
+    h.finish(replacement, 'Plan B done.');
+    h.store.updateSession(call, { state: 'idle' });
+    await vi.waitFor(() => expect(h.messages).toHaveLength(1));
+    expect(h.messages[0]).toMatchObject({
+      commandId: `call-${run.id}`,
+      text: expect.stringContaining('Plan B done.'),
+    });
+  });
+
+  it('retries transient background delivery failures with backoff and stops on permanent errors', async () => {
+    vi.useFakeTimers();
+    let failOnce = true;
+    const h = open = harness([], {
+      onMessage: () => {
+        if (failOnce) {
+          failOnce = false;
+          throw new AppError('SESSION_IN_TERMINAL', 'Caller is currently open in terminal', 409);
+        }
+      },
+    });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const opening = h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    const { call } = await opening;
+    const run = h.store.listRuns(call)[0]!;
+    h.finish(run, 'Delivered after retry.');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toHaveLength(0);
+
+    // Backoff timer fires after deliveryRetryBaseMs (2000ms) and delivers without needing another store event.
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(h.messages).toEqual([{
+      sessionId: caller.id,
+      commandId: `call-${run.id}`,
+      text: expect.stringContaining('Delivered after retry.'),
+    }]);
+  });
+
+  it('reads the tail of long turns when turnText is unavailable and waits for timeline fold lag on completed runs', async () => {
+    vi.useFakeTimers();
+    let folded = false;
+    const h = open = harness([], {
+      outlineStatus: () => folded ? 'completed' : 'running',
+    });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const opening = h.service.agentCall(caller, { agent: 'codex', prompt: 'long work', wait: 0 });
+    await vi.advanceTimersByTimeAsync(1);
+    const { call } = await opening;
+    const run = h.store.listRuns(call)[0]!;
+
+    // Completed in runs store, but timeline is still folding (`status: 'running'` and no answer rows yet).
+    h.store.updateRun(run.id, { state: 'completed' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(h.messages).toHaveLength(0);
+
+    // Timeline finishes folding with tail assistant rows (no turnText) -> delivered from tail via `before`.
+    folded = true;
+    h.progress.set(call, [{
+      kind: 'assistant', text: 'Tail answer past row 400.', turn: run.id, key: 'tail', pos: 500, seq: 500, rev: 1,
+      event: { type: 'agent_message_chunk', data: {}, createdAt: run.createdAt, lastAt: run.createdAt, sourceIds: [] },
+    }]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.messages).toEqual([{
+      sessionId: caller.id,
+      commandId: `call-${run.id}`,
+      text: expect.stringContaining('Tail answer past row 400.'),
+    }]);
+    expect(h.pageRequests.some(req => 'before' in req && req.before === 501)).toBe(true);
+  });
+
+  it('suppresses background wake-up when caller-stop fails to confirm, aborts opening cleanly, and tracks input_sent caller runs', async () => {
+    const h = open = harness();
+    const caller = h.caller([{ backendId: 'codex' }]);
+
+    // Pre-aborted signal must not create an orphan called conversation.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(h.service.agentCall(caller, { agent: 'codex', prompt: 'should not open', wait: 0 }, preAborted.signal)).rejects.toMatchObject({ code: 'CALL_ABORTED' });
+    expect(h.service.list(caller.id)).toHaveLength(0);
+
+    // Caller run still in `input_sent` (queued state) is still recognized as the active caller turn.
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
+    h.store.transitionNativeRun(own.id, ['queued'], { delivery: 'input_sent', stage: 'confirmation' });
+    h.store.updateSession(caller.id, { state: 'running' });
+    h.interruptRun.mockRejectedValueOnce(new AppError('NATIVE_STOP_UNCONFIRMED', 'Stop unconfirmed'));
+
+    const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'stop fail check', wait: 30 });
+    const calleeRun = await vi.waitFor(() => {
+      const id = h.service.list(caller.id)[0]?.id;
+      expect(id).toBeDefined();
+      return h.store.listRuns(id!)[0]!;
+    });
+    expect(h.service.list(caller.id)[0]?.turns[0]?.callerRunId).toBe(own.id);
+    h.start(calleeRun);
+
+    // Caller turn is cancelled while interruptRun fails -> child call must be suppressed so it does not wake the stopped caller.
+    h.store.transitionNativeRun(own.id, ['input_sent'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
+    await expect(waiting).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    h.store.updateSession(caller.id, { state: 'idle' });
+    h.finish(calleeRun, 'Late answer after caller stopped.');
+    await h.settle();
+    expect(h.messages).toHaveLength(0);
   });
 });

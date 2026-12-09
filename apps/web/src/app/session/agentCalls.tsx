@@ -35,7 +35,7 @@ export function agentToolName(data: Record<string, unknown>): 'agent_call' | 'ag
 
 interface CallsIndex {
   byId: ReadonlyMap<string, AgentCall>;
-  byPrompt: ReadonlyMap<string, AgentCall>;
+  byPrompt: ReadonlyMap<string, readonly AgentCall[]>;
   hasWorking: boolean;
 }
 
@@ -58,19 +58,26 @@ const NO_CALLS: CallsIndex = { byId: new Map(), byPrompt: new Map(), hasWorking:
 
 function indexCalls(calls: AgentCall[], previous: CallsIndex): CallsIndex {
   const byId = new Map<string, AgentCall>();
-  const byPrompt = new Map<string, AgentCall>();
+  const byPrompt = new Map<string, AgentCall[]>();
   let hasWorking = false;
   for (const call of calls) {
     const known = previous.byId.get(call.id);
     const entry = known && JSON.stringify(known) === JSON.stringify(call) ? known : call;
     byId.set(entry.id, entry);
-    // Calls arrive oldest first. If a prompt repeats, the newest matching call wins.
-    for (const turn of entry.turns) byPrompt.set(turn.prompt, entry);
+    // Calls arrive oldest first. Keep every match so repeated prompts do not clobber earlier active rows.
+    for (const turn of entry.turns) {
+      let group = byPrompt.get(turn.prompt);
+      if (!group) byPrompt.set(turn.prompt, group = []);
+      if (!group.includes(entry)) group.push(entry);
+    }
     hasWorking ||= working(entry);
   }
-  if (byId.size === previous.byId.size && byPrompt.size === previous.byPrompt.size
-    && [...byId].every(([key, call]) => previous.byId.get(key) === call)
-    && [...byPrompt].every(([key, call]) => previous.byPrompt.get(key) === call)) return previous;
+  const sameGroups = byPrompt.size === previous.byPrompt.size && [...byPrompt].every(([key, group]) => {
+    const prev = previous.byPrompt.get(key);
+    return prev !== undefined && prev.length === group.length && group.every((call, index) => prev[index] === call);
+  });
+  if (byId.size === previous.byId.size && sameGroups
+    && [...byId].every(([key, call]) => previous.byId.get(key) === call)) return previous;
   return { byId, byPrompt, hasWorking };
 }
 
@@ -167,9 +174,14 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
   const output = useMemo(() => parsedOutput(view.rawOutput), [view.rawOutput]);
   const reportedCallId = str(output?.call) ?? str(input?.call);
   const prompt = str(input?.prompt)?.trim();
-  const call = reportedCallId ? source?.byId.get(reportedCallId) : prompt ? source?.byPrompt.get(prompt) : undefined;
-  const missing = Boolean(source) && !call;
   const rowActive = activeToolStates.has(view.status) && !stale;
+  const promptCandidates = !reportedCallId && prompt ? source?.byPrompt.get(prompt) : undefined;
+  const call = reportedCallId
+    ? source?.byId.get(reportedCallId)
+    : promptCandidates
+      ? (rowActive ? promptCandidates.findLast(working) : undefined) ?? promptCandidates.at(-1)
+      : undefined;
+  const missing = Boolean(source) && !call;
   const refresh = source?.refresh;
   const watchMissing = source?.watchMissing;
   useEffect(() => {

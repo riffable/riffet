@@ -178,8 +178,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS folder_favorites (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(project_id, path));
       CREATE TABLE IF NOT EXISTS council_discussions (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, json TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS council_updated ON council_discussions(updated_at DESC, id);
-      CREATE TABLE IF NOT EXISTS agent_call_turns (run_id TEXT PRIMARY KEY, call_id TEXT NOT NULL, caller_session_id TEXT NOT NULL, caller_run_id TEXT,
-        prompt TEXT NOT NULL, mode TEXT NOT NULL, background INTEGER NOT NULL DEFAULT 0, delivered_at TEXT, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS agent_call_turns (run_id TEXT PRIMARY KEY, active_run_id TEXT, call_id TEXT NOT NULL, caller_session_id TEXT NOT NULL, caller_run_id TEXT,
+        prompt TEXT NOT NULL, mode TEXT NOT NULL, background INTEGER NOT NULL DEFAULT 0, suppressed INTEGER NOT NULL DEFAULT 0, abandoned_by_stop INTEGER NOT NULL DEFAULT 0,
+        delivered_revision INTEGER NOT NULL DEFAULT 0, delivered_state TEXT, delivered_run_id TEXT, delivered_at TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS agent_call_turns_call ON agent_call_turns(call_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_caller ON agent_call_turns(caller_session_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;`);
