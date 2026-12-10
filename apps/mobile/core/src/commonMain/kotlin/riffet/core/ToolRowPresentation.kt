@@ -83,6 +83,25 @@ private val GH_HEX_SEG_RE = Regex("/[0-9a-f]{12,}(?=/|$)", RegexOption.IGNORE_CA
 private val GH_API_VALUE_FLAGS = setOf("-X", "--method", "-q", "--jq", "-H", "--header", "-f", "-F", "--raw-field", "--field", "--input", "--hostname", "--cache", "-t", "--template", "-p", "--preview")
 private val URL_SCHEME_RE = Regex("^https?://")
 private val URL_EXTRACT_RE = Regex("^https?://([^/?#]+)(/[^#]*)?")
+private val ESCAPED_QUOTE_RE = Regex("\\\\([\"'\\\\])")
+private val EDGE_QUOTES_RE = Regex("^['\"]|['\"]$")
+private val EDGE_WORD_BOUNDARY_RE = Regex("^\\\\b|\\\\b$")
+private val LOG_COUNT_FLAG_RE = Regex("^-\\d+$")
+private val SED_QUIET_FLAG_RE = Regex("^-[a-z]*n")
+private val VERB_TITLE_RE = Regex("^(?:Read|Search|List|Edit|Write|Run)\\b")
+private val READ_TITLE_RE = Regex("^Read\\s+", RegexOption.IGNORE_CASE)
+private val READ_TITLE_PREFIX_RE = Regex("^Read(?:\\s+image)?\\s+", RegexOption.IGNORE_CASE)
+private val EDIT_TITLE_RE = Regex("^(?:Edit|Write|MultiEdit|NotebookEdit)\\s+", RegexOption.IGNORE_CASE)
+private val WRITE_TITLE_RE = Regex("^Write\\b", RegexOption.IGNORE_CASE)
+private val FETCH_TITLE_ZH_RE = Regex("^抓取\\s+(\\S+)")
+private val SEARCH_TITLE_RE = Regex("^(?:Search|grep|glob|find|ls|List files)\\b", RegexOption.IGNORE_CASE)
+private val LIST_TITLE_RE = Regex("^(?:ls|List files)\\b", RegexOption.IGNORE_CASE)
+private val ALTERNATION_SPLIT_RE = Regex("\\\\?\\|")
+private val LINE_BREAK_RE = Regex("\\r?\\n")
+internal val BACKTICKED_TITLE_RE = Regex("^`([^`]*)`$")
+private val LIST_TITLE_PREFIX_RE = Regex("^(?:ls|List files)\\s*", RegexOption.IGNORE_CASE)
+private val SEARCH_TITLE_PREFIX_RE = Regex("^(?:Search|grep|glob|find)\\s+", RegexOption.IGNORE_CASE)
+private val SEARCH_IN_RE = Regex("^(.+?)\\s+in\\s+(.+)$")
 
 private val SILENT_PROGRAMS = setOf("cd", "echo", "printf", "true", ":", "pwd", "export", "set", "unset")
 private val INLINE_RUNTIMES = setOf("python", "python3", "node", "ruby", "perl", "tsx", "bun", "deno")
@@ -102,7 +121,7 @@ private fun unwrapShell(raw: String): String {
     val match = SHELL_WRAPPER_RE.matchEntire(trimmed) ?: return trimmed
     val inner = match.groupValues[1].trim()
     if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith("\"") && inner.endsWith("\""))) {
-        return inner.substring(1, inner.length - 1).replace(Regex("\\\\([\"'\\\\])"), "$1")
+        return inner.substring(1, inner.length - 1).replace(ESCAPED_QUOTE_RE, "$1")
     }
     return inner
 }
@@ -134,15 +153,15 @@ fun compactDisplayPath(path: String, root: String? = null): String {
 /** Compact a search regex or query for one-line display: no shell quotes, bounded OR branches. */
 fun compactSearchQuery(raw: String): String {
     val fallback = cleanLabel(raw)
-    var q = fallback.replace(Regex("^['\"]|['\"]$"), "")
-    q = q.replace(Regex("^\\\\b|\\\\b$"), "")
+    var q = fallback.replace(EDGE_QUOTES_RE, "")
+    q = q.replace(EDGE_WORD_BOUNDARY_RE, "")
     if (q.startsWith("(?:") && q.endsWith(")") && isWrappedGroup(q)) {
         q = q.substring(3, q.length - 1)
     } else if (q.startsWith("(") && q.endsWith(")") && isWrappedGroup(q)) {
         q = q.substring(1, q.length - 1)
     }
     if ('|' in q) {
-        val parts = q.split(Regex("\\\\?\\|")).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = q.split(ALTERNATION_SPLIT_RE).map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size > 2) {
             val two = "${parts[0]}|${parts[1]}"
             q = if (two.length <= 20) "$two…" else "${parts[0].take(18)}…"
@@ -426,7 +445,7 @@ private fun gitSubcommand(args: List<String>): GitSubcommand {
                 j += 2
                 continue
             }
-            if (Regex("^-\\d+$").matches(arg) && name == "log") { modifiers += arg; j += 1; continue }
+            if (LOG_COUNT_FLAG_RE.matches(arg) && name == "log") { modifiers += arg; j += 1; continue }
             if (arg in setOf("--stat", "--amend", "--cached", "--staged", "--hard", "--soft", "--force", "-f")) {
                 modifiers += arg
                 j += 1
@@ -547,7 +566,7 @@ private fun parseInlineScript(
             val rest = fullCommand.substring(firstNl + 1)
             val endMatch = Regex("(?:^|\\r?\\n)[ \\t]*${Regex.escape(heredoc.marker)}(?:\\r?\\n|$)").find(rest)
             val body = (if (endMatch != null) rest.substring(0, endMatch.range.first) else rest).trim()
-            val lines = if (body.isEmpty()) 0 else body.split(Regex("\\r?\\n")).size
+            val lines = if (body.isEmpty()) 0 else body.split(LINE_BREAK_RE).size
             return InlineScript(body, lines)
         }
         return InlineScript("", 0)
@@ -568,7 +587,7 @@ private fun parseInlineScript(
         }
         if (rawBody != null) {
             val body = rawBody.trim()
-            val lines = if (body.isEmpty()) 0 else body.split(Regex("\\r?\\n")).size
+            val lines = if (body.isEmpty()) 0 else body.split(LINE_BREAK_RE).size
             return InlineScript(body, lines)
         }
     }
@@ -821,7 +840,7 @@ private fun presentRunnerSegment(
     while (i < args.size) {
         val arg = args[i]
         if ((arg == "--tests" || arg == "-k") && i + 1 < args.size) {
-            testFilter = args[i + 1].replace(Regex("^['\"]|['\"]$"), "")
+            testFilter = args[i + 1].replace(EDGE_QUOTES_RE, "")
             i += 2
             continue
         }
@@ -898,7 +917,7 @@ private fun presentShellCommand(
     }
     // 5. File reading commands
     if (program in setOf("cat", "head", "tail", "nl", "less") ||
-        (program == "sed" && args.any { it == "-n" || Regex("^-[a-z]*n").matches(it) })
+        (program == "sed" && args.any { it == "-n" || SED_QUIET_FLAG_RE.matches(it) })
     ) {
         val files = args.filter {
             !it.startsWith("-") && it != "-" && !NUMERIC_RE.matches(it) && !(program == "sed" && SED_PRINT_RE.matches(it))
@@ -1004,7 +1023,7 @@ private fun parseMcpTool(rawName: String, input: JsonObject?, allowDotHeuristic:
             server = parts[0].removePrefix("plugin_").removeSuffix("_tools").replace('_', '-')
             tool = parts.drop(1).joinToString("_")
         }
-    } else if (allowDotHeuristic && " · " in rawName && !Regex("^(?:Read|Search|List|Edit|Write|Run)\\b").containsMatchIn(rawName)) {
+    } else if (allowDotHeuristic && " · " in rawName && !VERB_TITLE_RE.containsMatchIn(rawName)) {
         val idx = rawName.indexOf(" · ")
         val left = rawName.substring(0, idx).trim()
         val right = rawName.substring(idx + 3).trim()
@@ -1075,7 +1094,7 @@ fun describeToolRow(
     }
     val kind = toolDataKindFromData(data)
     val rawToolName = str(data["toolName"]) ?: str(data["name"]).orEmpty()
-    val rawTitle = cleanLabel(str(data["title"]) ?: rawToolName.ifEmpty { fallbackTitle }).replace(Regex("^`([^`]*)`$"), "$1")
+    val rawTitle = cleanLabel(str(data["title"]) ?: rawToolName.ifEmpty { fallbackTitle }).replace(BACKTICKED_TITLE_RE, "$1")
     val description = str(input?.get("description"))?.trim()
     val actions = records(input?.get("commandActions"))
 
@@ -1092,7 +1111,7 @@ fun describeToolRow(
     }
 
     // 4. Structured Read
-    if (kind == "read" || Regex("^Read\\s+", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
+    if (kind == "read" || READ_TITLE_RE.containsMatchIn(rawTitle)) {
         val (range, cleanedTitle) = extractLineRange(rawTitle, input, locations.firstOrNull()?.line)
         if (" · " !in cleanedTitle) {
             val explicitTarget = str(input?.get("file_path")) ?: str(input?.get("path"))
@@ -1105,7 +1124,7 @@ fun describeToolRow(
                 )
             }
             val targetRaw = explicitTarget ?: locations.firstOrNull()?.path
-                ?: cleanedTitle.replace(Regex("^Read(?:\\s+image)?\\s+", RegexOption.IGNORE_CASE), "").trim()
+                ?: cleanedTitle.replace(READ_TITLE_PREFIX_RE, "").trim()
             if (targetRaw.isNotEmpty() && targetRaw != "file" && ", " !in targetRaw) {
                 return ToolRowPresentation(
                     icon = "read", verb = "Read", primary = compactDisplayPath(targetRaw, root), primaryKind = "path",
@@ -1120,12 +1139,12 @@ fun describeToolRow(
 
     // 5. Structured Edit / Write / Delete / Move
     if (kind in setOf("edit", "delete", "move") ||
-        Regex("^(?:Edit|Write|MultiEdit|NotebookEdit)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)
+        EDIT_TITLE_RE.containsMatchIn(rawTitle)
     ) {
         val verb = when {
             kind == "delete" -> "Delete"
             kind == "move" -> "Move"
-            Regex("^Write\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawToolName.ifEmpty { rawTitle }) -> "Write"
+            WRITE_TITLE_RE.containsMatchIn(rawToolName.ifEmpty { rawTitle }) -> "Write"
             else -> "Edit"
         }
         val icon = when (kind) {
@@ -1138,7 +1157,7 @@ fun describeToolRow(
             locations.isNotEmpty() -> locations.map { it.path }
             else -> listOfNotNull(
                 str(input?.get("file_path")) ?: str(input?.get("path")) ?: str(input?.get("target_file"))
-                    ?: rawTitle.replace(Regex("^(?:Edit|Write|MultiEdit|NotebookEdit)\\s+", RegexOption.IGNORE_CASE), "").trim().takeIf { it.isNotEmpty() },
+                    ?: rawTitle.replace(EDIT_TITLE_RE, "").trim().takeIf { it.isNotEmpty() },
             )
         }.map { stripRoot(it, root) }.distinct()
         if (paths.size == 1) {
@@ -1160,7 +1179,7 @@ fun describeToolRow(
     // 6. Web fetch & Web search
     if (kind == "fetch" || rawToolName.equals("WebFetch", ignoreCase = true) || rawTitle.startsWith("抓取 ")) {
         val url = str(input?.get("url"))
-            ?: Regex("^抓取\\s+(\\S+)").find(rawTitle)?.groupValues?.get(1)
+            ?: FETCH_TITLE_ZH_RE.find(rawTitle)?.groupValues?.get(1)
             ?: rawTitle.takeIf { URL_SCHEME_RE.containsMatchIn(it) }
         if (url != null) {
             val (primary, secondary) = presentUrl(url)
@@ -1199,10 +1218,10 @@ fun describeToolRow(
     }
 
     // 8. Native Search / Glob / Grep / List
-    if (kind == "search" || Regex("^(?:Search|grep|glob|find|ls|List files)\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
+    if (kind == "search" || SEARCH_TITLE_RE.containsMatchIn(rawTitle)) {
         val rawTargetDir = str(input?.get("target_directory")) ?: str(input?.get("path")) ?: locations.firstOrNull()?.path
-        if (Regex("^(?:ls|List files)\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
-            val dir = rawTargetDir ?: rawTitle.replace(Regex("^(?:ls|List files)\\s*", RegexOption.IGNORE_CASE), "").trim().takeIf { it.isNotEmpty() }
+        if (LIST_TITLE_RE.containsMatchIn(rawTitle)) {
+            val dir = rawTargetDir ?: rawTitle.replace(LIST_TITLE_PREFIX_RE, "").trim().takeIf { it.isNotEmpty() }
             return ToolRowPresentation(icon = "read", verb = "List", primary = compactSearchScope(dir, root) ?: ".", primaryKind = "code")
         }
         val pattern = str(input?.get("pattern")) ?: str(input?.get("glob_pattern")) ?: str(input?.get("query"))
@@ -1214,8 +1233,8 @@ fun describeToolRow(
             val scope = compactSearchScope(rawTargetDir, root)
             return ToolRowPresentation(icon = "search", verb = "Search", primary = compactSearchQuery(pattern), primaryKind = "code", secondary = scope)
         }
-        val stripped = rawTitle.replace(Regex("^(?:Search|grep|glob|find)\\s+", RegexOption.IGNORE_CASE), "").trim()
-        val inMatch = Regex("^(.+?)\\s+in\\s+(.+)$").matchEntire(stripped)
+        val stripped = rawTitle.replace(SEARCH_TITLE_PREFIX_RE, "").trim()
+        val inMatch = SEARCH_IN_RE.matchEntire(stripped)
         if (inMatch != null) {
             val queryPart = inMatch.groupValues[1].trim()
             if (GLOB_ALL_RE.matches(queryPart)) {

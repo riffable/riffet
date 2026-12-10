@@ -682,8 +682,7 @@ private val PATH_SLASHER = Regex("[\\\\/]")
 private val BARE_TOOL_TITLES = Regex("^(?:bash|shell|sh|zsh|script|terminal|run command|command|execute)$", RegexOption.IGNORE_CASE)
 
 fun commandHeadline(command: String): String {
-    val joined = command.replace(LINE_CONTINUATION, " ")
-    val lines = joined.lineSequence().map { cleanLabel(it) }.filter { it.isNotEmpty() }.toList()
+    val lines = command.replace(LINE_CONTINUATION, " ").lineSequence().map(::cleanLabel).filter { it.isNotEmpty() } // Lazy: a heredoc can be thousands of lines.
     return lines.firstOrNull { !it.startsWith("#") } ?: lines.firstOrNull() ?: cleanLabel(command)
 }
 
@@ -858,7 +857,7 @@ fun toolView(event: WorkbenchEvent, root: String? = null): ToolView {
     val command = rawCommand?.let { stripRoot(it, root).replace(CD_PREFIX, "") }
     val described = describeCommandActions(records(input?.get("commandActions")), root)
     val rawTitle = described?.title ?: str(data["title"]) ?: str(data["toolName"]) ?: str(data["name"]) ?: UiText.text("core.tool.call")
-    val title = stripRoot(cleanLabel(rawTitle), root).replace(Regex("^`([^`]*)`$"), "$1")
+    val title = stripRoot(cleanLabel(rawTitle), root).replace(BACKTICKED_TITLE_RE, "$1")
     val kind = toolKind(event)
     val rawStatus = str(data["status"]) ?: str(data["state"]) ?: "completed"
     val status = if (rawStatus == "failed" && kind == "search" && finiteNumber(data["exitCode"])?.toInt() == 1) "completed" else rawStatus

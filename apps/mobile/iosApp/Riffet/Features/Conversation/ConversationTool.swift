@@ -332,6 +332,39 @@ enum ConversationToolPresentations {
     }
 }
 
+/// One transcript's presentations for every call its plan reaches. Each pass of the plan asks for all calls in
+/// the open runs, in order; a bounded LRU smaller than that (the cache above keeps 96) misses on every pass and
+/// rebuilt the whole turn on each update (ios-performance.md §2.4). Owned by the page that builds the plan, like
+/// its row cache: an entry stays while the last pass reached it and is let go with the page.
+@MainActor
+final class ConversationToolPresentationMemo {
+    private struct Key: Hashable { let item: ObjectIdentifier; let stale: Bool }
+    private struct Kept { let item: TimelineItemTool; let value: ToolPresentation } // `item` keeps the identity valid.
+    private var kept: [Key: Kept] = [:]
+    private var reached: Set<Key> = []
+    private var context = ""
+
+    func begin(root: String?) {
+        let context = "\(root ?? "")|\(AppLocalization.shared.language)"
+        if context != self.context { self.context = context; kept.removeAll() }
+        reached.removeAll(keepingCapacity: true)
+    }
+
+    func value(item: TimelineItemTool, root: String?, stale: Bool) -> ToolPresentation {
+        let key = Key(item: ObjectIdentifier(item), stale: stale)
+        reached.insert(key)
+        if let hit = kept[key] { return hit.value }
+        let value = ConversationToolPresentations.value(item: item, root: root, stale: stale)
+        kept[key] = Kept(item: item, value: value)
+        return value
+    }
+
+    func end() {
+        guard kept.count > reached.count + reached.count / 4 + 16 else { return }
+        kept = kept.filter { reached.contains($0.key) }
+    }
+}
+
 /// A call's row (DECISIONS 2026-12-09): a faint glyph in its lane, then the verb and its object as one run of
 /// text in one quiet ink, the counts right after it. No chevron: the whole row is the control, and an open row
 /// lifts its ink a step. Code (a pattern, a command) is in the code face; a file is named in the text face.
@@ -562,6 +595,7 @@ struct ConversationSubagentPage: View {
     @State private var page: SubagentPresentation?
     @State private var refresh = ScrollRefreshGate()
     @State private var processExpansion: [String: Bool] = [:]
+    @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var historyPrefetch = TranscriptHistoryPrefetch()
     @State private var followsTail = false
     @State private var disclosureState = ConversationDisclosureState()
@@ -666,7 +700,8 @@ struct ConversationSubagentPage: View {
                 .buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: .infinity))
         }
         let entries = ConversationRenderPlan.entries(rows: current?.grouping.rows ?? [], compactAbove: [], expanded: processExpansion, focusedRow: nil,
-                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, root: workbench.projectRoot(projectID))
+                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, root: workbench.projectRoot(projectID),
+                                                     tools: toolPresentations)
         for entry in entries {
             append(entry.id, revision: ConversationRenderPlan.revision(entry, speed: nil), top: entry.topSpacing,
                    ConversationEntryView(entry: entry, workbench: workbench, projectID: projectID, parentItems: items) { process, open in

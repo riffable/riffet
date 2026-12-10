@@ -59,14 +59,26 @@ internal fun pixelEdge(value: JsonElement?): Long? {
     return number.toLong()
 }
 
-/** Cursor model names sometimes carry zero-width padding and doubled spaces. */
+/**
+ * Cursor model names sometimes carry zero-width padding and doubled spaces. One pass, no `Regex`:
+ * every tool row cleans each line of its command, and Kotlin/Native compiles a pattern slowly.
+ */
 internal fun cleanLabel(value: String): String {
     val builder = StringBuilder(value.length)
+    var space = false
     for (character in value) {
         if (character in '\u200B'..'\u200D' || character == '\uFEFF') continue
+        // `\s` in a Kotlin pattern: space, \t, \n, \u000B, \f, \r.
+        if (character == ' ' || character in '\t'..'\r') {
+            space = true
+            continue
+        }
+        if (space) builder.append(' ')
+        space = false
         builder.append(character)
     }
-    return builder.toString().replace(Regex("\\s+"), " ").trim()
+    if (space) builder.append(' ')
+    return builder.toString().trim()
 }
 
 /**

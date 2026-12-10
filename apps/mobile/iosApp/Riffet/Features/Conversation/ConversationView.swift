@@ -78,6 +78,7 @@ struct ConversationView: View {
     @State private var heldProcesses: Set<String> = []
     @State private var disclosureState = ConversationDisclosureState()
     @State private var rowCache = TranscriptRowCache()
+    @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var presence = PagePresence()
     @State private var selection: ConversationSelection?
     @State private var composerFocus = 0
@@ -617,7 +618,7 @@ struct ConversationView: View {
         let speeds = (presentation?.speeds ?? [:]).reduce(into: [String: SpeedTag]()) { $0[ConversationRenderPlan.nativeKey($1.key)] = $1.value }
         let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: effectiveProcessExpansion(), focusedRow: focusedRow,
                                                      scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom,
-                                                     disclosureState: disclosureState, root: workbench.projectRoot(session.projectId))
+                                                     disclosureState: disclosureState, root: workbench.projectRoot(session.projectId), tools: toolPresentations)
         var result: [ConversationTranscriptList.Row] = []
         let find = findHighlight
         // A row whose revision and spacing are unchanged keeps the view built for it last pass: the list

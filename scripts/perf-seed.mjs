@@ -53,7 +53,8 @@ function transcript(root, cwd, id, start, existing) {
     rows.push({ parentUuid: parent, isSidechain: false, type, message, uuid, timestamp: new Date(time).toISOString(), userType: 'external', entrypoint: 'cli', cwd, sessionId: id, version: '2.1.322', gitBranch: 'main' });
     parent = uuid;
   };
-  const turn = (i, tools) => {
+  /** `answer: false` leaves the turn on its last call, as one still working does: its process stays open. */
+  const turn = (i, tools, { answer = true } = {}) => {
     add('user', { role: 'user', content: `第 ${i + 1} 轮：检查一下性能并给出修改。` });
     const messageId = `msg_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
     tools?.(i, cwd, (name, input, output) => {
@@ -61,7 +62,7 @@ function transcript(root, cwd, id, start, existing) {
       add('assistant', { model: 'claude-opus-5-5', id: messageId, type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input }], stop_reason: 'tool_use' });
       add('user', { role: 'user', content: [{ tool_use_id: toolId, type: 'tool_result', content: output }] });
     });
-    add('assistant', { model: 'claude-opus-5-5', id: messageId, type: 'message', role: 'assistant', content: [{ type: 'text', text: i % 2 ? prose.repeat(3) : markdown(i) }], stop_reason: 'end_turn' });
+    if (answer) add('assistant', { model: 'claude-opus-5-5', id: messageId, type: 'message', role: 'assistant', content: [{ type: 'text', text: i % 2 ? prose.repeat(3) : markdown(i) }], stop_reason: 'end_turn' });
   };
   /** Moves the rows written so far into the file. */
   const flush = () => {
@@ -76,6 +77,33 @@ export const smallTurn = (i, cwd, tool) => {
   tool('Bash', { command: './gradlew test', description: 'Run tests' }, lines(i % 3 ? 40 : 300, k => `[${k}] PASS Case${k}`));
   tool('Edit', { file_path: `${cwd}/src/Feature${i % 25}.kt`, old_string: lines(40, n => `    val line${n} = compute(${n})`), new_string: lines(40, n => `    val line${n} = computeFast(${n}, cache)`) }, 'The file has been updated.');
 };
+
+/**
+ * `count` calls of one long turn, as an agent's working turn has them: searches, reads, edits, and shell
+ * commands that run scripts written inline (a heredoc's every line is part of the command).
+ */
+export const longTurn = (count, from = 0) => (i, cwd, tool) => {
+  for (let k = from; k < from + count; k++) {
+    if (k % 4 === 0) tool('Bash', { command: `cat > /tmp/probe${k}.py <<'EOF'\n${lines(40, n => `value_${n} = compute(${n}, ${k})`)}\nEOF\npython3 /tmp/probe${k}.py | tail -20`, description: 'Run probe' }, lines(20, n => `value_${n}: ${n * k}`));
+    else if (k % 4 === 1) tool('Grep', { pattern: `compute${k % 9}`, path: `${cwd}/src` }, lines(12, n => `src/Feature${n}.kt:${n + 3}:    val line${n} = compute${k % 9}(${n})`));
+    else if (k % 4 === 2) tool('Read', { file_path: `${cwd}/src/Feature${k % 25}.kt` }, lines(80, n => `${n + 1}\t    val line${n} = compute(${n})`));
+    else tool('Edit', { file_path: `${cwd}/src/Feature${k % 25}.kt`, old_string: lines(12, n => `    val line${n} = compute(${n})`), new_string: lines(12, n => `    val line${n} = computeFast(${n}, cache)`) }, 'The file has been updated.');
+  }
+};
+
+/** Appends `count` more calls to the seeded long turn, `batch` at a time every `everyMs`: a turn still working. */
+export async function appendTools({ file, cwd, nativeSessionId, calls = 0 }, count, everyMs, batch = 1) {
+  const writer = transcript('', cwd, nativeSessionId, Date.now(), file);
+  for (let done = 0; done < count; done += batch) {
+    longTurn(Math.min(batch, count - done), calls + done)(0, cwd, (name, input, output) => {
+      const toolId = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+      writer.add('assistant', { model: 'claude-opus-5-5', id: `msg_${randomUUID().replaceAll('-', '').slice(0, 20)}`, type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input }], stop_reason: 'tool_use' });
+      writer.add('user', { role: 'user', content: [{ tool_use_id: toolId, type: 'tool_result', content: output }] });
+    });
+    writer.flush();
+    await new Promise(r => setTimeout(r, everyMs));
+  }
+}
 
 /**
  * Appends `turns` more turns to a seeded transcript, one every `everyMs`, so the server streams them to
@@ -114,10 +142,10 @@ export async function seed(dir, server, { shortSessions = 44 } = {}) {
   });
 
   const sessions = [];
-  const session = (cwd, title, turns, start, tools) => {
+  const session = (cwd, title, turns, start, tools, last = {}) => {
     const id = randomUUID();
     const writer = transcript(root, cwd, id, start);
-    for (let i = 0; i < turns; i++) writer.turn(i, tools);
+    for (let i = 0; i < turns; i++) writer.turn(i, tools, i === turns - 1 ? last : {});
     writer.flush();
     appendFileSync(writer.file, JSON.stringify({ type: 'ai-title', aiTitle: title, sessionId: id }) + '\n');
     sessions.push({ nativeSessionId: id, title, cwd, file: writer.file, turns });
@@ -138,6 +166,9 @@ export async function seed(dir, server, { shortSessions = 44 } = {}) {
     }
   });
   session(projects[2], '进行中（追加写入）', 4, now - 3600e3, smallTurn);
+  // A turn still working on its 160th call: its process stays open, so every update plans all of its calls.
+  session(projects[3], '长回合（进行中）', 1, now - 1800e3, longTurn(160), { answer: false });
+  sessions.at(-1).calls = 160;
   const topics = ['修复登录态过期', '升级 Gradle 插件', '重构网络层重试', 'Fix flaky sync test', 'Add CSV export', 'Investigate memory leak'];
   for (let n = 0; n < shortSessions; n++) {
     const turns = n < 44 ? 2 + (n % 12) : 1 + (n % 3);

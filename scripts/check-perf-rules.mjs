@@ -12,6 +12,8 @@
 //     staticDictionary   Swift `static var x = [:]`: the same, for Mac and iPhone
 //     formatterPerCall   Swift date/number formatter or NSRegularExpression built outside a `static` declaration:
 //                        building one costs more than using it, and these sit on render paths (ios-performance.md §2.5)
+//     regexPerCall       Kotlin `Regex("…")` built inside a function: Kotlin/Native compiles a pattern far slower
+//                        than it matches, and shared timeline code runs per row (ios-performance.md §2.5)
 //     webInterval        Web `setInterval`: a timer that keeps firing in a hidden tab; use useVisibleInterval
 //                        (apps/web/src/lib/use-visible-interval.ts) or say why it must run (web-performance.md §2.7)
 //     standardDefaults   iPhone write to UserDefaults.standard: every write makes each @AppStorage in the app
@@ -38,7 +40,7 @@ if (added.size && !update) {
 
 const SOURCES = [
   'apps/server/src', 'apps/web/src', 'apps/macos/Riffet', 'apps/mobile/iosApp',
-  'apps/mobile/client/src', 'apps/mobile/shared/src', 'apps/mobile/androidApp/src', 'apps/mobile/terminal/src',
+  'apps/mobile/core/src', 'apps/mobile/client/src', 'apps/mobile/shared/src', 'apps/mobile/androidApp/src', 'apps/mobile/terminal/src',
   'packages/contracts/src', 'packages/timeline/src', 'packages/plugin-api/src', 'plugins',
 ];
 const SKIP_DIR = /(^|\/)(node_modules|build|dist|\.gradle|generated|test|commonTest|androidTest|jvmTest|iosTest|macosTest|RiffetTests)(\/|$)/;
@@ -72,6 +74,14 @@ const RATCHETS = {
     test: (line, previous) => /\b(ISO8601DateFormatter|DateFormatter|NumberFormatter|ByteCountFormatter|DateComponentsFormatter|RelativeDateTimeFormatter|ListFormatter)\(\)|\bNSRegularExpression\(/.test(line)
       && ![line, previous].some((text) => /\bstatic\b|^(private |fileprivate )?(nonisolated\(unsafe\) )?(let|var) /.test(text) && (text === line || /=\s*\{\s*$/.test(text))),
     hint: 'formatter or regular expression built per call — keep one in a `static let` (ios-performance.md §2.5)',
+  },
+  regexPerCall: {
+    lang: /\/(commonMain|appleMain|iosMain|macosMain|nativeMain)\/.*\.kt$/,
+    // A constant pattern outside a top-level or `UPPER_CASE` declaration is compiled on every call; patterns built
+    // from a value (`${…}`) are left alone.
+    test: (line) => /\bRegex\(\s*"/.test(line) && !/\$\{|\$[a-z]/.test(line.slice(line.indexOf('Regex(')))
+      && !/^(private |internal )?val \w+|^\s*(private |internal )?(const )?val [A-Z][A-Z0-9_]*\b/.test(line),
+    hint: 'Regex compiled per call — Kotlin/Native compiles a pattern far slower than it matches; keep it in a top-level `private val` (ios-performance.md §2.5)',
   },
   webInterval: {
     lang: /^apps\/web\/src\/(?!lib\/use-visible-interval\.ts$).*\.tsx?$/,

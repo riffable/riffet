@@ -63,10 +63,13 @@
 - 行的版本只放这一行画出来的东西。输出速度随运行记录在行之后才到，原来算在每个回答行的版本里，每次打开会话都把 120 个回答重新配置、重新量高；而 iPhone 只在终端结果的页脚画速度（`ConversationRenderPlan.swift` 的 `revision`）。同理，列表的可视高度一变，原来所有行都重新量高（打开时 400 ms，输入框每长一行再来一次）；实际只有代码块按可视高度的 0.65 封顶，矮于这个高度的行量出来不变，现在只重量高于它的行（`ConversationTranscriptList.swift` 的 `updateViewportHeight`）。
 - `List` 里 `ForEach` 的内容闭包在列表的 `body` 每次重算时对每个元素都执行一遍，只有闭包返回的子视图的 `body` 是按需求值的。每行要算的东西（时间、状态、副标题）写在行自己的 `View` 的 `body` 里，闭包只构造这个视图（`SessionRows.swift` 的 `SessionRowLabel`）。改前每次重算 3000 行都把这些算一遍。
 - 列表第一次定位之前，不向页面报告「离开底部」：那时它从顶部排起，报告出去会让页面在「阅读历史」和「贴底」之间切换一次，所有过程行的版本跟着变。
+- 每轮都要依次取遍的派生值，缓存必须装得下一轮取到的全部。有上限的 LRU 一旦比这一轮小，按顺序扫一遍什么也留不下，命中率直接掉到零；而且慢是从某个规模突然开始的，规模以下量不出来。工具行的展示（解析参数、行 diff、命令标题）原来放在一个全局 96 条的 `NSCache` 里，渲染计划每轮都给展开的过程里每个调用取一次。一个回合超过约 96 个调用后，Agent 每推一次更新（读屏的草稿约每秒一次），主线程都要重算整个回合。2026-12-10 真机上每轮 60–70 ms，45 秒里有 3.2 s。现在这份缓存由建计划的页面持有，按条目身份沿用，每轮修剪到这一轮用到的那些（`ConversationTool.swift` 的 `ConversationToolPresentationMemo`），和 Android `ToolRun.kt` 的做法一样。全局的有界缓存只留给按格子取用的行视图。
 
 ### 2.5 格式化器与正则是静态的
 
 `DateFormatter`、`ISO8601DateFormatter`、`NumberFormatter`、`RelativeDateTimeFormatter`、`NSRegularExpression` 的构造比使用贵得多，而它们常在 `body` 里。写成 `static let` 或文件级常量；需要跟随语言时更新它的 `locale`，不新建。服务端时间统一用 `ServerTime.date`（带缓存）。`pnpm check:perf` 的 `formatterPerCall` 拦截新增的写法。
+
+共享层的 Kotlin `Regex` 同理：Kotlin/Native 编译一个模式比用它匹配慢得多，远比 JVM 明显。模式写成顶层 `private val`；简单的空白折叠、去字符直接写循环。`cleanLabel` 每次调用都编译一次 `\s+`，而命令标题对命令的每一行都要调用它：一个 40 行的 heredoc 就是 40 次编译。上面那次重算里，77% 的时间花在这里。`check:perf` 的 `regexPerCall` 拦截在 `commonMain` 等原生代码的函数里新建常量模式。
 
 ### 2.6 不在 UIKit 的布局或 KVO 回调里改滚动位置
 
@@ -148,6 +151,8 @@ pnpm perf:ios stalls 10                                               # 10 秒�
 pnpm perf:ios history                                                 # 把屏幕上的会话的更早历史全部读完，滑动才经过没见过的行
 pnpm perf:ios scroll 1500,3000,2 9000,12000,1                         # 匀速滑动屏幕中央的列表：速度、距离、来回次数
 pnpm perf:ios sample 8 ConversationView                               # 采样主线程 8 秒，按包含时间列出 App 的帧
+pnpm perf:ios stream /tmp/riffet-perf 40 500                          # 往「长回合（进行中）」每 0.5 秒追加一个调用
+pnpm perf:ios trace 45 ConversationView.body.getter                   # 真机：给正在运行的 App 挂 Time Profiler，列出主线程热点和这一帧的每段耗时
 ```
 
 - 服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 和 `--no-auth` 启动，不碰正式服务，不调用任何 Agent。往转录文件里追加行，服务端会实时读到，可以模拟进行中的会话。
@@ -155,6 +160,7 @@ pnpm perf:ios sample 8 ConversationView                               # 采样�
 - `scroll` 由 `PerfProbe` 用 `CADisplayLink` 每帧移动滚动位置，输出帧数、迟到帧、丢帧、p95 与最长间隔。它滑的是屏幕中央的手指会拖动的那个滚动视图。迟到和丢帧按屏幕的刷新间隔算。
 - 滑转录前先跑 `history`：只加载了最近一页时，滑动到顶就停，经过的行都已量过，测不出一行第一次进屏的成本（第四轮之前的「长转录」场景就是这样漏掉的）。首次滑过和再次滑过各量一遍：后者是格子复用的成本。
 - `open` 和 `type` 同样经 `PerfProbe` 在 App 里完成。不要用 `simctl openurl` 打开 `riffet://` 链接：模拟器会弹出系统确认框，App 停在后面，量到的是空闲。`launch --open` 量到的包含启动本身，比较打开会话时用 `open`。
+- `trace` 在用 USB 或同一网络连着的 iPhone 上量（`RIFFET_DEVICE_ID` 指定设备，用 `xcrun xctrace list devices` 里的标识）。它直接挂到手机上已经在运行的 Riffet：开发签名的包都能挂，Release 也行，不用重装，也不经 XCTest。用户说「变卡了」时先跑它，让手机停在出问题的页面上，45 秒内就能知道主线程在做什么。模拟器上的 Debug 数值只能当作上限，真机的 Release 包才是用户实际感受到的。
 - 看到某个函数占比高，用 `sample` 的完整输出（`sample <pid> 8 1 -file <文件>`）看它的调用方和子调用。
 
 ### 2.14 音频会话和录音引擎不在主线程上启停
@@ -212,6 +218,7 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 | 输入与附件 | `type 150,60`，空草稿和 1000 字的草稿各一次；输入 `@` 和 `/`；添加 3 张照片 | 每次按键 ≤ 16 ms，不随草稿长度变慢；上传中可继续输入 |
 | 语音输入 | 真机上，冷启动后在发过消息的会话里第一次按住说话；在助理页和会话页（输入框贴底）快按、长按各三次 | 按下当帧出现浮层，松开即转写；不闪退 |
 | 进行中的会话 | 每 0.5 秒追加一轮，持续 10 秒 | 单段 ≤ 50 ms；没变的行不重建 |
+| 长回合 | 打开「长回合（进行中）」（160 个调用、没有回答，过程一直展开）；`stream <目录> 40 500`；真机上再跑一次 `trace` | 单段 ≤ 50 ms；每次追加的主线程时间不随回合的调用数增长 |
 | 发送 | 用真实 Agent 新建任务，再在会话里连发两条，等流式回复结束 | 发出后立刻出现待发送的行；流式期间单段 ≤ 50 ms |
 | 终端、文件、Git | 打开 shell，输出 20 万行；打开文件、改动 | 按键行不被遮挡；单段 ≤ 50 ms |
 | 设置与统计 | 逐个打开子页并上下滑；切换统计的范围与筛选 | 日志里没有 `feedback loop`；单段 ≤ 50 ms |

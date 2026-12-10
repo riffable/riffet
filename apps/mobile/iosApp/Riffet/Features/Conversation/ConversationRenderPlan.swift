@@ -66,10 +66,13 @@ enum ConversationRenderPlan {
     }
 
     /// `scope` names the transcript (server and session) for tool-run fold choices; `readingAbove`: the
-    /// reader is not at the bottom.
+    /// reader is not at the bottom; `tools` keeps the calls' presentations from one pass to the next.
     @MainActor
     static func entries(rows: [any TimelineRow], compactAbove: [Bool], expanded: [String: Bool], focusedRow: String?,
-                        scope: String, readingAbove: Bool = false, disclosureState: ConversationDisclosureState? = nil, root: String? = nil) -> [Entry] {
+                        scope: String, readingAbove: Bool = false, disclosureState: ConversationDisclosureState? = nil, root: String? = nil,
+                        tools: ConversationToolPresentationMemo) -> [Entry] {
+        tools.begin(root: root)
+        defer { tools.end() }
         var result: [Entry] = []
         result.reserveCapacity(rows.count)
         for (index, row) in rows.enumerated() {
@@ -80,7 +83,7 @@ enum ConversationRenderPlan {
                 let key = nativeKey(process.key)
                 let open = expanded[key] ?? (focusedRow == key || !process.canAutoFold)
                 result.append(Entry(id: key, rowKey: key, topSpacing: spacing, isLastInRow: false, content: .processHeader(process, open: open)))
-                if open { appendChildren(of: process, key: key, scope: scope, readingAbove: readingAbove, disclosureState: disclosureState, root: root, to: &result) }
+                if open { appendChildren(of: process, key: key, scope: scope, readingAbove: readingAbove, disclosureState: disclosureState, root: root, tools: tools, to: &result) }
                 if process.settled, process.endsTurn, let answer = process.answerText, !answer.isEmpty {
                     result.append(Entry(id: childID(role: "footer", row: key), rowKey: key, topSpacing: 4, isLastInRow: false, content: .footer(process)))
                 }
@@ -97,7 +100,8 @@ enum ConversationRenderPlan {
     /// hang under it while it is open; adjacent calls sharing a `mergeKey` read as one `×N` row.
     @MainActor
     private static func appendChildren(of process: TimelineRowProcess, key: String, scope: String, readingAbove: Bool,
-                                       disclosureState: ConversationDisclosureState?, root: String?, to result: inout [Entry]) {
+                                       disclosureState: ConversationDisclosureState?, root: String?, tools memo: ConversationToolPresentationMemo,
+                                       to result: inout [Entry]) {
         let items = Array(process.items)
         let stale = !process.turnActive
         var previous: (any TimelineItem)?
@@ -114,7 +118,7 @@ enum ConversationRenderPlan {
             let id = "toolrun:" + members[0].key
             let followed = !process.endsTurn || end < items.count
             let tools = members.compactMap { $0 as? TimelineItemTool }
-            let presentations = tools.map { ConversationToolPresentations.value(item: $0, root: root, stale: stale) }
+            let presentations = tools.map { memo.value(item: $0, root: root, stale: stale) }
             let summary = toolRunSummary(items: tools, root: root, stale: stale, presentations: presentations)
             let choiceKey = scope + "|" + id
             let choices = ConversationToolRunChoices.shared
