@@ -369,10 +369,12 @@ export function steerRun(run: Run, label: string): boolean {
 
 /** Let go of by the queue without its own outcome (`native.queueReleasedAt`): released unconfirmed, or heard of only afterwards. */
 export function releasedFromQueue(life: RunLifecycle): boolean {
+  const execution = executionOfLifecycle(life);
+  // An older server's acknowledgement of an unconfirmed input settled it; the queue let go of nothing.
+  if (execution?.kind === 'settled' && execution.by === 'user_ack') return false;
   // A stop or a turn's outcome that took the input's place settled it without a release.
   if (life.ingress.kind === 'unconfirmed_released') return life.ingress.proof !== 'turn_settled' && life.ingress.proof !== 'stop_confirmed';
   if (life.ingress.kind !== 'delivered') return false;
-  const execution = executionOfLifecycle(life);
   return life.ingress.receipt.late === true || execution?.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released';
 }
 
@@ -453,10 +455,23 @@ export function endedBeforeStop(run: Run, providerCancelled: boolean): boolean {
   const { ingress } = life;
   if (life.role === 'steer') return ingress.kind === 'aborted' || ingress.kind === 'delivered' && !life.target.open;
   if (ingress.kind === 'aborted') return true;
-  if (ingress.kind === 'unconfirmed_released') return ingress.proof === 'user' || ingress.proof === 'turn_settled';
   const execution = executionOfLifecycle(life);
+  // An input let go with its turn's end and no receipt: ended unless that end was a guess. One the user let go waits on.
+  if (ingress.kind === 'unconfirmed_released' && !execution) return ingress.proof === 'turn_settled';
   return execution?.kind === 'settled' && execution.finality === 'authoritative'
     && (execution.by === 'user_ack' || execution.by === 'provider' && (providerCancelled || execution.outcome !== 'cancelled'));
+}
+
+/**
+ * `endedBeforeStop(run, false)` beside the older fields' expression, which also counts a received steer whose target
+ * closed as over (whatever state it was left in).
+ */
+export function endedBeforeStopRun(run: Run, label: string): boolean {
+  const native = run.native;
+  const legacy = ['completed', 'failed', 'cancelled'].includes(run.state)
+    || native?.intent === 'steer' && Boolean(native.nativeMessageId) && native.delivery !== 'uncertain'
+      && !(native.delivery === 'observed' && !native.queueReleasedAt && (run.state === 'running' || run.state === 'queued'));
+  return agree(label, legacy, lifecycleOf(run) ? endedBeforeStop(run, false) : legacy);
 }
 
 /** `endedMessage` beside the older fields' expression for it. */

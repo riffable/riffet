@@ -160,12 +160,14 @@ export class ClaudeInputReceipts {
   acceptPreparedScan(path: string, scan: InputScan, info: TranscriptFileStamp): InputReceipt[] {
     const inputRun = this.deps.hooks()?.inputRun;
     const currentRuns = !inputRun && scan.receipts.length
-      ? new Map(this.inputRuns(`${path}:${fileStamp(info)}`).runs.map(run => [run.id, run.native])) : undefined;
+      ? new Map(this.inputRuns(`${path}:${fileStamp(info)}`).runs.map(run => [run.id, run])) : undefined;
     const currentClaims = scan.receipts.every(({ event, run }) => {
-      const native = inputRun?.(run.id)?.native ?? currentRuns?.get(run.id);
+      const current = inputRun?.(run.id) ?? currentRuns?.get(run.id);
+      const native = current?.native;
       return native?.nativeInputBoundary === run.native?.nativeInputBoundary
         && native?.nativeSessionId === scan.nativeSessionId
-        && (native.nativeMessageId ? native.nativeMessageId === event.nativeId : !native.queueReleasedAt);
+        && (native.nativeMessageId ? native.nativeMessageId === event.nativeId
+          : !agree('claude/input-receipts.acceptPreparedScan.released', Boolean(native.queueReleasedAt), queueReleasedOf(current)));
     });
     if (currentClaims && scan.inputChange === this.inputChange && fileStamp(scan.stamp) === fileStamp(info)) {
       this.acceptInputScan(scan);

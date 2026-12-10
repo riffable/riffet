@@ -122,7 +122,7 @@ function receive(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rece
     const next = moved(lifecycle, { kind: 'delivered', receipt: better(ingress.receipt, event) });
     return lifecycle.role === 'steer' ? next : withTurn(next, event.turn);
   }
-  const late = ingress.kind === 'unconfirmed_released';
+  const late = lateAfter(ingress);
   const receipt: InputReceipt = { via: event.via, at: event.at, nativeMessageId: event.nativeMessageId, ...(late ? { late: true as const } : {}) };
   const delivered: IngressState = { kind: 'delivered', receipt };
   if (lifecycle.role === 'steer') {
@@ -146,11 +146,15 @@ function withTurn(lifecycle: RunLifecycle, turn: TurnBinding | undefined): RunLi
   return execution && turn ? moved(lifecycle, lifecycle.ingress, withBinding(execution, turn)) : lifecycle;
 }
 
+/** Heard of after the queue let it go. A turn's end or a confirmed stop that settled it let go of nothing. */
+const lateAfter = (ingress: IngressState): boolean =>
+  ingress.kind === 'unconfirmed_released' && ingress.proof !== 'turn_settled' && ingress.proof !== 'stop_confirmed';
+
 /** The turn's outcome is also the receipt of an input that had none: the CLI took it, or there would be no turn. */
 function proven(lifecycle: Message, at: number): IngressState {
   const { ingress } = lifecycle;
   if (ingress.kind === 'delivered') return ingress;
-  return { kind: 'delivered', receipt: { via: 'outcome', at, ...(ingress.kind === 'unconfirmed_released' ? { late: true as const } : {}) } };
+  return { kind: 'delivered', receipt: { via: 'outcome', at, ...(lateAfter(ingress) ? { late: true as const } : {}) } };
 }
 
 function end(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'ended' }>): RunLifecycle | undefined {

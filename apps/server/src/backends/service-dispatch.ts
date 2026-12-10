@@ -6,6 +6,8 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { AppError } from '../errors.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { steerRun as isSteerRun } from '../store/runs.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
@@ -136,7 +138,7 @@ export function stopTargetGuard(deps: DispatchDeps, sessionId: string, driver: N
 export async function sendRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, options: { now?: boolean; expectedStop?: NativeStopRequest } = {}): Promise<void | { settled: true }> {
   if (!run.native) throw new AppError('NOT_NATIVE_RUN', 'Only native runs can be dispatched', 409);
   await assertTaskWorkspaceAvailable(deps.store.getProject(session.projectId));
-  if (run.native.intent === 'steer') throw new AppError('STEER_REJECTED', 'An in-flight instruction must use the steer endpoint.', 409);
+  if (isSteerRun(run, 'backends/service-dispatch.sendRun.steer')) throw new AppError('STEER_REJECTED', 'An in-flight instruction must use the steer endpoint.', 409);
   const { driver, profile } = await deps.resolve(session);
   await prepareSource(profile.config);
   deps.watches.ensureWatch(session, driver, profile);
@@ -164,7 +166,7 @@ export async function sendRun(deps: DispatchDeps, session: Session, run: Run, co
 }
 
 export async function steerRun(deps: DispatchDeps, session: Session, run: Run, commitDispatchFence: (binding?: NativeDispatchBinding) => Run, beforeWrite?: () => void): Promise<NativeSteerSubmission> {
-  if (!run.native || run.native.intent !== 'steer' || !run.native.nativeSessionId || !run.native.nativeTurnId) {
+  if (!run.native || !isSteerRun(run, 'backends/service-dispatch.steerRun.steer') || !run.native.nativeSessionId || !run.native.nativeTurnId) {
     throw new AppError('STEER_REJECTED', 'An in-flight instruction requires its original turn target.', 409);
   }
   await assertTaskWorkspaceAvailable(deps.store.getProject(session.projectId));
@@ -191,7 +193,8 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
     const expectedBackend = session.backendId;
     if (binding.backendId && binding.backendId !== expectedBackend) throw new AppError('NATIVE_BACKEND_CHANGED', 'Backend changed before message delivery', 409);
     if (session.archivedAt || deps.host.isRunCancelled(runId)) throw new AppError('RUN_CANCELLED', 'Message was cancelled before delivery', 409);
-    if (run.native.intent === 'steer' && (
+    const steer = isSteerRun(run, 'backends/service-dispatch.commitDispatchFence.steer');
+    if (steer && (
       run.native.nativeSessionId !== session.nativeSessionId ||
       binding.nativeSessionId !== run.native.nativeSessionId || binding.nativeTurnId !== run.native.nativeTurnId
     )) throw new AppError('STEER_TARGET_CHANGED', 'The target turn changed before delivery.', 409);
@@ -202,11 +205,13 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
     }
     const fencedAt = Date.now();
-    const steer = run.native.intent === 'steer';
+    const life = lifecycleOf(run);
+    const provingSteer = steer && agree('backends/service-dispatch.commitDispatchFence.proof', Boolean(run.native.inputReleaseProofRequired),
+      life?.role === 'steer' && life.releaseProofRequired === true);
     const changed = deps.store.applyRunEvent(runId, {
       type: 'fenced', at: fencedAt,
       ...(steer ? { target: steerTargetOf({ ...run.native, ...binding }) } : {}),
-      ...(steer && (binding.inputReleaseProofRequired || run.native.inputReleaseProofRequired) ? { releaseProofRequired: true as const } : {}),
+      ...(steer && (binding.inputReleaseProofRequired || provingSteer) ? { releaseProofRequired: true as const } : {}),
     }, {
       delivery: 'dispatching', stage: 'input', backendId: expectedBackend,
       ...(fencedSteerFallback ? { nativeTurnId: undefined, previousTurnIds: undefined, nativeInputBoundary: undefined, inputReleaseProofRequired: undefined } : {}),

@@ -2,7 +2,7 @@ import type { NativeRunRecovery, NativeStatus, Run, Session } from '../../../../
 import type { Store } from '../store.js';
 import { AppError, runFailure } from '../errors.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
-import { unconfirmedRun } from '../store/runs.js';
+import { queueReleasedRun, releasedFromQueue, unconfirmedRun } from '../store/runs.js';
 import { pendingStopWrite } from './stop-receipt.js';
 import { isSlashCommand } from './actor-observations.js';
 import { queuedIngress } from './lane.js';
@@ -65,7 +65,9 @@ export async function releaseFencedSteer(deps: ActorControlDeps, sessionId: stri
   };
   const session = deps.store.getSession(sessionId);
   let run = recoveryRun(deps.store, sessionId, runId);
-  if (run.native?.delivery === 'input_sent' && awaitingFencedSteer(run) && idleForRecovery(deps.readStatus(sessionId))) {
+  const ingress = lifecycleOf(run)?.ingress;
+  if (agree('native/actor-recovery.releaseFencedSteer.awaitingEcho', run.native?.delivery === 'input_sent', ingress?.kind === 'fenced' && ingress.phase === 'awaiting_echo')
+    && awaitingFencedSteer(run) && idleForRecovery(deps.readStatus(sessionId))) {
     run = deps.store.applyRunEvent(runId, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'steer_confirmation' },
       { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') }) ?? run;
   }
@@ -152,7 +154,9 @@ function runtimeProvenExited(deps: ActorControlDeps, session: Session, status: N
 
 function mayReleaseExitedInput(deps: ActorControlDeps, session: Session, run: Run, status: NativeStatus | undefined): boolean {
   const native = run.native;
-  return Boolean(native && native.delivery === 'uncertain' && !native.queueReleasedAt
+  const life = native && lifecycleOf(run);
+  return Boolean(native && agree('native/actor-recovery.mayReleaseExitedInput', native.delivery === 'uncertain' && !native.queueReleasedAt,
+    life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind === 'unresolved')
     && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
     && runtimeProvenExited(deps, session, status)
     && (!native.nativeSessionId || native.nativeSessionId === session.nativeSessionId));
@@ -181,19 +185,24 @@ async function readRecovery(deps: ActorControlDeps, sessionId: string, runId: st
 /** A user may release a proven-empty input, while late evidence still corrects its history. */
 export async function continueRecovery(deps: ActorControlDeps, sessionId: string, runId: string, expectedQueuedRunIds: string[], isWorkerActive: () => boolean): Promise<Run> {
   const run = recoveryRun(deps.store, sessionId, runId);
-  if (run.native?.queueReleasedAt) return run;
+  // Nothing is left to release: let go already, or refused (a steer that owed its proof is refused on release).
+  const life = lifecycleOf(run);
+  if (agree('native/actor-recovery.continueRecovery.done', Boolean(run.native?.queueReleasedAt),
+    Boolean(life && (releasedFromQueue(life) || life.ingress.kind === 'aborted' && life.role === 'steer')))) return run;
   if (deps.getRecoveryActive()) throw new AppError('NATIVE_RECOVERY_BUSY', 'A recovery action is already running', 409);
   deps.setRecoveryActive(true);
   try {
     return await deps.runtime.withSession(sessionId, async () => {
       if (isWorkerActive()) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The original input cannot yet be safely released', 409);
       const checked = await readRecovery(deps, sessionId, runId);
-      if (checked.run.native?.queueReleasedAt) return checked.run;
+      if (queueReleasedRun(checked.run, 'native/actor-recovery.continueRecovery.checkedReleased')) return checked.run;
       if (!checked.canContinue) throw new AppError('NATIVE_RECOVERY_UNSAFE', 'The original input cannot yet be safely released', 409);
       if (JSON.stringify(checked.queuedRunIds) !== JSON.stringify(expectedQueuedRunIds)) throw new AppError('NATIVE_QUEUE_CHANGED', 'The queued messages changed; review them before continuing', 409);
       const native = checked.run.native!;
       const delivery = native.delivery;
-      if (native.intent === 'steer' && native.inputReleaseProofRequired) {
+      const checkedLife = lifecycleOf(checked.run);
+      if (agree('native/actor-recovery.continueRecovery.provingSteer', native.intent === 'steer' && Boolean(native.inputReleaseProofRequired),
+        checkedLife?.role === 'steer' && checkedLife.releaseProofRequired === true)) {
         return deps.store.applyRunEvent(runId, { type: 'rejected' }, {
           delivery: 'failed', stage: 'steer_rejected', queueReleasedAt: new Date().toISOString(),
         }, { state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: 'steer' }) })

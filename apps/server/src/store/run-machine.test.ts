@@ -108,10 +108,11 @@ describe('run machine', () => {
     expect(through(...sent, { type: 'ended', outcome: 'cancelled', at }, echo)).toMatchObject({
       ingress: { kind: 'delivered', receipt: { via: 'echo', nativeMessageId: 'message-1' } }, execution: { kind: 'settled', by: 'provider', outcome: 'cancelled' },
     });
-    // Stopped before its echo: out of the queue on the stop's word, and the late echo does not undo the stop.
-    expect(through(...sent, { type: 'stopped', at }, echo)).toMatchObject({
-      ingress: { kind: 'delivered', receipt: { late: true } }, execution: { kind: 'settled', by: 'user_stop' },
-    });
+    // Stopped before its echo: settled by the stop, which let go of nothing the queue held, so the echo is not late;
+    // it does not undo the stop either.
+    const stoppedThenEcho = through(...sent, { type: 'stopped', at }, echo);
+    expect(stoppedThenEcho).toMatchObject({ ingress: { kind: 'delivered' }, execution: { kind: 'settled', by: 'user_stop' } });
+    expect(stoppedThenEcho?.ingress.kind === 'delivered' && stoppedThenEcho.ingress.receipt.late).toBeFalsy();
     // No receipt in time, released by the user, then the echo: delivered, and never taken up as running.
     expect(through(...sent, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'user' }, echo, { type: 'reopened' })).toMatchObject({
       ingress: { kind: 'delivered', receipt: { late: true } }, execution: { kind: 'settled', by: 'released' },
