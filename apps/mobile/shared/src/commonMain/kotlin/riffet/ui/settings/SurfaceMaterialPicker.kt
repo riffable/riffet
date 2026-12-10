@@ -56,9 +56,10 @@ internal fun SurfaceMaterialPicker() {
             Column(Modifier.fillMaxWidth().padding(horizontal = metrics.rowPadding, vertical = metrics.controlInset / 2)) {
                 Row {
                     Text(strengthLabel, style = type.row, color = colors.fg, modifier = Modifier.weight(1f))
-                    Text((display.materialStrength * 100).roundToInt().toString() + "%", style = type.bodySmall, color = colors.fg3)
+                    Text(((1f - display.materialStrength) * 100).roundToInt().toString() + "%", style = type.bodySmall, color = colors.fg3)
                 }
-                RiffetSlider(value = display.materialStrength, onValueChange = display::changeMaterialStrength,
+                // 通透度 is the stored cover read from the other end, so earlier settings keep their look.
+                RiffetSlider(value = 1f - display.materialStrength, onValueChange = { display.changeMaterialStrength(1f - it) },
                     modifier = Modifier.semantics { contentDescription = controlLabel })
             }
         }

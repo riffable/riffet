@@ -343,7 +343,7 @@
     <string name="settings_material_frosted">磨砂</string>
     <string name="settings_material_glass">通透玻璃</string>
     <string name="settings_material_liquid">液态玻璃</string>
-    <string name="settings_material_strength">强度</string>
+    <string name="settings_material_strength">通透度</string>
     <string name="settings_search">搜索设置</string>
     <string name="settings_search_empty">未找到设置</string>
     <string name="settings_appearance_resources">外观资源</string>

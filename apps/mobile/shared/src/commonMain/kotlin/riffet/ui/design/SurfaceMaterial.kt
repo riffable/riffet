@@ -53,6 +53,9 @@ import riffet.ui.theme.LocalRiffetColors
 
 private val BottomBarFade = 16.dp
 
+/** The tint the 通透度 slider spans from one end to the other, centred on each recipe's default. */
+private const val MaterialTintRange = 0.32f
+
 private fun bottomBarMask(fadeHeight: Float) = object : ShaderBrush() {
     override fun createShader(size: Size): Shader {
         val height = size.height.coerceAtLeast(1f)
@@ -297,20 +300,28 @@ private fun islandTintFloor(
     return high
 }
 
-private fun materialSpec(material: SurfaceMaterial, role: MaterialRole, strength: Float, dark: Boolean): MaterialSpec {
+/**
+ * [cover] is the setting's inverse of 通透度: how much of the backdrop the tint hides, 0.5 by default. It moves the tint
+ * alone. Blur, refraction and light stay at one recipe per material, so the slider changes the one thing it names.
+ */
+private fun materialSpec(material: SurfaceMaterial, role: MaterialRole, cover: Float, dark: Boolean): MaterialSpec {
+    fun tint(atDefault: Float) = (atDefault + (cover - 0.5f) * MaterialTintRange + if (dark) 0.06f else 0f).coerceIn(0f, 0.94f)
     // Continuous chrome retains each material response without inventing a rectangular optical rim.
     // Rounded islands use real edge refraction; fixed chrome varies diffusion and color response.
     if ((role == MaterialRole.TOP_BAR || role == MaterialRole.BOTTOM_BAR) && material != SurfaceMaterial.SOLID) {
         val spec = when (material) {
-            SurfaceMaterial.FROSTED -> Triple(24f + strength * 12f, 0.54f + strength * 0.10f, 1f)
-            SurfaceMaterial.GLASS -> Triple(14f + strength * 6f, 0.34f + strength * 0.08f, 1.03f)
-            SurfaceMaterial.LIQUID -> Triple(10f + strength * 4f, 0.30f + strength * 0.08f, 1.18f + strength * 0.08f)
+            // Frosted chrome blurs just past legibility and lifts saturation: coloured marks scrolling under it
+            // glow through, while ink, which saturation cannot lift, stays a faint haze. A wider radius under a
+            // heavier tint flattened the bar to the page colour on a 3x screen, with no material left to see.
+            SurfaceMaterial.FROSTED -> Triple(24f, 0.52f, 1.7f)
+            SurfaceMaterial.GLASS -> Triple(17f, 0.38f, 1.03f)
+            SurfaceMaterial.LIQUID -> Triple(12f, 0.34f, 1.22f)
             SurfaceMaterial.SOLID -> error("Solid chrome uses its background")
         }
         return MaterialSpec(
-            blurRadius = spec.first, tintAlpha = spec.second + if (dark) 0.06f else 0f,
+            blurRadius = spec.first, tintAlpha = tint(spec.second),
             refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0f, dispersion = 0f,
-            noise = if (material == SurfaceMaterial.FROSTED) 0.012f + strength * 0.012f else 0f,
+            noise = if (material == SurfaceMaterial.FROSTED) 0.018f else 0f,
             interactive = false, saturation = spec.third,
         )
     }
@@ -324,29 +335,29 @@ private fun materialSpec(material: SurfaceMaterial, role: MaterialRole, strength
     val spec = when (material) {
         SurfaceMaterial.SOLID -> MaterialSpec(0f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, false)
         SurfaceMaterial.FROSTED -> MaterialSpec(
-            blurRadius = 14f + strength * 14f,
-            tintAlpha = (tintBase + 0.16f + strength * 0.12f + if (dark) 0.06f else 0f).coerceAtMost(0.94f),
+            blurRadius = 21f,
+            tintAlpha = tint(tintBase + 0.22f),
             refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0f, dispersion = 0f,
-            noise = 0.012f + strength * 0.012f, interactive = false,
+            noise = 0.018f, interactive = false,
         )
         SurfaceMaterial.GLASS -> MaterialSpec(
             // A flat pane diffuses its backdrop without changing the backdrop geometry.
-            blurRadius = (if (readingSurface) 12f else 9f) + strength * (if (readingSurface) 8f else 6f),
-            tintAlpha = (if (readingSurface) 0.46f else 0.20f) + strength * 0.08f + if (dark) 0.06f else 0f,
-            refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0.14f + strength * 0.10f,
+            blurRadius = if (readingSurface) 16f else 12f,
+            tintAlpha = tint(if (readingSurface) 0.50f else 0.24f),
+            refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0.19f,
             dispersion = 0f, noise = 0f, interactive = false,
             depth = 1f,
         )
         SurfaceMaterial.LIQUID -> MaterialSpec(
             // A shallow diffusion layer preserves detail; the curved edge bends and magnifies it.
             // Reading surfaces keep more diffusion and tint beneath small text.
-            blurRadius = (if (readingSurface) 8f else 1.5f) + strength * (if (readingSurface) 5f else 2.5f),
-            tintAlpha = (if (readingSurface) 0.42f else 0.10f) + strength * 0.06f + if (dark) 0.06f else 0f,
-            refraction = (if (readingSurface) 0.36f else 0.65f) + strength * (if (readingSurface) 0.20f else 0.25f),
-            displacement = (if (readingSurface) 12f else 28f) + strength * (if (readingSurface) 12f else 24f),
-            edgeWidth = (if (readingSurface) 14f else 20f) + strength * 10f,
-            specular = 0.36f + strength * 0.20f,
-            dispersion = if (readingSurface) 0f else 0.025f + strength * 0.035f,
+            blurRadius = if (readingSurface) 10.5f else 2.75f,
+            tintAlpha = tint(if (readingSurface) 0.45f else 0.13f),
+            refraction = if (readingSurface) 0.46f else 0.775f,
+            displacement = if (readingSurface) 18f else 40f,
+            edgeWidth = if (readingSurface) 19f else 25f,
+            specular = 0.46f,
+            dispersion = if (readingSurface) 0f else 0.0425f,
             noise = 0f,
             interactive = role == MaterialRole.NAVIGATION || role == MaterialRole.CONTROL,
             depth = 1f, refractionDetail = if (readingSurface) 0.32f else 0.76f,
@@ -422,8 +433,13 @@ internal fun Modifier.riffetMaterial(
             retention = HazeSourceRetention.ClearWhenUnavailable)
     }
     // Stable, deterministic quality. No experimental source-sharing buffers or frame-time heuristics.
-    val performance = if (role == MaterialRole.SIDEBAR || role == MaterialRole.SHEET)
-        HazePerformanceMode.Performance else HazePerformanceMode.Balanced
+    // Fixed chrome samples at full resolution: a scaled-down input lands thin strokes scrolling under the bar
+    // on different pixels each frame, and the blur shimmers. The bars are small, so the cost is too.
+    val performance = when {
+        continuous -> HazePerformanceMode.Quality
+        role == MaterialRole.SIDEBAR || role == MaterialRole.SHEET -> HazePerformanceMode.Performance
+        else -> HazePerformanceMode.Balanced
+    }
     // Fixed chrome samples the scrolling content without a second fill underneath.
     val base = clip(shape).then(if (continuous) Modifier else Modifier.background(
         if (role == MaterialRole.COMPOSER) tintBase else background, shape))

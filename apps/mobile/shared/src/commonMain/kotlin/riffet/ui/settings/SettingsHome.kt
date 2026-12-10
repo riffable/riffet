@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
@@ -62,6 +64,8 @@ import riffet.ui.app.RiffetPageScaffold
 import riffet.ui.app.pageBackground
 import riffet.ui.app.pageColor
 import riffet.ui.design.GroupedSurfaces
+import riffet.ui.design.MaterialRole
+import riffet.ui.design.riffetMaterial
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.OwnerAvatar
@@ -135,14 +139,20 @@ internal fun SettingsHomePage(
             val categoryPane = LocalTabletSettingsDismiss.current != null
             val page = if (categoryPane) LocalRiffetSurfaces.current.groupedCard else pageColor()
             val paper = rememberCoverPaper()
+            val scroll = rememberScrollState()
+            val scale = (if (categoryPane) SettingsCoverTabletAvatar else SettingsCoverAvatar) / SettingsCoverAvatar
+            val fold = remember(scroll, scale) { CoverFold(scroll, scale) }
             RiffetPageScaffold(
                 modifier = Modifier.fillMaxSize().pageBackground(page),
-                // The bar is drawn over the cover by the page itself: the scaffold's stays empty, without fill or material.
+                // The page draws its own bar, which folds in over the cover: the scaffold's stays empty, without fill or
+                // material. It lies in the overlay, outside the recorded body, so its material samples the list as the
+                // other roots' bars do.
                 solidTopBar = true,
                 topBarTint = { Color.Transparent },
                 topBar = {},
+                overlay = { insets -> CoverChrome(insets, page, owner, scale, fold, onBack, onOwner, onSearch) },
             ) { insets ->
-                CoverBody(insets, paper, page, owner, cover, categoryPane, onBack, onOwner, onServer, onSearch, content)
+                CoverBody(insets, paper, page, cover, categoryPane, scroll, scale, fold, owner, onOwner, onServer, content)
             }
         }
     }
@@ -153,21 +163,18 @@ private fun CoverBody(
     insets: PaddingValues,
     paper: Color,
     page: Color,
-    owner: OwnerController,
     cover: SettingsCoverInfo,
     categoryPane: Boolean,
-    onBack: () -> Unit,
+    scroll: ScrollState,
+    scale: Float,
+    fold: CoverFold,
+    owner: OwnerController,
     onOwner: () -> Unit,
     onServer: () -> Unit,
-    onSearch: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
-    val scroll = rememberScrollState()
-    val avatar = if (categoryPane) SettingsCoverTabletAvatar else SettingsCoverAvatar
-    val scale = avatar / SettingsCoverAvatar
-    val fold = remember(scroll, scale) { CoverFold(scroll, scale) }
     val ownerState by owner.state.collectAsState()
     val name = ownerState.owner?.name?.takeIf { it.isNotBlank() } ?: L10n.uiText("owner.title")
     val profile = L10n.uiText("owner.title")
@@ -183,10 +190,27 @@ private fun CoverBody(
                 content()
             }
         }
-        Spacer(Modifier.fillMaxSize().coverBar(page, insets, style.barHeight, fold))
-        CoverTopBar(insets, fold, onBack, onSearch)
-        CoverAvatar(owner, ownerState.owner, profile, insets, style.barHeight, avatar, scale, fold, onOwner)
     }
+}
+
+/** What stays put over the scrolling cover: the folded bar, its keys and the avatar that flies into it. */
+@Composable
+private fun BoxScope.CoverChrome(
+    insets: PaddingValues,
+    page: Color,
+    owner: OwnerController,
+    scale: Float,
+    fold: CoverFold,
+    onBack: () -> Unit,
+    onOwner: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val style = LocalInterfaceStyle.current
+    val ownerState by owner.state.collectAsState()
+    val profile = L10n.uiText("owner.title")
+    CoverBar(page, insets, style.barHeight, fold)
+    CoverTopBar(insets, fold, onBack, onSearch)
+    CoverAvatar(owner, ownerState.owner, profile, insets, style.barHeight, SettingsCoverAvatar * scale, scale, fold, onOwner)
 }
 
 /** How far the cover has folded, 0 at rest and 1 once the page has scrolled [SettingsCoverCollapse]. Read while placing or drawing. */
@@ -428,11 +452,12 @@ private fun paperStops(top: Color, page: Color): Array<Pair<Float, Color>> {
 private const val PaperSteps = 8
 
 /**
- * The folded bar over the list: the page's own colour, solid, taking over as the cover folds, as the other tab roots'
- * solid bars. Its lower edge is plain, so nothing half-read shows under it.
+ * The folded bar over the list, taking over as the cover folds: the top bar's material in the page's colour, as on
+ * the other tab roots, ending at its lower edge without a line.
  */
-private fun Modifier.coverBar(page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold): Modifier =
-    drawBehind {
-        val shown = ease(SettingsCoverBarIn, 1f, fold.value(density))
-        if (shown > 0f) drawRect(page, size = Size(size.width, insets.calculateTopPadding().toPx() + barHeight.toPx()), alpha = shown)
-    }
+@Composable
+private fun CoverBar(page: Color, insets: PaddingValues, barHeight: Dp, fold: CoverFold) {
+    Spacer(Modifier.fillMaxWidth().height(insets.calculateTopPadding() + barHeight)
+        .graphicsLayer { alpha = ease(SettingsCoverBarIn, 1f, fold.value(density)) }
+        .riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, page))
+}

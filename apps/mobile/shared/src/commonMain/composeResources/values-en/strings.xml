@@ -343,7 +343,7 @@
     <string name="settings_material_frosted">Frosted</string>
     <string name="settings_material_glass">Glass</string>
     <string name="settings_material_liquid">Liquid glass</string>
-    <string name="settings_material_strength">Intensity</string>
+    <string name="settings_material_strength">Transparency</string>
     <string name="settings_search">Search settings</string>
     <string name="settings_search_empty">No settings found</string>
     <string name="settings_appearance_resources">Appearance resources</string>

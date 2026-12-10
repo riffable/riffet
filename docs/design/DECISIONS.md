@@ -1927,3 +1927,15 @@
 - **替代**：2026-12-09「手机会话转录：一套纵向节奏，工具调用两层……」中「没有「Search 2 · Read 1」这一级分类，也没有左侧竖线和缩进」与否决里的左侧竖线；其余（正文、详情、动效）不变。
 - **范围**：iPhone、Android。
 - **规则**：[移动端页面](system/mobile.md) §9.1「转录」。代码见 `apps/mobile/iosApp/Riffet/Features/Conversation/ConversationRenderPlan.swift`、`apps/mobile/iosApp/Riffet/Features/Conversation/ConversationTool.swift`，`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelineTokens.kt`。
+
+## 2026-12-10 · 手机磨砂顶栏透出色晕，设置首页顶栏用材质，材质「强度」改为「通透度」
+
+- **决定**：
+  - Android 磨砂的顶栏和底栏：模糊 24dp、饱和度 1.7、染色在通透度 50% 时 0.52，模糊只到文字认不出为止，彩色的标志透出成色晕，黑白的字只剩淡灰。固定的顶栏和底栏用全分辨率采样（Haze `Quality`），其他表面不变。下沿仍按 2026-12-08 直接截止，不渐隐、不画线。
+  - 设置首页收起后的顶栏与其他根页一样是磨砂，随收起进度淡入。顶栏、标题行和头像放在页面框架的 overlay 层，材质才能采样列表。
+  - 界面风格里的「强度」改名「通透度」，滑块显示 1 − 强度，存储值不变，已有设置的观感不变。滑块只移动染色（共 0.32 的跨度，以各材质原来 50% 时的取值为中点）；模糊、折射、高光和色散固定为原来强度 0.5 时的取值。
+- **原因**：用户在真机上对比 X，说 Riffet 的材质「比较刺」，滑动时闪。录屏逐帧量化：栏里本来就稳，变化集中在下沿；栏里是一条条跟着行走的灰影，Haze 默认按面积取一半像素，细笔画逐帧落在不同像素上。第一版加大半径和染色，用户在 3 倍屏的手机上看「几乎看不到材质效果，半径都没有了」：30dp 已是 90px，再盖 0.59 的页面色，滚过的橙色标志饱和度从 62 降到 4。改成刚好糊掉文字并提饱和度后，用户认可。会话列表今天补回了材质，12-07 设置首页实底的理由「与其他根页一样」不再成立，用户也发现它没有材质。「强度」一个滑块同时调模糊和染色，越大越不透明，与名字给人的「材质感更强」相反，用户不确定它在调什么。
+- **否决**：加大模糊半径和染色把栏压成颜色（没有材质感）；一个滑块同时调模糊和遮挡。
+- **替代**：2026-12-07「设置首页的封面」中「收起后的顶栏是页面的中性色实底，与其他根页一样；顶栏下面不会半透出文字」；[主题](../THEMES.md) §13 中强度同时调整模糊、折射与光照的写法。
+- **范围**：Android。
+- **规则**：[移动端页面](system/mobile.md) §2.4「设置首页」；[Android](system/android.md) §10 动效表「设置首页」；[主题](../THEMES.md) §13。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/SurfaceMaterial.kt`（`materialSpec`）、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/settings/SettingsHome.kt`（`CoverChrome`）、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/settings/SurfaceMaterialPicker.kt`。

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Android, frosted top and bottom bars no longer shimmer while scrolling: colored marks passing under them show as a soft glow and text as a faint haze, and the folded Settings home bar is frosted too. Intensity under Interface Style is now Transparency and only sets how much shows through; existing settings look the same.
 - The conversation list on iPhone and Android uses larger text: titles are 16 pt, the second line 14 pt, and the time 13 pt on both.
 - A running conversation in the phone list shows a thicker ring around its whole Agent mark that grows and shrinks as it turns, instead of a small corner badge, and on iPhone the ring turns at a steady speed. The Android list's top bar is frosted again once rows scroll under it.
 - On iPhone, switching to the Team tab (or any tab) no longer plays the selection twice or rebuilds the page you switch to.
