@@ -563,10 +563,10 @@ struct RowBuilder {
             let id = "delivery-error:\(item.key)"
             let title = footerStatus?.0 ?? String(localized: "发送失败")
             let spec = DisclosureSpec(
-                icon: .symbol("exclamationmark.circle", size: 11, color: style.color(run.native?.delivery == .failed ? \.danger : \.warning)),
+                icon: .symbol("exclamationmark.circle", size: 11, color: style.color(run.isFailedRun() ? \.danger : \.warning)),
                 title: title,
                 titleFont: metaFont,
-                danger: run.native?.delivery == .failed,
+                danger: run.isFailedRun(),
                 chevron: .always(open: ui.isOpen(id)),
                 action: .toggle(id)
             )
@@ -596,7 +596,7 @@ struct RowBuilder {
         case "peer": String(localized: "另一个 Agent")
         default: nil
         }
-        let footer = FooterSpec(status: footerStatus, time: time, copy: item.text, trailing: true, statusSymbol: item.run?.native?.intent == "steer" ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
+        let footer = FooterSpec(status: footerStatus, time: time, copy: item.text, trailing: true, statusSymbol: item.run?.isSteer() == true ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
         if actions.isEmpty {
             fragments.append(Fragment(frame: CGRect(x: x, y: cursor, width: width, height: 20), kind: .footer(footer)))
             cursor += 20
@@ -631,11 +631,9 @@ struct RowBuilder {
         let stopUnconfirmed = unconfirmedStopTarget?.runId.map { !$0.isEmpty && $0 == run.id } ?? false
         let label = nativeDeliveryLabel(run, stopShown: stopShown && !stopUnconfirmed, hasTurnOutput: hasTurnOutput)
         guard !label.isEmpty else { return nil }
-        switch run.native?.delivery {
-        case .failed: return (label, style.color(\.danger))
-        case .uncertain: return (label, style.color(\.warning))
-        default: return (label, style.color(\.fg3))
-        }
+        if run.isFailedRun() { return (label, style.color(\.danger)) }
+        if run.isUncertainRun() { return (label, style.color(\.warning)) }
+        return (label, style.color(\.fg3))
     }
 
     private mutating func assistantMessage(_ item: TimelineItemAssistant, footer: TurnFooter, runId: String? = nil, speed: SpeedTag?, stopped: Bool = false, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {

@@ -111,6 +111,9 @@ fun Run.isCompleted(): Boolean {
 /** A failed run: the task failed after it was received, or it was never received. */
 fun Run.isFailedRun(): Boolean = if (native != null) status()?.isFailed == true else state == RunState.FAILED
 
+/** Not confirmed either way: an unconfirmed delivery, or a stop nobody confirmed. Native runs only. */
+fun Run.isUncertainRun(): Boolean = status()?.isUncertain == true
+
 /** Withdrawn before it was written, or replaced by a steer. */
 fun Run.isWithdrawn(): Boolean = if (native != null) status() == RunStatus.CANCELLED else state == RunState.CANCELLED
 

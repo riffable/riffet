@@ -30,6 +30,11 @@ internal val STANDING_EXCEPTIONS: List<StandingException> = listOf(
     StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=true, hasTurnOutput=true)", "null", "暂时无法获取任务状态", ACCEPTED_CHECK),
     StandingException("never sent", "canRestoreUnsentMessage", "false", "true", ACCEPTED_RESTORE),
 
+    // Colouring by the uncertain group (unconfirmed, outcome_unknown) is wider than the older `delivery == UNCERTAIN`.
+    StandingException("idle with no end heard", "isUncertainRun (delivery uncertain)", "false", "true", "$NO_END_HEARD: outcome_unknown is in the uncertain group"),
+    StandingException("stop unconfirmed, runtime kept", "isUncertainRun (delivery uncertain)", "false", "true", "$UNCONFIRMED_STOP: outcome_unknown is in the uncertain group"),
+    StandingException("superseded", "isUncertainRun (delivery uncertain)", "false", "true", "lifecycle: a released unconfirmed run stays unconfirmed (uncertain group); the older delivery had moved on"),
+
     // A stop nobody confirmed: outcome unknown and holding the conversation (it was a live turn in the older fields).
     StandingException("stop unconfirmed, runtime kept", "Delivery.phase", "ACCEPTED", "UNCERTAIN", UNCONFIRMED_STOP),
     StandingException("stop unconfirmed, runtime kept", "holds a place (not steer, active)", "true", "false", UNCONFIRMED_STOP),

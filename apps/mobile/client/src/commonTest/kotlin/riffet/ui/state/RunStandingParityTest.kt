@@ -22,6 +22,7 @@ import riffet.core.isReleasedWithReceipt
 import riffet.core.isSettled
 import riffet.core.isSteer
 import riffet.core.isTurnRunning
+import riffet.core.isUncertainRun
 import riffet.core.isWithdrawn
 import riffet.core.steerFellBack
 import riffet.core.turnEnd
@@ -78,6 +79,7 @@ class RunStandingParityTest {
         Helper("isCompleted", ::legacyCompleted, { it.isCompleted() }),
         Helper("isQueuedMessage", ::legacyQueuedMessage, { it.isQueuedMessage() }),
         Helper("isFailedRun", ::legacyFailedRun, { it.isFailedRun() }),
+        Helper("isUncertainRun (delivery uncertain)", { it.native?.delivery == riffet.contracts.NativeDeliveryState.UNCERTAIN }, { it.isUncertainRun() }),
         Helper("isWithdrawn", ::legacyWithdrawn, { it.isWithdrawn() }),
         Helper("isCancelledRun (source cancelled)", ::legacySourceCancelled, { it.isCancelledRun() }),
         Helper("isTurnRunning", ::legacyTurnRunning, { it.isTurnRunning() }),

@@ -319,7 +319,7 @@ struct ConversationTimelineItem: View {
                 if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
                    case let label = messageOwnsCheck ? (blockage.map({ L10n.shared.blockageTitle(blockage: $0) }) ?? "") : nativeDeliveryLabel(run, stopShown: stopShown && !(blockage?.reason == "stop_release_unconfirmed" && blockage?.target?.runId == run.id), hasTurnOutput: hasTurnOutput), !label.isEmpty {
                     let status = Label { Text(label) } icon: {
-                        if run.native?.intent == "steer" { Image(systemName: "arrow.turn.up.right") }
+                        if run.isSteer() { Image(systemName: "arrow.turn.up.right") }
                     }
                     Group {
                         if !messageOwnsCheck, let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
@@ -329,7 +329,7 @@ struct ConversationTimelineItem: View {
                         } else { status }
                     }
                     .riffetFont(.caption)
-                    .foregroundStyle(messageOwnsCheck ? palette.warning : run.native?.delivery == .failed ? palette.danger : run.native?.delivery == .uncertain ? palette.warning : palette.fg3)
+                    .foregroundStyle(messageOwnsCheck ? palette.warning : run.isFailedRun() ? palette.danger : run.isUncertainRun() ? palette.warning : palette.fg3)
                     .textSelection(.enabled)
                 }
                 if let run = user.run, needsCheck, blockageCheck != nil || supportsRecovery {
