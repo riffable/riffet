@@ -59,7 +59,8 @@ export interface RunStanding {
 function executionStatus(execution: TurnExecution | undefined, occupying: boolean): RunStatus {
   if (!execution) return occupying ? 'running' : 'completed';
   switch (execution.kind) {
-    case 'running': return 'running';
+    // A stop nobody confirmed: whether the turn still runs is not known, whether or not it is still watched.
+    case 'running': return execution.stopUnconfirmed ? 'outcome_unknown' : 'running';
     case 'unresolved': return 'outcome_unknown';
     case 'settled':
       switch (execution.outcome) {

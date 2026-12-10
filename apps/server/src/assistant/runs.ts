@@ -433,8 +433,7 @@ export class AssistantRuns {
       const legacy = ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
       const life = lifecycleOf(run);
       const execution = life && executionOfLifecycle(life);
-      return agree('assistant/runs.settled', legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
-        || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+      return agree('assistant/runs.settled', legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
     });
   }
 

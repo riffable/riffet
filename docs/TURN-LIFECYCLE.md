@@ -431,7 +431,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 状态机 | 问题 | 取值 |
 |---|---|---|
 | `IngressState` | 输入进了 CLI 没有 | `queued`、`preparing`、`fenced`（已过写入栅栏，写入中或等回执）、`delivered`（有回执）、`unconfirmed_blocking`（写了但没回执，占着队列）、`unconfirmed_released`（没回执，已放行，带放行依据 `proof`）、`aborted`（撤回、被 steer 取代、未发出、被拒） |
-| `TurnExecution` | 它启动的回合怎样了 | 无（输入还没写入）、`running`、`unresolved`（停止未确认或运行时丢失）、`settled`（`authoritative`：provider 的结束事件、用户停止、用户确认；`inferred`：空闲收敛、被后续回合取代、换 ID 续跑、CLI 退出、放行） |
+| `TurnExecution` | 它启动的回合怎样了 | 无（输入还没写入）、`running`（可带 `stopUnconfirmed`：停止没能确认、回合仍按运行中看着）、`unresolved`（服务端放弃了没能确认的停止、不再看着这个回合，或运行时丢失；占住队列直到核对或放行）、`settled`（`authoritative`：provider 的结束事件、用户停止、用户确认；`inferred`：空闲收敛、被后续回合取代、换 ID 续跑、CLI 退出、放行） |
 
 `RunLifecycle` 按角色分两支：`message` 带 `ingress` 和可选的 `execution`（输入未写入时类型上不允许有 `execution`）；`steer` 只有 `ingress` 和它指向的回合 `target`，不拥有回合。
 
@@ -531,7 +531,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 送入 | `taken`、`step`、`refused`、`deferred`、`returned`、`fenced`、`submitted`、`command_settled`、`receipt`、`unconfirmed`、`released` |
 | 未运行即出队 | `withdrawn`、`dismissed`、`replaced_by_steer`、`not_sent`、`rejected` |
 | steer 与它转成的消息 | `fell_back`、`proven_empty`、`started_own_turn`、`steer_unproven`、`received_as_steer`、`target_ended`、`target_reopened`、`target_stopped` |
-| 回合 | `turn_bound`、`continued`、`busy`、`first_output`、`ended`、`guessed`、`reopened`、`stopped`、`stop_unconfirmed`、`runtime_lost` |
+| 回合 | `turn_bound`、`continued`、`busy`、`first_output`、`ended`、`guessed`、`reopened`、`stopped`、`stop_unconfirmed`、`stop_abandoned`、`runtime_lost` |
 
 `run-machine.test.ts` 从「刚被接受」出发，在每一步从当前适用的事件里随机选一个，检查：产生的边都在 §12.2 的迁移表里；收到回执的输入一直是已收到，回执指向的消息不变（I2）；放行的输入不再运行或被看管（I3）；写入后不回队列，唯一例外是驱动证明从未收下的 steer（I4）；用户停止之后结局不变（I5）；只有写入过的输入才有回合。
 
@@ -539,7 +539,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 
 - 回合的结局（完成、失败、取消）本身就是输入的回执：还没等到回声的输入在结局到达时记为已收到（`receipt.via = 'outcome'`），不再记成「已放行、未确认」。只有推断出来的结局（空闲收敛等）证明不了输入被收下，那时才放行并保持未确认。
 - 回合在回声之前被重新打开时，输入保持已收到，不退回等回声。
-- 停止未确认的回合不会被 `reopened` 重新打开，只能被确认的停止、真实结局或用户放行结束。停止还在途、尚未有结果时到达的换 ID 续跑不在此列：那时 Run 还没有被记为停止未确认，处理见 §12.4。
+- 服务端放弃的停止（`unresolved`）不会被 `reopened` 重新打开，只能被确认的停止、真实结局或用户放行结束。停止还在途、尚未有结果时到达的换 ID 续跑不在此列：那时 Run 还没有被记为停止未确认，处理见 §12.4。
 - 放行之后才到的回执一律标 `late`，包括被停止放行的输入。
 
 写入入口是 `Store.applyRunEvent(id, event, nativePatch, runPatch)`（`store/runs.ts`）：调用点说明发生了什么，存储层用 `advance` 得出下一个生命周期，事件不适用时不写入并返回 `undefined`，取代原来按 `delivery` 列表做的比较后写入。P3 之前旧字段仍是对外的投影，所以调用点同时给出旧字段的写法，入口做两件事：
@@ -560,7 +560,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 - 旧服务端留下的「用户已确认」记录（`state: cancelled`、`stage: acknowledged`）读作已写入、由用户结束，迟到的回执仍能给它补上消息 ID。
 - 「原本是 steer」是转成消息之后一直成立的事实（`sentOn`，旧字段里是 `timings.fallbackAt`），与它此刻排在哪条通道无关：它之后改为跟随停止、被退回或重启，首次写入的迟到回执仍能认领它。
 - 撤回分两种：`withdrawn` 只对还没过写入栅栏的输入，`dismissed` 是用户放弃一条发送前就失败的输入。steer 转成消息也分两种：`fell_back` 是没写进去（目标回合结束、变了或正在被停止），`proven_empty` 是写过、由驱动证明 CLI 没留下任何内容。
-- 停止没能确认时，已收到且在运行的 Run 记为 `stop_unconfirmed`；还在等回执的输入继续等，只在旧字段上留一个阶段标记，回执超时或重启时它的未确认原因是 `stop_unconfirmed`。重启不再把 `stop_unconfirmed` 的回合改回运行中。
+- 停止没能确认分两种，旧字段里一直分着写：停止调用失败、回合照常算运行（`observed` 加阶段 `stop_unconfirmed`）是 `stop_unconfirmed`，回合记为带 `stopUnconfirmed` 的 `running`，空闲收敛和状态重读照常，自己的结局、之后确认的停止或用户放行结束它；服务端放下运行态、留着写入栅栏等恢复（`uncertain` 加 `stop_unconfirmed`）是 `stop_abandoned`，回合记为 `unresolved`，占住队列。两者的投递状况都是 `outcome_unknown` 并提供核对。还在等回执的输入继续等，只在旧字段上留一个阶段标记，回执超时或重启时它的未确认原因是 `stop_unconfirmed`。重启不再把停止未确认的回合改回运行中。
 - 用户放行或结束 CLI 时，还在等回执的输入也可以直接放行（`released`，依据为 `user` 或 `runtime_ended`）。
 - 停止结束了 CLI 本身时（`target_stopped` 带 `runtimeEnded`），要求驱动证明的 steer 也随之放行。
 

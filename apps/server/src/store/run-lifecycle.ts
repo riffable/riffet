@@ -173,9 +173,9 @@ function executionOf(run: Run, native: Native, ingress: Written): TurnExecution 
   if (native.queueReleasedAt) return inferred(native, 'released');
   if (native.delivery === 'uncertain') return { kind: 'unresolved', cause: stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'runtime_lost', ...bound };
   if (run.state === 'interrupted') return stage === 'interrupted' ? authoritative(run, native, 'user_stop', 'stopped') : inferred(native, 'dropped');
-  if (stage === 'stop_unconfirmed') return { kind: 'unresolved', cause: 'stop_unconfirmed', ...bound };
   return {
     kind: 'running', ...bound,
+    ...(stage === 'stop_unconfirmed' ? { stopUnconfirmed: true as const } : {}),
     ...(finite(native.timings?.busyAt) ? { busyAt: native.timings.busyAt } : {}),
     ...(finite(native.timings?.firstOutputAt) ? { firstOutputAt: native.timings.firstOutputAt } : {}),
   };
@@ -257,7 +257,8 @@ function ingressShape(ingress: IngressState): string {
 function executionShape(execution: TurnExecution | undefined): string {
   if (!execution) return '';
   if (execution.kind === 'settled') return ` settled:${execution.by}:${execution.outcome}`;
-  return execution.kind === 'unresolved' ? ` unresolved:${execution.cause}` : ' running';
+  if (execution.kind === 'unresolved') return ` unresolved:${execution.cause}`;
+  return execution.stopUnconfirmed ? ' running:stop-unconfirmed' : ' running';
 }
 
 /**

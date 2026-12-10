@@ -278,7 +278,8 @@ function commit(port: StorePort, current: Run, run: IdentifiedRun): void {
   if (['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state) || ['failed', 'cancelled'].includes(run.native!.delivery)) port.pruneRunSnapshots(run.sessionId, run.id);
   port.runChanged(run);
   // Counted once, on entry: a later patch that keeps the run uncertain is the same unconfirmed delivery.
-  if (run.native!.delivery === 'uncertain' && current.native!.delivery !== 'uncertain') {
+  const entered = (life: RunLifecycle | undefined, other: RunLifecycle | undefined) => Boolean(life && unconfirmedLifecycle(life) && !(other && unconfirmedLifecycle(other)));
+  if (agree('store/runs.commit.uncertain', run.native!.delivery === 'uncertain' && current.native!.delivery !== 'uncertain', entered(lifecycleOf(run), lifecycleOf(current)))) {
     recordCompatSignal(run.native!.backendId ?? port.getSession(run.sessionId).backendId, 'delivery-uncertain');
   }
 }
@@ -348,11 +349,16 @@ const authoritativeByProvider = (life: RunLifecycle | undefined, outcomes: reado
 };
 const neverWent = (life: RunLifecycle | undefined): boolean => life?.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected');
 
-/** The CLI's runtime was lost with the turn unresolved: the older fields say `uncertain`, with the message id. */
-const unresolvedLost = (life: RunLifecycle): boolean => {
-  const execution = executionOfLifecycle(life);
-  return execution?.kind === 'unresolved' && execution.cause === 'runtime_lost';
-};
+/**
+ * What the older fields call `uncertain`: an input with no receipt that holds the queue or was let go on something
+ * other than its turn's outcome, or a received input whose turn is unresolved.
+ */
+export function unconfirmedLifecycle(life: RunLifecycle): boolean {
+  const { ingress } = life;
+  if (ingress.kind === 'unconfirmed_blocking') return true;
+  if (ingress.kind === 'unconfirmed_released') return ingress.proof !== 'stop_confirmed' && ingress.proof !== 'turn_settled';
+  return executionOfLifecycle(life)?.kind === 'unresolved';
+}
 
 /** `run.native?.intent === 'steer'`. */
 export function steerRun(run: Run, label: string): boolean {
@@ -361,28 +367,18 @@ export function steerRun(run: Run, label: string): boolean {
   return agree(label, legacy, life ? life.role === 'steer' : legacy);
 }
 
-/**
- * `native.delivery === 'uncertain'`: the input never got a receipt (blocking or already released), or its runtime was
- * lost with the turn still unresolved. A turn left unresolved by an unconfirmed stop reads the same whether the
- * older fields kept it as `observed` (still counted running) or moved it to `uncertain` (let go); only the latter
- * matches here, and the two are told apart only by the literal field, not by anything the model keeps
- * (docs/TURN-LIFECYCLE.md §12.4) — a caller that hits that exact row disagrees here and should check it directly.
- */
+/** `native.delivery === 'uncertain'` (`unconfirmedLifecycle`). */
 export function unconfirmedRun(run: Run, label: string): boolean {
   const legacy = run.native?.delivery === 'uncertain';
   const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life
-    ? life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'unconfirmed_released'
-      || execution?.kind === 'unresolved' && execution.cause === 'runtime_lost'
-    : legacy);
+  return agree(label, legacy, life ? unconfirmedLifecycle(life) : legacy);
 }
 
-/** `native.delivery === 'observed'`: the input was received and nothing is unresolved about its turn. */
+/** `native.delivery === 'observed'` on a run the queue still owes something: received, and its turn is not unresolved. */
 export function observedRun(run: Run, label: string): boolean {
   const legacy = run.native?.delivery === 'observed';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.ingress.kind === 'delivered' && !unresolvedLost(life) : legacy);
+  return agree(label, legacy, life ? life.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind !== 'unresolved' : legacy);
 }
 
 /** `native.delivery === 'failed'`: the input never went, or its turn failed. */
@@ -404,8 +400,7 @@ export function endedRun(run: Run, label: string): boolean {
   const legacy = ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
-    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
 }
 
 /** A message whose end was recorded under it: `['completed', 'failed', 'cancelled'].includes(state) || state === 'interrupted' && delivery === 'cancelled'`. */

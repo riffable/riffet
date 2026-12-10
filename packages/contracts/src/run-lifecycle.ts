@@ -36,8 +36,12 @@ export type IngressState =
 export interface TurnBinding { nativeSessionId?: string; turnId: string; previousTurnIds?: readonly string[]; namedAt?: number }
 
 export type TurnExecution =
-  | { kind: 'running'; turn?: TurnBinding; busyAt?: number; firstOutputAt?: number }
-  /** Not known to have stopped: no longer counted as running, yet the CLI may still be on it, so it holds the queue. */
+  /** `stopUnconfirmed`: a stop was asked for and not confirmed; the turn is still watched as running, and its own end settles it. */
+  | { kind: 'running'; turn?: TurnBinding; busyAt?: number; firstOutputAt?: number; stopUnconfirmed?: true }
+  /**
+   * Not known to have stopped and no longer watched as running, yet the CLI may still be on it, so it holds the queue
+   * until it is checked or let go: the server gave up on a stop it could not confirm, or the CLI's runtime was lost.
+   */
   | { kind: 'unresolved'; turn?: TurnBinding; cause: 'stop_unconfirmed' | 'runtime_lost' }
   | { kind: 'settled'; finality: 'authoritative'; turn?: TurnBinding; at?: number; error?: string;
       by: 'provider' | 'user_stop' | 'user_ack'; outcome: 'completed' | 'failed' | 'cancelled' | 'stopped' | 'unknown' }

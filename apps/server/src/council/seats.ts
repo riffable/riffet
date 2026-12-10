@@ -49,8 +49,7 @@ const endedRun = (run: Run, label: string): boolean => {
   const legacy = ENDED.has(run.state);
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
-    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
 };
 
 /** `run.state === 'completed'`, read from the lifecycle. */

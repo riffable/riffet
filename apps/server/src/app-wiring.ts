@@ -101,7 +101,7 @@ export function runStateIs(run: Run, label: string, state: 'queued' | 'running' 
   if (!life) return legacy;
   const execution = executionOfLifecycle(life);
   const queued = ['queued', 'preparing', 'fenced'].includes(life.ingress.kind);
-  const running = life.role === 'steer' ? Boolean(life.target.open) : execution?.kind === 'running' || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed');
+  const running = life.role === 'steer' ? Boolean(life.target.open) : execution?.kind === 'running';
   return agree(label, legacy, state === 'queued' ? queued : state === 'running' ? running : !(queued || running));
 }
 

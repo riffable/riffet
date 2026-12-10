@@ -201,7 +201,7 @@ function rejectStreamedStop(deps: ActorControlDeps, sessionId: string, receipt: 
         && !receipt.outcome && !receipt.replacementRunId && mayHaveWritten) {
         // This request already owned the old Run. If the lease changes or shutdown
         // fails, release its local running state and keep the delivery fence for recovery.
-        deps.store.applyRunEvent(run.id, code === 'SESSION_IN_TERMINAL' ? { type: 'stopped', at: now() } : { type: 'stop_unconfirmed' }, {
+        deps.store.applyRunEvent(run.id, code === 'SESSION_IN_TERMINAL' ? { type: 'stopped', at: now() } : { type: 'stop_abandoned' }, {
           ...(code === 'SESSION_IN_TERMINAL' ? { delivery: 'cancelled', stage: 'interrupted' } : { delivery: 'uncertain', stage: 'stop_unconfirmed' }),
           diagnostic: { ...(code ? { code } : {}), message: receipt.error?.message ?? message, at: new Date().toISOString() },
         }, { state: 'interrupted', error: message });

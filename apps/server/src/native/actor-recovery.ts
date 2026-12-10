@@ -106,7 +106,7 @@ function mayReleaseInput(
   const execution = life && executionOfLifecycle(life);
   return Boolean(native && agree('native/actor-recovery.mayReleaseInput',
     (native.delivery === 'uncertain' || native.delivery === 'observed' && native.stage === 'stop_unconfirmed') && !native.queueReleasedAt,
-    life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'delivered' && execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed')
+    life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'delivered' && (execution?.kind === 'unresolved' || execution?.kind === 'running' && execution.stopUnconfirmed === true))
     && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
     && (options.allowBusy ? eligibleForLaterTurnRelease(status) : idleForRecovery(status))
     && (native.nativeSessionId

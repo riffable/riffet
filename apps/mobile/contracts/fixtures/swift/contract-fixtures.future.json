@@ -4744,6 +4744,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -4923,6 +4924,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -5102,6 +5104,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -5281,6 +5284,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -5460,6 +5464,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -5639,6 +5644,7 @@
           },
           "busyAt": 1,
           "firstOutputAt": 1,
+          "stopUnconfirmed": true,
           "futureField": 4
         },
         "futureField": 4
@@ -5825,6 +5831,7 @@
             },
             "busyAt": 1,
             "firstOutputAt": 1,
+            "stopUnconfirmed": true,
             "futureField": 4
           },
           "futureField": 4
@@ -6384,6 +6391,7 @@
               },
               "busyAt": 1,
               "firstOutputAt": 1,
+              "stopUnconfirmed": true,
               "futureField": 4
             },
             "futureField": 4
@@ -7401,6 +7409,7 @@
               },
               "busyAt": 1,
               "firstOutputAt": 1,
+              "stopUnconfirmed": true,
               "futureField": 4
             },
             "futureField": 4
@@ -7585,6 +7594,7 @@
             },
             "busyAt": 1,
             "firstOutputAt": 1,
+            "stopUnconfirmed": true,
             "futureField": 4
           },
           "futureField": 4
@@ -10426,7 +10436,8 @@
             "namedAt": 1
           },
           "busyAt": 1,
-          "firstOutputAt": 1
+          "firstOutputAt": 1,
+          "stopUnconfirmed": true
         }
       },
       "standing": {
@@ -10586,7 +10597,8 @@
               "namedAt": 1
             },
             "busyAt": 1,
-            "firstOutputAt": 1
+            "firstOutputAt": 1,
+            "stopUnconfirmed": true
           }
         },
         "standing": {
@@ -11070,7 +11082,8 @@
                 "namedAt": 1
               },
               "busyAt": 1,
-              "firstOutputAt": 1
+              "firstOutputAt": 1,
+              "stopUnconfirmed": true
             }
           },
           "standing": {

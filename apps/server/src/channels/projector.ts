@@ -21,8 +21,7 @@ const TERMINAL: ReadonlySet<Run['state']> = new Set(['completed', 'failed', 'can
 /** Whether the older `queued` or `running` state holds: the input waits, its turn runs, or a steer's target turn is open. */
 const unended = (life: RunLifecycle): boolean => {
   const execution = executionOfLifecycle(life);
-  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
-    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open));
+  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open));
 };
 
 export const isTerminalRun = (run: Run): boolean => {
@@ -433,7 +432,7 @@ export function projectTurn(input: ProjectInput): TurnView {
   const lifeExecution = lifeNow && executionOfLifecycle(lifeNow);
   const queued = agree('channels/projector.projectTurn.queued', run.state === 'queued', lifeNow ? ['queued', 'preparing', 'fenced'].includes(lifeNow.ingress.kind) : run.state === 'queued');
   const running = agree('channels/projector.projectTurn.running', run.state === 'running', !lifeNow ? run.state === 'running' : lifeNow.role === 'steer' ? Boolean(lifeNow.target.open)
-    : lifeExecution?.kind === 'running' || (lifeExecution?.kind === 'unresolved' && lifeExecution.cause === 'stop_unconfirmed'));
+    : lifeExecution?.kind === 'running');
   const status: TurnView['status'] = queued ? 'queued' : running ? (input.waiting ? 'waiting' : 'running') : run.state;
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
   const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));

@@ -2805,6 +2805,10 @@
                               },
                               "firstOutputAt": {
                                 "type": "number"
+                              },
+                              "stopUnconfirmed": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": [
@@ -4146,6 +4150,10 @@
                                   },
                                   "firstOutputAt": {
                                     "type": "number"
+                                  },
+                                  "stopUnconfirmed": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -6876,6 +6884,10 @@
                                         },
                                         "firstOutputAt": {
                                           "type": "number"
+                                        },
+                                        "stopUnconfirmed": {
+                                          "type": "boolean",
+                                          "const": true
                                         }
                                       },
                                       "required": [
@@ -14040,6 +14052,10 @@
                                         },
                                         "firstOutputAt": {
                                           "type": "number"
+                                        },
+                                        "stopUnconfirmed": {
+                                          "type": "boolean",
+                                          "const": true
                                         }
                                       },
                                       "required": [
@@ -15373,6 +15389,10 @@
                                       },
                                       "firstOutputAt": {
                                         "type": "number"
+                                      },
+                                      "stopUnconfirmed": {
+                                        "type": "boolean",
+                                        "const": true
                                       }
                                     },
                                     "required": [

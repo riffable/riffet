@@ -1,6 +1,6 @@
 import type { NativeQueue, NativeStatus, Run } from '../../../../packages/contracts/src/index.js';
-import { agree, bucketOf, executionOfLifecycle, lifecycleOf, type IngressState, type RunLifecycle } from '../store/run-lifecycle.js';
-import { steerRun } from '../store/runs.js';
+import { agree, bucketOf, lifecycleOf, type IngressState, type RunLifecycle } from '../store/run-lifecycle.js';
+import { observedRun, steerRun, unconfirmedRun } from '../store/runs.js';
 
 /**
  * One conversation's queue: which message starts next, and what holds it. The dispatcher starts a
@@ -93,15 +93,7 @@ export function holdsUnconfirmed(run: Run, status: NativeStatus | undefined, set
     return agree('native/lane.holdsUnconfirmed.written', native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain',
       life.ingress.kind === 'fenced' || life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'unconfirmed_released');
   }
-  // Not the general `unconfirmedRun`: a lost runtime (`cause: 'runtime_lost'`) is unambiguously `uncertain`, but
-  // `stage: 'stop_unconfirmed'` on a turn the CLI may still be running reads into the same lifecycle shape whether
-  // the older fields kept `delivery: 'observed'` (turn still counted running) or moved it to `uncertain` (turn let
-  // go); only the latter holds here, and those two are told apart only by the literal field, not by anything the
-  // model keeps (docs/TURN-LIFECYCLE.md §12.4).
-  const execution = executionOfLifecycle(life);
-  return agree('native/lane.holdsUnconfirmed', native.delivery === 'uncertain',
-    life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'unconfirmed_released'
-      || execution?.kind === 'unresolved' && execution.cause === 'runtime_lost') && !steerTurnEnded(run, status, settled);
+  return unconfirmedRun(run, 'native/lane.holdsUnconfirmed') && !steerTurnEnded(run, status, settled);
 }
 
 /** The queued message that starts first: a stop's follow-up, then a steer sent on as a message, then the oldest. */
@@ -205,10 +197,7 @@ export function nextLook(facts: LookFacts): number | undefined {
       // Past the window but still input_sent: an unaccepted steer times out immediately, while an
       // ordinary send whose provider is busy is polled again on this conversation only.
       consider(due > at ? due : unacceptedSteer ? at : at + facts.intervalMs);
-      // `stop_unconfirmed` and a dispatching/running fence read into the same lifecycle shape whichever literal
-      // delivery the older fields kept (docs/TURN-LIFECYCLE.md §12.4); the idle-reconcile window this guards is
-      // specific to `observed`, so it stays a direct read rather than `observedRun`.
-    } else if (native.delivery === 'observed') {
+    } else if (observedRun(run, 'native/lane.nextLook.observed')) {
       const since = facts.idleSince(run.id);
       const left = since === undefined ? undefined : facts.idleWindow(run) - elapsed(since);
       if (left !== undefined) consider(left > 0 ? at + left : at + facts.intervalMs);

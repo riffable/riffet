@@ -135,7 +135,7 @@ const TurnBindingSchema = z.object({
 
 /** One branch for `settled`, though the interface splits it by `finality`: the schema accepts the superset. */
 export const TurnExecutionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('running'), turn: TurnBindingSchema.optional(), busyAt: z.number().optional(), firstOutputAt: z.number().optional() }),
+  z.object({ kind: z.literal('running'), turn: TurnBindingSchema.optional(), busyAt: z.number().optional(), firstOutputAt: z.number().optional(), stopUnconfirmed: z.literal(true).optional() }),
   z.object({ kind: z.literal('unresolved'), turn: TurnBindingSchema.optional(), cause: z.enum(['stop_unconfirmed', 'runtime_lost']).meta({ open: true }) }),
   z.object({
     kind: z.literal('settled'),

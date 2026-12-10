@@ -146,7 +146,7 @@ export class TitleService {
     const life = lifecycleOf(run);
     const execution = life && executionOfLifecycle(life);
     return agree('titles/service.started', legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered'
-      : execution?.kind === 'running' || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed')
+      : execution?.kind === 'running'
         || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
   }
 

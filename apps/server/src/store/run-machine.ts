@@ -67,7 +67,10 @@ export type RunEvent =
   /** Evidence that the turn runs on: a status naming it, a continuation, a driver's correction. */
   | { type: 'reopened' }
   | { type: 'stopped'; at: number }
+  /** The stop could not be confirmed and the turn is still watched: its own end, or a stop confirmed later, settles it. */
   | { type: 'stop_unconfirmed' }
+  /** The stop could not be confirmed and the server stops watching the turn: it holds the queue until it is checked or let go. */
+  | { type: 'stop_abandoned' }
   | { type: 'runtime_lost' };
 
 export type PreparingStep = Extract<IngressState, { kind: 'preparing' }>['step'];
@@ -222,7 +225,7 @@ function release(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rele
   }
   const execution = executionOf(lifecycle);
   // A stop nobody could confirm, let go by the user: the turn may still run, unwatched.
-  if (ingress.kind === 'delivered' && execution?.kind === 'unresolved') {
+  if (ingress.kind === 'delivered' && (execution?.kind === 'unresolved' || execution?.kind === 'running' && execution.stopUnconfirmed)) {
     return moved(lifecycle, ingress, { kind: 'settled', finality: 'inferred', outcome: 'unknown', by: 'released', ...bound(execution) });
   }
   return undefined;
@@ -377,8 +380,12 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
     case 'stopped':
       return stop(lifecycle, event.at);
     case 'stop_unconfirmed':
+    case 'stop_abandoned':
       if (lifecycle.role !== 'message') return undefined;
-      if (ingress.kind === 'delivered' && execution?.kind === 'running') return moved(lifecycle, ingress, { kind: 'unresolved', cause: 'stop_unconfirmed', ...bound(execution) });
+      if (ingress.kind === 'delivered' && execution?.kind === 'running') {
+        if (event.type === 'stop_abandoned') return moved(lifecycle, ingress, { kind: 'unresolved', cause: 'stop_unconfirmed', ...bound(execution) });
+        return execution.stopUnconfirmed ? undefined : moved(lifecycle, ingress, { ...execution, stopUnconfirmed: true });
+      }
       if (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking') return moved(lifecycle, { kind: 'unconfirmed_blocking', cause: 'stop_unconfirmed' }, null);
       return undefined;
     case 'runtime_lost':

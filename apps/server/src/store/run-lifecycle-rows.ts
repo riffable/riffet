@@ -54,7 +54,7 @@ export const WRITTEN: Array<[string, Legacy, string]> = [
   ['no receipt in time', { state: 'interrupted', delivery: 'uncertain', stage: 'confirmation', written: true }, 'unconfirmed_blocking active'],
   ['released by the user', { state: 'interrupted', delivery: 'uncertain', stage: 'confirmation', written: true, released: true }, 'unconfirmed_released reconcilable'],
   ['late echo after release', { state: 'interrupted', delivery: 'observed', stage: 'executing', id: true, released: true }, 'delivered/settled:released reconcilable'],
-  ['stop unconfirmed, runtime kept', { state: 'running', delivery: 'observed', stage: 'stop_unconfirmed', id: true }, 'delivered/unresolved:stop_unconfirmed active'],
+  ['stop unconfirmed, runtime kept', { state: 'running', delivery: 'observed', stage: 'stop_unconfirmed', id: true }, 'delivered/running active'],
   ['stop unconfirmed, run let go', { state: 'interrupted', delivery: 'uncertain', stage: 'stop_unconfirmed', id: true }, 'delivered/unresolved:stop_unconfirmed active'],
   ['stop unconfirmed, then released', { state: 'running', delivery: 'observed', stage: 'executing', id: true, released: true }, 'delivered/settled:released reconcilable'],
   // Only an older server wrote this: a turn found running is the receipt, and a restart records it as `observed`.

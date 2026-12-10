@@ -17,8 +17,7 @@ const PERMANENT_DELIVERY_ERRORS = new Set(['SESSION_NOT_FOUND', 'ARCHIVED_SESSIO
 /** Whether the older `queued` or `running` state holds: the input waits, its turn runs, or a steer's target turn is open. */
 const unendedOf = (life: RunLifecycle): boolean => {
   const execution = executionOfLifecycle(life);
-  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
-    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open));
+  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open));
 };
 
 /** `ENDED.has(run.state)`, read from the lifecycle. */
@@ -43,7 +42,7 @@ export function runningRun(run: Run, label: string): boolean {
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
   return agree(label, legacy, !life ? legacy : life.role === 'steer' ? Boolean(life.target.open)
-    : execution?.kind === 'running' || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed'));
+    : execution?.kind === 'running');
 }
 
 /** `run.native?.intent === 'steer'`, read from the lifecycle. */
