@@ -817,7 +817,7 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     h.store.update({ extensionsOff: ['skill:review', 'mcp:docs'] });
     await h.open();
     await h.deliverSessionStart('default');
-    expect(await overlay(h)).toMatchObject({ skillOverrides: { review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
+    expect(await overlay(h)).toMatchObject({ skillOverrides: { 'auto-mode-setup': 'off', review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
   });
 
   it.each(['http', 'stdio'] as const)('sets the Riffet MCP timeout in milliseconds for %s', async transport => {
