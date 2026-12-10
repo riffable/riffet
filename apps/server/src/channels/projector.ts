@@ -411,13 +411,15 @@ export function projectTurn(input: ProjectInput): TurnView {
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
   const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));
   const selection = session.model ? parseSelection(readSelection(input.models, session.model)) : undefined;
-  const marks = selection ? modelMarks(selection.params) : [];
+  const context = input.context && input.context.size > 0 && input.context.used > 0 ? input.context : undefined;
+  // The context reading names the window's size ("36.7k/1M"), so the model needs no "1M" beside it.
+  const marks = selection ? modelMarks(selection.params).filter(mark => !(context && mark === '1M')) : [];
   const footer: TurnFooter = {
     ...(input.agentName ? { agent: input.agentName } : {}),
     ...(selection?.model ? { model: input.modelName ?? selection.model } : {}),
     ...(marks.length ? { modelMarks: marks } : {}),
     ...(Number.isFinite(elapsedMs) ? { elapsedMs } : {}),
-    ...(input.context && input.context.size > 0 && input.context.used > 0 ? { context: input.context } : {}),
+    ...(context ? { context } : {}),
     ...(input.contextPercent !== undefined ? { contextPercent: input.contextPercent } : {}),
     ...(edits ? { changes: { added, removed } } : {}),
   };
