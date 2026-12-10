@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="plugins_title">插件</string>
+    <string name="plugins_title">插件中心</string>
     <string name="plugins_empty_title">没有插件</string>
     <string name="plugins_empty">插件在 Web 上安装</string>
     <string name="plugin_status_attention">需要处理</string>

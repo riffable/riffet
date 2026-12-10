@@ -546,7 +546,7 @@ struct NewTaskView: View {
                 // Where the text field would be, its height: the top inset equals the gap above the send button, the
                 // left edge is the text's and the right edge the send button's.
                 holdBar(height: holdBarHeight).padding(.leading, RiffetMetrics.groupInset).padding(.trailing, Self.sendEdge)
-                    .padding(.top, Self.holdTop).padding(.bottom, Self.holdTop - Self.sendInset).disabled(locked)
+                    .padding(.top, holdTop).padding(.bottom, holdTop - Self.sendInset).disabled(locked)
             } else {
             ComposerFieldLayout(key: writing ? nil : [AnyHashable(draft.text), AnyHashable(textSize), AnyHashable(compact)]) {
                 TextField(assistant != nil ? LocalizedStringKey("发送消息…") : LocalizedStringKey("描述任务"), text: $draft.text, selection: voice.selectionBinding(draft), axis: .vertical)
@@ -606,8 +606,13 @@ struct NewTaskView: View {
         .riffetFloatingShadow(visible: sceneLayout && scheme == .light)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
-    /// The text field's room (`minHeight` plus its 16 above and 6 below) less the bar's insets.
-    private var holdBarHeight: CGFloat { fieldMinHeight + 22 - Self.holdTop - (Self.holdTop - Self.sendInset) }
+    /// The text field's room: `minHeight` plus its 16 above and 6 below.
+    private var fieldRoom: CGFloat { fieldMinHeight + 22 }
+    /// The room less the bar's insets, never thinner than the send button: the one-line field on the new-session page
+    /// would leave a 24pt sliver.
+    private var holdBarHeight: CGFloat { max(RiffetMetrics.sendButton, fieldRoom - Self.holdInset - (Self.holdInset - Self.sendInset)) }
+    /// Whatever the bar's height, the card keeps its keyboard-mode height and the bar's top inset equals its gap above the send button.
+    private var holdTop: CGFloat { (fieldRoom - holdBarHeight + Self.sendInset) / 2 }
     /// The new-session page starts at one line (mobile.md §9.13); a member's page at two, the assistant's at four.
     private var fieldLines: ClosedRange<Int> { sceneLayout ? 1...8 : tight ? 2...6 : 4...14 }
     private var fieldMinHeight: CGFloat { sceneLayout ? RiffetMetrics.hitTarget / 2 : tight ? 44 : 112 }
@@ -618,7 +623,7 @@ struct NewTaskView: View {
     private static let toolsTrailing: CGFloat = 4
     private static let sendInset: CGFloat = (RiffetMetrics.hitTarget - RiffetMetrics.sendButton) / 2
     private static let sendEdge: CGFloat = toolsTrailing + sendInset
-    private static let holdTop: CGFloat = 12
+    private static let holdInset: CGFloat = 12
     private func holdBar(height: CGFloat) -> some View {
         ComposerHoldBar(voice: voice, draft: draft, host: workbench.host, hasContent: !draft.text.isEmpty || hasAttachments,
                         height: height, unfocus: { writing = false })

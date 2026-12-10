@@ -80,6 +80,35 @@ internal fun RiffetProgressIndicator(
     }
 }
 
+/**
+ * A running session's ring round its agent mark: an open arc that turns and, within each turn, grows from its middle and
+ * shrinks back, so it never reads as a fixed ring. Same steps as [RiffetProgressIndicator] (one redraw per step, every
+ * ring on screen in phase); the same arc at rest under reduced motion or off screen. iPhone: `TurningArc(breathing:)`.
+ */
+@Composable
+internal fun RiffetBreathingRing(modifier: Modifier, color: Color, strokeWidth: Dp) {
+    val visibility = rememberVisualWorkVisibility()
+    val animated = visualWorkActive(visibility.visible, decorative = true) && LocalRiffetMotion.current.LONG > 0
+    // motion-loop: running session ring; animated is false under reduced motion and off screen
+    val turn = rememberSteppedTurn(animated)
+    Canvas(modifier.visualWorkVisibility(visibility).progressSemantics()) {
+        // At rest: the longest arc, centred at the bottom, as on iPhone.
+        val t = turn?.floatValue ?: 0.5f
+        // 0 → 1 → 0 over the turn, eased at both ends.
+        val wave = (1f - kotlin.math.cos(t * 2f * kotlin.math.PI.toFloat())) / 2f
+        val sweep = (BREATH_MIN + (BREATH_MAX - BREATH_MIN) * wave) * 360f
+        val width = strokeWidth.toPx()
+        val inset = width / 2f
+        drawArc(color = color, startAngle = t * 360f - 90f - sweep / 2f, sweepAngle = sweep, useCenter = false,
+            topLeft = Offset(inset, inset), size = androidx.compose.ui.geometry.Size(size.width - width, size.height - width),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = width, cap = StrokeCap.Round))
+    }
+}
+
+/** The ring's arc at its shortest and longest, as shares of the circle (iPhone `TurningArc.breath`). */
+private const val BREATH_MIN = 0.12f
+private const val BREATH_MAX = 0.72f
+
 @Composable
 private fun progressStrokeWidth(): Dp {
     val style = LocalInterfaceStyle.current

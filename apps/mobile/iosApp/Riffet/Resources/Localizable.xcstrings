@@ -1022,6 +1022,11 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Plugins" } }
       }
     },
+    "插件中心" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Plugins" } }
+      }
+    },
     "CLI · 较慢" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "CLI · slower" } }

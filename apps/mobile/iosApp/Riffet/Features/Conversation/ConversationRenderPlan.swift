@@ -1,15 +1,59 @@
 import SwiftUI
 import RiffetKit
 
+/// The reader's own fold choice for each run of tool calls. It lives outside the list cells (they are
+/// reused) and outside the view that builds the plan, because the plan itself needs it: an open run
+/// lists its calls as cells of their own. Keys carry the server and session, since row keys are only
+/// unique within one transcript. Small flags only, cleared when they pile up.
+@MainActor @Observable
+final class ConversationToolRunChoices {
+    static let shared = ConversationToolRunChoices()
+    private var flags: [String: Bool] = [:]
+    /// Runs drawn open by default. Not observed: planning records into it while the page draws.
+    @ObservationIgnored private var seenOpen: Set<String> = []
+    subscript(key: String) -> Bool? {
+        get { flags[key] }
+        set {
+            if flags.count > 4_096 { flags.removeAll(keepingCapacity: true) }
+            flags[key] = newValue
+        }
+    }
+    /// The run's fold when the reader has not chosen. A run the reader saw open stays open while they
+    /// read above the bottom, so the rows they are looking at do not slide when it settles. One way
+    /// only: a run already folded at the bottom stays folded when they leave it.
+    func open(_ key: String, byDefault open: Bool, readingAbove: Bool) -> Bool {
+        if open {
+            if seenOpen.count > 4_096 { seenOpen.removeAll(keepingCapacity: true) }
+            seenOpen.insert(key)
+            return true
+        }
+        guard readingAbove else { seenOpen.remove(key); return false }
+        return seenOpen.contains(key)
+    }
+}
+
 /// Native scroll rows, with process children at the same lazy-layout level as their header.
 /// Entries retain immutable DTO references; generating a plan never parses or copies message text.
 enum ConversationRenderPlan {
+    /// A stretch of tool calls (and the reasoning between them) under one line that counts them
+    /// (`Run 5 · Read 1`), as on Android (`ToolRun.kt`).
+    struct ToolRun {
+        let id: String
+        /// Where the reader's fold choice is kept (`ConversationToolRunChoices`).
+        let choiceKey: String
+        let items: [any TimelineItem]
+        let summary: ToolRunSummary
+        let open: Bool
+    }
+
     enum Content {
         case row(any TimelineRow)
         case processHeader(TimelineRowProcess, open: Bool)
-        case item(any TimelineItem, process: TimelineRowProcess)
+        case toolRun(ToolRun)
+        /// `nested`: a member of an open tool run, drawn under its hairline.
+        case item(any TimelineItem, process: TimelineRowProcess, nested: Bool)
         /// Adjacent completed tool calls sharing a `mergeKey`, drawn as one `×N` row.
-        case mergedTools(ToolRunGroupEntryMerged, process: TimelineRowProcess)
+        case mergedTools(ToolRunGroupEntryMerged, process: TimelineRowProcess, nested: Bool)
         case footer(TimelineRowProcess)
     }
 
@@ -21,8 +65,11 @@ enum ConversationRenderPlan {
         let content: Content
     }
 
+    /// `scope` names the transcript (server and session) for tool-run fold choices; `readingAbove`: the
+    /// reader is not at the bottom.
     @MainActor
-    static func entries(rows: [any TimelineRow], compactAbove: [Bool], expanded: [String: Bool], focusedRow: String?, root: String? = nil) -> [Entry] {
+    static func entries(rows: [any TimelineRow], compactAbove: [Bool], expanded: [String: Bool], focusedRow: String?,
+                        scope: String, readingAbove: Bool = false, disclosureState: ConversationDisclosureState? = nil, root: String? = nil) -> [Entry] {
         var result: [Entry] = []
         result.reserveCapacity(rows.count)
         for (index, row) in rows.enumerated() {
@@ -33,7 +80,7 @@ enum ConversationRenderPlan {
                 let key = nativeKey(process.key)
                 let open = expanded[key] ?? (focusedRow == key || !process.canAutoFold)
                 result.append(Entry(id: key, rowKey: key, topSpacing: spacing, isLastInRow: false, content: .processHeader(process, open: open)))
-                if open { appendChildren(of: process, key: key, root: root, to: &result) }
+                if open { appendChildren(of: process, key: key, scope: scope, readingAbove: readingAbove, disclosureState: disclosureState, root: root, to: &result) }
                 if process.settled, process.endsTurn, let answer = process.answerText, !answer.isEmpty {
                     result.append(Entry(id: childID(role: "footer", row: key), rowKey: key, topSpacing: 4, isLastInRow: false, content: .footer(process)))
                 }
@@ -46,36 +93,58 @@ enum ConversationRenderPlan {
         return result
     }
 
-    /// The process's items, one cell each, straight under its header: on the phone a run of calls has no line
-    /// of its own (DECISIONS 2026-12-09); adjacent calls sharing a `mergeKey` still read as one `×N` row.
+    /// The process's items under its header. A run of calls has a line of its own that counts them, and its calls
+    /// hang under it while it is open; adjacent calls sharing a `mergeKey` read as one `×N` row.
     @MainActor
-    private static func appendChildren(of process: TimelineRowProcess, key: String, root: String?, to result: inout [Entry]) {
+    private static func appendChildren(of process: TimelineRowProcess, key: String, scope: String, readingAbove: Bool,
+                                       disclosureState: ConversationDisclosureState?, root: String?, to result: inout [Entry]) {
         let items = Array(process.items)
         let stale = !process.turnActive
         var previous: (any TimelineItem)?
         var index = 0
         func child(_ item: any TimelineItem) {
             result.append(Entry(id: childID(role: "item", row: key, item: item.key), rowKey: key, topSpacing: spacing(for: item, after: previous),
-                                isLastInRow: false, content: .item(item, process: process)))
+                                isLastInRow: false, content: .item(item, process: process, nested: false)))
             previous = item
         }
         while index < items.count {
             let end = toolRunEnd(items, from: index)
             guard end > index else { child(items[index]); index += 1; continue }
             let members = Array(items[index..<end])
+            let id = "toolrun:" + members[0].key
+            let followed = !process.endsTurn || end < items.count
             let tools = members.compactMap { $0 as? TimelineItemTool }
-            let presentations = Dictionary(tools.map { ($0.key, ConversationToolPresentations.value(item: $0, root: root, stale: stale)) }, uniquingKeysWith: { first, _ in first })
-            for entry in groupAdjacentToolRunEntries(entries: members, root: root, stale: stale, presentationsByKey: presentations) {
-                switch onEnum(of: entry) {
-                case let .single(single): child(single.item)
-                case let .merged(merged):
-                    result.append(Entry(id: childID(role: "merged", row: key, item: merged.key), rowKey: key, topSpacing: spacing(for: merged.items[0], after: previous),
-                                        isLastInRow: false, content: .mergedTools(merged, process: process)))
-                    previous = merged.items.last
+            let presentations = tools.map { ConversationToolPresentations.value(item: $0, root: root, stale: stale) }
+            let summary = toolRunSummary(items: tools, root: root, stale: stale, presentations: presentations)
+            let choiceKey = scope + "|" + id
+            let choices = ConversationToolRunChoices.shared
+            let open = choices[choiceKey] ?? choices.open(choiceKey, byDefault: defaultOpen(members, followed: followed, disclosureState: disclosureState), readingAbove: readingAbove)
+            result.append(Entry(id: childID(role: "run", row: key, item: id), rowKey: key, topSpacing: spacing(for: members[0], after: previous),
+                                isLastInRow: false, content: .toolRun(.init(id: id, choiceKey: choiceKey, items: members, summary: summary, open: open))))
+            if open {
+                let byKey = Dictionary(zip(tools, presentations).map { ($0.key, $1) }, uniquingKeysWith: { first, _ in first })
+                for entry in groupAdjacentToolRunEntries(entries: members, root: root, stale: stale, presentationsByKey: byKey) {
+                    switch onEnum(of: entry) {
+                    case let .single(single):
+                        result.append(Entry(id: childID(role: "item", row: key, item: single.item.key), rowKey: key, topSpacing: 0,
+                                            isLastInRow: false, content: .item(single.item, process: process, nested: true)))
+                    case let .merged(merged):
+                        result.append(Entry(id: childID(role: "merged", row: key, item: merged.key), rowKey: key, topSpacing: 0,
+                                            isLastInRow: false, content: .mergedTools(merged, process: process, nested: true)))
+                    }
                 }
             }
+            previous = members.last
             index = end
         }
+    }
+
+    /// Open while nothing follows the run or one of its calls is open; the reader's choice wins.
+    @MainActor
+    private static func defaultOpen(_ members: [any TimelineItem], followed: Bool, disclosureState: ConversationDisclosureState?) -> Bool {
+        if !followed { return true }
+        if let disclosureState, members.contains(where: { disclosureState.isItemOpen($0) }) { return true }
+        return false
     }
 
     /// Where a run of calls that may merge ends, or `start` when none starts there: a run needs a call in it
@@ -141,8 +210,9 @@ extension ConversationRenderPlan.Entry {
     var itemKeys: [String] {
         switch content {
         case let .row(row): (row as? TimelineRowTrigger)?.notices.map(\.key) ?? [row.key]
-        case let .item(item, _): [item.key]
-        case let .mergedTools(group, _): group.items.map(\.key)
+        case let .toolRun(run): run.open ? [] : run.items.map(\.key)
+        case let .item(item, _, _): [item.key]
+        case let .mergedTools(group, _, _): group.items.map(\.key)
         case .processHeader, .footer: []
         }
     }
@@ -152,7 +222,7 @@ extension ConversationRenderPlan.Entry {
     var marksFindWords: Bool {
         let item: (any TimelineItem)?
         switch content {
-        case let .item(value, _): item = value
+        case let .item(value, _, _): item = value
         case let .row(row): item = (row as? TimelineRowSingle)?.item
         default: item = nil
         }
@@ -162,6 +232,7 @@ extension ConversationRenderPlan.Entry {
     /// The item at the top of this cell, a real timeline row key (find starts there); a header reads its first item.
     var readingKey: String? {
         if case let .processHeader(process, _) = content { return process.items.first?.key }
+        if case let .toolRun(run) = content { return run.items.first?.key }
         return itemKeys.first
     }
 }
@@ -179,8 +250,9 @@ extension ConversationRenderPlan {
                 hasher.combine(speed?.label ?? ""); hasher.combine(speed?.estimated ?? false)
             }
         case let .processHeader(process, open): hasher.combine(ObjectIdentifier(process)); hasher.combine(open)
-        case let .item(item, process): hasher.combine(ObjectIdentifier(item as AnyObject)); hasher.combine(process.turnActive)
-        case let .mergedTools(group, _): hasher.combine(group.key); hasher.combine(group.items.count); hasher.combine(group.failed); for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
+        case let .toolRun(run): hasher.combine(run.open); for item in run.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
+        case let .item(item, process, nested): hasher.combine(ObjectIdentifier(item as AnyObject)); hasher.combine(process.turnActive); hasher.combine(nested)
+        case let .mergedTools(group, _, nested): hasher.combine(nested); hasher.combine(group.key); hasher.combine(group.items.count); hasher.combine(group.failed); for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
         case let .footer(process): hasher.combine(ObjectIdentifier(process)); hasher.combine(speed?.label ?? ""); hasher.combine(speed?.estimated ?? false)
         }
         return hasher.finalize()
@@ -202,13 +274,75 @@ struct ConversationEntryView: View {
             ConversationTimelineRow(row: row, workbench: workbench, projectID: projectID, parentItems: parentItems, speed: speed).equatable()
         case let .processHeader(process, open):
             ConversationProcessHeader(row: process, workbench: workbench, open: open) { toggleProcess(process, open) }
-        case let .item(item, process):
+        case let .toolRun(run):
+            ConversationToolRunHeader(run: run)
+        case let .item(item, process, nested):
             ConversationTimelineItem(item: item, workbench: workbench, projectID: projectID, active: process.turnActive, parentItems: parentItems, showsFooter: false)
-        case let .mergedTools(group, _):
+                .modifier(ConversationRunNesting(nested: nested))
+        case let .mergedTools(group, _, nested):
             ConversationMergedTool(group: group, workbench: workbench, projectID: projectID)
+                .modifier(ConversationRunNesting(nested: nested))
         case let .footer(process):
             if let answer = process.answerText { ConversationCopyActions(text: answer, endedAt: ServerTime.date(process.endedAt), speed: speed) }
         }
     }
 
+}
+
+/// One line naming what a run of calls did (`Run 5 · Read 1  +12 −4`), on the tool rows' pitch with its icon in
+/// their glyph lane; the calls open beneath it (Android `ToolRun.kt`).
+struct ConversationToolRunHeader: View {
+    let run: ConversationRenderPlan.ToolRun
+    @Environment(\.palette) private var palette
+    @Environment(\.conversationReadAction) private var readAction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
+    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
+    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
+    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.monoMeta.baseSize
+    var body: some View {
+        Button {
+            readAction()
+            withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { ConversationToolRunChoices.shared[run.choiceKey] = !run.open }
+        } label: {
+            HStack(spacing: 0) {
+                Image(systemName: ConversationToolHeader.symbol(kind: run.summary.primaryIcon))
+                    .font(.system(size: iconSize)).foregroundStyle(palette.fg4)
+                    .frame(width: RiffetTranscript.rowIconSlot, alignment: .leading)
+                Text(run.summary.title).font(.system(size: textSize)).foregroundStyle(palette.fg3).lineLimit(1)
+                if run.summary.totalAdded > 0 {
+                    Text(verbatim: "+\(run.summary.totalAdded)").font(RiffetMono.font(size: metaSize)).foregroundStyle(palette.success).fixedSize()
+                        .padding(.leading, RiffetTranscript.metaGap)
+                }
+                if run.summary.totalRemoved > 0 {
+                    Text(verbatim: "−\(run.summary.totalRemoved)").font(RiffetMono.font(size: metaSize)).foregroundStyle(palette.danger).fixedSize()
+                        .padding(.leading, run.summary.totalAdded > 0 ? RiffetTranscript.chevronGap : RiffetTranscript.metaGap)
+                }
+                TranscriptChevron(open: run.open).padding(.leading, RiffetTranscript.chevronGap)
+                Spacer(minLength: 0)
+            }
+            .frame(height: line).padding(.vertical, (pitch - line) / 2).contentShape(Rectangle())
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .accessibilityLabel(run.summary.title)
+        .accessibilityValue(run.open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet))
+    }
+}
+
+/// A call inside an open run: it hangs off a hairline under the run's icon, its own icon one glyph lane further in
+/// (Android `NestedDetail`).
+struct ConversationRunNesting: ViewModifier {
+    let nested: Bool
+    @Environment(\.palette) private var palette
+    func body(content: Content) -> some View {
+        if nested {
+            content.padding(.leading, RiffetTranscript.rowIconSlot)
+                .background(alignment: .leading) {
+                    Rectangle().fill(palette.line).frame(width: 1).padding(.leading, RiffetTranscript.rowIcon / 2 + 2)
+                }
+        } else {
+            content
+        }
+    }
 }

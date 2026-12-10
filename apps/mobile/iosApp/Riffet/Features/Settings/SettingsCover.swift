@@ -180,25 +180,17 @@ struct SettingsBarTitle: View {
     }
 }
 
-/// The folded cover's avatar beside the search key: on a backing a step darker than the page, which the avatar's own
-/// light paper would otherwise melt into. Taps open the profile once it shows.
+/// The folded cover's avatar beside the search key, the picture alone. Taps open the profile once it shows.
 struct SettingsBarAvatar: View {
     let workbench: Workbench
     let fold: SettingsCoverFold
     let openProfile: () -> Void
     @Environment(\.palette) private var palette
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let shown = fold.phase(RiffetSettingsCover.titleIn, 1)
         Button(action: openProfile) {
-            ZStack {
-                Circle().fill(palette.bgActive)
-                OwnerAvatarView(workbench: workbench, owner: workbench.owner, size: RiffetSettingsCover.avatarFolded)
-                    .blendMode(scheme == .light ? .multiply : .normal)
-            }
-            .frame(width: RiffetSettingsCover.avatarFolded, height: RiffetSettingsCover.avatarFolded)
-            .compositingGroup()
+            OwnerAvatarView(workbench: workbench, owner: workbench.owner, size: RiffetSettingsCover.avatarFolded)
             .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
             .contentShape(Rectangle())
         }

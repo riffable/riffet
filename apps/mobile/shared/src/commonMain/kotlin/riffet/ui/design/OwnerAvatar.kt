@@ -52,27 +52,24 @@ internal fun OwnerAvatar(
 ) {
     val colors = LocalRiffetColors.current
     val monogram = owner?.monogram
-    Box(modifier.size(size).clip(CircleShape).background(fill ?: colors.bgMuted), contentAlignment = Alignment.Center) {
-        if (monogram != null) {
-            Text(
-                monogram,
-                style = LocalRiffetTypography.current.headline.copy(fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Medium),
-                color = colors.fg2, maxLines = 1, overflow = TextOverflow.Clip,
-            )
-        } else Icon(RiffetIcons.User, null, Modifier.size(size * 0.5f), colors.fg2)
-        if (imageUrl != null) OwnerAvatarImage(imageUrl, size, imageTone)
+    val painter = imageUrl?.let { rememberAvatarPainter(it, size) }
+    val state = painter?.state?.collectAsState()?.value
+    Box(modifier.size(size).clip(CircleShape), contentAlignment = Alignment.Center) {
+        // The fallback only while there is no picture (slow or failed loads keep it): a picture with a clear ground
+        // would show the letter through it.
+        if (painter != null && state is AsyncImagePainter.State.Success) Image(
+            painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            colorFilter = imageTone?.let { ColorFilter.tint(it, BlendMode.Multiply) },
+        ) else Box(Modifier.fillMaxSize().background(fill ?: colors.bgMuted), contentAlignment = Alignment.Center) {
+            if (monogram != null) {
+                Text(
+                    monogram,
+                    style = LocalRiffetTypography.current.headline.copy(fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.Medium),
+                    color = colors.fg2, maxLines = 1, overflow = TextOverflow.Clip,
+                )
+            } else Icon(RiffetIcons.User, null, Modifier.size(size * 0.5f), colors.fg2)
+        }
     }
-}
-
-/** Drawn over the fallback, so a slow or failed load leaves the monogram showing. */
-@Composable
-private fun OwnerAvatarImage(url: String, size: Dp, tone: Color?) {
-    val painter = rememberAvatarPainter(url, size)
-    val state by painter.state.collectAsState()
-    if (state is AsyncImagePainter.State.Success) Image(
-        painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-        colorFilter = tone?.let { ColorFilter.tint(it, BlendMode.Multiply) },
-    )
 }
 
 /** A round avatar's picture at [size], through the shared loader that sends the device credentials. */

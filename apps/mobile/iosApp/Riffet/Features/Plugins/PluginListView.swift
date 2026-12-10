@@ -57,7 +57,7 @@ struct PluginListView: View {
                 ContentUnavailableView(String(localized: "没有插件", bundle: .riffet), systemImage: "puzzlepiece")
             } else if all.isEmpty && !needle.isEmpty { ContentUnavailableView.search(text: needle) }
         }
-        .navigationTitle(String(localized: "插件", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(String(localized: "插件中心", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .riffetSearchable(text: $query, prompt: String(localized: "搜索插件", bundle: .riffet))
         .refreshable { plugins.server?.plugins.refresh() }
         .task { plugins.server?.plugins.ensureLoaded() }

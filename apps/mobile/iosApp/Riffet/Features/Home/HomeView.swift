@@ -29,11 +29,15 @@ struct RiffetRootView: View {
     @State private var pad = PadScene()
     @State private var previousWidth: CGFloat = 0
     @State private var windowed = false
-    // Scene storage, not @State, so the selected tab also survives this root
-    // being rebuilt (new workbench, scene restoration). The `.tag` on each tab
-    // below is load-bearing, not decoration: without tags TabView loses the
-    // selection on any redraw driven by a global observable change.
-    @SceneStorage("riffet.root-tab") private var tabRaw = RootTab.launch.rawValue
+    // The selection is @State: the tab bar reads it back in the same update that a tap writes it. Kept in scene
+    // storage alone, a tap read back the old tab once, so the tab bar went back to it and then on to the new one:
+    // the page tapped to appeared, was torn down and built again, and the selection played twice. Scene storage
+    // keeps it across this root being rebuilt (new workbench, scene restoration). The `.tag` on each tab below is
+    // load-bearing, not decoration: without tags TabView loses the selection on any redraw driven by a global
+    // observable change.
+    @State private var tabRaw = RootTab.launch.rawValue
+    @SceneStorage("riffet.root-tab") private var storedTab = RootTab.launch.rawValue
+    @State private var restoredTab = false
     @State private var newPath: [MobileRoute] = []
     @State private var assistantPath: [MobileRoute] = []
     @State private var taskPath: [MobileRoute] = []
@@ -116,7 +120,22 @@ struct RiffetRootView: View {
                     }
                 }
                 .animation(nil, value: layout.width)
-                .onChange(of: tabRaw) { _, _ in pad.inspectorOpen = false }
+                .onChange(of: tabRaw) { _, tab in pad.inspectorOpen = false; storedTab = tab }
+                .onAppear {
+                    guard !restoredTab else { return }
+                    restoredTab = true
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        // As the width change above does: a tablet shows 设置 as a sheet over 新会话, never as a tab.
+                        if layout.isTablet && storedTab == RootTab.settings.rawValue {
+                            tabRaw = RootTab.newTask.rawValue
+                            pad.settingsOpen = true
+                        } else {
+                            tabRaw = storedTab
+                        }
+                    }
+                }
                 .sheet(isPresented: Binding(get: { pad.settingsOpen && layout.width >= RiffetMetrics.dockedSidebarMinWidth },
                                             set: { if !$0 && layout.width >= RiffetMetrics.dockedSidebarMinWidth { pad.settingsOpen = false } })) {
                     padSettings().environment(\.padLayout, layout)
@@ -304,7 +323,7 @@ struct RiffetRootView: View {
             // count as a change to the list: a closure would, and the list body would run again.
             SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions)
         } else {
-            NeedsServerView().navigationTitle(RootTab.tasks.title).toolbarTitleDisplayMode(.inlineLarge)
+            NeedsServerView().navigationTitle(RootTab.tasks.title).toolbarTitleDisplayMode(.inline)
         }
     }
     @State private var openFromPhone = RouteAction()

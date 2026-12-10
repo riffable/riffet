@@ -16,6 +16,10 @@ enum RiffetText {
     case barTitle
     /// Section headers, chips, segmented labels, buttons, tool and turn rows.
     case label
+    /// A conversation row's title (mobile.md §3).
+    case rowTitle
+    /// A conversation row's second line.
+    case rowDetail
     /// Subtitles, timestamps, captions.
     case caption
     /// Code in prose and code blocks.
@@ -34,6 +38,8 @@ enum RiffetText {
         case .headline: 16
         case .barTitle: 17
         case .label: 15
+        case .rowTitle: 16
+        case .rowDetail: 14
         case .caption: 13
         case .mono: 14
         case .monoSmall: 13
@@ -47,6 +53,8 @@ enum RiffetText {
         case .headline: .medium
         case .barTitle: .semibold
         case .label: .medium
+        case .rowTitle: .regular
+        case .rowDetail: .regular
         case .caption: .regular
         case .mono: .regular
         case .monoSmall: .regular
@@ -58,7 +66,8 @@ enum RiffetText {
     fileprivate var design: Font.Design { self == .mono || self == .monoSmall || self == .monoMeta ? .monospaced : .default }
     fileprivate var style: Font.TextStyle {
         switch self {
-        case .body, .headline, .mono: .body
+        case .body, .headline, .mono, .rowTitle: .body
+        case .rowDetail: .subheadline
         case .barTitle: .headline
         case .label: .subheadline
         case .caption, .monoSmall: .footnote
@@ -116,6 +125,8 @@ enum RiffetMetrics {
     static let pageInset: CGFloat = 16
     static let groupRadius: CGFloat = 16
     static let settingsRowHeight: CGFloat = 52
+    /// A conversation row (mobile.md §3): its least height; the mark starts the title 56 from the screen's edge.
+    static let sessionRowHeight: CGFloat = 64
     static let composerRadius: CGFloat = 24
     static let sendButton: CGFloat = 36
     static let groupInset: CGFloat = 16
@@ -155,9 +166,6 @@ enum RiffetMetrics {
     static let contextPreviewWidth: CGFloat = 320
     static let windowControlsInset: CGFloat = 68 // design-rules: allow clearance for native iPad window controls
     static let rowMinHeight: CGFloat = 68
-    /// A two-line conversation row (mobile.md §3): 15/20, 2, 13/18, 10 above and below; its mark starts the
-    /// title 56 from the screen's edge.
-    static let sessionRowHeight: CGFloat = 60
     static let avatar: CGFloat = 44
     static let chipHeight: CGFloat = 34
     /// A chip's label inset from its capsule ends.
@@ -325,7 +333,7 @@ enum RiffetTranscript {
     static let rowText: CGFloat = 15
     static let rowLine: CGFloat = 20
     static let rowIcon: CGFloat = 13
-    static let rowIconSlot: CGFloat = 20
+    static let rowIconSlot: CGFloat = 24
     static let metaGap: CGFloat = 8
     static let chevron: CGFloat = 12
     static let chevronGap: CGFloat = 4
@@ -658,9 +666,8 @@ struct AgentAvatar: View {
 // MARK: - Session mark
 
 /// A conversation's leading mark in a list (mobile.md §3「会话行」, Android `SessionMark`): the bare Agent mark,
-/// and on its lower right corner what it is doing, cut out of `cutout`: its task's status (the ring turning
-/// while a conversation runs), else a small turning arc while it runs. Waiting and failure are words on the
-/// row's second line, not marks.
+/// a ring turning round the whole mark while it runs, and on its lower right corner its task's status, cut out of
+/// `cutout`. Waiting and failure are words on the row's second line, not marks.
 struct SessionMark: View {
     let agent: String
     /// The status of the task the conversation works on (`WorkItemSummary.status`).
@@ -675,21 +682,26 @@ struct SessionMark: View {
     var body: some View {
         AgentGlyph(agent: agent, size: Self.size, color: agentMarkColor(agent, palette) ?? (agent == "droid" ? palette.fg : palette.fg2))
             .frame(width: Self.size, height: Self.size)
+            // While running, a ring turns round the whole mark (4 outside it on each side), drawn outside the
+            // mark's frame so the row keeps its geometry.
+            .background {
+                if running {
+                    TurningArc(color: palette.fg3, lineWidth: 2, breathing: true)
+                        .frame(width: Self.size + 8, height: Self.size + 8)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
-                if taskStatus != nil || running {
+                if let taskStatus {
                     ZStack {
                         Circle().fill(cutout)
-                        if let taskStatus {
-                            TaskStatusIcon(status: taskStatus, running: running, background: cutout).frame(width: 14, height: 14)
-                        } else {
-                            TurningArc(color: palette.fg3, lineWidth: 1.25).frame(width: 11, height: 11)
-                                .accessibilityLabel(String(localized: "运行中", bundle: .riffet))
-                        }
+                        TaskStatusIcon(status: taskStatus, background: cutout).frame(width: 14, height: 14)
                     }
                     .frame(width: 18, height: 18)
                     .offset(x: 5, y: 5)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(running ? String(localized: "运行中", bundle: .riffet) : "")
     }
 }
 
@@ -775,54 +787,6 @@ struct TaskStatusIcon: View {
         default: String(localized: "待办", bundle: .riffet)
         }
     }
-}
-
-/// An open arc that turns: a running row's spinner. On the 14-unit grid of `TaskStatusIcon` (r 5.5, stroke 1.25)
-/// unless `lineWidth` is given. It turns only while on screen with the app active, and stands still under
-/// Reduce Motion (ios-performance.md §2.7).
-struct TurningArc: View {
-    let color: Color
-    var lineWidth: CGFloat?
-    /// The share of the circle the arc covers.
-    var sweep: Double = 0.7
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var visible = false
-    @State private var turning = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            let width = lineWidth ?? 1.25 * side / 14
-            let inset = lineWidth == nil ? 1.5 * side / 14 : width / 2
-            Circle()
-                .trim(from: 0, to: sweep)
-                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
-                .padding(inset)
-                .rotationEffect(.degrees(turning ? 270 : -90))
-        }
-        .onAppear { visible = true; update() }
-        .onDisappear { visible = false; update() }
-        .onChange(of: scenePhase) { _, _ in update() }
-        .onChange(of: reduceMotion) { _, _ in update() }
-    }
-
-    private func update() {
-        let run = visible && scenePhase == .active && !reduceMotion
-        guard run != turning else { return }
-        if run {
-            // motion-loop: a running row's spinner, gated above on visibility, the app being active and Reduce Motion
-            withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { turning = true }
-        } else {
-            withAnimation(nil) { turning = false }
-        }
-    }
-}
-
-/// The accent arc beside a running row in the iPad sidebar.
-struct RunningArc: View {
-    let color: Color
-    var body: some View { TurningArc(color: color, lineWidth: 2, sweep: 80.0 / 360) }
 }
 
 // MARK: - Composer parts

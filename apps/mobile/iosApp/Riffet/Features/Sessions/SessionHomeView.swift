@@ -385,9 +385,9 @@ struct SessionHomeView: View {
             .scrollContentBackground(.hidden)
             .background(palette.bg)
             .scrollDismissesKeyboard(.interactively)
-            // A tab's root: the large title in the bar's own row, level with ⋯, so no band opens above it (ios.md §2.1).
+            // Centred in the bar, as on 团队 and pushed pages: a left-aligned large title stood apart from every other page (ios.md §2.1).
             .navigationTitle(RootTab.tasks.title)
-            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbarTitleDisplayMode(.inline)
             .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet), isPresented: search, folded: false)
             .refreshable { await workbench.refreshAndWait() }
             .toolbar { homeToolbar }

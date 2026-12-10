@@ -1,5 +1,6 @@
 package riffet.ui.app
 
+import riffet.ui.design.SkeletonBlock
 import androidx.compose.foundation.layout.ColumnScope
 import riffet.ui.design.AdaptiveSwitcherWidth
 import riffet.ui.pickers.PickerAnchor
@@ -274,8 +275,8 @@ private fun FavoriteRows(favorites: List<FolderFavorite>, onFavorite: (FolderFav
 
 /**
  * 用量: one row per Agent that reports a quota, then 统计. The last read for this server shows at once and the fresh one
- * replaces its figures in place; with nothing read yet the section fades in when the first read lands. Nothing at all
- * when neither could ever be read.
+ * replaces its figures in place; with nothing read yet the section is there from the start, 统计's value a skeleton
+ * until the first read lands, so the sections under it do not move down. Gone when neither could be read.
  */
 @Composable
 private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
@@ -285,7 +286,7 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
     val motion = LocalRiffetMotion.current
     val quotas = figures.quotas
     val sessions = figures.sessions
-    AnimatedVisibility(visible = quotas.isNotEmpty() || sessions != null, enter = fadeIn(motion.effects()), exit = ExitTransition.None) {
+    AnimatedVisibility(visible = quotas.isNotEmpty() || sessions != null || figures.pending, enter = fadeIn(motion.effects()), exit = ExitTransition.None) {
         Column {
             PaneSection(stringResource(Res.string.drawer_usage)) {
                 quotas.forEach { quota ->
@@ -304,9 +305,12 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
                         onClick = onStats,
                     )
                 }
-                if (sessions != null) PaneRow(
+                if (sessions != null || figures.pending) PaneRow(
                     stringResource(Res.string.session_stats), leading = { PaneIcon(RiffetIcons.Chart) },
-                    trailing = { DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true) },
+                    trailing = {
+                        if (sessions != null) DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true)
+                        else SkeletonBlock(Modifier.width(metrics.controlHeight * 2).height(metrics.iconSize * 2 / 3))
+                    },
                     onClick = onStats,
                 )
             }
@@ -380,10 +384,19 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
     /** Sessions in the last 30 days, as the stats page's default range counts them. */
     var sessions by mutableStateOf(saved?.sessions)
         private set
+    /** Nothing kept for this server and the first read still out: 用量 holds its place. */
+    var pending by mutableStateOf(saved == null)
+        private set
 
-    suspend fun refresh(): Unit = coroutineScope {
-        launch { quietly { readSessions() }?.let { if (it != sessions) { sessions = it; save() } } }
-        launch { quietly { readQuotas() }?.let { if (it != quotas) { quotas = it; save() } } }
+    suspend fun refresh() {
+        coroutineScope {
+            launch { quietly { readSessions() }?.let { if (it != sessions) { sessions = it; save() } } }
+            launch { quietly { readQuotas() }?.let { if (it != quotas) { quotas = it; save() } } }
+        }
+        // Kept even when nothing changed (a server with no quotas whose count failed): the next launch then knows
+        // there is nothing to hold a place for.
+        if (pending) save()
+        pending = false
     }
 
     private suspend fun readSessions(): Long {

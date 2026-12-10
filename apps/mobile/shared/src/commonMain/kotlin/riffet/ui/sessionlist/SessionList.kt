@@ -5,6 +5,7 @@ import riffet.ui.theme.EmphasisWeight
 import riffet.ui.design.RiffetSearchField
 import riffet.ui.design.ChipButton
 import riffet.ui.design.Notice
+import riffet.ui.design.ObjectRowHeight
 import riffet.ui.design.NoticeKind
 import riffet.ui.home.ServerBadgeInfo
 import riffet.ui.home.ServerScopeKind
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -134,6 +136,7 @@ import riffet.ui.design.AvatarStatus
 import riffet.ui.design.ChipItem
 import riffet.ui.design.ChipRow
 import riffet.ui.design.RiffetProgressIndicator
+import riffet.ui.design.RiffetBreathingRing
 import riffet.ui.design.TaskStatusIcon
 import riffet.ui.design.taskStatusLabel
 import riffet.contracts.WorkItemSummary
@@ -313,6 +316,7 @@ fun SessionList(
     val searchActive = searchFocused || query.isNotEmpty() || requestSearchFocus
     val searchingNow by rememberUpdatedState(searchActive)
     val searchReveal = rememberSearchRevealState(listState, pinned = searchActive)
+    val barCovers by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
     LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .collect { (index, offset) ->
@@ -766,7 +770,9 @@ fun SessionList(
         }
     } else riffet.ui.app.RiffetPageScaffold(
         modifier = modifier,
-        solidTopBar = true,
+        // Glass only once rows pass under the bar: at rest its blur reached past the bottom edge and smudged the
+        // filter chips below into a grey band (DECISIONS 2026-12-05); a solid bar draws the same colour there.
+        solidTopBar = !barCovers,
         topBar = { header() },
     ) { chromeInsets -> body(chromeInsets) }
 
@@ -1259,7 +1265,7 @@ internal fun SessionRow(
         }
         val agent = session.agent ?: "cursor"
         val time = relativeTimeLabel(activityAt(session), now)
-        val timeStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
+        val timeStyle = remember(typography) { typography.objectMeta.copy(fontFeatureSettings = "tnum") }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1276,7 +1282,7 @@ internal fun SessionRow(
                         menuOpen = true
                     },
                 )
-                .heightIn(min = if (compact) metrics.rowHeight else if (plain) metrics.rowSubtitleHeight else RowHeight)
+                .heightIn(min = if (compact) metrics.rowHeight else if (plain) ObjectRowHeight else RowHeight)
                 .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,
                     vertical = if (compact) 0.dp else if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
             verticalAlignment = Alignment.CenterVertically,
@@ -1298,7 +1304,7 @@ internal fun SessionRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = session.shownTitle,
-                        style = if (compact) typography.row else typography.headline,
+                        style = if (compact) typography.row else typography.objectTitle,
                         fontWeight = if (plain && unseen) FontWeight.Medium else null,
                         color = if (selected) LocalRiffetSurfaces.current.selectedContent else if (archived) colors.fg2 else colors.fg,
                         maxLines = 1,
@@ -1327,7 +1333,7 @@ internal fun SessionRow(
                 else if (plain) StatusLine(rowStatus(session, task, failedUnseen, now), plainDetail ?: backend, Modifier.padding(top = metrics.hairlineWidth * 2))
                 else Text(
                     text = subtitle,
-                    style = typography.subhead,
+                    style = typography.objectDetail,
                     color = colors.fg3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1396,13 +1402,13 @@ private fun StatusLine(status: RowStatus?, detail: String?, modifier: Modifier =
             }
         }
     }
-    Text(text = text, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(text = text, style = typography.objectDetail, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
 /**
- * A conversation's leading visual in the plain style: the bare Agent mark (28), and on its corner
- * what it is doing, cut out of [cutout]: the task's status (turning while [running]), else a spinner
- * while running. The list row and the row's action sheet draw the same one.
+ * A conversation's leading visual in the plain style: the bare Agent mark (28), a ring turning round the whole
+ * mark while [running], and on its corner the task's status cut out of [cutout]. The list row and the row's action
+ * sheet draw the same one.
  */
 @Composable
 internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Boolean, cutout: Color, runningLabel: String, serverId: String = "") {
@@ -1410,20 +1416,21 @@ internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Bool
     val colors = LocalRiffetColors.current
     val agent = session.agent ?: "cursor"
     val markSize = metrics.iconSize + metrics.controlInset / 2
-    Box(Modifier.size(markSize)) {
+    Box(Modifier.size(markSize), contentAlignment = Alignment.Center) {
+        // The ring sits outside the mark (28 + 4 on each side) and takes no layout, so a row keeps its geometry.
+        if (running) RiffetBreathingRing(
+            modifier = Modifier.requiredSize(markSize + metrics.controlInset * 2 / 3).semantics { contentDescription = runningLabel },
+            color = colors.fg3, strokeWidth = metrics.hairlineWidth * 2,
+        )
         riffet.ui.agents.AgentGlyph(agent, size = markSize, tint = avatarTint(agent, colors), serverId = serverId)
-        if (task != null || running) Box(
+        if (task != null) Box(
             Modifier.align(Alignment.BottomEnd)
                 .offset(x = metrics.controlInset / 3 + metrics.hairlineWidth, y = metrics.controlInset / 3 + metrics.hairlineWidth)
                 .size(metrics.smallIconSize + metrics.hairlineWidth * 2)
                 .background(cutout, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (task != null) TaskStatusIcon(task.status, running, size = metrics.smallIconSize - metrics.hairlineWidth * 2, background = cutout)
-            else RiffetProgressIndicator(
-                modifier = Modifier.size(metrics.smallIconSize * 0.7f).semantics { contentDescription = runningLabel },
-                color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.25f,
-            )
+            TaskStatusIcon(task.status, running = false, size = metrics.smallIconSize - metrics.hairlineWidth * 2, background = cutout)
         }
     }
 }
@@ -1495,7 +1502,7 @@ private fun ApprovalRow(entry: riffet.ui.plugins.ServerApproval, serverBadge: Se
     val typography = LocalRiffetTypography.current
     val plain = LocalInterfaceStyle.current.components.lists.plainObjectMarks
     val time = relativeTimeLabel(approval.createdAt, now)
-    val timeStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
+    val timeStyle = remember(typography) { typography.objectMeta.copy(fontFeatureSettings = "tnum") }
     val source = plugin?.shownTitle ?: approval.pluginLabel()
     Row(
         modifier = modifier
@@ -1503,7 +1510,7 @@ private fun ApprovalRow(entry: riffet.ui.plugins.ServerApproval, serverBadge: Se
             .padding(horizontal = metrics.controlInset * 2 / 3)
             .clip(RowShape)
             .combinedClickable(role = Role.Button, onClick = onOpen)
-            .heightIn(min = if (plain) metrics.rowSubtitleHeight else RowHeight)
+            .heightIn(min = if (plain) ObjectRowHeight else RowHeight)
             .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,
                 vertical = if (plain) metrics.rowPadding / 4 else metrics.rowPadding * 5 / 8),
         verticalAlignment = Alignment.CenterVertically,
@@ -1514,7 +1521,7 @@ private fun ApprovalRow(entry: riffet.ui.plugins.ServerApproval, serverBadge: Se
         }
         Column(modifier = Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-                Text(approval.title, style = typography.headline, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(approval.title, style = typography.objectTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).alignByBaseline())
                 if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
                 if (time != null) Text(time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())

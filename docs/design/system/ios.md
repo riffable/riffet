@@ -59,7 +59,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 ### 2.1 文字角色
 
-角色在 `Design/RiffetDesign.swift` 的 `RiffetText`，字号与字重由 `pnpm gen:tokens` 从 `MOBILE_IOS_TEXT` 生成，经 `@ScaledMetric` 随 Dynamic Type 缩放。
+角色在 `Design/RiffetDesign.swift` 的 `RiffetText`，字号与字重由 `pnpm gen:tokens` 从 `MOBILE_IOS_TEXT`（会话列表的行取 `MOBILE_OBJECT_ROW_TEXT`）生成，经 `@ScaledMetric` 随 Dynamic Type 缩放。
 
 | [基础](foundations.md) §2 的角色 | `RiffetText` | 取值 | 跟随的系统文字样式 |
 |---|---|---|---|
@@ -67,13 +67,15 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 正文 · 强调（行标题） | `headline` | 16，500 | `.body` |
 | 界面（胶囊、分段、按钮、分组标题、工具行） | `label` | 15，500 | `.subheadline` |
 | 次要 | `caption` | 13，400 | `.footnote` |
+| 会话列表的行 · 标题 | `rowTitle` | 16，400（未读 500） | `.body` |
+| 会话列表的行 · 第二行 | `rowDetail` | 14，400 | `.subheadline` |
 | 标题 · 导航栏 | `barTitle` | 17，600 | `.headline` |
 | 代码 | `mono` | 14 | `.body` |
 | 代码 · 小（工具行的命令与路径） | `monoSmall` | 13 | `.footnote` |
 
 - 导航栏标题、弹窗标题、菜单、工具栏按钮由系统画，不另设字体。自己画的标题（会话页顶栏中间的标题按钮、面板头部）用 `barTitle`，与系统导航栏同为 600（`IOS_NATIVE_OVERRIDES.barTitleWeight`）。
 - 设置首页是例外（[决定](../DECISIONS.md) 2026-12-09「iOS 设置首页的封面」）：静止时没有标题和搜索框，页面从封面开始；`onScrollGeometryChange` 按滚动位置收起封面，顶栏的「设置」（`principal` 位）与搜索键左边的 32 头像（`sharedBackgroundVisibility(.hidden)`）在进度 0.65 后淡入。搜索键点了才挂上 `.searchable(isPresented:)` 并直接进入搜索态，取消后再拿掉，所以顶端下拉只是回弹。纸面画在 `RiffetList(backdrop:)` 里：列表的格子会把内容裁到卡片里，纸面要横跨整屏、伸到顶栏后面。代码在 `Features/Settings/SettingsHome.swift`、`SettingsCover.swift`。
-- 标签根页（会话）的标题用 `toolbarTitleDisplayMode(.inlineLarge)`：大字号、左对齐，放在顶栏那一行里，与右侧按钮垂直居中，标题上方不留空带；对应 [移动端页面](mobile.md) §1.1 的「页面标题」档。会话页、压栈页、团队和助理用行内标题；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。标签根页的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 只在行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
+- 标签根页（会话）、压栈页、团队和助理都用行内标题（`toolbarTitleDisplayMode(.inline)`），居中，标题上方不留空带（[决定](../DECISIONS.md) 2026-12-10「手机会话列表补回顶栏材质……」）；会话页的标题在 principal 位里自己画，靠左；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。会话列表的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 在其他行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
 - 会变化的数字用 `.monospacedDigit()`。
 - iPhone 没有自己的「文字大小」设置，跟系统 Dynamic Type。辅助功能字号（`dynamicTypeSize.isAccessibilitySize`）下：一行放不下的胶囊和分段改成菜单，行标题可以折行，装文字的容器不写死高度。
 - 终端是字形网格，字号固定，不跟 Dynamic Type。
@@ -85,7 +87,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 点击区 44 | 图形小于 44 时外面套一层 `frame(minWidth:minHeight:)` | `hitTarget` |
 | 设置行 52 | `RiffetForm` / `RiffetList` 的 `defaultMinListRowHeight`；行不自己写高度，随 Dynamic Type 长高 | `settingsRowHeight`（生成） |
 | 行图标方块 30，圆角 8 | `SettingsIcon`，随 Dynamic Type 放大 | `iconSlot`、`iconTileRadius`（生成） |
-| 会话行 60，行首标志 28（不带圆底，任务状态角标 18 在右下角），文字起于 56 | 会话列表（与 Android 同一结构，[决定](../DECISIONS.md) 2026-12-05「手机会话列表」）；其余对象行 68、头像 44 | `sessionRowHeight`、`SessionMark.size`；`rowMinHeight`、`avatar` |
+| 会话行 64，行首标志 28（不带圆底，任务状态角标 18 在右下角，运行中一圈 36、描边 2 的弧围着整个标志转，转的同时伸缩（`TurningArc(breathing:)`）），文字起于 56 | 会话列表（与 Android 同一结构，[决定](../DECISIONS.md) 2026-12-05「手机会话列表」）；其余对象行 68、头像 44 | `sessionRowHeight`、`SessionMark.size`；`rowMinHeight`、`avatar` |
 | 胶囊可见 34，点击区 44 | `RiffetChipBar`、`RiffetMenuChip` | `chipHeight` |
 | 发送按钮可见 36，点击区 44 | `RiffetSendButton` | `sendButton`（生成） |
 | 分组圆角 16，输入框圆角 24 | 比 ios 风格（12、14）圆：Liquid Glass 的形状与屏幕圆角同心。各版本的分组卡片都是 16：iOS 26 的系统列表把卡片的首末行圆成 26，一行的卡片成了胶囊，`RiffetList` / `RiffetForm` 用 `riffetCardCorners()` 把列表格子的 `cornerConfiguration` 改回 16；分组行的按下底色用同一个圆角。胶囊、搜索框和圆形图标按钮不受影响 | `groupRadius`、`composerRadius`（生成，`IOS_NATIVE_OVERRIDES`） |

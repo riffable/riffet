@@ -633,8 +633,10 @@ fun SessionScreen(
         supportsTerminal = supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR),
         requiresLiveTerminal = detail?.capabilities?.requiresLiveTerminal == true,
     )
-    val needsResume = conversation.statusKnown && !conversation.live && !conversation.archived &&
-        !conversation.starting && !conversation.syncing && conversation.connectionNotice == null
+    // Until the status arrives, `live` is the list's guess: a session the list shows asleep gets 恢复 at once rather than
+    // after the sync, so the bar does not change as the page opens.
+    val needsResume = !conversation.live && !conversation.archived &&
+        !conversation.starting && conversation.connectionNotice == null
     val resumeFailed = stringResource(Res.string.session_resume_failed)
     val resume: (() -> Unit)? = if (api != null && (resuming || (needsResume && detail?.capabilities?.supportsResume == true))) {
         {

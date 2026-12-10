@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, MOTION_EASING, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { CORNER_STYLE_IDS, DEFAULT_WEB_CORNER_STYLE, WEB_CORNER_STYLES, type CornerStyleRadii } from '../packages/contracts/src/interface-styles.js';
-import { IOS_NATIVE_OVERRIDES, MOBILE_ADAPTIVE, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IOS_TRANSCRIPT, MOBILE_IOS_TRANSCRIPT_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_RIFFET_MOTION, MOBILE_SETTINGS_COVER, MOBILE_SHARED_MOTION, MOBILE_SIDE_PANES, MOBILE_TAB_BAR, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle } from '../packages/contracts/src/mobile-styles.js';
+import { IOS_NATIVE_OVERRIDES, MOBILE_ADAPTIVE, MOBILE_BASE_DIMENSIONS, MOBILE_CODE_TEXT, MOBILE_EASING, MOBILE_IOS_TEXT, MOBILE_IOS_TRANSCRIPT, MOBILE_IOS_TRANSCRIPT_TEXT, MOBILE_IPHONE_DIMENSIONS, MOBILE_MIST_GLOW, MOBILE_MOTION, MOBILE_NEW_SESSION, MOBILE_OBJECT_ROW_HEIGHT, MOBILE_OBJECT_ROW_TEXT, MOBILE_RIFFET_MOTION, MOBILE_SETTINGS_COVER, MOBILE_SHARED_MOTION, MOBILE_SIDE_PANES, MOBILE_TAB_BAR, MOBILE_STYLE_DIMENSIONS, type MistGlowLayer, type MobileTextStyle } from '../packages/contracts/src/mobile-styles.js';
 import { THEME_DIMENSION_BOUNDS, THEME_MOTION_BOUNDS } from '../packages/contracts/src/theme-design.js';
 
 /**
@@ -111,6 +111,8 @@ const iosRoles: [role: string, style: MobileTextStyle][] = [
   ['headline', MOBILE_IOS_TEXT.titleMedium],
   ['barTitle', { ...MOBILE_IOS_TEXT.titleLarge, weight: IOS_NATIVE_OVERRIDES.barTitleWeight }],
   ['label', MOBILE_IOS_TEXT.labelLarge],
+  ['rowTitle', MOBILE_OBJECT_ROW_TEXT.title],
+  ['rowDetail', MOBILE_OBJECT_ROW_TEXT.detail],
   ['caption', MOBILE_IOS_TEXT.bodySmall],
   ['mono', MOBILE_CODE_TEXT.mono],
   ['monoSmall', MOBILE_CODE_TEXT.monoSmall],
@@ -141,6 +143,8 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     // Reading MaterialStyleTypography starts ThemePresets.kt's initialiser,
     // which reaches back for these through RiffetDefaultTypography.
     ...Object.entries(MOBILE_CODE_TEXT).map(([name, style]) => `internal val Mobile${name[0]!.toUpperCase()}${name.slice(1)}Text = ${kText(style, ', fontFamily = FontFamily.Monospace')}`),
+    ...Object.entries(MOBILE_OBJECT_ROW_TEXT).map(([name, style]) => `internal val MobileObjectRow${kUpper(name)}Text = ${kText(style)}`),
+    `internal val ObjectRowHeight = ${MOBILE_OBJECT_ROW_HEIGHT}.dp`,
     ...Object.entries(MOBILE_NEW_SESSION).map(([name, value]) => `internal val NewSession${kUpper(name)} = ${value}.dp`),
     `internal const val MistGlowBreath = ${kf(MOBILE_MIST_GLOW.breath)}`,
     `internal const val MistGlowFoldedScale = ${kf(MOBILE_MIST_GLOW.foldedScale)}`,
@@ -173,6 +177,8 @@ const outputs: Record<string, (text: string, file: string) => string> = {
       `static let pageInset: CGFloat = ${ios.pageInset}`,
       `static let groupRadius: CGFloat = ${ios.groupRadius}`,
       `static let settingsRowHeight: CGFloat = ${ios.rowHeight}`,
+      '/// A conversation row (mobile.md §3): its least height; the mark starts the title 56 from the screen\'s edge.',
+      `static let sessionRowHeight: CGFloat = ${MOBILE_OBJECT_ROW_HEIGHT}`,
       `static let composerRadius: CGFloat = ${ios.composerRadius}`,
       `static let sendButton: CGFloat = ${ios.sendButtonSize}`,
       `static let groupInset: CGFloat = ${ios.groupInset}`,

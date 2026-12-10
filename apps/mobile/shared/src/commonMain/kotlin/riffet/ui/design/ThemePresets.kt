@@ -42,6 +42,9 @@ private fun typographyDefaults(
     menu: TextStyle = native.bodyMedium,
     pageTitle: TextStyle = native.titleLarge,
     row: TextStyle = native.bodyLarge,
+    objectTitle: TextStyle = native.titleMedium,
+    objectDetail: TextStyle = subhead,
+    objectMeta: TextStyle = native.bodySmall,
     mapSharedAliases: Boolean = false,
 ) = TypographyDefaults(native, RiffetDefaultTypography.copy(
     title = native.titleLarge, barTitle = native.titleLarge, largeTitle = native.headlineLarge,
@@ -51,6 +54,7 @@ private fun typographyDefaults(
     buttonSmall = buttonSmall, input = native.bodyLarge,
     segmented = native.labelLarge.copy(fontSize = buttonSize), menu = menu,
     dialogTitle = dialogTitle, dialogBody = dialogBody, pageTitle = pageTitle, row = row,
+    objectTitle = objectTitle, objectDetail = objectDetail, objectMeta = objectMeta,
 ), mapSharedAliases)
 
 // Keep the platform's font and user font scale; avoid Latin tracking opening up Chinese labels.
@@ -75,6 +79,7 @@ private val MaterialPreset = ThemePreset(
 // Six sizes (android.md §10, mobile.md §1.1): page title 20/26 on the tab roots, title 17/22 (bars, sheets, panels,
 // dialogs), body 16/24 for prose and the composer only, row 15/20, secondary 13/18, meta 12/16. UI text runs at
 // about 1.33 line height; 1.5 is for prose. 28 is left to onboarding's headline and the new-session page's project name.
+// The conversation list's rows are a step larger, as on the iPhone (`MOBILE_OBJECT_ROW_TEXT`): 16/22, 14/20, time 13/18.
 private val RiffetPageTitle = MaterialStyleTypography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
 private val RiffetStyleTypography = MaterialStyleTypography.copy(
     headlineLarge = MaterialStyleTypography.headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium),
@@ -118,7 +123,10 @@ private val RiffetPreset = ThemePreset(
         footnote = RiffetStyleTypography.titleSmall, buttonSize = 15.sp,
         buttonSmall = RiffetStyleTypography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
         dialogTitle = RiffetStyleTypography.headlineSmall, dialogBody = RiffetStyleTypography.titleMedium,
-        menu = RiffetStyleTypography.titleMedium, pageTitle = RiffetPageTitle, row = RiffetStyleTypography.titleMedium),
+        menu = RiffetStyleTypography.titleMedium, pageTitle = RiffetPageTitle, row = RiffetStyleTypography.titleMedium,
+        objectTitle = RiffetStyleTypography.titleMedium.merge(MobileObjectRowTitleText),
+        objectDetail = RiffetStyleTypography.titleSmall.merge(MobileObjectRowDetailText),
+        objectMeta = RiffetStyleTypography.titleSmall),
     motion = RiffetMotionTokens, motionEasing = StandardMotionEasing, mutedNativeContainer = false,
 )
 internal fun themePreset(style: InterfaceStyle): ThemePreset = when (style) {

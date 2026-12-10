@@ -129,6 +129,17 @@ export const MOBILE_IOS_TEXT = {
   labelLarge: { size: 15, lineHeight: 20, weight: 500 },
 } as const satisfies Record<string, MobileTextStyle>;
 
+/**
+ * A row in the conversation list (mobile.md §3), the same on Android's Riffet style and the iPhone: the title, the
+ * second line, and the row's least height (22, 2, 20, 10 above and below). The time on the row's end is the
+ * secondary step (13 / 18).
+ */
+export const MOBILE_OBJECT_ROW_TEXT = {
+  title: { size: 16, lineHeight: 22 },
+  detail: { size: 14, lineHeight: 20 },
+} as const satisfies Record<string, MobileTextStyle>;
+export const MOBILE_OBJECT_ROW_HEIGHT = 64;
+
 /** Code in every mobile style: blocks and inline code; commands and paths in tool rows. */
 export const MOBILE_CODE_TEXT = {
   mono: { size: 14, lineHeight: 22 },
@@ -277,7 +288,7 @@ export const MOBILE_IOS_TRANSCRIPT = {
   paragraphGap: 12, blockGap: 16, turnGap: 32,
   listIndent: 20, listItemGap: 4, listDot: 5, quoteBar: 2, quoteIndent: 12,
   codeSize: 14, codeLine: 22, codePadding: 12, codeRadius: 10, codeLabel: 32, codeFade: 36,
-  rowPitch: 28, rowText: 15, rowLine: 20, rowIcon: 13, rowIconSlot: 20, metaGap: 8, chevron: 12, chevronGap: 4,
+  rowPitch: 28, rowText: 15, rowLine: 20, rowIcon: 13, rowIconSlot: 24, metaGap: 8, chevron: 12, chevronGap: 4,
   detailCode: 13, detailLine: 20, detailRadius: 10, detailTop: 10, detailSide: 12, detailBottom: 12, detailAbove: 4, detailBelow: 8,
   outputLines: 10, outputFade: 48,
   motion: 350, fadeIn: 150, fadeOut: 165, reducedFade: 120,

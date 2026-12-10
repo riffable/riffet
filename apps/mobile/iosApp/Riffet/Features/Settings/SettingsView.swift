@@ -192,7 +192,7 @@ struct SettingsView: View {
                 server(String(localized: "个人助理", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
                 server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
                 server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
-                server(String(localized: "插件", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
+                server(String(localized: "插件中心", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
                 server(String(localized: "扩展管理", bundle: .riffet), "puzzlepiece.extension") { AnyView(NativeExtensionsView(workbench: $0)) },
                 server(String(localized: "文件与编辑器", bundle: .riffet), "doc.text") { AnyView(FilesSettingsView(workbench: $0)) },
             ]),

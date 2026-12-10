@@ -43,13 +43,13 @@ struct PluginApprovalRow: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(approval.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
+                        Text(approval.title).riffetFont(.rowTitle).foregroundStyle(palette.fg).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(sessionRowTime(approval.createdAt)).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
                     }
                     (Text(String(localized: "等待你", bundle: .riffet)).fontWeight(.medium).foregroundStyle(palette.warning)
                         + Text(name.isEmpty ? "" : " · " + name))
-                        .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                        .riffetFont(.rowDetail).foregroundStyle(palette.fg3).lineLimit(1)
                 }
             }
             // design-rules: allow the session row's insets (HomeView), so approvals line up with conversations

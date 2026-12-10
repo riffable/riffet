@@ -138,6 +138,9 @@ internal val RiffetMotionTokens = DefaultMotionTokens + mapOf(
 internal val StandardMotionEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 internal val MobileMonoText = TextStyle(fontSize = 14.sp, lineHeight = 22.sp, fontFamily = FontFamily.Monospace)
 internal val MobileMonoSmallText = TextStyle(fontSize = 13.sp, lineHeight = 20.sp, fontFamily = FontFamily.Monospace)
+internal val MobileObjectRowTitleText = TextStyle(fontSize = 16.sp, lineHeight = 22.sp)
+internal val MobileObjectRowDetailText = TextStyle(fontSize = 14.sp, lineHeight = 20.sp)
+internal val ObjectRowHeight = 64.dp
 internal val NewSessionMarkSize = 64.dp
 internal val NewSessionMarkFoldedSize = 48.dp
 internal val NewSessionMarkGap = 22.dp

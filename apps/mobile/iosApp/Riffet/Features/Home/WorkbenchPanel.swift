@@ -143,7 +143,9 @@ struct WorkbenchPanel: View {
                     }
                 }
             }
-            if let figures, !figures.quotas.isEmpty || figures.sessions != nil {
+            // With nothing kept yet the section holds its place from the start, 统计's value a placeholder until the
+            // first read lands, so 最近项目 does not move down under the finger.
+            if let figures, !figures.quotas.isEmpty || figures.sessions != nil || figures.pending {
                 Section {
                     ForEach(figures.quotas) { quota in
                         NavigationLink(value: Page.stats) {
@@ -156,6 +158,12 @@ struct WorkbenchPanel: View {
                     if let sessions = figures.sessions {
                         NavigationLink(value: Page.stats) {
                             row(String(localized: "统计", bundle: .riffet), value: String(localized: "近 30 天 \(sessions.formatted()) 个会话", bundle: .riffet)) { icon("chart.bar") }
+                        }
+                    } else if figures.pending {
+                        NavigationLink(value: Page.stats) {
+                            row(String(localized: "统计", bundle: .riffet), value: nil) { icon("chart.bar") } trailing: {
+                                Text(verbatim: String(repeating: "0", count: 12)).riffetFont(.caption).redacted(reason: .placeholder).accessibilityHidden(true)
+                            }
                         }
                     }
                 } header: { RiffetSectionTitle(String(localized: "用量", bundle: .riffet)) }
@@ -180,7 +188,7 @@ struct WorkbenchPanel: View {
                 } header: { RiffetSectionTitle(String(localized: "最近项目", bundle: .riffet)) }
             }
         }
-        .animation(RiffetMotion.effects, value: figures?.quotas.isEmpty == false || figures?.sessions != nil)
+        .animation(RiffetMotion.effects, value: figures?.quotas.isEmpty == false || figures?.sessions != nil || figures?.pending == true)
         .safeAreaPadding(.top, RiffetSidePanes.tilesTop - RiffetMetrics.floatingGap)
         .mask {
             // The middle fades out under the server line and above the foot card; no line.

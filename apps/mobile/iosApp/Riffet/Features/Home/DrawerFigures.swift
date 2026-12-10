@@ -33,6 +33,8 @@ final class DrawerFigures {
     private(set) var quotas: [Quota]
     /// Sessions in the last 30 days, as the stats page's default range counts them.
     private(set) var sessions: Int64?
+    /// Nothing kept for this server and the first read still out: 用量 holds its place.
+    private(set) var pending: Bool
     private let server: String
     private static let key = "riffet.ios.drawer-figures-v1"
     // perf-rules: allow bounded in `of` to MODEL_PICKER_BUDGET_STORED_SCOPES servers
@@ -53,6 +55,7 @@ final class DrawerFigures {
         let saved = Self.stored().first { $0.server == server }
         quotas = saved?.quotas ?? []
         sessions = saved?.sessions
+        pending = saved == nil
     }
 
     /// What a reader keys `refresh` on: the server, whether its Agent list has loaded, and the Agents in it.
@@ -70,6 +73,11 @@ final class DrawerFigures {
         async let read = Self.readQuotas(api, agents: agents.map { ($0.agent, $0.label) }, previous: quotas)
         if let value = await counted, value != sessions { sessions = value; save() }
         if let value = await read, value != quotas { quotas = value; save() }
+        guard !Task.isCancelled else { return }
+        // Kept even when nothing changed (a server with no quotas whose count failed): the next launch then knows
+        // there is nothing to hold a place for.
+        if pending { save() }
+        pending = false
     }
 
     private static func readSessions(_ api: RiffetApi) async -> Int64? {

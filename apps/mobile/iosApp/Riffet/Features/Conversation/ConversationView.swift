@@ -180,9 +180,11 @@ struct ConversationView: View {
             runs: workbench.runs, interaction: liveInteraction, reopening: resuming, supportsTerminal: supportsTerminal,
             requiresLiveTerminal: catalog?.capabilities.requiresLiveTerminal?.boolValue == true) }
     }
+    /// Until the status arrives, `live` is the list's guess: a session the list shows asleep gets 恢复 on the first
+    /// frame instead of after the sync, so the bar does not change twice as the page opens (Android: `SessionScreen`).
     private var needsResume: Bool {
         guard let state = connectionStatus else { return false }
-        return state.statusKnown && !state.live && !state.archived && !state.starting && !state.syncing && state.connectionNotice == nil
+        return !state.live && !state.archived && !state.starting && state.connectionNotice == nil
     }
 
     private var feedbackSource: [ConversationFeedbackValue] {
@@ -308,7 +310,9 @@ struct ConversationView: View {
     /// `ConnectionIndicator`, not words here.
     private func connectionCaption(at now: Date, serverBadge: ServerBadgeInfo? = nil) -> String? {
         if serverBadge?.offline == true { return serverBadge?.label }
-        if connectionStatus?.badge?.loading == true { return connectionStatus?.badge?.text }
+        // Starting and reconnecting say so; the sync every open begins with does not, as on Android: it showed for a
+        // moment and took the line away again, moving the title twice.
+        if let state = connectionStatus, state.badge?.loading == true, state.starting || state.connectionNotice != nil { return state.badge?.text }
         if focusSequence != nil && !didFocusMessage && focusError == nil { return String(localized: "正在定位搜索结果…", bundle: .riffet) }
         return serverBadge?.label
     }
@@ -612,7 +616,8 @@ struct ConversationView: View {
         // native once rather than compared slowly for every entry.
         let speeds = (presentation?.speeds ?? [:]).reduce(into: [String: SpeedTag]()) { $0[ConversationRenderPlan.nativeKey($1.key)] = $1.value }
         let entries = ConversationRenderPlan.entries(rows: rows, compactAbove: compactAbove, expanded: effectiveProcessExpansion(), focusedRow: focusedRow,
-                                                     root: workbench.projectRoot(session.projectId))
+                                                     scope: workbench.baseURL.absoluteString + "|" + sessionID, readingAbove: !nearBottom,
+                                                     disclosureState: disclosureState, root: workbench.projectRoot(session.projectId))
         var result: [ConversationTranscriptList.Row] = []
         let find = findHighlight
         // A row whose revision and spacing are unchanged keeps the view built for it last pass: the list
@@ -755,7 +760,7 @@ struct ConversationView: View {
             let footer = single.footer == .shown && !active ? TranscriptProseFooter(text: assistant.text) : nil
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: active, footer: footer,
                                           top: entry.topSpacing, highlight: highlight)
-        case let .item(item, process):
+        case let .item(item, process, _):
             guard let assistant = item as? TimelineItemAssistant else { return nil }
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: process.turnActive, footer: nil,
                                           top: entry.topSpacing, highlight: highlight)

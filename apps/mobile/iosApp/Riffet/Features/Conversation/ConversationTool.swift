@@ -406,13 +406,14 @@ struct ConversationToolRowHeader: View {
         let words = row.primary.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         let leads = row.primaryKind == "prose" && words.count > 1 && words[0].lowercased() == row.verb.lowercased()
         var result = Text(verbatim: "")
-        if !leads && !row.verb.isEmpty { result = Text(verbatim: row.verb + " ").font(verbFont).foregroundColor(verbColor) }
+        // An en space after the verb: a word space at 15 left the object pressed against it.
+        if !leads && !row.verb.isEmpty { result = Text(verbatim: row.verb + "\u{2002}").font(verbFont).foregroundColor(verbColor) }
         if let prefix = row.prefix, !prefix.isEmpty { result = result + Text(verbatim: prefix + " ").font(codeFont).foregroundColor(palette.fg4) }
         let code = row.primaryKind != "prose" && row.primaryKind != "path"
         switch row.primaryKind {
         case "path": result = result + Text(verbatim: splitToolPath(path: row.primary).name).font(textFont).foregroundColor(ink)
         case "prose" where leads:
-            result = result + Text(verbatim: String(words[0]) + " ").font(verbFont).foregroundColor(verbColor) + Text(verbatim: String(words[1])).font(textFont).foregroundColor(ink)
+            result = result + Text(verbatim: String(words[0]) + "\u{2002}").font(verbFont).foregroundColor(verbColor) + Text(verbatim: String(words[1])).font(textFont).foregroundColor(ink)
         case "prose": result = result + Text(verbatim: row.primary).font(textFont).foregroundColor(ink)
         default: result = result + Text(verbatim: row.primary).font(codeFont).foregroundColor(ink)
         }
@@ -663,7 +664,7 @@ struct ConversationSubagentPage: View {
                 .buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: .infinity))
         }
         let entries = ConversationRenderPlan.entries(rows: current?.grouping.rows ?? [], compactAbove: [], expanded: processExpansion, focusedRow: nil,
-                                                     root: workbench.projectRoot(projectID))
+                                                     scope: workbench.baseURL.absoluteString + "|subagent:" + toolCallID, root: workbench.projectRoot(projectID))
         for entry in entries {
             append(entry.id, revision: ConversationRenderPlan.revision(entry, speed: nil), top: entry.topSpacing,
                    ConversationEntryView(entry: entry, workbench: workbench, projectID: projectID, parentItems: items) { process, open in

@@ -103,6 +103,12 @@ data class RiffetTypography(
     val pageTitle: TextStyle = barTitle,
     /** A row's title (settings, option, action and pane rows): a step under [body], which is left to prose. */
     val row: TextStyle = body,
+    /** A conversation row's title in its list (mobile.md §3): a step over [row]. */
+    val objectTitle: TextStyle = headline,
+    /** A conversation row's second line. */
+    val objectDetail: TextStyle = subhead,
+    /** The time on a conversation row's end. */
+    val objectMeta: TextStyle = caption,
 )
 
 /**
@@ -135,6 +141,7 @@ private fun RiffetTypography.systemWeights(): RiffetTypography = copy(
     button = button.systemWeight(), buttonSmall = buttonSmall.systemWeight(), input = input.systemWeight(),
     segmented = segmented.systemWeight(), menu = menu.systemWeight(), dialogTitle = dialogTitle.systemWeight(),
     dialogBody = dialogBody.systemWeight(), pageTitle = pageTitle.systemWeight(), row = row.systemWeight(),
+    objectTitle = objectTitle.systemWeight(), objectDetail = objectDetail.systemWeight(), objectMeta = objectMeta.systemWeight(),
 )
 
 private fun Typography.systemWeights(): Typography = copy(
@@ -497,6 +504,7 @@ private fun RiffetTypography.withAppearanceFonts(ui: FontFamily?, mono: FontFami
         footnote = footnote.ui(), button = button.ui(), buttonSmall = buttonSmall.ui(), input = input.ui(),
         segmented = segmented.ui(), menu = menu.ui(), dialogTitle = dialogTitle.ui(), dialogBody = dialogBody.ui(),
         pageTitle = pageTitle.ui(), row = row.ui(),
+        objectTitle = objectTitle.ui(), objectDetail = objectDetail.ui(), objectMeta = objectMeta.ui(),
     )
 }
 

@@ -47,14 +47,26 @@ internal expect val presentsDeviceCertificate: Boolean
 internal expect fun platformHttpClient(block: HttpClientConfig<*>.() -> Unit): HttpClient
 
 /**
- * [url] as it goes out: over TLS when its server's certificate is pinned, as [ServerRouting] sends the client's own
- * requests. For native code that loads a paired server's resources itself.
+ * [url] as it goes out, as [ServerRouting] sends the client's own requests: over TLS when its server's certificate is
+ * pinned, and to the address that last reached its server ([ServerRoutes]) when that is not the paired one. For native
+ * code that loads a paired server's resources itself; the credentials stay those of the paired origin.
  */
 fun transportUrl(url: String): String {
-    if (TransportPins.fingerprintFor(serverOrigin(url)) == null) return url
-    return when {
-        url.startsWith("http://") -> "https://" + url.removePrefix("http://")
-        url.startsWith("ws://") -> "wss://" + url.removePrefix("ws://")
-        else -> url
+    val origin = serverOrigin(url) ?: return url
+    val pinned = TransportPins.fingerprintFor(origin) != null
+    val route = ServerRoutes.routeFor(origin)
+    if (!pinned && route == null) return url
+    val schemeEnd = url.indexOf("://")
+    val scheme = url.substring(0, schemeEnd).lowercase()
+    val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), schemeEnd + 3).let { if (it < 0) url.length else it }
+    val sent = if (!pinned) scheme else when (scheme) {
+        "http" -> "https"
+        "ws" -> "wss"
+        else -> scheme
     }
+    // The port stays explicit: a pinned server keeps its port when it moves to TLS.
+    // Ktor keeps an IPv6 host's brackets in `host`; one parsed without them gets them here.
+    val authority = route?.let { (if (':' in it.host && !it.host.startsWith("[")) "[${it.host}]" else it.host) + ":" + it.port }
+        ?: url.substring(schemeEnd + 3, authorityEnd)
+    return sent + "://" + authority + url.substring(authorityEnd)
 }

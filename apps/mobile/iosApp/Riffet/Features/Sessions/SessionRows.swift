@@ -220,7 +220,7 @@ struct SessionRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
                     Text(name)
-                        .riffetFont(sidebar ? .body : .label, weight: sidebar ? nil : (unseen ? .medium : .regular))
+                        .riffetFont(.rowTitle, weight: !sidebar && unseen ? .medium : nil)
                         .foregroundStyle(session.archivedAt == nil ? palette.fg : palette.fg2).lineLimit(1)
                     Spacer(minLength: 0)
                     if !sidebar, let serverBadge {
@@ -300,7 +300,7 @@ struct SessionRowLabel: View {
                 Text(detail)
             }
         }
-        .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+        .riffetFont(.rowDetail).foregroundStyle(palette.fg3).lineLimit(1)
     }
     /// What the second line leads with (Android `rowStatus`): waiting, an unseen failure, the task's status, how long
     /// it has run. Only what needs the reader takes a colour (`tone`, the word at 500): waiting, a failure, a task

@@ -261,7 +261,8 @@ final class RiffetVoiceHold {
 struct RiffetVoiceHoldOverlay: View {
     let hold: RiffetVoiceHold
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let gap = RiffetMetrics.floatingGap
+    /// Between the bubble and the dome, and between the bubble's lines (Android `BUBBLE_GAP`).
+    private let gap = RiffetMetrics.groupGap
     private let zoneHeight: CGFloat = 112
     @Environment(\.colorScheme) private var scheme
 
@@ -330,7 +331,9 @@ struct RiffetVoiceHoldOverlay: View {
                     }
                 }
             }
-            .padding(.horizontal, RiffetMetrics.groupInset).padding(.vertical, RiffetMetrics.floatingGap)
+            // The same inset on every side, as on Android: with only the meter in it, a bubble padded 8 above and below
+            // read as a thin bar across the screen.
+            .padding(RiffetMetrics.groupInset)
             .background(palette.bgPopover, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
             .background(cancelling ? palette.dangerSoft : Color.clear, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
             .riffetFloatingShadow()

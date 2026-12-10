@@ -1896,3 +1896,34 @@
 - **否决**：继续用系统等宽（四端里只有手机用另一款，且最难看）；行内代码改用正文字体只靠底色区分（工具行里分不清哪部分是代码，`**/*.kt` 一类模式难认）；路径、地址、标识符也用等宽（原规则，从桌面搬来，手机上字距问题最明显）。
 - **范围**：iPhone、Android。Web、Mac 已经是 JetBrains Mono，不变。
 - **规则**：[移动端页面](system/mobile.md) §1.1。
+
+## 2026-12-10 · 手机会话列表的行放大一档
+
+- **决定**：会话列表的行（Android 与 iPhone 相同，包括列在其中的待批准）标题 16 / 22，第二行 14 / 20，行尾时间 13 / 18 等宽数字，行高 64（22、间隔 2、20，上下各 10）；行首标志 28、文字起于 56 不变。取值在 `packages/contracts/src/mobile-styles.ts` 的 `MOBILE_OBJECT_ROW_TEXT`、`MOBILE_OBJECT_ROW_HEIGHT`，生成到 Android 的 `MobileObjectRow*Text`、`ObjectRowHeight` 和 iPhone 的 `RiffetText.rowTitle`、`rowDetail`、`sessionRowHeight`。菜单、选项、设置的行和其余界面文字仍按 2026-12-06 的六档。
+- **原因**：用户 2026-12-10 说两端的任务列表字号偏小，对话正文还好。会话列表是手机上最常扫的一页，15 / 13 比 Material 3 列表项（16 / 14）小一号，比 iOS 系统列表（17 / 15）小两号，常见聊天和邮件列表的标题也在 16–17。两端的时间还不一致：Android 12，iPhone 13。2026-12-06 压到 15 / 13 是为了收拢一屏七种字号，这次只放大一类行，不重新引入混排。
+- **否决**：整套字阶一起放大（菜单、设置的行没有被提到偏小，正文用户认为合适）；iPhone 单独用系统的 17 / 15（两端会再分成两套，用户要求统一）。
+- **替代**：2026-12-06「手机视觉基线」中会话列表的「行 60、标题 15」与「界面里不再用 14」（14 现在只给会话列表行的第二行）。
+- **范围**：Android 的 Riffet 风格与 iPhone、iPad 的会话列表；Android 的 Material 3 风格不变。
+- **规则**：[移动端页面](system/mobile.md) §1.1、§3；[Android](system/android.md) §10「文字」；[iOS](system/ios.md) §2.1、§2.2。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt`、`apps/mobile/iosApp/Riffet/Features/Sessions/SessionRows.swift`、`Features/Plugins/PluginApprovals.swift`。
+
+## 2026-12-10 · 手机会话列表补回顶栏材质，运行中改为整圈
+
+- **决定**：
+  - Android 会话列表的顶栏与其他页一样用磨砂，只在行滚到顶栏下面时启用；列表在顶端时是同色的实底。
+  - 会话行运行中时，一圈 `fg3` 的开口弧围着整个 Agent 标志转（直径 36，标志 28 外各留 4，不占布局），描边 2；弧在每一圈里从中间伸长到 72% 再缩回 12%，不是一段定长的弧；任务状态角标留在右下角，不再转。Android 与 iPhone 相同（`RiffetBreathingRing`、`TurningArc(breathing:)`）。
+  - iPhone 的转圈改由 Core Animation 在渲染层匀速旋转（`TurningArc`），不再用 SwiftUI 的 `repeatForever`。
+  - iPhone「会话」标签根页的标题改成行内标题，居中，与团队和压栈页一致；不再用 `.inlineLarge` 的左对齐大字号。会话页顶栏的标题不变，仍靠左。
+- **原因**：用户 2026-12-10 说会话列表的顶栏没有材质，并要求运行状态从角标改成围着整个图标的环。2026-12-05 去掉磨砂，是因为静止时模糊越过顶栏下沿，把筛选胶囊糊成一条灰影；模拟器上这条灰影仍在，只在滚动后启用材质可以两全。角标里的小弧太小，一屏几个运行中的会话很难一眼看出。iPhone 的转圈每次行被重绘时都被重新计时，看起来先快后慢；录屏逐帧确认改后匀速，约 1.05 秒一圈。整圈的第一版用 1.25 的描边、定长的弧，用户看了说像一个固定的圆、太细，改成 2 并让弧伸缩。iPhone 只有「会话」标签根页是左对齐的大标题，与旁边几页的居中标题不一致，用户觉得突兀。
+- **否决**：静止时也用磨砂（灰影）；用任务状态环替代 Agent 标志（2026-12-05 已否决，失去「谁在做」）；把大标题调小但仍靠左（与其他页仍不一致）。
+- **替代**：2026-12-05「手机会话列表：页签改名「会话」……」中「顶栏是实底的页面色，内容滚到下面时直接被盖住，不模糊」与「会话运行中时外圈断开成弧并旋转；不属于任务的会话运行中时角标是小圆环」；2026-12-08「iOS 顶栏用系统背景与滚动边缘效果，标签根页标题放进顶栏一行……」里会话列表用 `.inlineLarge` 的部分。
+- **范围**：Android 的 Riffet 风格与 iPhone 的会话列表、会话行的长按面板；iPhone 所有用 `TurningArc` 的转圈。
+- **规则**：[Android](system/android.md) §10「会话列表」「会话行」；[iOS](system/ios.md) §2.1、§2.2。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt`、`apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift`、`apps/mobile/iosApp/Riffet/Design/TurningArc.swift`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/Progress.kt`、`apps/mobile/iosApp/Riffet/Features/Sessions/SessionHomeView.swift`。
+
+## 2026-12-10 · 手机转录恢复工具分类行
+
+- **决定**：iPhone 的「已处理」展开后，连续的工具调用先是一行分类计数（「Run 5 · Read 1」，`+N −N` 上色，箭头在文字后），点开后工具行挂在它下面，缩进一个图标列，左侧一条竖线，与 Android 的 `ToolRun` 同一结构；默认展开规则同 Android（后面没有别的内容、或其中有展开的调用时展开），读者的选择按服务器与会话记住。图标列从 20 加宽到 24，动词后用半个字宽的空格。Android 的分类行与工具行最小高从 36 收到 32。
+- **原因**：用户 2026-12-10 要求把「Run 5 下面一批工具调用」加回 iPhone 并与 Android 对齐。一轮调用十几行直接平铺在「已处理」下，看不出这一轮做了几类事；分类行先给出概览，再按需展开。iPhone 的图标到文字约 7、动词到对象约 4，用户觉得太挤；Android 分类下的行步长 36 太松。
+- **否决**：保留 2026-12-09 的两层平铺；用等宽定宽的动词列拉开动词与对象（2026-12-09 已否决，`Read`、`Run` 后空一截）。
+- **替代**：2026-12-09「手机会话转录：一套纵向节奏，工具调用两层……」中「没有「Search 2 · Read 1」这一级分类，也没有左侧竖线和缩进」与否决里的左侧竖线；其余（正文、详情、动效）不变。
+- **范围**：iPhone、Android。
+- **规则**：[移动端页面](system/mobile.md) §9.1「转录」。代码见 `apps/mobile/iosApp/Riffet/Features/Conversation/ConversationRenderPlan.swift`、`apps/mobile/iosApp/Riffet/Features/Conversation/ConversationTool.swift`，`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelineTokens.kt`。
