@@ -517,6 +517,29 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 期次 | 内容 | 状态 |
 |---|---|---|
 | P1 | 模型与旧字段解码、迁移校验、分桶与两个列表查询、清除列表级放行过滤 | 已落地 |
-| P2 | 会话状态机的纯内核 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`），I1–I7 属性测试，删除 §12.4 的三条边 | 未做 |
+| P2 | 按 Run 推进的纯内核（§12.7，已落地，尚未接入写入路径）；写入点改为发事件；会话级 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`）；I1–I7 属性测试；删除 §12.4 的三条边 | 进行中 |
 | P3 | 持久化模型本身，删除旧字段（契约升大版本，四端与插件 API 同一次升级），时间线与控制快照共用一份投递状态投影，历史行一次性迁移 | 未做 |
 | P4 | TUI Surface Kit 的输入框几何原语，四个后端 × 五类画面的 tmux 与 riffet-mux 读数一致性门禁 | 未做 |
+
+### 12.7 按 Run 推进的内核
+
+`apps/server/src/store/run-machine.ts#advance(lifecycle, event)` 给出一条 Run 在一个事件之后的生命周期，事件在当前状态不适用时返回 `undefined`。它不读时钟也不读存储，能产生的每条边都能从代码里读出来。事件是封闭的 `RunEvent`：
+
+| 组 | 事件 |
+|---|---|
+| 队列 | `held_for_stop`、`follows_stop`、`hold_lifted`、`unblocked` |
+| 送入 | `taken`、`step`、`refused`、`returned`、`fenced`、`submitted`、`command_settled`、`receipt`、`unconfirmed`、`released` |
+| 未运行即出队 | `withdrawn`、`replaced_by_steer`、`not_sent`、`rejected` |
+| steer 与它转成的消息 | `fell_back`、`started_own_turn`、`steer_unproven`、`target_ended`、`target_stopped` |
+| 回合 | `turn_bound`、`continued`、`busy`、`first_output`、`ended`、`guessed`、`reopened`、`stopped`、`stop_unconfirmed`、`runtime_lost` |
+
+`run-machine.test.ts` 从「刚被接受」出发，在每一步从当前适用的事件里随机选一个，检查：产生的边都在 §12.2 的迁移表里；收到回执的输入一直是已收到，回执指向的消息不变（I2）；放行的输入不再运行或被看管（I3）；写入后不回队列，唯一例外是驱动证明从未收下的 steer（I4）；用户停止之后结局不变（I5）；只有写入过的输入才有回合。
+
+事件集合对照过现有代码在全套调度测试里实际走过的 157 种边：生产路径上的边都能由一到两个事件得到，只在下面几处有意不同，都是 §12.4 第一条缺口的修正：
+
+- 回合的结局（完成、失败、取消）本身就是输入的回执：还没等到回声的输入在结局到达时记为已收到（`receipt.via = 'outcome'`），不再记成「已放行、未确认」。只有推断出来的结局（空闲收敛等）证明不了输入被收下，那时才放行并保持未确认。
+- 回合在回声之前被重新打开时，输入保持已收到，不退回等回声。
+- 停止未确认的回合不会被 `reopened` 重新打开，只能被确认的停止、真实结局或用户放行结束。这也是 §12.4 那个属性测试反例的处理方式：停止在途时到达的换 ID 续跑只改绑回合，结局由停止自己的结果决定。
+- 放行之后才到的回执一律标 `late`，包括被停止放行的输入。
+
+内核现在只被自己的测试调用。接入方式是把 `Store.transitionNativeRun` 的写入点按触发来源分组改成发事件，由存储层调用 `advance` 并写回；旧字段在 P3 之前仍是对外的投影。P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客户端还在按旧字段显示它，改为送达即关闭放在 P3。
