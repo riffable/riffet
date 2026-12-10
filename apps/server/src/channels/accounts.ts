@@ -345,7 +345,10 @@ export class ChannelAccounts {
     const runtime = this.state.runtimes.get(id);
     const provider = this.state.provider(stored.kind);
     const connected = runtime?.status.state === 'connected';
-    const lastEventAt = runtime?.status.lastEventAt;
+    // The runtime's reading is empty again after a restart. A chat is stored when its first message
+    // arrives and touched by each one after, so a bot that has chats has received messages.
+    const lastEventAt = runtime?.status.lastEventAt ?? this.state.bindings.chats()
+      .filter(chat => chat.account === id).map(chat => chat.updatedAt).sort().at(-1);
     const manual = (stored.source ?? 'manual') === 'manual';
     const needsManualStep = Boolean(provider?.meta?.hints?.manualSetupStep) && manual && connected && !lastEventAt;
     return {
