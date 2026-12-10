@@ -39,7 +39,6 @@ import riffet.contracts.AgentIds
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMention
 import riffet.contracts.NativeBackendId
-import riffet.contracts.NativeDeliveryState
 import riffet.i18n.L10n
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeSlashCatalog
@@ -70,6 +69,7 @@ import riffet.cache.ListCache
 import riffet.cache.TimelineCache
 import riffet.cache.platformSyncWindow
 import riffet.core.StoredSubagent
+import riffet.core.standing
 import riffet.core.TimelineItem
 import riffet.shared.AppLog
 import riffet.shared.SessionUpdate
@@ -1315,8 +1315,8 @@ internal fun log(message: String) = AppLog.log("store", message)
 internal fun shortId(id: String?): String = id?.takeLast(8) ?: "-"
 
 internal fun describeRun(run: Run): String {
-    val native = run.native
-    return "${shortId(run.id)}:${run.state}/${native?.delivery}/${native?.stage} msg=${native?.nativeMessageId != null}"
+    val standing = run.standing()
+    return "${shortId(run.id)}:${standing?.status ?: run.state}/${standing?.input}"
 }
 
 /** How long the device copy must sit still before the search index catches up with it. */

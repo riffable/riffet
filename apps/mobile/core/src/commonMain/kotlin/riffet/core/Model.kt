@@ -2,7 +2,6 @@ package riffet.core
 
 import riffet.contracts.NativeActivity
 import riffet.contracts.NativeActivityKind
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeJob
 import riffet.contracts.Run
 import riffet.contracts.RunState
@@ -390,7 +389,7 @@ fun timelineTurnKeys(timeline: List<TimelineItem>): List<String> {
         val run = (item as? TimelineItem.User)?.run ?: continue
         val native = run.native ?: continue
         val turn = native.nativeTurnId ?: item.event.nativeTurnId ?: continue
-        val owner = native.ownerRunId ?: run.id.takeIf { native.intent != "steer" }
+        val owner = native.ownerRunId ?: run.id.takeIf { !run.isSteer() }
         if (owner != null) ownerByNativeTurn[turn] = owner
     }
     val keyByRun = mutableMapOf<String, String>()
@@ -445,43 +444,23 @@ data class TimelineTurnAnalysis(
 
 /** "已核对" dismisses an uncertain send; it does not cancel the CLI. A receipt proves it arrived. */
 private fun hasAcknowledgedReceipt(item: TimelineItem): Boolean {
-    if (item !is TimelineItem.User || item.run?.state != RunState.CANCELLED) return false
-    val native = item.run.native ?: return false
-    return native.stage == "acknowledged" && native.delivery == NativeDeliveryState.CANCELLED
-        && native.nativeMessageId != null && native.nativeMessageId in nativeSourceIds(item.event)
+    if (item !is TimelineItem.User || item.run?.isReleasedWithReceipt() != true) return false
+    val nativeMessageId = item.run.native?.nativeMessageId ?: return false
+    return nativeMessageId in nativeSourceIds(item.event)
 }
 
 private fun isPendingUser(item: TimelineItem): Boolean {
     if (item !is TimelineItem.User) return false
     if (hasAcknowledgedReceipt(item)) return false
     val run = item.run ?: return false
-    val delivery = run.native?.delivery
-    return run.state == RunState.CANCELLED
-        || delivery == NativeDeliveryState.QUEUED
-        || delivery == NativeDeliveryState.PREPARING
-        || delivery == NativeDeliveryState.CANCELLED
-        || (run.state == RunState.QUEUED && run.native == null)
+    return run.isPendingPrompt()
 }
 
-private fun isDispatchedUserRun(run: Run?): Boolean {
-    if (run == null) return false
-    val delivery = run.native?.delivery
-    if (delivery == NativeDeliveryState.QUEUED
-        || delivery == NativeDeliveryState.PREPARING
-        || delivery == NativeDeliveryState.CANCELLED
-        || delivery == NativeDeliveryState.FAILED
-        || delivery == NativeDeliveryState.UNCERTAIN
-    ) return false
-    return run.state == RunState.RUNNING || (run.state == RunState.QUEUED && (
-        delivery == NativeDeliveryState.DISPATCHING
-            || delivery == NativeDeliveryState.INPUT_SENT
-            || delivery == NativeDeliveryState.OBSERVED
-        ))
-}
+private fun isDispatchedUserRun(run: Run?): Boolean = run != null && run.isDispatched()
 
 /** A completed Run can still have native output committed after its completion was observed. */
 private fun outputFollowsCompletedRun(item: TimelineItem, run: Run): Boolean {
-    if (run.state != RunState.COMPLETED) return false
+    if (!run.isCompleted()) return false
     val completedAt = run.native?.timings?.get("completedAt")
         ?.takeIf { it.isFinite() }
         ?.toLong()
@@ -566,16 +545,14 @@ fun analyzeTimelineTurns(timeline: List<TimelineItem>, sessionRunning: Boolean, 
         if (latestUser is TimelineItem.User && (!latestUserIsPending || (
                 latestOutputIndex > latestUserIndex
                     && turnKeys[latestOutputIndex] == turnKeys[latestUserIndex]
-                    && latestUser.run?.state == RunState.QUEUED
-                    && latestUser.run.native?.delivery != NativeDeliveryState.CANCELLED
-                    && latestUser.run.native?.delivery != NativeDeliveryState.FAILED
+                    && latestUser.run?.isQueuedState() == true
                 ))
         ) {
             if (latestUser.run == null) {
                 activeTurns.add(turnKeys[latestUserIndex])
             } else if (latestOutputIndex > latestUserIndex
                 && turnKeys[latestOutputIndex] == turnKeys[latestUserIndex]
-                && (latestUser.run.state == RunState.QUEUED
+                && (latestUser.run.isQueuedState()
                     || hasAcknowledgedReceipt(latestUser)
                     || outputFollowsCompletedRun(timeline[latestOutputIndex], latestUser.run))
             ) {

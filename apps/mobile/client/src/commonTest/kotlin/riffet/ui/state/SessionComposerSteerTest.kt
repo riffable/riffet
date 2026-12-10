@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import riffet.contracts.*
+import riffet.core.canRetry
 import riffet.shared.*
 import riffet.ui.composer.*
 import kotlin.test.*
@@ -24,7 +25,7 @@ class SessionComposerSteerTest {
     private val stopCatalog = """{"backendId":"codex","label":"Codex","available":true,"capabilities":{"backendId":"codex","label":"Codex","interactionTransport":"protocol","supportsResume":true,"supportsInterrupt":true,"supportsHistory":true,"supportsModelSelection":false,"supportsModeSelection":false,"supportsPermissionSelection":false,"supportsTargetedStop":true,"supportsRecovery":true}}"""
     private fun session(id: String = "s") = Session(id = id, projectId = "p", kind = SessionKind.NATIVE, title = "test", tags = emptyList(), state = SessionState.RUNNING, mode = "agent", configRevision = 22, nativeSessionId = "original-session", createdAt = stamp, updatedAt = stamp)
     private fun accepted(id: String, failed: Boolean = false) = Run(id = id, commandId = id, sessionId = "s", prompt = "adjust", state = if (failed) RunState.FAILED else RunState.RUNNING,
-        native = NativeRunDetails(input = NativeRunInput("adjust", emptyList(), emptyList()), config = NativeRunConfig(mode = "agent"), fingerprint = "f", delivery = if (failed) NativeDeliveryState.FAILED else NativeDeliveryState.INPUT_SENT, attempt = 1, configRevision = 0, intent = "steer", nativeSessionId = target.nativeSessionId, nativeTurnId = target.turnId), createdAt = stamp, updatedAt = stamp)
+        native = NativeRunDetails(input = NativeRunInput("adjust", emptyList(), emptyList()), config = NativeRunConfig(mode = "agent"), fingerprint = "f", standing = standingOfStatus(if (failed) RunStatus.TASK_FAILED else RunStatus.AWAITING_RECEIPT, steer = true), delivery = if (failed) NativeDeliveryState.FAILED else NativeDeliveryState.INPUT_SENT, attempt = 1, configRevision = 0, intent = "steer", nativeSessionId = target.nativeSessionId, nativeTurnId = target.turnId), createdAt = stamp, updatedAt = stamp)
 
     @Test fun `a terminal-bound writer is live only while it has a terminal that is not offline`() {
         val session = session().copy(terminalId = "terminal")
@@ -137,13 +138,13 @@ class SessionComposerSteerTest {
 
     @Test fun `stop during send targets only the starting main command on its owner server`() = runTest {
         val queued = accepted("queued").let { it.copy(state = RunState.QUEUED,
-            native = it.native!!.copy(intent = null, delivery = NativeDeliveryState.PREPARING)) }
+            native = it.native!!.copy(standing = standingOfStatus(RunStatus.SENDING), intent = null, delivery = NativeDeliveryState.PREPARING)) }
         val starting = accepted("starting").let { it.copy(state = RunState.QUEUED,
-            native = it.native!!.copy(intent = null, delivery = NativeDeliveryState.QUEUED,
+            native = it.native!!.copy(standing = standingOfStatus(RunStatus.SUBMITTING), intent = null, delivery = NativeDeliveryState.QUEUED,
                 stage = HTTP_PENDING, nativeTurnId = null)) }
         val control = stopControl().copy(activeTurn = null, inbox = listOf(
             InboxEntry("queued", "queued", "message", "queued", "preparing", queued.native!!.input,
-                createdAt = stamp, updatedAt = stamp, actions = emptyList()),
+                createdAt = stamp, updatedAt = stamp, actions = emptyList(), standing = standingOfStatus(RunStatus.SENDING)),
         ))
         val core = openCore(session(), listOf(accepted("steer"), queued, starting))
         val client = HttpClient(MockEngine { request ->
@@ -319,12 +320,12 @@ class SessionComposerSteerTest {
             when {
                 request.method == HttpMethod.Get -> {
                     assertEquals(command, request.url.parameters["commandId"])
-                    val runs = if (acceptedNow) listOf(accepted(command).copy(native = accepted(command).native!!.copy(delivery = NativeDeliveryState.OBSERVED))) else emptyList()
+                    val runs = if (acceptedNow) listOf(accepted(command).copy(native = accepted(command).native!!.copy(standing = standingOfStatus(RunStatus.RECEIVED, steer = true), delivery = NativeDeliveryState.OBSERVED))) else emptyList()
                     respond(RiffetJson.instance.encodeToString(runs), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
                 request.url.encodedPath.endsWith("/check") -> {
                     checks++
-                    val run = accepted(command).copy(native = accepted(command).native!!.copy(delivery = NativeDeliveryState.OBSERVED))
+                    val run = accepted(command).copy(native = accepted(command).native!!.copy(standing = standingOfStatus(RunStatus.RECEIVED, steer = true), delivery = NativeDeliveryState.OBSERVED))
                     respond(RiffetJson.instance.encodeToString(NativeRunRecovery(run, false, emptyList())), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 }
                 else -> { posts++; error("response lost") }
@@ -343,7 +344,7 @@ class SessionComposerSteerTest {
             acceptedNow = true
             assertNotNull(composer.checkRun(unknown))
             assertTrue(outbox.entries("s").isEmpty())
-            assertEquals(NativeDeliveryState.OBSERVED, core.value.runs.single().native?.delivery)
+            assertEquals(RunStatus.RECEIVED, core.value.runs.single().native?.standing?.status)
             assertEquals(1, posts)
             assertEquals(1, checks)
         } finally { client.close() }
@@ -448,7 +449,7 @@ class SessionComposerSteerTest {
             if (requests.size == 1) respond("""{"error":{"code":"NATIVE_STOP_UNCONFIRMED","message":"still stopping"}}""", HttpStatusCode.Conflict, headersOf(HttpHeaders.ContentType, "application/json"))
             else {
                 val command = RiffetJson.instance.parseToJsonElement(requests.last().second).jsonObject.getValue("commandId").jsonPrimitive.content
-                val run = accepted(command).copy(native = accepted(command).native!!.copy(intent = null))
+                val run = accepted(command).copy(native = accepted(command).native!!.copy(intent = null, standing = standingOfStatus(RunStatus.RUNNING)))
                 respond(RiffetJson.instance.encodeToString(run), HttpStatusCode.Accepted, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }) { installRiffetClient() }
@@ -458,7 +459,8 @@ class SessionComposerSteerTest {
             assertTrue(composer.send("replacement", emptyList(), emptyList(), true))
             val entry = outbox.entries("s").single()
             assertEquals("original-session", assertNotNull(entry.body.stop).nativeSessionId)
-            assertEquals(HTTP_UNKNOWN, core.value.runs.single().native?.stage)
+            assertEquals(RunStatus.UNCONFIRMED, core.value.runs.single().native?.standing?.status)
+            assertTrue(core.value.runs.single().canRetry())
             assertFalse(canRestoreUnsentMessage(core.value.runs.single()))
             core.update { it.copy(selected = session().copy(nativeSessionId = "later-session", configRevision = 100)) }
             assertTrue(composer.retryRun(core.value.runs.single()))
@@ -514,7 +516,7 @@ class SessionComposerSteerTest {
         val client = HttpClient(MockEngine { request ->
             val command = RiffetJson.instance.parseToJsonElement((request.body as TextContent).text).jsonObject["commandId"]!!.jsonPrimitive.content
             val rejected = accepted(command, failed = true)
-            respond(RiffetJson.instance.encodeToString(rejected.copy(error = "target ended before write", native = rejected.native!!.copy(stage = "steer_rejected"))),
+            respond(RiffetJson.instance.encodeToString(rejected.copy(error = "target ended before write", native = rejected.native!!.copy(stage = "steer_rejected", standing = standingOfStatus(RunStatus.SEND_FAILED, steer = true, actions = listOf(RunAction.RESTORE))))),
                 HttpStatusCode.Accepted, headersOf(HttpHeaders.ContentType, "application/json"))
         }) { installRiffetClient() }
         try {
@@ -555,7 +557,7 @@ class SessionComposerSteerTest {
         assertEquals("old guidance", saved.body.text)
         val restoredRuns = composer.withLocalOutbox(emptyList())
         assertEquals(RunState.FAILED, restoredRuns.single().state)
-        assertEquals(OUTBOX_FAILURE, restoredRuns.single().native?.stage)
+        assertEquals(RunStatus.SEND_FAILED, restoredRuns.single().native?.standing?.status)
         assertFalse(composer.retryRun(restoredRuns.single()))
         assertEquals(2, posts.size, "an explicitly rejected entry cannot be posted again")
         val draft = composer.takeBackQueued(restoredRuns.single())!!
@@ -656,7 +658,7 @@ class SessionComposerSteerTest {
             respond(RiffetJson.instance.encodeToString(accepted(command)), HttpStatusCode.Accepted, headersOf(HttpHeaders.ContentType, "application/json"))
         }) { installRiffetClient() }
         val api = RiffetApi(client, "http://localhost")
-        val source = accepted("source").copy(state = RunState.QUEUED, native = accepted("source").native!!.copy(intent = null, delivery = NativeDeliveryState.QUEUED, input = NativeRunInput("original queued text", listOf("file-a"), listOf(NativeRunContextReference("src/a.kt", 7)))))
+        val source = accepted("source").copy(state = RunState.QUEUED, native = accepted("source").native!!.copy(standing = standingOfStatus(RunStatus.QUEUED), intent = null, delivery = NativeDeliveryState.QUEUED, input = NativeRunInput("original queued text", listOf("file-a"), listOf(NativeRunContextReference("src/a.kt", 7)))))
         val core = openCore(session(), listOf(source))
         val outbox = NativeSendOutbox(InMemoryOutboxStore())
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
@@ -685,7 +687,7 @@ class SessionComposerSteerTest {
     }
 
     @Test fun `recovering a rejected queued conversion must cancel its still queued source first`() = runTest {
-        val source = accepted("source").copy(state = RunState.QUEUED, native = accepted("source").native!!.copy(intent = null, delivery = NativeDeliveryState.QUEUED,
+        val source = accepted("source").copy(state = RunState.QUEUED, native = accepted("source").native!!.copy(standing = standingOfStatus(RunStatus.QUEUED), intent = null, delivery = NativeDeliveryState.QUEUED,
             input = NativeRunInput("original queued text", emptyList(), listOf(NativeRunContextReference("src/a.kt", 7)))))
         val requests = mutableListOf<String>()
         var cancelFails = true
@@ -695,7 +697,7 @@ class SessionComposerSteerTest {
             when {
                 path.endsWith("/steer") -> respond("""{"error":{"code":"STEER_TARGET_CHANGED","message":"turn ended"}}""", HttpStatusCode.Conflict, headersOf(HttpHeaders.ContentType, "application/json"))
                 path.endsWith("/cancel") && cancelFails -> respond("""{"error":{"code":"CANCEL_FAILED","message":"cannot cancel"}}""", HttpStatusCode.Conflict, headersOf(HttpHeaders.ContentType, "application/json"))
-                path.endsWith("/cancel") -> respond(RiffetJson.instance.encodeToString(source.copy(state = RunState.CANCELLED, native = source.native!!.copy(delivery = NativeDeliveryState.CANCELLED))), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                path.endsWith("/cancel") -> respond(RiffetJson.instance.encodeToString(source.copy(state = RunState.CANCELLED, native = source.native!!.copy(standing = standingOfStatus(RunStatus.CANCELLED), delivery = NativeDeliveryState.CANCELLED))), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                 else -> respond(RiffetJson.instance.encodeToString(listOf(source)), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }) { installRiffetClient() }

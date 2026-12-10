@@ -173,6 +173,8 @@ class ContractFixtureTest {
         ".native.slashCommand",
         ".native.previousTurnIds",
         ".native.inputEntry",
+        // The run machine's lifecycle: the phone reads the `standing` the server computes from it, never the lifecycle.
+        ".native.lifecycle",
         // Web opts into streamed stops. The phone still uses the synchronous stop API.
         ".control.stops",
         ".control.terminalBinding",
@@ -182,7 +184,7 @@ class ContractFixtureTest {
      * Enums that decode an unknown spelling to `UNKNOWN` and encode that as an empty wire value, by design
      * (the metrics enums, see `RunMetrics`); the unknown-enum fixture cannot round-trip them as strings.
      */
-    private val UNKNOWN_COLLAPSING_ENUMS = listOf(".metrics.tokens", ".metrics.window")
+    private val UNKNOWN_COLLAPSING_ENUMS = listOf(".metrics.tokens", ".metrics.window", ".standing.status", ".standing.input", ".standing.actions")
 
     /** Frames and timeline rows whose unknown enum spellings decode to typed `UNKNOWN` values and are not written back verbatim. */
     private val UNKNOWN_BY_TYPE = setOf("SyncFrame", "TimelineRow", "TimelinePage", "TimelineChanges")

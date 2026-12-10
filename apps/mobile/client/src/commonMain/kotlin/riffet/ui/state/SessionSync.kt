@@ -38,7 +38,6 @@ import riffet.cache.TimelineSnapshot
 import riffet.contracts.NativeActivity
 import riffet.i18n.L10n
 import riffet.contracts.NativeContext
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeHistoryState
 import riffet.contracts.Run
 import riffet.contracts.RunMetrics
@@ -59,6 +58,9 @@ import riffet.contracts.RiffetJson
 import riffet.core.PENDING_ROW_POS
 import riffet.core.StoredSubagent
 import riffet.core.SubagentTranscript
+import riffet.core.isActive
+import riffet.core.isSteer
+import riffet.core.isWithdrawn
 import riffet.core.TimelineItem
 import riffet.core.pendingUserItem
 import riffet.core.rowRun
@@ -972,17 +974,7 @@ private class MainLane(val sessionId: String, window: SyncWindow) {
             row.event.runId?.let(failedRunIds::add)
             row.event.nativeTurnId?.let(failedTurnIds::add)
         }
-        fun failureShown(run: Run?): Boolean {
-            if (run == null || (run.state != RunState.FAILED && run.native?.delivery != NativeDeliveryState.FAILED)) return false
-            if (run.native?.delivery == NativeDeliveryState.UNCERTAIN || run.native?.stage == "turn_outcome_unknown" || run.native?.stage == "acknowledged") return false
-            if (run.id in failedRunIds) return true
-            val native = run.native ?: return false
-            if (native.delivery != NativeDeliveryState.FAILED) return false
-            val received = native.nativeMessageId != null || native.timings?.get("observedAt") != null ||
-                native.timings?.get("providerAcceptedAt") != null || native.stage == "provider_failed"
-            // A steer can share a turn with its owner while its own delivery fails independently.
-            return received && native.nativeTurnId != null && native.nativeTurnId in failedTurnIds
-        }
+        fun failureShown(run: Run?): Boolean = failureShown(run, failedRunIds, failedTurnIds)
         val timeline = ArrayList<TimelineItem>(window.size + 2)
         val cached = HashMap<String, CachedItem>(window.size)
         val covered = HashSet<String>()
@@ -1032,7 +1024,7 @@ private class MainLane(val sessionId: String, window: SyncWindow) {
             if (receiptKey !in handoffGenerations) handoffGenerations[receiptKey] = generation
         }
         for (run in runs) {
-            if (run.native?.fingerprint == "client-pending" && run.native?.intent != "steer") {
+            if (run.native?.fingerprint == "client-pending" && !run.isSteer()) {
                 val key = userRowKey(run)
                 if (key !in handoffGenerations) handoffGenerations[key] = generation
             }
@@ -1058,11 +1050,11 @@ private class MainLane(val sessionId: String, window: SyncWindow) {
                 }
                 if (entry.value == null && generation != null) entry.setValue(generation)
                 if (run.native?.fingerprint == "client-pending") continue
-                if (run.native?.intent == "steer" || run.state == RunState.CANCELLED) {
+                if (run.isSteer() || run.isWithdrawn()) {
                     iterator.remove()
                     continue
                 }
-                val terminal = run.settled() || (run.state == RunState.INTERRUPTED && run.native?.delivery != NativeDeliveryState.UNCERTAIN)
+                val terminal = run.isHandoffTerminal()
                 if (!terminal) continue
                 val superseded = entry.value != null && generation != null && entry.value != generation
                 val runAt = instantMillis(run.createdAt)
@@ -1374,19 +1366,10 @@ internal class RowWindow(private val cap: SyncWindow) {
 /** A row's size as the wire carries it: what the window's byte cap counts. */
 private fun rowBytes(row: TimelineRow): Int = RiffetJson.instance.encodeToString(TimelineRow.serializer(), row).length
 
-/** A user's send that the timeline shows before the server has a row for it: in flight, not settled or dropped. */
-private fun needsLocalRow(run: Run): Boolean {
-    val native = run.native
-    if (native?.delivery == NativeDeliveryState.CANCELLED || native?.nativeMessageId != null) return false
-    // A locally rejected send has no server row; its recovery action stays on the message.
-    if (run.settled()) return run.state == RunState.FAILED && native?.fingerprint == "client-pending"
-    return run.state == RunState.QUEUED || run.state == RunState.RUNNING ||
-        (native?.delivery == NativeDeliveryState.UNCERTAIN && native.queueReleasedAt == null)
-}
 
 /** Server positions order the page. A provisional send can only choose a gap between those rows. */
 private fun localRowIndex(run: Run, page: List<TimelineItem>, window: RowWindow, awaitingHandoff: Boolean = false): Int? {
-    val queued = run.native?.intent != "steer" && (run.state == RunState.QUEUED || run.state == RunState.RUNNING || (awaitingHandoff && run.native?.fingerprint != "client-pending"))
+    val queued = !run.isSteer() && (run.isActive() || (awaitingHandoff && run.native?.fingerprint != "client-pending"))
     if (queued && window.hasAfter) return null
     val at = instantMillis(run.createdAt) ?: return page.size.takeUnless { window.hasAfter }
     // In-flight prompts wait behind the current turn, including output written after they were sent.

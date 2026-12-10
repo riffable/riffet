@@ -441,6 +441,78 @@ data class NativeRunDetails(
     val inputReleaseProofRequired: Boolean? = null,
     val queueReleasedAt: String? = null,
     val diagnostic: NativeRunDiagnostic? = null,
+    /** What the client shows for this run, computed by the server (`run-standing.ts`); null on a run this client made up. */
+    val standing: RunStanding? = null,
+)
+
+/** Where a native run stands (`RunStatus`). A status a newer server adds decodes to [UNKNOWN]. */
+@Serializable(with = RunStatusSerializer::class)
+enum class RunStatus(val wire: String) {
+    /** Client-local only: this client's own copy before the server answered. */
+    SUBMITTING("submitting"),
+    QUEUED("queued"),
+    SENDING("sending"),
+    RESUMING("resuming"),
+    WAITING_BOUNDARY("waiting_boundary"),
+    AWAITING_RECEIPT("awaiting_receipt"),
+    RECEIVED("received"),
+    RUNNING("running"),
+    COMPLETED("completed"),
+    UNCONFIRMED("unconfirmed"),
+    OUTCOME_UNKNOWN("outcome_unknown"),
+    TASK_FAILED("task_failed"),
+    SEND_FAILED("send_failed"),
+    STOPPED("stopped"),
+    CANCELLED("cancelled"),
+    UNKNOWN(""),
+}
+
+/** `RunAction`: what the user may do with a run that depends on the run alone. `RETRY` is client-local only. */
+@Serializable(with = RunActionSerializer::class)
+enum class RunAction(val wire: String) {
+    CHECK("check"),
+    RESTORE("restore"),
+    CANCEL("cancel"),
+    RETRY("retry"),
+    UNKNOWN(""),
+}
+
+/**
+ * `RunInput`: how far the input got. A value a newer server adds decodes to [UNKNOWN], which readers treat as
+ * [UNWRITTEN] (no receipt, not written): the one reading that never claims the CLI has the input.
+ */
+@Serializable(with = RunInputSerializer::class)
+enum class RunInput(val wire: String) {
+    UNWRITTEN("unwritten"),
+    WRITTEN("written"),
+    RECEIVED("received"),
+    UNKNOWN(""),
+}
+
+/** `RunStanding`, as the server computed it from the run's lifecycle. Clients read it; they do not infer it. */
+@Serializable
+data class RunStanding(
+    val status: RunStatus,
+    /** `message` or `steer`. */
+    val kind: String = "message",
+    val input: RunInput = RunInput.UNKNOWN,
+    /** It was a steer first and goes on as a message. */
+    val sentOn: Boolean? = null,
+    /** It still holds the conversation. */
+    val occupying: Boolean,
+    val actions: List<RunAction> = emptyList(),
+)
+
+internal object RunStatusSerializer : LenientEnumSerializer<RunStatus>(
+    "RunStatus", RunStatus.entries, RunStatus.UNKNOWN, { it.wire },
+)
+
+internal object RunInputSerializer : LenientEnumSerializer<RunInput>(
+    "RunInput", RunInput.entries, RunInput.UNKNOWN, { it.wire },
+)
+
+internal object RunActionSerializer : LenientEnumSerializer<RunAction>(
+    "RunAction", RunAction.entries, RunAction.UNKNOWN, { it.wire },
 )
 
 @Serializable

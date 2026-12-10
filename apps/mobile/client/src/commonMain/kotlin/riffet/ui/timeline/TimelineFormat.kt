@@ -5,9 +5,16 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.Run
-import riffet.contracts.RunState
+import riffet.contracts.RunStatus
+import riffet.core.hasInputReceipt
+import riffet.core.isCancelled
+import riffet.core.isFailed
+import riffet.core.isFailedRun
+import riffet.core.isSteer
+import riffet.core.isUncertain
+import riffet.core.standing
+import riffet.core.steerFellBack
 import riffet.i18n.L10n
 import riffet.i18n.localizedError
 
@@ -224,12 +231,9 @@ fun formatDurationMs(millis: Long): String = formatElapsed(millis / 1_000L)
  */
 
 fun steerFallbackLabel(run: Run): String? {
-    val native = run.native ?: return null
-    if (native.intent == "steer" || (native.stage != "steer_fallback" && native.timings?.get("fallbackAt") == null)) return null
-    return when (native.delivery) {
-        NativeDeliveryState.UNCERTAIN, NativeDeliveryState.FAILED, NativeDeliveryState.CANCELLED -> null
-        else -> L10n.uiText("delivery.steer.fallback")
-    }
+    val status = run.standing()?.status ?: return null
+    if (!run.steerFellBack()) return null
+    return if (status.isUncertain || status.isFailed || status.isCancelled) null else L10n.uiText("delivery.steer.fallback")
 }
 
 /** Message progress is silent after receipt; execution uncertainty never becomes a failed send. */
@@ -241,38 +245,23 @@ fun deliveryLabel(run: Run?, stopShown: Boolean = true): String? =
     deliveryLabel(run, stopShown, hasTurnOutput = false)
 
 fun deliveryLabel(run: Run?, stopShown: Boolean, hasTurnOutput: Boolean): String? {
-    val native = run?.native ?: return null
+    val status = run?.standing()?.status ?: return null
     val recovery = riffet.ui.state.messageRecovery(run)
     if (recovery.needsCheck) return L10n.uiText(if (recovery.taskOutcomeUnknown) "delivery.resultUnknown" else "delivery.unconfirmed")
-    val isSteer = native.intent == "steer"
-    val received = (!isSteer && (hasTurnOutput || run.state == RunState.RUNNING))
-        || native.nativeMessageId != null
-        || native.timings?.get("observedAt") != null
-        || native.timings?.get("providerAcceptedAt") != null
-        || native.delivery == NativeDeliveryState.OBSERVED
-        || native.stage == "provider_failed"
-        || native.stage == "turn_outcome_unknown"
     steerFallbackLabel(run)?.let { return it }
-    return when (native.delivery) {
-        NativeDeliveryState.QUEUED -> if (received) null else L10n.uiText("delivery.sending")
-        NativeDeliveryState.PREPARING -> when {
-            received -> null
-            isSteer && native.stage == "steer_waiting_boundary" -> L10n.uiText("delivery.steer.waitingBoundary")
-            else -> L10n.uiText("delivery.sending")
-        }
-        NativeDeliveryState.DISPATCHING -> if (received) null else L10n.uiText("delivery.sending")
-        NativeDeliveryState.INPUT_SENT -> when {
-            isSteer && native.stage == "steer_confirmation" ->
-                if (native.nativeMessageId != null || native.timings?.get("observedAt") != null) null else L10n.uiText("delivery.steer.waitingReceipt")
-            received || run.state == RunState.COMPLETED -> null
-            else -> L10n.uiText("delivery.sending")
-        }
-        NativeDeliveryState.OBSERVED -> if (native.intent == "steer") L10n.uiText("delivery.steer.sent") else null
-        NativeDeliveryState.UNCERTAIN -> L10n.uiText("delivery.unconfirmed")
-        NativeDeliveryState.FAILED -> L10n.uiText(if (native.nativeMessageId != null || native.stage == "provider_failed") "delivery.sentTurnFailed" else "delivery.sendFailed")
-        NativeDeliveryState.CANCELLED -> if (native.nativeMessageId != null || run.state == RunState.INTERRUPTED) {
-            if (stopShown) L10n.uiText("delivery.stopped") else null
-        } else L10n.uiText("delivery.cancelled")
+    // Silent once the CLI has it: a turn's output or the receipt of the input says so.
+    val received = (!run.isSteer() && hasTurnOutput) || run.hasInputReceipt()
+    return when (status) {
+        RunStatus.SUBMITTING, RunStatus.QUEUED, RunStatus.SENDING, RunStatus.RESUMING -> if (received) null else L10n.uiText("delivery.sending")
+        RunStatus.WAITING_BOUNDARY -> if (received) null else L10n.uiText("delivery.steer.waitingBoundary")
+        RunStatus.AWAITING_RECEIPT -> if (run.isSteer()) L10n.uiText("delivery.steer.waitingReceipt") else if (received) null else L10n.uiText("delivery.sending")
+        RunStatus.RECEIVED -> if (run.isSteer()) L10n.uiText("delivery.steer.sent") else null
+        RunStatus.RUNNING, RunStatus.COMPLETED, RunStatus.UNKNOWN -> null
+        RunStatus.UNCONFIRMED, RunStatus.OUTCOME_UNKNOWN -> L10n.uiText("delivery.unconfirmed")
+        RunStatus.TASK_FAILED -> L10n.uiText("delivery.sentTurnFailed")
+        RunStatus.SEND_FAILED -> L10n.uiText("delivery.sendFailed")
+        RunStatus.STOPPED -> if (stopShown) L10n.uiText("delivery.stopped") else null
+        RunStatus.CANCELLED -> L10n.uiText("delivery.cancelled")
     }
 }
 
@@ -283,7 +272,7 @@ fun stoppedLabel(): String = L10n.uiText("delivery.stopped")
 fun deliveryErrorDetails(run: Run?): String? {
     val native = run?.native ?: return null
     val diagnostic = native.diagnostic
-    if (diagnostic == null && native.delivery != NativeDeliveryState.FAILED) return null
+    if (diagnostic == null && !run.isFailedRun()) return null
     return listOfNotNull(
         run.localizedError()?.takeIf { it.isNotBlank() },
         diagnostic?.let { listOfNotNull(it.code, it.stage).joinToString(" / ").takeIf { it.isNotBlank() }?.let { code -> "$code: ${it.message}" } ?: it.message },

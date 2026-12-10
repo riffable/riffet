@@ -132,7 +132,7 @@ import riffet_mobile.shared.generated.resources.*
 import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import riffet.contracts.Attachment
-import riffet.contracts.NativeDeliveryState
+import riffet.core.canRetry
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.Run
 import riffet.contracts.Session
@@ -379,7 +379,7 @@ fun Composer(
         }
     }
 
-    val awaitingSubmission = uncertain.any { it.native?.stage == "http_unknown" }
+    val awaitingSubmission = uncertain.any { it.canRetry() }
 
     val dictation = rememberComposerDictation(store)
     val noDictation = remember { MutableStateFlow(DictationState()) }

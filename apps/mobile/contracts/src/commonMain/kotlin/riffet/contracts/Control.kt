@@ -30,6 +30,8 @@ data class InboxEntry(
     val diagnostic: NativeRunDiagnostic? = null,
     /** Actions the server allows. A client does not invent a second set. */
     val actions: List<String>,
+    /** The same standing the run of this entry carries. */
+    val standing: RunStanding,
 )
 
 @Serializable

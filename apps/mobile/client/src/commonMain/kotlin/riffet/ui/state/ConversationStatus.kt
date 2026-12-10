@@ -2,7 +2,6 @@ package riffet.ui.state
 
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionTransport
 import riffet.contracts.NativeStatus
@@ -10,6 +9,7 @@ import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
 import riffet.contracts.Session
 import riffet.contracts.SessionState
+import riffet.core.isInFlight
 import riffet.i18n.L10n
 
 /** Why the open conversation is not connected, as `connectionNoticeState` in `nativeHistoryLoad.ts` names it. */
@@ -74,7 +74,7 @@ fun conversationStatus(
     val live = nativeConversationLive(session, status, requiresLiveTerminal)
     val archived = session.archivedAt != null
     val syncing = !archived && (status == null || connection == RiffetConnectionState.Connecting || connection == RiffetConnectionState.Idle)
-    val preparing = runs.any { it.native?.delivery in PREPARING_DELIVERIES }
+    val preparing = runs.any { it.isInFlight() }
     val starting = reopening || phase == NativeStatusPhase.STARTING ||
         (!live && session.state == SessionState.STARTING) || (!live && preparing)
     val recognizedInteraction = interaction?.actions?.isNotEmpty() == true
@@ -119,11 +119,3 @@ fun conversationStatus(
         badge = badge,
     )
 }
-
-/** A run the server accepted but has not handed to the CLI yet. */
-private val PREPARING_DELIVERIES = setOf(
-    NativeDeliveryState.QUEUED,
-    NativeDeliveryState.PREPARING,
-    NativeDeliveryState.DISPATCHING,
-    NativeDeliveryState.INPUT_SENT,
-)

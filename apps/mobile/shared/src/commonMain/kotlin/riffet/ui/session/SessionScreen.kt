@@ -101,7 +101,7 @@ import riffet.contracts.SessionState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import riffet.contracts.RunState
+import riffet.core.isTurnRunning
 import riffet.shared.restartSession
 import riffet.shared.startSession
 import riffet.ui.state.conversationStatus
@@ -398,7 +398,7 @@ fun SessionScreen(
     val writeBlocked = detailWriteBlocked(api, detail, current)
     // A metadata write in flight disables the setting rows and spins where their chevron goes.
     val writeBusy = detail?.actionBusy == true
-    val running = remember(runs) { runs.lastOrNull { it.state == RunState.RUNNING } }
+    val running = remember(runs) { runs.lastOrNull { it.isTurnRunning() } }
 
     // The turn navigator and the transcript share one scroll state and one projection: the
     // presenter's grouping is laid out here and handed to `Timeline`.

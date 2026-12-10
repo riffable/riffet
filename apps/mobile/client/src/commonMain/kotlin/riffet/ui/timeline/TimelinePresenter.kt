@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.NativeActivitySummary
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeJob
 import riffet.contracts.NativeJobStatus
 import riffet.contracts.NativeRunDiagnostic
@@ -30,6 +29,8 @@ import riffet.contracts.TurnOutlineV3
 import riffet.i18n.L10n
 import riffet.i18n.localizedError
 import riffet.core.StoredSubagent
+import riffet.core.isProblem
+import riffet.core.isSteer
 import riffet.core.SubagentEntry
 import riffet.core.SubagentState
 import riffet.core.SessionOutput
@@ -182,7 +183,7 @@ class TimelinePresenter(
      */
 
     private val metrics = combine(store.runs, store.liveMetrics) { runs, live ->
-        runs.filter { it.native?.intent != "steer" }.mapNotNull { run -> run.native?.metrics?.let { run.id to it } }.toMap() + live
+        runs.filter { !it.isSteer() }.mapNotNull { run -> run.native?.metrics?.let { run.id to it } }.toMap() + live
     }
 
     private class Live(val byRun: Map<String, RunMetrics>, val outputRate: OutputRate?, val activeTurnId: String?, val activity: NativeActivitySummary?)
@@ -312,8 +313,6 @@ internal class TranscriptRefresh(private val collectJobs: Boolean = false) {
     }
 }
 
-private val problemRuns = setOf(RunState.FAILED, RunState.INTERRUPTED, RunState.CANCELLED)
-private val problemDeliveries = setOf(NativeDeliveryState.FAILED, NativeDeliveryState.CANCELLED, NativeDeliveryState.UNCERTAIN)
 private val problemStatuses = setOf("failed", "error", "stopping", "stopped", "interrupted", "cancelled", "outcome_unknown")
 private val problemEvents = setOf("run_failed", "run_interrupted", "run_cancelled")
 private val decisionTools = setOf("question", "plan", "approval", "permission")
@@ -322,9 +321,8 @@ private val problemChildTurns = setOf(
 )
 
 private data class PromptRefresh(
-    val state: RunState,
-    val delivery: NativeDeliveryState?,
-    val stage: String?,
+    /** A native run's standing; the state of one that is not. */
+    val standing: Any,
     val error: String?,
     val diagnostic: NativeRunDiagnostic?,
     val failureShown: Boolean,
@@ -338,10 +336,10 @@ private fun criticalRowValue(item: TimelineItem): Any? = when (item) {
         val run = item.run
         val native = run?.native
         if (run == null) Unit else {
-            val problem = run.state in problemRuns || native?.delivery in problemDeliveries || native?.stage == "turn_outcome_unknown"
+            val problem = run.isProblem()
             // A receipt can gain details after its failure has already been drawn.
             PromptRefresh(
-                run.state, native?.delivery, native?.stage, run.localizedError().takeIf { problem },
+                native?.standing ?: run.state, run.localizedError().takeIf { problem },
                 native?.diagnostic?.takeIf { problem }, item.failureShown,
             )
         }

@@ -21,6 +21,18 @@ import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SessionState
 import riffet.core.StoredSubagent
+import riffet.core.canRetry
+import riffet.core.holdsUnconfirmed
+import riffet.core.isBeingDelivered
+import riffet.core.isDelivered
+import riffet.core.isOutputActive
+import riffet.core.isQueuedState
+import riffet.core.isSettled
+import riffet.core.isSteer
+import riffet.core.isSubmitting
+import riffet.core.isUncertain
+import riffet.core.isWaiting
+import riffet.core.standing
 import riffet.core.TimelineItem
 import riffet.core.timelineTurnKeys
 import riffet.ui.composer.OutboxEntry
@@ -148,16 +160,7 @@ internal data class StoreState(
         if (connectionFailed) return false
         val preBusyPhase = phase == null || phase == NativeStatusPhase.STARTING || phase == NativeStatusPhase.OFFLINE
         val runObservedActive = runs.any { run ->
-            run.native?.queueReleasedAt == null && (
-                run.state == RunState.RUNNING || (
-                    run.state == RunState.QUEUED && (
-                        run.native?.delivery == NativeDeliveryState.OBSERVED
-                            || run.native?.nativeMessageId != null
-                            || run.native?.timings?.get("observedAt") != null
-                            || run.native?.timings?.get("providerAcceptedAt") != null
-                        )
-                    )
-                ) && run.native?.timings?.get("busyAt") == null && (preBusyPhase || phase == NativeStatusPhase.IDLE)
+            run.isDelivered() && run.native?.timings?.get("busyAt") == null && (preBusyPhase || phase == NativeStatusPhase.IDLE)
         }
         if (runObservedActive) return true
         val latestUserIndex = timeline.indexOfLast { it is TimelineItem.User }
@@ -165,15 +168,13 @@ internal data class StoreState(
         val latestUser = timeline.getOrNull(latestUserIndex) as? TimelineItem.User
         val latestOutput = timeline.getOrNull(latestOutputIndex)
         val latestUserRun = latestUser?.run
-        val delivery = latestUserRun?.native?.delivery
         // Turn keys as the timeline groups them (`timelineTurnKeys`), the same comparison `Model.kt` makes.
         val sameTurn = latestUser != null && latestOutput != null
             && timelineTurnKeys(timeline).let { keys -> keys[latestOutputIndex] == keys[latestUserIndex] }
         val turnOutputActive = latestOutputIndex > latestUserIndex && sameTurn && latestUserRun != null
-            && (latestUserRun.state == RunState.RUNNING || latestUserRun.state == RunState.QUEUED)
-            && delivery != NativeDeliveryState.QUEUED && delivery != NativeDeliveryState.CANCELLED && delivery != NativeDeliveryState.FAILED && delivery != NativeDeliveryState.UNCERTAIN
+            && latestUserRun.isOutputActive()
             && latestUserRun.native?.timings?.get("busyAt") == null
-            && (preBusyPhase || latestUserRun.state == RunState.QUEUED || phase == NativeStatusPhase.IDLE)
+            && (preBusyPhase || latestUserRun.isQueuedState() || phase == NativeStatusPhase.IDLE)
         return turnOutputActive
     }
 
@@ -185,7 +186,7 @@ internal data class StoreState(
         get() {
             val queue = status?.queue ?: return unconfirmed
             if (queue.held?.reason == NativeQueueHoldReason.UNCONFIRMED) return unconfirmed
-            val local = unconfirmed.filter { it.native?.stage == HTTP_UNKNOWN }
+            val local = unconfirmed.filter { it.canRetry() }
             return if (local.size == unconfirmed.size) unconfirmed else local
         }
 
@@ -222,7 +223,7 @@ internal data class StoreState(
         if (working && queue == null) return waiting
         // [runs] is oldest first, inline receipts included: the first one held is the one the server
         // starts next. None while an earlier send is still on its way into the CLI.
-        val starting = runs.any { sendPhase(it) == SendPhase.STARTING || (it.native?.delivery == NativeDeliveryState.INPUT_SENT && (it.state == RunState.QUEUED || it.state == RunState.RUNNING)) }
+        val starting = runs.any { it.isBeingDelivered() }
         val next = if (starting) null else runs.firstOrNull { inQueue(it) }
         val placed = waiting.filter { messagePlace(it, working, next = it === next, queue = queue) == MessagePlace.DOCK }
         return if (placed.size == waiting.size) waiting else placed
@@ -243,7 +244,7 @@ internal data class StoreState(
         if (snapshot.activeTurn == null && snapshot.held == null) return queued
         val pending = waiting.filter { run ->
             val native = run.native
-            native?.fingerprint == "client-pending" && native.stage == HTTP_PENDING && native.intent != "steer" &&
+            native?.fingerprint == "client-pending" && run.isSubmitting() && !run.isSteer() &&
                 run.id !in claimed && run.commandId !in claimed
         }
         return if (pending.isEmpty()) queued else queued + pending
@@ -270,10 +271,12 @@ internal data class StoreState(
             error = entry.error,
             errorRef = entry.errorRef,
             native = NativeRunDetails(
+                standing = entry.standing,
                 input = entry.prompt,
                 contextSnapshots = entry.contextSnapshots,
                 config = NativeRunConfig(model = selected?.model, mode = mode, approval = selected?.approval),
                 fingerprint = "control-inbox",
+                // older fields: removed with the contract fields
                 delivery = when (entry.status) {
                     "preparing" -> NativeDeliveryState.PREPARING
                     "sending" -> NativeDeliveryState.DISPATCHING
@@ -346,7 +349,7 @@ internal data class StoreState(
         val runs = sorted.map { it.run }
         // Everything that goes to the dock while the session works; [queued] narrows it when idle.
         val waiting = sorted.filter { !it.inline && messagePlace(it.run, sessionWorking = true) == MessagePlace.DOCK }.map { it.run }
-        val unconfirmed = runs.filter { it.native?.delivery == NativeDeliveryState.UNCERTAIN && it.native?.queueReleasedAt == null }
+        val unconfirmed = runs.filter { it.holdsUnconfirmed() }
         return copy(
             deliveries = table,
             createdReceipts = if (receipts == createdReceipts) createdReceipts else receipts,
@@ -394,8 +397,10 @@ internal data class StoreState(
         if (sourceRunId == null) return this
         return mapRuns { run ->
             val native = run.native
-            if (run.id == sourceRunId && native?.delivery == NativeDeliveryState.QUEUED) run.copy(
-                state = RunState.CANCELLED, native = native.copy(delivery = NativeDeliveryState.CANCELLED, stage = "steer_replaced"),
+            if (run.id == sourceRunId && native != null && run.isWaiting()) run.copy(
+                // older fields: removed with the contract fields
+                state = RunState.CANCELLED,
+                native = native.copy(standing = replacedStanding(run.isSteer()), delivery = NativeDeliveryState.CANCELLED, stage = "steer_replaced"),
             ) else run
         }
     }
@@ -418,9 +423,9 @@ internal data class StoreState(
 internal data class Delivery(val run: Run, val inline: Boolean = false) {
     val phase: DeliveryPhase
         get() = when {
-            run.native?.stage == OUTBOX_FAILURE -> DeliveryPhase.REJECTED
-            run.native?.stage == HTTP_UNKNOWN || run.native?.delivery == NativeDeliveryState.UNCERTAIN -> DeliveryPhase.UNCERTAIN
-            run.native?.stage == HTTP_PENDING -> DeliveryPhase.PENDING
+            run.isRejectedLocally() -> DeliveryPhase.REJECTED
+            run.canRetry() || run.standing()?.status?.isUncertain == true -> DeliveryPhase.UNCERTAIN
+            run.isSubmitting() -> DeliveryPhase.PENDING
             else -> DeliveryPhase.ACCEPTED
         }
 }
@@ -430,8 +435,7 @@ internal enum class DeliveryPhase { PENDING, UNCERTAIN, REJECTED, ACCEPTED }
 
 internal fun Run.key(): String = commandId.ifBlank { id }
 
-internal fun Run.settled(): Boolean =
-    native?.delivery == NativeDeliveryState.OBSERVED || state == RunState.COMPLETED || state == RunState.FAILED || state == RunState.CANCELLED
+internal fun Run.settled(): Boolean = isSettled()
 
 /**
  * The single writer of [StoreState]. `MutableStateFlow.update` is a compare-and-set loop, so every

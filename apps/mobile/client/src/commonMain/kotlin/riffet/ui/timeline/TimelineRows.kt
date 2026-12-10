@@ -2,14 +2,16 @@ package riffet.ui.timeline
 
 import kotlinx.serialization.json.JsonObject
 import riffet.contracts.NativeActivityKind
-import riffet.contracts.RunState
 import riffet.core.AssistantPhase
 import riffet.core.ReasoningChannel
 import riffet.core.StatusTone
 import riffet.core.TimelineItem
 import riffet.core.TimelineItemKind
+import riffet.core.TurnEnd
 import riffet.core.analyzeTimelineTurns
+import riffet.core.isSteer
 import riffet.core.kind
+import riffet.core.turnEnd
 import riffet.core.timelineItemTime
 import riffet.core.toolKind
 import riffet.core.toolView
@@ -205,14 +207,12 @@ fun buildTimelineGrouping(
         } else if (item.kind != TimelineItemKind.ACTIVITY && item.kind != TimelineItemKind.TASK_NOTIFICATION) {
             finalAnswerIndexByTurn.remove(turnKeys[index])
         }
-        if (item is TimelineItem.User && item.run?.native?.intent == "steer") lastSteerIndexByTurn[turnKeys[index]] = index
-        if (item is TimelineItem.User && item.run?.native?.intent != "steer") {
-            if (item.run?.native?.stage == "turn_outcome_unknown") {
-                outcomeUnknownTurns.add(turnKeys[index])
-            } else if (item.run?.state == RunState.INTERRUPTED ||
-                (item.run?.state == RunState.CANCELLED && item.run?.native?.stage != "acknowledged")) {
-                interruptedTurns.add(turnKeys[index])
-            }
+        val run = (item as? TimelineItem.User)?.run
+        if (item is TimelineItem.User && run?.isSteer() == true) lastSteerIndexByTurn[turnKeys[index]] = index
+        when (run?.turnEnd()) {
+            TurnEnd.OUTCOME_UNKNOWN -> outcomeUnknownTurns.add(turnKeys[index])
+            TurnEnd.INTERRUPTED -> interruptedTurns.add(turnKeys[index])
+            null -> Unit
         }
     }
     // A steer or user-facing decision tool (`question` / `plan` review) shares its execution turn

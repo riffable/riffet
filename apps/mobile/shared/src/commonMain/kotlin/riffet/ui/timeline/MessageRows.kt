@@ -56,8 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import riffet.ui.focus.SelectableText
 import riffet.core.ReasoningChannel
-import riffet.contracts.NativeDeliveryState
 import riffet.core.TimelineItem
+import riffet.core.isInFlight
+import riffet.core.isSteer
 import riffet.core.timelineItemTime
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.state.canRestoreUnsentMessage
@@ -72,8 +73,6 @@ import org.jetbrains.compose.resources.stringResource
  * The web renders narration **inline, at the same size and line height as the answer**,
  * distinguished only by colour (`--fg-2` against `--fg`), and folds raw thinking to one row.
  */
-
-private val IN_FLIGHT = setOf(NativeDeliveryState.QUEUED, NativeDeliveryState.PREPARING, NativeDeliveryState.DISPATCHING, NativeDeliveryState.INPUT_SENT)
 
 /** Plain prompt text with bare web links annotated and optional find highlight overlaid. */
 private fun userMessageText(
@@ -133,7 +132,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
         else if (item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryLabel(item.run, stopShown, hasTurnOutput)
     val deliveryError = if (messageCheckBlockage != null || item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryErrorDetails(item.run)
     // While it is on its way the status says enough; the time returns once it has arrived or settled.
-    val sending = messageCheckBlockage == null && delivery != null && item.run?.let { run -> run.native?.delivery in IN_FLIGHT && !messageRecovery(run).needsCheck } == true
+    val sending = messageCheckBlockage == null && delivery != null && item.run?.let { run -> run.isInFlight() && !messageRecovery(run).needsCheck } == true
     var errorOpen by rememberSaveable(item.key, deliveryError) { mutableStateOf(false) }
     val restore = LocalRestoreNativeRun.current
     val recoverableRun = item.run?.takeIf(::canRestoreUnsentMessage)
@@ -222,7 +221,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                     )
                     Spacer(Modifier.width(4.dp))
                 }
-                if (item.run?.native?.intent == "steer") {
+                if (item.run?.isSteer() == true) {
                     Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
                     Spacer(Modifier.width(4.dp))
                 }

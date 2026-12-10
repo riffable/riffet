@@ -24,7 +24,7 @@ class QueuedDraftRecoveryTest {
     private val queued = Run("run-one", "session-one", "command-one", "fallback", RunState.QUEUED,
         native = NativeRunDetails(
             input = NativeRunInput("original queued text", listOf("attachment-one", "attachment-two"), listOf(NativeRunContextReference("src/login.swift", 17))),
-            config = NativeRunConfig(mode = "agent"), fingerprint = "original", delivery = NativeDeliveryState.QUEUED, attempt = 1, configRevision = 0),
+            config = NativeRunConfig(mode = "agent"), fingerprint = "original", standing = standingOfStatus(RunStatus.QUEUED), delivery = NativeDeliveryState.QUEUED, attempt = 1, configRevision = 0),
         createdAt = "2026-10-15T08:00:00Z", updatedAt = "2026-10-15T08:00:00Z")
     private val session = Session("session-one", "project-one", SessionKind.NATIVE, "Task", tags = emptyList(), state = SessionState.RUNNING,
         mode = "agent", createdAt = "2026-10-15T08:00:00Z", updatedAt = "2026-10-15T08:00:00Z")
@@ -51,7 +51,7 @@ class QueuedDraftRecoveryTest {
         val requests = mutableListOf<String>()
         val http = HttpClient(MockEngine { request ->
             val path = request.url.encodedPath; requests += path
-            val json = if (path.endsWith("/cancel")) RiffetJson.instance.encodeToString(queued.copy(state = RunState.CANCELLED))
+            val json = if (path.endsWith("/cancel")) RiffetJson.instance.encodeToString(queued.copy(state = RunState.CANCELLED, native = queued.native!!.copy(standing = standingOfStatus(RunStatus.CANCELLED))))
             else {
                 val id = if (path.contains("attachment-one")) "attachment-one" else "attachment-two"
                 """{"id":"$id","name":"$id.png","mimeType":"image/png","size":10,"path":"$id.png"}"""
@@ -72,7 +72,7 @@ class QueuedDraftRecoveryTest {
 
     @Test fun aSendStillSubmittingWaitsInTheDockOnlyWhileWorkingAndCannotBeActedOn() = runTest {
         val submitting = queued.copy(id = "command-two", commandId = "command-two",
-            native = queued.native!!.copy(fingerprint = "client-pending", stage = HTTP_PENDING))
+            native = queued.native!!.copy(fingerprint = "client-pending", stage = HTTP_PENDING, standing = standingOfStatus(RunStatus.SUBMITTING, actions = emptyList())))
         val busy = StoreState(sessionId = "session-one", status = NativeStatus(NativeStatusPhase.BUSY))
             .withDeliveries(mapOf("command-two" to Delivery(submitting)))
         assertEquals(listOf(submitting), busy.queued)
@@ -100,7 +100,7 @@ class QueuedDraftRecoveryTest {
     fun aControlSnapshotQueuesOnlyInboxEntriesPlacedThere() {
         val submitting = queued.copy(
             id = "command-two", commandId = "command-two", prompt = "next",
-            native = queued.native!!.copy(fingerprint = "client-pending", stage = HTTP_PENDING),
+            native = queued.native!!.copy(fingerprint = "client-pending", stage = HTTP_PENDING, standing = standingOfStatus(RunStatus.SUBMITTING, actions = emptyList())),
             createdAt = "2026-10-15T08:00:01Z",
         )
         val sending = snapshot(placement = "sending", id = "command-first", commandId = "command-first")
@@ -188,6 +188,7 @@ class QueuedDraftRecoveryTest {
         id = id, commandId = commandId, kind = "message", placement = placement, status = placement,
         prompt = NativeRunInput("hello", emptyList(), emptyList()),
         createdAt = "2026-10-15T08:00:00Z", updatedAt = "2026-10-15T08:00:00Z", actions = actions,
+        standing = standingOfStatus(if (placement == "queued") RunStatus.QUEUED else RunStatus.SENDING),
     )
 
     private fun snapshot(

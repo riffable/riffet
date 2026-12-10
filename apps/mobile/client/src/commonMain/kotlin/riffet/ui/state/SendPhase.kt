@@ -1,9 +1,19 @@
 package riffet.ui.state
 
-import riffet.contracts.NativeDeliveryState
 import riffet.contracts.NativeQueue
 import riffet.contracts.Run
+import riffet.contracts.RunStatus
 import riffet.contracts.SessionControlSnapshot
+import riffet.core.canCheck
+import riffet.core.canRetry
+import riffet.core.isCancelled
+import riffet.core.isFailed
+import riffet.core.isOutcomeUnknown
+import riffet.core.isSent
+import riffet.core.isStarting
+import riffet.core.isSteer
+import riffet.core.isUncertain
+import riffet.core.standing
 
 /**
  * Where a message sent to the CLI stands, as the client sees it: the web's `delivery.ts`. The places
@@ -19,14 +29,16 @@ import riffet.contracts.SessionControlSnapshot
 enum class SendPhase { SUBMITTING, QUEUED, STARTING, SENT, UNCERTAIN, FAILED, CANCELLED }
 
 fun sendPhase(run: Run): SendPhase? {
-    val native = run.native ?: return null
-    return when (native.delivery) {
-        NativeDeliveryState.QUEUED -> if (native.stage == HTTP_PENDING) SendPhase.SUBMITTING else SendPhase.QUEUED
-        NativeDeliveryState.PREPARING, NativeDeliveryState.DISPATCHING -> SendPhase.STARTING
-        NativeDeliveryState.INPUT_SENT, NativeDeliveryState.OBSERVED -> SendPhase.SENT
-        NativeDeliveryState.UNCERTAIN -> SendPhase.UNCERTAIN
-        NativeDeliveryState.FAILED -> SendPhase.FAILED
-        NativeDeliveryState.CANCELLED -> SendPhase.CANCELLED
+    val status = run.standing()?.status ?: return null
+    return when {
+        status == RunStatus.SUBMITTING -> SendPhase.SUBMITTING
+        status == RunStatus.QUEUED -> SendPhase.QUEUED
+        status.isStarting -> SendPhase.STARTING
+        status.isSent -> SendPhase.SENT
+        status.isUncertain -> SendPhase.UNCERTAIN
+        status.isFailed -> SendPhase.FAILED
+        status.isCancelled -> SendPhase.CANCELLED
+        else -> null
     }
 }
 
@@ -37,7 +49,7 @@ fun sendPhase(run: Run): SendPhase? {
  */
 fun inQueue(run: Run, control: SessionControlSnapshot? = null): Boolean =
     if (control != null) control.inbox.any { it.placement == "queued" && (it.id == run.id || it.commandId == run.commandId) }
-    else run.native?.intent != "steer" && sendPhase(run) == SendPhase.QUEUED
+    else !run.isSteer() && sendPhase(run) == SendPhase.QUEUED
 
 enum class MessagePlace { DOCK, TRANSCRIPT }
 
@@ -55,7 +67,7 @@ enum class MessagePlace { DOCK, TRANSCRIPT }
  * names none.
  */
 fun messagePlace(run: Run, sessionWorking: Boolean, next: Boolean = false, queue: NativeQueue? = null): MessagePlace {
-    if (run.native?.intent == "steer") return MessagePlace.TRANSCRIPT
+    if (run.isSteer()) return MessagePlace.TRANSCRIPT
     if (queue != null) {
         return when (sendPhase(run)) {
             SendPhase.QUEUED -> when {
@@ -69,7 +81,7 @@ fun messagePlace(run: Run, sessionWorking: Boolean, next: Boolean = false, queue
         }
     }
     return when (sendPhase(run)) {
-        SendPhase.QUEUED -> if (sessionWorking || !next || run.native?.stage != null) MessagePlace.DOCK else MessagePlace.TRANSCRIPT
+        SendPhase.QUEUED -> if (sessionWorking || !next) MessagePlace.DOCK else MessagePlace.TRANSCRIPT
         SendPhase.SUBMITTING -> if (sessionWorking) MessagePlace.DOCK else MessagePlace.TRANSCRIPT
         else -> MessagePlace.TRANSCRIPT
     }
@@ -79,12 +91,6 @@ fun messagePlace(run: Run, sessionWorking: Boolean, next: Boolean = false, queue
 data class MessageRecovery(val needsCheck: Boolean, val canRetry: Boolean, val taskOutcomeUnknown: Boolean)
 
 fun messageRecovery(run: Run): MessageRecovery {
-    val native = run.native ?: return MessageRecovery(false, false, false)
-    val outcomeUnknown = native.stage == "turn_outcome_unknown"
-    return MessageRecovery(
-        needsCheck = native.delivery == NativeDeliveryState.UNCERTAIN || outcomeUnknown || native.stage == "acknowledged",
-        canRetry = native.delivery == NativeDeliveryState.UNCERTAIN && native.stage == HTTP_UNKNOWN,
-        taskOutcomeUnknown = outcomeUnknown || ((native.delivery == NativeDeliveryState.UNCERTAIN || native.stage == "acknowledged") &&
-            (native.nativeMessageId != null || native.timings?.get("observedAt") != null || native.timings?.get("providerAcceptedAt") != null)),
-    )
+    if (run.native == null) return MessageRecovery(false, false, false)
+    return MessageRecovery(needsCheck = run.canCheck(), canRetry = run.canRetry(), taskOutcomeUnknown = run.isOutcomeUnknown())
 }

@@ -42,6 +42,7 @@ class ControlSnapshotTest {
                     createdAt = "2026-01-01T00:00:00.000Z",
                     updatedAt = "2026-01-01T00:00:00.000Z",
                     actions = emptyList(),
+                    standing = RunStanding(RunStatus.SENDING, "message", RunInput.WRITTEN, occupying = true),
                 ),
             ),
             capabilities = SessionControlCapabilities(canStop = true, canSteer = false, canSendNow = false),

@@ -33,6 +33,14 @@ import riffet.contracts.Run
 import riffet.contracts.RunState
 import riffet.contracts.Session
 import riffet.contracts.TerminalState
+import riffet.core.canRestore
+import riffet.core.canRetry
+import riffet.core.isCancelledRun
+import riffet.core.isFailedRun
+import riffet.core.isQueuedMessage
+import riffet.core.isSteer
+import riffet.core.isSubmitting
+import riffet.core.isWithdrawn
 import riffet.i18n.L10n
 import riffet.i18n.localizedError
 import riffet.shared.AttachmentRef
@@ -70,16 +78,9 @@ import riffet.shared.terminal
 import riffet.shared.uploadAttachment
 
 /** Only a definite pre-delivery rejection may become a new sendable draft. */
-fun canRestoreUnsentSteer(run: Run): Boolean {
-    val native = run.native ?: return false
-    return run.state == RunState.FAILED && native.intent == "steer" && native.delivery == NativeDeliveryState.FAILED &&
-        native.stage in listOf("steer_rejected", OUTBOX_FAILURE) && native.nativeMessageId == null &&
-        native.timings?.get("observedAt") == null && native.timings?.get("providerAcceptedAt") == null
-}
+fun canRestoreUnsentSteer(run: Run): Boolean = run.isSteer() && run.canRestore()
 
-fun canRestoreUnsentMessage(run: Run): Boolean = canRestoreUnsentSteer(run) ||
-    (run.state == RunState.FAILED && run.native?.delivery == NativeDeliveryState.FAILED &&
-        run.native?.stage == OUTBOX_FAILURE && run.native?.nativeMessageId == null)
+fun canRestoreUnsentMessage(run: Run): Boolean = run.canRestore()
 
 /**
  * The write half of [SessionStore]: uploading, sending, queueing, retrying and cancelling, all
@@ -262,7 +263,7 @@ internal class SessionComposer(
                 val held = core.value.runs.firstOrNull { it.id == accepted.id }
                 log("send accepted in ${platformNowMillis() - started}ms ${describeRun(accepted)} (held ${held?.let(::describeRun) ?: "none"})")
                 core.reduce(epoch) { it.settleQueuedSource(entry.sourceRunId).upsertRun(accepted) }
-                if (target != null && accepted.state == RunState.FAILED) {
+                if (target != null && accepted.isFailedRun()) {
                     val rejected = canRestoreUnsentSteer(accepted)
                     if (onStored == null) core.updateSend(epoch) { it.copy(error = accepted.localizedError() ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.steerDeliveredTurnFailed")) }
                     !rejected
@@ -567,7 +568,7 @@ internal class SessionComposer(
             log("cancel answered ${describeRun(updated)}")
             outbox.remove(session.id, run.commandId)
             core.reduce(epoch) { it.upsertRun(updated) }
-            updated.state == RunState.CANCELLED
+            updated.isWithdrawn()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
@@ -583,7 +584,7 @@ internal class SessionComposer(
         if (sendPhase(run) == SendPhase.SUBMITTING) return null
         // Provider failure/cancellation is not a rejected send. Refuse before reading attachments
         // or touching a converted queue entry, even when a stale renderer still offers recovery.
-        if (run.native?.intent == "steer" && !canRestoreUnsentSteer(run)) return null
+        if (run.isSteer() && !canRestoreUnsentSteer(run)) return null
         // Resolve every attachment before cancelling. A partial draft would permanently lose the
         // queued message's files, while a failed read leaves the accepted queue entry intact.
         val attachments = run.native?.input?.attachmentIds.orEmpty().map { id -> api.attachmentMetadata(id) }
@@ -593,7 +594,7 @@ internal class SessionComposer(
                 PromptContextReference(kind = "session", sessionId = reference.sessionId,
                     fromRunId = if (captured != null) run.id else reference.fromRunId, title = captured?.title)
             }
-        if (run.native?.intent != "steer" && canRestoreUnsentMessage(run)) {
+        if (!run.isSteer() && canRestoreUnsentMessage(run)) {
             if (openSessionId() != run.sessionId) return null
             val entry = outbox.find(run.sessionId, run.commandId) ?: return null
             if (entry.failure == null || entry.version != 1) return null
@@ -601,7 +602,7 @@ internal class SessionComposer(
             core.reduce(epoch) { it.removeCommand(run.commandId) }
             return QueuedDraft(run.native?.input?.text ?: run.prompt, attachments, context)
         }
-        if (run.native?.intent == "steer" && run.state == RunState.FAILED) {
+        if (run.isSteer() && run.isFailedRun()) {
             val entry = outbox.find(run.sessionId, run.commandId)
             if (entry != null && entry.failure == null && runCatching { entry.steerInput() }.isSuccess) {
                 core.updateSend(epoch) { it.copy(error = L10n.uiText("composer.error.steerUnconfirmedRestore")) }
@@ -622,8 +623,8 @@ internal class SessionComposer(
                     return null
                 }
                 val source = snapshot.firstOrNull { it.id == sourceRunId }
-                if (source != null && source.native?.delivery != NativeDeliveryState.CANCELLED && source.state != RunState.CANCELLED) {
-                    if (source.state != RunState.QUEUED || source.native?.delivery != NativeDeliveryState.QUEUED || source.native?.intent != null || !cancelRun(source)) {
+                if (source != null && !source.isCancelledRun()) {
+                    if (!source.isQueuedMessage() || !cancelRun(source)) {
                         core.updateSend(epoch) { it.copy(error = L10n.uiText("composer.error.queuedTakeBackFailed")) }
                         return null
                     }
@@ -634,7 +635,7 @@ internal class SessionComposer(
                     try {
                         val updated = api.cancelNativeRun(run.sessionId, sourceRunId)
                         core.update { if (it.sessionId == run.sessionId) it.upsertRun(updated) else it }
-                        if (updated.state != RunState.CANCELLED) {
+                        if (!updated.isWithdrawn()) {
                             core.updateSend(epoch) { it.copy(error = L10n.uiText("composer.error.queuedMaybeRan")) }
                             return null
                         }
@@ -649,7 +650,7 @@ internal class SessionComposer(
                 }
             }
             if (openSessionId() != run.sessionId || core.value.selected?.id != run.sessionId) return null
-            if (run.native?.stage == OUTBOX_FAILURE && outbox.find(run.sessionId, run.commandId)?.version != -1) outbox.remove(run.sessionId, run.commandId)
+            if (run.isRejectedLocally() && outbox.find(run.sessionId, run.commandId)?.version != -1) outbox.remove(run.sessionId, run.commandId)
             return QueuedDraft(run.native?.input?.text ?: run.prompt, attachments, context)
         }
         if (!cancelRun(run)) return null
@@ -672,7 +673,7 @@ internal class SessionComposer(
             val accepted = deliver(session.id, entry)
             outbox.remove(session.id, entry.body.commandId)
             core.reduce(epoch) { it.settleQueuedSource(entry.sourceRunId).upsertRun(accepted) }
-            if (entry.steerTarget != null && accepted.state == RunState.FAILED) {
+            if (entry.steerTarget != null && accepted.isFailedRun()) {
                 val rejected = canRestoreUnsentSteer(accepted)
                 core.updateSend(epoch) { it.copy(error = accepted.error ?: if (rejected) L10n.uiText("composer.error.steerNotSentRestore") else L10n.uiText("composer.error.steerDeliveredTurnFailed")) }
                 !rejected
@@ -702,7 +703,7 @@ internal class SessionComposer(
         outbox.remove(entry.sessionId, entry.body.commandId)
         core.reduce(epoch) { it.settleQueuedSource(entry.sourceRunId) }
         val rejected = canRestoreUnsentSteer(accepted)
-        val failure = if (accepted.state == RunState.FAILED) accepted.localizedError() ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.turnFailed") else null
+        val failure = if (accepted.isFailedRun()) accepted.localizedError() ?: if (rejected) L10n.uiText("composer.error.steerNotSentKept") else L10n.uiText("composer.error.turnFailed") else null
         core.updateSend(epoch) { it.copy(notice = null, error = failure.takeUnless { sourceTransferred }) }
         return !rejected
     }
@@ -794,9 +795,7 @@ internal class SessionComposer(
     }
 
     private fun hasUnknownSubmission(): Boolean =
-        core.value.runs.any { run ->
-            run.native?.delivery == NativeDeliveryState.UNCERTAIN && run.native?.stage == HTTP_UNKNOWN
-        }
+        core.value.runs.any { run -> run.canRetry() }
 
     private suspend fun refreshRunsNow(sessionId: String) {
         val epoch = core.value.epoch
@@ -883,19 +882,18 @@ internal fun StoreState.startingStopRun(): Run? {
     val active = control.activeTurn
     return runs.firstOrNull { run ->
         val native = run.native ?: return@firstOrNull false
-        if (run.sessionId != sessionId || native.intent != null || native.queueReleasedAt != null ||
-            (run.state != RunState.QUEUED && run.state != RunState.RUNNING)) return@firstOrNull false
+        val target = stopWhileStarting(run)
+        if (run.sessionId != sessionId || target == StopWhileStarting.NEVER) return@firstOrNull false
         if (active?.nativeTurnId != null && native.nativeTurnId == active.nativeTurnId) return@firstOrNull false
         val inbox = control.inbox.firstOrNull { it.commandId == run.commandId }
         if (inbox?.placement == "queued") return@firstOrNull false
-        when (native.delivery) {
-            NativeDeliveryState.QUEUED ->
+        when (target) {
+            StopWhileStarting.WHEN_IDLE ->
                 (active == null || active.phase == "starting" && active.nativeTurnId == null) &&
                     status?.phase != NativeStatusPhase.BUSY && status?.phase != NativeStatusPhase.ATTENTION &&
-                    (native.stage == HTTP_PENDING || run.commandId == createdReceipts[run.sessionId]?.commandId || inbox?.placement == "sending")
-            NativeDeliveryState.PREPARING, NativeDeliveryState.DISPATCHING,
-            NativeDeliveryState.INPUT_SENT, NativeDeliveryState.OBSERVED -> true
-            else -> false
+                    (run.isSubmitting() || run.commandId == createdReceipts[run.sessionId]?.commandId || inbox?.placement == "sending")
+            StopWhileStarting.ALWAYS -> true
+            StopWhileStarting.NEVER -> false
         }
     }
 }
@@ -909,16 +907,20 @@ internal const val OUTBOX_FAILURE = "outbox_failure"
 /** The web's `optimisticRun`: a placeholder the transcript can render before the server answers. */
 internal fun optimisticRun(session: Session, entry: OutboxEntry, uncertain: Boolean): Run {
     val body = entry.body
-    val failure = entry.failure ?: if ((entry.version != 1 || entry.steerTarget != null || entry.sourceRunId != null) && runCatching { entry.steerInput() }.isFailure) L10n.uiText("composer.error.steerRecordInvalid") else null
+    val steer = entry.version != 1 || entry.steerTarget != null || entry.sourceRunId != null
+    val failure = entry.failure ?: if (steer && runCatching { entry.steerInput() }.isFailure) L10n.uiText("composer.error.steerRecordInvalid") else null
     return Run(
         id = body.commandId,
         sessionId = session.id,
         commandId = body.commandId,
         prompt = body.text,
+        // older fields: removed with the contract fields
         state = if (failure != null) RunState.FAILED else if (uncertain) RunState.INTERRUPTED else RunState.QUEUED,
         error = failure,
         native = NativeRunDetails(
-            intent = if (entry.version != 1 || entry.steerTarget != null || entry.sourceRunId != null) "steer" else null,
+            standing = if (failure != null) rejectedStanding(steer) else if (uncertain) unansweredStanding(steer) else submittingStanding(steer),
+            // older fields: removed with the contract fields
+            intent = if (steer) "steer" else null,
             sourceRunId = entry.sourceRunId,
             nativeSessionId = entry.steerTarget?.nativeSessionId,
             nativeTurnId = entry.steerTarget?.turnId,
@@ -930,6 +932,7 @@ internal fun optimisticRun(session: Session, entry: OutboxEntry, uncertain: Bool
             ),
             config = NativeRunConfig(model = session.model, mode = session.mode, approval = session.approval),
             fingerprint = "client-pending",
+            // older fields: removed with the contract fields
             delivery = if (failure != null) NativeDeliveryState.FAILED else if (uncertain) NativeDeliveryState.UNCERTAIN else NativeDeliveryState.QUEUED,
             attempt = 0,
             stage = if (failure != null) OUTBOX_FAILURE else if (uncertain) HTTP_UNKNOWN else HTTP_PENDING,

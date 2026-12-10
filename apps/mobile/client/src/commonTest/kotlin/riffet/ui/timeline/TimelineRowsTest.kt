@@ -88,7 +88,7 @@ class TimelineRowsTest {
         val refresh = TranscriptRefresh()
         val native = NativeRunDetails(
             input = NativeRunInput("Build", emptyList(), emptyList()), config = NativeRunConfig(mode = "default"),
-            fingerprint = "build", delivery = NativeDeliveryState.FAILED, attempt = 1, configRevision = 0,
+            fingerprint = "build", standing = riffet.ui.state.standingOfStatus(riffet.contracts.RunStatus.SEND_FAILED), delivery = NativeDeliveryState.FAILED, attempt = 1, configRevision = 0,
         )
         val run = Run(
             id = "turn-1", sessionId = "session-1", commandId = "build", prompt = "Build",
