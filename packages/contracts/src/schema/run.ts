@@ -120,7 +120,7 @@ export const IngressStateSchema = z.discriminatedUnion('kind', [
     kind: z.literal('fenced'), phase: z.enum(['writing', 'awaiting_echo']).meta({ open: true }),
     fencedAt: z.number().optional(), submittedAt: z.number().optional(), providerAcceptedAt: z.number().optional(),
   }),
-  z.object({ kind: z.literal('delivered'), receipt: InputReceiptSchema }),
+  z.object({ kind: z.literal('delivered'), receipt: InputReceiptSchema, releasedAt: z.string().optional() }),
   z.object({ kind: z.literal('unconfirmed_blocking'), cause: UnconfirmedCauseSchema }),
   z.object({ kind: z.literal('unconfirmed_released'), cause: UnconfirmedCauseSchema, releasedAt: z.string(), proof: ReleaseProofSchema }),
   z.object({ kind: z.literal('aborted'), cause: AbortCauseSchema, restorable: z.boolean() }),

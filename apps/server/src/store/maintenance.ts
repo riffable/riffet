@@ -357,9 +357,9 @@ export function recoverInterruptedRuns(port: StorePort): void {
             ? { type: 'refused', at: since, reason: run.native.stage === 'interaction' ? 'interaction' : 'cli_busy' } : { type: 'returned' };
           port.applyRunEvent(run.id, back, { delivery: 'queued' }, { state: 'queued', error: undefined });
         }
-      } else if (agree('store/maintenance.recoverInterruptedRuns.reopenedByOutcome', (delivery === 'dispatching' || delivery === 'input_sent') && run.state === 'running' && run.native.intent !== 'steer',
-        life.ingress.kind === 'fenced' && run.state === 'running' && life.role !== 'steer')) {
-        // An older server parked a turn found running before its echo here; it reads as received, and is recorded so.
+      } else if ((delivery === 'dispatching' || delivery === 'input_sent') && run.state === 'running' && run.native.intent !== 'steer') {
+        // An older server parked a turn found running before its echo here; the lifecycle already reads it as received,
+        // and only its older fields are brought in line (the one-time migration rewrites these rows).
         port.annotateNativeRun(run.id, { delivery: 'observed', stage: 'executing' });
       } else if (agree('store/maintenance.recoverInterruptedRuns.unfenced', delivery === 'dispatching' || delivery === 'input_sent', life.ingress.kind === 'fenced')) {
         const released = steerRun(run, 'store/maintenance.recoverInterruptedRuns.unfencedSteer')

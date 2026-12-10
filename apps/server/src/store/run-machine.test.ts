@@ -125,6 +125,15 @@ describe('run machine', () => {
     // Given up on, it is no longer watched: it holds the conversation until it is confirmed, heard of, or let go, and is not reopened.
     expect(through(...sent, echo, { type: 'stop_abandoned' }, { type: 'reopened' })).toMatchObject({ execution: { kind: 'unresolved', cause: 'stop_unconfirmed' } });
     expect(through(...sent, echo, { type: 'stop_unconfirmed' }, { type: 'stop_abandoned' })).toMatchObject({ execution: { kind: 'unresolved', cause: 'stop_unconfirmed' } });
+    // Nor does a guess end it; only a confirmed stop, the real outcome or the user's release does.
+    expect(through(...sent, echo, { type: 'stop_abandoned' }, { type: 'guessed', by: 'idle', at })).toMatchObject({ execution: { kind: 'unresolved', cause: 'stop_unconfirmed' } });
+    // Let go by the user, it stays let go: its turn's end is still recorded, and nothing runs it again (I3 over several steps).
+    const letGo: RunEvent[] = [...sent, echo, { type: 'stop_abandoned' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'user' }];
+    expect(through(...letGo, { type: 'ended', outcome: 'cancelled', at }, { type: 'reopened' })).toMatchObject({
+      ingress: { kind: 'delivered', releasedAt: '2026-12-10T00:00:00.000Z' }, execution: { kind: 'settled', by: 'provider', outcome: 'cancelled' },
+    });
+    expect(through(...sent, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'user' }, echo,
+      { type: 'ended', outcome: 'cancelled', at }, { type: 'reopened' })).toMatchObject({ execution: { kind: 'settled', by: 'provider', outcome: 'cancelled' } });
     // Refused by a busy CLI, it goes back to the lane it came from.
     expect(walk(accepted('message'), [{ type: 'follows_stop' }, { type: 'taken' }, { type: 'refused', at, reason: 'cli_busy' }]).at(-1)!.state)
       .toEqual({ role: 'message', ingress: { kind: 'queued', lane: 'stop_followup', refused: { since: at, reason: 'cli_busy' } } });

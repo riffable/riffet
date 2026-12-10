@@ -106,8 +106,12 @@ function userSettled(execution: TurnExecution | undefined): boolean {
   return execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by !== 'provider';
 }
 
-/** Released on something other than the turn's own outcome: whatever it started is nobody's to watch or run again. */
+/**
+ * Released on something other than the turn's own outcome, before or after its receipt: whatever it started is
+ * nobody's to watch or run again. Its turn's end may still be recorded.
+ */
 function letGo(ingress: IngressState): boolean {
+  if (ingress.kind === 'delivered') return ingress.receipt.late === true || ingress.releasedAt !== undefined;
   return ingress.kind === 'unconfirmed_released' && ingress.proof !== 'turn_settled';
 }
 
@@ -179,6 +183,8 @@ function guess(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'guesse
   const execution = executionOf(lifecycle);
   const { ingress } = lifecycle;
   if (userSettled(execution) || letGo(ingress)) return undefined;
+  // A stop the server gave up on ends only on a confirmed stop, the turn's real outcome, or the user's release.
+  if (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') return undefined;
   if (execution?.kind === 'settled' && execution.finality === 'authoritative') {
     // T7: the CLI went on with the request under another id; what the provider said of the old one no longer holds.
     if (event.by !== 'continued' || execution.outcome === 'completed') return undefined;
@@ -232,7 +238,7 @@ function release(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rele
   const execution = executionOf(lifecycle);
   // A stop nobody could confirm, let go by the user: the turn may still run, unwatched.
   if (ingress.kind === 'delivered' && (execution?.kind === 'unresolved' || execution?.kind === 'running' && execution.stopUnconfirmed)) {
-    return moved(lifecycle, ingress, { kind: 'settled', finality: 'inferred', outcome: 'unknown', by: 'released', ...bound(execution) });
+    return moved(lifecycle, { ...ingress, releasedAt: event.at }, { kind: 'settled', finality: 'inferred', outcome: 'unknown', by: 'released', ...bound(execution) });
   }
   return undefined;
 }

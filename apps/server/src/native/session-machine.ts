@@ -549,9 +549,10 @@ function reopenableLifecycle(run: Run, by: 'any_end' | 'guess'): boolean {
   const life = lifecycleOf(run);
   if (life?.role !== 'message' || releasedFromQueue(life)) return false;
   const { ingress } = life;
-  if (ingress.kind === 'unconfirmed_released') return ingress.proof === 'turn_settled';
+  if (ingress.kind === 'unconfirmed_released' && ingress.proof !== 'turn_settled') return false;
   if (ingress.kind === 'unconfirmed_blocking') return by === 'any_end' && (ingress.cause === 'runtime_exit' || ingress.cause === 'connection_lost' || ingress.cause === 'server_restart');
-  if (ingress.kind !== 'delivered') return false;
+  // Received, or settled with its turn before any receipt: how that turn ended decides.
+  if (ingress.kind !== 'delivered' && ingress.kind !== 'unconfirmed_released') return false;
   const execution = executionOfLifecycle(life);
   if (execution?.kind === 'unresolved') return by === 'any_end' && execution.cause === 'runtime_lost';
   if (execution?.kind !== 'settled') return false;
@@ -875,6 +876,8 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         const stoppedSteer = currentSteer && agree('native/session-machine.observe.stoppedSteer', current.native.stage === 'steer_stopped',
           (currentLife?.ingress.kind === 'unconfirmed_blocking' || currentLife?.ingress.kind === 'unconfirmed_released') && currentLife.ingress.cause === 'target_stopped');
         const released = queueReleasedRun(current, 'native/session-machine.observe.released');
+        // A stop the server gave up on stays unresolved when the echo comes: the echo names the message, nothing more.
+        const abandoned = abandonedStop(current);
         const session = ledger.getSession(sessionId);
         const linkedSessionId = session.nativeSessionId;
         const expectedSessionId = current.native.nativeSessionId;
@@ -885,13 +888,13 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         const open = currentSteer && !isFinished && !stoppedSteer && !released;
         ledger.apply(current.id, {
           type: 'receipt', via: event.type === 'native_input_receipt' ? 'provider' : 'echo', at, nativeMessageId: event.nativeId, ...(open ? { targetOpen: true as const } : {}),
-        }, isFinished
+        }, isFinished || abandoned
           ? { nativeMessageId: event.nativeId }
           : {
             delivery: stoppedSteer ? 'cancelled' : 'observed', stage: stoppedSteer ? 'interrupted' : 'executing', nativeMessageId: event.nativeId,
             ...(linkedSessionId ? { nativeSessionId: linkedSessionId } : {}),
             timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? at, ...(event.type === 'native_input_receipt' ? { providerAcceptedAt: at } : {}) },
-          }, isFinished ? {} : { state: stoppedSteer || released ? 'interrupted' : 'running', error: undefined });
+          }, isFinished || abandoned ? {} : { state: stoppedSteer || released ? 'interrupted' : 'running', error: undefined });
         const outcome = mem.pendingSteerOutcomes.get(current.id);
         if (outcome) { mem.pendingSteerOutcomes.delete(current.id); observe(c, { type: 'events', events: [outcome] }); }
       }
@@ -927,12 +930,14 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         : message.events.filter(event => event.type === 'user_message_chunk' && event.data.commandId === run.commandId);
       if (!delivery.nativeMessageId && matches.length === 1) {
         const at = c.clock.now();
-        ledger.apply(run.id, { type: 'receipt', via: 'echo', at, nativeMessageId: matches[0]!.nativeId }, {
-          delivery: 'observed', nativeMessageId: matches[0]!.nativeId,
+        const binding = {
+          nativeMessageId: matches[0]!.nativeId,
           ...(matches[0]!.nativeTurnId ? { nativeTurnId: matches[0]!.nativeTurnId } : {}),
           ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
-          stage: 'executing', timings: { ...delivery.timings, observedAt: at },
-        }, { state: released ? 'interrupted' : 'running', error: undefined });
+        };
+        ledger.apply(run.id, { type: 'receipt', via: 'echo', at, nativeMessageId: matches[0]!.nativeId }, abandonedStop(run) ? binding : {
+          delivery: 'observed', ...binding, stage: 'executing', timings: { ...delivery.timings, observedAt: at },
+        }, abandonedStop(run) ? {} : { state: released ? 'interrupted' : 'running', error: undefined });
         replayTurnOutcome(c, ledger.getRun(run.id));
       }
       const updated = ledger.getRun(run.id);
@@ -1064,6 +1069,13 @@ function inputPhase(run: Run): 'writing' | 'awaiting_echo' | 'received' | undefi
   return undefined;
 }
 
+/** Received, and the stop on its turn was given up on: only a confirmed stop, the real outcome or the user ends it. */
+function abandonedStop(run: Run): boolean {
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed';
+}
+
 /** Refused or not sent: the older fields' `failed` delivery with no turn. */
 function neverWent(run: Run): boolean {
   const ingress = lifecycleOf(run)?.ingress;
@@ -1075,7 +1087,7 @@ function sameEnd(settled: Settled | undefined, type: string): boolean {
   if (!settled) return false;
   if (type === 'run_completed') return settled.finality === 'authoritative' && settled.by === 'provider' && settled.outcome === 'completed';
   if (type === 'run_failed') return settled.finality === 'authoritative' && settled.by === 'provider' && settled.outcome === 'failed';
-  return !(settled.finality === 'authoritative' && settled.by === 'provider' && settled.outcome !== 'cancelled')
+  return !(settled.finality === 'authoritative' && (settled.by === 'user_ack' || settled.by === 'provider' && settled.outcome !== 'cancelled'))
     && !(settled.finality === 'inferred' && (settled.by === 'released' || settled.by === 'dropped'));
 }
 

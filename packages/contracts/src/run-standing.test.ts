@@ -61,7 +61,10 @@ describe('standingOf', () => {
     expect(standingOf(message({ kind: 'unconfirmed_blocking', cause: 'no_receipt' })).input).toBe('written');
     expect(standingOf(released('user')).input).toBe('written');
     expect(standingOf(released('stop_confirmed')).input).toBe('written');
-    expect(standingOf(released('turn_settled')).input).toBe('received');
+    // Only the provider's end proves the CLI took it; a guessed one leaves it written.
+    const settledBy = (execution: object): RunLifecycle => ({ role: 'message', ingress: { kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: 'x', proof: 'turn_settled' }, execution }) as RunLifecycle;
+    expect(standingOf(settledBy({ kind: 'settled', finality: 'authoritative', by: 'provider', outcome: 'failed' })).input).toBe('received');
+    expect(standingOf(settledBy({ kind: 'settled', finality: 'inferred', by: 'idle', outcome: 'unknown' })).input).toBe('written');
     expect(standingOf(message({ kind: 'delivered', receipt: echo })).input).toBe('received');
   });
 

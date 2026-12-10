@@ -384,7 +384,8 @@ export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | unde
       return `execution settled(${x.by}:${x.outcome}) -> settled(${y.by}:${y.outcome})`;
     }
   }
-  if (a.kind === 'unconfirmed_released' && a.proof !== 'turn_settled' && (y?.kind === 'running' || y?.kind === 'unresolved') && x?.kind !== y.kind) {
+  const letGo = a.kind === 'unconfirmed_released' && a.proof !== 'turn_settled' || a.kind === 'delivered' && (a.receipt.late === true || a.releasedAt !== undefined);
+  if (letGo && (y?.kind === 'running' || y?.kind === 'unresolved') && x?.kind !== y.kind) {
     return `released input -> execution ${y.kind}`;
   }
   return undefined;

@@ -28,7 +28,8 @@ export type IngressState =
   /** `lane`: the lane it was taken from when not the ordinary one, to return there if the CLI refuses it. */
   | { kind: 'preparing'; step: 'runtime' | 'resuming' | 'awaiting_boundary'; lane?: QueueLane }
   | { kind: 'fenced'; phase: 'writing' | 'awaiting_echo'; fencedAt?: number; submittedAt?: number; providerAcceptedAt?: number }
-  | { kind: 'delivered'; receipt: InputReceipt }
+  /** `releasedAt`: received, and let go by the queue later while how its turn went was not known (a stop nobody confirmed). */
+  | { kind: 'delivered'; receipt: InputReceipt; releasedAt?: string }
   | { kind: 'unconfirmed_blocking'; cause: UnconfirmedCause }
   | { kind: 'unconfirmed_released'; cause: UnconfirmedCause; releasedAt: string; proof: ReleaseProof }
   | { kind: 'aborted'; cause: AbortCause; restorable: boolean };

@@ -375,7 +375,8 @@ export function releasedFromQueue(life: RunLifecycle): boolean {
   // A stop or a turn's outcome that took the input's place settled it without a release.
   if (life.ingress.kind === 'unconfirmed_released') return life.ingress.proof !== 'turn_settled' && life.ingress.proof !== 'stop_confirmed';
   if (life.ingress.kind !== 'delivered') return false;
-  return life.ingress.receipt.late === true || execution?.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released';
+  return life.ingress.receipt.late === true || life.ingress.releasedAt !== undefined
+    || execution?.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released';
 }
 
 /** `native.queueReleasedAt` is set (`releasedFromQueue`). */

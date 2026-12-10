@@ -539,8 +539,9 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 
 - 回合的结局（完成、失败、取消）本身就是输入的回执：还没等到回声的输入在结局到达时记为已收到（`receipt.via = 'outcome'`），不再记成「已放行、未确认」。只有推断出来的结局（空闲收敛等）证明不了输入被收下，那时才放行并保持未确认。
 - 回合在回声之前被重新打开时，输入保持已收到，不退回等回声。
-- 服务端放弃的停止（`unresolved`）不会被 `reopened` 重新打开，只能被确认的停止、真实结局或用户放行结束。停止还在途、尚未有结果时到达的换 ID 续跑不在此列：那时 Run 还没有被记为停止未确认，处理见 §12.4。
+- 服务端放弃的停止（`unresolved`）不会被 `reopened` 重新打开，也不会被推断的结局（`guessed`）结束，只能被确认的停止、真实结局或用户放行结束。停止还在途、尚未有结果时到达的换 ID 续跑不在此列：那时 Run 还没有被记为停止未确认，处理见 §12.4。
 - 队列放行之后才到的回执标 `late`（用户放行、后续回合、会话轮换、运行时结束、旧数据的放行）。被回合结局或确认的停止结算的输入不算放行，之后到的回执不标 `late`，与旧字段（这两种情况都不写 `queueReleasedAt`）一致。
+- 已收到回执的输入被用户放行时（停止没能确认），放行记在 `delivered.releasedAt` 上。之后到的回合结局照样记下，但与 `late` 一样，它不会再被 `reopened`、推断结局或停止带回运行（I3 跨多步成立）。
 
 写入入口是 `Store.applyRunEvent(id, event, nativePatch, runPatch)`（`store/runs.ts`）：调用点说明发生了什么，存储层用 `advance` 得出下一个生命周期，事件不适用时不写入并返回 `undefined`，取代原来按 `delivery` 列表做的比较后写入。P3 之前旧字段仍是对外的投影，所以调用点同时给出旧字段的写法，入口做两件事：
 
@@ -587,7 +588,7 @@ P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客
 |---|---|
 | `status` | 这条 Run 现在的状况，封闭词表：`queued`、`sending`、`resuming`、`waiting_boundary`、`awaiting_receipt`、`received`、`running`、`completed`、`unconfirmed`、`outcome_unknown`、`task_failed`、`send_failed`、`stopped`、`cancelled`。`submitting` 只由客户端用在自己尚未得到应答的副本上 |
 | `kind` | `message` 或 `steer` |
-| `input` | 输入走到哪一步：`unwritten`（CLI 没有它：排队、准备中、撤回、未发出、被拒）、`written`（已写入，没有被收下的消息）、`received`（回显、提供方对调用的确认，或它启动的回合的结局说明它被收下） |
+| `input` | 输入走到哪一步：`unwritten`（CLI 没有它：排队、准备中、撤回、未发出、被拒）、`written`（已写入，没有被收下的消息）、`received`（回显、提供方对调用的确认，或它启动的回合由提供方报告的结局说明它被收下；推断出的结局不算） |
 | `sentOn` | 原本是 steer、转成消息发送 |
 | `occupying` | 仍占着会话（分桶 `active`） |
 | `actions` | 只取决于这条 Run 的动作：`check`（状况为 `unconfirmed` 或 `outcome_unknown`）、`restore`（未写入且可恢复）、`cancel`（还在排队或准备中）。`retry` 只由客户端用在自己的副本上 |

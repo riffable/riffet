@@ -2667,6 +2667,9 @@
                                 "required": [
                                   "via"
                                 ]
+                              },
+                              "releasedAt": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -3099,6 +3102,9 @@
                                 "required": [
                                   "via"
                                 ]
+                              },
+                              "releasedAt": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -4016,6 +4022,9 @@
                                     "required": [
                                       "via"
                                     ]
+                                  },
+                                  "releasedAt": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -4448,6 +4457,9 @@
                                     "required": [
                                       "via"
                                     ]
+                                  },
+                                  "releasedAt": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -6754,6 +6766,9 @@
                                           "required": [
                                             "via"
                                           ]
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -7186,6 +7201,9 @@
                                           "required": [
                                             "via"
                                           ]
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -13926,6 +13944,9 @@
                                           "required": [
                                             "via"
                                           ]
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -14358,6 +14379,9 @@
                                           "required": [
                                             "via"
                                           ]
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -15267,6 +15291,9 @@
                                         "required": [
                                           "via"
                                         ]
+                                      },
+                                      "releasedAt": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -15699,6 +15726,9 @@
                                         "required": [
                                           "via"
                                         ]
+                                      },
+                                      "releasedAt": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [

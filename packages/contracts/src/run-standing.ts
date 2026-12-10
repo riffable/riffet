@@ -94,13 +94,18 @@ function statusOf(lifecycle: RunLifecycle, occupying: boolean): RunStatus {
   }
 }
 
-function inputOf({ ingress }: RunLifecycle): RunInput {
+function inputOf(lifecycle: RunLifecycle): RunInput {
+  const { ingress } = lifecycle;
   switch (ingress.kind) {
     case 'queued': case 'preparing': case 'aborted': return 'unwritten';
     case 'delivered': return 'received';
     case 'fenced': return ingress.providerAcceptedAt !== undefined ? 'received' : 'written';
     case 'unconfirmed_blocking': return 'written';
-    case 'unconfirmed_released': return ingress.proof === 'turn_settled' ? 'received' : 'written';
+    // Only the provider's own end proves the CLI took it; a guessed end leaves it unconfirmed.
+    case 'unconfirmed_released': {
+      const execution = executionOfLifecycle(lifecycle);
+      return ingress.proof === 'turn_settled' && execution?.kind === 'settled' && execution.finality === 'authoritative' ? 'received' : 'written';
+    }
   }
 }
 
