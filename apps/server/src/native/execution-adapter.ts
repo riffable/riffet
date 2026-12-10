@@ -259,7 +259,7 @@ export class ExecutionAdapter {
       const sentAt = now();
       const sent = { terminalId: info.id, terminalEpoch: info.epoch, timings: { ...fence.timings, inputSentAt: sentAt } };
       if (fence.delivery === 'dispatching') this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', ...sent });
-      else if (fence.delivery === 'observed') this.store.transitionNativeRun(runId, ['observed'], sent);
+      else if (fence.delivery === 'observed') this.store.annotateNativeRun(runId, sent);
     } else if (this.native.sendRun) {
       settled = (await this.native.sendRun(session, run, commitFence, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
     } else {
@@ -301,7 +301,7 @@ export class ExecutionAdapter {
         const sentAt = confirmed && typeof observedAt === 'number' ? Math.min(now(), observedAt) : now();
         const timings = { ...current.native?.timings, inputSentAt: sentAt };
         if (delivery === 'dispatching') this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', timings });
-        else this.store.transitionNativeRun(runId, [delivery], { timings });
+        else this.store.annotateNativeRun(runId, { timings });
       }
     }
     // A slash command the CLI answers in its own pane uses a successful PTY submission as its delivery boundary;

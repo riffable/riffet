@@ -142,7 +142,7 @@ Claude 按精确消息身份补录历史指标，补录保留原 run 时间；�
 1. **实时**。host 接口加 `recordUsage(sessionId, runId, record)`，挂在已有的四个上报点上：
    Codex `noteTurnUsage`、Claude `ClaudeStepMeter`、DSH attempt usage、Cursor `CursorTranscriptMeter`。
    只写 settled step（`live: false`），并带上 §2.2 里丢掉的输入/缓存/模型字段。
-2. **终态**。所有 run 状态变更都经 `Store.transitionNativeRun` / `updateRun`，在这里统一 upsert `run_facts`，
+2. **终态**。所有 run 状态变更都经 `Store.applyRunEvent` / `annotateNativeRun` / `updateRun`，在这里统一 upsert `run_facts`，
    不在四个后端各写一份。
 3. **补录**。照搬搜索补录：后台轮转原生会话，调用各 driver 新增的只读 `usageTranscript()`，
    用 `stats_cursor` 里的文件签名跳过没变的 transcript。限流、空闲时跑；读到空也写游标，读失败保留旧签名

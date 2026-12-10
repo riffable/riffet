@@ -101,7 +101,7 @@ describe('Glasspane Phase 2', () => {
       saveRunMetrics: () => undefined,
       emitEvent: (_session: string, event: { nativeId: string; data: { commandId?: string } }) => {
         const run = store.listRuns(session.id).find(run => run.commandId === event.data.commandId);
-        if (run?.native) store.transitionNativeRun(run.id, [run.native.delivery], { delivery: 'observed', nativeMessageId: event.nativeId });
+        if (run?.native) seedNativeRun(store, run.id, [run.native.delivery], { delivery: 'observed', nativeMessageId: event.nativeId });
       },
     } as unknown as NativeBackendHost;
     const profile = { id: 'local', backendId: 'claude' as const, name: 'Local', config: { configDir: dir } };
@@ -179,7 +179,7 @@ describe('Glasspane Phase 2', () => {
       nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: nativeId, offset, inode }),
       timings: { dispatchAt: Date.now() },
     });
-    store.transitionNativeRun(run.id, ['dispatching'], { delivery: 'input_sent' });
+    seedNativeRun(store, run.id, ['dispatching'], { delivery: 'input_sent' });
     const echo = `claude:${nativeId}:after-fence:0`;
     const receipt = vi.fn();
     feed.subscribe(id => id === session.id, batch => {
@@ -231,7 +231,7 @@ describe('Glasspane Phase 2', () => {
     append(next, { type: 'user', sessionId: nextNativeId, uuid: 'clear-row',
       message: { role: 'user', content: '<command-name>/clear</command-name>\n<command-args></command-args>' } });
     const dispatchAt = store.getRun(clear.id).native!.timings!.dispatchAt;
-    store.transitionNativeRun(clear.id, ['dispatching'], { delivery: 'input_sent', timings: { dispatchAt, inputSentAt: Date.now() } }, { state: 'completed' });
+    seedNativeRun(store, clear.id, ['dispatching'], { delivery: 'input_sent', timings: { dispatchAt, inputSentAt: Date.now() } }, { state: 'completed' });
     append(next, human('after-clear', 'repeat'));
     feed.close();
     stats.close();

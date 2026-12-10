@@ -141,7 +141,7 @@ export function steerQueuedNativeRun(port: StorePort, sessionId: string, sourceR
     if (source.sessionId !== sessionId || !source.native) throw new AppError('RUN_NOT_FOUND', 'The queued message does not exist', 404);
     if (source.native.intent || source.state !== 'queued' || source.native.delivery !== 'queued') throw new AppError('RUN_NOT_QUEUED', 'This message has left the queue; refresh and try again', 409);
     const run = acceptNativeRun(port, sessionId, commandId, source.native.input, config, undefined, { target, sourceRunId, ownerRunId }, source.native.contextSnapshots);
-    const cancelled = transitionNativeRun(port, source.id, ['queued'], { delivery: 'cancelled', stage: 'steer_replaced' }, { state: 'cancelled' });
+    const cancelled = applyRunEvent(port, source.id, { type: 'replaced_by_steer' }, { delivery: 'cancelled', stage: 'steer_replaced' }, { state: 'cancelled' });
     if (!cancelled) throw new AppError('RUN_NOT_QUEUED', 'This message has left the queue; refresh and try again', 409);
     return run;
   });
@@ -152,7 +152,7 @@ export function requeueSteer(port: StorePort, id: string, options?: { provenInpu
     const native = port.getRun(id).native;
     if (native?.intent !== 'steer') return undefined;
     if (options && (!native.inputReleaseProofRequired || native.nativeMessageId || native.queueReleasedAt)) return undefined;
-    return transitionNativeRun(port, id, options ? ['uncertain'] : ['queued', 'preparing'], {
+    return applyRunEvent(port, id, { type: options ? 'proven_empty' : 'fell_back' }, {
       intent: undefined, ownerRunId: undefined, diagnostic: undefined,
       ...(!options ? { nativeTurnId: undefined, renderedText: undefined } : {}),
       delivery: 'queued', stage: 'steer_fallback', timings: { ...native.timings, fallbackAt: native.timings?.fallbackAt ?? Date.now() },
@@ -249,7 +249,7 @@ export function listRuns(port: StorePort, sessionId: string): IdentifiedRun[] {
 /** `errorRef` words `error`: a patch that writes the message without naming its ref leaves no ref behind. */
 const withErrorRef = (patch: Partial<Run>): Partial<Run> => 'error' in patch && !('errorRef' in patch) ? { ...patch, errorRef: undefined } : patch;
 
-/** Patches a run's own fields. A native run's lifecycle moves only through `transitionNativeRun`. */
+/** Patches a run's own fields. A native run's lifecycle moves only through `applyRunEvent`. */
 export function updateRun(port: StorePort, id: string, patch: Partial<Run>): IdentifiedRun {
   const current = getRun(port, id);
   const item = port.identified({ ...current, ...withErrorRef(patch), id, updatedAt: now() });
@@ -305,21 +305,21 @@ function patched(port: StorePort, current: IdentifiedRun, native: NativeRunDetai
 }
 
 /**
- * The older entry: a compare-and-set on `delivery` with the fields to write. The lifecycle is read back from those
- * fields, except after a write that moved none of them, which keeps what the machine said.
+ * Writes what a run carries without moving it: an id, a turn binding, a time, a diagnostic. A patch that reads as
+ * another state is refused and reported: states change through `applyRunEvent`.
  */
-export function transitionNativeRun(port: StorePort, id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+export function annotateNativeRun(port: StorePort, id: string, nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
   return port.transaction(() => {
     const current = getRun(port, id);
-    if (!current.native || !expectedDelivery.includes(current.native.delivery)) return undefined;
-    const native = { ...current.native, ...nativePatch };
-    // A send crossing the handoff can first become uncertain after the binding has already moved.
-    if (native.delivery === 'uncertain' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) native.queueReleasedAt = now();
-    const written = patched(port, current, native, runPatch);
+    if (!current.native) return undefined;
+    const written = patched(port, current, { ...current.native, ...nativePatch }, runPatch);
     const before = legacyLifecycleOf(current)!, after = legacyLifecycleOf(written)!;
+    if (shapeOf(before) !== shapeOf(after)) {
+      lifecycleViolations.report(`[dispatch] run ${id} was refused a data patch that reads as a change of state ("${shapeOf(before)}" to "${shapeOf(after)}")`);
+      return undefined;
+    }
     const stored = storedLifecycle(current.native);
-    const run = { ...written, native: withLifecycle(written.native!, stored && shapeOf(before) === shapeOf(after) ? refreshed(stored, after) : after) };
-    if (!legalEdge(port, current, run)) return undefined;
+    const run = { ...written, native: withLifecycle(written.native!, stored ? refreshed(stored, after) : after) };
     commit(port, current, run);
     return run;
   });

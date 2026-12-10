@@ -130,14 +130,14 @@ describe('dispatcher fed by the journal', () => {
       native: { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'chat-1', queueReleasedAt: expect.any(String) } });
     expect(store.getRun(bound.id).native!.queueReleasedAt).toBeUndefined();
     // A failed worker can reach interrupted after its native id was already retired.
-    store.transitionNativeRun(inFlight.id, ['input_sent'], { delivery: 'uncertain' }, { state: 'interrupted' });
+    store.applyRunEvent(inFlight.id, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain' }, { state: 'interrupted' });
     expect(store.getRun(inFlight.id).native!.queueReleasedAt).toEqual(expect.any(String));
     expect(await dispatcher.check(session.id, missed.id)).toMatchObject({ run: released, canContinue: false });
     expect(await dispatcher.continue(session.id, missed.id, [queued.id])).toEqual(released);
     store.recoverInterruptedRuns();
     expect(store.getRun(missed.id).native!.queueReleasedAt).toBe(released.native!.queueReleasedAt);
     expect(sent).not.toHaveBeenCalled();
-    store.transitionNativeRun(bound.id, ['uncertain'], { delivery: 'observed' }, { state: 'completed' });
+    seedNativeRun(store, bound.id, ['uncertain'], { delivery: 'observed' }, { state: 'completed' });
     env.setStatus({ phase: 'idle' });
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(sent.mock.calls[0]?.[0].commandId).toBe(queued.commandId);

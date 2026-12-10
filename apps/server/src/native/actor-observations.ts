@@ -111,7 +111,7 @@ function noteActiveTurn(deps: ActorObservationDeps, sessionId: string, status: N
   for (const run of deps.store.findRunsByNativeTurn(sessionId, target.nativeSessionId, target.turnId)) {
     const native = run.native;
     if (!native || native.timings?.turnNamedAt !== undefined || ['completed', 'failed', 'cancelled'].includes(run.state)) continue;
-    deps.store.transitionNativeRun(run.id, [native.delivery], { timings: { ...native.timings, turnNamedAt: now() } });
+    deps.store.annotateNativeRun(run.id, { timings: { ...native.timings, turnNamedAt: now() } });
   }
 }
 
@@ -240,7 +240,7 @@ function reconcileTurnCorrections(deps: ActorObservationDeps, sessionId: string,
       if (matches && run.error === correction.error) continue;
       if (matches && correction.type === 'run_failed' && correction.error
         && (!run.error || run.error === UNSPECIFIED_NATIVE_RUN_FAILURE)) {
-        deps.store.transitionNativeRun(run.id, ['failed'], {}, { error: redactSensitiveText(correction.error).slice(0, 1000) });
+        deps.store.annotateNativeRun(run.id, {}, { error: redactSensitiveText(correction.error).slice(0, 1000) });
         continue;
       }
       // A turn the CLI dropped unrecorded is settled as unknown; the driver's later word about it corrects that too.
@@ -361,7 +361,7 @@ function continueTurn(deps: ActorObservationDeps, sessionId: string, event: Nati
     const previousTurnIds = [...(native.previousTurnIds ?? []).filter(id => id !== previous && id !== turnId), previous].slice(-TURN_CHAIN_MEMORY);
     const patch = { nativeTurnId: turnId, previousTurnIds };
     if (stopped || !reopenable(run, ['provider_cancelled', 'provider_failed', 'turn_outcome_unknown', 'runtime_exit'])) {
-      deps.store.transitionNativeRun(run.id, [native.delivery], patch);
+      deps.store.annotateNativeRun(run.id, patch);
     } else if (!overtaken(deps, run)) reopen(deps, run, patch);
     else {
       // What was said of the old id no longer holds, and the new one cannot be watched now: the outcome is unknown,
@@ -501,11 +501,11 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       const eventTurn = turnOf(event);
       if (current.native.nativeTurnId && eventTurn && current.native.nativeTurnId !== eventTurn) continue;
       if (current.native.intent === 'steer' && eventTurn !== current.native.nativeTurnId) continue;
-      if (eventTurn && !current.native.nativeTurnId) deps.store.transitionNativeRun(current.id, [current.native.delivery], { nativeTurnId: eventTurn });
+      if (eventTurn && !current.native.nativeTurnId) deps.store.annotateNativeRun(current.id, { nativeTurnId: eventTurn });
       if (current.native.intent === 'steer' && !current.native.ownerRunId && current.native.nativeSessionId && current.native.nativeTurnId
         && (event.type === 'user_message_chunk' || event.type === 'native_input_receipt')) {
         const owner = deps.store.findRunsByNativeTurn(sessionId, current.native.nativeSessionId, current.native.nativeTurnId).find(run => !run.native?.intent);
-        if (owner) deps.store.transitionNativeRun(current.id, [current.native.delivery], { ownerRunId: owner.id });
+        if (owner) deps.store.annotateNativeRun(current.id, { ownerRunId: owner.id });
       }
       const receiptEvent = message.events.find(item => (item.type === 'user_message_chunk' || item.type === 'native_input_receipt')
         && item.data.commandId === commandId && (!current.native!.nativeTurnId || turnOf(item) === current.native!.nativeTurnId));
@@ -634,7 +634,7 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       const updated = deps.store.getRun(run.id);
       if (updated.native?.delivery === 'observed' && !updated.native.timings?.firstOutputAt && message.events.some(event => event.sequence > (delivery.baselineSequence ?? Infinity) && event.type === 'agent_message_chunk'
         && ownTurn(deps, updated, event.nativeTurnId, typeof event.data.nativeSessionId === 'string' ? event.data.nativeSessionId : undefined))) {
-        deps.store.transitionNativeRun(run.id, ['observed'], { timings: { ...updated.native.timings, firstOutputAt: updated.native.timings?.firstOutputAt ?? now() } });
+        deps.store.annotateNativeRun(run.id, { timings: { ...updated.native.timings, firstOutputAt: updated.native.timings?.firstOutputAt ?? now() } });
       }
     }
     if (message.type === 'status') {
@@ -676,7 +676,7 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       // An idle screen names no turn: it never completes a run (T4), it only starts the wait in `reconcileIdleRun`.
       if (message.status.phase === 'busy' && ['input_sent', 'observed'].includes(current.native?.delivery ?? '') && !current.native?.timings?.busyAt
         && ownTurn(deps, current, target?.turnId, target?.nativeSessionId, target?.ownerRunId)) {
-        deps.store.transitionNativeRun(run.id, ['input_sent', 'observed'], { timings: { ...current.native?.timings, busyAt: now() } });
+        deps.store.annotateNativeRun(run.id, { timings: { ...current.native?.timings, busyAt: now() } });
       } else if (message.status.phase === 'offline' && ['dispatching', 'input_sent', 'observed'].includes(current.native?.delivery ?? '')) {
         const mayBeRunning = deps.traits(linkedSession.backendId).offlineMayBeRunning;
         // A bound app-server owns the turn separately from its TUI. On restart the reader is

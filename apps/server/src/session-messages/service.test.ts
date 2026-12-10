@@ -89,7 +89,7 @@ describe('session messages', () => {
 
     h.deliver.mockImplementationOnce(async (...args) => {
       const steer = acceptSteer(...args);
-      const run = h.store.transitionNativeRun(steer.id, ['queued'], { delivery: 'preparing', stage: 'steer_waiting_boundary' })!;
+      const run = seedNativeRun(h.store, steer.id, ['queued'], { delivery: 'preparing', stage: 'steer_waiting_boundary' })!;
       return { run, steered: true };
     });
     await expect(h.send(sender, receiver)).resolves.toMatchObject({ delivery: 'steered', received: false });

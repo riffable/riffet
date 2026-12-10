@@ -174,7 +174,7 @@ describe('plugin agent run progress', () => {
       event('later', 'agent_message_chunk', { ...chunk('Narration'), phase: 'commentary' }),
     ] });
     writer.turnEnded('turn', outcome, new Date().toISOString());
-    store.transitionNativeRun(run.id, ['observed'], {}, { state: outcome });
+    seedNativeRun(store, run.id, ['observed'], {}, { state: outcome });
     await expect(result).resolves.toMatchObject({ status: outcome, answer: 'Partial answer' });
     expect(progress.at(-1)).toEqual({ sessionId: session.id, runId: run.id, status: outcome, answer: 'Partial answer', stepCount: 2 });
     expect(offTimeline).toHaveBeenCalledTimes(1);
@@ -2350,7 +2350,7 @@ describe('worktree projects', () => {
     // The launched runs never ran (the dispatcher is closed); settle one so it can be discarded.
     const victim = group.attempts[0]!;
     for (const run of store.listRuns(victim.sessionId)) {
-      store.transitionNativeRun(run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
+      seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
     }
     const discarded = await call('POST', `/api/attempts/${group.id}/discard`, { sessionId: victim.sessionId, removeWorktree: true });
     expect(discarded.statusCode).toBe(200);
@@ -2384,7 +2384,7 @@ describe('worktree projects', () => {
     expect(compared.attempts.find(item => item.sessionId === chosen.sessionId)?.comparison?.files.map(file => file.path)).toEqual(['added.txt', 'notes.txt']);
     for (const attempt of group.attempts) {
       for (const run of store.listRuns(attempt.sessionId)) {
-        store.transitionNativeRun(run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
+        seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain'], { delivery: 'failed' }, { state: 'failed' });
       }
     }
     // The dispatcher is closed so the attempts never run; the merge only needs their workspaces held.

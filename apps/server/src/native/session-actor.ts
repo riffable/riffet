@@ -785,7 +785,7 @@ export class SessionActor {
         if (delivered.native!.delivery === 'dispatching') {
           this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt, ...(result?.submitted ? {} : { providerAccepted: true as const }) },
             { delivery: 'input_sent', stage: 'steer_confirmation', ...sent });
-        } else this.store.transitionNativeRun(runId, [delivered.native!.delivery], sent);
+        } else this.store.annotateNativeRun(runId, sent);
         const snapshot = await this.native.snapshot(sessionId).catch(() => undefined);
         if (snapshot) this.observe(sessionId, { type: 'events', events: snapshot.events });
       } catch (error) {

@@ -206,7 +206,7 @@ export interface StorePort {
   deleteSetting(key: string): void;
   getSettings(): AppSettings;
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun;
-  transitionNativeRun(id: string, expectedDelivery: NativeRunDetails['delivery'][], nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
+  annotateNativeRun(id: string, nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
   applyRunEvent(id: string, event: RunEvent, nativePatch?: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
   requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined;
   isSteerTargetTurnEnded(run: Run): boolean;

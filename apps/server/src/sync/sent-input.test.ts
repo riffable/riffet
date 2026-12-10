@@ -4,6 +4,7 @@ import { inputMetaId } from '../journal/ingest.js';
 import { Store } from '../store.js';
 import { TranscriptIngest } from './ingest.js';
 import { journalSentInputs } from './sent-input.js';
+import { seedNativeRun } from '../store/testing.js';
 
 const config = { model: 'sim', mode: 'agent' };
 
@@ -21,11 +22,11 @@ describe('sent inputs in the journal (docs/TURN-LIFECYCLE.md T1)', () => {
     const run = store.acceptNativeRun(session.id, 'command-1', { text: 'hello', attachmentIds: [], context: [] }, config, 0);
     const key = laneKey(session.id, 'main');
 
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'preparing' });
     expect(store.journal.locate(key, inputMetaId(run.id))).toBeUndefined();
 
     // The fence: the CLI is written to only after this returns.
-    store.transitionNativeRun(run.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-11-27T09:34:48.135Z') } });
+    seedNativeRun(store, run.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-11-27T09:34:48.135Z') } });
     await Promise.resolve();
     const recorded = store.getRun(run.id).native!.inputEntry!;
     const row = store.journal.locate(key, inputMetaId(run.id))!;
@@ -35,8 +36,8 @@ describe('sent inputs in the journal (docs/TURN-LIFECYCLE.md T1)', () => {
     expect(echo.rows[0]!.seq).toBeGreaterThan(recorded.seq);
 
     // Later moves of the same run neither write it again nor move it.
-    store.transitionNativeRun(run.id, ['dispatching'], { delivery: 'input_sent' });
-    store.transitionNativeRun(run.id, ['input_sent'], { delivery: 'observed' });
+    seedNativeRun(store, run.id, ['dispatching'], { delivery: 'input_sent' });
+    seedNativeRun(store, run.id, ['input_sent'], { delivery: 'observed' });
     expect(store.getRun(run.id).native!.inputEntry).toEqual(recorded);
     expect(store.journal.head(key).lastSeq).toBe(echo.rows[0]!.seq);
     stop();
@@ -82,22 +83,22 @@ describe('sent inputs in the journal (docs/TURN-LIFECYCLE.md T1)', () => {
     const key = laneKey(session.id, 'main');
 
     const oldUncertain = store.acceptNativeRun(session.id, 'cmd-old-uncertain', { text: 'push to main', attachmentIds: [], context: [] }, config, 0);
-    store.transitionNativeRun(oldUncertain.id, ['queued'], { delivery: 'preparing' });
-    store.transitionNativeRun(oldUncertain.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-04T03:28:48.000Z') } });
+    seedNativeRun(store, oldUncertain.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, oldUncertain.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-04T03:28:48.000Z') } });
     await Promise.resolve();
-    store.transitionNativeRun(oldUncertain.id, ['dispatching'], { delivery: 'uncertain', stage: 'confirmation', queueReleasedAt: '2026-12-04T04:04:28.000Z' }, { state: 'interrupted' });
+    seedNativeRun(store, oldUncertain.id, ['dispatching'], { delivery: 'uncertain', stage: 'confirmation', queueReleasedAt: '2026-12-04T04:04:28.000Z' }, { state: 'interrupted' });
 
     const observed = store.acceptNativeRun(session.id, 'cmd-observed', { text: 'current task', attachmentIds: [], context: [] }, config, 0);
-    store.transitionNativeRun(observed.id, ['queued'], { delivery: 'preparing' });
-    store.transitionNativeRun(observed.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:08.000Z') } });
+    seedNativeRun(store, observed.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, observed.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:08.000Z') } });
     await Promise.resolve();
-    store.transitionNativeRun(observed.id, ['dispatching'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'echo-current' }, { state: 'running' });
+    seedNativeRun(store, observed.id, ['dispatching'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'echo-current' }, { state: 'running' });
 
     const inFlight = store.acceptNativeRun(session.id, 'cmd-in-flight', { text: 'awaiting echo', attachmentIds: [], context: [] }, config, 0);
-    store.transitionNativeRun(inFlight.id, ['queued'], { delivery: 'preparing' });
-    store.transitionNativeRun(inFlight.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:35.000Z') } });
+    seedNativeRun(store, inFlight.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, inFlight.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:35.000Z') } });
     await Promise.resolve();
-    store.transitionNativeRun(inFlight.id, ['dispatching'], { delivery: 'input_sent', stage: 'confirmation' }, { state: 'queued' });
+    seedNativeRun(store, inFlight.id, ['dispatching'], { delivery: 'input_sent', stage: 'confirmation' }, { state: 'queued' });
 
     const oldGeneration = store.journal.head(key).generation;
     const oldUncertainEntry = store.getRun(oldUncertain.id).native!.inputEntry!;

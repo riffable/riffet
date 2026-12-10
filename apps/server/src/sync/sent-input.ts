@@ -29,7 +29,7 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
     queueMicrotask(() => {
       try {
         const current = store.getRun(run.id).native;
-        if (current && !current.inputEntry) store.transitionNativeRun(run.id, [current.delivery], { inputEntry: entry });
+        if (current && !current.inputEntry) store.annotateNativeRun(run.id, { inputEntry: entry });
       } catch { /* the run is gone */ }
     });
   });
@@ -63,7 +63,7 @@ function rejournal(store: Store, ingest: TranscriptIngest, sessionId: string): v
       // only an input still in flight awaiting echo belongs after the newly imported history.
       const entry = writer.inputPosition(run.id)
         ?? (awaitingEcho(run) ? writer.inputSent(run.id, run.commandId, fencedAt(run)) : undefined);
-      if (entry) store.transitionNativeRun(run.id, [native.delivery], { inputEntry: entry });
+      if (entry) store.annotateNativeRun(run.id, { inputEntry: entry });
     } catch (error) {
       console.warn(`[riffet] recording the sent input of ${sessionId}/${run.id} again failed`, error);
     }

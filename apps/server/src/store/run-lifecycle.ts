@@ -167,6 +167,8 @@ function ingressOf(run: Run, native: Native): IngressState {
     case 'dispatching':
     case 'input_sent':
       if (native.queueReleasedAt) return released(run, native, 'legacy');
+      // Written by an older server for a turn found running before its echo: the turn is the receipt.
+      if (run.state === 'running' && !steer) return { kind: 'delivered', receipt: { via: 'outcome' } };
       return {
         kind: 'fenced', phase: native.delivery === 'dispatching' ? 'writing' : 'awaiting_echo',
         ...(finite(native.timings?.dispatchAt) ? { fencedAt: native.timings.dispatchAt } : {}),
@@ -215,10 +217,7 @@ function executionOf(run: Run, native: Native, ingress: Written): TurnExecution 
     if (stage === 'acknowledged') return authoritative(run, native, 'user_ack', 'unknown');
     return authoritative(run, native, 'user_stop', 'stopped');
   }
-  if (ingress.kind !== 'delivered') {
-    // Before its receipt a turn is on record only when the run was reopened onto it (`input_sent` while `running`).
-    return ingress.kind === 'fenced' && run.state === 'running' ? { kind: 'running', ...bound } : undefined;
-  }
+  if (ingress.kind !== 'delivered') return undefined;
   if (native.queueReleasedAt) return inferred(native, 'released');
   if (native.delivery === 'uncertain') return { kind: 'unresolved', cause: stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'runtime_lost', ...bound };
   if (run.state === 'interrupted') return stage === 'interrupted' ? authoritative(run, native, 'user_stop', 'stopped') : inferred(native, 'dropped');
@@ -359,7 +358,7 @@ export function bucketOfRun(run: Run): LifecycleBucket | null {
 }
 
 /**
- * Where a refused or unknown transition is reported (`runs.ts#transitionNativeRun`). The test suite replaces `report`
+ * Where a refused or unknown transition is reported (`runs.ts#applyRunEvent`). The test suite replaces `report`
  * to fail the test that caused one, including when the write happened inside a handler that swallows errors.
  */
 export const lifecycleViolations = { report: (message: string): void => { console.error(message); } };
@@ -386,16 +385,8 @@ const EXECUTION_EDGES: Record<ExecutionKind, readonly ExecutionKind[]> = {
   settled: ['running'],
 };
 
-/**
- * Why going from one lifecycle to another is not a transition this model knows, or undefined when it is.
- *
- * Three edges exist only because the older encoding cannot keep a receipt that has no message id, and go when the
- * state machine writes the model itself (P2): a turn reopened before its echo waits for the echo again
- * (`unconfirmed_*`/`delivered` without an id → `fenced`), and an unconfirmed input forgets the turn it was bound to
- * (`running` → none).
- */
+/** Why going from one lifecycle to another is not a transition this model knows, or undefined when it is. */
 export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | undefined {
-  const reopened = executionOfLifecycle(to)?.kind === 'running';
   if (from.role !== to.role) {
     // A steer the CLI did not take into its turn goes on as a message: back in the queue, or already started as its own turn.
     const fallback = from.role === 'steer' && to.role === 'message' && (to.ingress.kind === 'queued' || to.ingress.kind === 'delivered');
@@ -405,21 +396,16 @@ export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | unde
   }
   const a = from.ingress, b = to.ingress;
   if (a.kind !== b.kind && !INGRESS_EDGES[a.kind].includes(b.kind)) {
-    const weakReceipt = a.kind === 'delivered' && !a.receipt.nativeMessageId;
-    const awaitsEchoAgain = b.kind === 'fenced' && reopened
-      && (a.kind === 'unconfirmed_blocking' || a.kind === 'unconfirmed_released' && a.proof === 'turn_settled' || weakReceipt);
-    const outcomeOverwrote = weakReceipt && (b.kind === 'unconfirmed_released' || b.kind === 'unconfirmed_blocking');
     // A steer sent on as a message on the driver's proof, whose receipt then says the first write was taken after all.
     const proofOverruled = from.role === 'message' && (a.kind === 'queued' || a.kind === 'preparing') && a.lane === 'steer_fallback' && b.kind === 'delivered';
-    if (!awaitsEchoAgain && !outcomeOverwrote && !proofOverruled) return `ingress ${a.kind} -> ${b.kind}`;
+    if (!proofOverruled) return `ingress ${a.kind} -> ${b.kind}`;
   }
   if (a.kind === 'fenced' && b.kind === 'fenced' && a.phase === 'awaiting_echo' && b.phase === 'writing') return 'ingress fenced(awaiting_echo) -> fenced(writing)';
   const x = executionOfLifecycle(from), y = executionOfLifecycle(to);
   const xk: ExecutionKind = x?.kind ?? 'none', yk: ExecutionKind = y?.kind ?? 'none';
   if (xk !== yk && !EXECUTION_EDGES[xk].includes(yk)) {
-    const forgotten = yk === 'none' && to.role === 'message' && (b.kind === 'unconfirmed_blocking' || b.kind === 'unconfirmed_released' || b.kind === 'aborted' || b.kind === 'queued');
-    const steerAgain = yk === 'none' && to.role === 'steer';
-    if (!forgotten && !steerAgain) return `execution ${xk} -> ${yk}`;
+    // A message that is a steer again has no turn of its own.
+    if (!(yk === 'none' && to.role === 'steer')) return `execution ${xk} -> ${yk}`;
   }
   if (x?.kind === 'settled' && y) {
     const user = x.finality === 'authoritative' && x.by !== 'provider';

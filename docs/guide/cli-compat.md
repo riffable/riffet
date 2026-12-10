@@ -245,7 +245,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 | `untested-version` | 可用性探测读到高于 `testedThrough` 的版本（`backends/catalog.ts`），每个版本每个进程一次 |
 | `screen-drift` | Claude 读屏草稿与转录不一致 |
 | `conservative-hold` | §5.3 的降级把一次操作交给终端 |
-| `delivery-uncertain` | 投递进入 `uncertain`（`store/runs.ts#transitionNativeRun`），每条消息只在进入时记一次 |
+| `delivery-uncertain` | 投递进入 `uncertain`（`store/runs.ts#applyRunEvent`），每条消息只在进入时记一次 |
 
 - 每条信号只记 `(日期, backendId, cliVersion, kind)` 的次数与最后时间，不含正文。实现在 `apps/server/src/compat-signals.ts`：内存计数，延迟写入数据目录下 diagnostics 目录的 compat-signals.json（与崩溃诊断同处），保留天数、条数和写入间隔放在 `SERVER_BUDGET`。数据丢失不影响任何功能。
 - 插件后端不经新接口上报：`untested-version` 与 `delivery-uncertain` 在宿主的探测和投递状态里已经记到；插件自己的读屏漂移暂不计。

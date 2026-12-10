@@ -59,7 +59,7 @@ export async function releaseFencedSteer(deps: ActorControlDeps, sessionId: stri
   const session = deps.store.getSession(sessionId);
   let run = recoveryRun(deps.store, sessionId, runId);
   if (run.native?.delivery === 'input_sent' && awaitingFencedSteer(run) && idleForRecovery(deps.readStatus(sessionId))) {
-    run = deps.store.transitionNativeRun(runId, ['input_sent'], { delivery: 'uncertain', stage: 'steer_confirmation' },
+    run = deps.store.applyRunEvent(runId, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'steer_confirmation' },
       { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') }) ?? run;
   }
   const stillPending = () => {
@@ -126,7 +126,8 @@ export async function releaseAfterLaterTurn(
     || latestSession.nativeSessionId !== session.nativeSessionId
     || latestSession.terminalId !== session.terminalId
     || !mayReleaseInput(deps, latestSession, latestRun, deps.readStatus(sessionId), { allowRecreatedTerminal: true, allowBusy: true })) return false;
-  return Boolean(deps.store.transitionNativeRun(runId, ['uncertain'], { queueReleasedAt: new Date().toISOString() }));
+  const at = new Date().toISOString();
+  return Boolean(deps.store.applyRunEvent(runId, { type: 'released', at, proof: 'later_turn' }, { queueReleasedAt: at }));
 }
 
 function runtimeProvenExited(deps: ActorControlDeps, session: Session, status: NativeStatus | undefined): boolean {
@@ -180,12 +181,13 @@ export async function continueRecovery(deps: ActorControlDeps, sessionId: string
       const native = checked.run.native!;
       const delivery = native.delivery;
       if (native.intent === 'steer' && native.inputReleaseProofRequired) {
-        return deps.store.transitionNativeRun(runId, ['uncertain'], {
+        return deps.store.applyRunEvent(runId, { type: 'rejected' }, {
           delivery: 'failed', stage: 'steer_rejected', queueReleasedAt: new Date().toISOString(),
         }, { state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: 'steer' }) })
           ?? recoveryRun(deps.store, sessionId, runId);
       }
-      return deps.store.transitionNativeRun(runId, [delivery], { queueReleasedAt: new Date().toISOString(),
+      const at = new Date().toISOString();
+      return deps.store.applyRunEvent(runId, { type: 'released', at, proof: 'user' }, { queueReleasedAt: at,
         ...(checked.run.native?.stage === 'stop_unconfirmed' ? { stage: delivery === 'observed' ? 'executing' : 'confirmation' } : {}),
       })
         ?? recoveryRun(deps.store, sessionId, runId);

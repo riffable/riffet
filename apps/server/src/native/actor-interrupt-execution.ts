@@ -7,6 +7,7 @@ import { redactSensitiveText } from '../settings/config-documents.js';
 import { assertStopBinding, needsStopJournal, saveStopReceipt, type StopReceipt } from './stop-receipt.js';
 import { isSlashCommand, matchingTerminal, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 import type { ActorControlDeps } from './actor-interrupt.js';
+import type { RunEvent } from '../store/run-machine.js';
 
 export const now = () => Date.now();
 
@@ -277,9 +278,9 @@ function settleBeforeJournalRecovery(deps: ActorControlDeps, targets: Map<string
     const run = deps.store.getRun(id);
     if (!run.native || run.native.intent || run.native.nativeTurnId !== outcome.turnId || run.state !== 'running') continue;
     if (outcome.kind === 'already_ended' && outcome.status === 'completed') {
-      deps.store.transitionNativeRun(id, [run.native.delivery], { stage: 'completed' }, { state: 'completed' });
+      deps.store.applyRunEvent(id, { type: 'ended', outcome: 'completed', at: now() }, { stage: 'completed' }, { state: 'completed' });
     } else if (outcome.kind === 'already_ended' && outcome.status === 'failed') {
-      deps.store.transitionNativeRun(id, [run.native.delivery], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: outcome.error });
+      deps.store.applyRunEvent(id, { type: 'ended', outcome: 'failed', at: now(), ...(outcome.error ? { error: outcome.error } : {}) }, { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: outcome.error });
     } else if (outcome.kind === 'interrupted' || outcome.status === 'cancelled') {
       settleInterrupted(deps, new Map([[id, targets.get(id)!]]), {});
     }
@@ -533,7 +534,7 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
 function acceptFollowUp(store: Store, submit: () => Run, promotedRunId?: string): Run {
   const accepted = submit();
   if (accepted.native?.delivery === 'queued' && accepted.state === 'queued') {
-    return store.transitionNativeRun(accepted.id, ['queued'], {
+    return store.applyRunEvent(accepted.id, { type: 'follows_stop' }, {
       stage: 'interrupt_followup',
       ...(accepted.id === promotedRunId ? { timings: { ...accepted.native.timings, promotedAt: accepted.native.timings?.promotedAt ?? now() } } : {}),
     }) ?? accepted;
@@ -557,19 +558,24 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
     if (preparing && run.native?.intent === 'steer') { deps.requeueSteer(run.id); continue; }
     const allowed: NativeDeliveryState[] = preparing ? ['queued', 'preparing'] : [delivery];
     if (!preparing && run.native?.intent === 'steer' && !run.native.nativeMessageId) {
-      deps.store.transitionNativeRun(run.id, allowed, {
+      const releasedAt = run.native.queueReleasedAt ?? new Date().toISOString();
+      const forced = detail?.code === 'NATIVE_STOP_FORCED';
+      deps.store.applyRunEvent(run.id, { type: 'target_stopped', at: releasedAt, ...(forced ? { runtimeEnded: true as const } : {}) }, {
         delivery: 'uncertain', stage: 'steer_stopped',
-        ...(!run.native.inputReleaseProofRequired || detail?.code === 'NATIVE_STOP_FORCED'
-          ? { queueReleasedAt: run.native.queueReleasedAt ?? new Date().toISOString() } : {}),
+        ...(!run.native.inputReleaseProofRequired || forced ? { queueReleasedAt: releasedAt } : {}),
         timings: { ...run.native.timings, interruptedAt: now() },
       }, { state: 'interrupted', ...(run.error ? { error: run.error, errorRef: run.errorRef } : runFailure('RUN_STEER_UNCONFIRMED')) });
       continue;
     }
-    const changed = deps.store.transitionNativeRun(run.id, allowed, {
+    const at = now();
+    // A received steer has no turn of its own to stop: its target's stop closes it.
+    const stopped: RunEvent = preparing ? { type: 'withdrawn' }
+      : run.native?.intent === 'steer' ? { type: 'target_stopped', at: new Date(at).toISOString() } : { type: 'stopped', at };
+    const changed = deps.store.applyRunEvent(run.id, stopped, {
       delivery: 'cancelled',
       stage: preparing ? 'cancelled' : 'interrupted',
       ...(detail ? { diagnostic: { ...detail, at: new Date().toISOString() } } : {}),
-      timings: { ...run.native?.timings, ...(preparing ? {} : { interruptedAt: now() }) },
+      timings: { ...run.native?.timings, ...(preparing ? {} : { interruptedAt: at }) },
     }, preparing
       ? { state: 'cancelled', error: undefined }
       : { state: 'interrupted', error: detail?.message, ...(detail ? { errorRef: undefined } : {}) });

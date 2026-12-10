@@ -34,12 +34,16 @@ export type RunEvent =
   | { type: 'released'; at: string; proof: ReleaseProof }
   // Out of the queue without being run.
   | { type: 'withdrawn' }
+  /** The user gives up on an input that failed before it was sent. */
+  | { type: 'dismissed' }
   | { type: 'replaced_by_steer' }
   | { type: 'not_sent'; restorable: boolean }
   | { type: 'rejected' }
   // A steer and the message it may become.
-  /** The CLI did not take the steer into its turn and provably holds none of it: it goes on as the next message. */
+  /** The steer was not written into its turn (the turn ended, changed, or is being stopped): it goes on as the next message. */
   | { type: 'fell_back' }
+  /** Written behind a fence, and the driver proved the CLI holds none of it: it goes on as the next message. */
+  | { type: 'proven_empty' }
   /** The driver's receipt says the steer started a turn of its own. */
   | { type: 'started_own_turn'; at: number; nativeMessageId: string; turn: TurnBinding }
   /** A steer sent on as a message whose first write the driver cannot prove empty is a steer again, and holds. */
@@ -50,7 +54,8 @@ export type RunEvent =
   | { type: 'target_ended' }
   /** That turn runs after all: a guess or a driver's word about its end was corrected. */
   | { type: 'target_reopened' }
-  | { type: 'target_stopped'; at: string }
+  /** `runtimeEnded`: the stop ended the CLI itself, so nothing it held is left to prove empty. */
+  | { type: 'target_stopped'; at: string; runtimeEnded?: true }
   // The turn.
   | { type: 'turn_bound'; turn: TurnBinding }
   /** T7: the CLI goes on with the turn's request under a new id. */
@@ -210,6 +215,10 @@ function release(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rele
   if (ingress.kind === 'unconfirmed_blocking') {
     return moved(lifecycle, { kind: 'unconfirmed_released', cause: ingress.cause, releasedAt: event.at, proof: event.proof }, null);
   }
+  // Let go while its receipt was still awaited: the user's word, or the CLI it was written to is gone.
+  if (ingress.kind === 'fenced' && (event.proof === 'user' || event.proof === 'runtime_ended')) {
+    return moved(lifecycle, { kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: event.at, proof: event.proof }, null);
+  }
   const execution = executionOf(lifecycle);
   // A stop nobody could confirm, let go by the user: the turn may still run, unwatched.
   if (ingress.kind === 'delivered' && execution?.kind === 'unresolved') {
@@ -259,7 +268,7 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
     case 'returned':
       // The stop it was to follow is over or was never made; only a steer sent on keeps saying so.
       if (ingress.kind === 'preparing') return moved(lifecycle, { kind: 'queued', lane: ingress.lane === 'steer_fallback' ? 'steer_fallback' : 'ordinary' });
-      return ingress.kind === 'queued' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane }) : undefined;
+      return ingress.kind === 'queued' ? lifecycle : undefined;
     case 'fenced': {
       if (ingress.kind !== 'preparing') return undefined;
       const fenced: IngressState = { kind: 'fenced', phase: 'writing', fencedAt: event.at };
@@ -288,10 +297,9 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
     case 'released':
       return release(lifecycle, event);
     case 'withdrawn':
-      if (ingress.kind === 'queued' || ingress.kind === 'preparing') return moved(lifecycle, { kind: 'aborted', cause: 'withdrawn', restorable: false });
-      // The user gives up on an input that was never sent.
-      if (ingress.kind === 'aborted' && ingress.cause === 'not_sent') return moved(lifecycle, { kind: 'aborted', cause: 'withdrawn', restorable: false });
-      return undefined;
+      return ingress.kind === 'queued' || ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'aborted', cause: 'withdrawn', restorable: false }) : undefined;
+    case 'dismissed':
+      return ingress.kind === 'aborted' && ingress.cause === 'not_sent' ? moved(lifecycle, { kind: 'aborted', cause: 'withdrawn', restorable: false }) : undefined;
     case 'replaced_by_steer':
       return lifecycle.role === 'message' && ingress.kind === 'queued' ? moved(lifecycle, { kind: 'aborted', cause: 'replaced_by_steer', restorable: false }) : undefined;
     case 'not_sent':
@@ -302,12 +310,12 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
     case 'rejected':
       if ((ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking') && !execution) return moved(lifecycle, { kind: 'aborted', cause: 'rejected', restorable: false });
       return undefined;
-    case 'fell_back': {
-      if (lifecycle.role !== 'steer') return undefined;
-      const provenEmpty = ingress.kind === 'unconfirmed_blocking' && lifecycle.releaseProofRequired === true;
-      if (ingress.kind !== 'queued' && ingress.kind !== 'preparing' && !provenEmpty) return undefined;
+    case 'fell_back':
+      if (lifecycle.role !== 'steer' || ingress.kind !== 'queued' && ingress.kind !== 'preparing') return undefined;
       return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } };
-    }
+    case 'proven_empty':
+      if (lifecycle.role !== 'steer' || ingress.kind !== 'unconfirmed_blocking' || !lifecycle.releaseProofRequired) return undefined;
+      return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } };
     case 'started_own_turn': {
       const steer = lifecycle.role === 'steer' && lifecycle.releaseProofRequired === true && (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking');
       // Sent on as a message on the driver's proof that the CLI held none of it, and the receipt says it ran after all.
@@ -338,7 +346,7 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       if (lifecycle.role !== 'steer') return undefined;
       // A steer the driver has to prove empty keeps holding the queue; any other is let go with its turn.
       if (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking') {
-        return lifecycle.releaseProofRequired
+        return lifecycle.releaseProofRequired && !event.runtimeEnded
           ? { ...lifecycle, ingress: { kind: 'unconfirmed_blocking', cause: 'target_stopped' } }
           : { ...lifecycle, ingress: { kind: 'unconfirmed_released', cause: 'target_stopped', releasedAt: event.at, proof: 'target_turn_ended' } };
       }

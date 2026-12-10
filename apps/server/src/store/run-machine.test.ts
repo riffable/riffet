@@ -17,10 +17,10 @@ const EVENTS: RunEvent[] = [
   { type: 'receipt', via: 'provider', at, nativeMessageId: 'message-1', targetOpen: true },
   { type: 'receipt', via: 'echo', at, nativeMessageId: 'message-2' },
   { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'unconfirmed', cause: 'runtime_exit' }, { type: 'unconfirmed', cause: 'server_restart' },
-  { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'user' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'later_turn' },
-  { type: 'withdrawn' }, { type: 'replaced_by_steer' }, { type: 'not_sent', restorable: true }, { type: 'rejected' },
-  { type: 'fell_back' }, { type: 'started_own_turn', at, nativeMessageId: 'message-3', turn }, { type: 'steer_unproven', target }, { type: 'received_as_steer', at, nativeMessageId: 'message-4', target, targetOpen: true },
-  { type: 'target_ended' }, { type: 'target_reopened' }, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' },
+  { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'user' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'later_turn' }, { type: 'released', at: '2026-12-10T00:00:00.000Z', proof: 'runtime_ended' },
+  { type: 'withdrawn' }, { type: 'dismissed' }, { type: 'replaced_by_steer' }, { type: 'not_sent', restorable: true }, { type: 'rejected' },
+  { type: 'fell_back' }, { type: 'proven_empty' }, { type: 'started_own_turn', at, nativeMessageId: 'message-3', turn }, { type: 'steer_unproven', target }, { type: 'received_as_steer', at, nativeMessageId: 'message-4', target, targetOpen: true },
+  { type: 'target_ended' }, { type: 'target_reopened' }, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' }, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z', runtimeEnded: true },
   { type: 'turn_bound', turn }, { type: 'continued', turnId: 'turn-2' }, { type: 'busy', at }, { type: 'first_output', at },
   { type: 'ended', outcome: 'completed', at }, { type: 'ended', outcome: 'failed', at, error: 'boom' }, { type: 'ended', outcome: 'cancelled', at },
   { type: 'guessed', by: 'idle', at }, { type: 'guessed', by: 'superseded', at }, { type: 'guessed', by: 'continued', at }, { type: 'guessed', by: 'runtime_exit', at },
@@ -134,7 +134,8 @@ describe('run machine', () => {
     const fenced: RunEvent[] = [{ type: 'taken' }, { type: 'fenced', at, releaseProofRequired: true }, { type: 'submitted', at }];
     expect(through(...fenced, { type: 'fell_back' })).toMatchObject({ role: 'steer', ingress: { kind: 'fenced' } });
     expect(through(...fenced, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' })).toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_blocking', cause: 'target_stopped' } });
-    expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'fell_back' })).toEqual({ role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } });
+    expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'fell_back' })).toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_blocking' } });
+    expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'proven_empty' })).toEqual({ role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } });
     expect(through({ type: 'taken' }, { type: 'fenced', at }, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' }))
       .toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_released', cause: 'target_stopped', proof: 'target_turn_ended' } });
   });

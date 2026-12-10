@@ -423,7 +423,7 @@ describe('NativeDispatcher durable delivery', () => {
     const wedged = accept(wedgedSession.id, 'wedged', 'hello'), behindTurn = accept(turnSession.id, 'behind-turn', 'hello');
     // Both have been bouncing off a busy CLI for longer than the limit; only one CLI is running a turn.
     for (const run of [wedged, behindTurn]) {
-      store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+      seedNativeRun(store, run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
     }
     const runtime = makeRuntime(), backend = new FakeNative(store);
     runtime.ensureError = new AppError('CLI_BUSY', 'Try again later', 409);
@@ -445,7 +445,7 @@ describe('NativeDispatcher durable delivery', () => {
     const silentRun = accept(silent.id, 'silent-block', 'hello');
     const advertisedRun = accept(advertised.id, 'advertised-block', 'hello');
     for (const run of [silentRun, advertisedRun]) {
-      store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+      seedNativeRun(store, run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
     }
     const runtime = makeRuntime(), backend = new FakeNative(store);
     runtime.ensureError = new AppError('CLI_INTERACTION_REQUIRED', 'Terminal has an open dialog', 409);
@@ -469,7 +469,7 @@ describe('NativeDispatcher durable delivery', () => {
     const session = createSession();
     store.updateSession(session.id, { backendId: 'claude', configPending: true });
     const run = accept(session.id, 'pending-relaunch', 'hello');
-    store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+    seedNativeRun(store, run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
     const runtime = makeRuntime(), backend = new FakeNative(store);
     runtime.ensureError = new AppError('CLI_BUSY', 'Finish background work first', 409);
     backend.status = () => ({ phase: 'idle', activity: { compacting: false, background: 1 } });
@@ -513,7 +513,7 @@ describe('NativeDispatcher durable delivery', () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = store.updateSession(createSession().id, { backendId: 'claude', configPending: true });
     const run = accept(session.id, 'after-429', 'try again');
-    store.transitionNativeRun(run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
+    seedNativeRun(store, run.id, ['queued'], { timings: { blockedAt: Date.now() - 10 * 60_000 } });
     const runtime = makeRuntime();
     let hold = initialHold;
     const backend = Object.assign(new FakeNative(store), { dispatchHold: () => hold });
@@ -823,7 +823,7 @@ describe('NativeDispatcher durable delivery', () => {
     const resolved = store.acceptNativeRun(session.id, 'resolved-late-input', input('another change'), config, 0);
     seedNativeRun(store, resolved.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'thread-1' }, { state: 'interrupted' });
     // Persisted by an older client/server: keep its historical explicit resolution terminal.
-    store.transitionNativeRun(resolved.id, ['uncertain'], { delivery: 'cancelled', stage: 'acknowledged' }, { state: 'cancelled' });
+    seedNativeRun(store, resolved.id, ['uncertain'], { delivery: 'cancelled', stage: 'acknowledged' }, { state: 'cancelled' });
     const late = { ...makeEvent(session.id, 2, receiptType, resolved.prompt), data: { commandId: resolved.commandId } };
     backend.emit(session.id, { type: 'events', events: [late, { ...makeEvent(session.id, 3, 'run_completed', ''), data: { commandId: resolved.commandId } }] });
     expect(store.getRun(resolved.id)).toMatchObject({ state: 'cancelled', native: { delivery: 'cancelled', stage: 'acknowledged', nativeMessageId: late.nativeId } });
@@ -1216,7 +1216,7 @@ describe('NativeDispatcher durable delivery', () => {
     const run = accept(session.id, 'confirmed-exit', 'continue the task');
     const next = accept(session.id, 'after-confirmed-exit', '/clear');
     seedDeliveredRun(store, session, run.id, 'observed', { terminalState: 'exited' });
-    store.transitionNativeRun(run.id, ['observed'], { backendId });
+    seedNativeRun(store, run.id, ['observed'], { backendId });
     store.recoverInterruptedRuns();
     const native = new FakeNative(store), runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
     cleanups.push(() => store.close(), () => send.close());
@@ -1241,7 +1241,7 @@ describe('NativeDispatcher durable delivery', () => {
     });
     const run = accept(session.id, 'daemon-restart', 'continue the task');
     seedDeliveredRun(store, session, run.id, 'observed', { terminalState: 'exited', terminalKind: 'native' });
-    store.transitionNativeRun(run.id, ['observed'], {
+    seedNativeRun(store, run.id, ['observed'], {
       backendId: 'traex', nativeSessionId: 'daemon-thread', nativeTurnId: 'daemon-turn',
     });
     store.recoverInterruptedRuns();
@@ -1491,7 +1491,7 @@ describe('NativeDispatcher durable delivery', () => {
     const session = store.updateSession(initial.id, { backendId: 'claude', nativeSessionId: 'claude-queue', cursorSessionId: undefined });
     const run = accept(session.id, 'queued-receipt-stop', 'follow up');
     seedDeliveredRun(store, session, run.id, 'input_sent', { receipt: false, terminalKind: 'native' });
-    store.transitionNativeRun(run.id, ['input_sent'], { backendId: 'claude', nativeSessionId: session.nativeSessionId });
+    seedNativeRun(store, run.id, ['input_sent'], { backendId: 'claude', nativeSessionId: session.nativeSessionId });
     const native = new FakeNative(store), runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
     cleanups.push(() => store.close(), () => send.close());
     send.kick();
@@ -1865,7 +1865,7 @@ describe('NativeDispatcher durable delivery', () => {
     const oldSession = createSession();
     const uncertain = accept(oldSession.id, `ambiguous-${terminalState}`, 'may still be running');
     seedDeliveredRun(store, oldSession, uncertain.id, 'uncertain', { terminalState, receipt: false });
-    store.transitionNativeRun(uncertain.id, ['uncertain'], { stage: 'confirmation' });
+    seedNativeRun(store, uncertain.id, ['uncertain'], { stage: 'confirmation' });
     store.updateSession(oldSession.id, { state: 'idle' });
 
     const waitingSession = createSession();
@@ -1897,7 +1897,7 @@ describe('NativeDispatcher durable delivery', () => {
     const oldSession = createSession();
     const uncertain = accept(oldSession.id, `blocked-${phase}-${switchChat}`, 'may still be running');
     seedDeliveredRun(store, oldSession, uncertain.id, 'uncertain', { terminalState: 'running', receipt: false });
-    store.transitionNativeRun(uncertain.id, ['uncertain'], { stage: 'confirmation' });
+    seedNativeRun(store, uncertain.id, ['uncertain'], { stage: 'confirmation' });
     store.updateSession(oldSession.id, {
       state: sessionState ?? 'idle',
       ...(switchChat ? { cursorSessionId: 'different-chat' } : {}),
@@ -1923,7 +1923,7 @@ describe('NativeDispatcher durable delivery', () => {
     const session = createSession();
     const uncertain = accept(session.id, 'same-chat-uncertain', 'may still be running');
     seedDeliveredRun(store, session, uncertain.id, 'uncertain', { terminalState: 'running', receipt: false });
-    store.transitionNativeRun(uncertain.id, ['uncertain'], { stage: 'confirmation' });
+    seedNativeRun(store, uncertain.id, ['uncertain'], { stage: 'confirmation' });
     store.updateSession(session.id, { state: 'idle' });
     const queued = accept(session.id, 'same-chat-queued', '/clear');
     const native = new FakeNative(store), runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
@@ -1992,7 +1992,7 @@ describe('NativeDispatcher durable delivery', () => {
     // The turn never delivers its end, so idle alone cannot complete this run. The status keeps
     // claiming that same turn (only the lost end would clear the claim); the idle screen must still
     // settle the run as unconfirmed once it has stayed idle past the reconcile window.
-    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'turn-lost-stop' });
+    seedNativeRun(store, run.id, ['observed'], { nativeTurnId: 'turn-lost-stop' });
     const next = accept(session.id, 'command-after-lost-completion', 'and the tests');
     const idle: NativeStatus = { phase: 'idle', activeTurn: { nativeSessionId: session.cursorSessionId!, turnId: 'turn-lost-stop' } };
     native.emit(session.id, { type: 'status', status: idle });
@@ -2019,7 +2019,7 @@ describe('NativeDispatcher durable delivery', () => {
 
     send.kick();
     await until(() => store.getRun(run.id).native?.delivery === 'observed', 'transcript echo binding');
-    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'turn-slow-stop' });
+    seedNativeRun(store, run.id, ['observed'], { nativeTurnId: 'turn-slow-stop' });
     const idle: NativeStatus = { phase: 'idle', activeTurn: { nativeSessionId: session.cursorSessionId!, turnId: 'turn-slow-stop' } };
     native.emit(session.id, { type: 'status', status: idle });
     await pause(60);
@@ -2293,7 +2293,7 @@ describe('message recovery and targeted stop', () => {
     const target = { nativeSessionId: session.cursorSessionId!, turnId: 'call-turn' };
     const run = accept(session.id, 'call', 'agent call');
     seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: target.turnId });
+    seedNativeRun(store, run.id, ['observed'], { nativeTurnId: target.turnId });
     backend.currentStatus = { phase: 'busy', activeTurn: target };
     const dispatcher = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
     try {
@@ -2319,7 +2319,7 @@ describe('message recovery and targeted stop', () => {
       await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       expect(backend.interruptCalls).toBe(0);
 
-      store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'call-turn' });
+      seedNativeRun(store, run.id, ['observed'], { nativeTurnId: 'call-turn' });
       saveNativeTerminal(store, store.getSession(session.id), 'running', 9);
       await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
       expect(backend.interruptCalls).toBe(0);
@@ -2330,7 +2330,7 @@ describe('message recovery and targeted stop', () => {
         await expect(dispatcher.interruptRun(session.id, run.id)).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
         store.updateTerminal(delivered.native!.terminalId!, { ownerId: undefined });
       } else {
-        store.transitionNativeRun(run.id, ['observed'], { terminalEpoch: 9 });
+        seedNativeRun(store, run.id, ['observed'], { terminalEpoch: 9 });
       }
       await dispatcher.interruptRun(session.id, run.id);
       expect(store.getRun(run.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'cancelled' } });
@@ -2347,7 +2347,7 @@ describe('message recovery and targeted stop', () => {
     const target = { nativeSessionId: session.cursorSessionId!, turnId: 'call-turn' };
     const run = accept(session.id, 'call', 'agent call');
     seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: target.turnId });
+    seedNativeRun(store, run.id, ['observed'], { nativeTurnId: target.turnId });
     backend.currentStatus = { phase: 'busy', activeTurn: target };
     const runtime = makeRuntime(), entered = deferred(), gate = deferred();
     runtime.withSession = async (_id, action) => {
@@ -2465,7 +2465,7 @@ describe('message recovery and targeted stop', () => {
       seedNativeRun(store, run.id, ['queued'], { delivery });
     } else {
       seedDeliveredRun(store, session, run.id, delivery, { receipt: Boolean(turnId) });
-      if (turnId) store.transitionNativeRun(run.id, [delivery], { nativeTurnId: turnId });
+      if (turnId) seedNativeRun(store, run.id, [delivery], { nativeTurnId: turnId });
     }
     const appendEnd = (target: string, status: string, at: string, error?: string) => store.journal.append(session.id, [{
       kind: 'meta.turn_ended', nativeId: turnMetaId(target, 'ended'), turnId: target, payload: { turnId: target, status, error }, at,
@@ -2516,7 +2516,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const backend = new FakeNative(store);
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
     const soft = deferred();
@@ -2558,7 +2558,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const oldSoft = deferred();
     const teardown = deferred();
     const backend = new FakeNative(store);
@@ -2605,7 +2605,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     store.updateSession(session.id, { terminalHold: { since: new Date().toISOString() } });
     const terminateRuntime = vi.fn();
     const backend = Object.assign(new FakeNative(store), { terminateRuntime });
@@ -2632,7 +2632,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     const delivered = seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const backend = new FakeNative(store);
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
     backend.interruptOperation = () => Promise.reject(new Error('stop unconfirmed'));
@@ -2662,7 +2662,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'old task');
     seedDeliveredRun(store, session, run.id, 'observed');
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const stop = { requestId: 'stop', nativeSessionId: 'chat', turnId: 'turn' };
     const backend = Object.assign(new FakeNative(store), { requestInterrupt: vi.fn() }), gate = deferred();
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
@@ -2700,7 +2700,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { backendId: 'claude', nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     seedDeliveredRun(store, session, run.id, 'observed');
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const stop = { requestId: 'stop', nativeSessionId: 'chat', turnId: 'turn' };
     const outcome = { kind: 'interrupted', turnId: 'turn', journaled: true } as const;
     const backend = Object.assign(new FakeNative(store), {
@@ -2757,7 +2757,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'first-message', 'work');
     seedDeliveredRun(store, session, run.id, 'input_sent', { receipt: false });
-    store.transitionNativeRun(run.id, ['input_sent'], { terminalEpoch: 12, nativeSessionId: 'chat' });
+    seedNativeRun(store, run.id, ['input_sent'], { terminalEpoch: 12, nativeSessionId: 'chat' });
     const request = { requestId: 'early-stop', commandId: run.commandId };
     const backend = new FakeNative(store);
     backend.currentStatus = { phase: 'busy' };
@@ -2824,7 +2824,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
     seedDeliveredRun(store, session, run.id, 'input_sent', { receipt: false });
-    store.transitionNativeRun(run.id, ['input_sent'], { terminalEpoch: 12, nativeSessionId: 'chat' });
+    seedNativeRun(store, run.id, ['input_sent'], { terminalEpoch: 12, nativeSessionId: 'chat' });
     const backend = new FakeNative(store), request = { requestId: 'stop-before-restart', commandId: run.commandId };
     backend.currentStatus = { phase: 'busy' };
     const previous = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
@@ -2834,7 +2834,7 @@ describe('message recovery and targeted stop', () => {
     expect(readStopReceipt(store, session.id, request)).toMatchObject({ awaitingRun: true, state: 'pending' });
     backend.interruptOperation = async () => { backend.setStatus(session.id, { phase: 'idle' }); };
     backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'own-turn' } };
-    store.transitionNativeRun(run.id, ['input_sent'], { nativeTurnId: 'own-turn', nativeMessageId: 'first-input', delivery: 'observed' }, { state: 'running' });
+    seedNativeRun(store, run.id, ['input_sent'], { nativeTurnId: 'own-turn', nativeMessageId: 'first-input', delivery: 'observed' }, { state: 'running' });
     if (epochChanged) store.updateTerminal(store.getSession(session.id).terminalId!, { epoch: 13 });
     const restarted = new NativeDispatcher(store, backend, makeRuntime(), workspace as never);
     try {
@@ -2850,7 +2850,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'old', 'old task');
     seedDeliveredRun(store, session, run.id, 'observed');
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn' });
     const backend = Object.assign(new FakeNative(store), {
       interrupt: vi.fn(async (_session: Session, options?: NativeInterruptOptions) => {
         const outcome = { kind: 'interrupted', turnId: 'turn' } as const;
@@ -2888,7 +2888,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(createSession().id, { backendId, nativeSessionId });
     const run = accept(session.id, 'original', 'old task');
     seedDeliveredRun(store, session, run.id, 'observed');
-    store.transitionNativeRun(run.id, ['observed'], { nativeSessionId, nativeTurnId: turnId });
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId, nativeTurnId: turnId });
     const stop = { requestId: 'persistent-stop', nativeSessionId, turnId };
     const endId = turnMetaId(turnId, 'ended');
     const appendEnd = (status: 'completed' | 'cancelled') => store.journal.append(session.id, [{
@@ -2956,7 +2956,7 @@ describe('message recovery and targeted stop', () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), run = accept(session.id, 'call', 'agent call');
     seedDeliveredRun(store, session, run.id, 'observed', { epoch: 8 });
-    store.transitionNativeRun(run.id, ['observed'], { nativeTurnId: 'call-turn' });
+    seedNativeRun(store, run.id, ['observed'], { nativeTurnId: 'call-turn' });
     const backend = Object.assign(new FakeNative(store), {
       traits: () => ({ stopKeepsPendingInput: true }),
       canReleaseInput: async (_session: Session, original: { id: string }) => original.id === run.id,
@@ -3044,7 +3044,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest(), firstOutputAt: nowForTest() } });
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'live-turn', terminalEpoch: 8 });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'live-turn', terminalEpoch: 8 });
     const bound = store.getSession(session.id);
     const terminal = store.getTerminal(bound.terminalId!);
     const live = store.updateTerminal(terminal.id, { epoch: terminal.epoch + 9 });
@@ -3074,7 +3074,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn', terminalEpoch: 8 });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn', terminalEpoch: 8 });
     const live = store.updateTerminal(bound.terminalId!, { epoch: store.getTerminal(bound.terminalId!).epoch + 4 });
     const queued = accept(session.id, 'replacement', 'do this instead');
     const stop = { requestId: 'send-now-stop', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: live.id, terminalEpoch: live.epoch };
@@ -3084,7 +3084,7 @@ describe('message recovery and targeted stop', () => {
       async sendRun(current: Session, run: { id: string; commandId: string; native?: { input: { text: string } } }, fence: (binding?: object) => unknown, options?: { now?: boolean; expectedStop?: { requestId: string } }) {
         sends.push(options);
         fence({ backendId: 'cursor', nativeSessionId: current.nativeSessionId, terminalId: current.terminalId, terminalEpoch: live.epoch, baselineSequence: 0, renderedText: run.native?.input.text });
-        store.transitionNativeRun(run.id, ['dispatching'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'msg-replacement', nativeTurnId: 'replacement-turn' }, { state: 'running' });
+        seedNativeRun(store, run.id, ['dispatching'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'msg-replacement', nativeTurnId: 'replacement-turn' }, { state: 'running' });
         native.setStatus(current.id, { phase: 'busy', activeTurn: { nativeSessionId: stop.nativeSessionId, turnId: 'replacement-turn' } });
       },
       endTurn: async (_sessionId: string, turnId: string, status: string) => { ended.push({ turnId, status }); },
@@ -3115,7 +3115,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn', terminalEpoch: 8 });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn', terminalEpoch: 8 });
     const live = store.updateTerminal(bound.terminalId!, { epoch: store.getTerminal(bound.terminalId!).epoch + 1 });
     const queued = accept(session.id, 'replacement-unconfirmed', 'do this instead');
     const stop = { requestId: 'send-now-unconfirmed', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: live.id, terminalEpoch: live.epoch };
@@ -3197,7 +3197,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn' });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn' });
     const queued = accept(session.id, 'replacement', 'do this instead');
     const stop = { requestId: 'send-now-moved', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
     let sends = 0;
@@ -3227,7 +3227,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn' });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn' });
     const stop = { requestId: 'non-targeted-stop', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
     const ended: Array<{ turnId: string; status: string }> = [];
     const native = Object.assign(new FakeNative(store), {
@@ -3253,7 +3253,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn' });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn' });
     const stop = { requestId: 'reject-targeted-stop', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
     const native = Object.assign(new FakeNative(store), {
       supportsTargetedStop: async () => false,
@@ -3280,7 +3280,7 @@ describe('message recovery and targeted stop', () => {
     const active = accept(session.id, 'running-task', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
-    store.transitionNativeRun(active.id, ['observed'], { nativeTurnId: 'running-turn' });
+    seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn' });
     const stop = { requestId: 'stream-stop-blockage', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
     let finishStop!: () => void;
     const stopGate = new Promise<void>(resolve => { finishStop = resolve; });
@@ -3316,7 +3316,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
     const uncertain = accept(session.id, 'timed-out-input', 'did it land');
     seedDeliveredRun(store, session, uncertain.id, 'input_sent');
-    store.transitionNativeRun(uncertain.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted', error: 'receipt timeout' });
+    seedNativeRun(store, uncertain.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted', error: 'receipt timeout' });
     const native = Object.assign(new FakeNative(store), {
       terminateRuntime: async () => undefined,
     });
@@ -3339,7 +3339,7 @@ describe('message recovery and targeted stop', () => {
         actions: [{ kind: 'check-status' }],
       });
       // When a partial paste left an unverified draft in the terminal, offer end-runtime and open-terminal even while idle.
-      store.transitionNativeRun(uncertain.id, ['uncertain'], {
+      seedNativeRun(store, uncertain.id, ['uncertain'], {
         diagnostic: { code: 'NATIVE_INPUT_PARTIAL', message: 'Cursor still holds an unverified draft', at: new Date().toISOString() },
       });
       const liveTerminal = store.getTerminal(session.terminalId!);
@@ -3405,7 +3405,7 @@ describe('message recovery and targeted stop', () => {
     const uncertain = accept(session.id, 'uncertain-before-release', 'old prompt');
     seedDeliveredRun(store, session, uncertain.id, 'input_sent', { receipt: false });
     store.updateTerminal(terminalId, { ownerId: 'browser-1', epoch: 1 });
-    store.transitionNativeRun(uncertain.id, ['input_sent'], {
+    seedNativeRun(store, uncertain.id, ['input_sent'], {
       delivery: 'uncertain', stage: 'confirmation', timings: { dispatchAt: Date.now() - 60_000 },
     }, { state: 'interrupted', error: 'receipt timeout' });
     const native = Object.assign(new FakeNative(store), {
@@ -3439,7 +3439,7 @@ describe('message recovery and targeted stop', () => {
     const session = store.updateSession(created.id, { terminalId, nativeSessionId: 'native-session' });
     const uncertain = accept(session.id, 'uncertain-before-busy', 'old prompt');
     seedDeliveredRun(store, session, uncertain.id, 'input_sent', { receipt: false });
-    store.transitionNativeRun(uncertain.id, ['input_sent'], {
+    seedNativeRun(store, uncertain.id, ['input_sent'], {
       delivery: 'uncertain', stage: 'confirmation', timings: { dispatchAt: Date.now() - 60_000 },
     }, { state: 'interrupted', error: 'receipt timeout' });
     const queued = accept(session.id, 'queued-while-busy', 'next prompt');

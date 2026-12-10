@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { Store } from '../../store.js';
 import { createApp } from '../../app.js';
 import { PiTerminalBinding } from './binding.js';
+import { seedNativeRun } from '../../store/testing.js';
 
 // A pane can run normally yet never load the extension (e.g. a broken CLI installation).
 it.skipIf(spawnSync('tmux', ['-V']).status !== 0)('releases a dispatch waiting for the bridge on shutdown, and disposes its cold credential after restart', async () => {
@@ -42,7 +43,7 @@ it.skipIf(spawnSync('tmux', ['-V']).status !== 0)('releases a dispatch waiting f
     try {
       expect(persisted.getRun(run.id).native).toMatchObject({ delivery: 'queued' });
       expect(persisted.getRun(run.id).native?.nativeInputBoundary).toBeUndefined();
-      persisted.transitionNativeRun(run.id, ['queued'], { delivery: 'cancelled' }, { state: 'cancelled' });
+      seedNativeRun(persisted, run.id, ['queued'], { delivery: 'cancelled' }, { state: 'cancelled' });
     } finally { persisted.close(); }
     service = await boot();
     expect(await tokens()).toHaveLength(1);

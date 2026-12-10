@@ -65,7 +65,8 @@ const WRITTEN: Array<[string, Legacy, string]> = [
   ['stop unconfirmed, runtime kept', { state: 'running', delivery: 'observed', stage: 'stop_unconfirmed', id: true }, 'delivered/unresolved:stop_unconfirmed active'],
   ['stop unconfirmed, run let go', { state: 'interrupted', delivery: 'uncertain', stage: 'stop_unconfirmed', id: true }, 'delivered/unresolved:stop_unconfirmed active'],
   ['stop unconfirmed, then released', { state: 'running', delivery: 'observed', stage: 'executing', id: true, released: true }, 'delivered/settled:released reconcilable'],
-  ['reopened before its echo', { state: 'running', delivery: 'input_sent', stage: 'confirmation', turn: true, written: true }, 'fenced/running active'],
+  // Only an older server wrote this: a turn found running is the receipt, and a restart records it as `observed`.
+  ['reopened before its echo', { state: 'running', delivery: 'input_sent', stage: 'confirmation', turn: true, written: true }, 'delivered/running active'],
   ['steer accepted', { state: 'queued', delivery: 'queued', stage: 'steer_pending', steer: true }, 'queued active'],
   ['steer waiting for a tool boundary', { state: 'queued', delivery: 'preparing', stage: 'steer_waiting_boundary', steer: true }, 'preparing active'],
   ['steer delivered, turn running', { state: 'running', delivery: 'observed', stage: 'executing', steer: true, id: true }, 'delivered active'],

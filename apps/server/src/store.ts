@@ -227,7 +227,7 @@ export class Store {
       deleteSetting: key => this.deleteSetting(key),
       getSettings: () => this.getSettings(),
       updateRun: (id, patch) => this.updateRun(id, patch),
-      transitionNativeRun: (id, expectedDelivery, nativePatch, runPatch) => this.transitionNativeRun(id, expectedDelivery, nativePatch, runPatch),
+      annotateNativeRun: (id, nativePatch, runPatch) => this.annotateNativeRun(id, nativePatch, runPatch),
       applyRunEvent: (id, event, nativePatch, runPatch) => this.applyRunEvent(id, event, nativePatch, runPatch),
       requeueSteer: (id, options) => this.requeueSteer(id, options),
       isSteerTargetTurnEnded: run => this.isSteerTargetTurnEnded(run),
@@ -606,7 +606,8 @@ export class Store {
         && item.previousNativeSessionIds?.includes(current.nativeSessionId)) {
         for (const run of this.listActiveRuns(id)) {
           if (run.native && runsApi.isRetiredUnconfirmed(item, run.native)) {
-            this.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
+            const at = now();
+            this.applyRunEvent(run.id, { type: 'released', at, proof: 'session_rotated' }, { queueReleasedAt: at });
           }
         }
       }
@@ -800,8 +801,9 @@ export class Store {
   applyRunEvent(id: string, event: RunEvent, nativePatch: Partial<NativeRunDetails> = {}, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
     return runsApi.applyRunEvent(this.port, id, event, nativePatch, runPatch);
   }
-  transitionNativeRun(id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
-    return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);
+  /** Writes what a native run carries (ids, times, a diagnostic) without changing its state (`store/runs.ts#annotateNativeRun`). */
+  annotateNativeRun(id: string, nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+    return runsApi.annotateNativeRun(this.port, id, nativePatch, runPatch);
   }
   /** The runs that still hold their conversation: queued, on their way in, unconfirmed, or with a turn that has not ended. Oldest first. */
   listActiveRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listActiveRuns(this.port, sessionId); }

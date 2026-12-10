@@ -20,6 +20,7 @@ import { NativeBackendRegistry } from './registry.js';
 import { NativeBackendService } from './service.js';
 import type { NativeBackendHost } from './types.js';
 import { provideModelSources } from './shared/model-source.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /**
  * An Agent backend from a plugin, driven through the real adapter, registry, service and journal: the
@@ -239,7 +240,7 @@ describe('an Agent backend from a plugin', () => {
     const control = service.watchControl(session.id, () => undefined);
     expect(control.status()).toMatchObject({ phase: 'idle', model: 'memory' });
     const run = store.acceptNativeRun(session.id, 'cmd-1', { text: 'hello', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'preparing' });
     await service.sendRun(store.getSession(session.id), run, binding => service.commitDispatchFence(run.id, binding));
     expect(store.getRun(run.id).native).toMatchObject({ delivery: 'dispatching', renderedText: 'hello', nativeSessionId: 'native-1' });
     expect(received).toContainEqual(expect.objectContaining({ type: 'native_input_receipt', runId: run.id, data: expect.objectContaining({ commandId: 'cmd-1' }) }));
@@ -468,7 +469,7 @@ describe('an Agent backend from a plugin', () => {
     expect(await host.isRunCancelled(own.id)).toBe(false);
     // Only the attachments of the input being delivered can be named, and only while it is.
     await expect(host.readAttachment('att-1')).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
-    store.transitionNativeRun(own.id, ['queued'], { delivery: 'preparing' });
+    seedNativeRun(store, own.id, ['queued'], { delivery: 'preparing' });
     await service.sendRun(store.getSession(session.id), own, binding => service.commitDispatchFence(own.id, binding));
     expect(reads[0]).toMatchObject({ attachment: { id: 'att-1' } });
     expect(reads[1]).toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });

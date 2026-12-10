@@ -138,8 +138,9 @@ export async function endRuntimeForRelease(deps: ActorBlockageDeps, runId: strin
       const run = deps.store.getRun(runId);
       const message = 'Ending the CLI also ended its background tasks and subagents.';
       const released = deps.store.transaction(() => {
-        const updated = deps.store.transitionNativeRun(runId, [run.native!.delivery], {
-          queueReleasedAt: new Date().toISOString(),
+        const at = new Date().toISOString();
+        const updated = deps.store.applyRunEvent(runId, { type: 'released', at, proof: 'runtime_ended' }, {
+          queueReleasedAt: at,
           diagnostic: { code: 'NATIVE_STOP_FORCED', message, at: new Date().toISOString() },
           timings: { ...run.native?.timings, interruptedAt: run.native?.timings?.interruptedAt ?? now() },
         }, { error: message, errorRef: undefined });
