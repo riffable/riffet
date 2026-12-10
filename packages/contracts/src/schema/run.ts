@@ -166,6 +166,7 @@ export const RunActionSchema = z.enum(['check', 'restore', 'cancel', 'retry']).m
 export const RunStandingSchema = z.object({
   status: RunStatusSchema,
   kind: z.enum(['message', 'steer']).meta({ open: true }),
+  input: z.enum(['unwritten', 'written', 'received']).meta({ open: true }),
   sentOn: z.literal(true).optional(),
   occupying: z.boolean(),
   actions: z.array(RunActionSchema),

@@ -36,9 +36,17 @@ export type RunStatus =
 /** `retry` is client-local only, like `submitting`: the server never sends it. */
 export type RunAction = 'check' | 'restore' | 'cancel' | 'retry';
 
+/**
+ * How far the input got. `unwritten`: the CLI does not have it (waiting, being prepared, withdrawn, not sent, refused).
+ * `written`: written to the CLI with no word that it was taken. `received`: the CLI's echo, the provider's
+ * acknowledgement of the call, or the outcome of the turn it started says it was taken.
+ */
+export type RunInput = 'unwritten' | 'written' | 'received';
+
 export interface RunStanding {
   status: RunStatus;
   kind: 'message' | 'steer';
+  input: RunInput;
   /** It was a steer first and goes on as a message (the lifecycle's `sentOn`). */
   sentOn?: true;
   /** It still holds the conversation: queued, being delivered, running, or unconfirmed and holding the queue (lifecycle bucket `active`). */
@@ -86,6 +94,16 @@ function statusOf(lifecycle: RunLifecycle, occupying: boolean): RunStatus {
   }
 }
 
+function inputOf({ ingress }: RunLifecycle): RunInput {
+  switch (ingress.kind) {
+    case 'queued': case 'preparing': case 'aborted': return 'unwritten';
+    case 'delivered': return 'received';
+    case 'fenced': return ingress.providerAcceptedAt !== undefined ? 'received' : 'written';
+    case 'unconfirmed_blocking': return 'written';
+    case 'unconfirmed_released': return ingress.proof === 'turn_settled' ? 'received' : 'written';
+  }
+}
+
 /** Pure over the lifecycle: nothing of the run or its session is read. */
 export function standingOf(lifecycle: RunLifecycle): RunStanding {
   const occupying = bucketOf(lifecycle) === 'active';
@@ -96,6 +114,6 @@ export function standingOf(lifecycle: RunLifecycle): RunStanding {
   if (ingress.kind === 'aborted' && ingress.restorable) actions.push('restore');
   if (ingress.kind === 'queued' || ingress.kind === 'preparing') actions.push('cancel');
   return {
-    status, kind: lifecycle.role, ...(lifecycle.role === 'message' && lifecycle.sentOn ? { sentOn: true as const } : {}), occupying, actions,
+    status, kind: lifecycle.role, input: inputOf(lifecycle), ...(lifecycle.role === 'message' && lifecycle.sentOn ? { sentOn: true as const } : {}), occupying, actions,
   };
 }

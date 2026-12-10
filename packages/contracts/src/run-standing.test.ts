@@ -48,6 +48,21 @@ describe('standingOf', () => {
     expect(standingOf(steer({ kind: 'fenced', phase: 'writing' })).status).toBe('sending');
   });
 
+  it('says how far the input got', () => {
+    const message = (ingress: object): RunLifecycle => ({ role: 'message', ingress }) as RunLifecycle;
+    const released = (proof: string) => message({ kind: 'unconfirmed_released', cause: 'no_receipt', releasedAt: 'x', proof });
+    expect(standingOf(message({ kind: 'queued', lane: 'ordinary' })).input).toBe('unwritten');
+    expect(standingOf(message({ kind: 'preparing', step: 'runtime' })).input).toBe('unwritten');
+    expect(standingOf(message({ kind: 'aborted', cause: 'rejected', restorable: false })).input).toBe('unwritten');
+    expect(standingOf(message({ kind: 'fenced', phase: 'awaiting_echo' })).input).toBe('written');
+    expect(standingOf(message({ kind: 'fenced', phase: 'awaiting_echo', providerAcceptedAt: 1 })).input).toBe('received');
+    expect(standingOf(message({ kind: 'unconfirmed_blocking', cause: 'no_receipt' })).input).toBe('written');
+    expect(standingOf(released('user')).input).toBe('written');
+    expect(standingOf(released('stop_confirmed')).input).toBe('written');
+    expect(standingOf(released('turn_settled')).input).toBe('received');
+    expect(standingOf(message({ kind: 'delivered', receipt: echo })).input).toBe('received');
+  });
+
   it('keeps sentOn and treats a delivered message without a turn by whether it holds the queue', () => {
     expect(standingOf({ role: 'message', sentOn: true, ingress: { kind: 'queued', lane: 'steer_fallback' } }).sentOn).toBe(true);
     expect(standingOf({ role: 'message', ingress: { kind: 'delivered', receipt: echo } }).status).toBe('completed');

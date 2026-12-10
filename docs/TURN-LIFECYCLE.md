@@ -587,6 +587,7 @@ P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客
 |---|---|
 | `status` | 这条 Run 现在的状况，封闭词表：`queued`、`sending`、`resuming`、`waiting_boundary`、`awaiting_receipt`、`received`、`running`、`completed`、`unconfirmed`、`outcome_unknown`、`task_failed`、`send_failed`、`stopped`、`cancelled`。`submitting` 只由客户端用在自己尚未得到应答的副本上 |
 | `kind` | `message` 或 `steer` |
+| `input` | 输入走到哪一步：`unwritten`（CLI 没有它：排队、准备中、撤回、未发出、被拒）、`written`（已写入，没有被收下的消息）、`received`（回显、提供方对调用的确认，或它启动的回合的结局说明它被收下） |
 | `sentOn` | 原本是 steer、转成消息发送 |
 | `occupying` | 仍占着会话（分桶 `active`） |
 | `actions` | 只取决于这条 Run 的动作：`check`（状况为 `unconfirmed` 或 `outcome_unknown`）、`restore`（未写入且可恢复）、`cancel`（还在排队或准备中）。`retry` 只由客户端用在自己的副本上 |

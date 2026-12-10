@@ -3266,6 +3266,15 @@
                     ],
                     "open": true
                   },
+                  "input": {
+                    "type": "string",
+                    "enum": [
+                      "unwritten",
+                      "written",
+                      "received"
+                    ],
+                    "open": true
+                  },
                   "sentOn": {
                     "type": "boolean",
                     "const": true
@@ -3290,6 +3299,7 @@
                 "required": [
                   "status",
                   "kind",
+                  "input",
                   "occupying",
                   "actions"
                 ]
@@ -4597,6 +4607,15 @@
                         ],
                         "open": true
                       },
+                      "input": {
+                        "type": "string",
+                        "enum": [
+                          "unwritten",
+                          "written",
+                          "received"
+                        ],
+                        "open": true
+                      },
                       "sentOn": {
                         "type": "boolean",
                         "const": true
@@ -4621,6 +4640,7 @@
                     "required": [
                       "status",
                       "kind",
+                      "input",
                       "occupying",
                       "actions"
                     ]
@@ -7317,6 +7337,15 @@
                               ],
                               "open": true
                             },
+                            "input": {
+                              "type": "string",
+                              "enum": [
+                                "unwritten",
+                                "written",
+                                "received"
+                              ],
+                              "open": true
+                            },
                             "sentOn": {
                               "type": "boolean",
                               "const": true
@@ -7341,6 +7370,7 @@
                           "required": [
                             "status",
                             "kind",
+                            "input",
                             "occupying",
                             "actions"
                           ]
@@ -8275,6 +8305,15 @@
                               ],
                               "open": true
                             },
+                            "input": {
+                              "type": "string",
+                              "enum": [
+                                "unwritten",
+                                "written",
+                                "received"
+                              ],
+                              "open": true
+                            },
                             "sentOn": {
                               "type": "boolean",
                               "const": true
@@ -8299,6 +8338,7 @@
                           "required": [
                             "status",
                             "kind",
+                            "input",
                             "occupying",
                             "actions"
                           ]
@@ -14461,6 +14501,15 @@
                               ],
                               "open": true
                             },
+                            "input": {
+                              "type": "string",
+                              "enum": [
+                                "unwritten",
+                                "written",
+                                "received"
+                              ],
+                              "open": true
+                            },
                             "sentOn": {
                               "type": "boolean",
                               "const": true
@@ -14485,6 +14534,7 @@
                           "required": [
                             "status",
                             "kind",
+                            "input",
                             "occupying",
                             "actions"
                           ]
@@ -15784,6 +15834,15 @@
                             ],
                             "open": true
                           },
+                          "input": {
+                            "type": "string",
+                            "enum": [
+                              "unwritten",
+                              "written",
+                              "received"
+                            ],
+                            "open": true
+                          },
                           "sentOn": {
                             "type": "boolean",
                             "const": true
@@ -15808,6 +15867,7 @@
                         "required": [
                           "status",
                           "kind",
+                          "input",
                           "occupying",
                           "actions"
                         ]
@@ -17403,6 +17463,15 @@
                               ],
                               "open": true
                             },
+                            "input": {
+                              "type": "string",
+                              "enum": [
+                                "unwritten",
+                                "written",
+                                "received"
+                              ],
+                              "open": true
+                            },
                             "sentOn": {
                               "type": "boolean",
                               "const": true
@@ -17427,6 +17496,7 @@
                           "required": [
                             "status",
                             "kind",
+                            "input",
                             "occupying",
                             "actions"
                           ]

@@ -4751,6 +4751,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -4929,6 +4930,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5107,6 +5109,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5285,6 +5288,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5463,6 +5467,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5641,6 +5646,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5826,6 +5832,7 @@
         "standing": {
           "status": "submitting",
           "kind": "message",
+          "input": "unwritten",
           "sentOn": true,
           "occupying": true,
           "actions": [
@@ -6384,6 +6391,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -6631,6 +6639,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -7399,6 +7408,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -7582,6 +7592,7 @@
         "standing": {
           "status": "submitting",
           "kind": "message",
+          "input": "unwritten",
           "sentOn": true,
           "occupying": true,
           "actions": [
@@ -8005,6 +8016,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -10420,6 +10432,7 @@
       "standing": {
         "status": "future-value",
         "kind": "future-value",
+        "input": "future-value",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -10579,6 +10592,7 @@
         "standing": {
           "status": "future-value",
           "kind": "future-value",
+          "input": "future-value",
           "sentOn": true,
           "occupying": true,
           "actions": [
@@ -11062,6 +11076,7 @@
           "standing": {
             "status": "future-value",
             "kind": "future-value",
+            "input": "future-value",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -11280,6 +11295,7 @@
           "standing": {
             "status": "future-value",
             "kind": "future-value",
+            "input": "future-value",
             "sentOn": true,
             "occupying": true,
             "actions": [

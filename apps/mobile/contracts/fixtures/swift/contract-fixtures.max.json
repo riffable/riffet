@@ -4261,6 +4261,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -4419,6 +4420,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -4577,6 +4579,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -4735,6 +4738,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -4893,6 +4897,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5051,6 +5056,7 @@
       "standing": {
         "status": "submitting",
         "kind": "message",
+        "input": "unwritten",
         "sentOn": true,
         "occupying": true,
         "actions": [
@@ -5216,6 +5222,7 @@
         "standing": {
           "status": "submitting",
           "kind": "message",
+          "input": "unwritten",
           "sentOn": true,
           "occupying": true,
           "actions": [
@@ -5714,6 +5721,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -5932,6 +5940,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -6616,6 +6625,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
@@ -6778,6 +6788,7 @@
         "standing": {
           "status": "submitting",
           "kind": "message",
+          "input": "unwritten",
           "sentOn": true,
           "occupying": true,
           "actions": [
@@ -7152,6 +7163,7 @@
           "standing": {
             "status": "submitting",
             "kind": "message",
+            "input": "unwritten",
             "sentOn": true,
             "occupying": true,
             "actions": [
