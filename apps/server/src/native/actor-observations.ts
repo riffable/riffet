@@ -247,10 +247,11 @@ function reconcileTurnCorrections(deps: ActorObservationDeps, sessionId: string,
       if (stoppedTurn(deps, sessionId, correction.nativeSessionId, [correction.turnId, ...turnChain(run)])) continue;
       deps.idleSince.delete(run.id);
       const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
+      // A turn that runs was started by this input, echo or not: it is received, and the echo still names its message.
+      // A steer is another turn's input, so only its own receipt says it was taken.
+      const received = Boolean(native.nativeMessageId) || native.intent !== 'steer';
       deps.store.transitionNativeRun(run.id, [native.delivery], {
-        delivery: native.nativeMessageId ? 'observed' : 'input_sent',
-        stage: native.nativeMessageId ? 'executing' : native.intent === 'steer' ? 'steer_confirmation' : 'confirmation',
-        timings,
+        delivery: received ? 'observed' : 'input_sent', stage: received ? 'executing' : 'steer_confirmation', timings,
       }, { state: 'running', error: undefined });
     }
   }
@@ -330,10 +331,8 @@ function reopen(deps: ActorObservationDeps, run: Run, patch: Partial<NonNullable
   const native = run.native!;
   const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
   deps.idleSince.delete(run.id);
-  // Without its receipt yet, it waits for one again, as a correction reopens it.
-  deps.store.transitionNativeRun(run.id, [native.delivery], {
-    ...patch, delivery: native.nativeMessageId ? 'observed' : 'input_sent', stage: native.nativeMessageId ? 'executing' : 'confirmation', diagnostic: undefined, timings,
-  }, { state: 'running', error: undefined });
+  // Received, echo or not: the turn that runs is this input's.
+  deps.store.transitionNativeRun(run.id, [native.delivery], { ...patch, delivery: 'observed', stage: 'executing', diagnostic: undefined, timings }, { state: 'running', error: undefined });
 }
 
 /**
