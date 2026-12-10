@@ -245,6 +245,30 @@ function matchesVisibleRows(rows: readonly string[], text: string): boolean {
 }
 
 /**
+ * Match the visible scrolled tail backward from the end of `text` and return the start offset of `rows[0]`.
+ * Each captured row omits trailing spaces (before `\n` or at a word-wrap break).
+ */
+function scrolledTailOffset(rows: readonly string[], text: string): number | undefined {
+  let end = text.length;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const line = rows[i]!;
+    const start = end - line.length;
+    if (start < 0 || text.slice(start, end) !== line) return undefined;
+    if (i === 0) return !line && text[start - 1] !== '\n' ? undefined : start;
+    if (start === 0) return undefined;
+    if (text[start - 1] === '\n') {
+      end = start - 1;
+      while (end > 0 && text[end - 1] === ' ') end--;
+    } else {
+      if (!line) return undefined;
+      end = start;
+      while (end > 0 && text[end - 1] === ' ') end--;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
  * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
  * still carries the full text, which `receipts` matches afterwards.
@@ -258,8 +282,9 @@ export const composerHolds = (composer: string, text: string, hasImages = false,
     return chip[1] ? Number(chip[1]) === lines : [text.length, [...text].length].includes(Number(chip[2]));
   }
   const expected = text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+  const trimmed = expected.trimEnd();
   const visible = rendered.split('\n');
-  if (matchesVisibleRows(visible, expected.trimEnd())) return true;
+  if (matchesVisibleRows(visible, trimmed)) return true;
   const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
   if (hidden && binding) {
     const { frame, reading: { zones: { composer: zone } } } = binding;
@@ -271,10 +296,9 @@ export const composerHolds = (composer: string, text: string, hasImages = false,
     // Agy renders the count above a tail viewport whose height is half the pane.
     const tail = visible.slice(1);
     const skipped = Number(hidden[1]);
-    if (tail.length !== Math.floor(frame.rows / 2) || tail[0]!.length < 16 || expected.includes('\n')) return false;
-    for (let offset = expected.indexOf(tail[0]!, skipped); offset >= 0; offset = expected.indexOf(tail[0]!, offset + 1)) {
-      if (matchesVisibleRows(tail, expected.slice(offset))) return true;
-    }
+    if (tail.length !== Math.floor(frame.rows / 2) || tail.join('').trim().length < 16) return false;
+    const offset = scrolledTailOffset(tail, trimmed);
+    if (offset !== undefined && offset >= skipped) return true;
   }
   return false;
 };

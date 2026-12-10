@@ -54,6 +54,30 @@ const claudePasteText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\
 export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
   | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
 
+/**
+ * Match the visible scrolled tail backward from the end of `text` and return the start offset of `rows[0]`.
+ * Each captured row omits trailing spaces (before `\n` or at a word-wrap break).
+ */
+function scrolledTailOffset(rows: readonly string[], text: string): number | undefined {
+  let end = text.length;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const line = rows[i]!;
+    const start = end - line.length;
+    if (start < 0 || text.slice(start, end) !== line) return undefined;
+    if (i === 0) return !line && text[start - 1] !== '\n' ? undefined : start;
+    if (start === 0) return undefined;
+    if (text[start - 1] === '\n') {
+      end = start - 1;
+      while (end > 0 && text[end - 1] === ' ') end--;
+    } else {
+      if (!line) return undefined;
+      end = start;
+      while (end > 0 && text[end - 1] === ' ') end--;
+    }
+  }
+  return undefined;
+}
+
 function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): string | undefined {
   const lines = shown.split('\n');
   const { input, continuationLeft = input.left } = composer;
@@ -213,15 +237,15 @@ export class ComposerDriver {
     }
     if (hidden || clipped) {
       const lines = shown.split('\n');
-      const firstLine = lines[0]!;
-      // The scrolled composer has a counted top edge. Match the whole visible suffix at
-      // the end caret, with enough preceding text to account for the hidden rows.
+      // Match the visible suffix backward from the end of `expected` at the end caret,
+      // with enough preceding text to account for the hidden rows.
       const endY = composer.input.bottom - 1;
       const endX = composer.input.left + cellWidth(lines.at(-1)!);
       const endCursor = frame.cursorVisible ? frame.cursorY === endY && frame.cursorX === endX
         : frame.grid.cell(endX, endY)?.style.inverse;
-      if (!expected.includes('\n') && firstLine.length >= 16 && endCursor) {
-        for (let offset = expected.indexOf(firstLine, hidden); offset >= 0; offset = expected.indexOf(firstLine, offset + 1)) {
+      if (endCursor && lines.join('').trim().length >= 16) {
+        const offset = scrolledTailOffset(lines, expected);
+        if (offset !== undefined && offset >= Math.max(1, hidden)) {
           const remaining = expected.slice(offset);
           if (wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining) return;
         }

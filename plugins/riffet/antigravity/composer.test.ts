@@ -54,6 +54,48 @@ it.each([
   expect(composerHolds(reading.draftText ?? '', draft + '尾', false, { frame, reading })).toBe(false);
 });
 
+it('verifies a scrolled multiline draft even when the first visible row is blank or short', () => {
+  const rows = 24;
+  const hiddenLine = '第一行被滚出顶部视口的中文标题内容';
+  const tailLines = [
+    '',
+    '<riffet_agents>',
+    '用户在这条消息里提到了三个团队成员，需要时调用它们获取参考信息：',
+    '- 成员一：负责需求拆解与端到端质量验收',
+    '- 成员二：负责架构评审与发布流水线维护',
+    '- 成员三：负责数据分析与线上排障支持',
+    '补充说明第一段：内容保留原有换行与中文标点。',
+    '补充说明第二段：测试多行滚动草稿的尾部反向对齐。',
+    '补充说明第三段：即使首可见行是空行或短标签也能确认。',
+    '补充说明第四段：校验光标位于末行结尾且右侧无残留。',
+    '</riffet_agents>',
+    'TAIL_END',
+  ];
+  const body = [
+    rule,
+    '> ↑ 1 more lines',
+    ...tailLines.map(line => (line ? `  ${line}` : '')),
+    rule,
+    '                                    accept-edits · Gemini 4 Hydrogen',
+  ];
+  const pad = rows - body.length;
+  const screen = [...Array.from({ length: pad }, () => ''), ...body].join('\n');
+  const frame = surfaceFrameFromString(screen, {
+    cols: 176,
+    rows,
+    cursorVisible: true,
+    cursorX: 2 + 'TAIL_END'.length,
+    cursorY: pad + 1 + 1 + tailLines.length - 1,
+    styleAvailable: false,
+  });
+  const reading = readSurface(frame, ANTIGRAVITY_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
+  const expected = [hiddenLine, ...tailLines].join('\n');
+  expect(composerHolds(reading.draftText ?? '', expected, false, { frame, reading })).toBe(true);
+  expect(composerHolds(reading.draftText ?? '', expected + '!', false, { frame, reading })).toBe(false);
+  // Reject when the visible tail starts right at offset 0 with no hidden prefix left.
+  expect(composerHolds(reading.draftText ?? '', tailLines.join('\n'), false, { frame, reading })).toBe(false);
+});
+
 it('rejects non-editable menus/dialogs and aborts wiping mid-sequence on activity without sending C-c', async () => {
   expect(editableComposer(read(`${rule}\n> [x] Yes\n${rule}`))).toBe(false);
   expect(editableComposer(read(`${rule}\n> draft\n${rule}\n> 1. Yes`))).toBe(false);
