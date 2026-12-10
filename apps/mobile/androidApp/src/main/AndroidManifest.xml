@@ -138,10 +138,15 @@
           The launcher entries are the aliases below, so the activity itself has no MAIN/LAUNCHER
           filter. Choosing an app icon in Settings enables one alias and disables the rest
           (`shared/.../AppEnvironment.android.kt`).
+
+          One instance only: navigation and its back dispatcher belong to the process (`RiffetHost`), so a
+          second window would register the same pages and take system back to the one not on screen.
+          Launcher shortcuts, riffet:// links and the icon aliases come in through `onNewIntent`.
         -->
         <activity
             android:name=".RiffetActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <!--

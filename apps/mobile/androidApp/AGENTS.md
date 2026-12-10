@@ -23,6 +23,7 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 - 设备能力只在服务端授权且本人确认之后执行；无障碍服务只处理这类动作，不读取其他内容。
 - 不依赖 FCM 等公网推送中继，通知来自应用自己观察到的变化。
 - 用户可见文字走 `res`，中英文同步。
+- `RiffetActivity` 只有一个实例（`singleTask`）：导航和返回分发归进程（`RiffetHost`）持有，第二个实例会为同一页再注册一个返回目标，系统返回交给看不见的那个窗口。新的启动入口经 `onNewIntent` 进来。
 
 ## 外部行为
 
@@ -33,3 +34,4 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 
 - 后台收不到完成通知：看 `RiffetSyncService` 是否因无进行中回合而停止，以及系统电池限制。
 - 切网络后连接停在旧状态：看 `RiffetHost` 的网络回调与 `:client` 的重连。
+- 系统返回键在某页无效、页面左上角的返回却能用：`adb shell dumpsys activity activities` 看任务里是不是有两条 `RiffetActivity`/`MainActivity` 记录。
