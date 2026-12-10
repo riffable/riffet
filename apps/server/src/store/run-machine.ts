@@ -19,9 +19,11 @@ export type RunEvent =
   // On the way in.
   | { type: 'taken'; step?: PreparingStep }
   | { type: 'step'; step: PreparingStep }
-  /** The CLI could not take it now; it goes back to its place and is tried again. */
+  /** The CLI could not take it now; it goes back to its place and is tried again, for a limited time counted from `at`. */
   | { type: 'refused'; at: number; reason: 'cli_busy' | 'interaction' }
-  /** Back in its place with nothing held against it: a restart, or a send the user's stop no longer covers. */
+  /** The CLI is visibly occupied (a turn, a prompt, a pending relaunch): back to its place, and the wait is not counted. */
+  | { type: 'deferred' }
+  /** Back in the queue as any other message: a restart, or a send the user's stop no longer covers. */
   | { type: 'returned' }
   | { type: 'fenced'; at: number; target?: SteerTarget; releaseProofRequired?: true }
   | { type: 'submitted'; at: number; providerAccepted?: true }
@@ -42,7 +44,12 @@ export type RunEvent =
   | { type: 'started_own_turn'; at: number; nativeMessageId: string; turn: TurnBinding }
   /** A steer sent on as a message whose first write the driver cannot prove empty is a steer again, and holds. */
   | { type: 'steer_unproven'; target: SteerTarget }
+  /** Sent on as a message on the driver's proof, and its receipt says the CLI took the first write into the target turn after all. */
+  | { type: 'received_as_steer'; at: number; nativeMessageId: string; target: SteerTarget; targetOpen?: true }
+  /** The turn a received steer went into is over, however it ended. */
   | { type: 'target_ended' }
+  /** That turn runs after all: a guess or a driver's word about its end was corrected. */
+  | { type: 'target_reopened' }
   | { type: 'target_stopped'; at: string }
   // The turn.
   | { type: 'turn_bound'; turn: TurnBinding }
@@ -111,7 +118,9 @@ function receive(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rece
   const delivered: IngressState = { kind: 'delivered', receipt };
   if (lifecycle.role === 'steer') {
     const { open: _open, ...target } = lifecycle.target;
-    return { ...lifecycle, ingress: delivered, target: { ...target, ...(event.targetOpen && !late ? { open: true as const } : {}) } };
+    // Received, it has nothing left for the driver to prove empty.
+    const { releaseProofRequired: _proof, ...steer } = lifecycle;
+    return { ...steer, ingress: delivered, target: { ...target, ...(event.targetOpen && !late ? { open: true as const } : {}) } };
   }
   const execution = executionOf(lifecycle);
   // Heard of after it was let go: the turn it started was never watched, and is not taken up now.
@@ -171,10 +180,12 @@ function guess(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'guesse
 function reopen(lifecycle: RunLifecycle): RunLifecycle | undefined {
   if (lifecycle.role !== 'message' || UNWRITTEN.has(lifecycle.ingress.kind)) return undefined;
   const execution = executionOf(lifecycle);
-  if (!execution || execution.kind === 'running' || userSettled(execution) || letGo(lifecycle.ingress)) return undefined;
-  if (execution.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') return undefined;
-  if (execution.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released') return undefined;
   const { ingress } = lifecycle;
+  if (execution?.kind === 'running' || userSettled(execution) || letGo(ingress)) return undefined;
+  // With no turn on record, only an input still holding the queue can be found running: its turn is what it waited on.
+  if (!execution && (ingress.kind !== 'unconfirmed_blocking' || ingress.cause === 'stop_unconfirmed')) return undefined;
+  if (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') return undefined;
+  if (execution?.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released') return undefined;
   // A turn that evidently runs was started by this input, receipt or not.
   const delivered: IngressState = ingress.kind === 'delivered' ? ingress : { kind: 'delivered', receipt: { via: 'outcome' } };
   return moved(lifecycle, delivered, { kind: 'running', ...bound(execution) });
@@ -209,6 +220,12 @@ function release(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rele
 
 const laneOf = (lane: QueueLane): { lane?: QueueLane } => lane === 'ordinary' ? {} : { lane };
 
+/** A steer sent on as a message and not written again yet. */
+function sentOn(lifecycle: RunLifecycle): boolean {
+  const { ingress } = lifecycle;
+  return lifecycle.role === 'message' && (ingress.kind === 'queued' || ingress.kind === 'preparing') && ingress.lane === 'steer_fallback';
+}
+
 export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle | undefined {
   const { ingress } = lifecycle;
   const execution = executionOf(lifecycle);
@@ -237,8 +254,11 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       return ingress.kind === 'preparing' ? moved(lifecycle, { ...ingress, step: event.step }) : undefined;
     case 'refused':
       return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary', refused: { since: event.at, reason: event.reason } }) : undefined;
+    case 'deferred':
+      return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary' }) : undefined;
     case 'returned':
-      if (ingress.kind === 'preparing') return moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary' });
+      // The stop it was to follow is over or was never made; only a steer sent on keeps saying so.
+      if (ingress.kind === 'preparing') return moved(lifecycle, { kind: 'queued', lane: ingress.lane === 'steer_fallback' ? 'steer_fallback' : 'ordinary' });
       return ingress.kind === 'queued' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane }) : undefined;
     case 'fenced': {
       if (ingress.kind !== 'preparing') return undefined;
@@ -288,21 +308,32 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       if (ingress.kind !== 'queued' && ingress.kind !== 'preparing' && !provenEmpty) return undefined;
       return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } };
     }
-    case 'started_own_turn':
-      if (lifecycle.role !== 'steer' || !lifecycle.releaseProofRequired) return undefined;
-      if (ingress.kind !== 'fenced' && ingress.kind !== 'unconfirmed_blocking') return undefined;
+    case 'started_own_turn': {
+      const steer = lifecycle.role === 'steer' && lifecycle.releaseProofRequired === true && (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking');
+      // Sent on as a message on the driver's proof that the CLI held none of it, and the receipt says it ran after all.
+      if (!steer && !sentOn(lifecycle)) return undefined;
       return {
         role: 'message', ingress: { kind: 'delivered', receipt: { via: 'provider', at: event.at, nativeMessageId: event.nativeMessageId } },
         execution: { kind: 'running', turn: event.turn },
       };
+    }
     case 'steer_unproven':
       if (lifecycle.role !== 'message' || ingress.kind !== 'preparing') return undefined;
       return { role: 'steer', ingress: { kind: 'unconfirmed_blocking', cause: 'no_receipt' }, target: event.target, releaseProofRequired: true };
+    case 'received_as_steer':
+      if (!sentOn(lifecycle)) return undefined;
+      return {
+        role: 'steer', ingress: { kind: 'delivered', receipt: { via: 'provider', at: event.at, nativeMessageId: event.nativeMessageId } },
+        target: { ...event.target, ...(event.targetOpen ? { open: true as const } : {}) },
+      };
     case 'target_ended': {
-      if (lifecycle.role !== 'steer' || !lifecycle.target.open) return undefined;
+      if (lifecycle.role !== 'steer' || ingress.kind !== 'delivered') return undefined;
       const { open: _open, ...target } = lifecycle.target;
       return { ...lifecycle, target };
     }
+    case 'target_reopened':
+      if (lifecycle.role !== 'steer' || ingress.kind !== 'delivered' || lifecycle.target.open) return undefined;
+      return { ...lifecycle, target: { ...lifecycle.target, open: true } };
     case 'target_stopped': {
       if (lifecycle.role !== 'steer') return undefined;
       // A steer the driver has to prove empty keeps holding the queue; any other is let go with its turn.
@@ -312,7 +343,7 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
           : { ...lifecycle, ingress: { kind: 'unconfirmed_released', cause: 'target_stopped', releasedAt: event.at, proof: 'target_turn_ended' } };
       }
       if (ingress.kind === 'unconfirmed_released') return { ...lifecycle, ingress: { ...ingress, cause: 'target_stopped' } };
-      return advance(lifecycle, { type: 'target_ended' });
+      return lifecycle.target.open ? advance(lifecycle, { type: 'target_ended' }) : undefined;
     }
     case 'turn_bound':
       return execution && !execution.turn ? moved(lifecycle, ingress, { ...execution, turn: event.turn }) : undefined;

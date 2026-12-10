@@ -130,7 +130,11 @@ function ingressOf(run: Run, native: Native): IngressState {
   const receipt = receiptOf(run, native);
   const stage = native.stage;
   // The run's terminal states decide first: the unfinished query has always excluded them, whatever the delivery says.
-  if (run.state === 'cancelled') return { kind: 'aborted', cause: stage === 'steer_replaced' ? 'replaced_by_steer' : 'withdrawn', restorable: false };
+  if (run.state === 'cancelled') {
+    // An older server's record of the user dismissing an unconfirmed input: it was written, and its late receipt still names it.
+    if (stage === 'acknowledged' && native.delivery === 'cancelled' && !steer) return native.nativeMessageId ? { kind: 'delivered', receipt: receipt! } : released(run, native, 'user');
+    return { kind: 'aborted', cause: stage === 'steer_replaced' ? 'replaced_by_steer' : 'withdrawn', restorable: false };
+  }
   if (run.state === 'completed') return { kind: 'delivered', receipt: receipt! };
   if (run.state === 'failed' || native.delivery === 'failed') {
     if (native.nativeMessageId) return { kind: 'delivered', receipt: receipt! };
@@ -226,8 +230,17 @@ function executionOf(run: Run, native: Native, ingress: Written): TurnExecution 
   };
 }
 
-/** Undefined for a run that is not a native submission. */
-export function lifecycleOf(run: Run): RunLifecycle | undefined {
+/** The turn a steer's fields aim it at. */
+export function steerTargetOf(native: Pick<NativeRunDetails, 'nativeSessionId' | 'nativeTurnId' | 'ownerRunId'>): SteerTarget {
+  return { nativeSessionId: native.nativeSessionId ?? '', turnId: native.nativeTurnId ?? '', ...(native.ownerRunId ? { ownerRunId: native.ownerRunId } : {}) };
+}
+
+/**
+ * What the older fields alone say of a run. Undefined for a run that is not a native submission. They cannot say
+ * everything the model holds (a receipt with no message id, for one), so a run the machine has written carries its
+ * lifecycle beside them and `lifecycleOf` reads that.
+ */
+export function legacyLifecycleOf(run: Run): RunLifecycle | undefined {
   const native = run.native;
   if (!native) return undefined;
   const ingress = ingressOf(run, native);
@@ -235,10 +248,7 @@ export function lifecycleOf(run: Run): RunLifecycle | undefined {
     const open = native.delivery === 'observed' && !native.queueReleasedAt && (run.state === 'running' || run.state === 'queued');
     return {
       role: 'steer', ingress,
-      target: {
-        nativeSessionId: native.nativeSessionId ?? '', turnId: native.nativeTurnId ?? '',
-        ...(native.ownerRunId ? { ownerRunId: native.ownerRunId } : {}), ...(open ? { open: true as const } : {}),
-      },
+      target: { ...steerTargetOf(native), ...(open ? { open: true as const } : {}) },
       ...(native.inputReleaseProofRequired ? { releaseProofRequired: true as const } : {}),
       ...(native.sourceRunId ? { sourceRunId: native.sourceRunId } : {}),
     };
@@ -248,8 +258,86 @@ export function lifecycleOf(run: Run): RunLifecycle | undefined {
   return execution ? { role: 'message', ingress, execution } : { role: 'message', ingress };
 }
 
+type Stored = NativeRunDetails & { lifecycle?: RunLifecycle };
+
+/** The lifecycle the run machine last gave this run, kept beside the older fields until they are retired. */
+export function storedLifecycle(native: NativeRunDetails): RunLifecycle | undefined {
+  return (native as Stored).lifecycle;
+}
+
+export function withLifecycle<N extends NativeRunDetails>(native: N, lifecycle: RunLifecycle | undefined): N {
+  const { lifecycle: _previous, ...rest } = native as N & Stored;
+  return (lifecycle ? { ...rest, lifecycle } : rest) as N;
+}
+
+/** Where a run stands. Undefined for a run that is not a native submission. */
+export function lifecycleOf(run: Run): RunLifecycle | undefined {
+  return run.native ? storedLifecycle(run.native) ?? legacyLifecycleOf(run) : undefined;
+}
+
 const executionOfLifecycle = (lifecycle: RunLifecycle): TurnExecution | undefined =>
   lifecycle.role === 'message' && 'execution' in lifecycle ? lifecycle.execution : undefined;
+
+/** The class of a release's proof the older fields can tell apart: they record that it was released, not on what. */
+const proofClass = (proof: ReleaseProof): string => proof === 'turn_settled' || proof === 'stop_confirmed' ? proof : 'released';
+
+function ingressShape(ingress: IngressState): string {
+  switch (ingress.kind) {
+    case 'queued': return `queued:${ingress.lane}${ingress.heldForStop ? ':held' : ''}${ingress.refused ? ':refused' : ''}`;
+    // The lane a preparing run came from is the machine's to remember; the older fields keep it in the caller's hands.
+    case 'preparing': return `preparing:${ingress.step}`;
+    case 'fenced': return `fenced:${ingress.phase}`;
+    case 'delivered': return 'delivered';
+    case 'unconfirmed_blocking': return `unconfirmed_blocking:${ingress.cause}`;
+    case 'unconfirmed_released': return `unconfirmed_released:${proofClass(ingress.proof)}`;
+    case 'aborted': return `aborted:${ingress.cause}${ingress.restorable ? ':restorable' : ''}`;
+  }
+}
+
+function executionShape(execution: TurnExecution | undefined): string {
+  if (!execution) return '';
+  if (execution.kind === 'settled') return ` settled:${execution.by}:${execution.outcome}`;
+  return execution.kind === 'unresolved' ? ` unresolved:${execution.cause}` : ' running';
+}
+
+/**
+ * The state a lifecycle is in, without what it carries (ids, times, the turn it is bound to): two lifecycles of one
+ * shape differ only in data. A steer whose target turn is still open is in a different state from one whose target ended.
+ */
+export function shapeOf(lifecycle: RunLifecycle): string {
+  const steer = lifecycle.role === 'steer' ? `${lifecycle.releaseProofRequired ? ' proof-required' : ''}${lifecycle.target.open ? ' open' : ''}` : '';
+  return `${lifecycle.role} ${ingressShape(lifecycle.ingress)}${steer}${executionShape(executionOfLifecycle(lifecycle))}`;
+}
+
+/**
+ * The stored lifecycle after a write that changed data only (a turn id, a message id, a timing): the data the older
+ * fields hold is read from them again, and what only the machine knows (how it was received, on what it was released)
+ * is kept.
+ */
+export function refreshed(stored: RunLifecycle, legacy: RunLifecycle): RunLifecycle {
+  const was = stored.ingress, read = legacy.ingress;
+  const ingress: IngressState = was.kind === 'delivered'
+    ? read.kind === 'delivered' && read.receipt.nativeMessageId ? { ...was, receipt: { ...was.receipt, nativeMessageId: read.receipt.nativeMessageId } } : was
+    : was.kind === 'unconfirmed_released' || was.kind === 'preparing' || read.kind !== was.kind ? was : read;
+  if (stored.role === 'steer') return legacy.role === 'steer' ? { ...stored, ingress, target: legacy.target } : stored;
+  const fresh = executionOfLifecycle(legacy), execution = executionOfLifecycle(stored);
+  if (!execution) return { ...stored, ingress } as RunLifecycle;
+  const turn = fresh?.turn ?? execution.turn;
+  const timed = execution.kind === 'running' && fresh?.kind === 'running'
+    ? { ...(fresh.busyAt !== undefined ? { busyAt: fresh.busyAt } : {}), ...(fresh.firstOutputAt !== undefined ? { firstOutputAt: fresh.firstOutputAt } : {}) } : {};
+  return { role: 'message', ingress, execution: { ...execution, ...(turn ? { turn } : {}), ...timed } } as RunLifecycle;
+}
+
+/**
+ * Whether the older fields a call site wrote say what the machine says of the run. They may fall short in one way:
+ * where the machine holds a receipt the fields cannot record, they read as an input still unconfirmed.
+ */
+export function agrees(machine: RunLifecycle, legacy: RunLifecycle): boolean {
+  if (shapeOf(machine) === shapeOf(legacy)) return true;
+  if (machine.role !== 'message' || legacy.role !== 'message' || machine.ingress.kind !== 'delivered' || machine.ingress.receipt.nativeMessageId) return false;
+  if (!['fenced', 'unconfirmed_blocking', 'unconfirmed_released'].includes(legacy.ingress.kind)) return false;
+  return executionShape(executionOfLifecycle(machine)) === executionShape(executionOfLifecycle(legacy));
+}
 
 const INGRESS_ACTIVE = new Set<IngressState['kind']>(['queued', 'preparing', 'fenced', 'unconfirmed_blocking']);
 
@@ -321,7 +409,9 @@ export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | unde
     const awaitsEchoAgain = b.kind === 'fenced' && reopened
       && (a.kind === 'unconfirmed_blocking' || a.kind === 'unconfirmed_released' && a.proof === 'turn_settled' || weakReceipt);
     const outcomeOverwrote = weakReceipt && (b.kind === 'unconfirmed_released' || b.kind === 'unconfirmed_blocking');
-    if (!awaitsEchoAgain && !outcomeOverwrote) return `ingress ${a.kind} -> ${b.kind}`;
+    // A steer sent on as a message on the driver's proof, whose receipt then says the first write was taken after all.
+    const proofOverruled = from.role === 'message' && (a.kind === 'queued' || a.kind === 'preparing') && a.lane === 'steer_fallback' && b.kind === 'delivered';
+    if (!awaitsEchoAgain && !outcomeOverwrote && !proofOverruled) return `ingress ${a.kind} -> ${b.kind}`;
   }
   if (a.kind === 'fenced' && b.kind === 'fenced' && a.phase === 'awaiting_echo' && b.phase === 'writing') return 'ingress fenced(awaiting_echo) -> fenced(writing)';
   const x = executionOfLifecycle(from), y = executionOfLifecycle(to);

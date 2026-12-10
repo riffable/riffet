@@ -27,6 +27,7 @@ import type { ServerProfile } from './memory/profile.js';
 import * as derivedSearch from './store/derived-search.js';
 import * as maintenance from './store/maintenance.js';
 import * as runsApi from './store/runs.js';
+import type { RunEvent } from './store/run-machine.js';
 import {
   ACTIVE_SESSION_STATES, clientTitleSource, deepFreeze, DELETED_PREFIX,
   fingerprint, normalizeNativeConfig, normalizedNativeSessionInput, now,
@@ -227,6 +228,7 @@ export class Store {
       getSettings: () => this.getSettings(),
       updateRun: (id, patch) => this.updateRun(id, patch),
       transitionNativeRun: (id, expectedDelivery, nativePatch, runPatch) => this.transitionNativeRun(id, expectedDelivery, nativePatch, runPatch),
+      applyRunEvent: (id, event, nativePatch, runPatch) => this.applyRunEvent(id, event, nativePatch, runPatch),
       requeueSteer: (id, options) => this.requeueSteer(id, options),
       isSteerTargetTurnEnded: run => this.isSteerTargetTurnEnded(run),
       createNativeSubmission: (clientSessionId, sessionInput, commandId, input, contextSnapshots, options) => this.createNativeSubmission(clientSessionId, sessionInput, commandId, input, contextSnapshots, options),
@@ -794,6 +796,10 @@ export class Store {
     return Boolean(this.sql("SELECT 1 FROM runs WHERE session_id=? AND json_extract(json,'$.state') IN ('queued','running') LIMIT 1").get(sessionId));
   }
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun { return runsApi.updateRun(this.port, id, patch); }
+  /** A native run changes state: what happened, and the older fields that go with it (`store/runs.ts#applyRunEvent`). */
+  applyRunEvent(id: string, event: RunEvent, nativePatch: Partial<NativeRunDetails> = {}, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+    return runsApi.applyRunEvent(this.port, id, event, nativePatch, runPatch);
+  }
   transitionNativeRun(id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
     return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);
   }

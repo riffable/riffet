@@ -20,6 +20,7 @@ import type {
   NativeBackendProfileConfig, NativeDispatchBinding, NativeFork, NativeInterruptOptions, NativeInterruptOutcome, NativePtyLaunchSpec,
 } from './types.js';
 import type { WatchHub } from './watch-hub.js';
+import { steerTargetOf } from '../store/run-lifecycle.js';
 
 /** A word the shell reads back unchanged: bare when it has nothing special in it, quoted otherwise. */
 function shellWord(value: string): string {
@@ -200,7 +201,13 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       || binding.nativeSessionId !== run.native.nativeSessionId)) {
       throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
     }
-    const changed = deps.store.transitionNativeRun(runId, ['preparing'], {
+    const fencedAt = Date.now();
+    const steer = run.native.intent === 'steer';
+    const changed = deps.store.applyRunEvent(runId, {
+      type: 'fenced', at: fencedAt,
+      ...(steer ? { target: steerTargetOf({ ...run.native, ...binding }) } : {}),
+      ...(steer && (binding.inputReleaseProofRequired || run.native.inputReleaseProofRequired) ? { releaseProofRequired: true as const } : {}),
+    }, {
       delivery: 'dispatching', stage: 'input', backendId: expectedBackend,
       ...(fencedSteerFallback ? { nativeTurnId: undefined, previousTurnIds: undefined, nativeInputBoundary: undefined, inputReleaseProofRequired: undefined } : {}),
       ...(binding.nativeTurnId ? { nativeTurnId: binding.nativeTurnId } : {}),
@@ -214,7 +221,7 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
       ...(binding.inputReleaseProofRequired ? { inputReleaseProofRequired: true as const } : {}),
       ...(binding.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
       ...(binding.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
-      timings: { ...run.native.timings, dispatchAt: Date.now() },
+      timings: { ...run.native.timings, dispatchAt: fencedAt },
     });
     if (!changed) throw new AppError('RUN_CANCELLED', 'Message was cancelled before delivery', 409);
     return changed;

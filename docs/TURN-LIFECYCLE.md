@@ -493,7 +493,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 
 ### 12.4 第一期保留的旧编码缺口
 
-- 旧编码把「回执」等同于 `nativeMessageId`。回合在回声之前被重新打开时，旧代码把投递写回 `input_sent`，模型上表现为 `unconfirmed_*` 或无 ID 的 `delivered` 回到 `fenced`，以及未确认的输入丢掉它绑定的回合。`illegalEdge` 为这三条边留了口子，第二期由状态机直接写模型时删除。
+- 旧编码把「回执」等同于 `nativeMessageId`。回合在回声之前被重新打开时，旧代码把投递写回 `input_sent`，模型上表现为 `unconfirmed_*` 或无 ID 的 `delivered` 回到 `fenced`，以及未确认的输入丢掉它绑定的回合。重新打开现在写 `observed`（§12.7），不再产生第一种；`illegalEdge` 为这三条边留的口子在第二期写入点全部迁完后删除。
 - steer 回退为消息后沿用原 `commandId`。它重新过栅栏并清掉回合绑定后，原目标回合迟到或重放的结局若带着这个 `commandId` 仍能绑上并结算它。第一期只挡住了尚未过栅栏的情形（`actor-observations.ts#canApplyTurnOutcome`）。
 - 对单条 Run 读 `queueReleasedAt`、`stage` 的判断还留在 `native/`、`store/` 和各后端的回执认领里；列表级的放行过滤已全部由分桶取代。
 - 属性测试在 5000 轮、默认种子下有一个早于本次改动的反例（提交前的代码同样失败），留给第二期的状态机：停止在途时 CLI 换 ID 重发请求（旧 ID 先报取消、再报续跑），随后停止调用失败，Run 停在 `turn_outcome_unknown` 而回合仍在新 ID 下运行。重放：`RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=20261120 RIFFET_PROPERTY_PATH=2976:9:9:13:14:18:23:33:33 npx vitest run apps/server/src/native/dispatch.property.test.ts -t "no busy hint"`。
@@ -517,7 +517,7 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 期次 | 内容 | 状态 |
 |---|---|---|
 | P1 | 模型与旧字段解码、迁移校验、分桶与两个列表查询、清除列表级放行过滤 | 已落地 |
-| P2 | 按 Run 推进的纯内核（§12.7，已落地，尚未接入写入路径）；写入点改为发事件；会话级 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`）；I1–I7 属性测试；删除 §12.4 的三条边 | 进行中 |
+| P2 | 按 Run 推进的纯内核（§12.7，已落地）；写入点改为发事件（投递步骤与观测处理已改，停止、恢复、重启、用户命令待改）；会话级 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`）；I1–I7 属性测试；删除 §12.4 的三条边 | 进行中 |
 | P3 | 持久化模型本身，删除旧字段（契约升大版本，四端与插件 API 同一次升级），时间线与控制快照共用一份投递状态投影，历史行一次性迁移 | 未做 |
 | P4 | TUI Surface Kit 的输入框几何原语，四个后端 × 五类画面的 tmux 与 riffet-mux 读数一致性门禁 | 未做 |
 
@@ -528,9 +528,9 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 组 | 事件 |
 |---|---|
 | 队列 | `held_for_stop`、`follows_stop`、`hold_lifted`、`unblocked` |
-| 送入 | `taken`、`step`、`refused`、`returned`、`fenced`、`submitted`、`command_settled`、`receipt`、`unconfirmed`、`released` |
+| 送入 | `taken`、`step`、`refused`、`deferred`、`returned`、`fenced`、`submitted`、`command_settled`、`receipt`、`unconfirmed`、`released` |
 | 未运行即出队 | `withdrawn`、`replaced_by_steer`、`not_sent`、`rejected` |
-| steer 与它转成的消息 | `fell_back`、`started_own_turn`、`steer_unproven`、`target_ended`、`target_stopped` |
+| steer 与它转成的消息 | `fell_back`、`started_own_turn`、`steer_unproven`、`received_as_steer`、`target_ended`、`target_reopened`、`target_stopped` |
 | 回合 | `turn_bound`、`continued`、`busy`、`first_output`、`ended`、`guessed`、`reopened`、`stopped`、`stop_unconfirmed`、`runtime_lost` |
 
 `run-machine.test.ts` 从「刚被接受」出发，在每一步从当前适用的事件里随机选一个，检查：产生的边都在 §12.2 的迁移表里；收到回执的输入一直是已收到，回执指向的消息不变（I2）；放行的输入不再运行或被看管（I3）；写入后不回队列，唯一例外是驱动证明从未收下的 steer（I4）；用户停止之后结局不变（I5）；只有写入过的输入才有回合。
@@ -542,4 +542,21 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 - 停止未确认的回合不会被 `reopened` 重新打开，只能被确认的停止、真实结局或用户放行结束。这也是 §12.4 那个属性测试反例的处理方式：停止在途时到达的换 ID 续跑只改绑回合，结局由停止自己的结果决定。
 - 放行之后才到的回执一律标 `late`，包括被停止放行的输入。
 
-内核现在只被自己的测试调用。接入方式是把 `Store.transitionNativeRun` 的写入点按触发来源分组改成发事件，由存储层调用 `advance` 并写回；旧字段在 P3 之前仍是对外的投影。P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客户端还在按旧字段显示它，改为送达即关闭放在 P3。
+写入入口是 `Store.applyRunEvent(id, event, nativePatch, runPatch)`（`store/runs.ts`）：调用点说明发生了什么，存储层用 `advance` 得出下一个生命周期，事件不适用时不写入并返回 `undefined`，取代原来按 `delivery` 列表做的比较后写入。P3 之前旧字段仍是对外的投影，所以调用点同时给出旧字段的写法，入口做两件事：
+
+- 把状态机的结果存在 Run 的 `native.lifecycle` 上，`lifecycleOf` 优先读它。旧字段表达不了的状态（没有消息 ID 的回执）由此保留。这个字段只在服务端读，客户端的解码会忽略它。
+- 核对旧字段读出来的状态（`legacyLifecycleOf`）与状态机的结果是否同形（`shapeOf`：队列通道、暂挂、被拒、步骤、未确认原因、放行依据的类别、能否恢复、回合结局）。不一致时报告，测试里视为失败。只容许一种差别：状态机记着一个旧字段写不下的回执，旧字段读成尚未确认。
+
+状态以状态机为准，数据（消息 ID、回合绑定、各时间点）仍以旧字段为准，每次写入后从旧字段重新读入生命周期（`refreshed`）。数据放在哪一处留到 P3 与删除旧字段一起定。
+
+已经改成发事件的是投递步骤（`session-actor.ts` 的接手、退回、steer 投递，`execution-adapter.ts#startTurn`，`backends/service-dispatch.ts#commitDispatchFence`）和观测处理（`actor-observations.ts`）。停止与中断、恢复与放行、重启、用户命令和 `requeueSteer` 还走 `Store.transitionNativeRun`；它在状态没有变化时保留状态机存下的生命周期并刷新数据，状态变了就按旧字段重读。只改数据的写入（回合绑定、`busyAt`、`firstOutputAt`、`turnNamedAt`）不是事件，全部迁完后 `transitionNativeRun` 收窄成只许改数据的入口。
+
+迁移时对齐出来的规则：
+
+- 退回队列分三种：`refused` 计入 `CLI_BUSY_LIMIT_MS`；`deferred` 是 CLI 明显被占着（回合、对话框、待应用的重启），回原通道、不计时；`returned` 是重启或「直接发送」的停止目标变了，回到普通队列，只有 steer 转成的消息保留它的通道。
+- steer 没有自己的回合。它目标回合的结局对它是 `target_ended`，结局被更正时是 `target_reopened`；结局带来消息 ID 而 steer 还没有回执时，这个结局就是它的回执。收到回执的 steer 不再需要驱动证明输入已清空。
+- 驱动证明首次写入未被收下、因而转成消息排队的 steer，之后的回执仍可能说 CLI 收下了：开了自己的回合是 `started_own_turn`，进了目标回合是 `received_as_steer`。这是未写入的输入直接变成已收到的唯一路径。
+- 还占着队列、没有回合记录的未确认输入，在它绑定的回合被发现仍在运行时可以 `reopened`，记为已收到并运行。
+- 旧服务端留下的「用户已确认」记录（`state: cancelled`、`stage: acknowledged`）读作已写入、由用户结束，迟到的回执仍能给它补上消息 ID。
+
+P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客户端还在按旧字段显示它，改为送达即关闭放在 P3。

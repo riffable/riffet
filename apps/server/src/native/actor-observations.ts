@@ -10,6 +10,8 @@ import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js
 import type { ExecutionAdapter } from './execution-adapter.js';
 import type { StopReceipt } from './stop-receipt.js';
 import { wallClock, type AwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
+import { steerTargetOf } from '../store/run-lifecycle.js';
+import type { RunEvent } from '../store/run-machine.js';
 
 /**
  * How long an observed run waits on an idle CLI for its turn's end before it closes as unconfirmed. Long enough
@@ -165,10 +167,14 @@ export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: 
   for (const run of runs) {
     if (run.native?.intent !== 'steer' || run.native.delivery !== 'uncertain') continue;
     if (!steerTurnEnded(run, status, item => store.isSteerTargetTurnEnded(item))) continue;
-    if (store.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: new Date().toISOString() })) released = true;
+    const at = new Date().toISOString();
+    if (store.applyRunEvent(run.id, { type: 'released', at, proof: 'target_turn_ended' }, { queueReleasedAt: at })) released = true;
   }
   return released;
 }
+
+/** A steer has no turn of its own: what ends its target's turn closes it. */
+const turnOver = (run: Run, event: RunEvent): RunEvent => run.native?.intent === 'steer' ? { type: 'target_ended' } : event;
 
 export const INPUT_CONFIRMATION_MS = 30_000;
 
@@ -187,7 +193,7 @@ export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[]
         ? deps.native.status(run.sessionId) : undefined;
       const unacceptedSteer = run.native.intent === 'steer' && !run.native.timings?.providerAcceptedAt;
       if (!unacceptedSteer && (status?.phase === 'busy' || status?.phase === 'attention')) continue;
-      deps.store.transitionNativeRun(run.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation',
+      deps.store.applyRunEvent(run.id, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { code: 'NATIVE_RECEIPT_TIMEOUT', message: 'The provider receipt did not arrive within the confirmation window', stage: 'confirmation', at: new Date().toISOString() },
       }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
     }
@@ -248,11 +254,8 @@ function reconcileTurnCorrections(deps: ActorObservationDeps, sessionId: string,
       deps.idleSince.delete(run.id);
       const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
       // A turn that runs was started by this input, echo or not: it is received, and the echo still names its message.
-      // A steer is another turn's input, so only its own receipt says it was taken.
-      const received = Boolean(native.nativeMessageId) || native.intent !== 'steer';
-      deps.store.transitionNativeRun(run.id, [native.delivery], {
-        delivery: received ? 'observed' : 'input_sent', stage: received ? 'executing' : 'steer_confirmation', timings,
-      }, { state: 'running', error: undefined });
+      deps.store.applyRunEvent(run.id, native.intent === 'steer' ? { type: 'target_reopened' } : { type: 'reopened' },
+        { delivery: 'observed', stage: 'executing', timings }, { state: 'running', error: undefined });
     }
   }
 }
@@ -271,8 +274,9 @@ function reconcileIdleRun(deps: ActorObservationDeps, sessionId: string, runId: 
   deps.idleSince.set(runId, since);
   if ((deps.options.clock ?? wallClock).elapsedSince(since) < (deps.options.idleReconcileMs ?? IDLE_RECONCILE_MS)) return;
   deps.idleSince.delete(runId);
-  const closed = deps.store.transitionNativeRun(runId, ['observed'], {
-    delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: now() },
+  const at = now();
+  const closed = deps.store.applyRunEvent(runId, turnOver(current, { type: 'guessed', by: 'idle', at }), {
+    delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: at },
   }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'idle' }) });
   if (closed) deps.wakeSoon();
 }
@@ -332,7 +336,7 @@ function reopen(deps: ActorObservationDeps, run: Run, patch: Partial<NonNullable
   const { completedAt: _completed, interruptedAt: _interrupted, ...timings } = native.timings ?? {};
   deps.idleSince.delete(run.id);
   // Received, echo or not: the turn that runs is this input's.
-  deps.store.transitionNativeRun(run.id, [native.delivery], { ...patch, delivery: 'observed', stage: 'executing', diagnostic: undefined, timings }, { state: 'running', error: undefined });
+  deps.store.applyRunEvent(run.id, { type: 'reopened' }, { ...patch, delivery: 'observed', stage: 'executing', diagnostic: undefined, timings }, { state: 'running', error: undefined });
 }
 
 /**
@@ -363,8 +367,9 @@ function continueTurn(deps: ActorObservationDeps, sessionId: string, event: Nati
       // What was said of the old id no longer holds, and the new one cannot be watched now: the outcome is unknown,
       // which the new id's end, or a status naming it, still corrects.
       deps.idleSince.delete(run.id);
-      deps.store.transitionNativeRun(run.id, [native.delivery], {
-        ...patch, delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...native.timings, interruptedAt: native.timings?.interruptedAt ?? now() },
+      const at = native.timings?.interruptedAt ?? now();
+      deps.store.applyRunEvent(run.id, { type: 'guessed', by: 'continued', at }, {
+        ...patch, delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...native.timings, interruptedAt: at },
       }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'continued' }) });
     }
     replayTurnOutcome(deps, deps.store.getRun(run.id));
@@ -410,7 +415,11 @@ function settleFencedSteerReceipt(deps: ActorObservationDeps, sessionId: string,
   const stopped = !fallback && (native.stage === 'steer_stopped' || stoppedTurn(deps, sessionId, chat, turnChain(run)));
   const settledAt = now();
   const { fallbackAt, ...timings } = native.timings ?? {};
-  const result = deps.store.transitionNativeRun(run.id, [native.delivery], {
+  const target = { ...steerTargetOf(native), ...(owner ? { ownerRunId: owner.id } : {}) };
+  const received: RunEvent = fallback ? { type: 'started_own_turn', at: settledAt, nativeMessageId: event.nativeId, turn: { nativeSessionId: chat, turnId: turn } }
+    : recoveringFallback ? { type: 'received_as_steer', at: settledAt, nativeMessageId: event.nativeId, target, ...(stopped ? {} : { targetOpen: true as const }) }
+      : { type: 'receipt', via: 'provider', at: settledAt, nativeMessageId: event.nativeId, ...(stopped ? {} : { targetOpen: true as const }) };
+  const result = deps.store.applyRunEvent(run.id, received, {
     delivery: 'observed', stage: fallback ? 'steer_fallback' : stopped ? 'interrupted' : 'executing',
     nativeMessageId: event.nativeId, inputReleaseProofRequired: undefined,
     ...(fallback ? { intent: undefined, nativeTurnId: turn, previousTurnIds: undefined, ownerRunId: undefined }
@@ -451,7 +460,7 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
           || session.nativeSessionId !== native.nativeSessionId || event.runId !== undefined && event.runId !== run.id
           || !['dispatching', 'input_sent', 'uncertain'].includes(native.delivery) || !canApplyTurnOutcome(run)) continue;
         const error = typeof event.data.error === 'string' ? redactSensitiveText(event.data.error).slice(0, 1000) : 'The native command was rejected.';
-        deps.store.transitionNativeRun(run.id, [native.delivery], { delivery: 'failed', stage: 'provider_failed',
+        deps.store.applyRunEvent(run.id, { type: 'rejected' }, { delivery: 'failed', stage: 'provider_failed',
           timings: { ...native.timings, completedAt: now() } }, { state: 'failed', error });
         continue;
       }
@@ -505,8 +514,9 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         continue;
       }
       if (event.type === 'native_input_submitted' && current.native.intent === 'steer') {
-        deps.store.transitionNativeRun(current.id, ['dispatching'], { delivery: 'input_sent', stage: 'steer_confirmation',
-          timings: { ...current.native.timings, inputSentAt: now() } });
+        const at = now();
+        deps.store.applyRunEvent(current.id, { type: 'submitted', at }, { delivery: 'input_sent', stage: 'steer_confirmation',
+          timings: { ...current.native.timings, inputSentAt: at } });
         continue;
       }
       if (event.type === 'run_completed' || event.type === 'run_failed' || event.type === 'run_cancelled') {
@@ -527,20 +537,26 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
             ? current.state === 'failed' && current.native.delivery === 'failed'
             : current.state === 'interrupted' && current.native.delivery === 'cancelled';
         if (sameTerminal) {
-          if (!current.native.nativeMessageId && nativeMessageId) deps.store.transitionNativeRun(current.id, [current.native.delivery], { nativeMessageId });
+          if (!current.native.nativeMessageId && nativeMessageId) {
+            deps.store.applyRunEvent(current.id, { type: 'receipt', via: receiptEvent?.type === 'native_input_receipt' ? 'provider' : 'echo', at: now(), nativeMessageId }, { nativeMessageId });
+          }
           continue;
         }
         if (!canApplyTurnOutcome(current)) continue;
+        const at = now();
+        // A steer has no turn of its own: the end is its target's, and is its receipt when it brings the message id.
+        const steerOver: RunEvent | undefined = current.native.intent !== 'steer' ? undefined
+          : current.native.nativeMessageId || !nativeMessageId ? { type: 'target_ended' } : { type: 'receipt', via: 'echo', at, nativeMessageId };
         if (event.type === 'run_completed') {
-          deps.store.transitionNativeRun(current.id, [current.native.delivery], {
+          deps.store.applyRunEvent(current.id, steerOver ?? { type: 'ended', outcome: 'completed', at }, {
             delivery: 'observed', stage: 'completed', ...(nativeMessageId ? { nativeMessageId } : {}),
-            timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? now(), completedAt: now() },
+            timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? at, completedAt: at },
           }, { state: 'completed', error: undefined });
         } else if (event.type === 'run_failed') {
           const failure = typeof event.data.error === 'string' ? { error: event.data.error.slice(0, 1000) } : runFailure('RUN_FAILED_UNSPECIFIED');
-          deps.store.transitionNativeRun(current.id, [current.native.delivery], {
+          deps.store.applyRunEvent(current.id, steerOver ?? { type: 'ended', outcome: 'failed', at, ...(failure.error ? { error: failure.error } : {}) }, {
             delivery: 'failed', stage: 'provider_failed', ...(nativeMessageId ? { nativeMessageId } : {}),
-            timings: { ...current.native.timings, completedAt: now() },
+            timings: { ...current.native.timings, completedAt: at },
           }, { state: 'failed', ...failure });
         } else {
           const reason = typeof event.data.reason === 'string' ? event.data.reason.slice(0, 1000) : undefined;
@@ -549,9 +565,9 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
           const { nativeSessionId: chat, nativeTurnId: turn } = current.native;
           const dropped = event.data.turnEndStatus === 'interrupted'
             && !(chat && turn && stoppedTurn(deps, sessionId, chat, [turn, ...turnChain(current)]));
-          deps.store.transitionNativeRun(current.id, [current.native.delivery], {
+          deps.store.applyRunEvent(current.id, steerOver ?? (dropped ? { type: 'guessed', by: 'idle', at } : { type: 'ended', outcome: 'cancelled', at }), {
             delivery: 'cancelled', stage: dropped ? 'turn_outcome_unknown' : 'provider_cancelled', ...(nativeMessageId ? { nativeMessageId } : {}),
-            timings: { ...current.native.timings, interruptedAt: now() },
+            timings: { ...current.native.timings, interruptedAt: at },
           }, { state: 'interrupted', ...(dropped ? runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'idle' }) : { error: reason }) });
         }
         deps.store.updateSessionActivity(current.sessionId);
@@ -565,12 +581,16 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         const eventSessionId = typeof event.data.nativeSessionId === 'string' ? event.data.nativeSessionId : undefined;
         if (expectedSessionId && linkedSessionId !== expectedSessionId) continue;
         if (eventSessionId && ((expectedSessionId && eventSessionId !== expectedSessionId) || (linkedSessionId && eventSessionId !== linkedSessionId))) continue;
-        deps.store.transitionNativeRun(current.id, [current.native.delivery], isFinished
+        const at = now();
+        const open = current.native.intent === 'steer' && !isFinished && !stoppedSteer && !current.native.queueReleasedAt;
+        deps.store.applyRunEvent(current.id, {
+          type: 'receipt', via: event.type === 'native_input_receipt' ? 'provider' : 'echo', at, nativeMessageId: event.nativeId, ...(open ? { targetOpen: true as const } : {}),
+        }, isFinished
           ? { nativeMessageId: event.nativeId }
           : {
             delivery: stoppedSteer ? 'cancelled' : 'observed', stage: stoppedSteer ? 'interrupted' : 'executing', nativeMessageId: event.nativeId,
             ...(linkedSessionId ? { nativeSessionId: linkedSessionId } : {}),
-            timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? now(), ...(event.type === 'native_input_receipt' ? { providerAcceptedAt: now() } : {}) },
+            timings: { ...current.native.timings, observedAt: current.native.timings?.observedAt ?? at, ...(event.type === 'native_input_receipt' ? { providerAcceptedAt: at } : {}) },
           }, isFinished ? {} : { state: stoppedSteer || current.native.queueReleasedAt ? 'interrupted' : 'running', error: undefined });
         const outcome = deps.pendingSteerOutcomes.get(current.id);
         if (outcome) { deps.pendingSteerOutcomes.delete(current.id); applyObservation(deps, sessionId, { type: 'events', events: [outcome] }); }
@@ -602,11 +622,12 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
             && samePromptText(sent, ((event.data.content as { text?: string } | undefined)?.text ?? '').trim()))
         : message.events.filter(event => event.type === 'user_message_chunk' && event.data.commandId === run.commandId);
       if (!delivery.nativeMessageId && matches.length === 1) {
-        deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent', 'uncertain'], {
+        const at = now();
+        deps.store.applyRunEvent(run.id, { type: 'receipt', via: 'echo', at, nativeMessageId: matches[0]!.nativeId }, {
           delivery: 'observed', nativeMessageId: matches[0]!.nativeId,
           ...(matches[0]!.nativeTurnId ? { nativeTurnId: matches[0]!.nativeTurnId } : {}),
           ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
-          stage: 'executing', timings: { ...delivery.timings, observedAt: now() },
+          stage: 'executing', timings: { ...delivery.timings, observedAt: at },
         }, { state: delivery.queueReleasedAt ? 'interrupted' : 'running', error: undefined });
         replayTurnOutcome(deps, deps.store.getRun(run.id));
       }
@@ -634,8 +655,9 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         && ['busy', 'attention'].includes(message.status.phase)
         && target.nativeSessionId === current.native.nativeSessionId
         && target.turnId !== current.native.nativeTurnId && !earlierTurn(deps, current, target)) {
-        deps.store.transitionNativeRun(run.id, ['observed'], {
-          delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: now() },
+        const at = now();
+        deps.store.applyRunEvent(run.id, turnOver(current, { type: 'guessed', by: 'superseded', at }), {
+          delivery: 'cancelled', stage: 'turn_outcome_unknown', timings: { ...current.native.timings, interruptedAt: at },
         }, { state: 'interrupted', ...runFailure('RUN_OUTCOME_UNCONFIRMED', { reason: 'superseded' }) });
         deps.idleSince.delete(run.id);
         deps.wakeSoon();
@@ -645,7 +667,9 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         && current.native.nativeMessageId
         && ['busy', 'idle', 'attention'].includes(message.status.phase)
         && terminal && terminal.state !== 'exited') {
-        current = deps.store.transitionNativeRun(run.id, ['uncertain'], {
+        const back: RunEvent = current.native.intent === 'steer'
+          ? { type: 'receipt', via: 'echo', at: now(), nativeMessageId: current.native.nativeMessageId, targetOpen: true } : { type: 'reopened' };
+        current = deps.store.applyRunEvent(run.id, back, {
           delivery: 'observed', stage: 'executing',
         }, { state: 'running', error: undefined }) ?? current;
       }
@@ -660,13 +684,14 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
         const terminalExited = terminal?.state === 'exited' && !(mayBeRunning && linkedSession.nativeRuntime);
         if (terminalExited) {
           if (current.native?.delivery === 'observed') {
-            deps.store.transitionNativeRun(run.id, ['observed'], { delivery: 'cancelled', stage: 'runtime_exit', timings: { ...current.native.timings, interruptedAt: now() } }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', { phase: 'replying' }) });
+            const at = now();
+            deps.store.applyRunEvent(run.id, turnOver(current, { type: 'guessed', by: 'runtime_exit', at }), { delivery: 'cancelled', stage: 'runtime_exit', timings: { ...current.native.timings, interruptedAt: at } }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', { phase: 'replying' }) });
           } else {
             const startupError = deps.store.getSession(sessionId).error;
-            deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent'], { delivery: 'uncertain', stage: 'runtime_exit' }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', startupError ? { phase: 'startup', detail: startupError } : { phase: 'unconfirmed' }) });
+            deps.store.applyRunEvent(run.id, { type: 'unconfirmed', cause: 'runtime_exit' }, { delivery: 'uncertain', stage: 'runtime_exit' }, { state: 'interrupted', ...runFailure('RUN_CLI_EXITED', startupError ? { phase: 'startup', detail: startupError } : { phase: 'unconfirmed' }) });
           }
         } else if (mayBeRunning && current.native?.delivery !== 'observed') {
-          deps.store.transitionNativeRun(run.id, ['dispatching', 'input_sent', 'observed'], {
+          deps.store.applyRunEvent(run.id, { type: 'unconfirmed', cause: 'connection_lost' }, {
             delivery: 'uncertain', stage: 'runtime_exit',
           }, { state: 'interrupted', ...runFailure('RUN_CONNECTION_LOST') });
         }

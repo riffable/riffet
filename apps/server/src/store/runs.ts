@@ -7,7 +7,11 @@ import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
 import { NATIVE_MODEL_LIMIT, restartObservation, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
-import { bucketOfRun, illegalEdge, lifecycleOf, lifecycleViolations, type LifecycleBucket } from './run-lifecycle.js';
+import {
+  agrees, bucketOfRun, illegalEdge, shapeOf, legacyLifecycleOf, lifecycleOf, lifecycleViolations, refreshed, storedLifecycle, withLifecycle,
+  type LifecycleBucket,
+} from './run-lifecycle.js';
+import { advance, type RunEvent } from './run-machine.js';
 import {
   fingerprint, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
   type MessageSearchHit, type PendingForkBrief, type StorePort,
@@ -249,7 +253,7 @@ const withErrorRef = (patch: Partial<Run>): Partial<Run> => 'error' in patch && 
 export function updateRun(port: StorePort, id: string, patch: Partial<Run>): IdentifiedRun {
   const current = getRun(port, id);
   const item = port.identified({ ...current, ...withErrorRef(patch), id, updatedAt: now() });
-  if (current.native && JSON.stringify(lifecycleOf(current)) !== JSON.stringify(lifecycleOf(item))) {
+  if (current.native && JSON.stringify(legacyLifecycleOf(current)) !== JSON.stringify(legacyLifecycleOf(item))) {
     throw new AppError('RUN_TRANSITION_ILLEGAL', 'A native run changes state only through its transition', 500);
   }
   writeRun(port, item);
@@ -281,37 +285,74 @@ function legalEdge(port: StorePort, current: Run, next: Run): boolean {
   return older;
 }
 
+/** Writes a run its transition produced and tells everyone who follows runs. Inside the caller's transaction. */
+function commit(port: StorePort, current: Run, run: IdentifiedRun): void {
+  writeRun(port, run);
+  port.appendEvent(run.sessionId, 'run_updated', { run }, { runId: run.id });
+  if (['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state) || ['failed', 'cancelled'].includes(run.native!.delivery)) port.pruneRunSnapshots(run.sessionId, run.id);
+  port.runChanged(run);
+  // Counted once, on entry: a later patch that keeps the run uncertain is the same unconfirmed delivery.
+  if (run.native!.delivery === 'uncertain' && current.native!.delivery !== 'uncertain') {
+    recordCompatSignal(run.native!.backendId ?? port.getSession(run.sessionId).backendId, 'delivery-uncertain');
+  }
+}
+
+function patched(port: StorePort, current: IdentifiedRun, native: NativeRunDetails, runPatch: Partial<Run>): IdentifiedRun {
+  return port.identified({
+    ...current, ...withErrorRef(runPatch),
+    id: current.id, sessionId: current.sessionId, commandId: current.commandId, prompt: current.prompt, updatedAt: now(), native,
+  });
+}
+
+/**
+ * The older entry: a compare-and-set on `delivery` with the fields to write. The lifecycle is read back from those
+ * fields, except after a write that moved none of them, which keeps what the machine said.
+ */
 export function transitionNativeRun(port: StorePort, id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
-  let wasUncertain = false;
-  const run = port.transaction(() => {
+  return port.transaction(() => {
     const current = getRun(port, id);
     if (!current.native || !expectedDelivery.includes(current.native.delivery)) return undefined;
-    wasUncertain = current.native.delivery === 'uncertain';
     const native = { ...current.native, ...nativePatch };
     // A send crossing the handoff can first become uncertain after the binding has already moved.
     if (native.delivery === 'uncertain' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) native.queueReleasedAt = now();
-    const run = port.identified({
-      ...current,
-      ...withErrorRef(runPatch),
-      id: current.id,
-      sessionId: current.sessionId,
-      commandId: current.commandId,
-      prompt: current.prompt,
-      updatedAt: now(),
-      native,
-    });
+    const written = patched(port, current, native, runPatch);
+    const before = legacyLifecycleOf(current)!, after = legacyLifecycleOf(written)!;
+    const stored = storedLifecycle(current.native);
+    const run = { ...written, native: withLifecycle(written.native!, stored && shapeOf(before) === shapeOf(after) ? refreshed(stored, after) : after) };
     if (!legalEdge(port, current, run)) return undefined;
-    writeRun(port, run);
-    port.appendEvent(run.sessionId, 'run_updated', { run }, { runId: run.id });
-    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state) || ['failed', 'cancelled'].includes(run.native!.delivery)) port.pruneRunSnapshots(run.sessionId, run.id);
-    port.runChanged(run);
+    commit(port, current, run);
     return run;
   });
-  // Counted once, on entry: a later patch that keeps the run uncertain is the same unconfirmed delivery.
-  if (run?.native?.delivery === 'uncertain' && !wasUncertain) {
-    recordCompatSignal(run.native.backendId ?? port.getSession(run.sessionId).backendId, 'delivery-uncertain');
-  }
-  return run;
+}
+
+/**
+ * A native run changes state here: `event` says what happened, the run machine says what the run becomes
+ * (`run-machine.ts#advance`), and nothing is written when the event does not apply where the run stands. The patches
+ * are the older fields clients still read; they are checked against what the machine said, and go with those fields.
+ */
+export function applyRunEvent(port: StorePort, id: string, event: RunEvent, nativePatch: Partial<NativeRunDetails> = {}, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
+  return port.transaction(() => {
+    const current = getRun(port, id);
+    if (!current.native) return undefined;
+    let next = advance(lifecycleOf(current)!, event);
+    if (!next) return undefined;
+    const native = { ...current.native, ...nativePatch };
+    // A send crossing the handoff can first become uncertain after the binding has already moved.
+    if (next.ingress.kind === 'unconfirmed_blocking' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) {
+      native.queueReleasedAt = now();
+      next = advance(next, { type: 'released', at: native.queueReleasedAt, proof: 'session_rotated' }) ?? next;
+    }
+    const written = patched(port, current, native, runPatch);
+    const fields = legacyLifecycleOf(written)!;
+    if (!agrees(next, fields)) {
+      lifecycleViolations.report(`[dispatch] run ${id} ${event.type}: the fields written read as "${shapeOf(fields)}", the run is "${shapeOf(next)}"`);
+    }
+    // The older fields stay the record of what a run carries; the machine's word is the state it is in.
+    const run = { ...written, native: withLifecycle(written.native!, shapeOf(next) === shapeOf(fields) ? refreshed(next, fields) : next) };
+    if (!legalEdge(port, current, run)) return undefined;
+    commit(port, current, run);
+    return run;
+  });
 }
 
 /** The run's message has been taken up for the CLI and the CLI has not been seen with it yet. */

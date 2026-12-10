@@ -152,7 +152,8 @@ export class ExecutionAdapter {
       // delivers under the live settings, so a switch made while the message waited is meant to
       // govern it rather than fail it.
       if (this.native.commitDispatchFence) return this.native.commitDispatchFence(runId, binding);
-      const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+      const fencedAt = now();
+      const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
         delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
         ...(binding?.nativeSessionId ? { nativeSessionId: binding.nativeSessionId } : {}),
         ...(binding?.terminalId ? { terminalId: binding.terminalId } : latest.terminalId ? { terminalId: latest.terminalId } : {}),
@@ -161,15 +162,15 @@ export class ExecutionAdapter {
         ...(binding?.renderedText !== undefined ? { renderedText: binding.renderedText } : {}),
         ...(binding?.slashCommand !== undefined ? { slashCommand: binding.slashCommand } : {}),
         ...(binding?.resolvedConfig ? { resolvedConfig: binding.resolvedConfig } : {}),
-        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
       });
       if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       return changed;
     };
     if (!params.now && initial.input.text.trim() === '/new' && (await this.native.settleBeforeLaunch?.(session, run, commitFence))?.settled) {
-      const current = this.store.getRun(runId);
-      this.store.transitionNativeRun(runId, ['dispatching'], {
-        delivery: 'input_sent', stage: 'command_sent', timings: { ...current.native?.timings, inputSentAt: now() },
+      const current = this.store.getRun(runId), sentAt = now();
+      this.store.applyRunEvent(runId, { type: 'command_settled', at: sentAt }, {
+        delivery: 'input_sent', stage: 'command_sent', timings: { ...current.native?.timings, inputSentAt: sentAt },
       }, { state: 'completed' });
       return { settled: true };
     }
@@ -196,21 +197,22 @@ export class ExecutionAdapter {
       if (params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
       const latest = this.store.getSession(session.id);
       const nativeSessionId = latest.nativeSessionId;
-      const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+      const fencedAt = now();
+      const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
         delivery: 'dispatching', stage: 'input', backendId: latest.backendId,
         ...(nativeSessionId ? { nativeSessionId } : {}),
         baselineSequence: argvBaseline, renderedText: argvPrompt,
         resolvedConfig: { model: latest.model, mode: latest.mode, approval: latest.approval },
-        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+        timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
       });
       if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       argvFenced = true;
     };
     const resuming = Boolean(session.nativeSessionId && params.readStatus(session.id)?.phase === 'offline');
-    if (resuming && !this.store.transitionNativeRun(runId, ['preparing'], { stage: 'resuming' })) return { settled: false };
+    if (resuming && !this.store.applyRunEvent(runId, { type: 'step', step: 'resuming' }, { stage: 'resuming' })) return { settled: false };
     await this.runtime.ensure(session, argvPrompt !== undefined ? { initialPrompt: argvPrompt, beforeSpawn } : {});
     // A launch-time prompt may already have committed its input fence while ensure was running.
-    if (resuming) this.store.transitionNativeRun(runId, ['preparing'], { stage: 'runtime' });
+    if (resuming) this.store.applyRunEvent(runId, { type: 'step', step: 'runtime' }, { stage: 'runtime' });
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting', 409);
     if (argvPrompt === undefined && this.store.getRun(runId).native?.delivery !== 'preparing') return { settled: false };
     session = this.store.getSession(run.sessionId);
@@ -236,7 +238,7 @@ export class ExecutionAdapter {
     // The launch returned without passing through the fence hook, so whether a CLI got the prompt
     // on its argv is unknown; pasting it as well could run it twice.
     if (argvPrompt !== undefined && !argvFenced) {
-      this.store.transitionNativeRun(runId, ['preparing'], { delivery: 'uncertain', stage: 'confirmation',
+      this.store.applyRunEvent(runId, { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { code: 'NATIVE_INPUT_FENCE_MISSING', message: 'The initial prompt launch returned without committing its input fence', stage: 'runtime', at: new Date().toISOString() },
       }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
       return { settled: false };
@@ -250,17 +252,14 @@ export class ExecutionAdapter {
       // trust in a nested dir, OOM, …). Fail fast with a clear state instead of parking the
       // run on `input_sent` waiting for a transcript echo that will never arrive.
       if (info.state === 'exited') {
-        this.store.transitionNativeRun(runId, ['dispatching'], { delivery: 'failed', stage: 'prepare' }, { state: 'failed', ...(latest.error ? { error: latest.error } : runFailure('RUN_CLI_EXITED_AT_START', { cli: this.cliName(latest.backendId) })) });
+        this.store.applyRunEvent(runId, { type: 'not_sent', restorable: false }, { delivery: 'failed', stage: 'prepare' }, { state: 'failed', ...(latest.error ? { error: latest.error } : runFailure('RUN_CLI_EXITED_AT_START', { cli: this.cliName(latest.backendId) })) });
         return { settled: false };
       }
       // The transcript echo may already have bound the run to `observed`; it still gets its terminal.
-      if (fence.delivery === 'dispatching' || fence.delivery === 'observed') {
-        this.store.transitionNativeRun(runId, [fence.delivery], {
-          ...(fence.delivery === 'dispatching' ? { delivery: 'input_sent', stage: 'confirmation' } : {}),
-          terminalId: info.id, terminalEpoch: info.epoch,
-          timings: { ...fence.timings, inputSentAt: now() },
-        });
-      }
+      const sentAt = now();
+      const sent = { terminalId: info.id, terminalEpoch: info.epoch, timings: { ...fence.timings, inputSentAt: sentAt } };
+      if (fence.delivery === 'dispatching') this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', ...sent });
+      else if (fence.delivery === 'observed') this.store.transitionNativeRun(runId, ['observed'], sent);
     } else if (this.native.sendRun) {
       settled = (await this.native.sendRun(session, run, commitFence, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
     } else {
@@ -276,13 +275,14 @@ export class ExecutionAdapter {
         // are deliberately not compared — the message is delivered under the live ones.
         if (latest.terminalId !== terminalId) throw new AppError('TERMINAL_REBOUND', 'The conversation moved to another terminal; send the message again', 409);
         const nativeSessionId = chatId ?? latest.nativeSessionId;
-        const changed = this.store.transitionNativeRun(runId, ['preparing'], {
+        const fencedAt = now();
+        const changed = this.store.applyRunEvent(runId, { type: 'fenced', at: fencedAt }, {
           delivery: 'dispatching', stage: 'input', terminalId, terminalEpoch: epoch,
           backendId: latest.backendId,
           ...(nativeSessionId ? { nativeSessionId } : {}),
           baselineSequence, renderedText: text,
           resolvedConfig: { model: latest.model, mode: latest.mode, approval: latest.approval },
-          timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: now() },
+          timings: { ...this.store.getRun(runId).native?.timings, dispatchAt: fencedAt },
         });
         if (!changed) throw new AppError('RUN_CANCELLED', 'The message was cancelled', 409);
       });
@@ -299,10 +299,9 @@ export class ExecutionAdapter {
         || ((delivery === 'failed' || delivery === 'cancelled') && typeof observedAt === 'number');
       if (delivery === 'dispatching' || (confirmed && current.native?.timings?.inputSentAt === undefined)) {
         const sentAt = confirmed && typeof observedAt === 'number' ? Math.min(now(), observedAt) : now();
-        this.store.transitionNativeRun(runId, [delivery], {
-          ...(delivery === 'dispatching' ? { delivery: 'input_sent', stage: 'confirmation' } : {}),
-          timings: { ...current.native?.timings, inputSentAt: sentAt },
-        });
+        const timings = { ...current.native?.timings, inputSentAt: sentAt };
+        if (delivery === 'dispatching') this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', timings });
+        else this.store.transitionNativeRun(runId, [delivery], { timings });
       }
     }
     // A slash command the CLI answers in its own pane uses a successful PTY submission as its delivery boundary;
@@ -311,7 +310,7 @@ export class ExecutionAdapter {
     // since (a `/skill` the provider says is an ordinary turn), so settlement reads the run back.
     const persisted = this.store.getRun(runId).native ?? initial;
     if (settled || this.traits(session.backendId).settlesSlashOnSubmit && isSlashCommand(persisted)) {
-      this.store.transitionNativeRun(runId, ['input_sent'], { stage: 'command_sent' }, { state: 'completed' });
+      this.store.applyRunEvent(runId, { type: 'command_settled', at: now() }, { stage: 'command_sent' }, { state: 'completed' });
       return { settled: true };
     }
     // Only a head start on the receipt the stream brings anyway. A provider that cannot list a

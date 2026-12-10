@@ -11,6 +11,7 @@ import type { Journal } from '../journal/journal.js';
 import { LEGACY_DEFAULT_BACKEND_ID, legacyMirrorFields, requestedNativeSessionId, sessionModelLimit, type IdentifiedRun, type IdentifiedSession } from '../session-identity.js';
 import { isPlaceholderTitle } from '../session-title.js';
 import type { StorageLayoutPaths } from '../sqlite-storage.js';
+import type { RunEvent } from './run-machine.js';
 
 export const now = () => new Date().toISOString();
 export const SESSION_SNAPSHOTS_KEPT = STORAGE_BUDGET.sessionSnapshotsKept;
@@ -206,6 +207,7 @@ export interface StorePort {
   getSettings(): AppSettings;
   updateRun(id: string, patch: Partial<Run>): IdentifiedRun;
   transitionNativeRun(id: string, expectedDelivery: NativeRunDetails['delivery'][], nativePatch: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
+  applyRunEvent(id: string, event: RunEvent, nativePatch?: Partial<NativeRunDetails>, runPatch?: Partial<Run>): IdentifiedRun | undefined;
   requeueSteer(id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined;
   isSteerTargetTurnEnded(run: Run): boolean;
   createNativeSubmission(clientSessionId: string, sessionInput: NativeSessionInput, commandId: string, input: NativeRunInput, contextSnapshots?: CapturedSessionReference[], options?: { titleSource?: SessionTitleSource }): { session: IdentifiedSession; run: IdentifiedRun };

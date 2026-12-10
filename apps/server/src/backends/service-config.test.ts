@@ -72,7 +72,7 @@ function harness() {
     getRun: () => currentRun,
     onRunChanged: () => () => undefined, isDeliveringNativeRun: () => false,
     transaction: <T>(operation: () => T): T => operation(),
-    transitionNativeRun: (_id: string, _expected: string[], nativePatch: Record<string, unknown>, runPatch: Partial<Run> = {}) => {
+    applyRunEvent: (_id: string, _event: unknown, nativePatch: Record<string, unknown>, runPatch: Partial<Run> = {}) => {
       currentRun = { ...currentRun, ...runPatch, native: { ...currentRun.native!, ...nativePatch } } as Run;
       return currentRun;
     },
