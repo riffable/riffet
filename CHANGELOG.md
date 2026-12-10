@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A follow-up that goes on as a regular message is no longer marked finished by the end of the turn it was first meant for, which could leave it unsent.
 - Riffet now runs on Node.js 22.21+ (lowered from 24.19+): database previews isolate the worker process with read-only permissions when SQLite authorizer hooks are unavailable, CLI brand accent colors keep 24-bit rendering in truecolor terminals, and Node 22's SQLite experimental warning is suppressed so CLI output stays clean.
 - A member's memory, duties and capabilities now live in its settings, which have four pages: General, Duties, Memory and Capabilities. Memory lists what it has noted and lets you forget items, and Capabilities links straight to the member's Skills and MCP servers. On the Web, session info no longer lists these three rows, and the cards on a member's page open the matching page of its settings.
 - Every team member can orchestrate: create tasks, hand them to an Agent or another member, and follow them up. It is on by default, and a member bound to a project only assigns work in that project. A task can be assigned to a member, who works it with its own role, memory and model; as the assignee it can also split the work into sub-tasks for Agents and follow them up itself. Questions from the assignee go to the member who handed out the task first, and only what needs your decision reaches the Inbox.

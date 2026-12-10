@@ -34,6 +34,9 @@ export function isSlashCommand(native: NonNullable<Run['native']>): boolean {
 /** A replayable native outcome may refine lost-result recovery, never a user's resolution. */
 export function canApplyTurnOutcome(run: Run): boolean {
   const native = run.native;
+  // An input that has not crossed its write fence started no turn. An end naming it is another turn's: a steer sent on
+  // as a message keeps its command id, and the end of the turn it was first meant for still carries that id.
+  if (native?.delivery === 'queued' || native?.delivery === 'preparing') return false;
   if (!native || ['completed', 'failed', 'cancelled'].includes(run.state)
     || ['acknowledged', 'cancelled', 'steer_rejected', 'steer_stopped'].includes(native.stage ?? '')
     || native.delivery === 'failed') return false;
