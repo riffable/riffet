@@ -74,6 +74,10 @@ msgstr "{active} 进行中"
 msgid "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 msgstr "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{extensionCount} 项"
+msgstr "{extensionCount} 项"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "{inboxCount} 条收件箱待处理"
 msgstr "{inboxCount} 条收件箱待处理"
@@ -567,6 +571,10 @@ msgstr "全部标签"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "全部模型"
 msgstr "全部模型"
+
+#: src/app/team/MemberMemory.tsx
+msgid "关于你"
+msgstr "关于你"
 
 #: src/app/plugins/PluginFlowDialog.tsx
 #: src/app/plugins/PluginsPage.tsx
@@ -1518,6 +1526,18 @@ msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "待确认"
 
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉"
+msgstr "忘掉"
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」"
+msgstr "忘掉「{title}」"
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」？"
+msgstr "忘掉「{title}」？"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "快捷键未生效"
 msgstr "快捷键未生效"
@@ -2147,6 +2167,7 @@ msgstr "无法创建会话"
 msgid "无法创建成员"
 msgstr "无法创建成员"
 
+#: src/app/team/MemberMemory.tsx
 #: src/plugins/host.ts
 msgid "无法删除"
 msgstr "无法删除"
@@ -2337,6 +2358,10 @@ msgstr "无法读取模型目录"
 #: src/app/ImportSessionDialog.tsx
 msgid "无法读取终端会话"
 msgstr "无法读取终端会话"
+
+#: src/app/team/MemberMemory.tsx
+msgid "无法读取记忆"
+msgstr "无法读取记忆"
 
 #: src/app/team/MemberAvatar.tsx
 msgid "无法读取这张图片"
@@ -3227,10 +3252,6 @@ msgstr "聚焦左侧窗格"
 msgid "聚焦输入框"
 msgstr "聚焦输入框"
 
-#: src/app/SessionInfo.tsx
-msgid "能力"
-msgstr "能力"
-
 #: src/app/team/MemberConfigDialog.tsx
 msgctxt "team-member-tab"
 msgid "能力"
@@ -3272,15 +3293,20 @@ msgstr "草稿无法保存到浏览器，刷新后会丢失"
 msgid "要在 {0} 做什么？"
 msgstr "要在 {0} 做什么？"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "要增加或更正，直接告诉「{displayName}」"
+msgstr "要增加或更正，直接告诉「{displayName}」"
+
 #: src/plugins/CodeFile.tsx
 msgid "覆盖保存"
 msgstr "覆盖保存"
 
-#: src/app/SessionInfo.tsx
-msgid "规则"
-msgstr "规则"
+#: src/app/team/MemberMemory.tsx
+msgid "记下的事"
+msgstr "记下的事"
 
-#: src/app/SessionInfo.tsx
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr "记忆"
 
@@ -3526,6 +3552,10 @@ msgstr "还没有可用的 Agent"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "还没有提供商使用 {pluginName}"
 msgstr "还没有提供商使用 {pluginName}"
+
+#: src/app/team/MemberMemory.tsx
+msgid "还没有记忆"
+msgstr "还没有记忆"
 
 #: src/app/plugins/PluginTasksBlock.tsx
 msgid "还没有运行过任务"

@@ -19,7 +19,7 @@ import { parseSelection } from '@/lib/models';
 import { cleanLabel, closesOverlay, cn, tildePath } from '@/lib/utils';
 import { useGitStatus, watchGitStatus } from './state/gitStatusStore';
 import { SessionInfo } from './SessionInfo';
-import { AssistantInstructions, useAssistantSetup } from './work-items/AssistantSetup';
+import { AssistantDialogs, useAssistantSetup } from './work-items/AssistantSetup';
 import { useCatalog, useLists, useNav } from './state/stores';
 import { useServerAvailability } from './state/serverAvailability';
 import { OfflineStatusPill } from '@/components/ui/server-state';
@@ -151,10 +151,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   const backends = useCatalog((state) => state.backends);
   const assistantSetup = useAssistantSetup({
     projectId: project?.id ?? '',
-    backendId: session ? sessionBackend(session) : 'chat',
-    profileId: session?.backendProfileId,
     memberId: member?.id,
-    memberName: member?.name,
     onOpenConfig: member && onOpenMemberConfig ? () => onOpenMemberConfig(member.id) : undefined,
     enabled: Boolean(session && hasMemberSetup),
   });
@@ -420,7 +417,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
         </Button>
       )}
       {tabbed ? chrome?.actions && createPortal(actions, chrome.actions) : actions}
-      {hasMemberSetup && <AssistantInstructions setup={assistantSetup} />}
+      {hasMemberSetup && <AssistantDialogs setup={assistantSetup} />}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
         <DialogContent mobileSheet>
           {/* The phone's session sheet (mobile.md §10.4): title and status, places and 更多, what runs, facts. */}

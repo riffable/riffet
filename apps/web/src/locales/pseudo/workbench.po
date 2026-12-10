@@ -74,6 +74,10 @@ msgstr ""
 msgid "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{extensionCount} 项"
+msgstr ""
+
 #: src/app/SidebarUserMenu.tsx
 msgid "{inboxCount} 条收件箱待处理"
 msgstr ""
@@ -566,6 +570,10 @@ msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "全部模型"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "关于你"
 msgstr ""
 
 #: src/app/plugins/PluginFlowDialog.tsx
@@ -1518,6 +1526,18 @@ msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」？"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "快捷键未生效"
 msgstr ""
@@ -2147,6 +2167,7 @@ msgstr ""
 msgid "无法创建成员"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
 #: src/plugins/host.ts
 msgid "无法删除"
 msgstr ""
@@ -2336,6 +2357,10 @@ msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
 msgid "无法读取终端会话"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "无法读取记忆"
 msgstr ""
 
 #: src/app/team/MemberAvatar.tsx
@@ -3227,10 +3252,6 @@ msgstr ""
 msgid "聚焦输入框"
 msgstr ""
 
-#: src/app/SessionInfo.tsx
-msgid "能力"
-msgstr ""
-
 #: src/app/team/MemberConfigDialog.tsx
 msgctxt "team-member-tab"
 msgid "能力"
@@ -3272,15 +3293,20 @@ msgstr ""
 msgid "要在 {0} 做什么？"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "要增加或更正，直接告诉「{displayName}」"
+msgstr ""
+
 #: src/plugins/CodeFile.tsx
 msgid "覆盖保存"
 msgstr ""
 
-#: src/app/SessionInfo.tsx
-msgid "规则"
+#: src/app/team/MemberMemory.tsx
+msgid "记下的事"
 msgstr ""
 
-#: src/app/SessionInfo.tsx
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr ""
 
@@ -3525,6 +3551,10 @@ msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "还没有提供商使用 {pluginName}"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "还没有记忆"
 msgstr ""
 
 #: src/app/plugins/PluginTasksBlock.tsx

@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
 import type { AssistantRunSummary, NativeModelFallback, Session } from '@contracts';
-import { IconBrain, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconShieldCheck, IconSparkles, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
+import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
 import { ListRow, listRowClass, rowReveal } from '@/components/ui/list-row';
@@ -262,9 +262,7 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
     </dl>
   );
   const assistantRows = assistant && <>
-    <PlaceRow icon={<IconBrain />} label={t`记忆`} hint={assistant.memoryNote} onClick={go(() => assistant.setMemoryOpen(true))} />
-    <PlaceRow icon={<IconShieldCheck />} label={t`规则`} hint={assistant.instructionsNote} onClick={go(assistant.openRules)} />
-    <PlaceRow icon={<IconSparkles />} label={t`能力`} hint={assistant.abilitiesNote} onClick={go(assistant.openAbilities)} />
+    {/* Its memory, duties and abilities are in the member's settings (docs/TEAM.md §5.2); here only what it made and follows. */}
     {assistant.hasFiles && <PlaceRow icon={<IconFileText />} label={t`文件`} hint={assistant.filesNote} onClick={go(() => assistant.setFilesOpen(true))} />}
     {assistant.hasDelegations && <PlaceRow icon={<IconRepeat />} label={t`委托`} hint={assistant.delegationsNote} onClick={go(() => assistant.setDelegationsOpen(true))} />}
     {!assistant.memberId && <PlaceRow icon={<IconSettings2 />} label={t`设置`} onClick={go(assistant.openSettings)} />}

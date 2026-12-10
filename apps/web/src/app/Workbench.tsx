@@ -79,7 +79,7 @@ import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProject
 import { DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { ImportMemberDialog } from './team/ImportMemberDialog';
-import { MemberConfigDialog } from './team/MemberConfigDialog';
+import { MemberConfigDialog, type MemberConfigTab } from './team/MemberConfigDialog';
 import { InboxAlertDock } from './work-items/InboxAlertDock';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
@@ -280,6 +280,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const [createMemberOpen, setCreateMemberOpen] = useState(false);
   const [importMemberFile, setImportMemberFile] = useState<File>();
   const [editingMemberId, setEditingMemberId] = useState<string>();
+  const [editingMemberTab, setEditingMemberTab] = useState<MemberConfigTab>();
+  const openMemberConfig = (memberId: string, tab?: MemberConfigTab) => { setEditingMemberTab(tab); setEditingMemberId(memberId); };
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
   const [customPanelChrome, setCustomPanelChrome] = useState<CustomPanelChrome>();
   const isModelChatSession = Boolean(
@@ -680,7 +682,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     handlers.sessionAction = (target, action) => void sessionAction(target, action);
     handlers.openMark = (id, history) => void openMark(id, history);
     handlers.openAssistant = openAssistant;
-    handlers.openMemberConfig = (memberId) => setEditingMemberId(memberId);
+    handlers.openMemberConfig = openMemberConfig;
     handlers.quoteInProject = (projectId, reference) => {
       const target = projects.find((item) => item.id === projectId);
       if (!target) return false;
@@ -768,7 +770,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onSelectMember={openMember}
       onNewMemberSession={openNewMemberSession}
       onCreateMember={() => { setCreateMemberOpen(true); ui.setMobileSidebar(false); }}
-      onEditMember={(member) => { setEditingMemberId(member.id); ui.setMobileSidebar(false); }}
+      onEditMember={(member) => { openMemberConfig(member.id); ui.setMobileSidebar(false); }}
       onDeleteMember={deleteMember}
       {...(workItemsSupported ? { onOpenTasks: () => openPage('tasks'), tasksActive: tasksOpen, tasksCount: tasksAttentionCount } : {})}
       onOpenAutomations={() => openPage('automations')}
@@ -885,7 +887,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         recentModel={recentModel}
         project={project}
         member={activeMember}
-        onOpenMemberConfig={activeMember ? () => setEditingMemberId(activeMember.id) : undefined}
+        onOpenMemberConfig={activeMember ? (tab) => openMemberConfig(activeMember.id, tab) : undefined}
         referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
         sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}
         onSelectProject={selectProject}
@@ -1417,6 +1419,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <MemberConfigDialog
         open={Boolean(editingMember)}
         member={editingMember}
+        initialTab={editingMemberTab}
         projects={projects}
         onClose={() => setEditingMemberId(undefined)}
         onUpdated={(updated) => lists.upsertTeamMember(updated)}

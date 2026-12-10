@@ -74,6 +74,10 @@ msgstr "{active} running"
 msgid "{discussions, plural, other {同时删除 # 个侧边聊天。}}"
 msgstr "{discussions, plural, one {Also deletes # side chat.} other {Also deletes # side chats.}}"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{extensionCount} 项"
+msgstr "{extensionCount}"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "{inboxCount} 条收件箱待处理"
 msgstr "{inboxCount} pending in Inbox"
@@ -567,6 +571,10 @@ msgstr "All tabs"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "全部模型"
 msgstr "All models"
+
+#: src/app/team/MemberMemory.tsx
+msgid "关于你"
+msgstr "About you"
 
 #: src/app/plugins/PluginFlowDialog.tsx
 #: src/app/plugins/PluginsPage.tsx
@@ -1518,6 +1526,18 @@ msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "Pending"
 
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉"
+msgstr "Forget"
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」"
+msgstr "Forget “{title}”"
+
+#: src/app/team/MemberMemory.tsx
+msgid "忘掉「{title}」？"
+msgstr "Forget “{title}”?"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "快捷键未生效"
 msgstr "Shortcut not active"
@@ -2147,6 +2167,7 @@ msgstr "Couldn't create the session"
 msgid "无法创建成员"
 msgstr "Unable to create member"
 
+#: src/app/team/MemberMemory.tsx
 #: src/plugins/host.ts
 msgid "无法删除"
 msgstr "Couldn't delete"
@@ -2337,6 +2358,10 @@ msgstr "Could not read model catalog"
 #: src/app/ImportSessionDialog.tsx
 msgid "无法读取终端会话"
 msgstr "Could not read terminal sessions"
+
+#: src/app/team/MemberMemory.tsx
+msgid "无法读取记忆"
+msgstr "Could not read memory"
 
 #: src/app/team/MemberAvatar.tsx
 msgid "无法读取这张图片"
@@ -3227,10 +3252,6 @@ msgstr "Focus left pane"
 msgid "聚焦输入框"
 msgstr "Focus input"
 
-#: src/app/SessionInfo.tsx
-msgid "能力"
-msgstr "Abilities"
-
 #: src/app/team/MemberConfigDialog.tsx
 msgctxt "team-member-tab"
 msgid "能力"
@@ -3272,15 +3293,20 @@ msgstr "The draft can't be saved in the browser and will be lost on refresh"
 msgid "要在 {0} 做什么？"
 msgstr "What do you want to do in {0}?"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "要增加或更正，直接告诉「{displayName}」"
+msgstr "To add or correct something, tell {displayName} directly"
+
 #: src/plugins/CodeFile.tsx
 msgid "覆盖保存"
 msgstr "Save over it"
 
-#: src/app/SessionInfo.tsx
-msgid "规则"
-msgstr "Rules"
+#: src/app/team/MemberMemory.tsx
+msgid "记下的事"
+msgstr "Notes"
 
-#: src/app/SessionInfo.tsx
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr "Memory"
 
@@ -3526,6 +3552,10 @@ msgstr "No Agent is available yet"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "还没有提供商使用 {pluginName}"
 msgstr "No providers use {pluginName} yet"
+
+#: src/app/team/MemberMemory.tsx
+msgid "还没有记忆"
+msgstr "Nothing remembered yet"
 
 #: src/app/plugins/PluginTasksBlock.tsx
 msgid "还没有运行过任务"

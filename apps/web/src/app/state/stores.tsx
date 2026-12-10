@@ -19,6 +19,7 @@ import { createWorkspaceStore } from '../workspace/workspaceStore';
 import { DiagramListsContext } from '@/lib/diagram-catalog';
 import { useStore } from '@/lib/store';
 import type { SessionAction } from '../Sidebar';
+import type { MemberConfigTab } from '../team/MemberConfigDialog';
 
 /**
  * Callbacks the workbench re-binds every render. Stores and long-lived effects call through this
@@ -31,7 +32,8 @@ export interface WorkbenchHandlers {
   /** Locates a 收藏 and opens its conversation at the message. */
   openMark: (id: string, history?: 'replace' | 'push') => void;
   openAssistant: () => boolean;
-  openMemberConfig: (memberId: string) => void;
+  /** The member's settings, on [tab] (基础 when unset). */
+  openMemberConfig: (memberId: string, tab?: MemberConfigTab) => void;
   openPluginView: (id: string) => boolean;
   /** Puts a reference to a project file in a composer of that project: the conversation underneath when it is one, else a new conversation's. */
   quoteInProject: (projectId: string, reference: PromptContextReference) => boolean;

@@ -29,10 +29,6 @@ msgid "{0} 有变化"
 msgstr "{0} 有变化"
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "{abilities} 项"
-msgstr "{abilities} 项"
-
-#: src/app/work-items/AssistantSetup.tsx
 msgid "{openDelegations} 项进行中"
 msgstr "{openDelegations} 项进行中"
 
@@ -124,14 +120,6 @@ msgstr "会话"
 msgid "会话会保留，只是不再属于它。删除后无法恢复。"
 msgstr "会话会保留，只是不再属于它。删除后无法恢复。"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存"
-msgstr "保存"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存为 AGENTS.md，下次启动时生效"
-msgstr "保存为 AGENTS.md，下次启动时生效"
-
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "停下待处理"
 msgstr "停下待处理"
@@ -147,10 +135,6 @@ msgstr "全部标为已读"
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "全部项目"
 msgstr "全部项目"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "关于你"
-msgstr "关于你"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "关注点"
@@ -242,7 +226,6 @@ msgstr "发送"
 msgid "发送回答"
 msgstr "发送回答"
 
-#: src/app/work-items/AssistantSetup.tsx
 #: src/app/work-items/NewWorkItemDialog.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "取消"
@@ -329,10 +312,6 @@ msgstr "定时检查"
 msgid "展开"
 msgstr "展开"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "已修改"
-msgstr "已修改"
-
 #: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "已到期"
@@ -394,22 +373,6 @@ msgstr "待确认"
 msgctxt "work-item-status"
 msgid "待验收"
 msgstr "待验收"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉"
-msgstr "忘掉"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」"
-msgstr "忘掉「{title}」"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」？"
-msgstr "忘掉「{title}」？"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "恢复默认"
-msgstr "恢复默认"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "成功"
@@ -529,14 +492,6 @@ msgstr "新建任务"
 msgid "新建子任务"
 msgstr "新建子任务"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法保存"
-msgstr "无法保存"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法删除"
-msgstr "无法删除"
-
 #: src/app/work-items/parts.tsx
 msgid "无法判断"
 msgstr "无法判断"
@@ -568,10 +523,6 @@ msgstr "无法结束"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无法结束追踪"
 msgstr "无法结束追踪"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法读取记忆"
-msgstr "无法读取记忆"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无法返工"
@@ -815,6 +766,12 @@ msgid "网页变化"
 msgstr "网页变化"
 
 #: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
+msgid "职责"
+msgstr "职责"
+
+#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "能力"
 msgstr "能力"
 
@@ -830,14 +787,6 @@ msgstr "要你回答"
 msgid "要做什么"
 msgstr "要做什么"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉「{memberName}」"
-msgstr "要增加或更正，直接告诉「{memberName}」"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉个人助理"
-msgstr "要增加或更正，直接告诉个人助理"
-
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "要改什么"
 msgstr "要改什么"
@@ -847,14 +796,7 @@ msgid "要新增或修改，直接告诉个人助理"
 msgstr "要新增或修改，直接告诉个人助理"
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "规则"
-msgstr "规则"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "记下的事"
-msgstr "记下的事"
-
-#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr "记忆"
 
@@ -932,10 +874,6 @@ msgstr "还没有委托"
 msgid "还没有文件"
 msgstr "还没有文件"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "还没有记忆"
-msgstr "还没有记忆"
-
 #: src/app/work-items/parts.tsx
 msgctxt "work-item-status"
 msgid "进行中"
@@ -976,10 +914,6 @@ msgstr "验收标准"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "验收标准 {0}"
 msgstr "验收标准 {0}"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "默认"
-msgstr "默认"
 
 #: src/app/work-items/NewWorkItemDialog.tsx
 msgid "默认模型"

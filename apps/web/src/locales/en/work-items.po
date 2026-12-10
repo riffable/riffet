@@ -29,10 +29,6 @@ msgid "{0} 有变化"
 msgstr "{0} changes"
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "{abilities} 项"
-msgstr "{abilities}"
-
-#: src/app/work-items/AssistantSetup.tsx
 msgid "{openDelegations} 项进行中"
 msgstr "{openDelegations} active"
 
@@ -124,14 +120,6 @@ msgstr "Conversation"
 msgid "会话会保留，只是不再属于它。删除后无法恢复。"
 msgstr "Its conversations stay but no longer belong to it. This can’t be undone."
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存"
-msgstr "Save"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "保存为 AGENTS.md，下次启动时生效"
-msgstr "Saved as AGENTS.md. Takes effect on the next start"
-
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "停下待处理"
 msgstr "Idle"
@@ -147,10 +135,6 @@ msgstr "Mark all as seen"
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "全部项目"
 msgstr "All projects"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "关于你"
-msgstr "About you"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "关注点"
@@ -242,7 +226,6 @@ msgstr "Send"
 msgid "发送回答"
 msgstr "Send answer"
 
-#: src/app/work-items/AssistantSetup.tsx
 #: src/app/work-items/NewWorkItemDialog.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "取消"
@@ -329,10 +312,6 @@ msgstr "Schedule"
 msgid "展开"
 msgstr "Expand"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "已修改"
-msgstr "Edited"
-
 #: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "已到期"
@@ -394,22 +373,6 @@ msgstr "Pending"
 msgctxt "work-item-status"
 msgid "待验收"
 msgstr "In review"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉"
-msgstr "Forget"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」"
-msgstr "Forget “{title}”"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "忘掉「{title}」？"
-msgstr "Forget “{title}”?"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "恢复默认"
-msgstr "Reset to default"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "成功"
@@ -529,14 +492,6 @@ msgstr "New task"
 msgid "新建子任务"
 msgstr "New subtask"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法保存"
-msgstr "Couldn't save"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法删除"
-msgstr "Couldn't delete"
-
 #: src/app/work-items/parts.tsx
 msgid "无法判断"
 msgstr "Inconclusive"
@@ -568,10 +523,6 @@ msgstr "Couldn't end it"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无法结束追踪"
 msgstr "Couldn't end tracking"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "无法读取记忆"
-msgstr "Could not read memory"
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "无法返工"
@@ -815,8 +766,14 @@ msgid "网页变化"
 msgstr "Page change"
 
 #: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
+msgid "职责"
+msgstr "Duties"
+
+#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "能力"
-msgstr "Abilities"
+msgstr "Capabilities"
 
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "自动追踪"
@@ -830,14 +787,6 @@ msgstr "Needs your answer"
 msgid "要做什么"
 msgstr "What needs doing"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉「{memberName}」"
-msgstr "To add or correct something, tell {memberName} directly"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "要增加或更正，直接告诉个人助理"
-msgstr "To add or correct something, tell the personal assistant"
-
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "要改什么"
 msgstr "What to change"
@@ -847,14 +796,7 @@ msgid "要新增或修改，直接告诉个人助理"
 msgstr "To add or change one, tell the personal assistant"
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "规则"
-msgstr "Rules"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "记下的事"
-msgstr "Notes"
-
-#: src/app/work-items/AssistantSetup.tsx
+msgctxt "team-member-tab"
 msgid "记忆"
 msgstr "Memory"
 
@@ -932,10 +874,6 @@ msgstr "No delegations yet"
 msgid "还没有文件"
 msgstr "No files yet"
 
-#: src/app/work-items/AssistantSetup.tsx
-msgid "还没有记忆"
-msgstr "Nothing remembered yet"
-
 #: src/app/work-items/parts.tsx
 msgctxt "work-item-status"
 msgid "进行中"
@@ -976,10 +914,6 @@ msgstr "Acceptance criteria"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "验收标准 {0}"
 msgstr "Criterion {0}"
-
-#: src/app/work-items/AssistantSetup.tsx
-msgid "默认"
-msgstr "Default"
 
 #: src/app/work-items/NewWorkItemDialog.tsx
 msgid "默认模型"

@@ -44,6 +44,7 @@ import { AssistantSetup } from './work-items/AssistantSetup';
 import { isDefaultMember } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionsList } from './team/MemberSessionsList';
+import type { MemberConfigTab } from './team/MemberConfigDialog';
 import { formatServerPlatform, type HomeServerOption } from './useServerLabel';
 import { collectNonDefaultChips, inferModelProtocol } from './model-chat/tree';
 
@@ -86,7 +87,7 @@ export interface NewSessionComposerProps {
   project?: ProjectRecord;
   /** Standing team member whose home composer is open (docs/TEAM.md). */
   member?: AgentMember;
-  onOpenMemberConfig?: () => void;
+  onOpenMemberConfig?: (tab?: MemberConfigTab) => void;
   referenceProjectId?: string;
   recentModel?: string;
   /** Every project, so the composer can offer the others as new-session directories. */
@@ -912,7 +913,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
             ) : <>
               {project && (composer.member || isAssistantProject(project)) && (
                 <>
-                  <AssistantSetup projectId={project.id} backendId={backendId} profileId={composer.profileId} member={composer.member} onOpenConfig={composer.onOpenMemberConfig} />
+                  <AssistantSetup onOpenConfig={composer.member ? composer.onOpenMemberConfig : undefined} />
                   {composer.member && <MemberSessionsList member={composer.member} sessions={sessions} onSelectSession={onSelectSession} />}
                 </>
               )}

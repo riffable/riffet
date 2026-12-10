@@ -15,7 +15,7 @@ import {
   type ChannelsState,
   type ToolGroupId,
 } from '@contracts';
-import { IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
+import { IconBrain, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -28,17 +28,21 @@ import { errorMessage } from '@/lib/utils';
 import type { AgentModelValue } from '../session/agentModelChoice';
 import { phoneGroup, serverGroup, useControllablePhones, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
 import { AgentModelField } from '../settings/AgentModelField';
-import { SettingsGroup, SettingsRow } from '../settings/SettingsLayout';
+import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/SettingsLayout';
 import { useCatalog, useLists, useStores } from '../state/stores';
 import { botName } from '../settings/channels/shared';
 import { ExportMemberDialog } from './ExportMemberDialog';
+import { MemberMemory } from './MemberMemory';
 import { avatarDraftFromMember, avatarInputFromDraft, MemberAvatar, MemberAvatarControls, type MemberAvatarDraft } from './MemberAvatar';
 
-type Tab = 'general' | 'rules' | 'capabilities';
+/** A member's settings are its whole setup (docs/TEAM.md §5.2): what runs it, its duties, what it remembers, what it may do. */
+export type MemberConfigTab = 'general' | 'rules' | 'memory' | 'capabilities';
 
 interface Props {
   open: boolean;
   member: AgentMember | undefined;
+  /** The page it opens on; 基础 when unset. */
+  initialTab?: MemberConfigTab;
   projects: ProjectRecord[];
   onClose: () => void;
   onUpdated: (member: AgentMember) => void;
@@ -49,13 +53,13 @@ interface Props {
  * Workspace-sized configuration dialog for a team member (docs/TEAM.md §7.3, patterns.md §1.4 & §2.2):
  * fixed desktop height with a `bg-sidebar` left nav rail (`w-56`) and `SettingsGroup` / `SettingsRow` content.
  */
-export function MemberConfigDialog({ open, member, projects, onClose, onUpdated, onDeleted }: Props) {
+export function MemberConfigDialog({ open, member, initialTab, projects, onClose, onUpdated, onDeleted }: Props) {
   const { t } = useLingui();
   const backends = useCatalog((state) => state.backends);
   const isolatedBackends = useMemo(() => backends.filter((entry) => isStandingMemberBackend(entry)), [backends]);
   const codeProjects = useMemo(() => regularProjects(projects).filter((item) => !item.archivedAt), [projects]);
 
-  const [tab, setTab] = useState<Tab>('general');
+  const [tab, setTab] = useState<MemberConfigTab>('general');
   const [avatar, setAvatar] = useState<MemberAvatarDraft>({ kind: 'none' });
   const [avatarBaseline, setAvatarBaseline] = useState<MemberAvatarDraft>({ kind: 'none' });
   const [name, setName] = useState('');
@@ -85,7 +89,28 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [instructionsCustom, setInstructionsCustom] = useState(false);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { nav } = useStores();
+  const { nav, ui } = useStores();
+  // The skills and MCP servers a launch of this member loads, and the page that manages them.
+  const [extensionCount, setExtensionCount] = useState<number>();
+  const extensionsBackend = targetBaseline?.backendId;
+  const extensionsProfile = targetBaseline?.profileId;
+  const extensionsProject = member?.scope.kind === 'project' ? (member.scope.projectIds?.[0] ?? member.projectId) : member?.projectId;
+  useEffect(() => {
+    if (!open || !extensionsBackend || !extensionsProject) return;
+    setExtensionCount(undefined);
+    const controller = new AbortController();
+    api.loadedExtensions(extensionsBackend, extensionsProfile, extensionsProject, controller.signal)
+      .then((loaded) => setExtensionCount(loaded.skills.length + loaded.mcp.length), () => undefined);
+    return () => controller.abort();
+  }, [open, extensionsBackend, extensionsProfile, extensionsProject]);
+  const openExtensions = () => discard.close(() => {
+    onClose();
+    if (!extensionsBackend || !extensionsProject) return;
+    void nav.navigate(() => {
+      ui.set({ extensionsFocus: { projectId: extensionsProject, backendId: extensionsBackend, kind: 'skill', at: Date.now() } });
+      nav.openPage('extensions');
+    }, { history: 'push' });
+  });
   const [channels, setChannels] = useState<ChannelsState>();
   useEffect(() => {
     if (!open || !member) return;
@@ -108,7 +133,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
 
   useEffect(() => {
     if (!open || !member) return;
-    setTab('general');
+    setTab(initialTab ?? 'general');
     const initialAvatar = avatarDraftFromMember(member.avatar);
     setAvatar(initialAvatar);
     setAvatarBaseline(initialAvatar);
@@ -138,7 +163,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
       if (live) setLoadingDocs(false);
     });
     return () => { live = false; };
-  }, [open, member?.id]);
+  }, [open, member?.id, initialTab]);
 
   useEffect(() => {
     if (!open || !member || target || !isolatedBackends.length) return;
@@ -175,6 +200,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const tabOptions = useMemo(() => [
     { value: 'general' as const, label: t({ message: '基础', context: 'team-member-tab' }), icon: <IconSettings2 /> },
     { value: 'rules' as const, label: t({ message: '职责', context: 'team-member-tab' }), icon: <IconFileText /> },
+    { value: 'memory' as const, label: t({ message: '记忆', context: 'team-member-tab' }), icon: <IconBrain /> },
     { value: 'capabilities' as const, label: t({ message: '能力', context: 'team-member-tab' }), icon: <IconShieldCheck /> },
   ], [t]);
 
@@ -420,10 +446,6 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                       <Segmented value={sessionMode} options={modeOptions} ariaLabel={t`对话模式`} onChange={setSessionMode} />
                     </SettingsRow>
 
-                    <SettingsRow title={t`记忆整理`} description={t`每晚，以及主对话压缩前`}>
-                      <Switch checked={consolidation} onCheckedChange={setConsolidation} aria-label={t`记忆整理`} />
-                    </SettingsRow>
-
                     <SettingsRow title={t`每日运行上限`} description={t`1–${TEAM_BUDGET.maxDailyRuns} 次`}>
                       <Input
                         type="number"
@@ -511,6 +533,17 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                 )
               )}
 
+              {tab === 'memory' && (
+                <div className="flex flex-col gap-6">
+                  <SettingsGroup>
+                    <SettingsRow title={t`记忆整理`} description={t`每晚，以及主对话压缩前`}>
+                      <Switch checked={consolidation} onCheckedChange={setConsolidation} aria-label={t`记忆整理`} />
+                    </SettingsRow>
+                  </SettingsGroup>
+                  <MemberMemory member={member} note={t`要增加或更正，直接告诉「${displayName}」`} />
+                </div>
+              )}
+
               {tab === 'capabilities' && (
                 <div className="flex flex-col gap-6">
                   <SettingsGroup>
@@ -531,6 +564,7 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                   </SettingsGroup>
 
                   <SettingsGroup title={t`技能与工具`}>
+                    <SettingsLinkRow title="Skill · MCP" value={extensionCount === undefined ? undefined : t`${extensionCount} 项`} onClick={openExtensions} />
                     <SettingsRow title={t`给其他会话发消息`}>
                       <Switch
                         checked={toolGroups.includes(SESSION_MESSAGE_TOOL_GROUP)}
