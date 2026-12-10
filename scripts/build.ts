@@ -78,7 +78,7 @@ try {
   await writeFile(snapshot, captured, { flag: 'wx', mode: 0o444 });
   execFileSync(process.execPath, ['scripts/build-info.mjs', '--verify', snapshot], { stdio: 'inherit' });
   await mkdir('dist',{recursive:true});
-  const { metafile } = await build({entryPoints,outdir:'dist',bundle:true,platform:'node',format:'esm',target:'node24',packages:'external',sourcemap:true,metafile:true,plugins:pluginsModule ? [pluginsModule.plugin] : [],define:{__RIFFET_BUILD_RECORD__:JSON.stringify(record)}});
+  const { metafile } = await build({entryPoints,outdir:'dist',bundle:true,platform:'node',format:'esm',target:'node22',packages:'external',sourcemap:true,metafile:true,plugins:pluginsModule ? [pluginsModule.plugin] : [],define:{__RIFFET_BUILD_RECORD__:JSON.stringify(record)}});
   // Lingui macros are compile-time only. A web module the server bundles cannot use one: with
   // node_modules left external the import survives, and the server dies at startup on the macro's
   // own peer dependency. Pass the translated text in instead (see packages/timeline/src/visualizationReferences.ts).

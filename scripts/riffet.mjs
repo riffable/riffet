@@ -21,7 +21,7 @@ function globalManager(packageDir) {
 }
 
 function nodeUpgradeHint(minimum, executable, needsNpmReinstall) {
-  const major = /^(\d+)/.exec(minimum)?.[1] ?? '24';
+  const major = /^(\d+)/.exec(minimum)?.[1] ?? '22';
   const reinstall = needsNpmReinstall ? ' && npm install -g riffet' : '';
   let resolved = executable;
   try { resolved = realpathSync(executable); } catch { /* keep the invoked path */ }
@@ -85,7 +85,7 @@ function findCompatibleNode(required) {
 
 // Check before importing dist/cli.js: older Node fails at ESM link time on node:sqlite or throws on hex styleText.
 function checkNodeVersion() {
-  let range = '>=24.19.0';
+  let range = '>=22.21.0';
   let needsNpmReinstall = false;
   try {
     const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -112,5 +112,15 @@ if (!existsSync(entry)) {
 // Native CLI hooks and MCP entries are written with absolute paths into dist/, and npm may delete its
 // npx cache, which would leave them pointing at nothing.
 if (/[\\/]_npx[\\/]/.test(root)) console.error('! Running from the npx cache, which npm may clear; hooks Riffet installs would then break\n  → npm i -g riffet');
+// Silence Node 22's single ExperimentalWarning for node:sqlite while keeping every other warning visible.
+{
+  const orig = process.emitWarning;
+  process.emitWarning = function (warning, ...args) {
+    const name = typeof warning === 'string' ? (typeof args[0] === 'string' ? args[0] : args[0]?.type) : warning?.name;
+    const msg = typeof warning === 'string' ? warning : warning?.message ?? '';
+    if (name === 'ExperimentalWarning' && /SQLite/i.test(msg)) return;
+    return orig.call(this, warning, ...args);
+  };
+}
 const { main } = await import(pathToFileURL(entry).href);
 await main();

@@ -24,7 +24,7 @@
 
 ## 命令
 
-需要 Node.js >= 24.19 和 pnpm。
+需要 Node.js >= 22.21 和 pnpm。
 
 ```bash
 pnpm install

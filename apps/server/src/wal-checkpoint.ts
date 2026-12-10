@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { SERVER_PROFILE_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { eventLoopBusy } from './loop-health.js';
+import { SQLITE_WARNING_FILTER_CJS } from './sqlite-storage.js';
 
 /** SQLite's own default: the connection that commits past this many WAL pages checkpoints them itself. */
 const DEFAULT_PAGES = 1000;
@@ -20,7 +21,7 @@ const STOP_WAIT_MS = 2_000;
  * writer and never makes them wait; it copies what it can and leaves the rest for the next round.
  * One worker watches every SQLite database file of the instance so companion databases cost no extra threads.
  */
-const WORKER = `
+const WORKER = `${SQLITE_WARNING_FILTER_CJS}
 const { parentPort, workerData } = require('node:worker_threads');
 const { statSync } = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');

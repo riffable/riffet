@@ -11,7 +11,7 @@
     "riffet-server": "dist/cli.js"
   },
   "engines": {
-    "node": ">=24.19.0"
+    "node": ">=22.21.0"
   },
   "scripts": {
     "dev": "tsx apps/server/src/cli.ts serve --dev --port 4317",

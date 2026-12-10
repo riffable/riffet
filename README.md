@@ -36,7 +36,7 @@ Claude Code, Codex, and other agents run independently of the server process, so
 
 ## Install
 
-Requires macOS or Linux, Node.js 24.19+, tmux 3.2+, and at least one [supported agent CLI](#agent-matrix) installed and signed in on the host.
+Requires macOS or Linux, Node.js 22.21+, tmux 3.2+, and at least one [supported agent CLI](#agent-matrix) installed and signed in on the host.
 
 ```bash
 npm install -g riffet
@@ -80,7 +80,7 @@ Each server sets whether the other may operate it (off by default); removing the
 <details>
 <summary><strong>Build from source</strong></summary>
 
-Requires `pnpm` in addition to Node.js `>= 24.19.0`:
+Requires `pnpm` in addition to Node.js `>= 22.21.0`:
 
 ```bash
 git clone https://github.com/riffable/riffet.git ~/.local/src/riffet

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { INTEGRITY_BUDGET } from '../../../../packages/contracts/src/budgets.js';
-import { storageLayoutForStateDir } from '../sqlite-storage.js';
+import { SQLITE_WARNING_FILTER_CJS, storageLayoutForStateDir } from '../sqlite-storage.js';
 
 export type IntegrityStatus = 'ok' | 'warn' | 'fail';
 export type IntegrityCheckId = 'workbench' | 'journal' | 'derived' | 'blob-refs' | 'blob-orphans' | 'journal-sessions' | 'derived-watermark';
@@ -12,7 +12,7 @@ export interface IntegrityResult { id: IntegrityCheckId; status: IntegrityStatus
  * query is bounded: `PRAGMA quick_check` of a multi-gigabyte `journal.db` takes seconds, so none of this
  * runs on the event loop.
  */
-const WORKER = `
+const WORKER = `${SQLITE_WARNING_FILTER_CJS}
 const { parentPort, workerData } = require('node:worker_threads');
 const { existsSync } = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');

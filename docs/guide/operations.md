@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Node.js 24.19 或更高版本、pnpm，以及至少一个已经在本机完成登录或 API 配置的原生 CLI。使用 Cursor 或 CLI 终端视图时还需要 tmux。Cursor 安装见 [官方文档](https://cursor.com/docs/cli/installation)；Codex 需要支持 Unix socket App Server 和 `--remote` 的版本；DSH 桥按 `@deepseek-ai/dsh@0.2.0-rc.2` 的接口实现并验证，旧的 `0.1.x` 不兼容。工作台沿用 CLI 自己的认证方式，也可在「设置 → Agent 与模型」为独立配置填写入口、目录和只写入服务端的 API Key。
+需要 Node.js 22.21 或更高版本、pnpm，以及至少一个已经在本机完成登录或 API 配置的原生 CLI。使用 Cursor 或 CLI 终端视图时还需要 tmux。Cursor 安装见 [官方文档](https://cursor.com/docs/cli/installation)；Codex 需要支持 Unix socket App Server 和 `--remote` 的版本；DSH 桥按 `@deepseek-ai/dsh@0.2.0-rc.2` 的接口实现并验证，旧的 `0.1.x` 不兼容。工作台沿用 CLI 自己的认证方式，也可在「设置 → Agent 与模型」为独立配置填写入口、目录和只写入服务端的 API Key。
 
 安装快捷命令 `riffet`（见下文）后，可以在任意目录运行：
 

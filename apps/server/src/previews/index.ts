@@ -1,9 +1,10 @@
 import { fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILTIN_DIAGRAM_LANGUAGES } from '../../../../packages/contracts/src/plugins.js';
 import type { DiagramAssets } from '../diagram-assets.js';
@@ -18,6 +19,25 @@ type Input = { data: Uint8Array; name: string; kind: PreviewKind; theme: Preview
 const MAX_CONCURRENT = 2, MAX_QUEUED = 8;
 let active = 0;
 const waiting: (() => void)[] = [];
+
+/** Read-only permission flags for the built database preview worker: blocks fs writes, child processes, workers, addons and WASI. */
+function databasePermissionArgs(entry: string): string[] {
+  const reads = new Set<string>();
+  const add = (path: string) => {
+    try { if (existsSync(path)) reads.add(realpathSync(path)); } catch { /* ignore */ }
+  };
+  const realEntry = realpathSync(entry);
+  reads.add(realEntry);
+  const distDir = dirname(realEntry);
+  add(join(distDir, '..', 'node_modules'));
+  try {
+    const resolved = realpathSync(createRequire(realEntry).resolve('yaml'));
+    const marker = `${sep}node_modules${sep}`;
+    const index = resolved.indexOf(marker);
+    if (index >= 0) reads.add(resolved.slice(0, index + marker.length - 1));
+  } catch { /* resolved relative to package root above */ }
+  return ['--permission', ...[...reads].map(path => `--allow-fs-read=${path}`)];
+}
 
 /** Expensive parsers live outside the API process, with a memory budget and a hard deadline. */
 async function parse(input: Input): Promise<Parsed> {
@@ -36,7 +56,11 @@ async function parse(input: Input): Promise<Parsed> {
     return await new Promise<Parsed>((resolve, reject) => {
       const development = import.meta.url.endsWith('.ts');
       const entry = fileURLToPath(new URL(development ? './worker.ts' : './preview-worker.js', import.meta.url));
-      const child = fork(entry, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: ['--max-old-space-size=512', ...(development ? ['--import', createRequire(import.meta.url).resolve('tsx')] : [])], env: { ...process.env, NODE_OPTIONS: '' } });
+      const execArgv = [
+        '--max-old-space-size=512',
+        ...(development ? ['--import', createRequire(import.meta.url).resolve('tsx')] : input.kind === 'database' ? databasePermissionArgs(entry) : []),
+      ];
+      const child = fork(entry, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv, env: { ...process.env, NODE_OPTIONS: '' } });
       let settled = false;
       const done = (error?: Error, result?: Parsed) => {
         if (settled) return;

@@ -73,7 +73,7 @@ export function satisfiesMinimum(version: string, range: string): boolean | unde
 }
 
 export function nodeUpgradeHint(minimum: string, executable = process.execPath, needsNpmReinstall = false): string {
-  const major = /^(\d+)/.exec(minimum)?.[1] ?? '24';
+  const major = /^(\d+)/.exec(minimum)?.[1] ?? '22';
   const reinstall = needsNpmReinstall ? ' && npm install -g riffet' : '';
   let resolved = executable;
   try { resolved = realpathSync(executable); } catch { /* keep the invoked path */ }
@@ -127,7 +127,7 @@ export function findCompatibleNode(range: string, currentExecutable = process.ex
 
 export function unsupportedNodeMessage(version = process.version, executable = process.execPath, rangeOverride?: string): { message: string; hint: string } | undefined {
   const manifest = packageManifest();
-  const range = rangeOverride ?? manifest?.engines?.node ?? '>=24.19.0';
+  const range = rangeOverride ?? manifest?.engines?.node ?? '>=22.21.0';
   if (satisfiesMinimum(version, range) !== false) return undefined;
   const minimum = range.replace(/^>=\s*/, '').trim();
   const needsNpmReinstall = Boolean(manifest && manifest.private !== true && globalManager(manifest.dir) === 'npm');

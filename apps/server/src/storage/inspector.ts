@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { STORAGE_BUDGET, STORAGE_SCAN_MS } from '../../../../packages/contracts/src/budgets.js';
 import type { StorageDatabasePart, StorageFolderKind, StorageMaintenanceResult, StorageProjectUsage, StorageReport, StorageScan, StorageScanStep, StorageStoreUsage } from '../../../../packages/contracts/src/index.js';
-import { storageLayoutForStateDir } from '../sqlite-storage.js';
+import { SQLITE_WARNING_FILTER_CJS, storageLayoutForStateDir } from '../sqlite-storage.js';
 import type { Store } from '../store.js';
 import { workspaceObserver } from '../backends/shared/workspace-observer.js';
 import { deduplicateCheckpoints } from './checkpoints-dedup.js';
@@ -25,7 +25,7 @@ const MAX_ONLINE_VACUUM_ROUNDS = 32;
  * or walks the state directory, which is why it never runs on the event loop. One worker per step,
  * run side by side. Each query is its own statement, so no read transaction outlives it.
  */
-const WORKER = `
+const WORKER = `${SQLITE_WARNING_FILTER_CJS}
 const { parentPort, workerData } = require('node:worker_threads');
 const { existsSync, lstatSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');

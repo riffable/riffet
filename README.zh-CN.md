@@ -36,7 +36,7 @@ Claude Code、Codex 等 Agent 独立于服务进程运行，重启服务不会�
 
 ## 安装
 
-需要 macOS 或 Linux、Node.js 24.19+ 和 tmux 3.2+，并在主机上安装和登录至少一款[受支持的 Agent CLI](#后端能力矩阵)。
+需要 macOS 或 Linux、Node.js 22.21+ 和 tmux 3.2+，并在主机上安装和登录至少一款[受支持的 Agent CLI](#后端能力矩阵)。
 
 ```bash
 npm install -g riffet
@@ -80,7 +80,7 @@ riffet link ssh devbox         # 端口不可达时经 SSH 互联
 <details>
 <summary><strong>从源码构建</strong></summary>
 
-除 Node.js `>= 24.19.0` 外还需 `pnpm`：
+除 Node.js `>= 22.21.0` 外还需 `pnpm`：
 
 ```bash
 git clone https://github.com/riffable/riffet.git ~/.local/src/riffet

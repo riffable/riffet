@@ -93,7 +93,7 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
         if (outputName === entryName) throw new Error(`Additional entry ${name} replaces entries.server`);
         entryPoints[outputName] = await sourceFile(root, file);
       }
-      await build({ absWorkingDir: root, entryPoints, outdir: output, outExtension: { '.js': extname(manifest.entries.server) }, bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'bundle', sourcemap: true, legalComments: 'linked' });
+      await build({ absWorkingDir: root, entryPoints, outdir: output, outExtension: { '.js': extname(manifest.entries.server) }, bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'bundle', sourcemap: true, legalComments: 'linked' });
     }
     if (manifest.entries?.web) {
       const { build } = await import('esbuild');

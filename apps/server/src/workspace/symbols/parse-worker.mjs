@@ -11,6 +11,14 @@ import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+const previousWarningListeners = process.listeners('warning');
+process.removeAllListeners('warning');
+process.on('warning', (warning) => {
+  if (warning?.name === 'ExperimentalWarning' && /SQLite/i.test(warning?.message ?? '')) return;
+  if (previousWarningListeners.length) for (const listener of previousWarningListeners) listener.call(process, warning);
+  else console.error(warning);
+});
+
 // Run by `pool.ts` as a child process: tasks arrive over IPC, what they share in the environment.
 const { treeSitter, grammars, fileBytes, wordMinLength, wordStop, chunkBits } = JSON.parse(process.env.RIFFET_PARSE_WORKER_DATA ?? '{}');
 const SOURCE = /\.(?:kt|kts|java)$/;

@@ -137,3 +137,49 @@ jobs:
         run: node --test scripts/environment-smoke.test.mjs
         env:
           RIFFET_SMOKE_BARE_PATH: '1'
+
+  node-22-compat:
+    # Guards the minimum supported runtime floor (`engines.node >= 22.21.0`) while `.node-version` stays on Node 24 LTS.
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22.21.0'
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Prepare Linux plugin isolation
+        if: runner.os == 'Linux'
+        run: |
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          probe() { /usr/bin/bwrap --unshare-user --disable-userns --unshare-net --unshare-pid --ro-bind / / -- /usr/bin/true; }
+          if ! probe && [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns && ! -f /etc/apparmor.d/bwrap-userns-restrict ]]; then
+            profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+            if [[ ! -r "$profile" ]]; then
+              sudo apt-get update
+              sudo apt-get install -y apparmor-profiles
+            fi
+            if [[ -r "$profile" ]]; then
+              sudo apparmor_parser --add "$profile" || echo '::warning::Could not add the distribution bwrap AppArmor profile.'
+            fi
+          fi
+          if probe; then
+            echo 'RIFFET_REQUIRE_LINUX_SANDBOX=1' >> "$GITHUB_ENV"
+          fi
+      - name: Core runtime compatibility tests
+        run: npx vitest run apps/server/src/store.test.ts apps/server/src/journal/journal.test.ts apps/server/src/storage/ apps/server/src/plugins-host/install.test.ts apps/server/src/links/links.test.ts apps/server/src/doctor.test.ts apps/server/src/previews/ apps/server/src/timeline/
+      - name: Production build on Node 22.21
+        run: pnpm build
+      - name: The daemon starts with a bare PATH on Node 22.21
+        run: node --test scripts/environment-smoke.test.mjs
+        env:
+          RIFFET_SMOKE_BARE_PATH: '1'

@@ -5,6 +5,40 @@ import { SERVER_PROFILE_BUDGET, STORAGE_BUDGET } from '../../../packages/contrac
 import { eventLoopBusy } from './loop-health.js';
 import type { ServerProfile } from './memory/profile.js';
 
+const SQLITE_WARNING_GUARD = Symbol.for('riffet.sqliteWarningSuppressed');
+
+/**
+ * Silences Node 22's single `ExperimentalWarning` for `node:sqlite` while preserving all other warnings.
+ * Safe to invoke after a static `import 'node:sqlite'` because Node dispatches warning listeners on nextTick.
+ */
+export function suppressSqliteExperimentalWarning(): void {
+  const host = process as unknown as Record<symbol, boolean | undefined>;
+  if (host[SQLITE_WARNING_GUARD]) return;
+  host[SQLITE_WARNING_GUARD] = true;
+  const previous = process.listeners('warning');
+  process.removeAllListeners('warning');
+  process.on('warning', (warning: Error) => {
+    if (warning?.name === 'ExperimentalWarning' && /SQLite/i.test(warning?.message ?? '')) return;
+    if (previous.length) for (const listener of previous) (listener as (w: Error) => void).call(process, warning);
+    else console.error(warning);
+  });
+}
+
+/** CJS snippet for inline SQLite worker_threads that suppresses the same `ExperimentalWarning` before `require('node:sqlite')`. */
+export const SQLITE_WARNING_FILTER_CJS = `
+{
+  const orig = process.emitWarning;
+  process.emitWarning = function (warning, ...args) {
+    const name = typeof warning === 'string' ? (typeof args[0] === 'string' ? args[0] : args[0]?.type) : warning?.name;
+    const msg = typeof warning === 'string' ? warning : warning?.message ?? '';
+    if (name === 'ExperimentalWarning' && /SQLite/i.test(msg)) return;
+    return orig.call(this, warning, ...args);
+  };
+}
+`;
+
+suppressSqliteExperimentalWarning();
+
 /**
  * Physical layout of the three SQLite databases and external Tier-2 blob pool rooted beside `workbench.db`:
  * - `workbench.db` (L0): authoritative control plane (sessions, projects, runs, work items, settings, stats).

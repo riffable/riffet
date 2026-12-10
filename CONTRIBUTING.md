@@ -2,7 +2,7 @@
 
 ## Setup
 
-Requires Node.js >= 24.19 and pnpm.
+Requires Node.js >= 22.21 and pnpm.
 
 ```bash
 pnpm install
