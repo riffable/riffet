@@ -35,6 +35,7 @@ import { PluginBackends } from './plugin-backends.js';
 import { isNativeBackendId, NativeBackendRegistry } from './registry.js';
 import { NativeBackendService } from './service.js';
 import type { NativeBackendDriver, NativeBackendProfileConfig, NativeControlMessage } from './types.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /**
  * Cross-backend conformance suite pinning invariants shared by every registered core and built-in
@@ -403,7 +404,7 @@ describe('backend conformance suite', () => {
       await service.ensure(bound);
 
       const activeRun = store.acceptNativeRun(bound.id, `active-${backendId}`, { text: 'running turn', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(activeRun.id, ['queued'], {
+      seedNativeRun(store, activeRun.id, ['queued'], {
         delivery: 'observed',
         nativeSessionId,
         nativeTurnId: turnId,

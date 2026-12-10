@@ -12,7 +12,7 @@ function recoveryRun(store: Store, sessionId: string, runId: string): Run {
 }
 
 function queuedRunIds(store: Store, sessionId: string): string[] {
-  return store.listUnfinishedNativeRuns(sessionId)
+  return store.listActiveRuns(sessionId)
     .filter(run => run.native?.delivery === 'queued' && !run.native.intent).map(run => run.id);
 }
 

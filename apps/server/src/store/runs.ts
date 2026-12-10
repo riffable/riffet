@@ -7,10 +7,29 @@ import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
 import { NATIVE_MODEL_LIMIT, restartObservation, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
+import { bucketOfRun, illegalEdge, lifecycleOf, lifecycleViolations, type LifecycleBucket } from './run-lifecycle.js';
 import {
   fingerprint, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
   type MessageSearchHit, type PendingForkBrief, type StorePort,
 } from './shared.js';
+
+/** Since when runs are created under the lifecycle model; older ones are read into it on a best effort. */
+export const LIFECYCLE_MODEL_SINCE = 'run-lifecycle-model-since';
+
+/**
+ * The only writers of a run's row. `lifecycle_bucket` is `bucketOfRun` of the JSON written with it, null for `closed`
+ * and for runs that are not native submissions: a closed run is never rewritten just to say so.
+ */
+const stored = (run: Run): LifecycleBucket | null => {
+  const bucket = bucketOfRun(run);
+  return bucket === 'closed' ? null : bucket;
+};
+function insertRun(port: StorePort, run: Run): void {
+  port.sql('INSERT INTO runs(id,session_id,command_id,json,lifecycle_bucket) VALUES(?,?,?,?,?)').run(run.id, run.sessionId, run.commandId, JSON.stringify(run), stored(run));
+}
+function writeRun(port: StorePort, run: Run): void {
+  port.sql('UPDATE runs SET json=?, lifecycle_bucket=? WHERE id=?').run(JSON.stringify(run), stored(run), run.id);
+}
 
 export function createRun(port: StorePort, sessionId: string, commandId: string, prompt: string): Run {
   return port.transaction(() => {
@@ -19,7 +38,7 @@ export function createRun(port: StorePort, sessionId: string, commandId: string,
     port.getSession(sessionId);
     const stamp = now();
     const run: Run = { id: randomUUID(), sessionId, commandId, prompt, state: 'queued', createdAt: stamp, updatedAt: stamp };
-    port.sql('INSERT INTO runs(id,session_id,command_id,json) VALUES(?,?,?,?)').run(run.id, sessionId, commandId, JSON.stringify(run));
+    insertRun(port, run);
     port.updateSessionActivity(sessionId, stamp);
     port.nameFromMessage(sessionId, prompt);
     port.runChanged(run);
@@ -97,7 +116,7 @@ export function acceptNativeRun(
         } : {}),
       },
     });
-    port.sql('INSERT INTO runs(id,session_id,command_id,json) VALUES(?,?,?,?)').run(run.id, sessionId, commandId, JSON.stringify(run));
+    insertRun(port, run);
     port.updateSessionActivity(sessionId, stamp);
     port.appendEvent(sessionId, 'run_updated', { run }, { runId: run.id });
     port.nameFromMessage(sessionId, normalizedInput.text);
@@ -215,7 +234,7 @@ export function saveRunMetrics(port: StorePort, id: string, metrics: RunMetrics)
   // An ended run keeps its provider count: a later estimate can only come from a replayed or late stream.
   if (['completed', 'failed', 'cancelled', 'interrupted'].includes(current.state) && current.native.metrics?.tokens === 'provider' && metrics.tokens !== 'provider') return;
   const run = { ...current, native: { ...current.native, metrics } };
-  port.replace('runs', id, run);
+  writeRun(port, run);
   port.runChanged(run);
 }
 
@@ -226,9 +245,14 @@ export function listRuns(port: StorePort, sessionId: string): IdentifiedRun[] {
 /** `errorRef` words `error`: a patch that writes the message without naming its ref leaves no ref behind. */
 const withErrorRef = (patch: Partial<Run>): Partial<Run> => 'error' in patch && !('errorRef' in patch) ? { ...patch, errorRef: undefined } : patch;
 
+/** Patches a run's own fields. A native run's lifecycle moves only through `transitionNativeRun`. */
 export function updateRun(port: StorePort, id: string, patch: Partial<Run>): IdentifiedRun {
-  const item = port.identified({ ...getRun(port, id), ...withErrorRef(patch), id, updatedAt: now() });
-  port.replace('runs', id, item);
+  const current = getRun(port, id);
+  const item = port.identified({ ...current, ...withErrorRef(patch), id, updatedAt: now() });
+  if (current.native && JSON.stringify(lifecycleOf(current)) !== JSON.stringify(lifecycleOf(item))) {
+    throw new AppError('RUN_TRANSITION_ILLEGAL', 'A native run changes state only through its transition', 500);
+  }
+  writeRun(port, item);
   port.runChanged(item);
   return item;
 }
@@ -239,6 +263,22 @@ export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails)
     && retiresInputsOnIdRotation(session.backendId) && native.backendId === session.backendId
     && !!native.nativeSessionId && native.nativeSessionId !== session.nativeSessionId
     && session.previousNativeSessionIds?.includes(native.nativeSessionId) === true;
+}
+
+/**
+ * The lifecycle's edges are checked where every one of them is written (`run-lifecycle.ts#illegalEdge`). A run created
+ * under the model is refused the write, which its caller sees as it sees a lost compare-and-set: the transition does
+ * not apply. One from before is read into the model on a best effort, so an edge that looks wrong there is reported
+ * and let through.
+ */
+function legalEdge(port: StorePort, current: Run, next: Run): boolean {
+  const illegal = illegalEdge(lifecycleOf(current)!, lifecycleOf(next)!);
+  if (!illegal) return true;
+  const detail = `${current.native!.delivery}/${current.native!.stage ?? ''}/${current.state} -> ${next.native!.delivery}/${next.native!.stage ?? ''}/${next.state}`;
+  const since = port.getSetting<string | undefined>(LIFECYCLE_MODEL_SINCE, undefined);
+  const older = since !== undefined && current.createdAt < since;
+  lifecycleViolations.report(`[dispatch] run ${current.id} ${older ? 'made' : 'was refused'} a transition its lifecycle does not allow (${illegal}): ${detail}`);
+  return older;
 }
 
 export function transitionNativeRun(port: StorePort, id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
@@ -260,7 +300,8 @@ export function transitionNativeRun(port: StorePort, id: string, expectedDeliver
       updatedAt: now(),
       native,
     });
-    port.replace('runs', id, run);
+    if (!legalEdge(port, current, run)) return undefined;
+    writeRun(port, run);
     port.appendEvent(run.sessionId, 'run_updated', { run }, { runId: run.id });
     if (['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state) || ['failed', 'cancelled'].includes(run.native!.delivery)) port.pruneRunSnapshots(run.sessionId, run.id);
     port.runChanged(run);
@@ -281,15 +322,30 @@ export function isDeliveringRun(run: Run): boolean {
   return !run.native?.queueReleasedAt && (delivery === 'preparing' || delivery === 'dispatching' || delivery === 'input_sent');
 }
 
-export function listUnfinishedNativeRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {
+function listBucket(port: StorePort, bucket: Exclude<LifecycleBucket, 'closed'>, sessionId?: string): IdentifiedRun[] {
+  const index = bucket === 'active' ? 'run_active' : 'run_reconcilable';
   const sessionFilter = sessionId === undefined ? '' : 'AND r.session_id=?';
   const parameters = sessionId === undefined ? [] : [sessionId];
-  return (port.sql(`SELECT r.json FROM runs r INDEXED BY run_native_unfinished JOIN sessions s ON s.id=r.session_id
-    WHERE json_extract(s.json,'$.kind')='native'
-      ${sessionFilter}
-      AND json_extract(r.json,'$.native.delivery') IN ('queued','preparing','dispatching','input_sent','observed','uncertain')
-      AND json_extract(r.json,'$.state') NOT IN ('completed','failed','cancelled')
+  return (port.sql(`SELECT r.json FROM runs r INDEXED BY ${index} JOIN sessions s ON s.id=r.session_id
+    WHERE r.lifecycle_bucket='${bucket}' ${sessionFilter} AND json_extract(s.json,'$.kind')='native'
     ORDER BY r.rowid`).all(...parameters) as { json: string }[]).map(row => port.run(row.json));
+}
+
+/**
+ * The runs the dispatcher still owes something: queued, on their way in, unconfirmed and holding the queue, or
+ * executing. What scheduling, reclaiming, deletion guards and busy checks mean by "unfinished".
+ */
+export function listActiveRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {
+  return listBucket(port, 'active', sessionId);
+}
+
+/**
+ * Inputs released from the queue with part of their story unheard: no receipt yet, or a receipt that came after the
+ * release, for a turn nobody watched. They are history to the scheduler and never come back as work; asked for by name
+ * only where a late receipt may still be claimed or the CLI may still be on one (docs/TURN-LIFECYCLE.md §12.3).
+ */
+export function listReconcilableRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {
+  return listBucket(port, 'reconcilable', sessionId);
 }
 
 export function listRecentNativeRuns(port: StorePort, sessionId: string, limit = 100): IdentifiedRun[] {

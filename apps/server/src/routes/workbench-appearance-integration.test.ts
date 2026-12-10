@@ -10,6 +10,7 @@ import { createApp } from '../app.js';
 import { ASSISTANT_QUERY_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { THEME_ANSI_KEYS, THEME_ROLES, WEB_BUILTIN_THEMES, type ThemePalette } from '../../../../packages/contracts/src/theme.js';
 import type { Run } from '../../../../packages/contracts/src/run.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 it('routes assistant appearance changes from an accepted Web turn through MCP to its originating workbench', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'riffet-workbench-appearance-integration-'));
@@ -32,7 +33,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
   };
   const running = (run: Run) => {
     const turnId = `native-${run.id}`;
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeSessionId, nativeTurnId: turnId }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeSessionId, nativeTurnId: turnId }, { state: 'running' });
     status.mockReturnValue({ phase: 'busy', activeTurn: { nativeSessionId, turnId, ownerRunId: run.id } });
   };
   try {
@@ -130,7 +131,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     };
     await exchange('workbench_appearance_get', {}, { themeId: 'riffet', mode: 'system', activePaletteId: 'plugin-edb0a342ef980623' });
     await exchange('workbench_appearance_set', { themeId: 'kiln' }, { themeId: 'kiln', mode: 'system' });
-    store.updateRun(first.id, { state: 'completed' });
+    seedRun(store, first.id, { state: 'completed' });
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
 
     const send = async (commandId: string, target: typeof headers, text = '把 Riffet 工作台设为深色') => {
@@ -184,13 +185,13 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
 
     const followup = await send('third', web);
     expect(await rpc('workbench_appearance_set', { mode: 'dark' })).toMatchObject(unavailable);
-    store.updateRun(unbound.id, { state: 'completed' });
+    seedRun(store, unbound.id, { state: 'completed' });
     running(followup);
     await exchange('workbench_appearance_set', { mode: 'dark' }, { themeId: 'kiln', mode: 'dark' });
     expect(received).toBe(3);
 
     const confirmed = await send('fourth', web, await propose());
-    store.updateRun(followup.id, { state: 'completed' });
+    seedRun(store, followup.id, { state: 'completed' });
     running(confirmed);
     const apply = () => rpc('agent_defaults_set', { action: 'apply' });
     expect(await apply()).toMatchObject({ structuredContent: { status: 'applied', changed: true } });
@@ -198,7 +199,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     expect(defaults()).toMatchObject({ model, approval: 'read-only' });
     expect(settings.getSettings().defaultBackendId).toBe('codex');
     const conflicting = await send('fifth', web, await propose(nextModel));
-    store.updateRun(confirmed.id, { state: 'completed' });
+    seedRun(store, confirmed.id, { state: 'completed' });
     running(conflicting);
     settings.setSettings({ nativeBackendDefaults: { codex: { ...defaults(), model: 'owner-concurrent-edit' } } });
     const stale = () => rpc('agent_defaults_set', { action: 'apply' });

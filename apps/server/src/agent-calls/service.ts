@@ -402,7 +402,7 @@ export class AgentCallService {
    * their echo receipt (`input_sent`/`dispatching`) when a fast CLI invokes MCP before receipt settles.
    */
   private callerRun(sessionId: string): string | undefined {
-    const runs = this.deps.store.listUnfinishedNativeRuns(sessionId).filter(run => !run.native?.queueReleasedAt);
+    const runs = this.deps.store.listActiveRuns(sessionId);
     const running = runs.find(run => run.state === 'running' && !run.native?.intent) ?? runs.find(run => run.state === 'running');
     if (running) return running.id;
     const inFlight = (run: Run) => ['observed', 'input_sent', 'dispatching'].includes(run.native?.delivery ?? '');
@@ -701,7 +701,7 @@ export class AgentCallService {
     return session;
   }
 
-  private unfinishedRuns(sessionId: string): Run[] { return this.deps.store.listUnfinishedNativeRuns(sessionId).filter(run => !run.native?.queueReleasedAt); }
+  private unfinishedRuns(sessionId: string): Run[] { return this.deps.store.listActiveRuns(sessionId); }
 
   private active(sessionId: string): boolean {
     let session: Session;

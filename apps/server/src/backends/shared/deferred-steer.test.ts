@@ -4,6 +4,7 @@ import { Store } from '../../store.js';
 import { AppError } from '../../errors.js';
 import type { NativeBackendHost, NativeBackendSendRequest } from '../types.js';
 import { DeferredSteerInputs, parseSteerContexts } from './deferred-steer.js';
+import { seedNativeRun } from '../../store/testing.js';
 
 const stores: Store[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); });
@@ -85,12 +86,12 @@ describe('deferred native hook input', () => {
   it('recovers a durable owner outcome after restart but does not settle from an uncertain owner', () => {
     const h = harness();
     const owner = h.store.acceptNativeRun(h.session.id, 'owner', { text: 'task', attachmentIds: [], context: [] }, { mode: 'agent' });
-    h.store.transitionNativeRun(owner.id, ['queued'], { delivery: 'uncertain', nativeTurnId: h.target.turnId, nativeMessageId: 'original-user' }, { state: 'interrupted' });
+    seedNativeRun(h.store, owner.id, ['queued'], { delivery: 'uncertain', nativeTurnId: h.target.turnId, nativeMessageId: 'original-user' }, { state: 'interrupted' });
     h.enqueue('steer'); const carrier = h.inputs.claim(h.target)!;
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').map(event => event.type)).toEqual(['native_input_receipt']);
     h.store.transitionNativeRun(owner.id, ['uncertain'], { delivery: 'observed', stage: 'completed' }, { state: 'completed' });
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').map(event => event.type)).toEqual(['native_input_receipt', 'run_completed']);
-    h.store.transitionNativeRun(owner.id, ['observed'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: 'native failure' });
+    seedNativeRun(h.store, owner.id, ['observed'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: 'native failure' });
     expect(h.controller().receiptEvents(carrier, 'tool', 'now').at(-1)).toMatchObject({ type: 'run_failed', data: { error: 'native failure' } });
   });
 });

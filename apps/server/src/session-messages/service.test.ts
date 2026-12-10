@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type NativeRunInput, type Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
 import { SessionMessageService, type SessionMessageDeps } from './service.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 const input = (text: string, references?: string[]): NativeRunInput => ({
   text, attachmentIds: [], context: [], ...(references ? { references: references.map(sessionId => ({ kind: 'session' as const, sessionId })) } : {}),
@@ -25,7 +26,7 @@ function harness() {
   });
   const conversation = (title: string, extra: Partial<Session> = {}): Session => {
     const { session, run } = store.createNativeSubmission(crypto.randomUUID(), { projectId: project.id, title, backendId: 'claude', ...extra }, crypto.randomUUID(), input('hello'));
-    store.updateRun(run.id, { state: 'completed' });
+    seedRun(store, run.id, { state: 'completed' });
     return store.updateSession(session.id, { state: 'idle' });
   };
   /** The owner sends another message in `session`. */
@@ -95,7 +96,7 @@ describe('session messages', () => {
 
     h.deliver.mockImplementationOnce(async (...args) => {
       const steer = acceptSteer(...args);
-      const run = h.store.transitionNativeRun(steer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt' }, { state: 'running' })!;
+      const run = seedNativeRun(h.store, steer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt' }, { state: 'running' })!;
       return { run, steered: true };
     });
     await expect(h.send(sender, receiver)).resolves.toMatchObject({ delivery: 'steered', received: true });

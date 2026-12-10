@@ -11,6 +11,7 @@ import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
 import { backendIdOf } from '../session-identity.js';
+import { bucketOfRun } from '../store/run-lifecycle.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
 import { hasCompletedLaterRun } from './input-release.js';
 import { PluginLaneSource, PluginTranscriptSource, stamped, writeBatch } from './plugin-transcript.js';
@@ -183,8 +184,6 @@ function workspaceChangesOf(observer: WorkspaceObserver, own: (sessionId: string
 
 /** A conversation the plugin has not reported on is offline, which is also what the core shows for a closed one. */
 const OFFLINE: NativeStatus = { phase: 'offline' };
-const UNFINISHED_DELIVERIES = new Set<string>(['queued', 'preparing', 'dispatching', 'input_sent', 'observed', 'uncertain']);
-const FINISHED_STATES = new Set<string>(['completed', 'failed', 'cancelled']);
 
 export class PluginBackendDriver implements NativeBackendDriver {
   readonly id: NativeBackendId;
@@ -773,8 +772,8 @@ export class PluginBackendDriver implements NativeBackendDriver {
           const runs = native.listRuns?.(id) ?? [];
           if ('commandId' in query) return runs.filter(run => run.commandId === query.commandId).map(runRef);
           if ('nativeMessageId' in query) return runs.filter(run => run.native?.nativeMessageId === query.nativeMessageId).map(runRef);
-          // The store's own rule (`listUnfinishedNativeRuns`): a run parked `uncertain` after a restart is not finished either.
-          if ('unfinished' in query) return runs.filter(run => run.native && UNFINISHED_DELIVERIES.has(run.native.delivery) && !FINISHED_STATES.has(run.state)).map(runRef);
+          // Active and reconcilable alike: a plugin claims late receipts for released inputs too, and tells them apart itself.
+          if ('unfinished' in query) return runs.filter(run => (bucketOfRun(run) ?? 'closed') !== 'closed').map(runRef);
           return (native.findRunsByNativeTurn?.(id, query.nativeSessionId, query.nativeTurnId) ?? []).map(runRef);
         },
       },

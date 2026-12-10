@@ -90,7 +90,7 @@ export class SessionDeletion {
         const record = store.transaction(() => {
           check();
           // A message accepted since the last check (its admission passed before the fence went up) keeps the conversation.
-          if (ids.some(id => store.listUnfinishedNativeRuns(id).some(run => !run.native?.queueReleasedAt))) throw blocked('running');
+          if (ids.some(id => store.listActiveRuns(id).length > 0)) throw blocked('running');
           // Past every check, so a refused deletion leaves them pending; the rows still exist for the devices' lease cancels.
           this.deps.orchestration.cancelWakeupsOf(ids);
           for (const id of ids) {

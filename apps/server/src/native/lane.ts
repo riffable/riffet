@@ -12,8 +12,13 @@ import type { NativeQueue, NativeStatus, Run } from '../../../../packages/contra
  * turn's checkpoint while the turn before it is still editing files.
  */
 export interface LaneFacts {
-  /** The conversation's unfinished native runs, oldest first. */
+  /** The conversation's active runs, oldest first (`Store.listActiveRuns`). */
   runs: readonly Run[];
+  /**
+   * An input was let go of the queue with its receipt or its turn's end still unheard (`Store.listReconcilableRuns`).
+   * Whatever it started may still be running, and only the provider's own boundary says the CLI is free.
+   */
+  releasedUnheard: boolean;
   /** The provider's status, or undefined when it cannot be read. */
   status: NativeStatus | undefined;
   /** A dispatch worker holds the conversation. */
@@ -62,7 +67,7 @@ export function steerTurnEnded(run: Run, status: NativeStatus | undefined, settl
 /** An unconfirmed delivery holds the conversation: what the CLI may still be running must not be raced. */
 export function holdsUnconfirmed(run: Run, status: NativeStatus | undefined, settled?: (run: Run) => boolean): boolean {
   const native = run.native;
-  if (!native || native.queueReleasedAt) return false;
+  if (!native) return false;
   if (native.intent === 'steer' && native.inputReleaseProofRequired) {
     return native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain';
   }
@@ -87,9 +92,9 @@ export function admission(facts: LaneFacts): Admission {
   if (facts.stopping) return held('stopping');
   if (facts.recovering) return held('recovering');
   // An earlier message that may still be on its way in holds every later one: its execution may still be
-  // in flight. A released one does not; a steer whose turn is over cannot; a preparing one only while a
+  // in flight. A steer whose turn is over cannot; a preparing one only while a
   // worker is preparing it (one left behind has written nothing and must not stall the queue).
-  const holding = runs.filter(run => run.native && !run.native.queueReleasedAt && IN_FLIGHT.has(run.native.delivery) && !steerTurnEnded(run, status, steerTurnSettled)
+  const holding = runs.filter(run => run.native && IN_FLIGHT.has(run.native.delivery) && !steerTurnEnded(run, status, steerTurnSettled)
     && (run.native.delivery !== 'preparing' || run.native.intent === 'steer' || facts.sending));
   // Steers are sent only by their own operation, never by the queue, and go first.
   const steering = runs.find(run => run.native?.intent === 'steer' && (run.native.delivery === 'queued' || run.native.delivery === 'preparing'));
@@ -102,7 +107,7 @@ export function admission(facts: LaneFacts): Admission {
   // Released history does not waive the provider's current execution boundary,
   // but an offline CLI must still be admitted so the worker can launch or reconnect it.
   const verifiedRelaunch = facts.pendingRelaunch && facts.providerHold === null;
-  if (!verifiedRelaunch && runs.some(run => run.native?.queueReleasedAt)
+  if (!verifiedRelaunch && facts.releasedUnheard
     && (!status || (status.phase !== 'idle' && status.phase !== 'offline') || status.activeTurn || (facts.providerHold !== null && (status.activity?.background || status.activity?.compacting)))) return held('turn_running');
   if (!verifiedRelaunch && status?.phase === 'busy') return held('turn_running');
   // The relaunch that applies a pending config waits for the CLI's turn and background work to finish; admitting the
@@ -153,7 +158,7 @@ export function nextLook(facts: LookFacts): number | undefined {
   const elapsed = (since: number) => facts.elapsedSince?.(since, at) ?? at - since;
   for (const run of facts.runs) {
     const native = run.native;
-    if (!native || native.queueReleasedAt) continue;
+    if (!native) continue;
     if (native.delivery === 'queued' && native.intent !== 'steer') {
       queued = true;
       const retry = facts.retryAt(run.id);

@@ -17,7 +17,7 @@ export default defineConfig({
     },
   },
   test: {
-    setupFiles: ['./tests/setup-i18n.ts'],
+    setupFiles: ['./tests/setup-i18n.ts', './tests/setup-run-lifecycle.ts'],
     globalSetup: ['./tests/global-teardown.ts'],
     // Installed plugin packages run under macOS's sandbox; where there is none the suite accepts the documented gap so the packages still run.
     env: process.platform === 'darwin' ? {} : { RIFFET_UNSAFE_PLUGIN_PROCESS: '1' },

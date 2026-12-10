@@ -287,7 +287,7 @@ export class WatchHub {
   private hasUnfinishedRun(sessionId: string): boolean {
     try {
       const journalBacked = this.deps.catalog.traits(backendIdOf(this.deps.store.getSession(sessionId))).statusFromJournalTurns;
-      return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => journalBacked || !run.native?.queueReleasedAt);
+      return this.deps.store.listActiveRuns(sessionId).length > 0 || Boolean(journalBacked) && this.deps.store.listReconcilableRuns(sessionId).length > 0;
     }
     catch { return false; }
   }

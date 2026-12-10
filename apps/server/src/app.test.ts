@@ -24,6 +24,7 @@ import { JournalSessionDeleted, laneKey } from './journal/journal.js';
 import { SessionReferenceService } from './context-references/service.js';
 import * as imageOcr from './previews/image-ocr.js';
 import * as networkDial from './backends/shared/network-dial.js';
+import { seedNativeRun, seedRun } from './store/testing.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -148,7 +149,7 @@ describe('plugin agent run progress', () => {
     });
     expect(progress).toMatchObject([{ status: 'queued', answer: '' }]);
     const run = store.findRunByCommand(session.id, 'progress')!;
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'user' }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'user' }, { state: 'running' });
     const event = (nativeId: string, type: string, data: Record<string, unknown>): NativeWorkbenchEvent =>
       ({ nativeId, type, data, nativeTurnId: 'turn', runId: run.id, sessionId: session.id, sequence: 0, createdAt: new Date().toISOString() });
     const chunk = (text: string) => ({ content: { type: 'text', text } });
@@ -197,7 +198,7 @@ describe('plugin agent run progress', () => {
       expect(offTimeline).toHaveBeenCalledTimes(1);
       expect(offRun).toHaveBeenCalledTimes(1);
       expect(closeControl).toHaveBeenCalledTimes(1);
-      store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
+      seedNativeRun(store, run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
       await timeline.ready(session.id, 'main');
       expect(onProgress).toHaveBeenCalledTimes(1);
     } finally {
@@ -251,7 +252,7 @@ describe('app route surface after ACP removal', () => {
       const oversized = await send('oversized-native-text');
       expect(oversized.json().error.code).toBe('SESSION_REFERENCE_TOO_LARGE');
       const sourceRun = store.acceptNativeRun(source.id, 'large-confirmed-run', { text: 'Original saved prompt', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.updateRun(sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
+      seedRun(store, sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
         renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) } });
       const log = new NativeEventLog(store.journal, source.id);
       log.assign({ sessionId: source.id, nativeId: 'journal-message', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
@@ -303,14 +304,14 @@ describe('app route surface after ACP removal', () => {
       expect(snapshot.messages.map(message => message.text)).toEqual(['Choose a database', 'Use SQLite because this is a local workbench.']);
       expect(store.journal.sessionBlob(source.id, ref.snapshotRef)).toBeUndefined();
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
-      store.updateRun(run.id,{native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
+      seedRun(store, run.id,{native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      store.updateRun(run.id,{native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
+      seedRun(store, run.id,{native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      store.updateRun(run.id,{native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
+      seedRun(store, run.id,{native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
       expect(() => contextReferences.readForAgent(source.id, ref.snapshotRef)).toThrow();
-      store.updateRun(run.id,{native:run.native});
+      seedRun(store, run.id,{native:run.native});
       const rendered = await contextReferences.render(run);
       expect(rendered.text).toContain(contextReferences.path(recipient.id, ref.snapshotRef));
       expect(await readFile(contextReferences.path(recipient.id, ref.snapshotRef), 'utf8')).toContain('Use SQLite');
@@ -341,13 +342,13 @@ describe('app route surface after ACP removal', () => {
       log.assign({ ...event('hidden-prompt', 'user_message_chunk', 'Private internal input'), data: { hidden: true, content: { type: 'text', text: 'Private internal input' } } });
       const originalPrompt = 'Follow up with the exact wording';
       const exact = store.acceptNativeRun(source.id, 'source-exact', { text: originalPrompt, attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' });
+      seedNativeRun(store, exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' });
       log.assign({ ...event('exact-new-id', 'user_message_chunk', `${originalPrompt}\n\nInjected references`), nativeAliases: ['exact-original-id'] });
       log.assign({ ...event('queue-receipt', 'native_input_receipt', 'Unrelated queue input'), runId: exact.id });
       const compacted = store.acceptNativeRun(source.id, 'source-compacted', { text: 'Persisted request before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' });
+      seedNativeRun(store, compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' });
       const compactedSteer = store.acceptNativeRun(source.id, 'source-compacted-steer', { text: 'Later correction before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' });
+      seedNativeRun(store, compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' });
       log.assign(event('compacted-answer', 'agent_message_chunk', 'The compacted turn answer', 'compacted-turn'));
       store.acceptNativeRun(source.id, 'source-not-delivered', { text: 'This request is still queued', attachmentIds: [], context: [] }, { mode: 'agent' });
       const later = await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-later' });
@@ -377,7 +378,7 @@ describe('app route surface after ACP removal', () => {
       const longText = '长段😀'.repeat(35_000);
       log.assign(event('large-readable', 'agent_message_chunk', longText));
       const longRun = (await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-paged' })).json();
-      store.updateRun(longRun.id, { native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
+      seedRun(store, longRun.id, { native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
       let start = 0, offset = 0, recovered = '';
       do {
         const page = contextReferences.readForAgent(recipient.id, longRun.native.contextSnapshots[0].snapshotRef, start, 20, '长段', offset) as { messages: Array<{ text: string }>; next?: number; nextOffset?: number };
@@ -430,7 +431,7 @@ describe('app route surface after ACP removal', () => {
     const profile = nativeBackends.catalog.validateProfile('pi');
     const parent = store.createSession({ projectId: project.id, kind: 'native', backendId: 'pi', backendProfileId: profile.id, model: shortName });
     const original = store.acceptNativeRun(parent.id, 'original', { text: 'Question', attachmentIds: [], context: [] }, { mode: 'agent', model: shortName });
-    store.updateRun(original.id, { state: 'completed', native: { ...original.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model } } });
+    seedRun(store, original.id, { state: 'completed', native: { ...original.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model } } });
     store.updateSession(parent.id, { nativeRuntime: { address: 'local', fingerprint: 'parent', attachment } });
     const log = new NativeEventLog(store.journal, parent.id);
     log.assign({ sessionId: parent.id, nativeId: 'answer', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
@@ -595,7 +596,7 @@ describe('app route surface after ACP removal', () => {
         expect((await call('PATCH', '/api/settings', { nativeBackendDefaults: { dsh: { profileId: 'discussion-gw', model: 'new-default' } } })).statusCode).toBe(200);
         const inheritedParent = store.createSession({ projectId: project.id, kind: 'native', backendId: 'dsh', backendProfileId: 'discussion-gw', title: 'Imported task' });
         const previousRun = store.acceptNativeRun(inheritedParent.id, 'imported-run', { text: 'Main question', attachmentIds: [], context: [] }, { mode: 'agent', model: 'queued-model' });
-        store.updateRun(previousRun.id, { state: 'completed', native: { ...previousRun.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model: 'actual-model[effort=high]' } } });
+        seedRun(store, previousRun.id, { state: 'completed', native: { ...previousRun.native!, delivery: 'observed', resolvedConfig: { mode: 'agent', model: 'actual-model[effort=high]' } } });
         const inheritedChoices = (await asks('GET', `/api/sessions/${inheritedParent.id}/discussions/models`)).json();
         expect(inheritedChoices.model).toBe('dsh:discussion-gw:actual-model[effort=high]');
         expect(inheritedChoices.models[0]).toMatchObject({ value: 'dsh:discussion-gw:actual-model', configOptions: [{ currentValue: 'high', options: expect.arrayContaining([{ value: 'high', name: 'high' }]) }] });
@@ -728,7 +729,7 @@ describe('app route surface after ACP removal', () => {
       expect((await call('GET','/api/marks')).json().marks.map(({id}:{id:string})=>id)).toEqual(['managed-mark']);
       expect((await oldCall('GET','/api/marks/managed-mark/prompt')).statusCode).toBe(404);
       expect((await oldCall('POST','/api/marks/delete',{ids:['managed-mark']})).statusCode).toBe(404);
-      store.transitionNativeRun(accepted.run.id,['queued'],{delivery:'observed'},{state:'completed'});
+      seedNativeRun(store, accepted.run.id,['queued'],{delivery:'observed'},{state:'completed'});
       expect((await oldCall('GET','/api/stats/runs')).json().rows).toEqual([]);
       expect((await call('GET','/api/stats/runs')).json().rows.map(({runId}:{runId:string})=>runId)).toEqual([accepted.run.id]);
       expect((await call('POST', '/api/sessions', { ...request, initialMessage: { ...request.initialMessage, text: 'changed' } })).json().error.code).toBe('SESSION_ID_CONFLICT');
@@ -1901,7 +1902,7 @@ describe('app route surface after ACP removal', () => {
     expect(preview).toMatchObject({ sessionIds: [root.id, chat.id], effects: { discussions: 1, schedules: 0 }, blocker: { code: 'SESSION_DELETE_BLOCKED' } });
     // The first message is still queued: nothing is stopped or cancelled on the user's behalf.
     expect((await call('DELETE', `/api/sessions/${root.id}`, { sessionIds: preview.sessionIds })).json().error.code).toBe('SESSION_DELETE_BLOCKED');
-    store.updateRun(run.id, { state: 'completed', native: { ...run.native!, delivery: 'observed' } });
+    seedRun(store, run.id, { state: 'completed', native: { ...run.native!, delivery: 'observed' } });
     // A side chat opened after the confirmation is confirmed again rather than deleted unseen.
     expect((await call('DELETE', `/api/sessions/${root.id}`, { sessionIds: [root.id] })).json().error.code).toBe('SESSION_DELETE_SCOPE_CHANGED');
 
@@ -2567,7 +2568,7 @@ describe('orchestration submissions', () => {
     const earlier = `${'以下是更早的交接内容。'.repeat(400)}\nEARLIER-STATE-MARKER`;
     const source = store.createSession({ projectId: project.id, kind: 'native', title: 'Continued conversation', origin: { kind: 'handoff', sessionId: 'older' } });
     const opening = store.acceptNativeRun(source.id, 'opening', { text: earlier, attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(opening.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
+    seedNativeRun(store, opening.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
     store.indexMessages([
       { sessionId: source.id, messageId: 'reply-start', kind: 'assistant', text: 'Looking at the reader first', at: new Date(Date.parse(opening.createdAt) + 1_000).toISOString() },
       { sessionId: source.id, messageId: 'edit', kind: 'tool', text: 'Edit src/reader.ts', at: new Date(Date.parse(opening.createdAt) + 2_000).toISOString() },
@@ -2604,14 +2605,14 @@ describe('orchestration submissions', () => {
     const first = store.acceptNativeRun(session.id, 'first', { text: 'first question', attachmentIds: [], context: [] }, { mode: 'agent' });
     const queued = store.acceptNativeRun(session.id, 'queued', { text: 'queued question', attachmentIds: [], context: [] }, { mode: 'agent' });
     const at = Date.parse(first.createdAt);
-    store.transitionNativeRun(first.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at, completedAt: at + 3_000 } }, { state: 'completed' });
+    seedNativeRun(store, first.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at, completedAt: at + 3_000 } }, { state: 'completed' });
     store.indexMessages([{ sessionId: session.id, messageId: 'answer-first', kind: 'assistant', text: 'answer to first question', at: new Date(at + 2_000).toISOString() }]);
     vi.spyOn(nativeBackends, 'indexableTranscript').mockResolvedValue([]);
     const fork = await call('POST', `/api/sessions/${session.id}/fork`, { clientSessionId: 'queued-fork', commandId: 'fork-command', runId: first.id, note: 'follow up' });
     expect(fork.statusCode).toBe(202);
     expect(fork.json().run.prompt).toContain('answer to first question');
     expect(fork.json().run.prompt).not.toContain('queued question');
-    store.transitionNativeRun(queued.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at + 4_000, completedAt: at + 6_000 } }, { state: 'completed' });
+    seedNativeRun(store, queued.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: at + 4_000, completedAt: at + 6_000 } }, { state: 'completed' });
     store.indexMessages([{ sessionId: session.id, messageId: 'answer-queued', kind: 'assistant', text: 'answer to queued question', at: new Date(at + 5_000).toISOString() }]);
     const laterFork = await call('POST', `/api/sessions/${session.id}/fork`, { clientSessionId: 'later-queued-fork', commandId: 'fork-command', runId: first.id, note: 'follow up' });
     expect(laterFork.statusCode).toBe(202);
@@ -2621,8 +2622,8 @@ describe('orchestration submissions', () => {
     const rounded = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
     const turnOne = store.acceptNativeRun(rounded.id, 'turn-1', { text: 'inspect spaces', attachmentIds: [], context: [] }, { mode: 'agent' });
     const turnTwo = store.acceptNativeRun(rounded.id, 'turn-2', { text: 'explain messages', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(turnOne.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: Date.parse('2026-01-01T00:00:01.483Z') } }, { state: 'completed' });
-    store.transitionNativeRun(turnTwo.id, ['queued'], { delivery: 'failed', timings: { dispatchAt: Date.parse('2026-01-01T00:01:02.777Z') } }, { state: 'failed' });
+    seedNativeRun(store, turnOne.id, ['queued'], { delivery: 'observed', timings: { dispatchAt: Date.parse('2026-01-01T00:00:01.483Z') } }, { state: 'completed' });
+    seedNativeRun(store, turnTwo.id, ['queued'], { delivery: 'failed', timings: { dispatchAt: Date.parse('2026-01-01T00:01:02.777Z') } }, { state: 'failed' });
     store.journal.append(rounded.id, [
       { kind: 'user_message_chunk', nativeId: 'u1', at: '2026-01-01T00:00:05.000Z', payload: { type: 'user_message_chunk', nativeId: 'u1', createdAt: '2026-01-01T00:00:05.000Z', data: { content: { type: 'text', text: 'inspect spaces' } } } },
       { kind: 'agent_message_chunk', nativeId: 'a1', at: '2026-01-01T00:00:01.000Z', payload: { type: 'agent_message_chunk', nativeId: 'a1', createdAt: '2026-01-01T00:00:01.000Z', data: { content: { type: 'text', text: 'P0 P1 P2 proposal' } } } },
@@ -2650,8 +2651,8 @@ describe('orchestration submissions', () => {
     const dup = store.createSession({ projectId: project.id, kind: 'native', title: 'Repeated prompt' });
     const r1 = store.acceptNativeRun(dup.id, 'dup-1', { text: 'continue', attachmentIds: [], context: [] }, { mode: 'agent' });
     const r2 = store.acceptNativeRun(dup.id, 'dup-2', { text: 'continue', attachmentIds: [], context: [] }, { mode: 'agent' });
-    store.transitionNativeRun(r1.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-1', nativeTurnId: 't-dup-1' }, { state: 'completed' });
-    store.transitionNativeRun(r2.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-2', nativeTurnId: 't-dup-2' }, { state: 'completed' });
+    seedNativeRun(store, r1.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-1', nativeTurnId: 't-dup-1' }, { state: 'completed' });
+    seedNativeRun(store, r2.id, ['queued'], { delivery: 'observed', nativeMessageId: 'u-dup-2', nativeTurnId: 't-dup-2' }, { state: 'completed' });
     store.journal.append(dup.id, [
       { kind: 'user_message_chunk', nativeId: 'u-dup-1', turnId: 't-dup-1', at: '2026-01-01T00:00:01.000Z', payload: { type: 'user_message_chunk', nativeId: 'u-dup-1', nativeTurnId: 't-dup-1', runId: r1.id, createdAt: '2026-01-01T00:00:01.000Z', data: { content: { type: 'text', text: 'continue' } } } },
       { kind: 'agent_message_chunk', nativeId: 'a-dup-1', turnId: 't-dup-1', at: '2026-01-01T00:00:02.000Z', payload: { type: 'agent_message_chunk', nativeId: 'a-dup-1', nativeTurnId: 't-dup-1', runId: r1.id, createdAt: '2026-01-01T00:00:02.000Z', data: { content: { type: 'text', text: 'FIRST-TURN-ONLY' } } } },

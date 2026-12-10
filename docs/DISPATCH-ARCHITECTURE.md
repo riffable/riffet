@@ -203,7 +203,7 @@ HTTP Routes (/native/send, /steer, /cancel, /send-now, /configure)
    - 长耗时 I/O（PTY 交互、RPC 请求、停止等待）仅在状态已迁入 `Starting` / `Stopping` 后异步执行，其完成结果作为新事件回到同一邮箱结算；期间新到达的 `Enqueue` / `CancelInbox` 仍可立即安全入队或取消，不会被长锁卡死。
 2. **事件驱动 + 按需定时器（取消 500 ms 全局扫表）**：
    - 仅当存在 `input_sent` 回执窗口、`idle` 宽限窗口、或 `CLI_BUSY` 退避重试时，由该 `SessionActor` 挂载单条局部 timer；状态离开该阶段立即 `clearTimeout`。
-   - 进程启动时扫描 `store.listUnfinishedNativeRuns()` 仅为真正有未完结工作的会话拉起 Actor 并执行 `hydrate()`；空闲且无观察者的 Actor 在短暂宽限后自动卸载释放内存。
+   - 进程启动时扫描 `store.listActiveRuns()` 仅为真正有未完结工作的会话拉起 Actor 并执行 `hydrate()`；空闲且无观察者的 Actor 在短暂宽限后自动卸载释放内存。
 3. **统一 `computeControlSnapshot()`**：
    - 每次状态跃迁同步重算 `SessionControlSnapshot`（`revision++`）：
      - `activeTurn` 非空时，`canStop = supportsInterrupt && supportsTargetedStop && phase !== 'stopping'`；

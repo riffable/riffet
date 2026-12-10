@@ -68,15 +68,6 @@ function sourceOf(observation: DispatchObservation): TraceSource {
   return observation.events.some(event => event.type === 'user_message_chunk' || event.type === 'native_input_receipt') ? 'echo' : 'events';
 }
 
-/**
- * Whether an unfinished native run still needs a standing live watch on its provider.
- * A released run (`queueReleasedAt`) no longer holds the queue or pins an idle CLI from being
- * reclaimed; late journal or provider receipts still settle it through `subscribeCorrections`.
- */
-export function runNeedsDispatchWatch(run: Run): boolean {
-  return !run.native?.queueReleasedAt;
-}
-
 /** Process-wide services a session actor may use. Cross-session state stays on the coordinator. */
 export interface SessionActorHost {
   readonly store: Store;
@@ -239,8 +230,9 @@ export class SessionActor {
   private get options() { return this.host.options; }
   private get clock(): AwakeClock { return this.host.options.clock ?? wallClock; }
 
-  isIdle(runs = this.store.listUnfinishedNativeRuns(this.sessionId)): boolean {
-    return !runs.some(runNeedsDispatchWatch) && this.worker === undefined && !this.interrupting && this.interruptionTask === undefined
+  /** Released runs do not keep the actor: late receipts settle them through `subscribeCorrections`. */
+  isIdle(runs = this.store.listActiveRuns(this.sessionId)): boolean {
+    return !runs.length && this.worker === undefined && !this.interrupting && this.interruptionTask === undefined
       && !this.recoveryActive && this.recoveryChecks.size === 0 && this.releaseCheck === undefined && this.steerTasks.size === 0
       && this.startReservations === 0 && this.drainHeldSteers.size === 0 && this.timer === undefined;
   }
@@ -255,7 +247,7 @@ export class SessionActor {
   }
 
   queue(status: NativeStatus): NativeQueue {
-    return queueOf(this.admission(this.sessionId, this.store.listUnfinishedNativeRuns(this.sessionId), status));
+    return queueOf(this.admission(this.sessionId, this.store.listActiveRuns(this.sessionId), status));
   }
 
   get hasConfigBlockage(): boolean { return this.configBlockageIdentity !== undefined || this.attentionBlockageIdentity !== undefined; }
@@ -320,22 +312,26 @@ export class SessionActor {
     let startedIdle = false;
     let watchedAt: number | undefined;
     try {
-      let runs = this.store.listUnfinishedNativeRuns(this.sessionId);
-      startedIdle = !runs.some(runNeedsDispatchWatch);
+      let runs = this.store.listActiveRuns(this.sessionId);
+      startedIdle = !runs.length;
       if (startedIdle) this.dropObserver();
-      const unfinishedIds = new Set(runs.map(run => run.id));
-      for (const id of this.nextAttempt.keys()) if (!unfinishedIds.has(id)) this.nextAttempt.delete(id);
-      for (const id of this.pendingSteerOutcomes.keys()) if (!unfinishedIds.has(id)) this.pendingSteerOutcomes.delete(id);
-      for (const id of this.idleSince.keys()) if (!unfinishedIds.has(id)) this.idleSince.delete(id);
+      const activeIds = new Set(runs.map(run => run.id));
+      for (const id of this.nextAttempt.keys()) if (!activeIds.has(id)) this.nextAttempt.delete(id);
+      for (const id of this.idleSince.keys()) if (!activeIds.has(id)) this.idleSince.delete(id);
+      if (this.pendingSteerOutcomes.size) {
+        // A released steer still waits for the receipt its turn's outcome is held for.
+        for (const run of this.store.listReconcilableRuns(this.sessionId)) activeIds.add(run.id);
+        for (const id of this.pendingSteerOutcomes.keys()) if (!activeIds.has(id)) this.pendingSteerOutcomes.delete(id);
+      }
       if (!this.host.draining()) this.resumeDrainHeldSteers();
       let session: Session;
       try { session = this.store.getSession(this.sessionId); }
       catch { return; }
       if (!this.host.workspaceReserved(session)) {
-        if (runs.some(runNeedsDispatchWatch)) this.ensureObserver();
+        if (runs.length) this.ensureObserver();
         if (!this.native.pending?.(session.backendId ?? '')) {
-          if (releaseEndedSteers(this.store, runs)) runs = this.store.listUnfinishedNativeRuns(this.sessionId);
-          if (!this.stopping() && this.sendOrphanedSteers(this.sessionId, runs)) runs = this.store.listUnfinishedNativeRuns(this.sessionId);
+          if (releaseEndedSteers(this.store, runs)) runs = this.store.listActiveRuns(this.sessionId);
+          if (!this.stopping() && this.sendOrphanedSteers(this.sessionId, runs)) runs = this.store.listActiveRuns(this.sessionId);
           if (runs.some(run => run.native?.intent !== 'steer' && run.native?.delivery === 'queued') && !this.host.draining() && this.worker === undefined) {
             const { next: run, held } = this.admission(this.sessionId, runs);
             if (!held && run) this.startWorker(run.id);
@@ -344,8 +340,8 @@ export class SessionActor {
       }
       watchedAt = now();
       this.watchDeliveries(runs, watchedAt);
-      const afterWatch = this.store.listUnfinishedNativeRuns(this.sessionId);
-      if (!this.stopping() && afterWatch.some(run => run.native?.intent === 'steer' && run.native.delivery === 'uncertain' && !run.native.queueReleasedAt)) {
+      const afterWatch = this.store.listActiveRuns(this.sessionId);
+      if (!this.stopping() && afterWatch.some(run => run.native?.intent === 'steer' && run.native.delivery === 'uncertain')) {
         releaseEndedSteers(this.store, afterWatch, this.readStatus(this.sessionId));
       }
     } finally {
@@ -380,16 +376,17 @@ export class SessionActor {
 
   private finish(evictNow: boolean, cause: TraceSource, checkedAt?: number): void {
     if (this.host.closed || !this.attached()) { this.clearTimer(); return; }
-    let runs = this.store.listUnfinishedNativeRuns(this.sessionId);
-    if (runs.some(runNeedsDispatchWatch) && !this.workspaceBlocked()) this.ensureObserver();
+    let runs = this.store.listActiveRuns(this.sessionId);
+    if (runs.length && !this.workspaceBlocked()) this.ensureObserver();
     if (!this.attached()) { this.clearTimer(); return; }
-    runs = this.store.listUnfinishedNativeRuns(this.sessionId);
+    runs = this.store.listActiveRuns(this.sessionId);
     const dispatch = !this.mailbox.pending && this.shouldDispatch(runs);
     if (!this.mailbox.pending && !dispatch) this.maybeReleaseFencedSteer(runs);
     const releaseAt = !this.mailbox.pending && !dispatch ? this.maybeReleaseAfterLaterTurn(runs) : undefined;
     this.scheduleTimer(runs, checkedAt, releaseAt);
     const phase = this.phase(runs);
-    this.traced?.record(runs, phase, cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
+    // The trace follows a released input too: its late receipt is the line that explains a correction.
+    this.traced?.record([...runs, ...this.store.listReconcilableRuns(this.sessionId)], phase, cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
     // An operation ending (a stop, a recovery, a send) can change the queue clients see with no run or provider
     // status changing alongside it, so nothing else would push it to them.
     if (phase !== this.announcedPhase) {
@@ -461,7 +458,7 @@ export class SessionActor {
     }, { detached: true }).then(() => undefined, () => undefined));
   }
 
-  phase(runs: readonly Run[] = this.store.listUnfinishedNativeRuns(this.sessionId)): SessionPhase {
+  phase(runs: readonly Run[] = this.store.listActiveRuns(this.sessionId)): SessionPhase {
     return phaseOf(runs, { stopping: this.interrupting || this.interruptionTask !== undefined, recovering: this.recoveryActive || pendingStopWrite(this.store, this.sessionId), sending: this.worker !== undefined || this.steerTasks.size > 0 });
   }
 
@@ -580,7 +577,7 @@ export class SessionActor {
   private admission(sessionId: string, runs: readonly Run[], status = this.readStatus(sessionId)): Admission {
     const session = this.store.getSession(sessionId);
     return admission({
-      runs, status,
+      runs, releasedUnheard: this.store.listReconcilableRuns(sessionId).length > 0, status,
       sending: this.worker !== undefined, stopping: this.interrupting,
       recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId) || pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.host.workspaceReserved(session),
@@ -752,7 +749,7 @@ export class SessionActor {
           if (!target || session.nativeSessionId !== current.native!.nativeSessionId || target.nativeSessionId !== current.native!.nativeSessionId || target.turnId !== current.native!.nativeTurnId) {
             throw new AppError('STEER_TARGET_CHANGED', 'The target turn ended or changed; the steer message was not sent', 409);
           }
-          if (this.store.listUnfinishedNativeRuns(sessionId).some(other => other.id !== runId && holdsUnconfirmed(other, status, item => this.store.isSteerTargetTurnEnded(item)))) {
+          if (this.store.listActiveRuns(sessionId).some(other => other.id !== runId && holdsUnconfirmed(other, status, item => this.store.isSteerTargetTurnEnded(item)))) {
             throw new AppError('NATIVE_DELIVERY_UNCERTAIN', 'Another message has an unconfirmed outcome; check it first', 409);
           }
           return session;
@@ -832,7 +829,7 @@ export class SessionActor {
       // A startup can first look busy and then reveal a setup prompt. Time spent waiting for
       // the user must not expire the first retry when the CLI reconnects after that prompt.
       if (message.status.phase === 'attention' && (message.status.requiredAction || message.status.interaction)) {
-        for (const run of this.store.listUnfinishedNativeRuns(sessionId)) {
+        for (const run of this.store.listActiveRuns(sessionId)) {
           if (run.native?.delivery !== 'queued' || run.native.timings?.blockedAt === undefined) continue;
           const { blockedAt: _blockedAt, ...timings } = run.native.timings;
           this.store.transitionNativeRun(run.id, ['queued'], { timings });
@@ -870,7 +867,7 @@ export class SessionActor {
         this.lastReleaseProbe = undefined;
         this.step();
         const latest = this.store.getRun(runId);
-        const queuedRunIds = this.store.listUnfinishedNativeRuns(sessionId)
+        const queuedRunIds = this.store.listActiveRuns(sessionId)
           .filter(run => run.native?.delivery === 'queued' && !run.native.intent).map(run => run.id);
         return { run: latest, canContinue: false, queuedRunIds };
       }

@@ -7,6 +7,7 @@ import type { UsageObservation } from './types.js';
 import { Store } from '../store.js';
 import { StatsLedger } from './ledger.js';
 import { StatsQuery, type ResolvedFilter } from './query.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 const stores: Store[] = [];
 afterEach(() => { vi.useRealTimers(); for (const store of stores.splice(0)) store.close(); });
@@ -24,7 +25,7 @@ const steps = (store: Store) => store.db.prepare('SELECT * FROM usage_steps ORDE
 const facts = (store: Store, runId: string) => store.db.prepare('SELECT * FROM run_facts WHERE run_id=?').get(runId) as Record<string, unknown> | undefined;
 
 function complete(store: Store, runId: string, timings: Record<string, number>) {
-  return store.transitionNativeRun(runId, ['queued'], { delivery: 'observed', timings }, { state: 'completed' });
+  return seedNativeRun(store, runId, ['queued'], { delivery: 'observed', timings }, { state: 'completed' });
 }
 
 describe('StatsLedger', () => {
@@ -175,7 +176,7 @@ describe('StatsLedger', () => {
     ledger.recordUsage(session.id, undefined, estimate);
     expect(steps(store)[0]?.run_id).toBeNull();
     ledger.recordObservation(session.id, run.id, observation());
-    store.updateRun(run.id, { native: { ...run.native!, nativeMessageId: 'late-receipt' } });
+    seedRun(store, run.id, { native: { ...run.native!, nativeMessageId: 'late-receipt' } });
     ledger.recordUsage(session.id, undefined, { ...estimate, nativeMessageId: 'late-receipt' }, 'backfill');
     complete(store, run.id, {});
     expect(steps(store).find(row => row.step_key === `cursor:${session.id}:late-estimate`)).toMatchObject({ run_id: run.id, suppressed_by: expect.any(String) });
@@ -191,14 +192,14 @@ describe('StatsLedger', () => {
     ledger.recordObservation(session.id, undefined, observation({ nativeSessionId: 'orphan-child', agentKind: 'subagent' }));
     expect((await ledger.readObservations('cursor')).every(value => value.runId === undefined)).toBe(true);
     expect(steps(store).filter(row => row.observation_id).every(row => row.run_id === null)).toBe(true);
-    store.updateRun(run.id, { native: { ...run.native!, nativeSessionId: 'native-chat', nativeTurnId: 'native-turn' } });
+    seedRun(store, run.id, { native: { ...run.native!, nativeSessionId: 'native-chat', nativeTurnId: 'native-turn' } });
     const recorded = await ledger.readObservations('cursor');
     expect(recorded.find(value => value.agentKind === 'main')?.runId).toBe(run.id);
     expect(recorded.find(value => value.agentKind === 'subagent')?.runId).toBeUndefined();
     expect(steps(store).find(row => row.token_source === 'estimated')?.suppressed_by).toBeTruthy();
     ledger.recordObservation(session.id, undefined, observation({ nativeTurnId: 'bound-during-restart' }));
     ledger.close();
-    store.updateRun(run.id, { native: { ...store.getRun(run.id).native!, nativeTurnId: 'bound-during-restart' } });
+    seedRun(store, run.id, { native: { ...store.getRun(run.id).native!, nativeTurnId: 'bound-during-restart' } });
     const recovered = new StatsLedger(store);
     expect((await recovered.readObservations('cursor')).find(value => value.nativeTurnId === 'bound-during-restart')?.runId).toBe(run.id);
     recovered.close();
@@ -222,7 +223,7 @@ describe('StatsLedger', () => {
 
   it('replays CLI turn metrics by exact receipt and retains independent model duration', () => {
     const { store, session, run } = setup();
-    store.updateRun(run.id, { native: { ...run.native!, nativeMessageId: 'receipt-1' } });
+    seedRun(store, run.id, { native: { ...run.native!, nativeMessageId: 'receipt-1' } });
     const ledger = new StatsLedger(store);
     ledger.recordUsage(session.id, run.id, { stepId: 'response-1', nativeMessageId: 'receipt-1', outputTokens: 100,
       startedAt: 1_000, endedAt: 123_000, durationMs: 2_000, tokenSource: 'provider', window: 'stream' });
@@ -356,7 +357,7 @@ describe('StatsLedger', () => {
     const base = Date.parse(run.createdAt);
     complete(store, run.id, { inputSentAt: base, completedAt: base + 4000 });
     const current = store.getRun(run.id);
-    store.updateRun(run.id, { native: { ...current.native!, metrics: { outputTokens: 80, durationMs: 4000, tokens: 'provider', window: 'stream', steps: 2 } } });
+    seedRun(store, run.id, { native: { ...current.native!, metrics: { outputTokens: 80, durationMs: 4000, tokens: 'provider', window: 'stream', steps: 2 } } });
 
     const ledger = new StatsLedger(store);
     expect(steps(store)).toEqual([expect.objectContaining({ step_key: `claude:${session.id}:migration:${run.id}`, output_tokens: 80, ingest: 'migration' })]);
@@ -411,7 +412,7 @@ describe('StatsLedger', () => {
     const { store, run } = setup();
     complete(store, run.id, {});
     const current = store.getRun(run.id);
-    store.updateRun(run.id, { native: { ...current.native!, metrics: { outputTokens: 30, durationMs: 1000, tokens: 'mixed', window: 'observed', steps: 1 } } });
+    seedRun(store, run.id, { native: { ...current.native!, metrics: { outputTokens: 30, durationMs: 1000, tokens: 'mixed', window: 'observed', steps: 1 } } });
     new StatsLedger(store);
     expect(steps(store)[0]).toMatchObject({ token_source: 'estimated', output_tokens: 30 });
   });

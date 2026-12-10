@@ -7,6 +7,7 @@ import { registerAgentCallRoutes } from '../routes/agent-calls.js';
 import { SESSION_TITLE_LIMIT } from '../session-title.js';
 import { Store } from '../store.js';
 import { AgentCallService, type AgentCallDeps, type AgentCallSteerAttempt } from './service.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 const CODEX: NativeBackendCatalogEntry = {
   backendId: 'codex', label: 'Codex', available: true, models: [],
@@ -127,12 +128,12 @@ function harness(members: AgentMember[] = [], options: {
   /** A conversation of the owner's whose first message mentions `agents`; its turn has ended. */
   const caller = (agents?: AgentMention[], agentMemberId?: string, backendId: NativeBackendId = 'claude'): Session => {
     const { session, run } = store.createNativeSubmission(crypto.randomUUID(), { projectId: project.id, title: 'Caller', backendId, ...(agentMemberId ? { agentMemberId } : {}) }, crypto.randomUUID(), { ...text('look at this'), ...(agents ? { agents } : {}) });
-    store.updateRun(run.id, { state: 'completed' });
+    seedRun(store, run.id, { state: 'completed' });
     return store.updateSession(session.id, { state: 'idle' });
   };
-  const finish = (run: Pick<Run, 'id'>, answer: string) => { answers.set(run.id, answer); store.updateRun(run.id, { state: 'completed' }); };
+  const finish = (run: Pick<Run, 'id'>, answer: string) => { answers.set(run.id, answer); seedRun(store, run.id, { state: 'completed' }); };
   const start = (run: Run) => {
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed', nativeTurnId: `turn-${run.id}` }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeTurnId: `turn-${run.id}` }, { state: 'running' });
     store.updateSession(run.sessionId, { state: 'running' });
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -169,7 +170,7 @@ describe('AgentCallService', () => {
       expect(progress.statusCode).toBe(200);
       expect(progress.json().calls).toMatchObject([{ id: call, latest: 'Checking the diff' }]);
 
-      h.store.updateRun(run.id, { state: 'completed' });
+      seedRun(h.store, run.id, { state: 'completed' });
       const complete = await read(progress.headers.etag);
       expect(complete.statusCode).toBe(200);
       expect(complete.json().calls).toMatchObject([{ id: call, state: 'completed' }]);
@@ -220,7 +221,7 @@ describe('AgentCallService', () => {
     expect(delivered[0]!.commandId).toBe(`call-${run.id}`);
     expect(delivered[0]!.text).toContain('Looks fine.');
     // The caller's new turn ends and the stores change again: nothing more is sent.
-    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(1);
   });
@@ -243,7 +244,7 @@ describe('AgentCallService', () => {
     const caller = h.caller([{ backendId: 'codex' }]);
     const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
     const run = h.store.listRuns(call)[0]!;
-    h.store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent' }, { state: 'running' });
+    seedNativeRun(h.store, run.id, ['queued'], { delivery: 'input_sent' }, { state: 'running' });
     h.store.transitionNativeRun(run.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(call, { state: 'idle' });
 
@@ -379,7 +380,7 @@ describe('AgentCallService', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(h.messages).toHaveLength(0);
 
-    h.store.updateRun(own.id, { state: 'completed' });
+    seedRun(h.store, own.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.messages).toEqual([{ sessionId: caller.id, commandId: `call-${run.id}`, text: expect.stringContaining('Looks fine.') }]);
@@ -401,7 +402,7 @@ describe('AgentCallService', () => {
     expect(h.cancel).not.toHaveBeenCalled();
     expect(h.interruptRun).not.toHaveBeenCalled();
 
-    h.store.updateRun(own.id, { state: 'completed' });
+    seedRun(h.store, own.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.advanceTimersByTimeAsync(10);
     const run = h.store.listRuns(result.call)[0]!;
@@ -428,7 +429,7 @@ describe('AgentCallService', () => {
     expect(beforeRead).toHaveBeenCalledTimes(1);
 
     controller.abort();
-    h.store.updateRun(own.id, { state: 'completed' });
+    seedRun(h.store, own.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.messages).toHaveLength(0);
@@ -443,7 +444,7 @@ describe('AgentCallService', () => {
     const caller = h.caller([{ backendId: 'codex' }]);
     // The caller's own turn is running and its tool call waits; Esc ends the turn but not the tool call.
     const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
-    h.store.updateRun(own.id, { state: 'running' });
+    seedRun(h.store, own.id, { state: 'running' });
     h.store.updateSession(caller.id, { state: 'running' });
     const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 30 });
     const called = await vi.waitFor(() => {
@@ -452,7 +453,7 @@ describe('AgentCallService', () => {
       return h.store.listRuns(id!)[0]!;
     });
     h.start(called);
-    h.store.updateRun(own.id, { state: 'cancelled' });
+    seedRun(h.store, own.id, { state: 'cancelled' });
     const result = await waiting;
     expect(result.state).toBe('cancelled');
     expect(h.interruptRun).toHaveBeenCalledExactlyOnceWith(result.call, called.id);
@@ -487,7 +488,7 @@ describe('AgentCallService', () => {
     const calleeRun = h.store.listRuns(call)[0]!;
     if (calleeRun.state === 'queued') h.start(calleeRun);
 
-    h.store.updateRun(own.id, { state: endState });
+    seedRun(h.store, own.id, { state: endState });
     h.store.updateSession(caller.id, { state: 'idle' });
     await expect(waiting).resolves.toMatchObject({ call, state: 'working' });
     expect(h.cancel).not.toHaveBeenCalled();
@@ -565,7 +566,7 @@ describe('AgentCallService', () => {
     await expect(secondWait).resolves.toMatchObject({ call, state: 'working' });
     expect((h.store.db.prepare('SELECT background FROM agent_call_turns WHERE run_id=?').get(calleeRun.id) as { background: number }).background).toBe(1);
 
-    h.store.updateRun(own.id, { state: 'cancelled' });
+    seedRun(h.store, own.id, { state: 'cancelled' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.cancel).not.toHaveBeenCalled();
@@ -735,7 +736,7 @@ describe('AgentCallService', () => {
     h.store.updateSession(calls[1]!.call, { state: 'waiting' });
     await expect(follow(previous.call)).rejects.toMatchObject({ code: 'CALL_LIMIT' });
     const interrupted = h.store.listRuns(calls[0]!.call)[0]!;
-    h.store.transitionNativeRun(interrupted.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    seedNativeRun(h.store, interrupted.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(calls[0]!.call, { state: 'idle' });
     await expect(h.service.agentStop(caller, { call: calls[0]!.call })).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
     expect(h.interruptRun).not.toHaveBeenCalled();
@@ -776,7 +777,7 @@ describe('AgentCallService', () => {
 
     // An unconfirmed message still reports the delivery-status reason even when the session is idle.
     const second = h.store.listRuns(call)[1]!;
-    h.store.transitionNativeRun(second.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    seedNativeRun(h.store, second.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(call, { state: 'idle' });
     await expect(h.service.agentCall(caller, { call, prompt: 'again', wait: 0 })).rejects.toMatchObject({
       code: 'CALL_BUSY',
@@ -864,7 +865,7 @@ describe('AgentCallService', () => {
     await vi.waitFor(() => expect(h.messages).toHaveLength(1));
     expect(h.messages[0]).toMatchObject({ commandId: `call-${firstRun.id}`, text: expect.stringContaining('已停止') });
     // Caller finishes handling the stop notice and goes idle again.
-    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
 
     // User continues the work in the original called conversation.
@@ -884,7 +885,7 @@ describe('AgentCallService', () => {
     expect(h.service.list(caller.id)[0]?.state).toBe('completed');
 
     // Subsequent user messages after a completed delivery stay private to the called conversation.
-    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     const sideChat = h.store.acceptNativeRun(call, crypto.randomUUID(), text('one more private question'), { mode: 'default' });
     h.start(sideChat);
@@ -908,7 +909,7 @@ describe('AgentCallService', () => {
       return h.store.listRuns(id!)[0]!;
     });
     h.start(firstCallRun);
-    h.store.updateRun(own.id, { state: 'cancelled' });
+    seedRun(h.store, own.id, { state: 'cancelled' });
     await expect(waiting).resolves.toMatchObject({ state: 'cancelled' });
     h.store.updateSession(caller.id, { state: 'idle' });
 
@@ -922,7 +923,7 @@ describe('AgentCallService', () => {
       commandId: `call-${firstCallRun.id}-r2`,
       text: expect.stringContaining('Recovered after caller stop.'),
     });
-    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
 
     // Case 2: Caller explicitly abandoned the call with `agent_stop` -> user follow-up does not auto-deliver.
@@ -950,7 +951,7 @@ describe('AgentCallService', () => {
     h.store.updateSession(call, { state: 'idle' });
     await vi.waitFor(() => expect(h.messages).toHaveLength(1));
     expect(h.messages[0]).toMatchObject({ commandId: `call-${run.id}`, text: expect.stringContaining('没有完成') });
-    h.store.updateRun(h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
+    seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
 
     // Native T7/T8 reopens the same run and finishes it.
@@ -1028,7 +1029,7 @@ describe('AgentCallService', () => {
     const run = h.store.listRuns(call)[0]!;
 
     // Completed in runs store, but timeline is still folding (`status: 'running'` and no answer rows yet).
-    h.store.updateRun(run.id, { state: 'completed' });
+    seedRun(h.store, run.id, { state: 'completed' });
     await vi.advanceTimersByTimeAsync(10);
     expect(h.messages).toHaveLength(0);
 
@@ -1059,7 +1060,7 @@ describe('AgentCallService', () => {
 
     // Caller run still in `input_sent` (queued state) is still recognized as the active caller turn.
     const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
-    h.store.transitionNativeRun(own.id, ['queued'], { delivery: 'input_sent', stage: 'confirmation' });
+    seedNativeRun(h.store, own.id, ['queued'], { delivery: 'input_sent', stage: 'confirmation' });
     h.store.updateSession(caller.id, { state: 'running' });
     h.interruptRun.mockRejectedValueOnce(new AppError('NATIVE_STOP_UNCONFIRMED', 'Stop unconfirmed'));
 
@@ -1208,14 +1209,14 @@ describe('AgentCallService', () => {
         );
         steers.push({ sessionId, body, commandId });
         if (mode === 'failed') {
-          const failed = store.transitionNativeRun(run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Steer rejected by CLI' })!;
+          const failed = seedNativeRun(store, run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Steer rejected by CLI' })!;
           return { status: 'failed', run: failed };
         }
         if (mode === 'sync_fallback') {
           const queued = store.requeueSteer(run.id)!;
           return { status: 'queued', run: queued };
         }
-        const sent = store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation', nativeMessageId: 'msg-steer-1' }, { state: 'running' })!;
+        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation', nativeMessageId: 'msg-steer-1' }, { state: 'running' })!;
         return { status: 'steered', run: sent };
       },
     });
@@ -1252,7 +1253,7 @@ describe('AgentCallService', () => {
       expect.objectContaining({ commandId: `call-${first.id}`, text: expect.stringContaining('First turn done.') }),
     ])));
     // Complete the caller's delivery run so the caller is idle again when the adopted fallback turn finishes.
-    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) h.store.updateRun(run.id, { state: 'completed' });
+    for (const run of h.store.listActiveRuns(caller.id)) seedRun(h.store, run.id, { state: 'completed' });
     expect(h.service.list(caller.id)[0]?.turns).toHaveLength(2);
     h.finish(deferredRun, 'Reverted README.');
     await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
@@ -1323,10 +1324,10 @@ describe('AgentCallService', () => {
         );
         steeredDeliveries.push({ sessionId, body, commandId });
         if (callerSteerMode === 'failed') {
-          const failed = store.transitionNativeRun(run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Cannot steer' })!;
+          const failed = seedNativeRun(store, run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Cannot steer' })!;
           return { status: 'failed', run: failed };
         }
-        const sent = store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation' }, { state: 'running' })!;
+        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation' }, { state: 'running' })!;
         return { status: 'steered', run: sent };
       },
     });
@@ -1367,7 +1368,7 @@ describe('AgentCallService', () => {
     await vi.waitFor(() => expect(steeredDeliveries.some(item => item.commandId === `call-${fallbackRun.id}-steer`)).toBe(true));
     expect(h.messages.filter(item => item.commandId === `call-${fallbackRun.id}`)).toHaveLength(0);
     // Settle the caller's active turn (and its attached steer runs) as it becomes idle.
-    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) h.store.updateRun(run.id, { state: 'completed' });
+    for (const run of h.store.listActiveRuns(caller.id)) seedRun(h.store, run.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
       expect.objectContaining({ commandId: `call-${fallbackRun.id}`, text: expect.stringContaining('Recovered on idle.') }),
@@ -1376,7 +1377,7 @@ describe('AgentCallService', () => {
     // 4. Caller holding an `uncertain` delivery is never steered; result waits until cleared and idle.
     callerSteerMode = 'steer';
     const uncertainCallerRun = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('stuck'), { mode: 'default' });
-    h.store.transitionNativeRun(uncertainCallerRun.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    seedNativeRun(h.store, uncertainCallerRun.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(caller.id, { state: 'running' });
     const { call: heldCall } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'wait for clear', wait: 0 });
     const heldRun = h.store.listRuns(heldCall)[0]!;
@@ -1384,9 +1385,7 @@ describe('AgentCallService', () => {
     await h.settle();
     expect(steeredDeliveries.filter(item => item.commandId.includes(heldRun.id))).toHaveLength(0);
     h.store.transitionNativeRun(uncertainCallerRun.id, ['uncertain'], { queueReleasedAt: new Date().toISOString() });
-    for (const run of h.store.listUnfinishedNativeRuns(caller.id)) {
-      if (!run.native?.queueReleasedAt) h.store.updateRun(run.id, { state: 'completed' });
-    }
+    for (const run of h.store.listActiveRuns(caller.id)) seedRun(h.store, run.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
     await vi.waitFor(() => expect(h.messages).toEqual(expect.arrayContaining([
       expect.objectContaining({ commandId: `call-${heldRun.id}`, text: expect.stringContaining('Delivered after release.') }),

@@ -163,7 +163,7 @@ function earlierTurn(deps: Pick<ActorObservationDeps, 'store' | 'heardEnds' | 'c
 export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: NativeStatus): boolean {
   let released = false;
   for (const run of runs) {
-    if (run.native?.intent !== 'steer' || run.native.delivery !== 'uncertain' || run.native.queueReleasedAt) continue;
+    if (run.native?.intent !== 'steer' || run.native.delivery !== 'uncertain') continue;
     if (!steerTurnEnded(run, status, item => store.isSteerTargetTurnEnded(item))) continue;
     if (store.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: new Date().toISOString() })) released = true;
   }
@@ -174,7 +174,6 @@ export const INPUT_CONFIRMATION_MS = 30_000;
 
 export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[], at = now()): void {
   for (const run of runs) {
-    if (run.native?.queueReleasedAt) continue;
     if (run.native?.delivery === 'observed' && typeof deps.native.status === 'function') {
       applyObservation(deps, run.sessionId, { type: 'status', status: deps.native.status(run.sessionId) });
     }
@@ -584,7 +583,8 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
     reopenNamedTurn(deps, sessionId, message.status);
     noteActiveTurn(deps, sessionId, message.status);
   }
-  const runs = deps.store.listUnfinishedNativeRuns(sessionId);
+  // A released input is read as well: its echo and its turn's first output still correct what history says of it.
+  const runs = [...deps.store.listActiveRuns(sessionId), ...deps.store.listReconcilableRuns(sessionId)];
   for (const run of runs) {
     const delivery = run.native!;
     const backendId = deps.store.getSession(sessionId).backendId;
@@ -675,5 +675,5 @@ export function applyObservation(deps: ActorObservationDeps, sessionId: string, 
       reconcileIdleRun(deps, sessionId, run.id, message.status);
     }
   }
-  releaseEndedSteers(deps.store, deps.store.listUnfinishedNativeRuns(sessionId), message.type === 'status' ? message.status : undefined);
+  releaseEndedSteers(deps.store, deps.store.listActiveRuns(sessionId), message.type === 'status' ? message.status : undefined);
 }

@@ -535,7 +535,7 @@ export async function createApp(options: AppOptions = {}) {
     if (status>=500) app.log.error(error);
   });
   const readNativeInput=createNativeInputReader(workspace);
-  const nativeRuns=(id:string)=>[...new Map([...store.listRecentNativeRuns(id).reverse(),...store.listUnfinishedNativeRuns(id)].map(run=>[run.id,run])).values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+  const nativeRuns=(id:string)=>[...new Map([...store.listRecentNativeRuns(id).reverse(),...store.listActiveRuns(id),...store.listReconcilableRuns(id)].map(run=>[run.id,run])).values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
   sessionFileSnapshots(stateDir).configure({
     putBlob: (id, bytes, mime) => store.journal.putSessionBlob(id, bytes, mime),
     maxSessionBytes: lite ? OUTPUT_BUDGET.liteSessionSnapshotTotalBytes : OUTPUT_BUDGET.sessionSnapshotTotalBytes,
@@ -567,7 +567,7 @@ export async function createApp(options: AppOptions = {}) {
     try{
       const session=store.getSession(sessionId);
       const binding=session.terminalId?store.findTerminal(session.terminalId):undefined;
-      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:store.listUnfinishedNativeRuns(sessionId),capabilities:controlCapabilities(session),
+      return buildSessionControlSnapshot({revision,session,status,queue:dispatch.queue(sessionId,status),taken:dispatch.taken(sessionId),runs:[...store.listActiveRuns(sessionId),...store.listReconcilableRuns(sessionId)],capabilities:controlCapabilities(session),
         blockage:dispatch.blockage(session,status),stops:streamedStops(store,sessionId),terminalBinding:binding?{terminalId:binding.id,terminalEpoch:binding.epoch}:undefined});
     }catch{return undefined;}
   },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});

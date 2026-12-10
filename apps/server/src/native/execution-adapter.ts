@@ -229,7 +229,7 @@ export class ExecutionAdapter {
         throw new AppError('CLI_BUSY', 'A turn is already running', 409);
       }
       if ((liveStatus.activeTurn || liveStatus.activity?.background || liveStatus.activity?.compacting)
-        && this.store.listUnfinishedNativeRuns(session.id).some(item => item.native?.queueReleasedAt)) {
+        && this.store.listReconcilableRuns(session.id).length > 0) {
         throw new AppError('CLI_BUSY', 'Finish active or background work first', 409);
       }
     }

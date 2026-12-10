@@ -58,7 +58,7 @@ export function assertRunStopTarget(store: Store, sessionId: string, runId: stri
   }
   // Some terminal drivers report phase but do not expose an active provider turn. The target must
   // be the sole delivered foreground run, with the terminal lease unchanged since delivery.
-  const foreground = store.listUnfinishedNativeRuns(sessionId).filter(other => !other.native?.intent && !other.native?.queueReleasedAt
+  const foreground = store.listActiveRuns(sessionId).filter(other => !other.native?.intent
     && (other.native?.delivery === 'dispatching' || other.native?.delivery === 'input_sent' || other.native?.delivery === 'observed'));
   if (foregroundActive && terminalAvailable && terminal.epoch === native.terminalEpoch && native.delivery === 'observed' && native.nativeTurnId
     && foreground.length === 1 && foreground[0]?.id === runId) return;
@@ -105,10 +105,10 @@ export function assertOrOwnStopTarget(deps: ActorControlDeps, sessionId: string,
 }
 
 export function stopTargets(store: Store, sessionId: string, stop?: NativeStopRequest, runId?: string): Map<string, NativeDeliveryState> {
-  return new Map(store.listUnfinishedNativeRuns(sessionId).filter(run => {
+  return new Map(store.listActiveRuns(sessionId).filter(run => {
     if (runId && runId !== run.id) return false;
     const native = run.native;
-    if (!native || native.delivery === 'queued' || native.queueReleasedAt) return false;
+    if (!native || native.delivery === 'queued') return false;
     if (!stop) return true;
     const preparing = native.delivery === 'preparing' && !native.nativeSessionId && !stop.turnId;
     if (!preparing && (native.nativeSessionId ?? '') !== stop.nativeSessionId) return false;
@@ -226,9 +226,9 @@ export function completedResult(outcome?: NativeInterruptOutcome, fallback: 'sto
 }
 
 export function pendingFencedSteer(store: Store, sessionId: string, stop?: NativeStopRequest): boolean {
-  return store.listUnfinishedNativeRuns(sessionId).some(run => {
+  return store.listActiveRuns(sessionId).some(run => {
     const native = run.native;
-    return native?.intent === 'steer' && !native.nativeMessageId && !native.queueReleasedAt
+    return native?.intent === 'steer' && !native.nativeMessageId
       && native.inputReleaseProofRequired && (!stop || native.nativeSessionId === stop.nativeSessionId
         && Boolean(stop.turnId && (native.nativeTurnId === stop.turnId || native.previousTurnIds?.includes(stop.turnId))));
   });

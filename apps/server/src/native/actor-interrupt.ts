@@ -381,7 +381,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
         else assertOrOwnStopTarget(deps, sessionId, stop, targetRunId);
       }
       if (onAccepted && stop && !stop.turnId && !submit
-        && deps.store.listUnfinishedNativeRuns(sessionId).some(run => run.native && !run.native.intent && !run.native.queueReleasedAt
+        && deps.store.listActiveRuns(sessionId).some(run => run.native && !run.native.intent
           && ['preparing', 'dispatching', 'input_sent'].includes(run.native.delivery))) throw runStopUnconfirmed();
       if (queueOnly && queuedRun?.native?.delivery !== 'queued' && queuedRun?.native?.delivery !== 'preparing') {
         throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);

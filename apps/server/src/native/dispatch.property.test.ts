@@ -18,6 +18,7 @@ import { NativeDispatcher, type DispatchObservation } from './dispatch.js';
  * session lock are the real ones.
  *
  * CI runs a fixed seed. To look for new interleavings: RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=<n>.
+ * To replay a counterexample, add the path it was reported with: RIFFET_PROPERTY_PATH=<path>, and `-t` for its property.
  * A failure prints the shrunk schedule and where every message ended up.
  */
 
@@ -188,8 +189,8 @@ abstract class SimCli {
   /** The fenced write itself. S1 and S3 are judged here, where the CLI takes the input. */
   protected write(run: { commandId: string; text: string }, startsTurn: Run | undefined): void {
     if (startsTurn) {
-      const others = this.store.listUnfinishedNativeRuns(this.sessionId)
-        .filter(other => other.commandId !== run.commandId && other.native!.intent !== 'steer' && !other.native!.queueReleasedAt && IN_FLIGHT.includes(other.native!.delivery));
+      const others = this.store.listActiveRuns(this.sessionId)
+        .filter(other => other.commandId !== run.commandId && other.native!.intent !== 'steer' && IN_FLIGHT.includes(other.native!.delivery));
       if (others.length) this.violations.push(`wrote ${run.commandId} while ${others.map(other => `${other.commandId} was ${other.native!.delivery}`).join(', ')}`);
     }
     if (this.loseNextWrite) { this.loseNextWrite = false; throw new Error('The connection went away'); }
@@ -234,7 +235,7 @@ class TerminalCli extends SimCli {
     await this.gate('deliver:before');
     if (this.turn !== undefined) throw new AppError('CLI_BUSY', 'The CLI is running a turn', 409);
     beforeWrite({ terminalId: session.terminalId!, epoch: 1, chatId: this.chatId, baselineSequence: this.sequence });
-    const run = this.store.listUnfinishedNativeRuns(this.sessionId).find(item => item.native!.delivery === 'dispatching' && item.native!.renderedText === text)!;
+    const run = this.store.listActiveRuns(this.sessionId).find(item => item.native!.delivery === 'dispatching' && item.native!.renderedText === text)!;
     this.write({ commandId: run.commandId, text }, run);
     await this.gate('deliver:after');
   }
@@ -361,7 +362,7 @@ class World {
   /** Deliberately one character apart: a receipt must still be bound to its own message (`samePromptText`). */
   private input() { return { text: `message ${this.sent}`, attachmentIds: [], context: [] }; }
   private runs(): Run[] { return this.store.listRuns(this.session.id).filter(run => run.native); }
-  private unfinished(): Run[] { return this.store.listUnfinishedNativeRuns(this.session.id); }
+  private unfinished(): Run[] { return [...this.store.listActiveRuns(this.session.id), ...this.store.listReconcilableRuns(this.session.id)]; }
   private queued(): Run[] { return this.unfinished().filter(run => run.native!.delivery === 'queued'); }
 
   async apply(step: Command): Promise<void> {
@@ -507,6 +508,11 @@ class World {
   }
 }
 
+const SEARCH = {
+  numRuns: Number(process.env.RIFFET_PROPERTY_RUNS ?? 300), seed: Number(process.env.RIFFET_PROPERTY_SEED ?? 20261120),
+  ...(process.env.RIFFET_PROPERTY_PATH ? { path: process.env.RIFFET_PROPERTY_PATH } : {}),
+};
+
 describe('NativeDispatcher delivery under arbitrary interleavings', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -534,7 +540,7 @@ describe('NativeDispatcher delivery under arbitrary interleavings', () => {
       } finally {
         await world.close();
       }
-    }), { numRuns: Number(process.env.RIFFET_PROPERTY_RUNS ?? 300), seed: Number(process.env.RIFFET_PROPERTY_SEED ?? 20261120) });
+    }), SEARCH);
   }, 60_000 + Number(process.env.RIFFET_PROPERTY_RUNS ?? 300) * 100);
 
   // The sample failure of docs/TURN-LIFECYCLE.md §1: an idle screen names no turn and completes nothing (T4).
@@ -547,6 +553,6 @@ describe('NativeDispatcher delivery under arbitrary interleavings', () => {
       } finally {
         await world.close();
       }
-    }), { numRuns: Number(process.env.RIFFET_PROPERTY_RUNS ?? 300), seed: Number(process.env.RIFFET_PROPERTY_SEED ?? 20261120) });
+    }), SEARCH);
   }, 60_000 + Number(process.env.RIFFET_PROPERTY_RUNS ?? 300) * 100);
 });

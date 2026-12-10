@@ -22,6 +22,7 @@ import { LaneRead, decode } from './lane-read.js';
 import { ClaudeSends } from './sends.js';
 import { ClaudeSubagentDiscovery } from './subagents.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
+import { seedNativeRun } from '../../store/testing.js';
 
 const nativeId = '11111111-1111-4111-8111-111111111111';
 const nextNativeId = '22222222-2222-4222-8222-222222222222';
@@ -173,7 +174,7 @@ describe('Glasspane Phase 2', () => {
 
     const run = store.acceptNativeRun(session.id, 'second-repeat', input('repeat'), { mode: 'agent' }, 0);
     const { size: offset, ino: inode } = statSync(file);
-    store.transitionNativeRun(run.id, ['queued'], {
+    seedNativeRun(store, run.id, ['queued'], {
       delivery: 'dispatching', backendId: 'claude', nativeSessionId: nativeId, renderedText: 'repeat',
       nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: nativeId, offset, inode }),
       timings: { dispatchAt: Date.now() },
@@ -219,7 +220,7 @@ describe('Glasspane Phase 2', () => {
     ingest.close();
     const clear = store.acceptNativeRun(session.id, 'clear', input('/new'), { mode: 'agent' }, 0);
     const last = statSync(file);
-    store.transitionNativeRun(clear.id, ['queued'], {
+    seedNativeRun(store, clear.id, ['queued'], {
       delivery: 'dispatching', backendId: 'claude', nativeSessionId: nativeId, slashCommand: true, renderedText: '/clear',
       nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: nativeId, offset: last.size, inode: last.ino }),
       timings: { dispatchAt: Date.now() },

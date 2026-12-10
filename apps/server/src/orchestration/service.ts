@@ -106,7 +106,7 @@ export class OrchestrationService {
 
   private busy(sessionId: string): boolean {
     const session = this.deps.store.getSession(sessionId);
-    return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt)
+    return this.deps.store.listActiveRuns(sessionId).length > 0
       || ['starting', 'running', 'waiting', 'cancelling'].includes(session.state)
       || ['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase);
   }
@@ -116,9 +116,7 @@ export class OrchestrationService {
     const session = this.deps.store.getSession(sessionId);
     if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) return true;
     if (['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase)) return true;
-    return this.deps.store.listUnfinishedNativeRuns(sessionId).some(run =>
-      !run.native?.queueReleasedAt && ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''),
-    );
+    return this.deps.store.listActiveRuns(sessionId).some(run => ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''));
   }
 
   /**

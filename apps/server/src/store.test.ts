@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from './store.js';
+import { seedNativeRun } from './store/testing.js';
 
 const directories: string[] = [];
 function scratch(): string {
@@ -54,7 +55,7 @@ describe('Store schema v2 migration', () => {
       expect(store.getProject('p1').name).toBe('legacy');
       const tables = (store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map((row) => row.name);
       expect(tables).not.toContain('interactions');
-      expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+      expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
 
       store.recoverInterruptedRuns();
       expect(store.getRun('r-native').state).toBe('interrupted');
@@ -75,7 +76,7 @@ describe('Store schema v2 migration', () => {
   it('refuses a database written by a newer schema instead of bypassing its rules', () => {
     const path = scratch();
     const newer = new DatabaseSync(path);
-    newer.exec('PRAGMA user_version=6;');
+    newer.exec('PRAGMA user_version=7;');
     newer.close();
     expect(() => new Store(path)).toThrow(expect.objectContaining({ code: 'DATABASE_VERSION_NEWER' }));
   });
@@ -83,7 +84,7 @@ describe('Store schema v2 migration', () => {
   it('creates a fresh database directly at the current schema version', () => {
     const store = new Store(scratch());
     try {
-      expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+      expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
     } finally { store.close(); }
   });
 
@@ -114,7 +115,7 @@ describe('Store schema v2 migration', () => {
 
     const migrated = new Store(path);
     try {
-      expect((migrated.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+      expect((migrated.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
       const names = (migrated.db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all() as Array<{ name: string }>).map(row => row.name);
       for (const name of ['spaces','space_entries','space_entry_revisions','space_mutations','space_credentials','space_injections','space_messages','session_space']) {
         expect(names, name).not.toContain(name);
@@ -156,7 +157,7 @@ describe('Store schema v2 migration', () => {
     const second = new Store(path);
     try {
       expect(second.listSessions().map((session) => session.id)).toEqual(['s-native']);
-      expect((second.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+      expect((second.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
     } finally { second.close(); }
   });
 });
@@ -187,7 +188,7 @@ describe('Store upgrade from each earlier schema version', () => {
       for (let pass = 1; pass <= 2; pass++) {
         const store = new Store(path);
         try {
-          expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+          expect((store.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
           expect(store.listSessions().map(session => session.id)).toEqual(['s-native']);
           expect(store.getProject('p1').name).toBe('legacy');
           expect(store.getEvents('s-native')).toHaveLength(1);
@@ -316,23 +317,23 @@ describe('native backend session identity', () => {
     const unfollowedUnknown = first.acceptNativeRun(session.id, 'unfollowed-outcome-unknown', input, { mode: 'agent' });
     const ambiguous = first.acceptNativeRun(session.id, 'ambiguous-write', input, { mode: 'agent' });
     const unreceipted = first.acceptNativeRun(session.id, 'unreceipted-outcome', input, { mode: 'agent' });
-    first.transitionNativeRun(observed.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt-one', nativeTurnId: 'turn-one' }, { state: 'running' });
+    seedNativeRun(first, observed.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt-one', nativeTurnId: 'turn-one' }, { state: 'running' });
     // A status named its turn before the restart, so its end may still be reported: it is watched again.
-    first.transitionNativeRun(oldUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'receipt-two', nativeTurnId: 'turn-two', timings: { turnNamedAt: 1 } }, { state: 'interrupted', error: 'old outcome check' });
+    seedNativeRun(first, oldUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'receipt-two', nativeTurnId: 'turn-two', timings: { turnNamedAt: 1 } }, { state: 'interrupted', error: 'old outcome check' });
     // Nothing ever followed this one's turn: it stays unconfirmed instead of reopening on every restart.
-    first.transitionNativeRun(unfollowedUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'receipt-three', nativeTurnId: 'turn-three' }, { state: 'interrupted', error: 'old outcome check' });
-    first.transitionNativeRun(ambiguous.id, ['queued'], { delivery: 'input_sent' });
-    first.transitionNativeRun(unreceipted.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown' }, { state: 'interrupted' });
+    seedNativeRun(first, unfollowedUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'receipt-three', nativeTurnId: 'turn-three' }, { state: 'interrupted', error: 'old outcome check' });
+    seedNativeRun(first, ambiguous.id, ['queued'], { delivery: 'input_sent' });
+    seedNativeRun(first, unreceipted.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown' }, { state: 'interrupted' });
     // Codex keeps its app-server through a restart: its observed turn waits for the daemon's record of the end.
     const codex = first.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'codex-thread' });
     const codexObserved = first.acceptNativeRun(codex.id, 'codex-observed', input, { mode: 'default' });
     const codexUnknown = first.acceptNativeRun(codex.id, 'codex-old-unknown', input, { mode: 'default' });
-    first.transitionNativeRun(codexObserved.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'codex-receipt', nativeTurnId: 'codex-turn' }, { state: 'running' });
-    first.transitionNativeRun(codexUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'codex-receipt-2', nativeTurnId: 'codex-turn-2' }, { state: 'interrupted', error: 'old outcome check' });
+    seedNativeRun(first, codexObserved.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'codex-receipt', nativeTurnId: 'codex-turn' }, { state: 'running' });
+    seedNativeRun(first, codexUnknown.id, ['queued'], { delivery: 'uncertain', stage: 'turn_outcome_unknown', nativeMessageId: 'codex-receipt-2', nativeTurnId: 'codex-turn-2' }, { state: 'interrupted', error: 'old outcome check' });
     // Droid dies with the service; recovery leaves its run as it was, to the exit and idle rules.
     const droid = first.createSession({ projectId: project.id, kind: 'native', backendId: 'droid', nativeSessionId: 'droid-chat' });
     const droidObserved = first.acceptNativeRun(droid.id, 'droid-observed', input, { mode: 'default' });
-    first.transitionNativeRun(droidObserved.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'droid-receipt', nativeTurnId: 'droid-turn' }, { state: 'running' });
+    seedNativeRun(first, droidObserved.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'droid-receipt', nativeTurnId: 'droid-turn' }, { state: 'running' });
     first.close();
     const restored = new Store(file);
     try {
@@ -358,28 +359,28 @@ describe('native backend session identity', () => {
     // 1. Cursor session with confirmed stop, settled owner, and a still-running owner.
     const cursor = first.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', nativeSessionId: 'cursor-chat' });
     const stoppedSteer = first.acceptNativeRun(cursor.id, 'stopped-steer', input, { mode: 'agent' }, undefined, { target: { nativeSessionId: 'cursor-chat', turnId: 'turn-stopped' } });
-    first.transitionNativeRun(stoppedSteer.id, ['queued'], { delivery: 'uncertain', stage: 'steer_stopped' }, { state: 'interrupted' });
+    seedNativeRun(first, stoppedSteer.id, ['queued'], { delivery: 'uncertain', stage: 'steer_stopped' }, { state: 'interrupted' });
     const completedOwner = first.acceptNativeRun(cursor.id, 'done-owner', input, { mode: 'agent' });
-    first.transitionNativeRun(completedOwner.id, ['queued'], { delivery: 'observed', stage: 'completed', nativeSessionId: 'cursor-chat', nativeTurnId: 'turn-done', nativeMessageId: 'msg-done' }, { state: 'completed' });
+    seedNativeRun(first, completedOwner.id, ['queued'], { delivery: 'observed', stage: 'completed', nativeSessionId: 'cursor-chat', nativeTurnId: 'turn-done', nativeMessageId: 'msg-done' }, { state: 'completed' });
     const doneOwnerSteer = first.acceptNativeRun(cursor.id, 'done-owner-steer', input, { mode: 'agent' }, undefined, { target: { nativeSessionId: 'cursor-chat', turnId: 'turn-done' }, ownerRunId: completedOwner.id });
-    first.transitionNativeRun(doneOwnerSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    seedNativeRun(first, doneOwnerSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     const liveOwner = first.acceptNativeRun(cursor.id, 'live-owner', input, { mode: 'agent' });
-    first.transitionNativeRun(liveOwner.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeSessionId: 'cursor-chat', nativeTurnId: 'turn-live', nativeMessageId: 'msg-live' }, { state: 'running' });
+    seedNativeRun(first, liveOwner.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeSessionId: 'cursor-chat', nativeTurnId: 'turn-live', nativeMessageId: 'msg-live' }, { state: 'running' });
     const liveSteer = first.acceptNativeRun(cursor.id, 'live-steer', input, { mode: 'agent' }, undefined, { target: { nativeSessionId: 'cursor-chat', turnId: 'turn-live' }, ownerRunId: liveOwner.id });
-    first.transitionNativeRun(liveSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
+    seedNativeRun(first, liveSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     const lateObservedReleasedSteer = first.acceptNativeRun(cursor.id, 'late-observed-released', input, { mode: 'agent' }, undefined, { target: { nativeSessionId: 'cursor-chat', turnId: 'turn-done' }, ownerRunId: completedOwner.id });
-    first.transitionNativeRun(lateObservedReleasedSteer.id, ['queued'], { delivery: 'observed', stage: 'steer_stopped', nativeMessageId: 'msg-late', queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
+    seedNativeRun(first, lateObservedReleasedSteer.id, ['queued'], { delivery: 'observed', stage: 'steer_stopped', nativeMessageId: 'msg-late', queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
 
     // 2. Exited PTY terminal proves an orphaned Claude steer's turn ended, but an exited Codex drawer does not.
     const claude = first.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', nativeSessionId: 'claude-chat' });
     first.saveTerminal({ id: 'term-claude', projectId: project.id, sessionId: claude.id, title: 'Claude', kind: 'native', state: 'exited', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date(0).toISOString() });
     const claudeSteer = first.acceptNativeRun(claude.id, 'claude-exited-steer', input, { mode: 'agent' }, undefined, { target: { nativeSessionId: 'claude-chat', turnId: 'turn-ext' } });
-    first.transitionNativeRun(claudeSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId: 'term-claude' }, { state: 'interrupted' });
+    seedNativeRun(first, claudeSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId: 'term-claude' }, { state: 'interrupted' });
 
     const codex = first.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'codex-chat' });
     first.saveTerminal({ id: 'term-codex', projectId: project.id, sessionId: codex.id, title: 'Codex', kind: 'native', state: 'exited', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date(0).toISOString() });
     const codexSteer = first.acceptNativeRun(codex.id, 'codex-exited-drawer-steer', input, { mode: 'default' }, undefined, { target: { nativeSessionId: 'codex-chat', turnId: 'turn-daemon' } });
-    first.transitionNativeRun(codexSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId: 'term-codex' }, { state: 'interrupted' });
+    seedNativeRun(first, codexSteer.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId: 'term-codex' }, { state: 'interrupted' });
     first.close();
 
     const restored = new Store(file);
@@ -519,7 +520,7 @@ describe('native backend session identity', () => {
       store.db.prepare('INSERT INTO sessions(id,project_id,json) VALUES(?,?,?)').run('legacy-s', project.id, JSON.stringify({
         id: 'legacy-s', projectId: project.id, kind: 'native', title: 'Old', tags: [], state: 'idle', mode: 'agent', cursorSessionId: 'old-chat', createdAt: stamp, updatedAt: stamp,
       }));
-      store.db.prepare('INSERT INTO runs(id,session_id,command_id,json) VALUES(?,?,?,?)').run('legacy-r', 'legacy-s', 'legacy-c', JSON.stringify({
+      store.db.prepare("INSERT INTO runs(id,session_id,command_id,json,lifecycle_bucket) VALUES(?,?,?,?,'active')").run('legacy-r', 'legacy-s', 'legacy-c', JSON.stringify({
         id: 'legacy-r', sessionId: 'legacy-s', commandId: 'legacy-c', prompt: 'hi', state: 'running', createdAt: stamp, updatedAt: stamp,
         native: { input: { text: 'hi', attachmentIds: [], context: [] }, config: { mode: 'agent' }, fingerprint: 'f', delivery: 'observed', attempt: 0, cursorSessionId: 'old-chat' },
       }));
@@ -527,7 +528,7 @@ describe('native backend session identity', () => {
       expect(store.getSession('legacy-s')).toMatchObject({ backendId: 'cursor', nativeSessionId: 'old-chat', cursorSessionId: 'old-chat' });
       expect(store.listSessions().find(session => session.id === 'legacy-s')).toMatchObject({ backendId: 'cursor', nativeSessionId: 'old-chat' });
       expect(store.getRun('legacy-r').native).toMatchObject({ backendId: 'cursor', nativeSessionId: 'old-chat', cursorSessionId: 'old-chat' });
-      expect(store.listUnfinishedNativeRuns('legacy-s')[0]!.native).toMatchObject({ backendId: 'cursor', nativeSessionId: 'old-chat' });
+      expect(store.listActiveRuns('legacy-s')[0]!.native).toMatchObject({ backendId: 'cursor', nativeSessionId: 'old-chat' });
       // The SQL filters read the missing backend the same way, and the chat stays exclusive.
       expect(store.sessionsMissingMessages(['cursor'], 10).map(session => session.id)).toContain('legacy-s');
       expect(() => store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', nativeSessionId: 'old-chat' }))
@@ -695,7 +696,7 @@ describe('native backend session identity', () => {
       store.updateSession(working.id, { state: 'running' });
       const withRun = store.createSession({ projectId: project.id, kind: 'native', nativeSessionId: 'native-run', terminalId: 'term-active-run' });
       const activeRun = store.acceptNativeRun(withRun.id, 'cmd-1', { text: 'hi', attachmentIds: [], context: [] }, { mode: 'agent' });
-      store.transitionNativeRun(activeRun.id, ['queued'], { delivery: 'observed', terminalId: 'term-active-run' }, { state: 'running' });
+      seedNativeRun(store, activeRun.id, ['queued'], { delivery: 'observed', terminalId: 'term-active-run' }, { state: 'running' });
 
       expect(store.pruneExitedTerminals(cutoff)).toBe(1);
       expect(store.listTerminals().map(t => t.id).sort()).toEqual(['term-active-run', 'term-working']);

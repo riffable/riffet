@@ -95,7 +95,7 @@ export class AgentSeats implements SeatDriver {
     const { store, orchestration } = this.deps;
     if (seat.sessionId && this.alive(seat.sessionId)) {
       // A turn left running by a stop the server did not see through is cut now, so this one is not queued behind it.
-      for (const run of store.listUnfinishedNativeRuns(seat.sessionId)) this.stop(seat.sessionId, run.id);
+      for (const run of store.listActiveRuns(seat.sessionId)) this.stop(seat.sessionId, run.id);
       return { sessionId: seat.sessionId, runId: orchestration.message(seat.sessionId, text, randomUUID()).id };
     }
     const launch = await this.deps.launch(seat.model.backendId, seat.model.profileId);
@@ -168,7 +168,7 @@ export class AgentSeats implements SeatDriver {
 
   stopAll(sessionId: string): void {
     if (!this.alive(sessionId)) return;
-    for (const run of this.deps.store.listUnfinishedNativeRuns(sessionId)) this.stop(sessionId, run.id);
+    for (const run of this.deps.store.listActiveRuns(sessionId)) this.stop(sessionId, run.id);
   }
 
   watch(sessionId: string, runId: string, onRows: (upserts: TimelineRow[], deletes: string[]) => void): () => void {
@@ -201,7 +201,7 @@ export class AgentSeats implements SeatDriver {
   async remove(sessionId: string): Promise<void> {
     const { store } = this.deps;
     if (!this.alive(sessionId)) return;
-    for (const run of store.listUnfinishedNativeRuns(sessionId)) this.stop(sessionId, run.id);
+    for (const run of store.listActiveRuns(sessionId)) this.stop(sessionId, run.id);
     const until = Date.now() + COUNCIL_BUDGET.removeWaitMs;
     for (;;) {
       try { await this.deps.delete(sessionId); return; } catch (error) {

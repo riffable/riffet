@@ -35,7 +35,7 @@ export async function runHealthyStops(ctx: TckContext,
     if (sample) {
       sample.driverStartedAt = Date.now();
       sample.sessionId = id;
-      sample.runId = store.listUnfinishedNativeRuns(id).find(run => !run.native?.intent && run.native?.delivery === 'observed')?.id;
+      sample.runId = store.listActiveRuns(id).find(run => !run.native?.intent && run.native?.delivery === 'observed')?.id;
     }
     try {
       const outcome = await interrupt.call(native, id, { ...options, onAccepted: target => {
@@ -59,7 +59,7 @@ export async function runHealthyStops(ctx: TckContext,
   const callRaw: typeof server.callRaw = async (method, url, body) => {
     if (method === 'POST' && /\/cancel(?:\?|$)/.test(url)) {
       const id = url.split('/')[3]!;
-      const run = store.listUnfinishedNativeRuns(id).find(run => !run.native?.intent && run.native?.delivery === 'observed');
+      const run = store.listActiveRuns(id).find(run => !run.native?.intent && run.native?.delivery === 'observed');
       if (!run) throw new Error('Healthy stop has no observed foreground run');
       if (current) { current.requestedAt = Date.now(); current.runId = run.id; current.sessionId = id; }
       const request = { requestId: randomUUID(), commandId: run.commandId };

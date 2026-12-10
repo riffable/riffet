@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A conversation no longer counts as busy for good after you stop a turn while a follow-up is on its way in and the follow-up's receipt arrives later: it can be deleted, and its idle CLI is stopped as usual.
 - A follow-up that goes on as a regular message is no longer marked finished by the end of the turn it was first meant for, which could leave it unsent.
 - Riffet now runs on Node.js 22.21+ (lowered from 24.19+): database previews isolate the worker process with read-only permissions when SQLite authorizer hooks are unavailable, CLI brand accent colors keep 24-bit rendering in truecolor terminals, and Node 22's SQLite experimental warning is suppressed so CLI output stays clean.
 - A member's memory, duties and capabilities now live in its settings, which have four pages: General, Duties, Memory and Capabilities. Memory lists what it has noted and lets you forget items, and Capabilities links straight to the member's Skills and MCP servers. On the Web, session info no longer lists these three rows, and the cards on a member's page open the matching page of its settings.

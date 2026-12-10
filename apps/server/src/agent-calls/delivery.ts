@@ -299,7 +299,7 @@ export class DeliveryCoordinator {
       const canAttemptSteer = (targetCaller: Session): boolean => {
         if (!this.host.deps.orchestration.steer) return false;
         if (targetCaller.state === 'waiting') return false;
-        const unfinishedCaller = store.listUnfinishedNativeRuns(targetCaller.id).filter(item => !item.native?.queueReleasedAt);
+        const unfinishedCaller = store.listActiveRuns(targetCaller.id);
         if (unfinishedCaller.some(item => item.native?.delivery === 'uncertain')) return false;
         const priorSteer = store.findRunByCommand(targetCaller.id, steerCommandId);
         if (priorSteer?.native?.delivery === 'failed') return false;

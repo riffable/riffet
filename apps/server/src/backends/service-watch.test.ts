@@ -58,7 +58,7 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
       appendEvent: () => undefined,
       listTerminals: () => [],
       getTerminal: (id: string) => { const terminal = terminals.get(id); if (!terminal) throw new Error('no terminal'); return terminal; },
-      listUnfinishedNativeRuns: () => unfinished,
+      listActiveRuns: () => unfinished, listReconcilableRuns: () => [],
       onRunChanged: (listener: (run: Run) => void) => { runListeners.add(listener); return () => { runListeners.delete(listener); }; },
       isDeliveringNativeRun: () => unfinished.some(isDeliveringRun),
       saveNativeContext: (id: string, chat: string, context: unknown) => { if (context) saved.set(id, { chat, context }); else saved.delete(id); },

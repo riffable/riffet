@@ -419,3 +419,104 @@ Mac：W，沿用同步接口。iPhone 和 Android 同样沿用同步接口。
 Android、iPhone 和 Mac 通过 KMP SessionStore 消费同一阻塞快照，动作沿用运行时、Run 释放和终端交还入口，携带快照 token 与目标 Run。409 重读该会话同步流，按阻塞 ID 与动作版本去重；缺少字段时保留旧呈现。
 
 Mac：W，阻塞原因、出路和排队等待原生实现。
+
+## 12. Run 生命周期模型（2026-12-10）
+
+`runs` 表里一条原生 Run 的状态原先由五组自由字段组合表达：`state`、`native.delivery`、无类型的 `native.stage`、`native.queueReleasedAt`、`native.nativeMessageId` 与 `native.intent`。组合的含义分散在约 70 处写入和 80 多处读取里，同一个问题（「这条 Run 还占着会话吗」）各处答法不一。本节把它收拢成一个封闭模型，分四期落地（§12.6）。
+
+### 12.1 两台正交的状态机
+
+模型在 `apps/server/src/store/run-lifecycle.ts`。一条 Run 回答两个互不依赖的问题：
+
+| 状态机 | 问题 | 取值 |
+|---|---|---|
+| `IngressState` | 输入进了 CLI 没有 | `queued`、`preparing`、`fenced`（已过写入栅栏，写入中或等回执）、`delivered`（有回执）、`unconfirmed_blocking`（写了但没回执，占着队列）、`unconfirmed_released`（没回执，已放行，带放行依据 `proof`）、`aborted`（撤回、被 steer 取代、未发出、被拒） |
+| `TurnExecution` | 它启动的回合怎样了 | 无（输入还没写入）、`running`、`unresolved`（停止未确认或运行时丢失）、`settled`（`authoritative`：provider 的结束事件、用户停止、用户确认；`inferred`：空闲收敛、被后续回合取代、换 ID 续跑、CLI 退出、放行） |
+
+`RunLifecycle` 按角色分两支：`message` 带 `ingress` 和可选的 `execution`（输入未写入时类型上不允许有 `execution`）；`steer` 只有 `ingress` 和它指向的回合 `target`，不拥有回合。
+
+第一期里持久化的仍是旧字段，`lifecycleOf` 是唯一的解读处，对任意历史组合都有定义（全函数）。旧字段每种写入组合对应的模型值列在 `run-lifecycle.test.ts` 的 `WRITTEN` 表里，那张表是对照的权威。
+
+### 12.2 迁移表
+
+输入只能沿下表前进；同一状态内的数据补丁和子步骤总是允许。
+
+| 从 | 可到 |
+|---|---|
+| `queued` | `preparing`、`aborted` |
+| `preparing` | `queued`、`fenced`、`aborted`、`unconfirmed_blocking` |
+| `fenced` | `delivered`、`unconfirmed_blocking`、`unconfirmed_released`、`aborted` |
+| `unconfirmed_blocking` | `delivered`、`unconfirmed_released`、`aborted`、`queued`（仅驱动证明已撤回的 steer 转为下一条消息） |
+| `unconfirmed_released` | `delivered`、`aborted` |
+| `delivered`、`aborted` | 无 |
+
+回合：无 → `running` / `unresolved` / `settled`；`running` → `unresolved` / `settled`；`unresolved` → `running` / `settled`；`settled` → `running`（仅推断结局被迟到的真实状态更正）。另有几条不能用表格表达的规则：
+
+- 用户停止、用户确认是吸收态，之后任何证据都不改它。
+- 权威结局只在两种情况下改写：provider 记为取消的回合被确认的停止取代；CLI 换 ID 续跑（T7）使旧 ID 的非完成结局失效。
+- 已放行的输入不再回到 `running` 或 `unresolved`（放行依据是回合结局本身的除外）。
+- 等回执不退回写入中。
+- 角色只在 steer 回退为消息、或回退后原 steer 绑定仍成立时改变。
+
+`Store.transitionNativeRun` 是唯一的写入口，在比较后写入之外再过一遍 `illegalEdge`。`Store.updateRun` 改不了原生 Run 的生命周期（抛 `RUN_TRANSITION_ILLEGAL`）。被拒的迁移与比较失败同样返回 `undefined`，并在服务日志写一行 `[dispatch] run <id> was refused a transition its lifecycle does not allow (<边>)`。升级前创建的 Run（早于设置项 `run-lifecycle-model-since`）只记录不拒绝，避免历史行卡死。测试套件里任何一次违规都让当次用例失败（`tests/setup-run-lifecycle.ts`），即使写入发生在吞掉异常的处理函数里。
+
+### 12.3 存储分桶
+
+`runs.lifecycle_bucket` 由 `bucketOf` 从模型单源导出，随每次写入更新：
+
+| 桶 | 条件 | 谁读 |
+|---|---|---|
+| `active` | 输入在 `queued`、`preparing`、`fenced`、`unconfirmed_blocking`；或回合 `running`、`unresolved`；或 steer 的目标回合仍开着 | `Store.listActiveRuns`：调度、队列、阶段推导、停止目标、回收、删除保护、终端接管、编排、agent-calls、频道、council |
+| `reconcilable` | 不在 `active`，已放行，回执未到，或回执晚于放行而它启动的回合无人看过 | `Store.listReconcilableRuns`，只在下表列出的位置显式读取 |
+| 关闭（列值为 NULL） | 其余 | 不进任何列表查询 |
+
+两个桶各有一个部分索引（`run_active`、`run_reconcilable`），关闭的行不占索引，升级回填也不改写它们的 JSON。原来的 `listUnfinishedNativeRuns` 与索引 `run_native_unfinished` 已删除。
+
+读 `reconcilable` 的位置：
+
+| 位置 | 用途 |
+|---|---|
+| `native/lane.ts#LaneFacts.releasedUnheard` | 有放行未闻的输入时，只凭 provider 自己的边界判断 CLI 是否空闲（状态读不到、有活动回合、后台任务或压缩时不派发） |
+| `native/execution-adapter.ts` 写入前复核 | 同上规则在写入前再核一次 |
+| `native/actor-observations.ts#applyObservation` | 迟到的回声和首个输出仍更正它的历史 |
+| `native/session-actor.ts` | 保留已放行 steer 等回执期间暂存的回合结局；dispatch 日志继续跟它 |
+| `backends/watch-hub.ts` | 日志型后端为它保留转写跟随 |
+| `store.ts#assertNativeIdentityAvailable`、`maintenance.ts#pruneExitedTerminals` | 它引用的原生会话和终端记录不被别的会话占用、不被清理 |
+| `maintenance.ts#recoverInterruptedRuns` | 重启恢复只读两个桶，不再遍历全部 Run |
+| `app.ts` 的同步 Run 列表与控制快照、插件的 `runs.find({ unfinished: true })` | 客户端和驱动仍能看到并认领它 |
+
+与旧查询（「列出且未放行」为活动，「列出且已放行」为放行未闻）相比，分桶只在三类组合上不同，由 `run-lifecycle.test.ts` 穷举固定：
+
+- 已送达但 Run 为 `interrupted`、未放行（例如被停止的 steer 之后收到了回执）：旧查询永远算未完结，现在是关闭。
+- 已送达又放行的 steer：没有可再等的东西，现在是关闭。
+- `queued` / `preparing` 上的放行标记：输入从未写入，标记没有含义，现在与调度器的实际行为一致，算活动。
+
+### 12.4 第一期保留的旧编码缺口
+
+- 旧编码把「回执」等同于 `nativeMessageId`。回合在回声之前被重新打开时，旧代码把投递写回 `input_sent`，模型上表现为 `unconfirmed_*` 或无 ID 的 `delivered` 回到 `fenced`，以及未确认的输入丢掉它绑定的回合。`illegalEdge` 为这三条边留了口子，第二期由状态机直接写模型时删除。
+- steer 回退为消息后沿用原 `commandId`。它重新过栅栏并清掉回合绑定后，原目标回合迟到或重放的结局若带着这个 `commandId` 仍能绑上并结算它。第一期只挡住了尚未过栅栏的情形（`actor-observations.ts#canApplyTurnOutcome`）。
+- 对单条 Run 读 `queueReleasedAt`、`stage` 的判断还留在 `native/`、`store/` 和各后端的回执认领里；列表级的放行过滤已全部由分桶取代。
+- 属性测试在 5000 轮、默认种子下有一个早于本次改动的反例（提交前的代码同样失败），留给第二期的状态机：停止在途时 CLI 换 ID 重发请求（旧 ID 先报取消、再报续跑），随后停止调用失败，Run 停在 `turn_outcome_unknown` 而回合仍在新 ID 下运行。重放：`RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=20261120 RIFFET_PROPERTY_PATH=2976:9:9:13:14:18:23:33:33 npx vitest run apps/server/src/native/dispatch.property.test.ts -t "no busy hint"`。
+
+### 12.5 不变量
+
+第二期的状态机要逐条保证，属性测试逐条检查：
+
+| 编号 | 内容 |
+|---|---|
+| I1 | 一个会话同一时刻至多一条主 Run 在 `fenced` 之后、回合未结束 |
+| I2 | `delivered` 是吸收态 |
+| I3 | 已放行的输入不回到 `running` |
+| I4 | 栅栏单调，唯一例外是驱动证明已撤回的 steer 回退 |
+| I5 | 用户停止与用户确认是吸收态 |
+| I6 | 活性：没有外部等待时，活动 Run 在有限步内前进或被命名的原因挡住 |
+| I7 | 一条消息至多写入 CLI 一次 |
+
+### 12.6 分期
+
+| 期次 | 内容 | 状态 |
+|---|---|---|
+| P1 | 模型与旧字段解码、迁移校验、分桶与两个列表查询、清除列表级放行过滤 | 已落地 |
+| P2 | 会话状态机的纯内核 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`），I1–I7 属性测试，删除 §12.4 的三条边 | 未做 |
+| P3 | 持久化模型本身，删除旧字段（契约升大版本，四端与插件 API 同一次升级），时间线与控制快照共用一份投递状态投影，历史行一次性迁移 | 未做 |
+| P4 | TUI Surface Kit 的输入框几何原语，四个后端 × 五类画面的 tmux 与 riffet-mux 读数一致性门禁 | 未做 |

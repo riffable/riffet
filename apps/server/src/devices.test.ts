@@ -12,6 +12,7 @@ import { createApp } from './app.js';
 import { request as httpRequest } from 'node:http';
 import type { AdbRunner } from './riffet-mcp/adb.js';
 import type { ApnsTransport } from './push/apns.js';
+import { seedRun } from './store/testing.js';
 
 const TOKEN='test-access-token-with-more-than-24-characters';
 function makeAuth() { const dir=mkdtempSync(join(tmpdir(),'riffet-devices-')); return {dir,auth:new Auth(dir,{token:TOKEN})}; }
@@ -256,7 +257,7 @@ describe('device channel',()=>{
       expect(accepted.statusCode, accepted.body).toBe(202);
       const run = booted.store.getRun(accepted.json().id);
       const nativeSessionId = 'native-appearance', turnId = 'turn-appearance';
-      booted.store.updateRun(run.id, { state: 'running', native: { ...run.native!, nativeSessionId, nativeTurnId: turnId } });
+      seedRun(booted.store, run.id, { state: 'running', native: { ...run.native!, nativeSessionId, nativeTurnId: turnId } });
       status.mockReturnValue({ phase: 'busy', activeTurn: { nativeSessionId, turnId, ownerRunId: run.id } });
       const call = (change: Record<string, string> = {}) => rpc('tools/call', {
         name, arguments: { device: target.device.id, ...change },

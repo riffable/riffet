@@ -71,9 +71,9 @@ export function buildInputReleaseBlockage(
 ): SessionBlockage | null {
   if (session.id !== deps.sessionId || session.archivedAt || session.kind !== 'native') return null;
   const hold = session.terminalHold;
-  const unfinished = hold ? [] : deps.store.listUnfinishedNativeRuns(session.id);
+  const unfinished = hold ? [] : deps.store.listActiveRuns(session.id);
   const stopUnconfirmed = hold ? undefined : unfinished.find(run => run.state === 'interrupted'
-    && run.native?.stage === 'stop_unconfirmed' && run.native.delivery === 'uncertain' && !run.native.queueReleasedAt);
+    && run.native?.stage === 'stop_unconfirmed' && run.native.delivery === 'uncertain');
   const unconfirmed = hold || stopUnconfirmed ? undefined : unfinished.find(run =>
     holdsUnconfirmed(run, status, item => deps.store.isSteerTargetTurnEnded(item)));
   const run = hold
@@ -179,7 +179,7 @@ export function buildConfigBlockage(deps: ActorBlockageDeps, session: Session, s
   const existing = deps.getConfigBlockageIdentity();
   const identity = existing?.id === id ? existing : { id, since: new Date().toISOString() };
   deps.setConfigBlockageIdentity(identity);
-  const admitted = deps.admission(session.id, deps.store.listUnfinishedNativeRuns(session.id), status);
+  const admitted = deps.admission(session.id, deps.store.listActiveRuns(session.id), status);
   const runId = admitted.waitsForConfig ? admitted.next?.id : undefined;
   const cause = wait?.cause ?? (status.profilePending ? 'profile_pending' : undefined);
   const blockage: SessionBlockage = {
@@ -210,7 +210,7 @@ export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session
   const existing = deps.getAttentionBlockageIdentity();
   const identity = existing?.id === id ? existing : { id, since: new Date().toISOString() };
   deps.setAttentionBlockageIdentity(identity);
-  const admitted = deps.admission(session.id, deps.store.listUnfinishedNativeRuns(session.id), status);
+  const admitted = deps.admission(session.id, deps.store.listActiveRuns(session.id), status);
   const runId = admitted.next?.id;
   return {
     ...identity,

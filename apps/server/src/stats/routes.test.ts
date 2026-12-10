@@ -5,6 +5,7 @@ import type { StatsDashboard } from '../../../../packages/contracts/src/index.js
 import { Store } from '../store.js';
 import { StatsLedger } from './ledger.js';
 import { registerStatsRoutes, toCsv } from './routes.js';
+import { seedNativeRun } from '../store/testing.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -21,7 +22,7 @@ async function server() {
   for (let index = 0; index < 3; index += 1) {
     const run = store.acceptNativeRun(session.id, `c${index}`, { text: 'hi', attachmentIds: [], context: [] }, { mode: 'agent', model: 'gpt' });
     ledger.recordUsage(session.id, run.id, { stepId: `turn:${index}`, inputTokens: 10, cacheReadTokens: 5, outputTokens: 20, tokenSource: 'provider', startedAt: Date.now() });
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed' }, { state: 'completed' });
   }
   return { app, store, project };
 }

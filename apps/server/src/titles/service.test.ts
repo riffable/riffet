@@ -10,6 +10,7 @@ import { listAuxiliaryModels } from '../auxiliary/models.js';
 import type { TitleRequest } from './request.js';
 import { agentTitlePatch } from '../session-title.js';
 import { TitleService } from './service.js';
+import { seedNativeRun } from '../store/testing.js';
 
 const stores: Store[] = [];
 const services: TitleService[] = [];
@@ -48,7 +49,7 @@ function send(store: Store, sessionId: string, text: string) {
 }
 
 function complete(store: Store, runId: string) {
-  store.transitionNativeRun(runId, ['queued'], { delivery: 'observed' }, { state: 'completed' });
+  seedNativeRun(store, runId, ['queued'], { delivery: 'observed' }, { state: 'completed' });
 }
 
 describe('TitleService', () => {
@@ -71,7 +72,7 @@ describe('TitleService', () => {
     const { store, session, requests } = setup();
     const run = send(store, session.id, '定位 Cursor 会话没有触发标题生成的原因');
     store.updateSession(session.id, { nativeSessionId: 'cursor-chat-1' });
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed' }, { state: 'running' });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(requests).toHaveLength(1);
     expect(requests[0]?.message).toBe('定位 Cursor 会话没有触发标题生成的原因');
@@ -157,7 +158,7 @@ describe('TitleService', () => {
     const { store, session, requests } = setup();
     const firstPrompt = `第一条${firstState}消息`;
     const first = send(store, session.id, firstPrompt);
-    store.transitionNativeRun(first.id, ['queued'], { delivery }, { state: firstState });
+    seedNativeRun(store, first.id, ['queued'], { delivery }, { state: firstState });
     const second = send(store, session.id, '第二条成功消息');
     complete(store, second.id);
 

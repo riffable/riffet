@@ -2,7 +2,7 @@ import type { Run } from '../../../../packages/contracts/src/index.js';
 import { isDeliveringRun } from '../store/runs.js';
 
 /**
- * Where a conversation stands. Derived from its unfinished runs and the operations in flight, never
+ * Where a conversation stands. Derived from its active runs and the operations in flight, never
  * stored: the runs table is the authority across restarts, and a second copy could only drift from it.
  * The first that applies wins, in this order.
  */
@@ -28,7 +28,7 @@ export interface InFlight { stopping: boolean; recovering: boolean; sending: boo
 export function phaseOf(runs: readonly Run[], inFlight: InFlight): SessionPhase {
   if (inFlight.stopping) return 'stopping';
   if (inFlight.recovering) return 'recovering';
-  const deliveries = new Set(runs.filter(run => !run.native?.queueReleasedAt).map(run => run.native?.delivery));
+  const deliveries = new Set(runs.map(run => run.native?.delivery));
   if (inFlight.sending || runs.some(isDeliveringRun)) return 'sending';
   if (deliveries.has('observed')) return 'running';
   if (deliveries.has('uncertain')) return 'unconfirmed';

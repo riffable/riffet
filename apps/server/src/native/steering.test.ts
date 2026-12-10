@@ -12,6 +12,7 @@ import { StatsLedger } from '../stats/ledger.js';
 import { Store } from '../store.js';
 import { NativeDispatcher, type DispatchObservation } from './dispatch.js';
 import { readStopReceipt } from './stop-receipt.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`): the dispatcher reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
@@ -28,7 +29,7 @@ function harness(options: { idleReconcileMs?: number; confirmationMs?: number } 
   const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'thread-1', mode: 'agent' });
   const target = { nativeSessionId: 'thread-1', turnId: 'turn-1' };
   const owner = store.acceptNativeRun(session.id, 'original', input('original task'), config);
-  store.transitionNativeRun(owner.id, ['queued'], { delivery: 'observed', nativeTurnId: target.turnId, nativeMessageId: 'original-user', timings: { busyAt: Date.now() - 1000, firstOutputAt: Date.now() - 500 } }, { state: 'running' });
+  seedNativeRun(store, owner.id, ['queued'], { delivery: 'observed', nativeTurnId: target.turnId, nativeMessageId: 'original-user', timings: { busyAt: Date.now() - 1000, firstOutputAt: Date.now() - 500 } }, { state: 'running' });
   let listener: ((message: DispatchObservation) => void) | undefined;
   let corrections: ((sessionId: string, message: DispatchObservation) => void) | undefined;
   const events: NativeWorkbenchEvent[] = [];
@@ -226,7 +227,7 @@ describe('native steering through HTTP and durable dispatch', () => {
     expect(h.native.interrupt).not.toHaveBeenCalled();
     expect((await h.app.inject({ method: 'POST', url: `/api/sessions/${h.session.id}/native/runs/${pending.id}/cancel` })).statusCode).toBe(200);
     const unknown = h.acceptSteer('uncertain');
-    h.store.transitionNativeRun(unknown.id, ['queued'], { delivery: 'uncertain' }, { state: 'interrupted' });
+    seedNativeRun(h.store, unknown.id, ['queued'], { delivery: 'uncertain' }, { state: 'interrupted' });
     const resolve = (target?: object) => h.app.inject({ method: 'POST', url: `/api/sessions/${h.session.id}/native/runs/${unknown.id}/resolve`, payload: { outcome: 'discard', ...(target ? { target } : {}) } });
     expect((await resolve()).statusCode).toBe(409);
     expect((await resolve({ ...h.target, turnId: 'different' })).statusCode).toBe(409);
@@ -239,7 +240,7 @@ describe('native steering through HTTP and durable dispatch', () => {
     const h = harness();
     const queued = h.acceptSteer('queued'), preparing = h.acceptSteer('preparing'), sent = h.acceptSteer('sent');
     h.store.transitionNativeRun(preparing.id, ['queued'], { delivery: 'preparing' });
-    h.store.transitionNativeRun(sent.id, ['queued'], { delivery: 'dispatching' });
+    seedNativeRun(h.store, sent.id, ['queued'], { delivery: 'dispatching' });
     h.store.recoverInterruptedRuns();
     // A restart loses the inbox that held them for the turn: they wait to be sent as the next message.
     for (const run of [queued, preparing]) expect(h.store.getRun(run.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', stage: 'steer_fallback' } });
@@ -254,7 +255,7 @@ describe('native steering through HTTP and durable dispatch', () => {
       h.store.transitionNativeRun(steer.id, ['observed'], { backendId });
       const queued = h.store.acceptNativeRun(h.session.id, 'after-recovery', input('next task'), config);
       // Repair rows parked by older service versions as well as already-observed rows.
-      h.store.transitionNativeRun(steer.id, ['observed'], { delivery: 'uncertain', stage: 'turn_outcome_unknown' }, { state: 'interrupted', error: 'old recovery fence' });
+      seedNativeRun(h.store, steer.id, ['observed'], { delivery: 'uncertain', stage: 'turn_outcome_unknown' }, { state: 'interrupted', error: 'old recovery fence' });
       h.store.recoverInterruptedRuns();
       h.setStatus({ phase: 'busy', activeTurn: h.target });
       h.dispatch.kick();
@@ -303,7 +304,7 @@ describe('native steering through HTTP and durable dispatch', () => {
 
   it.each(['completed', 'failed', 'acknowledged'] as const)('keeps a %s owner settled while replayed outcomes finish eligible steers only', async ownerState => {
     const h = harness(), steer = (await h.submit()).json<Run>();
-    h.store.transitionNativeRun(h.owner.id, ['observed'], {
+    seedNativeRun(h.store, h.owner.id, ['observed'], {
       delivery: ownerState === 'completed' ? 'observed' : ownerState === 'failed' ? 'failed' : 'cancelled',
       stage: ownerState === 'acknowledged' ? 'acknowledged' : ownerState,
     }, { state: ownerState === 'acknowledged' ? 'cancelled' : ownerState });
@@ -477,7 +478,7 @@ describe('native steering through HTTP and durable dispatch', () => {
       type: 'user_message_chunk', data: { content: { text: h.owner.prompt } }, createdAt: new Date().toISOString() });
     expect(h.store.getRun(h.owner.id).native?.nativeTurnId).toBe(h.target.turnId);
     const run = h.store.acceptNativeRun(h.session.id, 'tolerant-owner', input('check the repository'), config);
-    h.store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', baselineSequence: 50, renderedText: run.prompt });
+    seedNativeRun(h.store, run.id, ['queued'], { delivery: 'input_sent', baselineSequence: 50, renderedText: run.prompt });
     h.emit({ sequence: 51, sessionId: h.session.id, nativeId: 'next-original-user', nativeTurnId: 'next-generation',
       type: 'user_message_chunk', data: { content: { text: run.prompt } }, createdAt: new Date().toISOString() });
     expect(h.store.getRun(run.id).native).toMatchObject({ delivery: 'observed', nativeMessageId: 'next-original-user', nativeTurnId: 'next-generation' });
@@ -497,7 +498,7 @@ describe('native steering through HTTP and durable dispatch', () => {
   it('settles a failed Cursor owner when its native outcome precedes the original transcript echo', async () => {
     const type = 'run_failed';
     const h = harness(), steer = (await h.submit()).json<Run>(); h.store.updateSession(h.session.id, { backendId: 'cursor' });
-    h.store.transitionNativeRun(h.owner.id, ['observed'], { delivery: 'input_sent', nativeTurnId: undefined, nativeMessageId: undefined,
+    seedNativeRun(h.store, h.owner.id, ['observed'], { delivery: 'input_sent', nativeTurnId: undefined, nativeMessageId: undefined,
       baselineSequence: 1, renderedText: h.owner.prompt }, { state: 'queued' });
     h.emit({ sequence: 2, sessionId: h.session.id, nativeId: 'stop-before-echo', nativeTurnId: h.target.turnId, type,
       data: { nativeSessionId: h.target.nativeSessionId, error: 'native failed' }, createdAt: new Date().toISOString() });
@@ -603,7 +604,7 @@ describe('fenced terminal steer delivery', () => {
       expect(accepted.native).toMatchObject({ delivery: 'input_sent', stage: 'steer_confirmation' });
       expect(accepted.native?.timings?.providerAcceptedAt).toBeUndefined();
       const next = h.store.acceptNativeRun(h.session.id, 'ordinary', input('ordinary'), config);
-      if (phase === 'dispatching') h.store.transitionNativeRun(accepted.id, ['input_sent'], { delivery: phase });
+      if (phase === 'dispatching') seedNativeRun(h.store, accepted.id, ['input_sent'], { delivery: phase });
       h.finish();
       h.store.recoverInterruptedRuns();
       const restarted = h.store.getRun(accepted.id);
@@ -761,10 +762,10 @@ it('keeps the unbound replacement and fallback out of the late settlement of the
   await vi.waitFor(() => expect(readStopReceipt(h.store, h.session.id, stop)?.result).toBe('unconfirmed'));
 
   const replacement = h.store.findRunByCommand(h.session.id, 'replacement')!;
-  h.store.transitionNativeRun(replacement.id, ['queued'], {
+  seedNativeRun(h.store, replacement.id, ['queued'], {
     delivery: 'dispatching', stage: 'input', nativeSessionId: h.target.nativeSessionId,
   });
-  h.store.transitionNativeRun(steer.id, ['input_sent', 'uncertain'], {
+  seedNativeRun(h.store, steer.id, ['input_sent', 'uncertain'], {
     intent: undefined, delivery: 'dispatching', stage: 'input', nativeTurnId: undefined,
     inputReleaseProofRequired: undefined, nativeInputBoundary: undefined, timings: { fallbackAt: Date.now() },
   });

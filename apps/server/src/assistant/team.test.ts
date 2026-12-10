@@ -12,6 +12,7 @@ import { AgentTeamService } from './team.js';
 import { AssistantStanding } from './standing.js';
 import { claudeWarmKey } from '../backends/claude/warm.js';
 import { WorkspaceService } from '../workspace/index.js';
+import { seedRun } from '../store/testing.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -756,7 +757,7 @@ describe('team members (docs/TEAM.md)', () => {
       }],
     });
     writer.turnEnded('turn-1', 'completed', nowIso);
-    server.store.updateRun(calledRun.id, { state: 'completed' });
+    seedRun(server.store, calledRun.id, { state: 'completed' });
     server.store.updateSession(callSessionId, { state: 'idle' });
 
     const pagedRead = (await mcp('tools/call', {

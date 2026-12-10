@@ -405,7 +405,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   const archived=body.archived?sessionCommands.beginArchive(id):undefined;
   try{
   if(body.archived){
-    for(const run of store.listUnfinishedNativeRuns(id))if(['queued','preparing'].includes(run.native!.delivery))dispatch.cancel(id,run.id);
+    for(const run of store.listActiveRuns(id))if(['queued','preparing'].includes(run.native!.delivery))dispatch.cancel(id,run.id);
   }
   return await sessionLock.withSession(id,async()=>{
     if(body.pinned!==undefined){
@@ -420,7 +420,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     if(body.archived!==undefined){
       if(body.archived){
         const session=store.getSession(id);
-        const activeRuns=store.listUnfinishedNativeRuns(id).some(run=>!run.native?.queueReleasedAt&&!['queued','preparing'].includes(run.native!.delivery));
+        const activeRuns=store.listActiveRuns(id).some(run=>!['queued','preparing'].includes(run.native!.delivery));
         if(activeRuns)await dispatch.interrupt(id);
         await nativeBackends.dispose(id);
         if(session.terminalId)await terminal.stop(session.terminalId);

@@ -10,7 +10,7 @@ import type { SessionBlockage } from '../../../../packages/contracts/src/control
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { admission, queueOf } from './lane.js';
-import { runNeedsDispatchWatch, SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
+import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
 import type { StopAccepted } from './actor-interrupt.js';
 import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
 
@@ -161,13 +161,13 @@ export class NativeDispatcher {
     if (sessionId !== undefined) {
       const existing = this.actors.get(sessionId);
       if (existing) existing.kick();
-      else if (this.store.listUnfinishedNativeRuns(sessionId).some(runNeedsDispatchWatch)) this.actor(sessionId).kick();
+      else if (this.store.listActiveRuns(sessionId).length > 0) this.actor(sessionId).kick();
       return;
     }
     if (this.scanning) return;
     this.scanning = true;
     try {
-      const sessions = new Set(this.store.listUnfinishedNativeRuns().filter(runNeedsDispatchWatch).map(run => run.sessionId));
+      const sessions = new Set(this.store.listActiveRuns().map(run => run.sessionId));
       for (const id of sessions) this.actor(id).step();
       for (const id of [...this.actors.keys()]) if (!sessions.has(id)) this.actors.get(id)?.step();
     } finally { this.scanning = false; }
@@ -211,7 +211,7 @@ export class NativeDispatcher {
   restartability(): RestartAssessment {
     const blockers: RestartBlocker[] = [];
     const runsBySession = new Map<string, Run[]>();
-    for (const run of this.store.listUnfinishedNativeRuns()) {
+    for (const run of this.store.listActiveRuns()) {
       const list = runsBySession.get(run.sessionId);
       if (list) list.push(run); else runsBySession.set(run.sessionId, [run]);
     }
@@ -240,7 +240,7 @@ export class NativeDispatcher {
   busy(sessionId: string): boolean {
     const actor = this.actors.get(sessionId);
     return actor?.worker !== undefined || (actor?.startReservations ?? 0) > 0 || actor?.interrupting === true
-      || actor?.recoveryActive === true || this.store.listUnfinishedNativeRuns(sessionId).some(run => !run.native?.queueReleasedAt);
+      || actor?.recoveryActive === true || this.store.listActiveRuns(sessionId).length > 0;
   }
 
   /** The queued run a worker of the conversation has taken up and not moved on from `queued` yet. */
@@ -269,7 +269,7 @@ export class NativeDispatcher {
     const needsActor = !existingActor && !this.closed && (
       Boolean(session.terminalHold)
       || recoverableStreamedStops(this.store, session.id).some(receipt => !receipt.result)
-      || this.store.listUnfinishedNativeRuns(session.id).some(run => !run.native?.queueReleasedAt && run.native?.delivery === 'uncertain')
+      || this.store.listActiveRuns(session.id).some(run => run.native?.delivery === 'uncertain')
     );
     const actor = existingActor ?? (needsActor ? this.actor(session.id) : undefined);
     const stopping = actor?.stopBlockage(session);
@@ -299,7 +299,7 @@ export class NativeDispatcher {
     if (actor) return actor.queue(status);
     const session = this.store.getSession(sessionId);
     return queueOf(admission({
-      runs: this.store.listUnfinishedNativeRuns(sessionId), status,
+      runs: this.store.listActiveRuns(sessionId), releasedUnheard: this.store.listReconcilableRuns(sessionId).length > 0, status,
       sending: false, stopping: false, recovering: pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
@@ -379,7 +379,7 @@ export class NativeDispatcher {
       const cwd = workspacePath(this.store.getProject(session.projectId).cwd);
       if (!paths.some(path => overlappingPaths(path, cwd))) continue;
       if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)
-        || this.store.listUnfinishedNativeRuns(session.id).some(run => !run.native?.queueReleasedAt)
+        || this.store.listActiveRuns(session.id).length > 0
         || this.actors.get(session.id)?.blocksWorkspace()) throw this.workspaceBusy();
     }
     const token = Symbol('workspace');

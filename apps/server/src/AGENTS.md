@@ -19,6 +19,8 @@ verify:
 - 按层组织，导入只能指向下层（`docs/guide/architecture.md`「服务端分层」）。`pnpm check:layers` 拦下新增的越层导入；需要上层的东西时由 `app.ts#createApp` 传进来，或者把公共部分下沉。
 - 预热的进程只交给启动配置与预热键完全一致的新会话，不一致时静默冷启动，不报错（`docs/PLUGIN_ARCHITECTURE.md`「预热」）。页面的请求一律经 `native/session-input.ts#resolveNativeSessionInput` 解析，会话一侧读存储的会话。
 - 给会话加了影响启动或工具列表的字段，加进 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端的预热键在类型检查时会要求处理它；Cursor 插件的 `resourceKey` 在仓库外，要自己跟上；影响 Riffet MCP 工具的还要让 `riffet-mcp/service.ts#draftOf` 跟上。
+- 原生 Run 的状态组合只在 `store/run-lifecycle.ts#lifecycleOf` 一处解读（docs/TURN-LIFECYCLE.md §12）。「还占着会话吗」一律问 `Store.listActiveRuns`，不自己按 `delivery`、`state`、`queueReleasedAt` 过滤；`Store.listReconcilableRuns`（已放行、回执或结局未闻）只给更正历史的路径用，用到的位置列在该文档 §12.3，新增一处要同时登记。
+- 原生 Run 只经 `Store.transitionNativeRun` 改状态，它在比较后写入之外按 `store/run-lifecycle.ts#illegalEdge` 校验迁移，`Store.updateRun` 改不了生命周期。新增一种写入组合时，先在 `store/run-lifecycle.test.ts` 的 `WRITTEN` 表里写明它的含义。测试要把 Run 直接放进某个状态，用 `store/testing.ts#seedNativeRun`，不跨边调用 `transitionNativeRun`。
 
 ## 外部行为
 

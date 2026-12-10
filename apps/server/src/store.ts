@@ -39,7 +39,7 @@ export type { DeletedSession, MessageSearchHit, StoredFolderFavorite } from './s
 export { retainedReceipts, sessionDeleted } from './store/shared.js';
 
 /** v4: spaces removed, plus project lifecycle rules; v5: deleted conversations (see the constructor). */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const TITLE_BACKFILL_AT = "COALESCE(json_extract(json,'$.lastActivityAt'),json_extract(json,'$.createdAt'))";
 const TITLE_BACKFILL_SCOPE = "json_extract(json,'$.kind')='native' AND json_extract(json,'$.archivedAt') IS NULL AND json_extract(json,'$.titleSource') IS NOT 'user'";
@@ -159,9 +159,6 @@ export class Store {
       CREATE INDEX IF NOT EXISTS sessions_title_backfill ON sessions(${TITLE_BACKFILL_AT} DESC, id DESC) WHERE ${TITLE_BACKFILL_SCOPE};
       CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), command_id TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(session_id,command_id));
       CREATE INDEX IF NOT EXISTS run_session_state ON runs(session_id, json_extract(json,'$.state'));
-      CREATE INDEX IF NOT EXISTS run_native_unfinished ON runs(session_id, json_extract(json,'$.native.delivery'))
-        WHERE json_extract(json,'$.native.delivery') IN ('queued','preparing','dispatching','input_sent','observed','uncertain')
-          AND json_extract(json,'$.state') NOT IN ('completed','failed','cancelled');
       CREATE INDEX IF NOT EXISTS run_native_turn ON runs(session_id,
         json_extract(json,'$.native.nativeSessionId'), json_extract(json,'$.native.nativeTurnId'));
       CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id), json TEXT NOT NULL);
@@ -184,6 +181,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS agent_call_turns_call ON agent_call_turns(call_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_caller ON agent_call_turns(caller_session_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;`);
+    // `lifecycle_bucket` (store/runs.ts): 'active', 'reconcilable', or null for closed runs and non-native ones.
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='lifecycle_bucket'").get()) this.db.exec('ALTER TABLE runs ADD COLUMN lifecycle_bucket TEXT;');
+    this.db.exec(`CREATE INDEX IF NOT EXISTS run_active ON runs(session_id) WHERE lifecycle_bucket='active';
+      CREATE INDEX IF NOT EXISTS run_reconcilable ON runs(session_id) WHERE lifecycle_bucket='reconcilable';`);
     this.journalDb = openSqliteDatabase(this.layout?.journal ?? ':memory:', { role: 'journal', profile: this.profile });
     this.journal = new Journal(
       this.journalDb,
@@ -216,7 +217,8 @@ export class Store {
       listRuns: sessionId => this.listRuns(sessionId),
       getRun: id => this.getRun(id),
       findRunByCommand: (sessionId, commandId) => this.findRunByCommand(sessionId, commandId),
-      listUnfinishedNativeRuns: sessionId => this.listUnfinishedNativeRuns(sessionId),
+      listActiveRuns: sessionId => this.listActiveRuns(sessionId),
+      listReconcilableRuns: sessionId => this.listReconcilableRuns(sessionId),
       listTerminals: () => this.listTerminals(),
       getTerminal: id => this.getTerminal(id),
       getSetting: (key, fallback) => this.getSetting(key, fallback),
@@ -303,8 +305,9 @@ export class Store {
     if (candidate.kind !== 'native' || candidate.archivedAt || !candidate.nativeSessionId) return;
     const { backendId, nativeSessionId } = candidate;
     const sessions = this.allSessions();
-    const activeRuns = this.listUnfinishedNativeRuns();
-    for (const run of activeRuns) {
+    // A released input still waiting to be heard of names its chat as well: a late receipt would bind there.
+    const openRuns = [...this.listActiveRuns(), ...this.listReconcilableRuns()];
+    for (const run of openRuns) {
       if (run.sessionId === ignoreRunSessionId) continue;
       if (run.native?.backendId === backendId && run.native.nativeSessionId === nativeSessionId) {
         throw new AppError('NATIVE_SESSION_ID_IN_USE', 'This native session is still referenced by an unresolved run', 409, {
@@ -315,7 +318,7 @@ export class Store {
     for (const owner of sessions) {
       if (owner.id === ignoreSessionId || owner.kind !== 'native') continue;
       if (owner.backendId !== backendId || owner.nativeSessionId !== nativeSessionId) continue;
-      if (!owner.archivedAt || activeRuns.some(run => run.sessionId === owner.id)) {
+      if (!owner.archivedAt || openRuns.some(run => run.sessionId === owner.id)) {
         throw new AppError('NATIVE_SESSION_ID_IN_USE', 'This native session is already bound to another conversation', 409, {
           backendId, ownerSessionId: owner.id,
         });
@@ -599,7 +602,7 @@ export class Store {
       this.replace('sessions', id, item);
       if (retiresInputsOnIdRotation(item.backendId) && current.nativeSessionId && current.nativeSessionId !== item.nativeSessionId
         && item.previousNativeSessionIds?.includes(current.nativeSessionId)) {
-        for (const run of this.listUnfinishedNativeRuns(id)) {
+        for (const run of this.listActiveRuns(id)) {
           if (run.native && runsApi.isRetiredUnconfirmed(item, run.native)) {
             this.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
           }
@@ -794,9 +797,12 @@ export class Store {
   transitionNativeRun(id: string, expectedDelivery: NativeDeliveryState[], nativePatch: Partial<NativeRunDetails>, runPatch: Partial<Run> = {}): IdentifiedRun | undefined {
     return runsApi.transitionNativeRun(this.port, id, expectedDelivery, nativePatch, runPatch);
   }
-  listUnfinishedNativeRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listUnfinishedNativeRuns(this.port, sessionId); }
+  /** The runs that still hold their conversation: queued, on their way in, unconfirmed, or with a turn that has not ended. Oldest first. */
+  listActiveRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listActiveRuns(this.port, sessionId); }
+  /** The runs let go of the queue with a receipt or an outcome still unheard. They hold nothing; only what corrects history late reads them. */
+  listReconcilableRuns(sessionId?: string): IdentifiedRun[] { return runsApi.listReconcilableRuns(this.port, sessionId); }
   /** A message of the conversation is on its way into the CLI (`runs.ts#isDeliveringRun`). */
-  isDeliveringNativeRun(sessionId: string): boolean { return runsApi.listUnfinishedNativeRuns(this.port, sessionId).some(runsApi.isDeliveringRun); }
+  isDeliveringNativeRun(sessionId: string): boolean { return runsApi.listActiveRuns(this.port, sessionId).some(runsApi.isDeliveringRun); }
   listRecentNativeRuns(sessionId: string, limit = 100): IdentifiedRun[] { return runsApi.listRecentNativeRuns(this.port, sessionId, limit); }
   listProviderEndedNativeRuns(): IdentifiedRun[] { return runsApi.listProviderEndedNativeRuns(this.port); }
   searchPrompts(pattern: string, limit: number, sessionId?: string, excludedBackendIds?: readonly string[], excludeTaskWorkspaces = false, hidePluginAgents = false, assistantHistory = false): MessageSearchHit[] {

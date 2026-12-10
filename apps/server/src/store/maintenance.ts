@@ -5,7 +5,8 @@ import { restartObservation } from '../session-identity.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
-import { isRetiredUnconfirmed } from './runs.js';
+import { bucketOfRun } from './run-lifecycle.js';
+import { isRetiredUnconfirmed, LIFECYCLE_MODEL_SINCE } from './runs.js';
 import { ACTIVE_SESSION_STATES, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
 
 /** Schema v2 cleanup: drop the ACP-only `interactions` table and every non-native conversation with its runs and events. */
@@ -24,6 +25,29 @@ function purgeAcpConversations(port: StorePort): void {
     port.db.exec('ROLLBACK');
     throw error;
   }
+}
+
+/**
+ * Schema v6: fills `runs.lifecycle_bucket` for the runs that are not closed. Every such run is among those the older
+ * unfinished query returned, so the rest keep the null the new column gave them and no JSON is rewritten.
+ */
+function backfillLifecycleBuckets(port: StorePort): void {
+  port.transaction(() => {
+    const rows = port.sql(`SELECT id,json FROM runs
+      WHERE json_extract(json,'$.native.delivery') IN ('queued','preparing','dispatching','input_sent','observed','uncertain')
+        AND json_extract(json,'$.state') NOT IN ('completed','failed','cancelled')`).all() as Array<{ id: string; json: string }>;
+    const fill = port.sql('UPDATE runs SET lifecycle_bucket=? WHERE id=?');
+    for (const row of rows) {
+      const bucket = bucketOfRun(port.run(row.json));
+      if (bucket && bucket !== 'closed') fill.run(bucket, row.id);
+    }
+    // A run from before native details existed has no bucket, so restart recovery no longer reads it: end it here.
+    const failure = runFailure('RUN_SERVER_RESTARTED', { phase: 'running' });
+    port.sql(`UPDATE runs SET json=json_set(json,'$.state','interrupted','$.error',?,'$.errorRef',json(?),'$.updatedAt',?)
+      WHERE json_extract(json,'$.native') IS NULL AND json_extract(json,'$.state')='running'`).run(failure.error, JSON.stringify(failure.errorRef), now());
+    port.setSetting(LIFECYCLE_MODEL_SINCE, now());
+    port.db.exec('PRAGMA user_version=6;');
+  });
 }
 
 function backfillSessionActivity(port: StorePort): void {
@@ -78,6 +102,9 @@ export function runStartupMigrations(port: StorePort, schemaVersion: number): vo
     try { port.db.exec(dropSpaceTables); port.db.exec(scrubSpaceReferences); } catch (error) { console.error('[riffet] store cleanup spaces failed; retrying on next start:', error); }
   }
   if (userVersion() === 4) port.db.exec('PRAGMA user_version=5;');
+  // Not retried on a later start like the cleanups above: with unfilled buckets the dispatcher would see no work.
+  if (userVersion() === 5) backfillLifecycleBuckets(port);
+  port.db.exec('DROP INDEX IF EXISTS run_native_unfinished;');
   if (!port.getSetting('session-last-activity-backfill-v1', false)) {
     try { backfillSessionActivity(port); } catch (error) { console.error('[riffet] store migration session-last-activity-backfill-v1 failed; retrying on next start:', error); }
   }
@@ -221,7 +248,7 @@ export function referencedAttachmentIds(port: StorePort, since: string): Set<str
  */
 export function pruneExitedTerminals(port: StorePort, before: string): number {
   const activeRunTerminals = new Set<string>();
-  for (const run of port.listUnfinishedNativeRuns()) if (run.native?.terminalId) activeRunTerminals.add(run.native.terminalId);
+  for (const run of [...port.listActiveRuns(), ...port.listReconcilableRuns()]) if (run.native?.terminalId) activeRunTerminals.add(run.native.terminalId);
   const oldExited = new Set(
     (port.sql(`SELECT id FROM terminals WHERE json_extract(json,'$.state')='exited' AND json_extract(json,'$.createdAt')<?`).all(before) as Array<{ id: string }>)
       .map(row => row.id),
@@ -299,42 +326,41 @@ export function reclaimSpace(port: StorePort, options: { busy?: () => boolean; c
   return result;
 }
 
+/**
+ * What a restart interrupted. Closed runs are not read: nothing of theirs was in flight. A released input is, so that
+ * one the restart caught mid-write stops claiming to be on its way.
+ */
 export function recoverInterruptedRuns(port: StorePort): void {
   port.transaction(() => {
-    for (const session of port.listSessions()) {
-      for (const run of port.listRuns(session.id)) {
-        if (session.kind === 'native' && run.native) {
-          if (['completed', 'failed', 'cancelled'].includes(run.state) || ['failed', 'cancelled'].includes(run.native.delivery)) continue;
-          const delivery = run.native.delivery;
-          if (delivery === 'queued' || delivery === 'preparing') {
-            if (run.native.intent === 'steer') { port.requeueSteer(run.id); continue; }
-            if (delivery !== 'queued' || run.state !== 'queued' || run.error) {
-              port.transitionNativeRun(run.id, [delivery], { delivery: 'queued' }, { state: 'queued', error: undefined });
-            }
-          } else if (delivery === 'dispatching' || delivery === 'input_sent') {
-            const released = run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && port.isSteerTargetTurnEnded(run);
-            port.transitionNativeRun(run.id, [delivery], {
-              delivery: 'uncertain',
-              ...(released ? { queueReleasedAt: now() } : {}),
-            }, {
-              state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'delivering' }),
-            });
-          } else if (!run.native.queueReleasedAt && (restartObservation(run.native.backendId) === 'hook'
-            && (delivery === 'observed' || delivery === 'uncertain' && run.native.nativeMessageId && run.native.nativeTurnId
-              && ['runtime_exit', 'turn_outcome_unknown'].includes(run.native.stage ?? '')
-              // Reopened only when a status or hook followed its turn: its end may still be reported.
-              && (run.native.timings?.turnNamedAt !== undefined || run.native.expectsTurnOutcome === true || run.native.intent === 'steer'))
-            || restartObservation(run.native.backendId) === 'daemon' && delivery === 'observed' && run.native.nativeTurnId)) {
-            port.transitionNativeRun(run.id, [delivery], { delivery: 'observed', stage: 'executing' }, {
-              state: 'running', error: undefined,
-            });
-          } else if (isRetiredUnconfirmed(session, run.native)
-            || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
-            port.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
-          }
-        } else if (run.state === 'running') {
-          port.updateRun(run.id, { state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'running' }) });
+    for (const run of [...port.listActiveRuns(), ...port.listReconcilableRuns()]) {
+      if (!run.native) continue;
+      const session = port.getSession(run.sessionId);
+      const delivery = run.native.delivery;
+      if (delivery === 'queued' || delivery === 'preparing') {
+        if (run.native.intent === 'steer') { port.requeueSteer(run.id); continue; }
+        if (delivery !== 'queued' || run.state !== 'queued' || run.error) {
+          port.transitionNativeRun(run.id, [delivery], { delivery: 'queued' }, { state: 'queued', error: undefined });
         }
+      } else if (delivery === 'dispatching' || delivery === 'input_sent') {
+        const released = run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && port.isSteerTargetTurnEnded(run);
+        port.transitionNativeRun(run.id, [delivery], {
+          delivery: 'uncertain',
+          ...(released ? { queueReleasedAt: now() } : {}),
+        }, {
+          state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'delivering' }),
+        });
+      } else if (!run.native.queueReleasedAt && (restartObservation(run.native.backendId) === 'hook'
+        && (delivery === 'observed' || delivery === 'uncertain' && run.native.nativeMessageId && run.native.nativeTurnId
+          && ['runtime_exit', 'turn_outcome_unknown'].includes(run.native.stage ?? '')
+          // Reopened only when a status or hook followed its turn: its end may still be reported.
+          && (run.native.timings?.turnNamedAt !== undefined || run.native.expectsTurnOutcome === true || run.native.intent === 'steer'))
+        || restartObservation(run.native.backendId) === 'daemon' && delivery === 'observed' && run.native.nativeTurnId)) {
+        port.transitionNativeRun(run.id, [delivery], { delivery: 'observed', stage: 'executing' }, {
+          state: 'running', error: undefined,
+        });
+      } else if (isRetiredUnconfirmed(session, run.native)
+        || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
+        port.transitionNativeRun(run.id, ['uncertain'], { queueReleasedAt: now() });
       }
     }
   });

@@ -12,7 +12,7 @@ export interface ControlSnapshotInput {
   /** `NativeDispatcher.queue` for this status. */
   queue: NativeQueue;
   blockage?: SessionControlSnapshot['blockage'];
-  /** Unfinished runs, plus any recent failure that may still need a decision. */
+  /** Active and reconcilable runs, plus any recent failure that may still need a decision. */
   runs: readonly Run[];
   capabilities?: { supportsInterrupt?: boolean; supportsTargetedStop?: boolean; supportsSteer?: boolean };
   /** `NativeDispatcher.taken`: the queued run a worker has taken up and not moved on yet. */

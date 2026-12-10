@@ -196,7 +196,8 @@ export interface StorePort {
   listRuns(sessionId: string): IdentifiedRun[];
   getRun(id: string): IdentifiedRun;
   findRunByCommand(sessionId: string, commandId: string): IdentifiedRun | undefined;
-  listUnfinishedNativeRuns(sessionId?: string): IdentifiedRun[];
+  listActiveRuns(sessionId?: string): IdentifiedRun[];
+  listReconcilableRuns(sessionId?: string): IdentifiedRun[];
   listTerminals(): TerminalInfo[];
   getTerminal(id: string): TerminalInfo;
   getSetting<T>(key: string, fallback: T): T;

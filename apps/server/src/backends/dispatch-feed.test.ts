@@ -10,6 +10,7 @@ import { CODEX_TRAITS } from './codex/index.js';
 import { DispatchFeed } from './dispatch-feed.js';
 import { NativeBackendService } from './service.js';
 import type { NativeBackendDriver, NativeBackendHost, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage } from './types.js';
+import { seedNativeRun } from '../store/testing.js';
 
 /** The traits the Cursor plugin declares (`plugins/riffet/cursor/backend.ts`); the service reads traits, never a backend id. */
 const CURSOR_TRAITS: NativeBackendTraits = { settlesSlashOnSubmit: true, untaggedEcho: true, ownsSessionObservation: true, resumesByNativeId: true, terminalName: 'Cursor' };
@@ -71,7 +72,7 @@ describe('dispatcher fed by the journal', () => {
     cleanups.push(env.close);
     const { store, session, writer } = env;
     const run = store.acceptNativeRun(session.id, 'absorbed', input('continue'), { mode: 'agent' }, 0);
-    store.transitionNativeRun(run.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1', backendId: 'claude' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1', backendId: 'claude' });
     env.setStatus({ phase: 'busy' });
     const dispatcher = env.dispatcher();
     cleanups.push(() => dispatcher.close());
@@ -103,10 +104,10 @@ describe('dispatcher fed by the journal', () => {
     const bound = accept('bound');
     const queued = accept('queued');
     for (const run of [receipted, missed, bound]) {
-      store.transitionNativeRun(run.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'chat-1',
+      seedNativeRun(store, run.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'chat-1',
         ...(run === bound ? { nativeMessageId: 'bound-message' } : {}) }, { state: 'interrupted', error: 'Unknown input' });
     }
-    store.transitionNativeRun(inFlight.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1' });
+    seedNativeRun(store, inFlight.id, ['queued'], { delivery: 'input_sent', nativeSessionId: 'chat-1' });
     const dispatcher = env.dispatcher();
     cleanups.push(() => dispatcher.close());
     dispatcher.kick();
@@ -148,8 +149,8 @@ describe('dispatcher fed by the journal', () => {
     const { store, session, host } = env;
     const previous = store.acceptNativeRun(session.id, 'previous', input('old'), { mode: 'agent' }, 0);
     const other = store.acceptNativeRun(session.id, 'other', input('other'), { mode: 'agent' }, 0);
-    store.transitionNativeRun(previous.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'chat-1' }, { state: 'interrupted' });
-    store.transitionNativeRun(other.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'unknown' }, { state: 'interrupted' });
+    seedNativeRun(store, previous.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'chat-1' }, { state: 'interrupted' });
+    seedNativeRun(store, other.id, ['queued'], { delivery: 'uncertain', nativeSessionId: 'unknown' }, { state: 'interrupted' });
     host.setNativeSessionId(session.id, 'chat-2');
     store.updateSession(session.id, { previousNativeSessionIds: ['chat-1'] });
     expect(store.getRun(previous.id).native!.queueReleasedAt).toBeUndefined();
@@ -162,9 +163,9 @@ describe('dispatcher fed by the journal', () => {
     const env = setup('codex');
     cleanups.push(env.close);
     const unknown = env.store.acceptNativeRun(env.session.id, 'unbound-command', input('/review'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(unknown.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', backendId: 'codex', nativeSessionId: 'chat-1', slashCommand: true }, { state: 'interrupted' });
+    seedNativeRun(env.store, unknown.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', backendId: 'codex', nativeSessionId: 'chat-1', slashCommand: true }, { state: 'interrupted' });
     const known = env.store.acceptNativeRun(env.session.id, 'known-command', input('known turn'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(known.id, ['queued'], { delivery: 'observed', stage: 'executing', backendId: 'codex', nativeSessionId: 'chat-1', nativeTurnId: 'known-turn', nativeMessageId: 'known-user' }, { state: 'running' });
+    seedNativeRun(env.store, known.id, ['queued'], { delivery: 'observed', stage: 'executing', backendId: 'codex', nativeSessionId: 'chat-1', nativeTurnId: 'known-turn', nativeMessageId: 'known-user' }, { state: 'running' });
     env.writer.turnStarted('known-turn', at(0), known.id);
     env.setStatus({ phase: 'busy', activeTurn: { nativeSessionId: 'chat-1', turnId: 'known-turn' } });
     env.driver.interrupt = async () => { env.writer.turnEnded('known-turn', 'interrupted', at(2)); env.setStatus({ phase: 'idle' }); };
@@ -243,7 +244,7 @@ describe('dispatcher fed by the journal', () => {
     const env = setup('codex', sent);
     cleanups.push(env.close);
     const run = env.store.acceptNativeRun(env.session.id, 'late-first-end', input('finish it'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(run.id, ['queued'], {
+    seedNativeRun(env.store, run.id, ['queued'], {
       delivery: 'cancelled', stage: 'turn_outcome_unknown', backendId: 'codex', nativeSessionId: 'chat-1', nativeTurnId: 'late-turn', nativeMessageId: 'late-user',
     }, { state: 'interrupted' });
     env.writer.turnStarted('late-turn', at(0), run.id);
@@ -295,7 +296,7 @@ describe('dispatcher fed by the journal', () => {
     const env = setup('codex', sent);
     cleanups.push(env.close);
     const run = env.store.acceptNativeRun(env.session.id, 'cmd-restart', input('build it'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(run.id, ['queued'], {
+    seedNativeRun(env.store, run.id, ['queued'], {
       delivery: 'cancelled', stage: 'provider_cancelled', backendId: 'codex', nativeSessionId: 'chat-1', nativeTurnId: 'turn-1', nativeMessageId: 'u1', attempt: 1,
     }, { state: 'interrupted' });
     env.writer.turnStarted('turn-1', at(0), run.id);
@@ -313,7 +314,7 @@ describe('dispatcher fed by the journal', () => {
     const env = setup('claude', sent);
     cleanups.push(env.close);
     const run = env.store.acceptNativeRun(env.session.id, `cmd-restart-${state}`, input('build it'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(run.id, ['queued'], {
+    seedNativeRun(env.store, run.id, ['queued'], {
       delivery: state === 'failed' ? 'failed' : 'observed', stage: state === 'failed' ? 'provider_failed' : 'completed',
       backendId: 'claude', nativeSessionId: 'chat-1', nativeTurnId: 'turn-1', nativeMessageId: 'u1', attempt: 1,
     }, { state, error: state === 'failed' ? 'mistaken failure' : undefined });
@@ -323,7 +324,7 @@ describe('dispatcher fed by the journal', () => {
     env.writer.turnEnded('turn-1', state === 'failed' ? 'completed' : 'failed', at(3), state === 'completed' ? 'actual provider failure' : undefined);
     const sibling = env.store.acceptNativeRun(env.session.id, `settled-${state}`, input('already settled'), { mode: 'agent' }, 0,
       { target: { nativeSessionId: 'chat-1', turnId: 'turn-1' }, ownerRunId: run.id });
-    env.store.transitionNativeRun(sibling.id, ['queued'], { delivery: state === 'failed' ? 'observed' : 'failed',
+    seedNativeRun(env.store, sibling.id, ['queued'], { delivery: state === 'failed' ? 'observed' : 'failed',
       stage: state === 'failed' ? 'completed' : 'provider_failed', nativeMessageId: 'sibling', timings: { completedAt: 123 } },
     { state: state === 'failed' ? 'completed' : 'failed', error: state === 'completed' ? 'actual provider failure' : undefined });
     const settledSibling = env.store.getRun(sibling.id);
@@ -351,7 +352,7 @@ describe('dispatcher fed by the journal', () => {
     const persisted = ['unchanged', 'user-stopped'].map((commandId, index) => {
       const turnId = `turn-${index}`;
       const run = env.store.acceptNativeRun(env.session.id, commandId, input('work'), { mode: 'agent' }, 0);
-      env.store.transitionNativeRun(run.id, ['queued'], { delivery: 'failed', stage: 'provider_failed', backendId: 'claude',
+      seedNativeRun(env.store, run.id, ['queued'], { delivery: 'failed', stage: 'provider_failed', backendId: 'claude',
         nativeSessionId: 'chat-1', nativeTurnId: turnId, nativeMessageId: `u${index}`, attempt: 1 }, { state: 'failed', error: 'failed' });
       env.writer.turnStarted(turnId, at(0), run.id);
       env.writer.turnEnded(turnId, 'failed', at(1), 'failed');
@@ -394,7 +395,7 @@ describe('dispatcher fed by the journal', () => {
 
     // A turn that ended while nothing listened: the next dispatcher reads it from the log.
     const second = env.store.acceptNativeRun(env.session.id, 'cmd-2', input('again'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(second.id, ['queued'], { delivery: 'observed', stage: 'executing', backendId: 'codex', nativeSessionId: 'chat-1', nativeMessageId: 'u2', nativeTurnId: 'turn-2', baselineSequence: 0 }, { state: 'running' });
+    seedNativeRun(env.store, second.id, ['queued'], { delivery: 'observed', stage: 'executing', backendId: 'codex', nativeSessionId: 'chat-1', nativeMessageId: 'u2', nativeTurnId: 'turn-2', baselineSequence: 0 }, { state: 'running' });
     env.writer.turnStarted('turn-2', at(4), second.id);
     env.writer.commit({ events: [row(env.session.id, 'u2', 'user_message_chunk', 'turn-2', { commandId: 'cmd-2', content: { type: 'text', text: 'again' } })], cursor: '3' });
     env.writer.turnEnded('turn-2', 'completed', at(5));
@@ -469,7 +470,7 @@ describe('dispatcher fed by the journal', () => {
     const env = setup('cursor', () => undefined);
     cleanups.push(env.close);
     const run = env.store.acceptNativeRun(env.session.id, 'cmd-released', input('old prompt'), { mode: 'agent' }, 0);
-    env.store.transitionNativeRun(run.id, ['queued'], {
+    seedNativeRun(env.store, run.id, ['queued'], {
       delivery: 'uncertain', stage: 'confirmation', backendId: 'cursor', nativeSessionId: 'chat-1',
       queueReleasedAt: at(1), baselineSequence: 0,
     }, { state: 'interrupted' });
