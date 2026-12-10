@@ -537,7 +537,8 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
       // A pre-dispatch cancellation has no user-visible CLI message to reconcile. Keep a real
       // echoed message above, and keep in-flight stops (state='interrupted') visible as well.
       if (run.state === 'cancelled') continue;
-      const activeDelivery = ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery);
+      const activeDelivery = !run.native.queueReleasedAt
+        && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery);
       // Earlier confirmed turns were removed by compaction as well. Their receipts are not
       // fresh prompts and must not be appended after the restored latest turn's answer.
       if (compacted && !activeDelivery && run.native.nativeMessageId) continue;

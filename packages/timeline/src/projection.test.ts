@@ -838,4 +838,27 @@ describe('timeline projection contract', () => {
       { key: 'event:107:0', text: 'move charts to plugin repo', runId: undefined },
     ]);
   });
+
+  it('omits released uncertain runs older than the visible window while keeping unreleased queue-holding ones', () => {
+    const events = [
+      ev(10, 'user_message_chunk', text('current prompt'), { nativeId: 'msg-cur', nativeTurnId: 'turn-cur' }),
+      ev(11, 'agent_message_chunk', text('working...'), { nativeId: 'msg-cur-a', nativeTurnId: 'turn-cur' }),
+    ];
+    const runs = [
+      nativeRun('run-old-released', 'interrupted', 'old steer', 1, {
+        intent: 'steer', delivery: 'uncertain', stage: 'confirmation',
+        queueReleasedAt: at(2), inputEntry: { generation: 'stale-gen', seq: 5 },
+      }),
+      nativeRun('run-held', 'interrupted', 'unreleased steer', 3, {
+        intent: 'steer', delivery: 'uncertain', stage: 'confirmation',
+        inputEntry: { generation: 'stale-gen', seq: 6 },
+      }),
+      nativeRun('run-cur', 'running', 'current prompt', 10, {
+        nativeMessageId: 'msg-cur', nativeSessionId: 'chat-1', nativeTurnId: 'turn-cur',
+      }),
+    ];
+    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, 'chat-1', { generation: 'new-gen', from: 10 });
+    const users = items.filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
+    expect(users.map(u => u.run?.id)).toEqual(['run-held', 'run-cur']);
+  });
 });

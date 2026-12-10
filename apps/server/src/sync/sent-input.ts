@@ -36,23 +36,33 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
   return () => { offRebuilt(); offRuns(); };
 }
 
+const awaitingEcho = (run: Run): boolean => {
+  const native = run.native;
+  return Boolean(
+    native
+    && !native.queueReleasedAt
+    && (run.state === 'queued' || run.state === 'running')
+    && (native.delivery === 'dispatching' || native.delivery === 'input_sent'),
+  );
+};
+
 /**
  * T10: the session's log started over (`identity-changed`) and has been read up to the present again. A message
  * still in flight lost its place with the old log, so it is recorded again: after the history the reread wrote,
- * which is where a message the CLI has not echoed yet belongs. A finished one keeps the older placement.
+ * which is where a message the CLI has not echoed yet belongs. Historical uncertain/released and already-observed
+ * runs keep the older placement (or a source-reconstructed position) so they never jump below newer turns.
  */
 function rejournal(store: Store, ingest: TranscriptIngest, sessionId: string): void {
   let writer: ReturnType<TranscriptIngest['writer']>;
   try { writer = ingest.writer(sessionId); } catch { return; }
-  const unfinished = new Set(store.listUnfinishedNativeRuns(sessionId).map(run => run.id));
   for (const run of store.listRuns(sessionId)) {
     const native = run.native;
     if (!native?.inputEntry || native.inputEntry.generation === writer.generation) continue;
     try {
       // A source can reconstruct the original byte-fence position while importing. If it cannot,
-      // only an unfinished input needs a replacement position after the newly imported history.
+      // only an input still in flight awaiting echo belongs after the newly imported history.
       const entry = writer.inputPosition(run.id)
-        ?? (unfinished.has(run.id) ? writer.inputSent(run.id, run.commandId, fencedAt(run)) : undefined);
+        ?? (awaitingEcho(run) ? writer.inputSent(run.id, run.commandId, fencedAt(run)) : undefined);
       if (entry) store.transitionNativeRun(run.id, [native.delivery], { inputEntry: entry });
     } catch (error) {
       console.warn(`[riffet] recording the sent input of ${sessionId}/${run.id} again failed`, error);

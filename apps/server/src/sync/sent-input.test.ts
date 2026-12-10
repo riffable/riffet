@@ -42,4 +42,82 @@ describe('sent inputs in the journal (docs/TURN-LIFECYCLE.md T1)', () => {
     stop();
     ingest.close();
   });
+
+  it('re-records only in-flight runs awaiting echo after a journal rebuild, leaving released uncertain and observed runs in place', async () => {
+    const store = new Store(':memory:');
+    stores.push(store);
+    let generationChanged = false;
+    const ingest = new TranscriptIngest({
+      journal: store.journal,
+      source: () => ({
+        identity: () => 'chat-1',
+        async pull(writer, _signal) {
+          if (!generationChanged) return { caughtUp: true };
+          generationChanged = false;
+          writer.rebuild('identity-changed');
+          writer.commit({
+            events: [{
+              sequence: 1,
+              sessionId: session.id,
+              runId: 'turn:1',
+              type: 'user_message_chunk',
+              nativeId: 'echo-current',
+              nativeTurnId: 'turn-current',
+              createdAt: '2026-12-10T03:25:00.000Z',
+              data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'current task' } },
+            }],
+            cursor: '1',
+          });
+          return { caughtUp: true };
+        },
+        async drain(writer) {
+          await this.pull(writer, new AbortController().signal);
+        },
+        close() {},
+      }),
+    });
+    const stop = journalSentInputs(store, ingest);
+    const project = store.createProject('/tmp/sent-input-rebuild', 'Sent input rebuild');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', model: config.model, mode: config.mode, nativeSessionId: 'chat-1' });
+    const key = laneKey(session.id, 'main');
+
+    const oldUncertain = store.acceptNativeRun(session.id, 'cmd-old-uncertain', { text: 'push to main', attachmentIds: [], context: [] }, config, 0);
+    store.transitionNativeRun(oldUncertain.id, ['queued'], { delivery: 'preparing' });
+    store.transitionNativeRun(oldUncertain.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-04T03:28:48.000Z') } });
+    await Promise.resolve();
+    store.transitionNativeRun(oldUncertain.id, ['dispatching'], { delivery: 'uncertain', stage: 'confirmation', queueReleasedAt: '2026-12-04T04:04:28.000Z' }, { state: 'interrupted' });
+
+    const observed = store.acceptNativeRun(session.id, 'cmd-observed', { text: 'current task', attachmentIds: [], context: [] }, config, 0);
+    store.transitionNativeRun(observed.id, ['queued'], { delivery: 'preparing' });
+    store.transitionNativeRun(observed.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:08.000Z') } });
+    await Promise.resolve();
+    store.transitionNativeRun(observed.id, ['dispatching'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'echo-current' }, { state: 'running' });
+
+    const inFlight = store.acceptNativeRun(session.id, 'cmd-in-flight', { text: 'awaiting echo', attachmentIds: [], context: [] }, config, 0);
+    store.transitionNativeRun(inFlight.id, ['queued'], { delivery: 'preparing' });
+    store.transitionNativeRun(inFlight.id, ['preparing'], { delivery: 'dispatching', timings: { dispatchAt: Date.parse('2026-12-10T03:25:35.000Z') } });
+    await Promise.resolve();
+    store.transitionNativeRun(inFlight.id, ['dispatching'], { delivery: 'input_sent', stage: 'confirmation' }, { state: 'queued' });
+
+    const oldGeneration = store.journal.head(key).generation;
+    const oldUncertainEntry = store.getRun(oldUncertain.id).native!.inputEntry!;
+    const observedEntry = store.getRun(observed.id).native!.inputEntry!;
+    expect(oldUncertainEntry.generation).toBe(oldGeneration);
+
+    generationChanged = true;
+    const unfollow = ingest.follow(session.id);
+    await ingest.read(session.id);
+    unfollow();
+
+    const newGeneration = store.journal.head(key).generation;
+    expect(newGeneration).not.toBe(oldGeneration);
+    expect(store.getRun(oldUncertain.id).native!.inputEntry).toEqual(oldUncertainEntry);
+    expect(store.getRun(observed.id).native!.inputEntry).toEqual(observedEntry);
+    expect(store.getRun(inFlight.id).native!.inputEntry?.generation).toBe(newGeneration);
+    expect(store.journal.locate(key, inputMetaId(oldUncertain.id))).toBeUndefined();
+    expect(store.journal.locate(key, inputMetaId(observed.id))).toBeUndefined();
+    expect(store.journal.locate(key, inputMetaId(inFlight.id))).toBeDefined();
+    stop();
+    ingest.close();
+  });
 });
