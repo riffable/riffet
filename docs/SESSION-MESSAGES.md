@@ -73,7 +73,7 @@
 
 - 发送方从用户上一次发消息（任何不是来信的一轮或引导）以来，最多发 `SESSION_MESSAGE_BUDGET.autonomous` 条；用户再发一条消息就重新计数。两个会话来回回复，不经用户最多各发这么多条，之后结果写明「交给用户」。计数存在会话设置 `session-messages:<会话 id>`，删除会话时一并删除。
 - 没人照看的会话不列这两个工具：`agent_call` 开出的会话（`origin.kind === 'call'`，回答交还调用方）、成员的后台运行（`assistant`）和模型协作的席位（`council`）。
-- 成员没有看板能力（`taskBoard`）时也不列：它本来就看不到别的会话，也就不能给它们发消息。
+- 成员没有调度能力（`orchestrate`）时也不列：它本来就看不到别的会话，也就不能给它们发消息。
 - 发给自己会直接报错。
 
 上限在 `packages/contracts/src/budgets.ts` 的 `SESSION_MESSAGE_BUDGET`。

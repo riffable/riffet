@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Every team member can orchestrate: create tasks, hand them to an Agent or another member, and follow them up. It is on by default, and a member bound to a project only assigns work in that project. A task can be assigned to a member, who works it with its own role, memory and model; as the assignee it can also split the work into sub-tasks for Agents and follow them up itself. Questions from the assignee go to the member who handed out the task first, and only what needs your decision reaches the Inbox.
+- A member's model, memory consolidation, daily run limit and Before Starting Tasks are set in that member's own settings, the default member included; values from the old Personal Assistant settings page move into the default member. That page is now Team and only holds About Me and the capability packs. Tasks you create on the board are followed up by the member chosen in Task Board settings, or by nobody if none is chosen.
 - On Android, frosted top and bottom bars no longer shimmer while scrolling: colored marks passing under them show as a soft glow and text as a faint haze, and the folded Settings home bar is frosted too. Intensity under Interface Style is now Transparency and only sets how much shows through; existing settings look the same.
 - The conversation list on iPhone and Android uses larger text: titles are 16 pt, the second line 14 pt, and the time 13 pt on both.
 - A running conversation in the phone list shows a thicker ring around its whole Agent mark that grows and shrinks as it turns, instead of a small corner badge, and on iPhone the ring turns at a steady speed. The Android list's top bar is frosted again once rows scroll under it.

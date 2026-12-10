@@ -289,7 +289,7 @@ internal fun SettingsScreen(
                         SettingsSection.AUXILIARY -> AuxiliaryModelsSection(controller, auxiliaryOptions.first, auxiliaryOptions.second)
                         SettingsSection.NOTIFICATIONS -> NotificationsSection()
                         SettingsSection.INTERACTION -> InteractionSection(controller)
-                        SettingsSection.ASSISTANT -> AssistantSettingsSection(api, controller)
+                        SettingsSection.ASSISTANT -> AssistantSettingsSection(api)
                         SettingsSection.TASK_BOARD -> TaskBoardSettingsSection(api, controller)
                         SettingsSection.BACKENDS -> Unit
                         SettingsSection.PROVIDERS -> Unit

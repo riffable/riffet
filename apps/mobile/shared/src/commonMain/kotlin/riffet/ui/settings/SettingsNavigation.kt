@@ -68,7 +68,7 @@ internal enum class SettingsSection(
     BACKENDS(Res.string.settings_agent_settings, SettingsGroupKey.MODELS, RiffetIcons.SquareTerminal, true),
     PROVIDERS(Res.string.settings_model_providers, SettingsGroupKey.MODELS, RiffetIcons.Layers, true),
     AUXILIARY(Res.string.settings_auxiliary_models, SettingsGroupKey.MODELS, RiffetIcons.Brain, true),
-    ASSISTANT(Res.string.assistant_title, SettingsGroupKey.FEATURES, RiffetIcons.Bot, true),
+    ASSISTANT(Res.string.assistant_settings_title, SettingsGroupKey.FEATURES, RiffetIcons.Bot, true),
     TASK_BOARD(Res.string.task_board_title, SettingsGroupKey.FEATURES, RiffetIcons.SquareKanban, true),
     EXTENSIONS(Res.string.settings_extra_section_extensions, SettingsGroupKey.FEATURES, RiffetIcons.Puzzle),
     PLUGINS(Res.string.plugins_title, SettingsGroupKey.FEATURES, RiffetIcons.LayoutGrid),

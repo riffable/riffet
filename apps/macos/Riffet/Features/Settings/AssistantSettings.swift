@@ -1,8 +1,8 @@
 import SwiftUI
 import RiffetKit
 
-/// 个人助理 (docs/ASSISTANT.md §7.6): what it does in the background, which costs the owner tokens
-/// while they are away, and how it starts tasks. Saved at once, on the server, for every device.
+/// 团队: the capability packs and 委托 shared by the team. Each member's model and background
+/// limits are configured on the Web. Saved at once, on the server, for every device.
 struct AssistantSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
@@ -14,8 +14,6 @@ struct AssistantSettingsView: View {
     @State private var save = SettingsSaveState()
     @State private var refreshedAt = Date.distantPast
 
-    private static let dailyChoices = [10, 30, 100]
-
     var body: some View {
         if let workbench = model.workbench {
             form(workbench)
@@ -25,45 +23,12 @@ struct AssistantSettingsView: View {
     }
 
     private func form(_ workbench: Workbench) -> some View {
-        let assistant = workbench.settings?.assistant
-        let dailyRuns = assistant?.dailyRuns?.intValue ?? Self.dailyDefault
-        let dispatch = assistant?.dispatch == "all" ? "all" : "edits"
-        return Form {
-            Section {
-                modelRow(workbench)
-            }
-
+        Form {
             if !packs.isEmpty {
                 packsSection(workbench)
             }
 
-            SettingsBlock("后台运行", detail: "用个人助理的模型，按用量计费") {
-                SettingsRow(
-                    String(localized: "跟进任务"),
-                    detail: spent("supervise") ?? String(localized: "任务的会话停下、你不在时，核对交付或推动它")
-                ) {
-                    Toggle("跟进任务", isOn: Binding(
-                        get: { assistant?.supervision?.boolValue == true },
-                        set: { on in persist(workbench) { try await $0.setAssistantSupervision(on: on) } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .disabled(save.busy)
-                }
-
-                SettingsRow(
-                    String(localized: "记忆整理"),
-                    detail: spent("consolidate") ?? String(localized: "每晚，以及主对话压缩前")
-                ) {
-                    Toggle("记忆整理", isOn: Binding(
-                        get: { assistant?.consolidation?.boolValue != false },
-                        set: { on in persist(workbench) { try await $0.setAssistantConsolidation(on: on) } }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .disabled(save.busy)
-                }
-
+            Section {
                 Button { showsDelegations = true } label: {
                     HStack(spacing: Space.sm) {
                         Text("委托").foregroundStyle(palette.fg)
@@ -77,37 +42,7 @@ struct AssistantSettingsView: View {
                 }
                 .buttonStyle(.plain)
 
-                SettingsRow(String(localized: "24 小时内最多"), detail: budgetNote) {
-                    Picker("24 小时内最多", selection: Binding(
-                        get: { dailyRuns },
-                        set: { count in persist(workbench) { try await $0.setAssistantDailyRuns(count: Int32(count)) } }
-                    )) {
-                        ForEach(Self.dailyChoices.contains(dailyRuns) ? Self.dailyChoices : (Self.dailyChoices + [dailyRuns]).sorted(), id: \.self) { count in
-                            Text("\(count) 次").tag(count)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                    .disabled(save.busy)
-                }
-
                 SettingsFeedback(state: save)
-            }
-
-            SettingsBlock("任务") {
-                SettingsRow(String(localized: "开始任务前")) {
-                    FormSegmented("开始任务前", selection: Binding(
-                        get: { dispatch },
-                        set: { value in persist(workbench) { try await $0.setAssistantDispatch(value: value) } }
-                    )) {
-                        Text("改代码的先问我").tag("edits")
-                        Text("都先问我").tag("all")
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                    .disabled(save.busy)
-                }
             }
 
             SettingsScopeFooter()
@@ -135,36 +70,6 @@ struct AssistantSettingsView: View {
         }
     }
 
-    private static let dailyDefault = 30
-
-    // MARK: Model
-
-    /// The assistant's own agent and provider, as `assistantChoice` in `packages/contracts` resolves them.
-    private func choice(_ workbench: Workbench) -> (backend: String, profileId: String?, model: String?)? {
-        let saved = workbench.settings?.assistant
-        let savedBackend = saved?.backendId.map(backendWire)
-        guard let entry = workbench.backends.assistantEntry(saved: savedBackend) else { return nil }
-        // A saved provider and model belong to the saved agent only.
-        let kept = entry.agent == savedBackend && (saved?.profileId.map { id in id.isEmpty || entry.profiles.contains { $0.id == id } } ?? true)
-        let profile = kept ? saved?.profileId.flatMap { $0.isEmpty ? nil : $0 } : nil
-        let model = kept ? saved?.model.flatMap { $0.isEmpty ? nil : $0 } : nil
-        return (entry.agent, profile, model)
-    }
-
-    private func modelRow(_ workbench: Workbench) -> some View {
-        let own = choice(workbench)
-        return AgentModelRow(
-            workbench: workbench,
-            title: String(localized: "模型"),
-            agent: own?.backend,
-            profileId: own?.profileId,
-            model: own?.model,
-            disabled: save.busy
-        ) { entry, profile, value in
-            persist(workbench) { try await $0.rememberAssistant(backendId: entry.backendId, profileId: profile, model: value) }
-        }
-    }
-
     // MARK: Usage
 
     private func spent(_ job: String) -> String? {
@@ -176,13 +81,6 @@ struct AssistantSettingsView: View {
         if let note = spent("delegation") { return note }
         guard let delegations else { return nil }
         return String(localized: "\(delegations.filter { $0.state == "active" }.count) 项进行中")
-    }
-
-    private var budgetNote: String? {
-        guard let usage else { return nil }
-        return usage.waiting > 0
-            ? String(localized: "已开始 \(Int(usage.started)) 次，\(Int(usage.waiting)) 次在等")
-            : String(localized: "已开始 \(Int(usage.started)) 次")
     }
 
     // MARK: Loading and saving
@@ -244,16 +142,6 @@ struct AssistantSettingsView: View {
 
     private func loadDelegations(_ workbench: Workbench) async {
         if let api = workbench.host.api, let list = try? await api.assistantDelegations() { delegations = list }
-    }
-
-    private func persist(_ workbench: Workbench, _ change: @escaping (RiffetApi) async throws -> AppSettings) {
-        guard let api = workbench.host.api else { return }
-        Task {
-            await save.run {
-                workbench.store.applySavedSettings(settings: try await change(api))
-            }
-            if let used = try? await api.assistantRunUsage() { usage = used }
-        }
     }
 }
 

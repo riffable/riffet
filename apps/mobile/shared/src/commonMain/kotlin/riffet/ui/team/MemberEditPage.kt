@@ -120,7 +120,8 @@ internal fun MemberEditPage(
     // The catalog is read against the project the member would start in.
     val config = rememberMemberConfig(api, "new-member")
     val catalogProject = if (scopeKind == "project") project?.id else assistantProject(list.projects)?.id
-    val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }
+    val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
+    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
     LaunchedEffect(config, catalogProject, settings, list.backendRevision) {
         catalogProject?.let { config.sync(it, settings, list.backendRevision) }
     }

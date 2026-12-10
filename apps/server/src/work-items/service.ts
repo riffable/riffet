@@ -58,9 +58,17 @@ function status(value: unknown, allowed: readonly WorkItemStatus[] = WORK_ITEM_S
   if (typeof value !== 'string' || !allowed.includes(value as WorkItemStatus)) throw invalid(`status must be one of ${allowed.join(', ')}`);
   return value as WorkItemStatus;
 }
+/** A team member id (`AgentMember.id`); whether that member exists and may supervise is the caller's to check. */
+function memberId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\w-]{1,64}$/.test(value)) throw invalid('supervisorMemberId is not a member id');
+  return value;
+}
+
 function assignee(value: unknown): WorkItemAssignee {
   const item = value as { kind?: unknown; backendId?: unknown; profileId?: unknown; model?: unknown } | null;
   if (item?.kind === 'owner') return { kind: 'owner' };
+  const member = value as { kind?: unknown; memberId?: unknown } | null;
+  if (member?.kind === 'member') return { kind: 'member', memberId: memberId(member.memberId) };
   if (item?.kind === 'agent' && typeof item.backendId === 'string' && item.backendId && item.backendId.length <= 100) {
     const pick = (key: 'profileId' | 'model') => {
       const given = item[key];
@@ -70,7 +78,7 @@ function assignee(value: unknown): WorkItemAssignee {
     };
     return { kind: 'agent', backendId: item.backendId as NativeBackendId, ...pick('profileId'), ...pick('model') };
   }
-  throw invalid('assignee must be the owner or an agent with a backendId');
+  throw invalid('assignee must be the owner, an agent with a backendId, or a member with a memberId');
 }
 function clientId(value: unknown, name = 'id'): string | undefined {
   if (value === undefined) return undefined;
@@ -100,8 +108,11 @@ export interface WorkItemMessenger {
   /** Sends a message into a conversation; a retried `commandId` sends nothing new. */
   send(sessionId: string, text: string, commandId: string): void;
   /** Opens a conversation with [text]; [attach] runs in the write that creates it. Returns its id. */
-  /** `title` names the conversation after the task, rather than after the brief's first line. */
-  open(target: { projectId: string; backendId: NativeBackendId; backendProfileId?: string; model?: string; title: string }, text: string, attach: (sessionId: string) => void): Promise<string>;
+  /**
+   * `title` names the conversation after the task, rather than after the brief's first line. With `agentMemberId` the
+   * conversation is that member's, on its own agent and model; without `projectId`, in the member's own project.
+   */
+  open(target: { projectId?: string; backendId?: NativeBackendId; backendProfileId?: string; model?: string; agentMemberId?: string; title: string }, text: string, attach: (sessionId: string) => void): Promise<string>;
 }
 
 const COMPOSER_DROPPED_KEY = 'work-items:composer-dropped';
@@ -265,6 +276,7 @@ export class WorkItemService {
         ...(watch ? { watch } : {}),
         ...(extra.titleSessionId ? { titleSessionId: extra.titleSessionId } : {}),
         ...(extra.sourceSessionId ? { sourceSessionId: extra.sourceSessionId } : {}),
+        ...(input.supervisorMemberId !== undefined ? { supervisorMemberId: memberId(input.supervisorMemberId) } : {}),
         source: extra.source ?? 'board',
         statusAt: stamp, createdAt: stamp, updatedAt: stamp,
       };
@@ -283,6 +295,8 @@ export class WorkItemService {
       if (patch.description !== undefined) { const text = description(patch.description); if (text) next.description = text; else delete next.description; }
       if (patch.criteria !== undefined) { const criteria = criteriaOf(patch.criteria); if (criteria.length) next.criteria = criteria; else delete next.criteria; }
       if (patch.assignee !== undefined) next.assignee = assignee(patch.assignee);
+      if (patch.supervisorMemberId === null) delete next.supervisorMemberId;
+      else if (patch.supervisorMemberId !== undefined) next.supervisorMemberId = memberId(patch.supervisorMemberId);
       if (patch.projectId !== undefined) { if (patch.projectId === null) delete next.projectId; else next.projectId = this.requireProject(patch.projectId); }
       if (patch.parentId !== undefined) { if (patch.parentId === null) delete next.parentId; else next.parentId = this.requireParent(patch.parentId, id); }
       if (patch.blockedBy !== undefined) {
@@ -364,8 +378,9 @@ export class WorkItemService {
    */
   async start(id: string): Promise<{ item: WorkItem; sessionId?: string }> {
     const item = this.get(id);
-    if (item.assignee.kind !== 'agent') throw new AppError('WORK_ITEM_NO_AGENT', 'This task is assigned to the owner', 409);
-    if (!item.projectId) throw new AppError('WORK_ITEM_NO_PROJECT', 'Choose a project for this task first', 409);
+    if (item.assignee.kind === 'owner') throw new AppError('WORK_ITEM_NO_AGENT', 'This task is assigned to the owner', 409);
+    // A member without a project works in its own (a personal or global member's directory).
+    if (!item.projectId && item.assignee.kind === 'agent') throw new AppError('WORK_ITEM_NO_PROJECT', 'Choose a project for this task first', 409);
     if (item.status === 'done') throw new AppError('WORK_ITEM_DONE', 'This task is done', 409);
     if (item.status === 'cancelled') throw new AppError('WORK_ITEM_CANCELLED', 'This task is closed', 409);
     if (this.starting.has(id) || this.sessionsOf(id).length) throw new AppError('WORK_ITEM_STARTED', 'This task already has a conversation', 409);
@@ -392,17 +407,21 @@ export class WorkItemService {
 
   private async open(item: WorkItem): Promise<{ item: WorkItem; sessionId: string }> {
     const id = item.id;
-    if (item.assignee.kind !== 'agent' || !item.projectId || !this.messenger) throw new AppError('WORK_ITEM_STARTED', 'This task cannot start', 409);
+    const { assignee } = item;
+    if (assignee.kind === 'owner' || (assignee.kind === 'agent' && !item.projectId) || !this.messenger) throw new AppError('WORK_ITEM_STARTED', 'This task cannot start', 409);
     this.starting.add(id);
     try {
-      const sessionId = await this.messenger().open({ projectId: item.projectId, backendId: item.assignee.backendId, ...(item.assignee.profileId ? { backendProfileId: item.assignee.profileId } : {}), ...(item.assignee.model ? { model: item.assignee.model } : {}), title: item.title }, this.brief(id), session => { this.attachSession(session, id); });
+      const target = assignee.kind === 'member'
+        ? { ...(item.projectId ? { projectId: item.projectId } : {}), agentMemberId: assignee.memberId }
+        : { projectId: item.projectId!, backendId: assignee.backendId, ...(assignee.profileId ? { backendProfileId: assignee.profileId } : {}), ...(assignee.model ? { model: assignee.model } : {}) };
+      const sessionId = await this.messenger().open({ ...target, title: item.title }, this.brief(id), session => { this.attachSession(session, id); });
       return { item: this.get(id), sessionId };
     } finally { this.starting.delete(id); }
   }
 
   /** Whether [item] waits to start (§4.4): asked to start while a prerequisite was open, still in progress with no conversation. */
   private waiting(item: WorkItem): boolean {
-    return Boolean(item.startQueued) && item.status === 'doing' && item.assignee.kind === 'agent' && !this.starting.has(item.id) && !this.sessionsOf(item.id).length;
+    return Boolean(item.startQueued) && item.status === 'doing' && item.assignee.kind !== 'owner' && !this.starting.has(item.id) && !this.sessionsOf(item.id).length;
   }
 
   /** A waiting item with a prerequisite cancelled goes to the inbox once. */
@@ -541,12 +560,16 @@ export class WorkItemService {
     });
   }
 
-  /** The owner's answer: sent to the conversation that asked, then the question leaves the item. */
-  answer(id: string, questionId: string, answer: unknown, commandId: unknown): WorkItem {
+  /**
+   * The owner's answer, or the supervisor's (`by`, docs/TASK-BOARD.md §5.2): sent to the conversation that asked, then
+   * the question leaves the item.
+   */
+  answer(id: string, questionId: string, answer: unknown, commandId: unknown, by?: 'assistant'): WorkItem {
     const reply = text(answer, 'text', WORK_ITEM_LIMITS.comment);
     const command = clientId(commandId, 'commandId') ?? (() => { throw invalid('commandId is required'); })();
     const item = this.get(id);
     const question = item.questions?.find(entry => entry.id === questionId);
+    if (by && this.items.event(command)) return item;
     if (!question) {
       if (this.items.events(id).some(event => event.kind === 'answer' && event.questionId === questionId)) return item;
       throw new AppError('QUESTION_NOT_FOUND', 'This question does not exist', 404);
@@ -555,9 +578,10 @@ export class WorkItemService {
     return this.write(() => {
       const current = this.get(id);
       const questions = (current.questions ?? []).filter(entry => entry.id !== questionId);
-      this.record(id, { kind: 'answer', questionId, text: reply });
+      if (by) this.record(id, { kind: 'answer', questionId, text: reply, by }, command);
+      else this.record(id, { kind: 'answer', questionId, text: reply });
       const next: WorkItem = { ...current, updatedAt: now() };
-      delete next.stuck;
+      if (!by) delete next.stuck;
       if (questions.length) next.questions = questions; else delete next.questions;
       this.items.update(next);
       return next;
@@ -603,7 +627,7 @@ export class WorkItemService {
     let count = 0, since: string | undefined;
     for (let index = events.length - 1; index >= 0; index--) {
       const event = events[index]!;
-      if (event.kind === 'nudge' || (event.kind === 'rework' && event.by === 'assistant')) { count++; since = event.at; continue; }
+      if (event.kind === 'nudge' || ((event.kind === 'rework' || event.kind === 'answer') && event.by === 'assistant')) { count++; since = event.at; continue; }
       if (event.kind === 'submit' || event.kind === 'answer' || (event.kind === 'rework' && !event.by) || event.kind === 'status') break;
     }
     if (!count || !since) return count;
@@ -628,6 +652,12 @@ export class WorkItemService {
       if (!this.items.event(commandId)) this.record(id, { kind: 'nudge', sessionId, text: body }, commandId);
       return current;
     });
+  }
+
+  /** Supervision's answer to the conversation's question, refused like a nudge after two pushes without progress. */
+  superviseAnswer(id: string, questionId: string, reply: unknown, commandId: string): WorkItem {
+    if (!this.items.event(commandId) && this.pushesWithoutProgress(id) >= SUPERVISION_PUSHES) throw new AppError('SUPERVISION_LIMIT', 'This task was pushed twice without progress; report it to the owner instead', 409);
+    return this.answer(id, questionId, reply, commandId, 'assistant');
   }
 
   /** Supervision's rework, refused like a nudge after two pushes without progress. */

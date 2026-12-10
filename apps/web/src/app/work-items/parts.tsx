@@ -7,6 +7,7 @@ import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
+import { MemberAvatar } from '../team/MemberAvatar';
 import { useLists } from '../state/stores';
 import type { WorkItemLive } from './model';
 
@@ -105,14 +106,17 @@ export function LiveMark({ live, words = true, className }: { live: WorkItemLive
   );
 }
 
-/** Who works on it: the agent's mark, or the owner's avatar. */
+/** Who works on it: the agent's mark, a member's avatar, or the owner's. */
 export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssignee; size?: number }) {
   const label = useAssigneeLabel()(assignee);
   const owner = useLists((state) => state.owner);
+  const member = useLists((state) => assignee.kind === 'member' ? state.teamMembers.find((entry) => entry.id === assignee.memberId) : undefined);
   return (
     <Tip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0">
-        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} /> : <AgentLogo backend={assignee.backendId} size={size} />}
+        {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} />
+          : assignee.kind === 'member' ? <MemberAvatar member={member ?? { id: assignee.memberId, name: label }} size={size} />
+          : <AgentLogo backend={assignee.backendId} size={size} />}
       </span>
     </Tip>
   );
@@ -121,7 +125,11 @@ export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssign
 export function useAssigneeLabel(): (assignee: WorkItemAssignee) => string {
   const { t } = useLingui();
   const label = useBackendLabel();
-  return (assignee) => assignee.kind === 'owner' ? t({ message: '我', context: 'work-item-assignee' }) : label(assignee.backendId);
+  const members = useLists((state) => state.teamMembers);
+  return (assignee) => assignee.kind === 'owner' ? t({ message: '我', context: 'work-item-assignee' })
+    // An archived member is not in the list; its id means nothing to the reader.
+    : assignee.kind === 'member' ? members.find((member) => member.id === assignee.memberId)?.name ?? t({ message: '成员', context: 'work-item-assignee' })
+    : label(assignee.backendId);
 }
 
 export const WorkItemNumber = ({ number, className }: { number: number; className?: string }) =>

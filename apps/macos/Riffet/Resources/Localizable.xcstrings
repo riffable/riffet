@@ -321,16 +321,6 @@
         }
       }
     },
-    "用个人助理的模型，按用量计费": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uses the assistant's model, billed by usage"
-          }
-        }
-      }
-    },
     "移除插件源？": {
       "localizations": {
         "en": {
@@ -351,43 +341,13 @@
         }
       }
     },
-    "助理 后台 跟进 记忆 委托 模型 任务 assistant background delegation": {
+    "团队 助理 能力包 委托 team assistant capability pack delegation": {
       "comment": "Search terms, space-separated",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "assistant background delegation memory follow-up model task"
-          }
-        }
-      }
-    },
-    "后台运行与任务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background runs and tasks"
-          }
-        }
-      }
-    },
-    "改代码的先问我": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask before code changes"
-          }
-        }
-      }
-    },
-    "开始任务前": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Before starting a task"
+            "value": "team assistant capability pack delegation"
           }
         }
       }
@@ -402,26 +362,6 @@
         }
       }
     },
-    "已开始 %lld 次，%lld 次在等": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld started, %2$lld waiting"
-          }
-        }
-      }
-    },
-    "已开始 %lld 次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld started"
-          }
-        }
-      }
-    },
     "%lld 次": {
       "localizations": {
         "en": {
@@ -432,42 +372,12 @@
         }
       }
     },
-    "24 小时内最多": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per 24 hours, at most"
-          }
-        }
-      }
-    },
     "委托": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Delegations"
-          }
-        }
-      }
-    },
-    "每晚，以及主对话压缩前": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nightly, and before the main conversation is compacted"
-          }
-        }
-      }
-    },
-    "任务的会话停下、你不在时，核对交付或推动它": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When a task's conversation stops while you're away, checks the delivery or moves it on"
           }
         }
       }
@@ -558,16 +468,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pinned"
-          }
-        }
-      }
-    },
-    "记忆整理": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Memory consolidation"
           }
         }
       }
@@ -682,32 +582,12 @@
         }
       }
     },
-    "都先问我": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Always ask"
-          }
-        }
-      }
-    },
     "近 %lld 天 %lld 次 · %@ tokens": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%2$lld runs in %1$lld days · %3$@ tokens"
-          }
-        }
-      }
-    },
-    "跟进任务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Follow up on tasks"
           }
         }
       }
@@ -9355,6 +9235,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Revert code to before this turn?"
+          }
+        }
+      }
+    },
+    "能力包与委托": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capability packs and delegations"
           }
         }
       }

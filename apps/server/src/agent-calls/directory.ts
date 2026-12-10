@@ -1,3 +1,4 @@
+import { isPublicSession } from '../session-audience.js';
 import {
   AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, paramKind, parseSelection,
   type AgentCallMode, type AgentMember, type AgentMention, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId,
@@ -13,7 +14,7 @@ import type { AgentCallDeps } from './service.js';
  * everything is read from the store, the team and the providers' catalogs each time.
  */
 
-export type AgentDirectoryDeps = Pick<AgentCallDeps, 'store' | 'team' | 'assistantDefaults' | 'agents' | 'catalog' | 'usage'>;
+export type AgentDirectoryDeps = Pick<AgentCallDeps, 'store' | 'team' | 'agents' | 'catalog' | 'usage'>;
 
 export const agentValue = (backendId: string, profileId?: string) => profileId ? `${backendId}/${profileId}` : backendId;
 export const memberValue = (memberId: string) => `member/${memberId}`;
@@ -76,7 +77,7 @@ export class AgentDirectory {
    */
   async callable(caller: Session): Promise<{ agents: Array<Record<string, unknown>>; note?: string }> {
     const anyBackends = this.grantsAny(caller);
-    const anyMembers = this.grantsAnyMembers(caller);
+    const anyMembers = this.grantsAny(caller);
     const { backends: backendMentions, members: memberMentions } = this.mentions(caller);
     const catalogEntries = await this.deps.agents();
     const team = this.deps.team?.();
@@ -188,33 +189,28 @@ export class AgentDirectory {
     if (!member || member.archivedAt) throw new AppError('MEMBER_NOT_FOUND', `Team member ${memberId} does not exist or is archived`, 404);
     if (this.callerMember(caller)?.id === member.id) throw new AppError('AGENT_NOT_ALLOWED', 'A team member cannot call itself', 403);
     const { members } = this.mentions(caller);
-    if (!members.has(member.id) && !this.grantsAnyMembers(caller)) {
+    if (!members.has(member.id) && !this.grantsAny(caller)) {
       throw new AppError('AGENT_NOT_ALLOWED', `The user has not let this conversation call ${member.name}: they @-mention the member, or enable team calls`, 403);
     }
     return member;
   }
 
   resolveMemberTarget(member: AgentMember, catalog: readonly NativeBackendCatalogEntry[]): { entry: NativeBackendCatalogEntry; profile: NativeBackendProfile; model?: string } | undefined {
-    const defaults = this.deps.assistantDefaults?.();
-    const preferredId = member.target?.backendId ?? defaults?.backendId;
+    const preferredId = member.target?.backendId;
     const preferred = catalog.find(item => item.backendId === preferredId);
-    if (member.target?.backendId && preferred?.capabilities.supportsStandingMember === false) return undefined;
+    if (preferredId && preferred?.capabilities.supportsStandingMember === false) return undefined;
     // `available` describes the default profile; a member may pin another installed CLI.
-    const preferredProfileId = member.target?.backendId ? member.target.profileId : defaults?.profileId;
-    const pinned = preferred?.profiles.some(item => item.id === preferredProfileId && !item.isDefault);
+    const pinned = preferred?.profiles.some(item => item.id === member.target?.profileId && !item.isDefault);
     const eligible = preferred && (preferred.available || pinned) && isStandingMemberBackend(preferred);
     // When a saved TRAE profile becomes unavailable, no other agent should receive this member's instructions.
     if (!eligible && preferredId === 'traex') return undefined;
     const entry = eligible ? preferred : catalog.find(item => item.available && isStandingMemberBackend(item));
     if (!entry) return undefined;
-    const profileId = member.target?.backendId === entry.backendId ? member.target?.profileId : defaults?.backendId === entry.backendId ? defaults?.profileId : undefined;
+    const own = preferredId === entry.backendId;
+    const profileId = own ? member.target?.profileId : undefined;
     const profile = (profileId ? entry.profiles.find(item => item.id === profileId) : undefined) ?? entry.profiles.find(item => item.isDefault) ?? entry.profiles[0];
     if (!profile) return undefined;
-    const model = member.target?.backendId === entry.backendId
-      ? member.target?.model
-      : !member.target?.backendId && defaults?.backendId === entry.backendId
-        ? defaults?.model
-        : undefined;
+    const model = own ? member.target?.model : undefined;
     return { entry, profile, ...(model ? { model } : {}) };
   }
 
@@ -258,13 +254,14 @@ export class AgentDirectory {
     };
   }
 
+  /**
+   * 「调用其他 Agent」 in the conversation, or for a member's conversation its 调度 alone (docs/TEAM.md §4.1): any Agent
+   * or member, without an `@`. A member's old `riffet.agents` tool group no longer counts.
+   */
   private grantsAny(caller: Session): boolean {
+    const member = this.callerMember(caller);
+    if (member) return member.capabilities.orchestrate && !isPublicSession(caller);
     return (caller.toolGroups ?? []).includes(AGENT_CALL_TOOL_GROUP);
-  }
-
-  /** Whether the caller may autonomously invoke team members (without explicit user `@`). */
-  private grantsAnyMembers(caller: Session): boolean {
-    return this.grantsAny(caller) || this.callerMember(caller)?.capabilities.memberCalls === true;
   }
 
   /** The Agents and team members the owner @-mentioned in this conversation, each as last picked. */

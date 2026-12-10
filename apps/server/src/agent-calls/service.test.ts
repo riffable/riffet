@@ -659,23 +659,23 @@ describe('AgentCallService', () => {
     expect(h.store.listRuns(result.call)).toHaveLength(3);
   });
 
-  it('calls team members with explicit @mention even without memberCalls, routes project scope, blocks self-call and enforces autonomous memberCalls', async () => {
+  it('calls team members with explicit @mention even without 调度, routes project scope, blocks self-call and enforces autonomous calls by 调度', async () => {
     const members: AgentMember[] = [];
     const h = open = harness(members);
     const releaseProject = h.store.createProject('/tmp/arch-agent', 'ArchAgent');
     const now = new Date().toISOString();
-    const baseCaps = { workspace: true, taskBoard: false, delegations: false, memberCalls: false, externalTools: false, workbenchAdmin: false };
+    const baseCaps = { workspace: true, orchestrate: false, delegations: false, workbenchAdmin: false };
     members.push(
-      { id: 'default', name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous', projectId: h.project.id, capabilities: { ...baseCaps, memberCalls: true }, memory: { consolidation: true }, budget: { dailyRuns: 24 }, createdAt: now, updatedAt: now },
+      { id: 'default', name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous', projectId: h.project.id, capabilities: { ...baseCaps, orchestrate: true }, memory: { consolidation: true }, budget: { dailyRuns: 24 }, createdAt: now, updatedAt: now },
       { id: 'release', name: 'ArchAgent 发版', description: '负责发版与打包', scope: { kind: 'project', projectIds: [releaseProject.id] }, sessionMode: 'fresh', projectId: releaseProject.id, target: { backendId: 'codex', profileId: 'work', model: 'gpt-5.5[effort=high]' }, capabilities: { ...baseCaps, workspace: false }, memory: { consolidation: true }, budget: { dailyRuns: 24 }, createdAt: now, updatedAt: now },
-      { id: 'finance', name: '投资理财', scope: { kind: 'personal' }, sessionMode: 'continuous', projectId: h.project.id, capabilities: { ...baseCaps, memberCalls: false }, memory: { consolidation: true }, budget: { dailyRuns: 24 }, createdAt: now, updatedAt: now },
+      { id: 'finance', name: '投资理财', scope: { kind: 'personal' }, sessionMode: 'continuous', projectId: h.project.id, capabilities: { ...baseCaps, orchestrate: false }, memory: { consolidation: true }, budget: { dailyRuns: 24 }, createdAt: now, updatedAt: now },
     );
 
-    // Autonomous member without `memberCalls` cannot call another member without explicit `@`.
+    // A member without 调度 (`orchestrate`) cannot call another member without explicit `@`.
     const financeNoMention = h.caller(undefined, 'finance');
     await expect(h.service.agentCall(financeNoMention, { agent: 'member/release', prompt: 'status', wait: 0 })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
 
-    // Explicit user `@member` authorizes the call even when caller member has `memberCalls: false`.
+    // Explicit user `@member` authorizes the call even when the caller member has no 调度.
     const financeMentioned = h.caller([{ backendId: 'codex', memberId: 'release', label: 'ArchAgent 发版' }], 'finance');
     const call = await h.service.agentCall(financeMentioned, { agent: 'member/release', prompt: '发版状态如何', wait: 0 });
     expect(call).toMatchObject({ agent: 'ArchAgent 发版', state: 'working' });
@@ -691,7 +691,7 @@ describe('AgentCallService', () => {
     // Project member without `workspace` capability rejects `work` mode.
     await expect(h.service.agentCall(financeMentioned, { agent: 'member/release', prompt: '改文件', mode: 'work', wait: 0 })).rejects.toMatchObject({ code: 'WORKSPACE_DISABLED' });
 
-    // Member with `memberCalls: true` lists peers (excluding itself) and can call autonomously, but never itself.
+    // A member with 调度 lists peers (excluding itself) and can call autonomously, but never itself.
     const chief = h.caller(undefined, 'default');
     const listed = await h.service.agentList(chief);
     const listedAgents = (listed.agents as Array<{ agent: string }>).map(item => item.agent);

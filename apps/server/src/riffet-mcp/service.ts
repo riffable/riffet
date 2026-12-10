@@ -312,12 +312,14 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   /** A member's conversation in a shared chat has no workbench admin and no task board, whatever the member is granted (docs/design/channels.md). */
   private memberAllowsTool(member: AgentMember | undefined, toolName: string, session: Session): boolean {
     if (!member) return true;
-    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, taskBoard: false } : member.capabilities;
+    // A member someone called works for its caller (docs/AGENT-CALLS.md §3): it plans and supervises nothing.
+    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
+      : session.origin?.kind === 'call' ? { ...member.capabilities, orchestrate: false } : member.capabilities;
     if (toolName === 'run_report' || toolName === 'history_search') return true;
     if (toolName.startsWith('delegation_')) return caps.delegations;
     if (toolName === 'server_status') return caps.workbenchAdmin;
     if (toolName.startsWith('task_') || toolName === 'list_projects' || toolName === 'session_list' || toolName === 'session_read') {
-      return caps.taskBoard;
+      return caps.orchestrate;
     }
     return true;
   }
@@ -368,10 +370,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       : [];
     const main = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
-    // at call time, while autonomous team calls are enforced by AgentCallService against `memberCalls`.
+    // at call time, while autonomous calls are enforced by AgentCallService against the member's `orchestrate`.
     const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call');
     // Every non-call interactive conversation (including team members) may message referenced sessions;
-    // `taskBoard` adds the full-directory `session_list` on top without stripping regular messaging.
+    // `orchestrate` adds the full-directory `session_list` on top without stripping regular messaging.
     const allowMessages = this.deps.sessionMessages?.()?.allowed(session) === true;
     // An assistant with the board already has session_list, listing every conversation; it is not offered twice.
     const sessionTools = allowMessages ? [...(assistantTools.some(tool => tool.name === SESSION_LIST_TOOL.name) ? [] : [SESSION_LIST_TOOL]), SESSION_SEND_TOOL] : [];
@@ -527,9 +529,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (restricted && !taskScope) return errorResult('TOOL_NOT_AVAILABLE', 'This run has no bound task.');
       const ownSessionId = session.origin?.kind === 'assistant' ? member?.mainSessionId : session.id;
       const publicChat = isPublicSession(session);
+      // A shared chat and a member called by another session (docs/TEAM.md §4.1) do not orchestrate.
+      const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call';
       const historyScope = !member ? { kind: 'global' as const }
         : publicChat ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
-        : !member.capabilities.taskBoard ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
+        : !orchestrates ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'project' ? { kind: 'projects' as const, projectIds: member.scope.projectIds ?? [], memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'personal' ? { kind: 'work-and-self' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : { kind: 'global' as const };
@@ -540,7 +544,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
           ...(member ? {
             memberId: member.id,
             historyScope,
-            taskBoardAllowed: member.capabilities.taskBoard && !publicChat,
+            taskBoardAllowed: orchestrates,
             ...(member.scope.kind === 'project' ? { allowedProjectIds: member.scope.projectIds ?? [] } : {}),
           } : {}),
         }));

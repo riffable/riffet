@@ -11739,11 +11739,6 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Theme" } }
       }
     },
-    "任务" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tasks" } }
-      }
-    },
     "新会话" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "New session" } }
@@ -12190,79 +12185,14 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTP on a local network is not encrypted. Use your HTTPS address across networks." } }
       }
     },
-    "后台运行" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Background runs" } }
-      }
-    },
-    "用个人助理的模型，按用量计费" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Uses the assistant's model, billed by usage" } }
-      }
-    },
-    "跟进任务" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Follow up on tasks" } }
-      }
-    },
-    "会话停下且你不在时推进任务" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Moves a task on when its conversation stops while you're away" } }
-      }
-    },
-    "记忆整理" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Memory consolidation" } }
-      }
-    },
-    "每晚，以及主对话压缩前" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nightly, and before the main conversation is compacted" } }
-      }
-    },
     "%lld 项进行中" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld active" } }
       }
     },
-    "24 小时内最多" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Per 24 hours, at most" } }
-      }
-    },
-    "%lld 次运行" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld runs" } }
-      }
-    },
-    "已开始 %lld 次" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld started" } }
-      }
-    },
-    "已开始 %lld 次，%lld 次在等" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$lld started, %2$lld waiting" } }
-      }
-    },
     "近 %lld 天 %lld 次 · %@ tokens" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "%2$lld runs in %1$lld days · %3$@ tokens" } }
-      }
-    },
-    "开始任务前" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Before starting a task" } }
-      }
-    },
-    "改代码的先问我" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ask before code changes" } }
-      }
-    },
-    "都先问我" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Always ask" } }
       }
     },
     "能力包" : {

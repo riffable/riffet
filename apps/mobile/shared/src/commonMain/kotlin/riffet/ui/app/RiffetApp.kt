@@ -1652,7 +1652,7 @@ internal fun Workbench(
                                                         onStarted = { backend, profile, model ->
                                                             scope.launch {
                                                                 val saved = runCatching { api?.rememberAssistant(backend, profile, model) }.getOrNull()
-                                                                if (saved != null) store.applySavedSettings(saved)
+                                                                if (saved != null) store.applyTeamMember(saved)
                                                             }
                                                         },
                                                     )

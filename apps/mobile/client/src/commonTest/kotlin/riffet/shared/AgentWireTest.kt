@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.contracts.AppSettings
-import riffet.contracts.AssistantSettingsUpdate
 import riffet.contracts.AuxiliaryModelRef
 import riffet.contracts.CapturedSessionReference
 import riffet.contracts.NativeBackendCatalogEntry
@@ -102,20 +101,13 @@ class AgentWireTest {
     }
 
     @Test
-    fun workItemAndAssistantSettingsUpdatesPutAPluginAgentWhereTheServerReadsIt() {
+    fun workItemSettingsUpdatesPutAPluginAgentWhereTheServerReadsIt() {
         val workItems = WireJson.encodeToJsonElement(WorkItemSettingsUpdate.serializer(), WorkItemSettingsUpdate(agentId = JsonPrimitive("acme.gemini"))) as JsonObject
         assertNull(workItems["backendId"])
         val loweredWorkItems = AgentWire.lower(buildJsonObject { put("workItems", workItems) }) as JsonObject
         val loweredWorkItemsBody = loweredWorkItems["workItems"] as JsonObject
         assertEquals(JsonPrimitive("acme.gemini"), loweredWorkItemsBody["backendId"])
         assertNull(loweredWorkItemsBody["agentId"])
-
-        val assistant = WireJson.encodeToJsonElement(AssistantSettingsUpdate.serializer(), AssistantSettingsUpdate(agentId = "acme.gemini")) as JsonObject
-        assertNull(assistant["backendId"])
-        val loweredAssistant = AgentWire.lower(buildJsonObject { put("assistant", assistant) }) as JsonObject
-        val loweredAssistantBody = loweredAssistant["assistant"] as JsonObject
-        assertEquals(JsonPrimitive("acme.gemini"), loweredAssistantBody["backendId"])
-        assertNull(loweredAssistantBody["agentId"])
     }
 
     @Test

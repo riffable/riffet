@@ -117,7 +117,8 @@
 | `criteria` | 验收标准，一条一行（P2） |
 | `status` | 待办、进行中、待验收、完成、暂缓、已取消 |
 | `watch?` | 暂缓设置：`until`（到期浮回时间）、`note`（暂缓备注）、`delegationId`（关联委托） |
-| `assignee` | 某个 Agent（可带提供商和模型，开会话时照用；不带时用这个 Agent 的默认设置），或用户自己 |
+| `assignee` | 某个 Agent（可带提供商和模型，开会话时照用；不带时用这个 Agent 的默认设置）、某个成员（以成员身份开会话，[TEAM.md](TEAM.md) §4.3），或用户自己 |
+| `supervisorMemberId?` | 派出这个任务、跟进它的成员（§5.2）；不设时由设置里选的成员跟进 |
 | `projectId?` | 可以为空，开始时走无项目任务的目录（[PROJECTLESS-TASKS.md](PROJECTLESS-TASKS.md)） |
 | `parentId?` | 子任务，只支持一层 |
 | `blockedBy?` | 前置任务：要先完成的任务（§4.4），最多 10 个 |
@@ -158,7 +159,9 @@
 
 ### 5.2 跟进
 
-- 跟进是助理的后台运行（[ASSISTANT.md](ASSISTANT.md) §7），和主对话用同一个 Agent，不出现在主对话里。
+- 跟进的是任务的督办成员：开了调度的成员用 `task_create` 派出的任务记下它自己（`supervisorMemberId`）；没记的（用户在看板上或会话里建的）由设置「任务看板」页「跟进」当前选的成员跟进（`AppSettings.workItems.supervisor`），不选就没人跟进。督办成员被删除、归档或关了调度后不再跟进。
+- 跟进是督办成员的后台运行（[ASSISTANT.md](ASSISTANT.md) §7），用它的 Agent、模型、记忆和每日上限，不出现在它的主对话里。
+- 执行者用 `task_ask` 提问后先唤醒督办成员：它能从任务、评论和自己的职责里回答的，用 `task_continue` 回答（记为回答，问题从收件箱撤下）；审批、花钱、对外发送、删除、改需求、以用户名义做事，以及它答不了的，留给用户。
 - 唤醒：任务下的会话停下（§3 的规则排除用户在场的情况），或者到了跟进自己约的时间。30 秒内的多个事件合并成一次唤醒。
 - 主对话和任何客户端都能看到跟进做过什么：每个动作记在对应任务的活动里。
 
@@ -254,6 +257,7 @@ Mac：M，概览随 `/tasks` 在 Web 查看。插件审批同属收件箱：Web 
 
 - 任务属于 A 类工作对象。概览和搜索读取同一份任务列表；现有列表只读取入口服务器的任务。链接支持落地后，概览随任务列表合并各服务器的数据并沿用该列表的离线与版本提示。
 - 概览只在客户端派生数字，请求与操作沿用看板的数据层。无新增路由、对象、编号、协议字段、缓存、提醒、插件扩展点或 MCP 工具。经链接的权限沿用任务接口。
+- 团队成员只属于自己的服务器：经链接来的请求不能把执行者或督办设成成员，也不能开始执行者是成员的任务（`LINK_FORBIDDEN`）。
 - 会话的提问（§7）是 C 类：问题跟着入口服务器的收件箱走，`/api/inbox` 经链接一律拒绝，客户端只读入口服务器的问题；对端会话的提问在对端的网页里回答。
 
 ## 10. 设置
@@ -264,9 +268,9 @@ Mac：M，概览随 `/tasks` 在 Web 查看。插件审批同属收件箱：Web 
 | --- | --- | --- |
 | 新会话作为任务 | 关 | 设置「任务看板」页（`AppSettings.workItems.composerSessions`），见 §4.3 |
 | 新任务的执行者 | 输入框的默认 Agent 及其默认设置 | 设置「任务看板」页的「默认 Agent」「默认模型」（`AppSettings.workItems`），新建任务弹窗、助理派出的任务都从这里取 |
-| 跟进 | 关 | P3，设置「个人助理」页的「跟进任务」（`AppSettings.assistant.supervision`）。同页还有记忆整理、后台运行的模型和每日上限（[ASSISTANT.md](ASSISTANT.md) §7.6） |
+| 跟进 | 不跟进 | 设置「任务看板」页的「跟进」：选一个开了调度的成员跟进用户建的任务（`AppSettings.workItems.supervisor`）；成员派出的任务由它自己跟进（§5.2） |
 | 核验 | 不核验 | 设置「任务看板」页的「核验」（`AppSettings.workItems.verifier`），见 §6.1 |
-| 助理派发任务 | 改代码的先问我 | 设置「个人助理」页的「开始任务前」：改代码的先问我（只靠提示词）/ 都先问我（服务端强制，`AppSettings.assistant.dispatch`） |
+| 成员派发任务 | 改代码的先问我 | 每个成员自己的「开始任务前」（`AgentMember.dispatch`，[TEAM.md](TEAM.md) §4.1）：改代码的先问我（只靠提示词）/ 都先问我（服务端强制） |
 
 ## 11. 数据与协议
 
@@ -305,7 +309,7 @@ P4 已加：
 
 P3 已加：
 
-- 跟进的唤醒在 work-items 模块订阅会话状态变化（`work-items/supervision.ts`），不进调度器核心；运行本身是助理的后台运行（`assistant/runs.ts`，[ASSISTANT.md](ASSISTANT.md) §7）。
+- 跟进的唤醒在 work-items 模块订阅会话状态变化（`work-items/supervision.ts`），不进调度器核心；运行本身是督办成员的后台运行（`assistant/runs.ts`，[ASSISTANT.md](ASSISTANT.md) §7），`app.ts` 的 `supervisorOf` 判断任务现在由谁跟进。
 - `WorkItem.stuck`（推不动，附跟进的判断），收件箱的第三类；会话再次运行或用户在任务上有动作时清掉。跟进核对通过的交付不标推不动，结论记为任务的评论。
 - 事件 `nudge`（跟进发的「继续」或回答）、`stuck`，`rework` 增加 `by: 'assistant'`。连续两次推动没有进展的判断在 `WorkItemService.pushesWithoutProgress`：其间没有交付、回答、用户的返工或状态变化，任务的会话里也没有用户自己发的消息。
 

@@ -56,7 +56,8 @@ internal fun MemberPage(
 ) {
     val list by store.list.collectAsState()
     val config = rememberMemberConfig(api, member.id)
-    val settings = remember(list.settings, config.backends, member.target) { memberSettings(list.settings, member, config.backends) }
+    val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
+    val settings = remember(list.settings, config.backends, member.target, defaultMember?.target) { memberSettings(list.settings, member, defaultMember, config.backends) }
     if (project != null) LaunchedEffect(config, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
     val scroll = rememberScrollState()
     RiffetPageScaffold(

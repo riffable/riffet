@@ -27,10 +27,13 @@ const QUOTED_CHARS = 1_500;
 export interface SupervisionDeps {
   store: Store;
   workItems: WorkItemService;
-  /** The setting (docs/ASSISTANT.md §7.2); off unless switched on. */
-  enabled(): boolean;
-  /** Queues the run; a key already used starts nothing. */
-  enqueue(key: string, brief: Record<string, string | number>, workItemId: string): void;
+  /**
+   * The member that follows this task up (docs/TASK-BOARD.md §5.2): its own `supervisorMemberId`, else the board's
+   * setting, while that member is there and may orchestrate. Unset, nobody looks at the task.
+   */
+  supervisor(item: WorkItem): string | undefined;
+  /** Queues the run as [memberId]; a key already used starts nothing. */
+  enqueue(key: string, brief: Record<string, string | number>, workItemId: string, memberId: string): void;
   /** A supervision run for this task is waiting or going. */
   pending(workItemId: string): boolean;
   /** Its latest submission is being checked by the 核验 Agent (docs/TASK-BOARD.md §6.1); the check's end looks again. */
@@ -46,7 +49,7 @@ export class Supervision {
   start(): () => void {
     const off = this.deps.store.onSessionState((session, from) => {
       const id = session.workItemId;
-      if (!id || session.kind !== 'native' || this.inSystemProject(session)) return;
+      if (!id || session.kind !== 'native' || this.unwatched(session)) return;
       if (ACTIVE.has(session.state)) {
         // It moved again: nothing to look at, and it is no longer stuck.
         this.cancel(id);
@@ -62,23 +65,22 @@ export class Supervision {
 
   /** The open tasks whose conversation stopped shortly before this start; the run key keeps a stop already handled from starting again. */
   private lookAgain(): void {
-    if (!this.deps.enabled()) return;
     const since = Date.now() - RESTART_LOOKBACK_MS;
     for (const item of this.deps.workItems.list()) {
-      if (item.status === 'done' || item.status === 'cancelled' || item.status === 'watching' || this.timers.has(item.id)) continue;
+      if (item.status === 'done' || item.status === 'cancelled' || item.status === 'watching' || this.timers.has(item.id) || !this.deps.supervisor(item)) continue;
       const sessionId = this.deps.workItems.latestSession(item.id);
       if (!sessionId) continue;
       let session: Session;
       try { session = this.deps.store.getSession(sessionId); } catch { continue; }
-      if (STOPPED.has(session.state) && !this.inSystemProject(session) && Date.parse(session.updatedAt) >= since) this.schedule(item.id, SETTLE_MS);
+      if (STOPPED.has(session.state) && !this.unwatched(session) && Date.parse(session.updatedAt) >= since) this.schedule(item.id, SETTLE_MS);
     }
   }
 
   /** Whether a queued run for this task, made for the stop in [key], still has something to look at. */
   wanted(id: string, key: string): boolean {
-    if (!this.deps.enabled()) return false;
     let item: WorkItem;
     try { item = this.deps.workItems.get(id); } catch { return false; }
+    if (!this.deps.supervisor(item)) return false;
     if (item.status === 'done' || item.status === 'cancelled' || item.status === 'watching') return false;
     const sessionId = this.deps.workItems.latestSession(id);
     if (!sessionId) return false;
@@ -90,12 +92,17 @@ export class Supervision {
 
   private key(id: string, session: Session): string { return `supervise:${id}:${this.deps.store.listRuns(session.id).at(-1)?.id ?? session.updatedAt}`; }
 
-  private inSystemProject(session: Session): boolean {
-    try { return Boolean(this.deps.store.getProject(session.projectId).system); } catch { return true; }
+  /**
+   * A background run is never a task's work. Nor is a conversation in a system project unless a member works the task
+   * in it (a personal or global member's own project).
+   */
+  private unwatched(session: Session): boolean {
+    if (session.origin?.kind === 'assistant') return true;
+    try { return Boolean(this.deps.store.getProject(session.projectId).system) && !session.agentMemberId; } catch { return true; }
   }
 
   /** A check of the task's submission ended: look at it once things settle, as after a stop. */
-  checked(id: string): void { if (this.deps.enabled()) this.schedule(id, 1_000); }
+  checked(id: string): void { this.schedule(id, 1_000); }
 
   private cancel(id: string): void { const timer = this.timers.get(id); if (timer) clearTimeout(timer); this.timers.delete(id); }
 
@@ -114,11 +121,13 @@ export class Supervision {
   }
 
   private look(id: string): void {
-    if (!this.deps.enabled()) return;
     let item: WorkItem;
     try { item = this.deps.workItems.get(id); } catch { return; }
-    // Closed, parked in watching, already waiting on the owner (a question, 推不动), or already being looked at.
-    if (item.status === 'done' || item.status === 'cancelled' || item.status === 'watching' || item.questions?.length || item.stuck || this.deps.pending(id)) return;
+    const supervisor = this.deps.supervisor(item);
+    if (!supervisor) return;
+    // Closed, parked in watching, already waiting on the owner (推不动), or already being looked at. A question goes to
+    // the supervisor first (docs/TASK-BOARD.md §5.2): it answers what its duties and the task cover, the rest stays the owner's.
+    if (item.status === 'done' || item.status === 'cancelled' || item.status === 'watching' || item.stuck || this.deps.pending(id)) return;
     if (item.status === 'review' && this.deps.verifying?.(id)) return;
     const sessionId = this.deps.workItems.latestSession(id);
     if (!sessionId) return;
@@ -126,7 +135,7 @@ export class Supervision {
     if (session.archivedAt || !STOPPED.has(session.state)) return;
     const wrote = this.ownerWroteAt();
     if (wrote !== undefined && Date.now() - wrote < PRESENT_MS) { this.schedule(id, PRESENT_MS - (Date.now() - wrote) + 1_000); return; }
-    this.deps.enqueue(this.key(id, session), this.brief(item, session), id);
+    this.deps.enqueue(this.key(id, session), this.brief(item, session), id, supervisor);
   }
 
   private brief(item: WorkItem, session: Session): Record<string, string | number> {
@@ -143,7 +152,12 @@ export class Supervision {
       sessionId: session.id,
       agent: this.deps.agentLabel(session.backendId),
       state: { idle: '停下', failed: '出错', interrupted: '被中断' }[session.state as 'idle' | 'failed' | 'interrupted'] ?? session.state,
-      stopNote: session.state === 'failed' && session.error ? `错误：${clip(session.error, 500)}` : '',
+      // The question rides in `stopNote`: a brief queued before questions reached the supervisor has no other variable for it.
+      stopNote: [
+        session.state === 'failed' && session.error ? `错误：${clip(session.error, 500)}` : '',
+        ...(item.questions ?? []).filter(question => question.sessionId === session.id).map(question =>
+          `它用 task_ask 提了问题（也在用户的收件箱里）：「${clip(question.text, 2_000)}」${question.options?.length ? `，选项：${question.options.join(' / ')}` : ''}。`),
+      ].filter(Boolean).join('\n'),
       messages: messages || '（没有消息）',
     };
   }

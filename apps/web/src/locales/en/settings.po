@@ -182,10 +182,6 @@ msgstr "Phone miniature in the {0} style"
 msgid "{0}（提供商里已不可用）"
 msgstr "{0} (unavailable in the provider)"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "{active} 项进行中"
-msgstr "{active} active"
-
 #: src/app/settings/ProviderUsage.tsx
 msgid "{age}读取"
 msgstr "Checked {age}"
@@ -197,10 +193,6 @@ msgstr "Resets {clock}"
 #: src/app/settings/SupportSections.tsx
 msgid "{count} 条"
 msgstr "{count, plural, one {# record} other {# records}}"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "{count} 次"
-msgstr "{count} runs"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "{date} 重置"
@@ -312,10 +304,6 @@ msgstr "2–4, fixed, short labels"
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "2–4 个固定的短选项"
 msgstr "2–4 fixed, short options"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "24 小时内最多"
-msgstr "Per 24 hours, at most"
 
 #: src/app/design/foundations/RadiusChapter.tsx
 msgid "24 高按钮、提示"
@@ -958,6 +946,10 @@ msgstr "Can't contain control characters"
 msgid "不设置"
 msgstr "Not set"
 
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "不跟进"
+msgstr "No follow-up"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "不逐次询问，直接执行编辑与命令"
 msgstr "Runs edits and commands without asking"
@@ -1058,7 +1050,6 @@ msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好
 msgstr "Two readings: A is \"what gets built\", E is \"judging whether it is good\". Next round, answer each other's framing."
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
 msgstr "Assistant"
@@ -1397,19 +1388,11 @@ msgstr "Open as full page"
 msgid "以本地版本覆盖"
 msgstr "Overwrite with local version"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "任务"
-msgstr "Task"
-
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/android/TypeChapter.tsx
 msgctxt "design-sample"
 msgid "任务"
 msgstr "Tasks"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "任务的会话停下、你不在时，核对交付或推动它"
-msgstr "When a task's conversation stops while you're away, checks the delivery or moves it on"
 
 #: src/app/settings/settingsSections.ts
 msgid "任务看板"
@@ -1571,6 +1554,10 @@ msgstr "How the system is organized"
 msgid "余额"
 msgstr "Balance"
 
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "你在看板上建的任务；成员派出的由它自己跟进"
+msgstr "Tasks you create on the board; a member follows up the tasks it plans"
+
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "使用 CLI 默认目录"
 msgstr "Use the CLI's default folder"
@@ -1688,6 +1675,7 @@ msgstr "Side panel"
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
@@ -2044,6 +2032,10 @@ msgstr "Off"
 #: src/app/settings/settingsSections.ts
 msgid "关于 Riffet"
 msgstr "About Riffet"
+
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "关于我（USER.md）"
+msgstr "About me (USER.md)"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/ContentChapter.tsx
@@ -3193,10 +3185,6 @@ msgstr "Background task"
 msgid "后台推送"
 msgstr "Background push"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "后台运行"
-msgstr "Background runs"
-
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "后台运行中"
 msgstr "Running in background"
@@ -3348,6 +3336,11 @@ msgstr "Fence in an answer"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答页脚下方；运行中图标换为转圈"
 msgstr "Under the answer footer; a spinner replaces the icon while it runs"
+
+#: src/app/settings/settingsSections.ts
+msgctxt "settings-section"
+msgid "团队"
+msgstr "Team"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "团队只有两名前端"
@@ -3780,10 +3773,6 @@ msgstr "Apply preset…"
 #: src/app/settings/ProviderUsage.tsx
 msgid "套餐"
 msgstr "Plan"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "委托"
-msgstr "Delegations"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "子进程"
@@ -4435,17 +4424,6 @@ msgstr "Imported dark code highlighting palette"
 msgid "已开启"
 msgstr "On"
 
-#. placeholder {0}: usage.started
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "已开始 {0} 次"
-msgstr "{0} started"
-
-#. placeholder {0}: usage.started
-#. placeholder {1}: usage.waiting
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "已开始 {0} 次，{1} 次在等"
-msgstr "{0} started, {1} waiting"
-
 #: src/app/design/components/DisplayChapter.tsx
 msgid "已归档"
 msgstr "Archived"
@@ -4725,10 +4703,6 @@ msgstr "Switch"
 #: src/app/settings/UpdateSection.tsx
 msgid "开发版本"
 msgstr "Development version"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "开始任务前"
-msgstr "Before starting a task"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "开始新会话"
@@ -5124,6 +5098,11 @@ msgstr "All sessions"
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "所有可交互的组件从同一套状态里取；组件只列自己有的。"
 msgstr "All interactive components draw from the same set of states; a component lists only the ones it has."
+
+#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "所有成员只读，最多 {0} 字"
+msgstr "Read-only to every member, up to {0} characters"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "所有聊天"
@@ -5794,10 +5773,6 @@ msgstr "Changed 3 files"
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "改了3个文件"
 msgstr "改了3个文件"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "改代码的先问我"
-msgstr "Ask before code changes"
 
 #: src/app/design/components/NavigationChapter.tsx
 msgid "改动"
@@ -7276,7 +7251,6 @@ msgstr "Summarize the changes.\n"
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
-#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/CardSettings.tsx
 #: src/app/settings/settingsSections.ts
@@ -7474,10 +7448,6 @@ msgstr "Weekly"
 #: src/app/settings/ProviderUsage.tsx
 msgid "每日"
 msgstr "Daily"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "每晚，以及主对话压缩前"
-msgstr "Nightly, and before the main conversation is compacted"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "每月"
@@ -8015,10 +7985,6 @@ msgstr "Use"
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "用 {platform} 扫码"
 msgstr "Scan with {platform}"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "用个人助理的模型，按用量计费"
-msgstr "Uses the assistant's model, billed by usage"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "用户元信息"
@@ -9365,10 +9331,6 @@ msgstr "Record browser interactions"
 msgid "记录浏览器版本、页面加载和历史记录操作，不包含聊天内容、输入内容或令牌。"
 msgstr "Records the browser version, page loads, and history navigation. Chat content, input, and tokens are not included."
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "记忆整理"
-msgstr "Memory consolidation"
-
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "设为默认"
@@ -9771,9 +9733,9 @@ msgstr "Follows the platform and follows the web"
 msgid "跟平台与跟共用的规范"
 msgstr "Follow the platform, or the shared spec"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "跟进任务"
-msgstr "Follow up on tasks"
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "跟进"
+msgstr "Follow-up"
 
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
@@ -10014,13 +9976,6 @@ msgstr "Run the matching gen command"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "运行时长"
 msgstr "Uptime"
-
-#. placeholder {0}: usage!.days
-#. placeholder {1}: row.runs
-#. placeholder {2}: formatTokens(row.tokens)
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "近 {0} 天 {1} 次 · {2} tokens"
-msgstr "{1} runs in {0} days · {2} tokens"
 
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
@@ -10414,10 +10369,6 @@ msgstr "The scrim sits at the window level, over the top bar and tab bar"
 #: src/app/design/patterns/parts.tsx
 msgid "避免"
 msgstr "Avoid"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "都先问我"
-msgstr "Always ask"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "配对了 {subject}"
@@ -11253,7 +11204,6 @@ msgstr "Default permission mode"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
-#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/QuickChatSection.tsx

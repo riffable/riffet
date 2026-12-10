@@ -525,10 +525,6 @@ msgstr "Choose a project for this task first"
 msgid "先在 {0} 选择一个目录"
 msgstr "Choose a directory on {0} first"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "全局用户画像（USER.md）"
-msgstr "Global user profile (USER.md)"
-
 #: src/app/ImportSessionDialog.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/Sidebar.tsx
@@ -1470,6 +1466,10 @@ msgstr "On"
 msgid "开始"
 msgstr "Start"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "开始任务前"
+msgstr "Before starting tasks"
+
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "异常"
@@ -1558,10 +1558,6 @@ msgstr "Reset server scope"
 msgid "成功"
 msgstr "Success"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "成员专属权限"
-msgstr "Member permissions"
-
 #: src/app/Sidebar.tsx
 msgid "成员操作"
 msgstr "Member actions"
@@ -1570,10 +1566,6 @@ msgstr "Member actions"
 msgid "成员目录与历史会话保留在磁盘上，不再出现在团队列表中。"
 msgstr "The member directory and past conversations stay on disk and are removed from the team list."
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "成员规则（AGENTS.md）"
-msgstr "Member Rules (AGENTS.md)"
-
 #: src/app/Header.tsx
 msgid "成员设置"
 msgstr "Member settings"
@@ -1581,11 +1573,6 @@ msgstr "Member settings"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员设置分类"
 msgstr "Member settings sections"
-
-#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
-#: src/app/team/MemberConfigDialog.tsx
-msgid "所有成员只读，最多 {0} 字"
-msgstr "Read-only for all members, up to {0} chars"
 
 #: src/app/SessionDeletion.tsx
 msgid "所有设备都会移除，无法恢复。项目文件和 CLI 历史保留。"
@@ -1862,10 +1849,6 @@ msgstr "Undo"
 msgid "撤销失败"
 msgstr "Couldn't undo"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "操作任务看板"
-msgstr "Task board access"
-
 #: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSources.tsx
 #: src/app/plugins/PluginsPage.tsx
@@ -1947,6 +1930,10 @@ msgstr "Close files panel"
 #: src/plugins/CodeFile.tsx
 msgid "收起比较"
 msgstr "Hide comparison"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "改代码的先问我"
+msgstr "Ask me before code changes"
 
 #: src/app/App.tsx
 msgid "改用访问令牌"
@@ -2385,10 +2372,6 @@ msgstr "Couldn't rename the favorite"
 msgid "无法重新打开终端"
 msgstr "Couldn't reopen the terminal"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "无需 @ 即可自主调用其他团队成员"
-msgstr "Call other team members autonomously without @"
-
 #: src/app/plugins/PluginsPage.tsx
 #: src/plugins/LogRecords.tsx
 #: src/plugins/TasksView.tsx
@@ -2711,6 +2694,10 @@ msgstr "This configuration is unavailable in this client"
 msgid "每日运行上限"
 msgstr "Daily run limit"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "每晚，以及主对话压缩前"
+msgstr "Nightly, and before the main conversation is compacted"
+
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每次新开"
@@ -2793,6 +2780,14 @@ msgstr "No running terminals"
 #: src/app/Sidebar.tsx
 msgid "没有进行中的会话"
 msgstr "No active conversations"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "派任务给成员和 Agent 并跟进"
+msgstr "Assigns tasks to members and Agents and follows them up"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "派任务给成员和 Agent 并跟进，限绑定项目"
+msgstr "Assigns tasks to members and Agents and follows them up, in its projects only"
 
 #: src/app/SidebarUserMenu.tsx
 msgid "浅色"
@@ -3158,10 +3153,6 @@ msgstr "Terminal sessions"
 msgid "终端面板"
 msgstr "Terminal panel"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "绑定代码项目时生效"
-msgstr "Applies when bound to a code project"
-
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
@@ -3211,6 +3202,11 @@ msgstr "Pin session"
 msgid "置顶项目"
 msgstr "Pin project"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgctxt "team-member-tab"
+msgid "职责"
+msgstr "Duties"
+
 #: src/app/team/CreateMemberDialog.tsx
 msgid "职责、常用步骤、输出规范或边界…"
 msgstr "Responsibilities, workflow, output style, or boundaries…"
@@ -3236,7 +3232,8 @@ msgid "能力"
 msgstr "Abilities"
 
 #: src/app/team/MemberConfigDialog.tsx
-msgid "能力权限"
+msgctxt "team-member-tab"
+msgid "能力"
 msgstr "Capabilities"
 
 #: src/app/plugins/PluginsPage.tsx
@@ -3283,13 +3280,13 @@ msgstr "Save over it"
 msgid "规则"
 msgstr "Rules"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "规则与画像"
-msgstr "Rules & profile"
-
 #: src/app/SessionInfo.tsx
 msgid "记忆"
 msgstr "Memory"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "记忆整理"
+msgstr "Memory consolidation"
 
 #: src/app/SessionInfo.tsx
 #: src/app/SidebarUserMenu.tsx
@@ -3358,10 +3355,6 @@ msgstr "Select the file again"
 msgid "读写代码目录"
 msgstr "Code workspace access"
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "读写看板任务与全量会话列表"
-msgstr "Read/write tasks and browse all conversations"
-
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "读取中…"
 msgstr "Loading…"
@@ -3381,6 +3374,10 @@ msgstr "Read status and adjust appearance settings"
 #: src/app/plugins/PluginGrantDialog.tsx
 msgid "读取项目文件"
 msgstr "Read project files"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "调度"
+msgstr "Orchestration"
 
 #: src/app/Workbench.tsx
 msgid "调整侧栏宽度"
@@ -3402,14 +3399,6 @@ msgstr "Adjust panel width"
 msgctxt "session-origin"
 msgid "调用"
 msgstr "Call"
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "调用其他 Agent"
-msgstr "Call other Agents"
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "调用团队成员"
-msgstr "Call team members"
 
 #: src/plugins/TasksView.tsx
 msgid "警告"
@@ -3638,6 +3627,10 @@ msgstr "Choose project folder"
 msgctxt "plugin-configuration"
 msgid "通用"
 msgstr "General"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "都先问我"
+msgstr "Ask me before every task"
 
 #: src/app/SidebarUserMenu.tsx
 msgid "配对新设备"

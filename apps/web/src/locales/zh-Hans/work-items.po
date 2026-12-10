@@ -415,6 +415,11 @@ msgstr "恢复默认"
 msgid "成功"
 msgstr "成功"
 
+#: src/app/work-items/parts.tsx
+msgctxt "work-item-assignee"
+msgid "成员"
+msgstr "成员"
+
 #: src/app/work-items/InboxAlertDock.tsx
 #: src/app/work-items/InboxPage.tsx
 msgid "成员消息"
@@ -860,6 +865,10 @@ msgstr "设置"
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "评论"
 msgstr "评论"
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "跟进"
+msgstr "跟进"
 
 #. placeholder {0}: event.text
 #: src/app/work-items/WorkItemPanel.tsx

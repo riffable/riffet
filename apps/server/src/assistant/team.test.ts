@@ -147,6 +147,25 @@ describe('team members (docs/TEAM.md)', () => {
     expect((instRes.json() as { text: string }).text).toContain('Always reply concisely.');
   });
 
+  it('moves the retired 个人助理 settings into the default member once and keeps only the time zone', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-legacy-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true }));
+    await writeFile(join(stateDir, 'settings.json'), JSON.stringify({ assistant: { backendId: 'claude', model: 'opus', timeZone: 'Asia/Shanghai', supervision: true, consolidation: false, dailyRuns: 10, dispatch: 'all' } }));
+    const server = await boot(stateDir);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID)).toMatchObject({ target: { backendId: 'claude', model: 'opus' }, memory: { consolidation: false }, budget: { dailyRuns: 10 }, dispatch: 'all' });
+    expect(server.settings.getSettings()).toMatchObject({ assistant: { timeZone: 'Asia/Shanghai' }, workItems: { supervisor: DEFAULT_AGENT_MEMBER_ID } });
+    expect(JSON.parse(await readFile(join(stateDir, 'settings.json'), 'utf8')).assistant).toEqual({ timeZone: 'Asia/Shanghai' });
+    // A client still sending a retired field is refused rather than silently ignored.
+    expect((await server.call('PATCH', '/api/settings', { assistant: { supervision: true } })).statusCode).toBe(400);
+    // A member saved with both retired switches off keeps 调度 off; either one on carries over.
+    const saved = server.store.getSetting<AgentMember[]>('team:members', []);
+    const retired = (on: boolean) => ({ ...saved[0]!, capabilities: { workspace: false, taskBoard: on, memberCalls: false, delegations: true, workbenchAdmin: true } as unknown as AgentMember['capabilities'] });
+    server.store.setSetting('team:members', [retired(false)]);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(false);
+    server.store.setSetting('team:members', [retired(true)]);
+    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(true);
+  });
+
   it('isolates personal and project-scoped members, enforces shared USER.md budget, and filters MCP tools by capability', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-scope-'));
     const repoDir = await mkdtemp(join(tmpdir(), 'riffet-team-repo-'));
@@ -166,10 +185,8 @@ describe('team members (docs/TEAM.md)', () => {
       initialMemory: '# 持仓基线\n\n偏好指数基金定投。\n',
       capabilities: {
         workspace: false,
-        taskBoard: false,
+        orchestrate: false,
         delegations: false,
-        memberCalls: false,
-        externalTools: false,
         workbenchAdmin: false,
       },
     });
@@ -234,7 +251,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect([...generatedBytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
     styledTeam.delete(generatedMember.id);
 
-    // Create a project-scoped fresh member (Riffet QA) with taskBoard enabled but workbenchAdmin disabled.
+    // Create a project-scoped fresh member (Riffet QA) with 调度 but no workbench admin.
     const qaRes = await server.call('POST', '/api/team/members', {
       name: 'Riffet 验收',
       scope: { kind: 'project', projectIds: [repoProject.id] },
@@ -242,10 +259,8 @@ describe('team members (docs/TEAM.md)', () => {
       instructions: '# Riffet 验收\n\n验收通过前必须跑完回归检查。\n',
       capabilities: {
         workspace: true,
-        taskBoard: true,
+        orchestrate: true,
         delegations: false,
-        memberCalls: false,
-        externalTools: true,
         workbenchAdmin: false,
       },
     });
@@ -291,7 +306,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(personalTools).toContain('schedule_wakeup');
     expect(personalTools).toContain('session_send');
     expect(personalTools).toContain('session_list');
-    // agent_call stays exposed so explicit user @mentions work mid-conversation; AgentCallService enforces memberCalls at call time.
+    // agent_call stays exposed so explicit user @mentions work mid-conversation; AgentCallService enforces the member’s 调度 at call time.
     expect(personalTools).toContain('agent_call');
     expect(personalTools).not.toContain('capability_read');
     expect(personalTools).not.toContain('server_status');
@@ -306,7 +321,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaTools).not.toContain('capability_read');
     expect(qaTools).not.toContain('server_status');
 
-    // Built-in riffet:* skills follow each member's taskBoard / delegations capabilities without overwriting sibling dirs.
+    // Built-in riffet:* skills follow each member's orchestrate / delegations capabilities without overwriting sibling dirs.
     const personalHome = server.team.memberHome(personal);
     const qaHome = server.team.memberHome(qa);
     expect(personalHome.pluginDir).not.toBe(qaHome.pluginDir);
@@ -320,13 +335,13 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaSkills).toContain('tasks');
     expect(qaSkills).not.toContain('delegations');
 
-    // New project-scoped members default to taskBoard: false so board tools/skills are opt-in.
+    // Every new member orchestrates by default (docs/TEAM.md §4.1); a project member does so within its projects.
     const defaultProjMemberRes = await server.call('POST', '/api/team/members', {
       name: '默认项目成员',
       scope: { kind: 'project', projectIds: [repoProject.id] },
     });
     expect(defaultProjMemberRes.statusCode, defaultProjMemberRes.body).toBe(201);
-    expect((defaultProjMemberRes.json() as AgentMember).capabilities.taskBoard).toBe(false);
+    expect((defaultProjMemberRes.json() as AgentMember).capabilities.orchestrate).toBe(true);
 
     // Member-level toolGroups (e.g. linked servers) sync onto an active continuous main session and clear cleanly.
     const linkedServerId = '11111111-1111-4111-8111-111111111111';
@@ -407,7 +422,7 @@ describe('team members (docs/TEAM.md)', () => {
         instructions: '# 构建助手\n\n只负责构建与检查，不直接修改业务逻辑。',
         initialMemory: '使用 pnpm exec vite build 验证产物。',
         emoji: '📦',
-        capabilities: { workspace: true, memberCalls: true, workbenchAdmin: true },
+        capabilities: { workspace: true, orchestrate: true, workbenchAdmin: true },
         pinned: true,
       },
     });
@@ -423,7 +438,7 @@ describe('team members (docs/TEAM.md)', () => {
             scope: { kind: string; projectIds?: string[] };
             sessionMode: string;
             projectId: string;
-            capabilities: { workspace: boolean; memberCalls: boolean; workbenchAdmin: boolean };
+            capabilities: { workspace: boolean; orchestrate: boolean; workbenchAdmin: boolean };
             avatar?: { kind: string; value: string };
             pinned?: boolean;
             mention: string;
@@ -440,7 +455,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(created.projectId).toBe(repoProject.id);
     // workbenchAdmin is ignored for project members (no privilege escalation).
     expect(created.capabilities.workspace).toBe(true);
-    expect(created.capabilities.memberCalls).toBe(true);
+    expect(created.capabilities.orchestrate).toBe(true);
     expect(created.capabilities.workbenchAdmin).toBe(false);
     expect(created.avatar).toEqual({ kind: 'emoji', value: '📦' });
     expect(created.pinned).toBe(true);
@@ -472,7 +487,7 @@ describe('team members (docs/TEAM.md)', () => {
         name: '前端构建官',
         description: '负责 Web 构建与类型检查',
         emoji: '',
-        capabilities: { externalTools: true, workbenchAdmin: true },
+        capabilities: { delegations: true, workbenchAdmin: true },
         toolGroups: ['server:33333333-3333-4333-8333-333333333333', 'riffet.agents'],
         instructions: '# 前端构建官\n\n构建前必须先跑 typecheck。',
         pinned: false,
@@ -488,7 +503,7 @@ describe('team members (docs/TEAM.md)', () => {
             avatar?: unknown;
             pinned?: boolean;
             toolGroups?: string[];
-            capabilities: { externalTools: boolean; workbenchAdmin: boolean };
+            capabilities: { delegations: boolean; workbenchAdmin: boolean };
           };
           instructionsUpdated?: boolean;
         };
@@ -500,7 +515,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(updatedRes.result.structuredContent.updated.avatar).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.pinned).toBeUndefined();
     expect(updatedRes.result.structuredContent.updated.toolGroups).toBeUndefined();
-    expect(updatedRes.result.structuredContent.updated.capabilities.externalTools).toBe(true);
+    expect(updatedRes.result.structuredContent.updated.capabilities.delegations).toBe(true);
     expect(updatedRes.result.structuredContent.updated.capabilities.workbenchAdmin).toBe(false);
     expect(updatedRes.result.structuredContent.instructionsUpdated).toBe(true);
 

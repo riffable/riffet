@@ -1,4 +1,4 @@
-import { SETTING_DEFAULTS, STORAGE_BUDGET, type Session } from '../../../../packages/contracts/src/index.js';
+import { STORAGE_BUDGET, type Session } from '../../../../packages/contracts/src/index.js';
 import { runFailure } from '../errors.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { restartObservation } from '../session-identity.js';
@@ -192,8 +192,10 @@ export function assistantMainForTrimming(port: StorePort, nowMs = Date.now()): {
   const session = port.get<Session>('sessions', mainId);
   if (!session || typeof session.archivedAt === 'string' || ACTIVE_SESSION_STATES.has(session.state)) return undefined;
   let beforeAt = new Date(nowMs - STORAGE_BUDGET.assistantTrimDays * 86_400_000).toISOString();
-  const settings = port.getSettings();
-  if (settings.assistant?.consolidation ?? SETTING_DEFAULTS.assistant.consolidation) {
+  // The 个人助理 is the `default` member: its main conversation is trimmed only as far as its memory was consolidated.
+  const members = port.getSetting<Array<{ id?: string; memory?: { consolidation?: boolean } }> | undefined>('team:members', undefined);
+  const consolidation = Array.isArray(members) ? members.find(member => member.id === 'default')?.memory?.consolidation !== false : true;
+  if (consolidation) {
     const consolidatedThrough = port.getSetting<string | undefined>('assistant-consolidated-through', undefined);
     if (consolidatedThrough && consolidatedThrough < beforeAt) beforeAt = consolidatedThrough;
   }

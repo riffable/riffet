@@ -1099,7 +1099,7 @@ internal fun AssistantHome(
     val list by store.list.collectAsStateWhileShown()
     val config = configs.assistant
     val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
-    val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends) }
+    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
     LaunchedEffect(configs, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
     Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
         RiffetPageScaffold(
@@ -1137,12 +1137,12 @@ internal fun rememberMemberConfig(api: RiffetApi?, key: Any?): HomeConfig {
 }
 
 /** The settings a member's composer opens from: its own Agent, provider and model where it names an offered one, else the assistant's. */
-internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: riffet.contracts.AgentMember, backends: List<riffet.contracts.NativeBackendCatalogEntry>): riffet.contracts.AppSettings? {
+internal fun memberSettings(settings: riffet.contracts.AppSettings?, member: riffet.contracts.AgentMember, defaultMember: riffet.contracts.AgentMember?, backends: List<riffet.contracts.NativeBackendCatalogEntry>): riffet.contracts.AppSettings? {
     val target = member.target
     if (target?.backendId == "traex") return (settings ?: AppSettings()).withAssistantChoice(
         riffet.shared.AssistantChoice(NativeBackendId.TRAEX, target.profileId, target.model),
     )
-    val base = assistantSettings(settings, backends) ?: return null
+    val base = assistantSettings(settings, backends, defaultMember) ?: return null
     target ?: return base
     val backend = backends.firstOrNull { it.agent == target.backendId && isStandingMemberBackend(it) }?.agent ?: return base
     return base.withAssistantChoice(riffet.shared.AssistantChoice.of(backend, target.profileId, target.model))

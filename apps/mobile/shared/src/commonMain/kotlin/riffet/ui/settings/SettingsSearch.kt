@@ -58,7 +58,7 @@ private val sectionAliases = mapOf(
     SettingsSection.BACKENDS to "models provider backend cursor claude codex gemini openai ollama moxing tigongshang",
     SettingsSection.AUXILIARY to "auxiliary models title summary fuzhu moxing biaoti zhaiyao",
     SettingsSection.TASK_BOARD to "task board work items composer sessions default agent model renwu kanban",
-    SettingsSection.ASSISTANT to "personal assistant background runs follow up memory delegations 个人助理 助理 后台运行 委托 gerenzhuli zhuli houtai yunxing weituo",
+    SettingsSection.ASSISTANT to "team packs delegations 团队 能力包 委托 tuandui nenglibao weituo",
     SettingsSection.CONNECTION to "connection access server servers devices pairing 连接与访问 服务器 配对 lianjie yu fangwen fuwuqi yu shebei peidui ljyfw fwqysb",
     SettingsSection.SERVICE to "service status reclaim cpu memory fuwu zhuangtai huishou neicun",
     SettingsSection.DIAGNOSTICS to "diagnostics logs environment benchmark zhenduan rizhi huanjing",
@@ -123,11 +123,6 @@ internal val settingsSearchCatalogue: List<SettingsSearchEntry> = buildList {
     row("backends.approval", SettingsSection.BACKENDS, Res.string.settings_approval_mode, "default approval permission sandbox", "mo ren shen pi mo shi")
     row("auxiliary.title", SettingsSection.AUXILIARY, Res.string.settings_auxiliary_title, "session title model", "hui hua biao ti")
     row("auxiliary.handoff", SettingsSection.AUXILIARY, Res.string.settings_auxiliary_handoff, "handoff summary model", "jiao jie zhai yao")
-    row("assistant.supervision", SettingsSection.ASSISTANT, Res.string.assistant_supervision, "follow up tasks supervise background", "gen jin ren wu")
-    row("assistant.consolidation", SettingsSection.ASSISTANT, Res.string.assistant_consolidation, "memory consolidation nightly", "ji yi zheng li")
-    row("assistant.model", SettingsSection.ASSISTANT, Res.string.assistant_model, "assistant model agent provider", "zhu li mo xing")
-    row("assistant.daily-runs", SettingsSection.ASSISTANT, Res.string.assistant_daily_runs, "daily runs limit budget per 24 hours", "24 xiao shi nei zui duo ci shu")
-    row("assistant.dispatch", SettingsSection.ASSISTANT, Res.string.assistant_dispatch, "ask before starting a task approval", "kai shi ren wu qian xun wen")
     row("task-board.composer", SettingsSection.TASK_BOARD, Res.string.task_board_composer_sessions, "new session as task composer", "xin hui hua zuo wei ren wu")
     row("task-board.agent", SettingsSection.TASK_BOARD, Res.string.task_board_agent, "default agent", "mo ren agent")
     row("task-board.model", SettingsSection.TASK_BOARD, Res.string.task_board_model, "default model", "mo ren mo xing")

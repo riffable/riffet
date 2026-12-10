@@ -66,7 +66,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'notifications', label: msg`通知`, group: 'behavior', icon: IconActivity, keywords: 'notifications alert push desktop 桌面通知 推送 提醒' }, // i18n-ignore
   { id: 'titles', label: msg`会话标题`, group: 'behavior', icon: IconPencilLine, keywords: 'title rules naming auto 自动命名 标题规则' }, // i18n-ignore
   { id: 'files', label: msg`文件与编辑器`, group: 'behavior', icon: IconFileCog, keywords: 'files editor directory workspace 外部编辑器 无项目目录 工作区' }, // i18n-ignore
-  { id: 'assistant', label: msg`个人助理`, group: 'features', icon: IconBot, keywords: 'assistant followup memory packs delegation 跟进 记忆整理 能力包 委托' }, // i18n-ignore
+  { id: 'assistant', label: msg({ message: '团队', context: 'settings-section' }), group: 'features', icon: IconBot, keywords: 'team members user profile packs USER.md 成员 关于我 能力包' }, // i18n-ignore
   { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban 任务 核验 看板' }, // i18n-ignore
   { id: 'quickchat', label: msg`模型对话`, group: 'features', icon: IconMessagesSquare, keywords: 'model chat quickchat presets archive 快速对话 预设 归档' }, // i18n-ignore
   { id: 'channels', label: msg`机器人`, group: 'features', icon: IconSend, keywords: 'bot channels im feishu lark 飞书 通道 绑定' }, // i18n-ignore

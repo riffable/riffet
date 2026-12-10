@@ -107,7 +107,7 @@ struct NewTaskView: View {
     /// a linked server uses its own read-only defaults (`docs/SERVER-LINKS.md §5`).
     private var settings: AppSettings? {
         if let member { return workbench.memberSettings(member) }
-        if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends) }
+        if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends, member: workbench.teamMembers?.first(where: \.isDefault)) }
         return activeServerID.isEmpty ? workbench.settings : workbench.settings(for: activeServerID)
     }
     private var catalog: NativeBackendCatalogEntry? { loadedCatalog.flatMap { $0.agent == agent ? $0 : nil } }
@@ -939,7 +939,7 @@ struct NewTaskView: View {
                 }
             } else if assistant != nil, let api = workbench.api {
                 if let saved = try? await api.rememberAssistant(agentId: agent, profileId: draft.profileID, model: draft.model) {
-                    workbench.store.applySavedSettings(settings: saved)
+                    workbench.store.applyTeamMember(member: saved)
                 }
             }
             onStart(session)

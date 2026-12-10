@@ -76,7 +76,7 @@ import { renderWorkbenchSession, type WorkbenchSessionShared } from './workbench
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
 import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
-import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
+import { DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { ImportMemberDialog } from './team/ImportMemberDialog';
 import { MemberConfigDialog } from './team/MemberConfigDialog';
@@ -333,9 +333,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const remoteHomeChoice = remoteHomeServerId ? remoteHomeMap[remoteHomeServerId] : undefined;
   const assistantPick = useMemo(() => {
     if (!assistantHome) return undefined;
-    if (activeMember) return memberChoice(activeMember.target, backends);
-    return assistantChoice(settings.assistant, backends);
-  }, [assistantHome, activeMember, settings.assistant, backends]);
+    return memberChoice(activeMember?.target, backends);
+  }, [assistantHome, activeMember, backends]);
   // The 助理 runs only on the agents that isolate it (docs/ASSISTANT.md §4).
   const homeBackends = useMemo(() => remoteBackends ?? (assistantHome ? backends.filter((entry) => isStandingMemberBackend(entry)) : backends), [remoteBackends, assistantHome, backends]);
   const homeBackendId = remoteHomeServerId ? (remoteHomeChoice?.backendId ?? pickedBackendId) : (assistantPick?.backendId ?? pickedBackendId);
@@ -567,12 +566,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const tasksAttentionCount = useMemo(() => (workItemSummaries ? countWorkItemInbox(workItemSummaries, sessions) : 0), [workItemSummaries, sessions]);
   /** 开始 on a 任务: its first conversation, with its assignee's defaults, while the reader stays on the board. */
   const startWorkItem = async (item: WorkItem): Promise<boolean> => {
-    if (item.assignee.kind !== 'agent') return false;
-    // With prerequisites the server decides: it opens the first conversation now, or queues the task until they are done.
-    if (item.blockedBy?.length && !sessions.some((entry) => entry.workItemId === item.id)) {
+    if (item.assignee.kind === 'owner') return false;
+    // A member's (docs/TEAM.md §4.3), or one with prerequisites: the server opens the first conversation, or queues the task until they are done.
+    if ((item.assignee.kind === 'member' || item.blockedBy?.length) && !sessions.some((entry) => entry.workItemId === item.id)) {
       try { workItems.accept((await api.startWorkItem(item.id)).item); return true; }
       catch (error) { toast.error(errorMessage(error, t`无法开始这个任务`)); return false; }
     }
+    if (item.assignee.kind !== 'agent') return false;
     const target = item.projectId ? regular.find((entry) => entry.id === item.projectId && !entry.archivedAt) : undefined;
     if (item.projectId && !target) { toast.error(t`这个任务的项目已移除或归档`); return false; }
     if (!target && !projectlessTasks) { toast.error(t`先为这个任务选一个项目`); return false; }
@@ -647,11 +647,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
    * same write; `chooseBackend` deliberately clears the model instead, having no replacement.
    */
   const rememberMemberTarget = (target: { backendId: NativeBackendId; profileId?: string | null; model?: string | null }) => {
-    if (activeMember) {
-      void api.updateTeamMember(activeMember.id, { target }).then((member) => lists.upsertTeamMember(member), () => undefined);
-      return;
-    }
-    settingsStore.rememberAssistant(target);
+    void api.updateTeamMember(activeMember?.id ?? DEFAULT_AGENT_MEMBER_ID, { target }).then((member) => lists.upsertTeamMember(member), () => undefined);
   };
   const chooseHomeProfile = (profileId: string, model: string) => {
     if (remoteHomeServerId) { catalog.setRemoteHomeProfile(remoteHomeServerId, profileId); return; }

@@ -7,43 +7,16 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /* Ported from packages/contracts/src/settings.ts: the 助理's settings, instructions, memory and delegations. */
 
-/** `AppSettings.assistant`: the agent and model the 助理 starts with (docs/ASSISTANT.md §4). */
+/** `AppSettings.assistant`: only the owner's time zone; the 助理's agent and model are the `default` member's. */
 @Serializable
 data class AssistantSettings(
-    val backendId: NativeBackendId? = null,
-    val profileId: String? = null,
-    val model: String? = null,
     /** The owner's IANA time zone, as the last client reports it. */
     val timeZone: String? = null,
-    /** 跟进: off unless switched on (docs/ASSISTANT.md §7.6). */
-    val supervision: Boolean? = null,
-    /** `edits` (unset) or `all`: which tasks the 助理 may start itself. */
-    val dispatch: String? = null,
-    /** 记忆整理: on unless switched off. */
-    val consolidation: Boolean? = null,
-    /** Background runs started in any 24 hours; unset, [ASSISTANT_BUDGET_DAILY_RUNS]. */
-    val dailyRuns: Int? = null,
-    /** A plugin Agent's raw id, which [backendId] cannot hold; the client puts it back on the wire (see `AgentWire`). */
-    val agentId: String? = null,
-) {
-    /** The 助理's Agent, built-in or a plugin's; null when none was chosen. */
-    val agent: String? get() = agentId ?: backendId?.let(AgentIds::wire)
-}
+)
 
-/** A PATCH of [AssistantSettings]: each field given replaces its own, a JSON `null` clears it ([clear]). */
+/** A PATCH of [AssistantSettings]; the server refuses any other key. */
 @Serializable
-data class AssistantSettingsUpdate(
-    val backendId: NativeBackendId? = null,
-    val profileId: JsonElement? = null,
-    val model: JsonElement? = null,
-    val timeZone: String? = null,
-    val supervision: Boolean? = null,
-    val dispatch: String? = null,
-    val consolidation: Boolean? = null,
-    val dailyRuns: Int? = null,
-    /** Carry a plugin Agent where [backendId] cannot; the client folds it into that field (see `AgentWire`). */
-    val agentId: String? = null,
-) {
+data class AssistantSettingsUpdate(val timeZone: String? = null) {
     companion object {
         /** A string to store, or the `null` that clears the field. */
         fun clearable(value: String?): JsonElement = if (value == null) JsonNull else JsonPrimitive(value)
@@ -161,6 +134,8 @@ data class WorkItemSettings(
     val model: String? = null,
     /** A plugin Agent's raw id, which [backendId] cannot hold; the client puts it back on the wire (see `AgentWire`). */
     val agentId: String? = null,
+    /** The member that follows up tasks the owner made on the board. */
+    val supervisor: String? = null,
 ) {
     /** The Agent a composer-started task opens on, built-in or a plugin's; null when unset (the composer's default). */
     val agent: String? get() = agentId ?: backendId?.let(AgentIds::wire)

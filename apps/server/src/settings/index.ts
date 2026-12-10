@@ -1,15 +1,26 @@
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ASSISTANT_BUDGET, AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, isAssistantBackend, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
+import { AUXILIARY_MODEL_PURPOSES, DEFAULT_AGENT_MEMBER_ID, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { isContributionOf, PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import { AUXILIARY_MODEL_BACKENDS } from '../auxiliary/gateway.js';
 import { CursorSettingsCompat, type StoredCursorCli } from './cursor-compat.js';
+
 import { atomicWritePrivateFile, readPrivateSettingsFile, validateApiKey, withHint } from './private-file.js';
 import { validateTitleRules } from './title-rules.js';
+
+/** The retired 个人助理 settings that became the `default` member's own fields (`AgentTeamDeps.legacyAssistant`). */
+export interface LegacyAssistantSettings {
+  backendId?: NativeBackendId;
+  profileId?: string;
+  model?: string;
+  consolidation?: boolean;
+  dailyRuns?: number;
+  dispatch?: 'edits' | 'all';
+}
 
 const MAX_NATIVE_PROFILE_BYTES = 512 * 1024;
 
@@ -347,6 +358,45 @@ export class SettingsService {
 
   private settingsPath(): string { return path.join(this.stateDir, 'settings.json'); }
 
+  /**
+   * What the retired 个人助理 settings still hold (docs/TEAM.md §7), for the `default` member to take once. The file
+   * keeps them until `clearLegacyAssistant`, so a failure before the member is saved loses nothing.
+   */
+  readLegacyAssistant(): LegacyAssistantSettings | undefined {
+    const raw = this.rawLegacy()?.assistant;
+    if (!raw) return undefined;
+    const { timeZone: _timeZone, supervision: _supervision, ...legacy } = raw;
+    const taken: LegacyAssistantSettings = {};
+    if (typeof legacy.backendId === 'string' && isNativeBackendId(legacy.backendId)) taken.backendId = legacy.backendId as NativeBackendId;
+    for (const key of ['profileId', 'model'] as const) if (typeof legacy[key] === 'string' && legacy[key]) taken[key] = legacy[key] as string;
+    if (typeof legacy.consolidation === 'boolean') taken.consolidation = legacy.consolidation;
+    if (Number.isInteger(legacy.dailyRuns)) taken.dailyRuns = legacy.dailyRuns as number;
+    if (legacy.dispatch === 'edits' || legacy.dispatch === 'all') taken.dispatch = legacy.dispatch;
+    return taken;
+  }
+
+  /** Removes the retired 个人助理 keys once the `default` member holds them. 跟进 that was on makes the `default` member the board's supervisor. */
+  clearLegacyAssistant(): void {
+    const found = this.rawLegacy();
+    if (!found) return;
+    const { data, assistant } = found;
+    const { timeZone, supervision } = assistant;
+    const next: Record<string, unknown> = { ...data };
+    if (timeZone === undefined) delete next.assistant; else next.assistant = { timeZone };
+    const board = data.workItems && typeof data.workItems === 'object' && !Array.isArray(data.workItems) ? data.workItems as Record<string, unknown> : {};
+    if (supervision === true && board.supervisor === undefined) next.workItems = { ...board, supervisor: DEFAULT_AGENT_MEMBER_ID };
+    atomicWritePrivateFile(this.settingsPath(), JSON.stringify(next, null, 2) + '\n');
+  }
+
+  /** The settings file and its `assistant` object while that still has a key other than `timeZone`. */
+  private rawLegacy(): { data: Record<string, unknown>; assistant: Record<string, unknown> } | undefined {
+    let data: Record<string, unknown>;
+    try { data = JSON.parse(readFileSync(this.settingsPath(), 'utf8')) as Record<string, unknown>; } catch { return undefined; }
+    const assistant = data.assistant;
+    if (!assistant || typeof assistant !== 'object' || Array.isArray(assistant)) return undefined;
+    return Object.keys(assistant).some(key => key !== 'timeZone') ? { data, assistant: assistant as Record<string, unknown> } : undefined;
+  }
+
   private readSettings(): AppSettings {
     try {
       const data = JSON.parse(readFileSync(this.settingsPath(), 'utf8')) as unknown;
@@ -356,6 +406,11 @@ export class SettingsService {
       // tool groups) gave way to the composer's per-conversation pick. `workItemCards`: a composer conversation no longer opens a task.
       const {defaultBackend:_retiredBackend,riffetTools:_retiredTools,workItemCards:_retiredWorkItemCards,titleModel,...settings}=data as Record<string,unknown>;
       if(titleModel&&settings.auxiliaryModels===undefined)settings.auxiliaryModels={title:titleModel};
+      // The 个人助理 settings other than the time zone became the `default` member's own (`readLegacyAssistant`).
+      if(settings.assistant&&typeof settings.assistant==='object'&&!Array.isArray(settings.assistant)){
+        const {timeZone}=settings.assistant as Record<string,unknown>;
+        settings.assistant=timeZone===undefined?{}:{timeZone};
+      }
       return this.validateSettings(settings);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
@@ -545,7 +600,10 @@ export class SettingsService {
       this.cursor.write(nextCli);
       return;
     }
-    atomicWritePrivateFile(this.settingsPath(),JSON.stringify(next,null,2)+'\n');
+    // The retired 个人助理 keys stay in the file until the `default` member has taken them (`clearLegacyAssistant`).
+    const legacy=this.rawLegacy()?.assistant;
+    const written=legacy?{...next,assistant:{...legacy,...next.assistant}}:next;
+    atomicWritePrivateFile(this.settingsPath(),JSON.stringify(written,null,2)+'\n');
   }
 
   /** The 语音输入 remote service with its key, for the server's own requests (docs/VOICE.md §6). */
@@ -653,38 +711,12 @@ const QUICK_CHAT_PRESET_ID=/^[a-z0-9-]{1,32}$/;
 function validateAssistant(raw: unknown): AssistantSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_SETTINGS', 'assistant must be an object');
   const values = raw as Record<string, unknown>;
-  if (Object.keys(values).some(key => !['backendId', 'profileId', 'model', 'timeZone', 'supervision', 'consolidation', 'dailyRuns', 'dispatch'].includes(key))) throw new AppError('INVALID_SETTINGS', 'assistant contains an unknown field');
+  if (Object.keys(values).some(key => key !== 'timeZone')) throw new AppError('INVALID_SETTINGS', 'assistant contains an unknown field');
   const result: AssistantSettings = {};
-  // An agent the 助理 no longer runs on (docs/ASSISTANT.md §4), saved before that, is dropped with its provider and
-  // model rather than failing the settings: the 助理 goes back to its default agent (`assistantChoice`).
-  const retired = typeof values.backendId === 'string' && isNativeBackendId(values.backendId) && !isAssistantBackend(values.backendId);
-  if (values.backendId !== undefined && !retired) {
-    if (typeof values.backendId !== 'string' || !isNativeBackendId(values.backendId)) throw new AppError('INVALID_SETTINGS', 'assistant.backendId is invalid');
-    result.backendId = values.backendId as NativeBackendId;
-  }
-  for (const key of ['profileId', 'model'] as const) {
-    const value = values[key];
-    if (value === undefined || retired) continue;
-    if (typeof value !== 'string' || !value || value.length > 200 || /[\0\r\n]/.test(value)) throw new AppError('INVALID_SETTINGS', `assistant.${key} is invalid`);
-    result[key] = value;
-  }
   if (values.timeZone !== undefined) {
     if (typeof values.timeZone !== 'string' || values.timeZone.length > 64) throw new AppError('INVALID_SETTINGS', 'assistant.timeZone is invalid');
     // A client reports its zone with whatever else it saves; one this server's ICU does not know is left out rather than failing the save.
     if (isTimeZone(values.timeZone)) result.timeZone = values.timeZone;
-  }
-  for (const key of ['supervision', 'consolidation'] as const) {
-    if (values[key] === undefined) continue;
-    if (typeof values[key] !== 'boolean') throw new AppError('INVALID_SETTINGS', `assistant.${key} is invalid`);
-    result[key] = values[key];
-  }
-  if (values.dailyRuns !== undefined) {
-    if (!Number.isInteger(values.dailyRuns) || (values.dailyRuns as number) < 1 || (values.dailyRuns as number) > ASSISTANT_BUDGET.dailyRunsMax) throw new AppError('INVALID_SETTINGS', 'assistant.dailyRuns is invalid');
-    result.dailyRuns = values.dailyRuns as number;
-  }
-  if (values.dispatch !== undefined) {
-    if (values.dispatch !== 'edits' && values.dispatch !== 'all') throw new AppError('INVALID_SETTINGS', 'assistant.dispatch is invalid');
-    result.dispatch = values.dispatch;
   }
   return result;
 }
@@ -692,7 +724,7 @@ function validateAssistant(raw: unknown): AssistantSettings {
 function validateWorkItems(raw: unknown): WorkItemSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_SETTINGS', 'workItems must be an object');
   const values = raw as Record<string, unknown>;
-  if (Object.keys(values).some(key => !['composerSessions', 'backendId', 'profileId', 'model', 'verifier'].includes(key))) throw new AppError('INVALID_SETTINGS', 'workItems contains an unknown field');
+  if (Object.keys(values).some(key => !['composerSessions', 'backendId', 'profileId', 'model', 'verifier', 'supervisor'].includes(key))) throw new AppError('INVALID_SETTINGS', 'workItems contains an unknown field');
   const result: WorkItemSettings = {};
   if (values.composerSessions !== undefined) {
     if (typeof values.composerSessions !== 'boolean') throw new AppError('INVALID_SETTINGS', 'workItems.composerSessions is invalid');
@@ -720,6 +752,10 @@ function validateWorkItems(raw: unknown): WorkItemSettings {
       choice[key] = value;
     }
     result.verifier = choice;
+  }
+  if (values.supervisor !== undefined) {
+    if (typeof values.supervisor !== 'string' || !/^[\w-]{1,64}$/.test(values.supervisor)) throw new AppError('INVALID_SETTINGS', 'workItems.supervisor is invalid');
+    result.supervisor = values.supervisor;
   }
   return result;
 }

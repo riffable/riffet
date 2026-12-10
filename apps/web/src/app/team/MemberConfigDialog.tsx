@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
-  AGENT_CALL_TOOL_GROUP,
   DEFAULT_AGENT_MEMBER_ID,
   SESSION_MESSAGE_TOOL_GROUP,
   TEAM_BUDGET,
@@ -9,6 +8,7 @@ import {
   memberChoice,
   type AgentMember,
   type AgentMemberCapabilities,
+  type AgentMemberDispatch,
   type AgentMemberScope,
   type AgentMemberScopeKind,
   type AgentMemberSessionMode,
@@ -65,8 +65,10 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [projectId, setProjectId] = useState('');
   const [sessionMode, setSessionMode] = useState<AgentMemberSessionMode>('continuous');
   const [dailyRuns, setDailyRuns] = useState('30');
+  const [consolidation, setConsolidation] = useState(true);
+  const [dispatch, setDispatch] = useState<AgentMemberDispatch>('edits');
   const [capabilities, setCapabilities] = useState<AgentMemberCapabilities>({
-    workspace: true, taskBoard: true, delegations: true, memberCalls: true, externalTools: true, workbenchAdmin: false,
+    workspace: false, orchestrate: true, delegations: true, workbenchAdmin: false,
   });
   const [toolGroups, setToolGroups] = useState<ToolGroupId[]>([]);
   const displayToolGroups = useMemo(
@@ -81,8 +83,6 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [instructionsText, setInstructionsText] = useState('');
   const [instructionsBaseline, setInstructionsBaseline] = useState('');
   const [instructionsCustom, setInstructionsCustom] = useState(false);
-  const [userProfileText, setUserProfileText] = useState('');
-  const [userProfileBaseline, setUserProfileBaseline] = useState('');
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [busy, setBusy] = useState(false);
   const { nav } = useStores();
@@ -120,21 +120,18 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
     setProjectId(member.scope.kind === 'project' ? (member.scope.projectIds?.[0] ?? member.projectId) : (codeProjects[0]?.id ?? ''));
     setSessionMode(member.sessionMode);
     setDailyRuns(String(member.budget.dailyRuns));
-    setCapabilities({ ...member.capabilities, externalTools: true });
+    setConsolidation(member.memory.consolidation);
+    setDispatch(member.dispatch ?? 'edits');
+    setCapabilities(member.capabilities);
     setToolGroups(member.toolGroups ?? []);
 
     let live = true;
     setLoadingDocs(true);
-    Promise.all([
-      api.teamMemberInstructions(member.id),
-      api.teamUserProfile(),
-    ]).then(([inst, profile]) => {
+    api.teamMemberInstructions(member.id).then((inst) => {
       if (!live) return;
       setInstructionsText(inst.text);
       setInstructionsBaseline(inst.text);
       setInstructionsCustom(inst.custom);
-      setUserProfileText(profile.text);
-      setUserProfileBaseline(profile.text);
     }, (caught) => {
       if (live) toast.error(errorMessage(caught, t`无法读取成员规则`));
     }).finally(() => {
@@ -157,10 +154,6 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
   const [exporting, setExporting] = useState<AgentMember>();
   const avatarDirty = JSON.stringify(avatar) !== JSON.stringify(avatarBaseline);
   const targetDirty = JSON.stringify(target ?? null) !== JSON.stringify(targetBaseline ?? null);
-  const normalizedMemberCapabilities = useMemo(
-    () => (member ? { ...member.capabilities, externalTools: true } : undefined),
-    [member],
-  );
   const toolGroupsDirty = Boolean(member && JSON.stringify(toolGroups) !== JSON.stringify(member.toolGroups ?? []));
   const metaDirty = Boolean(member && (
     avatarDirty
@@ -170,18 +163,19 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
     || (scopeKind === 'project' && member.scope.kind === 'project' && projectId !== (member.scope.projectIds?.[0] ?? member.projectId))
     || sessionMode !== member.sessionMode
     || (Number.isFinite(parsedRuns) && Math.round(parsedRuns) !== member.budget.dailyRuns)
-    || JSON.stringify(capabilities) !== JSON.stringify(normalizedMemberCapabilities)
+    || consolidation !== member.memory.consolidation
+    || dispatch !== (member.dispatch ?? 'edits')
+    || JSON.stringify(capabilities) !== JSON.stringify(member.capabilities)
     || toolGroupsDirty
   ));
   const instructionsDirty = instructionsText !== instructionsBaseline;
-  const profileDirty = userProfileText !== userProfileBaseline;
-  const dirty = open && (metaDirty || instructionsDirty || profileDirty);
+  const dirty = open && (metaDirty || instructionsDirty);
   const discard = useDiscardGuard(dirty, busy);
 
   const tabOptions = useMemo(() => [
     { value: 'general' as const, label: t({ message: '基础', context: 'team-member-tab' }), icon: <IconSettings2 /> },
-    { value: 'rules' as const, label: t`规则与画像`, icon: <IconFileText /> },
-    { value: 'capabilities' as const, label: t`能力权限`, icon: <IconShieldCheck /> },
+    { value: 'rules' as const, label: t({ message: '职责', context: 'team-member-tab' }), icon: <IconFileText /> },
+    { value: 'capabilities' as const, label: t({ message: '能力', context: 'team-member-tab' }), icon: <IconShieldCheck /> },
   ], [t]);
 
   const projectOptions = useMemo(() => codeProjects.map((item) => ({ value: item.id, label: item.name })), [codeProjects]);
@@ -195,13 +189,11 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
     { value: 'fresh', label: t`每次新开` },
   ], [t]);
 
-  const capabilityItems: Array<{ key: keyof AgentMemberCapabilities; label: string; hint: string; lockedForDefault?: boolean }> = useMemo(() => [
-    { key: 'workspace', label: t`读写代码目录`, hint: t`绑定代码项目时生效` },
-    { key: 'taskBoard', label: t`操作任务看板`, hint: t`读写看板任务与全量会话列表`, lockedForDefault: true },
-    { key: 'delegations', label: t`后台委托`, hint: t`创建定时或事件驱动的后台值守`, lockedForDefault: true },
-    { key: 'memberCalls', label: t`调用团队成员`, hint: t`无需 @ 即可自主调用其他团队成员`, lockedForDefault: true },
-    { key: 'workbenchAdmin', label: t`工作台管理`, hint: t`读取状态与修改外观设置`, lockedForDefault: true },
+  const dispatchOptions: Array<{ value: AgentMemberDispatch; label: string }> = useMemo(() => [
+    { value: 'edits', label: t`改代码的先问我` },
+    { value: 'all', label: t`都先问我` },
   ], [t]);
+  const setCapability = (key: keyof AgentMemberCapabilities, on: boolean) => setCapabilities((prev) => ({ ...prev, [key]: on }));
 
   const toggleToolGroup = (group: ToolGroupId, on: boolean) => {
     setToolGroups((prev) => (on ? (prev.includes(group) ? prev : [...prev, group]) : prev.filter((item) => item !== group)));
@@ -241,7 +233,9 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
           } : {}),
           ...(!isDefault ? { scope } : {}),
           sessionMode,
-          capabilities: { ...capabilities, externalTools: true },
+          capabilities,
+          dispatch,
+          memory: { consolidation },
           ...(toolGroupsDirty ? { toolGroups } : {}),
           ...(Number.isFinite(parsedRuns) ? { budget: { dailyRuns: Math.round(parsedRuns) } } : {}),
         });
@@ -252,11 +246,6 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
         const saved = await api.saveTeamMemberInstructions(member.id, instructionsText);
         setInstructionsBaseline(saved.text);
         setInstructionsCustom(saved.custom);
-      }
-      if (profileDirty) {
-        const saved = await api.saveTeamUserProfile(userProfileText);
-        setUserProfileBaseline(saved.text);
-        setUserProfileText(saved.text);
       }
       toast.success(t`已保存「${latest.name}」`);
       onClose();
@@ -416,6 +405,12 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                       </SettingsRow>
                     )}
 
+                    {!isDefault && scopeKind === 'project' && (
+                      <SettingsRow title={t`读写代码目录`}>
+                        <Switch checked={capabilities.workspace} onCheckedChange={(on) => setCapability('workspace', on)} aria-label={t`读写代码目录`} />
+                      </SettingsRow>
+                    )}
+
                     <SettingsRow
                       title={t`对话模式`}
                       description={sessionMode === 'continuous'
@@ -423,6 +418,10 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                         : t`每次新开对话，靠记忆复用`}
                     >
                       <Segmented value={sessionMode} options={modeOptions} ariaLabel={t`对话模式`} onChange={setSessionMode} />
+                    </SettingsRow>
+
+                    <SettingsRow title={t`记忆整理`} description={t`每晚，以及主对话压缩前`}>
+                      <Switch checked={consolidation} onCheckedChange={setConsolidation} aria-label={t`记忆整理`} />
                     </SettingsRow>
 
                     <SettingsRow title={t`每日运行上限`} description={t`1–${TEAM_BUDGET.maxDailyRuns} 次`}>
@@ -491,72 +490,47 @@ export function MemberConfigDialog({ open, member, projects, onClose, onUpdated,
                 loadingDocs ? (
                   <div className="grid h-full min-h-60 place-items-center"><Spinner /></div>
                 ) : (
-                  <div className="grid h-full min-h-0 gap-6 md:grid-cols-2">
-                    <div className="flex min-h-0 min-w-0 flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-fg"><Trans>成员规则（AGENTS.md）</Trans></span>
-                        {instructionsCustom && (
-                          <Button variant="ghost" size="xs" disabled={busy} onClick={() => void resetInstructions()}>
-                            <Trans>恢复默认</Trans>
-                          </Button>
-                        )}
-                      </div>
-                      <Textarea
-                        value={instructionsText}
-                        spellCheck={false}
-                        onChange={(event) => setInstructionsText(event.target.value)}
-                        className="min-h-64 flex-1 resize-none font-mono text-xs leading-relaxed"
-                      />
-                      <p className="text-xs text-fg-3"><Trans>下次启动生效</Trans></p>
+                  <div className="flex h-full min-h-0 min-w-0 flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-fg">AGENTS.md</span>
+                      {instructionsCustom && (
+                        <Button variant="ghost" size="xs" disabled={busy} onClick={() => void resetInstructions()}>
+                          <Trans>恢复默认</Trans>
+                        </Button>
+                      )}
                     </div>
-
-                    <div className="flex min-h-0 min-w-0 flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-fg"><Trans>全局用户画像（USER.md）</Trans></span>
-                        <span className="text-2xs tabular-nums text-fg-4">
-                          {userProfileText.trim().length}/{TEAM_BUDGET.globalUserProfileChars}
-                        </span>
-                      </div>
-                      <Textarea
-                        value={userProfileText}
-                        spellCheck={false}
-                        onChange={(event) => setUserProfileText(event.target.value)}
-                        className="min-h-64 flex-1 resize-none font-mono text-xs leading-relaxed"
-                      />
-                      <p className="text-xs text-fg-3">
-                        <Trans>所有成员只读，最多 {TEAM_BUDGET.globalUserProfileChars} 字</Trans>
-                      </p>
-                    </div>
+                    <Textarea
+                      value={instructionsText}
+                      spellCheck={false}
+                      aria-label={t({ message: '职责', context: 'team-member-tab' })}
+                      onChange={(event) => setInstructionsText(event.target.value)}
+                      className="min-h-64 flex-1 resize-none font-mono text-xs leading-relaxed"
+                    />
+                    <p className="text-xs text-fg-3"><Trans>下次启动生效</Trans></p>
                   </div>
                 )
               )}
 
               {tab === 'capabilities' && (
                 <div className="flex flex-col gap-6">
-                  <SettingsGroup title={t`成员专属权限`}>
-                    {capabilityItems.map((item) => {
-                      const locked = isDefault && Boolean(item.lockedForDefault);
-                      return (
-                        <SettingsRow key={item.key} title={item.label} description={item.hint}>
-                          <Switch
-                            checked={capabilities[item.key]}
-                            disabled={locked}
-                            onCheckedChange={(checked) => setCapabilities((prev) => ({ ...prev, [item.key]: checked }))}
-                            aria-label={item.label}
-                          />
-                        </SettingsRow>
-                      );
-                    })}
+                  <SettingsGroup>
+                    <SettingsRow title={t`调度`} description={scopeKind === 'project' ? t`派任务给成员和 Agent 并跟进，限绑定项目` : t`派任务给成员和 Agent 并跟进`}>
+                      <Switch checked={capabilities.orchestrate} onCheckedChange={(on) => setCapability('orchestrate', on)} aria-label={t`调度`} />
+                    </SettingsRow>
+                    {capabilities.orchestrate && (
+                      <SettingsRow title={t`开始任务前`}>
+                        <Segmented value={dispatch} options={dispatchOptions} ariaLabel={t`开始任务前`} onChange={setDispatch} />
+                      </SettingsRow>
+                    )}
+                    <SettingsRow title={t`后台委托`} description={t`创建定时或事件驱动的后台值守`}>
+                      <Switch checked={capabilities.delegations} onCheckedChange={(on) => setCapability('delegations', on)} aria-label={t`后台委托`} />
+                    </SettingsRow>
+                    <SettingsRow title={t`工作台管理`} description={t`读取状态与修改外观设置`}>
+                      <Switch checked={capabilities.workbenchAdmin} onCheckedChange={(on) => setCapability('workbenchAdmin', on)} aria-label={t`工作台管理`} />
+                    </SettingsRow>
                   </SettingsGroup>
 
                   <SettingsGroup title={t`技能与工具`}>
-                    <SettingsRow title={t`调用其他 Agent`}>
-                      <Switch
-                        checked={toolGroups.includes(AGENT_CALL_TOOL_GROUP)}
-                        onCheckedChange={(checked) => toggleToolGroup(AGENT_CALL_TOOL_GROUP, checked)}
-                        aria-label={t`调用其他 Agent`}
-                      />
-                    </SettingsRow>
                     <SettingsRow title={t`给其他会话发消息`}>
                       <Switch
                         checked={toolGroups.includes(SESSION_MESSAGE_TOOL_GROUP)}

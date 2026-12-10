@@ -189,7 +189,7 @@ struct SettingsView: View {
                 server(String(localized: "辅助模型", bundle: .riffet), "brain") { AnyView(AuxiliaryModelsView(workbench: $0)) },
             ]),
             SettingsGroup(title: String(localized: "功能", bundle: .riffet), server: true, entries: [
-                server(String(localized: "个人助理", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
+                server(String(localized: "团队", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
                 server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
                 server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
                 server(String(localized: "插件中心", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },

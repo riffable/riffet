@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
@@ -19,7 +19,8 @@ import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
-import { useStores } from '../state/stores';
+import { MemberAvatar } from '../team/MemberAvatar';
+import { useLists, useSettings, useStores } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import { Markdown } from '../session/Markdown';
 import { isComposingKey } from '../session/composerKeyboard';
@@ -51,6 +52,11 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   const liveLabel = useLiveLabel();
   const assigneeLabel = useAssigneeLabel();
   const { item, sessions, title, live, latestFailed, watchDue } = view;
+  const teamMembers = useLists((state) => state.teamMembers);
+  const boardSupervisor = useSettings((value) => value.workItems?.supervisor);
+  const assignees = useMemo(() => assigneeChoices(backends, teamMembers), [backends, teamMembers]);
+  // 跟进 (docs/TASK-BOARD.md §5.2): the member that planned it, else the board's, while it may orchestrate.
+  const supervisor = teamMembers.find((member) => member.id === (item.supervisorMemberId ?? boardSupervisor) && !member.archivedAt && member.capabilities.orchestrate);
   const update = (patch: Parameters<typeof workItems.update>[1]) => void workItems.update(item.id, patch);
   const children = views.filter((entry) => entry.item.parentId === item.id);
   const parent = item.parentId ? views.find((entry) => entry.item.id === item.parentId) : undefined;
@@ -133,11 +139,15 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             <dt className="text-fg-3"><Trans>执行者</Trans></dt>
             <dd className="flex min-h-7 items-center">
               <ValueMenu label={<><AssigneeMark assignee={item.assignee} />{assigneeLabel(item.assignee)}</>}>
-                <DropdownMenuRadioGroup value={assigneeValue(item.assignee)} onValueChange={(value) => { const next = assigneeChoices(backends).find((choice) => assigneeValue(choice) === value); if (next && !(next.kind === 'agent' && item.assignee.kind === 'agent' && next.backendId === item.assignee.backendId)) update({ assignee: next }); }}>
-                  {assigneeChoices(backends).map((choice) => <DropdownMenuRadioItem key={assigneeValue(choice)} value={assigneeValue(choice)}><AssigneeMark assignee={choice} size={16} />{assigneeLabel(choice)}</DropdownMenuRadioItem>)}
+                <DropdownMenuRadioGroup value={assigneeValue(item.assignee)} onValueChange={(value) => { const next = assignees.find((choice) => assigneeValue(choice) === value); if (next && assigneeValue(next) !== assigneeValue(item.assignee)) update({ assignee: next }); }}>
+                  {assignees.map((choice) => <DropdownMenuRadioItem key={assigneeValue(choice)} value={assigneeValue(choice)}><AssigneeMark assignee={choice} size={16} />{assigneeLabel(choice)}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
               </ValueMenu>
             </dd>
+            {supervisor && <>
+              <dt className="text-fg-3"><Trans>跟进</Trans></dt>
+              <dd className="flex min-h-7 items-center gap-2"><MemberAvatar member={supervisor} size={14} />{supervisor.name}</dd>
+            </>}
             <dt className="text-fg-3"><Trans>项目</Trans></dt>
             <dd className="flex min-h-7 items-center">
               <ValueMenu label={project?.name ?? <span className="text-fg-3"><Trans>无项目</Trans></span>}>
@@ -646,7 +656,7 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
   const wrap = (node: ReactNode) => <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>{node}</OfflineActionTip>;
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2">
-      {item.status === 'todo' && agent && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
+      {item.status === 'todo' && item.assignee.kind !== 'owner' && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
       {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>继续</Trans></Button>)}
       {item.status === 'review' && <>
         {wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
@@ -701,7 +711,7 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
       case 'session': return event.detached ? t`移出会话「${sessionTitle(event.sessionId) ?? '…'}」` : t`加入会话「${sessionTitle(event.sessionId) ?? '…'}」`;
       case 'comment': return <span className="whitespace-pre-wrap break-words text-fg select-text">{event.text}</span>;
       case 'question': return <span className="whitespace-pre-wrap break-words select-text">{t`提问：${event.question.text}`}</span>;
-      case 'answer': return <span className="whitespace-pre-wrap break-words select-text">{t`回答：${event.text}`}</span>;
+      case 'answer': return <span className="whitespace-pre-wrap break-words select-text">{event.by === 'assistant' ? t`跟进：${event.text}` : t`回答：${event.text}`}</span>;
       case 'submit': return t`交付`;
       case 'rework': return <span className="whitespace-pre-wrap break-words select-text">{event.by === 'assistant' ? t`跟进返工：${event.text}` : t`返工：${event.text}`}</span>;
       case 'nudge': return <span className="whitespace-pre-wrap break-words select-text">{t`跟进：${event.text}`}</span>;

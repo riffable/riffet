@@ -258,8 +258,7 @@ export class AssistantRuns {
   }
 
   private limit(memberId = DEFAULT_AGENT_MEMBER_ID): number {
-    if (this.deps.dailyLimit) return this.deps.dailyLimit(memberId);
-    return this.deps.settings().assistant?.dailyRuns ?? ASSISTANT_BUDGET.dailyRuns;
+    return this.deps.dailyLimit?.(memberId) ?? ASSISTANT_BUDGET.dailyRuns;
   }
 
   private startedSince(at: number, memberId?: string): number {
@@ -298,7 +297,7 @@ export class AssistantRuns {
       const backends = await this.deps.backends();
       const target = this.deps.resolveMember?.(owner, backends);
       if (this.deps.resolveMember && !target) throw new AppError('TEAM_MEMBER_NOT_FOUND', `Team member ${owner} is unavailable`);
-      const choice = target ? target.choice : assistantChoice(this.deps.settings().assistant, backends);
+      const choice = target ? target.choice : assistantChoice(undefined, backends);
       if (!choice) throw new AppError('ASSISTANT_UNAVAILABLE', 'No agent can run this member');
       const project = target ? target.project : this.deps.project();
       await this.deps.start(

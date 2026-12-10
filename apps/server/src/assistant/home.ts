@@ -69,8 +69,8 @@ export interface MemberHomeOptions {
   memberId?: string;
   /** Whether the member may query and change the workbench (`capabilities.workbenchAdmin`). */
   workbenchAdmin?: boolean;
-  /** Whether the member has task-board tools (`capabilities.taskBoard`). Defaults to true for legacy callers. */
-  taskBoard?: boolean;
+  /** Whether the member has the task board and its skills (`capabilities.orchestrate`). Defaults to true. */
+  orchestrate?: boolean;
   /** Whether the member has delegation tools (`capabilities.delegations`). Defaults to true for legacy callers. */
   delegations?: boolean;
   /**
@@ -155,7 +155,7 @@ export function ensureMemberHome(stateDir: string, cwd: string, options: MemberH
   seed(join(cwd, '.gitignore'), IGNORED);
   const runtimeDir = join(stateDir, 'assistant-runtime');
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-  const taskBoard = options.taskBoard ?? true;
+  const taskBoard = options.orchestrate ?? true;
   const delegations = options.delegations ?? true;
   const pluginDir = taskBoard && delegations
     ? join(runtimeDir, 'riffet')

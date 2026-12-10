@@ -1064,6 +1064,8 @@ export const TEAM_BUDGET = {
   concurrentRuns: 3,
   /** Maximum concurrent background runs for a single member. */
   memberConcurrentRuns: 1,
+  /** Open sub-tasks a member leading a task may have planned under it at once (docs/TEAM.md §4.3). */
+  leaderOpenTasks: 8,
   /** Default 24-hour background run cap per member. */
   defaultDailyRuns: 30,
   /** Highest 24-hour background run cap a member may be configured to. */

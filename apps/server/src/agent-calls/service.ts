@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isPublicSession } from '../session-audience.js';
 import {
   AGENT_CALL_BUDGET, isStandingMemberBackend,
-  type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember, type AssistantSettings,
+  type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
   type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource,
 } from '../../../../packages/contracts/src/index.js';
@@ -44,8 +44,6 @@ export interface AgentCallDeps {
     find(id: string): AgentMember | undefined;
     resolveFor?(project: Pick<Project, 'id' | 'system' | 'agentMemberId'>, session?: Pick<Session, 'agentMemberId'>): AgentMember | undefined;
   } | undefined;
-  /** Legacy/default assistant backend settings used when a member does not pin its own backend. */
-  assistantDefaults?: () => AssistantSettings | undefined;
   /** Agents a conversation can be opened on, with their providers. */
   agents(): Promise<NativeBackendCatalogEntry[]>;
   capabilities(backendId: NativeBackendId, profileId?: string): Promise<NativeBackendCapabilities | undefined>;

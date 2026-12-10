@@ -3,7 +3,7 @@ import { boardTools } from './assistant-tools.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { ASSISTANT_QUERY_BUDGET, DEFAULT_AGENT_MEMBER_ID, type AssistantChoice, type AssistantDelegation, type Automation, type AssistantInstructions, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_QUERY_BUDGET, DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, type AgentMember, type AssistantChoice, type AssistantDelegation, type Automation, type AssistantInstructions, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { isRunningSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import { AppError } from '../errors.js';
 import { servingKey } from '../journal/ingest.js';
@@ -175,6 +175,8 @@ export class AssistantBoard {
     defaultBackend(): NativeBackendId | Promise<NativeBackendId>;
     /** Who a new task goes to by the owner's settings (`workItemAgentChoice`); with `named`, only that agent's saved provider and model. */
     workItemChoice?(named?: string): Promise<AssistantChoice | undefined>;
+    /** A team member by id or name, archived ones included (docs/TEAM.md). */
+    member?(ref: string): AgentMember | undefined;
     /** A bounded read of a stored provider transcript, without starting its CLI. */
     transcript(sessionId: string): Promise<WorkbenchEvent[] | undefined>;
     /** Observed runtime status, when a driver already owns this conversation. */
@@ -187,12 +189,16 @@ export class AssistantBoard {
     /** The automations with their next runs; a getter, since the orchestration service starts after this one. */
     automations(): Automation[];
     work?(): AssistantWork | undefined;
-    /** 助理派发任务: with `all`, the owner starts every task it plans. */
-    dispatch?(): 'edits' | 'all';
+    /** The member's 开始任务前 (docs/TEAM.md §4.1): with `all`, the owner starts every task it plans. */
+    dispatch?(memberId: string | undefined): 'edits' | 'all';
   }) {}
 
-  private assertMayStart(): void {
-    if (this.deps.dispatch?.() === 'all') throw new AppError('OWNER_STARTS_TASKS', 'The owner starts every task you plan: leave it as a card for them', 409);
+  private sessionOrUndefined(id: string): Session | undefined {
+    try { return this.deps.store.getSession(id); } catch { return undefined; }
+  }
+
+  private assertMayStart(memberId: string | undefined): void {
+    if (this.deps.dispatch?.(memberId) === 'all') throw new AppError('OWNER_STARTS_TASKS', 'The owner starts every task you plan: leave it as a card for them', 409);
   }
 
   private work(): AssistantWork {
@@ -205,7 +211,7 @@ export class AssistantBoard {
   private supervised(context: ToolContext | undefined): { workItemId: string; commandId: string } {
     const found = context ? this.work().supervised(context.sessionId) : undefined;
     if (!found) throw new AppError('TOOL_NOT_AVAILABLE', 'This tool is for a supervision run');
-    const sent = this.deps.workItems.events(found.workItemId).filter(event => event.kind === 'nudge' || (event.kind === 'rework' && event.by === 'assistant')).length;
+    const sent = this.deps.workItems.events(found.workItemId).filter(event => event.kind === 'nudge' || ((event.kind === 'rework' || event.kind === 'answer') && event.by === 'assistant')).length;
     return { workItemId: found.workItemId, commandId: `supervise-${found.runId}-${sent}` };
   }
 
@@ -531,7 +537,8 @@ export class AssistantBoard {
     return {
       task: item.number, title: item.title, status: item.status,
       ...(item.projectId ? { project: this.projectName(item.projectId) ?? item.projectId } : {}),
-      agent: item.assignee.kind === 'agent' ? item.assignee.backendId : 'owner',
+      agent: item.assignee.kind === 'agent' ? item.assignee.backendId : item.assignee.kind === 'member' ? `member/${item.assignee.memberId}` : 'owner',
+      ...(item.supervisorMemberId ? { supervisor: `member/${item.supervisorMemberId}` } : {}),
       ...(item.status === 'watching' && item.watch ? { watch: item.watch } : {}),
       ...(item.questions?.length ? { waitingOnOwner: item.questions.map(question => question.text) } : {}),
       ...(item.blockedBy?.length ? { after: item.blockedBy.flatMap(id => { try { return [this.deps.workItems.get(id).number]; } catch { return []; } }) } : {}),
@@ -542,32 +549,50 @@ export class AssistantBoard {
 
   continueTask(args: Args, context?: ToolContext) {
     const { workItemId, commandId } = this.supervised(context);
-    const item = this.deps.workItems.nudge(workItemId, args.text, commandId);
-    return { sent: item.number };
+    // A question the conversation asked is answered as the owner would, and leaves the inbox with it.
+    const sessionId = this.deps.workItems.latestSession(workItemId);
+    const question = this.deps.workItems.get(workItemId).questions?.filter(entry => entry.sessionId === sessionId).at(-1);
+    const item = question
+      ? this.deps.workItems.superviseAnswer(workItemId, question.id, args.text, commandId)
+      : this.deps.workItems.nudge(workItemId, args.text, commandId);
+    return { sent: item.number, ...(question ? { answered: true } : {}) };
   }
 
   async call(name: string, args: Args, context?: ToolContext): Promise<Record<string, unknown>> {
+    // A member bound to projects sees and plans work only there (docs/TEAM.md §4.1).
+    const allowed = context?.allowedProjectIds;
+    const within = (projectId: string | undefined) => !allowed || (projectId !== undefined && allowed.includes(projectId));
+    const scopedTask = (value: unknown) => {
+      const item = this.task(value);
+      if (!within(item.projectId)) throw new AppError('WORK_ITEM_NOT_FOUND', 'There is no readable task with that ID.', 404);
+      return item;
+    };
     switch (name) {
-      case 'session_list': return this.sessionList(args);
+      case 'session_list': return this.sessionList(args, allowed ? session => within(session.projectId) : undefined);
       case 'session_read': {
         const scope = context?.taskScope;
+        if (allowed && !scope) {
+          const id = optionalText(args, 'session');
+          const session = id ? this.sessionOrUndefined(id) : undefined;
+          if (session && !within(session.projectId)) throw invalid('This member cannot read that conversation');
+        }
         return this.sessionRead(args, scope);
       }
       case 'history_search': return this.historySearch(args, context);
       case 'server_status': return this.serverStatus();
       case 'list_projects':
-        return { projects: this.projects().map(project => ({ id: project.id, name: project.name, path: project.cwd })) };
+        return { projects: this.projects().filter(project => within(project.id)).map(project => ({ id: project.id, name: project.name, path: project.cwd })) };
       case 'task_list': {
         const since = Date.now() - RECENT_DONE_MS;
         const items = this.deps.workItems.list()
-          .filter(item => (item.status !== 'done' && item.status !== 'cancelled') || Date.parse(item.statusAt) >= since)
+          .filter(item => within(item.projectId) && ((item.status !== 'done' && item.status !== 'cancelled') || Date.parse(item.statusAt) >= since))
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .slice(0, LISTED);
         return { tasks: items.map(item => this.summary(item)) };
       }
       case 'task_get': {
         const scope = context?.taskScope;
-        const item = scope ? this.deps.workItems.get(scope) : this.task(args.task);
+        const item = scope ? this.deps.workItems.get(scope) : scopedTask(args.task);
         if (scope && args.task !== item.id && String(args.task).trim().replace(/^#/, '') !== String(item.number)) throw new AppError('WORK_ITEM_NOT_FOUND','There is no readable task with that ID.',404);
         const comments = this.deps.workItems.events(item.id).filter(event => event.kind === 'comment').slice(-5);
         return {
@@ -580,34 +605,55 @@ export class AssistantBoard {
         };
       }
       case 'task_create': {
+        // Working a task itself, a member leads it (docs/TEAM.md §4.3): what it plans are sub-tasks for Agents, in its project.
+        const caller = context?.memberId && context.sessionId ? this.sessionOrUndefined(context.sessionId) : undefined;
+        const leading = caller?.workItemId ? this.deps.workItems.get(caller.workItemId) : undefined;
+        const memberRef = optionalText(args, 'member');
+        // Two levels at most: a sub-task's worker splits nothing further.
+        if (leading?.parentId) throw invalid('This task is already a sub-task; split nothing further, and use task_comment or task_ask for what needs another hand');
+        if (leading && memberRef) throw invalid('Working a task yourself, you split it into tasks for Agents only; another member is for whoever supervises you to bring in');
+        const member = memberRef ? this.deps.member?.(memberRef) : undefined;
+        if (memberRef && (!member || member.archivedAt)) throw invalid(`There is no member ${memberRef}; call agent_list`);
+        if (member && member.id === context?.memberId) throw invalid('Do the work yourself rather than planning it for yourself');
         const project = optionalText(args, 'project');
-        const projectId = project ? this.projects().find(item => item.id === project || item.name === project)?.id : undefined;
-        if (!projectId) throw invalid(project ? `There is no project ${project}; call list_projects` : 'project is required; call list_projects');
+        const projectId = project ? this.projects().find(item => item.id === project || item.name === project)?.id : leading?.projectId;
+        if (project && !projectId) throw invalid(`There is no project ${project}; call list_projects`);
+        if (!projectId && !(member && member.scope.kind !== 'project' && !allowed)) throw invalid('project is required; call list_projects');
+        if (projectId && !within(projectId)) throw invalid('You plan work only in your own projects; call list_projects');
+        if (member?.scope.kind === 'project' && projectId && !member.scope.projectIds?.includes(projectId)) throw invalid(`${member.name} works only in its own projects`);
+        if (leading) {
+          const open = this.deps.workItems.list().filter(item => item.parentId === leading.id && item.status !== 'done' && item.status !== 'cancelled').length;
+          if (open >= TEAM_BUDGET.leaderOpenTasks) throw new AppError('LEADER_TASK_LIMIT', `At most ${TEAM_BUDGET.leaderOpenTasks} open tasks under one you lead; wait for some to finish`, 409);
+        }
         // No agent named: the board's saved choice (agent, provider, model). The saved agent named again keeps its provider and model.
         const named = optionalText(args, 'agent');
-        const saved = this.deps.workItemChoice ? await this.deps.workItemChoice(named) : undefined;
-        const agent = named ?? saved?.backendId ?? await this.deps.defaultBackend();
+        const saved = !member && this.deps.workItemChoice ? await this.deps.workItemChoice(named) : undefined;
+        const agent = member ? undefined : named ?? saved?.backendId ?? await this.deps.defaultBackend();
         const use = saved && saved.backendId === agent ? saved : undefined;
         if (args.after !== undefined && !Array.isArray(args.after)) throw invalid('after must be a list of task numbers');
-        const after = (args.after as unknown[] | undefined)?.map(entry => this.task(entry).id);
+        const after = (args.after as unknown[] | undefined)?.map(entry => scopedTask(entry).id);
         const item = this.deps.workItems.create({
           ...(after?.length ? { blockedBy: after } : {}),
           title: args.title as string,
           ...(optionalText(args, 'description') ? { description: optionalText(args, 'description')! } : {}),
           ...(args.criteria !== undefined ? { criteria: args.criteria as string[] } : {}),
-          assignee: { kind: 'agent', backendId: agent as NativeBackendId, ...(use?.profileId ? { profileId: use.profileId } : {}), ...(use?.model ? { model: use.model } : {}) }, projectId,
+          assignee: member ? { kind: 'member', memberId: member.id } : { kind: 'agent', backendId: agent as NativeBackendId, ...(use?.profileId ? { profileId: use.profileId } : {}), ...(use?.model ? { model: use.model } : {}) },
+          ...(projectId ? { projectId } : {}),
+          ...(leading ? { parentId: leading.id } : {}),
+          // The member that planned it follows it up (docs/TASK-BOARD.md §5.2).
+          ...(context?.memberId ? { supervisorMemberId: context.memberId } : {}),
         }, { source: 'assistant', ...(context?.sessionId ? { sourceSessionId: context.sessionId } : {}) });
-        if (args.start !== true || this.deps.dispatch?.() === 'all') return { created: this.summary(item), next: args.start === true ? 'The owner starts every task you plan; it waits in this conversation as a card.' : 'It waits in this conversation for the owner to start it.' };
+        if (args.start !== true || this.deps.dispatch?.(context?.memberId) === 'all') return { created: this.summary(item), next: args.start === true ? 'The owner starts every task you plan; it waits in this conversation as a card.' : 'It waits in this conversation for the owner to start it.' };
         const started = await this.deps.workItems.start(item.id);
         return { created: this.summary(started.item), ...(started.sessionId ? { started: true } : { queued: 'It starts once the tasks in after are done.' }) };
       }
       case 'task_start': {
-        this.assertMayStart();
-        const started = await this.deps.workItems.start(this.task(args.task).id);
+        this.assertMayStart(context?.memberId);
+        const started = await this.deps.workItems.start(scopedTask(args.task).id);
         return started.sessionId ? { started: this.summary(started.item) } : { queued: this.summary(started.item), note: 'It starts once the tasks in after are done.' };
       }
       case 'task_comment': {
-        const item = this.task(args.task);
+        const item = scopedTask(args.task);
         this.deps.workItems.addComment(item.id, args.text);
         return { commented: item.number };
       }

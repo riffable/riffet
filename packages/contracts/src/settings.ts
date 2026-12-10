@@ -146,25 +146,12 @@ export const SIDEBAR_PINNED_MAX = 32;
 /** The most ids `teamMemberOrder` holds; past it the server refuses the list. */
 export const TEAM_MEMBER_ORDER_MAX = 128;
 /**
- * The agent and model a client's 助理 composer starts with (docs/ASSISTANT.md §2), on every device.
- * Unset, it follows the composer's own choice. The 助理's instructions are the `AGENTS.md` of its
- * project (`/api/assistant/instructions`), not a setting.
+ * The owner's time zone, as the client they last used reports it: members are told the time in it. Unset, the
+ * server's. What each member runs on, how it works in the background and how it starts tasks are its own
+ * (`AgentMember`, docs/TEAM.md), not settings.
  */
 export interface AssistantSettings {
-  backendId?: NativeBackendId; profileId?: string; model?: string;
-  /** The owner's IANA time zone, as the client they last used reports it: the 助理 is told the time in it. Unset, the server's. */
   timeZone?: string;
-  /** 跟进 (docs/ASSISTANT.md §7.2): the 助理 looks at a task's conversation once it stops. Off unless switched on: each look is a run the owner pays for. */
-  supervision?: boolean;
-  /** 记忆整理 (docs/ASSISTANT.md §7.4), nightly and before the main conversation is summarized. Unset means on. */
-  consolidation?: boolean;
-  /** Background runs started in any 24 hours; past it the rest wait. Unset, `ASSISTANT_BUDGET.dailyRuns`. */
-  dailyRuns?: number;
-  /**
-   * 助理派发任务 (docs/TASK-BOARD.md §10): `edits` (unset) lets it start work that changes nothing; `all` leaves
-   * every task it plans as a card the owner starts, which the server holds it to.
-   */
-  dispatch?: 'edits' | 'all';
 }
 /**
  * 任务看板's settings (docs/TASK-BOARD.md §10), on every device. `backendId`, `profileId` and `model` are what a new
@@ -176,6 +163,12 @@ export interface WorkItemSettings {
   backendId?: NativeBackendId; profileId?: string; model?: string;
   /** 核验 (docs/TASK-BOARD.md §6.1): the Agent that checks each submission read-only. Unset means no check. */
   verifier?: { backendId: NativeBackendId; profileId?: string; model?: string };
+  /**
+   * 跟进 (docs/TASK-BOARD.md §5.2): the member that supervises a task nobody dispatched, such as one the owner made
+   * on the board. A task a member planned is supervised by that member. Unset means such tasks are not followed up;
+   * each look is a run the owner pays for.
+   */
+  supervisor?: string;
 }
 /** Each field given replaces its own; `null` clears it. */
 export type WorkItemSettingsUpdate = { [K in keyof WorkItemSettings]?: WorkItemSettings[K] | null };
@@ -321,14 +314,12 @@ export const SETTING_DEFAULTS = {
   composerRunningBehavior: 'queue',
   composerSendLater: false,
   sidebarPinned: DEFAULT_SIDEBAR_PINNED,
-  assistant: { supervision: false, consolidation: true, dispatch: 'edits' },
   quickChat: { retentionDays: DEFAULT_QUICK_CHAT_RETENTION_DAYS, openMode: 'sheet' },
 } as const satisfies {
   composerEnterBehavior: NonNullable<AppSettings['composerEnterBehavior']>;
   composerRunningBehavior: NonNullable<AppSettings['composerRunningBehavior']>;
   composerSendLater: boolean;
   sidebarPinned: readonly SidebarDestination[];
-  assistant: Required<Pick<AssistantSettings, 'supervision' | 'consolidation' | 'dispatch'>>;
   quickChat: Required<Pick<QuickChatSettings, 'retentionDays' | 'openMode'>>;
 };
 /** How an auxiliary model is invoked: directly over HTTP, or by spawning a CLI child process. */

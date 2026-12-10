@@ -182,10 +182,6 @@ msgstr "{0} 风格的手机缩样"
 msgid "{0}（提供商里已不可用）"
 msgstr "{0}（提供商里已不可用）"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "{active} 项进行中"
-msgstr "{active} 项进行中"
-
 #: src/app/settings/ProviderUsage.tsx
 msgid "{age}读取"
 msgstr "{age}读取"
@@ -197,10 +193,6 @@ msgstr "{clock} 重置"
 #: src/app/settings/SupportSections.tsx
 msgid "{count} 条"
 msgstr "{count} 条"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "{count} 次"
-msgstr "{count} 次"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "{date} 重置"
@@ -312,10 +304,6 @@ msgstr "2–4 个，固定，标签简短"
 #: src/app/design/mac/ComponentChapter.tsx
 msgid "2–4 个固定的短选项"
 msgstr "2–4 个固定的短选项"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "24 小时内最多"
-msgstr "24 小时内最多"
 
 #: src/app/design/foundations/RadiusChapter.tsx
 msgid "24 高按钮、提示"
@@ -958,6 +946,10 @@ msgstr "不能包含控制字符"
 msgid "不设置"
 msgstr "不设置"
 
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "不跟进"
+msgstr "不跟进"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "不逐次询问，直接执行编辑与命令"
 msgstr "不逐次询问，直接执行编辑与命令"
@@ -1058,7 +1050,6 @@ msgid "两种读法：A 是「做出来的东西」，E 是「判断它好不好
 msgstr "两种读法：A 是「做出来的东西」，E 是「判断它好不好」。下一轮请各自回应对方的框架。"
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/settingsSections.ts
 #: src/app/settings/TitleRulesSection.tsx
 msgid "个人助理"
 msgstr "个人助理"
@@ -1397,19 +1388,11 @@ msgstr "以整页打开"
 msgid "以本地版本覆盖"
 msgstr "以本地版本覆盖"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "任务"
-msgstr "任务"
-
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/android/TypeChapter.tsx
 msgctxt "design-sample"
 msgid "任务"
 msgstr "任务"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "任务的会话停下、你不在时，核对交付或推动它"
-msgstr "任务的会话停下、你不在时，核对交付或推动它"
 
 #: src/app/settings/settingsSections.ts
 msgid "任务看板"
@@ -1571,6 +1554,10 @@ msgstr "体系的组织"
 msgid "余额"
 msgstr "余额"
 
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "你在看板上建的任务；成员派出的由它自己跟进"
+msgstr "你在看板上建的任务；成员派出的由它自己跟进"
+
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "使用 CLI 默认目录"
 msgstr "使用 CLI 默认目录"
@@ -1688,6 +1675,7 @@ msgstr "侧边面板"
 #: src/app/design/surfaces/PanelsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
@@ -2044,6 +2032,10 @@ msgstr "关"
 #: src/app/settings/settingsSections.ts
 msgid "关于 Riffet"
 msgstr "关于 Riffet"
+
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "关于我（USER.md）"
+msgstr "关于我（USER.md）"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/ContentChapter.tsx
@@ -3193,10 +3185,6 @@ msgstr "后台任务"
 msgid "后台推送"
 msgstr "后台推送"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "后台运行"
-msgstr "后台运行"
-
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "后台运行中"
 msgstr "后台运行中"
@@ -3348,6 +3336,11 @@ msgstr "回答里的围栏"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答页脚下方；运行中图标换为转圈"
 msgstr "回答页脚下方；运行中图标换为转圈"
+
+#: src/app/settings/settingsSections.ts
+msgctxt "settings-section"
+msgid "团队"
+msgstr "团队"
 
 #: src/app/design/surfaces/CouncilChapter.tsx
 msgid "团队只有两名前端"
@@ -3780,10 +3773,6 @@ msgstr "套用预设…"
 #: src/app/settings/ProviderUsage.tsx
 msgid "套餐"
 msgstr "套餐"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "委托"
-msgstr "委托"
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "子进程"
@@ -4435,17 +4424,6 @@ msgstr "已导入深色代码高亮配色"
 msgid "已开启"
 msgstr "已开启"
 
-#. placeholder {0}: usage.started
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "已开始 {0} 次"
-msgstr "已开始 {0} 次"
-
-#. placeholder {0}: usage.started
-#. placeholder {1}: usage.waiting
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "已开始 {0} 次，{1} 次在等"
-msgstr "已开始 {0} 次，{1} 次在等"
-
 #: src/app/design/components/DisplayChapter.tsx
 msgid "已归档"
 msgstr "已归档"
@@ -4725,10 +4703,6 @@ msgstr "开关"
 #: src/app/settings/UpdateSection.tsx
 msgid "开发版本"
 msgstr "开发版本"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "开始任务前"
-msgstr "开始任务前"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "开始新会话"
@@ -5124,6 +5098,11 @@ msgstr "所有会话"
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "所有可交互的组件从同一套状态里取；组件只列自己有的。"
 msgstr "所有可交互的组件从同一套状态里取；组件只列自己有的。"
+
+#. placeholder {0}: TEAM_BUDGET.globalUserProfileChars
+#: src/app/settings/AssistantSettingsSection.tsx
+msgid "所有成员只读，最多 {0} 字"
+msgstr "所有成员只读，最多 {0} 字"
 
 #: src/app/settings/channels/BotDetail.tsx
 msgid "所有聊天"
@@ -5794,10 +5773,6 @@ msgstr "改了 3 个文件"
 #: src/app/design/foundations/TypesetChapter.tsx
 msgid "改了3个文件"
 msgstr "改了3个文件"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "改代码的先问我"
-msgstr "改代码的先问我"
 
 #: src/app/design/components/NavigationChapter.tsx
 msgid "改动"
@@ -7276,7 +7251,6 @@ msgstr "概括本次改动。\n"
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/surfaces/NewSessionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
-#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/CardSettings.tsx
 #: src/app/settings/settingsSections.ts
@@ -7474,10 +7448,6 @@ msgstr "每周"
 #: src/app/settings/ProviderUsage.tsx
 msgid "每日"
 msgstr "每日"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "每晚，以及主对话压缩前"
-msgstr "每晚，以及主对话压缩前"
 
 #: src/app/settings/ProviderUsage.tsx
 msgid "每月"
@@ -8015,10 +7985,6 @@ msgstr "用"
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "用 {platform} 扫码"
 msgstr "用 {platform} 扫码"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "用个人助理的模型，按用量计费"
-msgstr "用个人助理的模型，按用量计费"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "用户元信息"
@@ -9365,10 +9331,6 @@ msgstr "记录浏览器交互"
 msgid "记录浏览器版本、页面加载和历史记录操作，不包含聊天内容、输入内容或令牌。"
 msgstr "记录浏览器版本、页面加载和历史记录操作，不包含聊天内容、输入内容或令牌。"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "记忆整理"
-msgstr "记忆整理"
-
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
 msgid "设为默认"
@@ -9771,9 +9733,9 @@ msgstr "跟平台与跟 Web"
 msgid "跟平台与跟共用的规范"
 msgstr "跟平台与跟共用的规范"
 
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "跟进任务"
-msgstr "跟进任务"
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "跟进"
+msgstr "跟进"
 
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "跟随新会话"
@@ -10014,13 +9976,6 @@ msgstr "运行对应的 gen 命令"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "运行时长"
 msgstr "运行时长"
-
-#. placeholder {0}: usage!.days
-#. placeholder {1}: row.runs
-#. placeholder {2}: formatTokens(row.tokens)
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "近 {0} 天 {1} 次 · {2} tokens"
-msgstr "近 {0} 天 {1} 次 · {2} tokens"
 
 #: src/app/design/android/PagesChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
@@ -10414,10 +10369,6 @@ msgstr "遮罩挂在窗口层，盖住顶栏和底栏"
 #: src/app/design/patterns/parts.tsx
 msgid "避免"
 msgstr "避免"
-
-#: src/app/settings/AssistantSettingsSection.tsx
-msgid "都先问我"
-msgstr "都先问我"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "配对了 {subject}"
@@ -11253,7 +11204,6 @@ msgstr "默认权限模式"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
-#: src/app/settings/AssistantSettingsSection.tsx
 #: src/app/settings/AuxiliaryModelsSection.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/QuickChatSection.tsx

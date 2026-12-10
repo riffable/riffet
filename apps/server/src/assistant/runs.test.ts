@@ -234,7 +234,7 @@ describe('assistant background runs', () => {
     const orphanMcp = await mcpOf(second, orphan.id);
     expect((await orphanMcp('tools/list')).tools).not.toContainEqual(expect.objectContaining({ name: 'task_continue' }));
 
-    second.settings.setSettings({ assistant: { supervision: true } });
+    second.settings.setSettings({ workItems: { supervisor: 'default' } });
     const supervised = second.assistantRuns!.enqueue('supervise', `supervise:${task.id}:${taskSession.updatedAt}`, {
       number: task.number, title: task.title, status: 'review', criteria: 'Check the deployment', submission: '',
       sessionId: taskSession.id, agent: 'Claude', state: taskSession.state, stopNote: '', messages: '',
@@ -260,7 +260,7 @@ describe('assistant background runs', () => {
       name: '投资理财顾问',
       scope: { kind: 'personal' },
       sessionMode: 'continuous',
-      capabilities: { delegations: true, taskBoard: false, externalTools: true, workspace: false, memberCalls: false, workbenchAdmin: false },
+      capabilities: { delegations: true, orchestrate: false, workspace: false, workbenchAdmin: false },
     });
     const advisorMain = server.store.createSession({
       id: 'advisor-main', projectId: advisor.projectId, agentMemberId: advisor.id, kind: 'native', backendId: 'claude',
@@ -277,7 +277,7 @@ describe('assistant background runs', () => {
     expect(advisorTools).not.toContain('task_list');
     expect(advisorTools).not.toContain('session_read');
 
-    // Member without taskBoard may search its own conversation, never another session.
+    // Member without 调度 may search its own conversation, never another session.
     const otherProj = server.store.createProject(stateDir, 'PrivateCode');
     const otherSession = server.store.createSession({ projectId: otherProj.id, kind: 'native', backendId: 'claude' });
     server.store.indexMessages([
@@ -290,7 +290,7 @@ describe('assistant background runs', () => {
     expect(await advisorMcp('tools/call', { name: 'history_search', arguments: { query: 'private-code-secret-99' } })).toMatchObject({
       structuredContent: { hits: [] },
     });
-    // Without taskBoard or riffet.sessions, session_list stays scoped to @-referenced sessions only.
+    // Without 调度 or riffet.sessions, session_list stays scoped to @-referenced sessions only.
     expect(await advisorMcp('tools/call', { name: 'session_list', arguments: {} })).toMatchObject({
       structuredContent: { sessions: [] },
     });
@@ -299,7 +299,7 @@ describe('assistant background runs', () => {
       content: [{ text: expect.stringMatching(/^INVALID_ARGUMENT:/) }],
     });
 
-    // Project-scoped member with taskBoard cannot search outside its bound project or read personal members' history.
+    // Project-scoped member with 调度 cannot search outside its bound project or read personal members' history.
     const boundProj = server.store.createProject(join(stateDir, 'bound'), 'BoundCode');
     const qa = await server.team.create({ name: 'QA', scope: { kind: 'project', projectIds: [boundProj.id] }, sessionMode: 'fresh' });
     const qaSession = server.store.createSession({ projectId: boundProj.id, agentMemberId: qa.id, kind: 'native', backendId: 'claude' });
@@ -307,7 +307,7 @@ describe('assistant background runs', () => {
     expect(await qaMcp('tools/call', { name: 'history_search', arguments: { query: 'advisor-secret-token-42' } })).toMatchObject({ structuredContent: { hits: [] } });
     expect(await qaMcp('tools/call', { name: 'history_search', arguments: { query: 'private-code-secret-99' } })).toMatchObject({ structuredContent: { hits: [] } });
 
-    // Member without taskBoard cannot create task-status delegations.
+    // Member without 调度 cannot create task-status delegations.
     const task = server.workItems.create({ title: 'Secret task', assignee: { kind: 'agent', backendId: 'claude' }, projectId: otherProj.id });
     expect(await advisorMcp('tools/call', {
       name: 'delegation_create',

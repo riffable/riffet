@@ -7,11 +7,14 @@ import { IconX } from '@/components/icons';
 import { backendLabel } from '@/lib/backends';
 import { useAgentModelChoice } from '../session/agentModelChoice';
 import { ModelPicker } from '../session/ModelPicker';
-import { useCatalog, useSettings, useStores } from '../state/stores';
+import { MemberAvatar } from '../team/MemberAvatar';
+import { useCatalog, useLists, useSettings, useStores } from '../state/stores';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
 
 /** What follows the composer: nothing is saved for the agent, so the new-conversation default applies. */
 const FOLLOW = '';
+/** No member follows up the tasks made on the board. */
+const NOBODY = '';
 
 /** 任务看板's settings (docs/TASK-BOARD.md §10): saved at once, on the server, for every device. */
 export function WorkItemSettingsSection() {
@@ -28,6 +31,11 @@ export function WorkItemSettingsSection() {
     const picked = pick(id);
     if (picked) settings.rememberWorkItems({ backendId: picked.backendId, profileId: picked.profileId ?? null, model: picked.model ?? null });
   };
+  // 跟进 (docs/TASK-BOARD.md §5.2): a member that may orchestrate, or nobody.
+  const teamMembers = useLists((state) => state.teamMembers);
+  // The saved member stays listed after its 调度 is switched off: the server keeps the choice, and follows up again once it is back on.
+  const supervisors = teamMembers.filter((member) => !member.archivedAt && (member.capabilities.orchestrate || member.id === saved?.supervisor));
+  const supervisor = supervisors.some((member) => member.id === saved?.supervisor) ? saved!.supervisor! : NOBODY;
   const verifier = saved?.verifier;
   const { picker: verifierPicker, pick: pickVerifier } = useAgentModelChoice({ projectId: '', backends, choice: verifier, agents: true });
   const pickVerifierModel = (id: string) => {
@@ -51,6 +59,11 @@ export function WorkItemSettingsSection() {
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup>
+      <SettingsRow title={t`跟进`} description={t`你在看板上建的任务；成员派出的由它自己跟进`}>
+        <Select<string> label={t`跟进`} className="w-48" value={supervisor}
+          options={[{ value: NOBODY, label: t`不跟进` }, ...supervisors.map((member) => ({ value: member.id, label: member.name, icon: <MemberAvatar member={member} size={14} /> }))]}
+          onChange={(value) => settings.rememberWorkItems({ supervisor: value === NOBODY ? null : value })} />
+      </SettingsRow>
       <SettingsRow title={t`核验`} description={t`每次交付多跑一次只读会话`}>
         <div className="flex items-center gap-1 max-md:w-full">
           <ModelPicker side="bottom" align="end" className="h-8 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:min-w-0 max-md:flex-1" placeholder={verifier ? backendLabel(verifier.backendId) : t`不核验`} {...verifierPicker} onChange={pickVerifierModel} />

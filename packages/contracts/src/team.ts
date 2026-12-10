@@ -36,19 +36,21 @@ export interface AgentMemberScope {
 export type AgentMemberSessionMode = 'continuous' | 'fresh';
 
 export interface AgentMemberCapabilities {
-  /** Read/run commands in the bound workspace (or member directory when personal). */
+  /** Change files when called with `mode: "work"` (bound project members; others work in their own directory). */
   workspace: boolean;
-  /** Read/create tasks and inspect the full session directory (automatically narrowed to `scope.projectIds` for project members). */
-  taskBoard: boolean;
+  /**
+   * 调度 (docs/TEAM.md §4.1): plan, start and supervise tasks on the board, read the conversations of its scope,
+   * and call other members and Agents without the owner's `@`. A project member does so within its projects.
+   */
+  orchestrate: boolean;
   /** Manage timed or event-driven background delegations (`delegation_*`). */
   delegations: boolean;
-  /** Autonomously call other team members (`agent_call` without explicit user `@`). */
-  memberCalls: boolean;
-  /** @deprecated Retained for wire compatibility; external tool grants are configured via `AgentMember.toolGroups`. */
-  externalTools: boolean;
   /** Read server status and modify workbench/instance settings (owner turn only). */
   workbenchAdmin: boolean;
 }
+
+/** 开始任务前 (docs/TEAM.md §4.1): `edits` starts work that changes nothing at once; `all` leaves every planned task as a card the owner starts. */
+export type AgentMemberDispatch = 'edits' | 'all';
 
 export interface AgentMemberTarget {
   backendId?: NativeBackendId;
@@ -72,6 +74,8 @@ export interface AgentMember {
    * `riffet.agents`, `riffet.sessions`).
    */
   toolGroups?: ToolGroupId[];
+  /** Unset means `edits`. */
+  dispatch?: AgentMemberDispatch;
   memory: { consolidation: boolean };
   budget: { dailyRuns: number };
   /**
@@ -106,6 +110,7 @@ export interface AgentMemberCreate {
   target?: AgentMemberTarget;
   capabilities?: Partial<AgentMemberCapabilities>;
   toolGroups?: ToolGroupId[];
+  dispatch?: AgentMemberDispatch;
   memory?: { consolidation?: boolean };
   budget?: { dailyRuns?: number };
   pinned?: boolean;
@@ -125,6 +130,7 @@ export interface AgentMemberUpdate {
   } | null;
   capabilities?: Partial<AgentMemberCapabilities>;
   toolGroups?: ToolGroupId[] | null;
+  dispatch?: AgentMemberDispatch;
   memory?: { consolidation?: boolean };
   budget?: { dailyRuns?: number };
   pinned?: boolean;
@@ -142,13 +148,12 @@ export interface AgentMemberUserProfile {
 }
 
 export function defaultMemberCapabilities(scope: AgentMemberScopeKind): AgentMemberCapabilities {
-  if (scope === 'global') {
-    return { workspace: false, taskBoard: true, delegations: true, memberCalls: true, externalTools: true, workbenchAdmin: true };
-  }
-  if (scope === 'project') {
-    return { workspace: true, taskBoard: false, delegations: false, memberCalls: false, externalTools: true, workbenchAdmin: false };
-  }
-  return { workspace: false, taskBoard: false, delegations: true, memberCalls: false, externalTools: true, workbenchAdmin: false };
+  return {
+    workspace: scope === 'project',
+    orchestrate: true,
+    delegations: scope !== 'project',
+    workbenchAdmin: scope === 'global',
+  };
 }
 
 /** Resolves a member's effective isolated backend, provider and model against the available backend catalog. */

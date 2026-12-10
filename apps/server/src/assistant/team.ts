@@ -16,6 +16,7 @@ import {
   type AgentMemberAvatarInput,
   type AgentMemberCapabilities,
   type AgentMemberCreate,
+  type AgentMemberDispatch,
   type AgentMemberOrigin,
   type AgentMemberScope,
   type AgentMemberSessionMode,
@@ -25,7 +26,6 @@ import {
   type AssistantFile,
   type AssistantInstructions,
   type AssistantMemory,
-  type AssistantSettings,
   type NativeBackendId,
   type OwnerAvatarGenerateRequest,
   type OwnerAvatarType,
@@ -35,6 +35,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
+import type { LegacyAssistantSettings } from '../settings/index.js';
 import {
   assistantFilePath,
   commitAssistantHome,
@@ -76,10 +77,11 @@ export interface AgentTeamDeps {
   defaultProject: () => Project;
   /** Reads or writes the default member's AGENTS.md (keeps legacy `assistantInstructionsFile` behavior). */
   defaultInstructions: (text?: string | null) => AssistantInstructions;
-  /** Reads saved legacy `AppSettings.assistant` defaults for initial migration. */
-  assistantSettings?: () => AssistantSettings | undefined;
-  /** Syncs default member backend/model/consolidation/budget changes back to `AppSettings.assistant` for older clients. */
-  syncDefaultSettings?: (target: AgentMemberTarget | undefined, extra?: { consolidation?: boolean; dailyRuns?: number }) => void;
+  /**
+   * What the retired 个人助理 settings (`AppSettings.assistant`) still hold, so the `default` member gets it once
+   * (docs/TEAM.md §7): `read` before the member is saved, `clear` after.
+   */
+  legacyAssistant?: { read(): LegacyAssistantSettings | undefined; clear(): void };
   /** Called right after a team member is deleted so runtime state (delegations, pending notes) can be cleaned up. */
   onMemberDeleted?: (memberId: string) => void;
   /** Checks whether a paired device still exists when syncing a member's `toolGroups` onto its standing main session. */
@@ -136,17 +138,29 @@ function normalizeTarget(
   return Object.keys(target).length ? target : undefined;
 }
 
-function normalizeCapabilities(scope: AgentMemberScope['kind'], raw?: Partial<AgentMemberCapabilities>): AgentMemberCapabilities {
+/** The keys 2026-12-10 retired; `taskBoard` and `memberCalls` became `orchestrate`. */
+interface RetiredCapabilities { taskBoard?: unknown; memberCalls?: unknown }
+
+/**
+ * Saved members may still carry the retired `taskBoard`, `memberCalls` and `externalTools` keys: either of the first
+ * two switched on carries over as `orchestrate`, both saved off keep it off, and the keys are dropped.
+ */
+function normalizeCapabilities(scope: AgentMemberScope['kind'], raw?: Partial<AgentMemberCapabilities> & RetiredCapabilities): AgentMemberCapabilities {
   const base = defaultMemberCapabilities(scope);
   if (!raw) return base;
+  const retired = typeof raw.taskBoard === 'boolean' || typeof raw.memberCalls === 'boolean' ? raw.taskBoard === true || raw.memberCalls === true : undefined;
   return {
     workspace: typeof raw.workspace === 'boolean' ? raw.workspace : base.workspace,
-    taskBoard: typeof raw.taskBoard === 'boolean' ? raw.taskBoard : base.taskBoard,
+    orchestrate: typeof raw.orchestrate === 'boolean' ? raw.orchestrate : retired ?? base.orchestrate,
     delegations: typeof raw.delegations === 'boolean' ? raw.delegations : base.delegations,
-    memberCalls: typeof raw.memberCalls === 'boolean' ? raw.memberCalls : base.memberCalls,
-    externalTools: typeof raw.externalTools === 'boolean' ? raw.externalTools : base.externalTools,
     workbenchAdmin: typeof raw.workbenchAdmin === 'boolean' ? raw.workbenchAdmin : base.workbenchAdmin,
   };
+}
+
+function normalizeDispatch(value: unknown): AgentMemberDispatch | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value !== 'edits' && value !== 'all') throw new AppError('INVALID_ARGUMENT', 'dispatch must be edits or all');
+  return value === 'all' ? 'all' : undefined;
 }
 
 function normalizeDailyRuns(value: unknown, fallback: number = TEAM_BUDGET.defaultDailyRuns): number {
@@ -191,7 +205,7 @@ export class AgentTeamService {
 
   private readRaw(): AgentMember[] {
     const saved = this.deps.store.getSetting<AgentMember[] | undefined>(MEMBERS_SETTING_KEY, undefined);
-    return Array.isArray(saved) ? saved.map(item => ({ ...item })) : [];
+    return Array.isArray(saved) ? saved.map(item => ({ ...item, capabilities: normalizeCapabilities(item.scope?.kind ?? 'personal', item.capabilities) })) : [];
   }
 
   private writeRaw(members: AgentMember[]): void {
@@ -207,44 +221,53 @@ export class AgentTeamService {
     if (defaultProj.agentMemberId !== DEFAULT_AGENT_MEMBER_ID) {
       this.deps.store.updateProject(defaultProj.id, { agentMemberId: DEFAULT_AGENT_MEMBER_ID });
     }
+    const legacy = this.deps.legacyAssistant?.read();
     const found = existing.find(member => member.id === DEFAULT_AGENT_MEMBER_ID);
     if (found) {
       this.migrated = true;
+      let updated = legacy ? this.withLegacy(found, legacy) : found;
       // Keep mainSessionId synchronized with the legacy assistant project.
-      if (defaultProj.mainSessionId && found.mainSessionId !== defaultProj.mainSessionId) {
-        const updated = { ...found, mainSessionId: defaultProj.mainSessionId };
-        this.deps.store.setSetting(MEMBERS_SETTING_KEY, existing.map(item => item.id === found.id ? updated : item));
-        return updated;
-      }
-      return found;
+      if (defaultProj.mainSessionId && updated.mainSessionId !== defaultProj.mainSessionId) updated = { ...updated, mainSessionId: defaultProj.mainSessionId };
+      if (updated !== found) this.deps.store.setSetting(MEMBERS_SETTING_KEY, existing.map(item => item.id === found.id ? updated : item));
+      if (legacy) this.deps.legacyAssistant?.clear();
+      return updated;
     }
-    const savedAssistant = this.deps.assistantSettings?.();
-    const supportsMember = this.deps.supportsMemberBackend ?? isAssistantBackend;
-    const target: AgentMemberTarget | undefined = savedAssistant && (savedAssistant.backendId || savedAssistant.profileId || savedAssistant.model)
-      ? {
-        ...(savedAssistant.backendId && supportsMember(savedAssistant.backendId) ? { backendId: savedAssistant.backendId } : {}),
-        ...(savedAssistant.profileId ? { profileId: savedAssistant.profileId } : {}),
-        ...(savedAssistant.model ? { model: savedAssistant.model } : {}),
-      }
-      : undefined;
     const stamp = nowIso();
-    const member: AgentMember = {
+    const member: AgentMember = this.withLegacy({
       id: DEFAULT_AGENT_MEMBER_ID,
       name: DEFAULT_MEMBER_NAME,
       scope: { kind: 'global' },
       sessionMode: 'continuous',
-      ...(target && Object.keys(target).length ? { target } : {}),
       capabilities: defaultMemberCapabilities('global'),
-      memory: { consolidation: savedAssistant?.consolidation ?? true },
-      budget: { dailyRuns: normalizeDailyRuns(savedAssistant?.dailyRuns) },
+      memory: { consolidation: true },
+      budget: { dailyRuns: TEAM_BUDGET.defaultDailyRuns },
       projectId: defaultProj.id,
       ...(defaultProj.mainSessionId ? { mainSessionId: defaultProj.mainSessionId } : {}),
       createdAt: defaultProj.createdAt || stamp,
       updatedAt: stamp,
-    };
+    }, legacy ?? {});
     this.deps.store.setSetting(MEMBERS_SETTING_KEY, [member, ...existing]);
+    if (legacy) this.deps.legacyAssistant?.clear();
     this.migrated = true;
     return member;
+  }
+
+  /** The `default` member with what the retired 个人助理 settings held: a target it has none of, a switched-off consolidation, the daily cap, 开始任务前. */
+  private withLegacy(member: AgentMember, legacy: LegacyAssistantSettings): AgentMember {
+    const supportsMember = this.deps.supportsMemberBackend ?? isAssistantBackend;
+    const next: AgentMember = { ...member };
+    if (!member.target?.backendId && legacy.backendId && supportsMember(legacy.backendId)) {
+      next.target = {
+        ...member.target,
+        backendId: legacy.backendId,
+        ...(legacy.profileId ? { profileId: legacy.profileId } : {}),
+        ...(legacy.model ? { model: legacy.model } : {}),
+      };
+    }
+    if (legacy.consolidation === false) next.memory = { consolidation: false };
+    if (legacy.dailyRuns !== undefined) next.budget = { dailyRuns: normalizeDailyRuns(legacy.dailyRuns, member.budget.dailyRuns) };
+    if (legacy.dispatch === 'all') next.dispatch = 'all';
+    return next;
   }
 
   private ensureReady(): AgentMember[] {
@@ -273,7 +296,7 @@ export class AgentTeamService {
   memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
     const dir = this.memberDir(member.id);
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
-    const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.taskBoard}:${member.capabilities.delegations}`;
+    const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.orchestrate}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
     if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
     const home = ensureMemberHome(this.deps.stateDir, dir, {
@@ -282,7 +305,7 @@ export class AgentTeamService {
       freshMode: member.sessionMode === 'fresh',
       memberId: member.id,
       workbenchAdmin: member.capabilities.workbenchAdmin,
-      taskBoard: member.capabilities.taskBoard,
+      orchestrate: member.capabilities.orchestrate,
       delegations: member.capabilities.delegations,
       ...(audience ? { audience } : {}),
     });
@@ -356,6 +379,7 @@ export class AgentTeamService {
     const capabilities = normalizeCapabilities(scope.kind, input.capabilities);
     const toolGroups = input.toolGroups !== undefined ? normalizeToolGroups(input.toolGroups) : undefined;
     const dailyRuns = normalizeDailyRuns(input.budget?.dailyRuns);
+    const dispatch = normalizeDispatch(input.dispatch);
     const id = randomUUID();
     const dir = this.memberDir(id);
     let createdProjectId: string | undefined;
@@ -377,7 +401,7 @@ export class AgentTeamService {
         freshMode: sessionMode === 'fresh',
         memberId: id,
         workbenchAdmin: capabilities.workbenchAdmin,
-        taskBoard: capabilities.taskBoard,
+        orchestrate: capabilities.orchestrate,
         delegations: capabilities.delegations,
       });
 
@@ -413,6 +437,7 @@ export class AgentTeamService {
         ...(target ? { target } : {}),
         capabilities,
         ...(toolGroups ? { toolGroups } : {}),
+        ...(dispatch ? { dispatch } : {}),
         memory: { consolidation: input.memory?.consolidation ?? true },
         budget: { dailyRuns },
         projectId,
@@ -502,6 +527,11 @@ export class AgentTeamService {
       }
       toolGroupsChanged = JSON.stringify(current.toolGroups ?? []) !== JSON.stringify(next.toolGroups ?? []);
     }
+    if (patch.dispatch !== undefined) {
+      const dispatch = normalizeDispatch(patch.dispatch);
+      if (dispatch) next.dispatch = dispatch;
+      else delete next.dispatch;
+    }
     if (patch.memory?.consolidation !== undefined) {
       next.memory = { consolidation: Boolean(patch.memory.consolidation) };
     }
@@ -547,13 +577,6 @@ export class AgentTeamService {
     if (renamed && next.scope.kind !== 'project') {
       try { this.deps.store.updateProject(next.projectId, { name: renamed }); } catch { /* missing */ }
     }
-    if (id === DEFAULT_AGENT_MEMBER_ID && (patch.target !== undefined || patch.memory !== undefined || patch.budget !== undefined)) {
-      this.deps.syncDefaultSettings?.(next.target, {
-        ...(patch.memory !== undefined ? { consolidation: next.memory.consolidation } : {}),
-        ...(patch.budget !== undefined ? { dailyRuns: next.budget.dailyRuns } : {}),
-      });
-    }
-
     next.updatedAt = nowIso();
     const updated = members.map((item, idx) => idx === index ? next : item);
     this.homes.clear();

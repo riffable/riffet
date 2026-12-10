@@ -101,7 +101,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
   const activeProjectId = projectId !== ALL && !liveProjects.some((project) => project.id === projectId) ? ALL : projectId;
   const projectName = (id: string | undefined) => id ? projects.find((project) => project.id === id)?.name : undefined;
   const views = useMemo(() => viewWorkItems(items ?? [], sessions), [items, sessions]);
-  const assigneeKey = (assignee: WorkItemAssignee) => assignee.kind === 'owner' ? 'owner' : `agent:${assignee.backendId}`;
+  const assigneeKey = (assignee: WorkItemAssignee) => assignee.kind === 'owner' ? 'owner' : assignee.kind === 'member' ? `member:${assignee.memberId}` : `agent:${assignee.backendId}`;
   const needle = query.trim().toLowerCase();
 
   const shown = useMemo(() => views.filter((entry) => {
@@ -181,7 +181,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
   const move = (entry: WorkItemView, status: WorkItemStatus) => {
     if (entry.item.status === status) return;
     if (server.offline) { toast.error(server.actionDisabledReason); return; }
-    if (status === 'doing' && entry.item.status === 'todo' && !entry.sessions.length && entry.item.assignee.kind === 'agent') { void start(entry.item); return; }
+    if (status === 'doing' && entry.item.status === 'todo' && !entry.sessions.length && entry.item.assignee.kind !== 'owner') { void start(entry.item); return; }
     void workItems.update(entry.item.id, { status });
   };
 

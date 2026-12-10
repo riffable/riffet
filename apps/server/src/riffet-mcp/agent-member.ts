@@ -1,5 +1,6 @@
 import { toolObject as object, type ToolDefinition } from '../assistant-capability.js';
 import type {
+  AgentMemberDispatch,
   AgentMember,
   AgentMemberCapabilities,
   AgentMemberCreate,
@@ -42,11 +43,11 @@ export const AGENT_MEMBER_TOOL: ToolDefinition = {
     model: { type: 'string', description: 'Model id for the chosen backend (empty string clears on update).' },
     permissionMode: { type: 'string', description: 'Permission mode id (empty string clears on update).' },
     capabilities: object({
-      workspace: { type: 'boolean', description: 'Read/run commands in the bound workspace.' },
-      taskBoard: { type: 'boolean', description: 'Read/create tasks and inspect the full session directory.' },
+      workspace: { type: 'boolean', description: 'Change files in the bound project when called with mode "work".' },
+      orchestrate: { type: 'boolean', description: 'Plan, start and supervise tasks on the board, read the conversations of its scope, and call other members and Agents without an @ (default true).' },
       delegations: { type: 'boolean', description: 'Manage timed or event-driven background delegations.' },
-      memberCalls: { type: 'boolean', description: 'Autonomously call other team members.' },
     }),
+    dispatch: { type: 'string', enum: ['edits', 'all'], description: 'Before starting planned tasks: "edits" starts work that changes nothing at once and leaves the rest for the owner to start (default); "all" leaves every task for the owner to start.' },
     consolidation: { type: 'boolean', description: 'Whether periodic memory consolidation is enabled (default true on create).' },
     dailyRuns: { type: 'integer', minimum: 1, maximum: TEAM_BUDGET.maxDailyRuns, description: `Daily background run budget (1-${TEAM_BUDGET.maxDailyRuns}, default ${TEAM_BUDGET.defaultDailyRuns}).` },
     pinned: { type: 'boolean', description: 'Pin this member to the top of the Team list.' },
@@ -83,6 +84,7 @@ function formatMember(member: AgentMember) {
     projectId: member.projectId,
     ...(member.target ? { target: member.target } : {}),
     capabilities: member.capabilities,
+    dispatch: member.dispatch ?? 'edits',
     ...(member.toolGroups?.length ? { toolGroups: member.toolGroups } : {}),
     memory: member.memory,
     budget: member.budget,
@@ -116,13 +118,19 @@ function parseCapabilities(args: Record<string, unknown>): Partial<AgentMemberCa
   }
   const rawCaps = args.capabilities as Record<string, unknown>;
   const picked: Partial<AgentMemberCapabilities> = {};
-  for (const key of ['workspace', 'taskBoard', 'delegations', 'memberCalls', 'externalTools'] as const) {
+  for (const key of ['workspace', 'orchestrate', 'delegations'] as const) {
     if (rawCaps[key] !== undefined) {
       if (typeof rawCaps[key] !== 'boolean') throw new AppError('INVALID_ARGUMENT', `capabilities.${key} must be a boolean`);
       picked[key] = rawCaps[key];
     }
   }
   return Object.keys(picked).length ? picked : undefined;
+}
+
+function parseDispatch(args: Record<string, unknown>): AgentMemberDispatch | undefined {
+  if (args.dispatch === undefined || args.dispatch === null || args.dispatch === '') return undefined;
+  if (args.dispatch !== 'edits' && args.dispatch !== 'all') throw new AppError('INVALID_ARGUMENT', 'dispatch must be "edits" or "all"');
+  return args.dispatch;
 }
 
 function parseOptionalBool(args: Record<string, unknown>, field: string): boolean | undefined {
@@ -194,6 +202,7 @@ export async function callAgentMemberTool(
       : undefined;
 
     const capabilities = parseCapabilities(args);
+    const dispatch = parseDispatch(args);
     const consolidation = parseOptionalBool(args, 'consolidation');
     const dailyRuns = intArg(args, 'dailyRuns', 1, TEAM_BUDGET.maxDailyRuns);
     const pinned = parseOptionalBool(args, 'pinned');
@@ -209,6 +218,7 @@ export async function callAgentMemberTool(
       ...(target ? { target } : {}),
       // Never allow MCP creation to grant workbenchAdmin or toolGroups (owner-only in Member Settings).
       capabilities: { ...capabilities, workbenchAdmin: false },
+      ...(dispatch ? { dispatch } : {}),
       ...(consolidation !== undefined ? { memory: { consolidation } } : {}),
       ...(dailyRuns !== undefined ? { budget: { dailyRuns } } : {}),
       ...(pinned !== undefined ? { pinned } : {}),
@@ -279,6 +289,9 @@ export async function callAgentMemberTool(
 
     const capabilities = parseCapabilities(args);
     if (capabilities) patch.capabilities = capabilities;
+
+    const dispatch = parseDispatch(args);
+    if (dispatch) patch.dispatch = dispatch;
 
     const consolidation = parseOptionalBool(args, 'consolidation');
     if (consolidation !== undefined) patch.memory = { consolidation };

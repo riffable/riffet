@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment, AttemptGroup, MarkLocation, NativeBackendId, Session, TerminalInfo, ToolGroupId } from '@contracts';
+import { DEFAULT_AGENT_MEMBER_ID } from '@contracts';
 import { api, apiFor, HttpError, messageContext, restoreNewSessionContext, listNativeCreateRequests, removeNativeCreateRequest, saveNativeCreateRequest, type ForkSessionResult, type MessageSearchHit, type NativeSessionCreateInput, type NativeSessionCreateResult, type ProjectRecord, type PromptContextReference, type Bootstrap } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
 import { serverOfObject } from '@/lib/server-routing';
@@ -325,13 +326,10 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         // Persist the full accepted selector, including effort, even when the first turn used a catalog default.
         // A team member's or 助理's choice belongs to that member, not the composer's global defaults.
         if (!matching && targetBackendId !== 'chat' && body.model && (agentMemberId || isAssistantProject(lists.get().projects.find((item) => item.id === targetProjectId)))) {
-          if (agentMemberId) {
-            void api.updateTeamMember(agentMemberId, {
-              target: { backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model },
-            }).then((member) => lists.upsertTeamMember(member), () => undefined);
-          } else {
-            settingsStore.rememberAssistant({ backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model });
-          }
+          // The 个人助理's project without a member id is the `default` member's.
+          void api.updateTeamMember(agentMemberId ?? DEFAULT_AGENT_MEMBER_ID, {
+            target: { backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model },
+          }).then((member) => lists.upsertTeamMember(member), () => undefined);
         }
         // A 任务's own model (and a linked server's own agent/provider) must not overwrite this server's composer defaults.
         else if (!matching && !workItemId && !serverOfObject(targetProjectId) && targetBackendId !== 'chat' && body.model && settingsStore.revision() === defaultsRevision) settingsStore.remember(targetBackendId, { model: result.session.model ?? body.model, profileId: result.session.backendProfileId ?? targetProfileId });

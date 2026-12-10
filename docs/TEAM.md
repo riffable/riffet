@@ -60,10 +60,11 @@
 | `scope` | `{ kind: 'global' \| 'personal' \| 'project'; projectIds?: string[] }` | 作用范围：`global` 可跨项目；`personal` 无代码项目；`project` 绑定 1 个或多个项目 |
 | `sessionMode` | `'continuous' \| 'fresh'` | 会话方式：`continuous` 维护一条长期主对话（支持 `/new`）；`fresh` 每次发起开一条干净的新会话 |
 | `target` | `{ backendId; profileId?; model?; permissionMode? }` | 默认使用的底层 Agent（所选提供商需支持成员隔离）、Provider、模型与权限档位 |
-| `capabilities` | `AgentMemberCapabilities` | 成员专属权限集合（§4.1），在常规会话底座之上叠加并受 `scope` 约束 |
+| `capabilities` | `AgentMemberCapabilities` | 成员专属权限集合（§4.1）：`workspace`、`orchestrate`（调度）、`delegations`、`workbenchAdmin`，在常规会话底座之上叠加并受 `scope` 约束 |
+| `dispatch?` | `'edits' \| 'all'` | 开始任务前（§4.1）：不设为 `edits` |
 | `toolGroups?` | `ToolGroupId[]` | 成员默认继承的会话工具组（互联机器 `server:<id>`、配对设备 `device:<id>`、插件工具组、`riffet.agents`、`riffet.sessions`），对主对话、`fresh`、被调用与后台委托统一生效 |
 | `memory` | `{ consolidation: boolean }` | 是否参与每晚自动记忆整理，默认开 |
-| `budget` | `{ dailyRuns: number }` | 任意 24 小时内后台运行次数上限，受 `TEAM_BUDGET` 约束 |
+| `budget` | `{ dailyRuns: number }` | 任意 24 小时内后台运行次数上限（跟进、记忆整理、委托共用），受 `TEAM_BUDGET` 约束 |
 | `mainSessionId?` | `string` | 仅 `continuous` 模式：当前主对话 id |
 | `pinned?` | `boolean` | 侧栏置顶标记 |
 | `archivedAt?` | `number` | 归档时间；归档后停止后台触发并移出默认列表，记忆与历史会话保留 |
@@ -150,15 +151,20 @@
   - 常规会话可通过输入框「技能与工具」挂载的 `toolGroups`（互联机器 `server:<id>`、已配对设备 `device:<id>`、插件工具组 `<plugin>/<group>`、`riffet.agents`、`riffet.sessions`）全部可在成员的 `toolGroups` 字段中预设默认授权；成员的任何启动路径（主对话、`fresh` 每次新开、`@成员` 调用、后台委托、IM 通道）自动继承成员的 `toolGroups`，单次对话中仍可通过「技能与工具」临时调整。修改 `continuous` 成员的 `toolGroups` 时同步更新其活跃主对话。
 - **成员专属权限（叠加在底座之上，并受 `scope` 收窄）**：
 
-| 能力键 | 包含工具与行为 | 作用域约束 | 典型成员 |
-| --- | --- | --- | --- |
-| `workspace` | 读文件、跑命令、在独立 worktree 中改动（受权限档位控制） | `project` 限绑定项目；`personal` 仅限成员自己目录 | QA（只读 / 独立 worktree）、打包 / 发版 |
-| `taskBoard` | `task_list`、`task_get`、`task_create`、`task_start`、`task_comment`、全量 `session_list` / `session_read`、后台跟进（`supervision`） | `project` **仅可读写所属项目的任务与会话**（默认关闭，按需开启）；`global` 可跨项目（默认开启） | 默认总管（全局）、QA（仅限本项目的建单与返工） |
-| `delegations` | `delegation_*`（定时、网页变化、GitHub 发版、任务状态、插件事件） | 任务类订阅受 `scope` 限制 | 投资理财、QA、默认总管 |
-| `memberCalls` | 无需用户显式 `@` 即可自主调用其他团队成员（扩展 `agent_call`） | 深度上限 1 | 默认总管、Release（可咨询 QA） |
-| `workbenchAdmin` | `server_status`、`capability_read`、`setting_set`、外观与默认模型调整 | 仅限本机且仅在真实用户回合生效 | 默认只给初始化生成的默认成员开启 |
+| 能力键 | 界面 | 包含工具与行为 | 作用域约束 | 默认 |
+| --- | --- | --- | --- | --- |
+| `workspace` | 读写代码目录 | 被调用时可用 `mode: "work"` 改动文件（`agent_call`） | 只对绑定项目的成员有意义，界面只在 `project` 下显示 | `project` 开 |
+| `orchestrate` | 调度 | 看板工具（`task_list`、`task_get`、`task_create`、`task_start`、`task_comment`）、全量 `session_list` / `session_read`、不经 `@` 调用任意成员与 Agent（`agent_call`），并跟进自己派出的任务（§4.3） | `project` 只读写所属项目的任务与会话 | 全部开 |
+| `delegations` | 后台委托 | `delegation_*`（定时、网页变化、GitHub 发版、任务状态、插件事件、Webhook） | 任务类订阅受 `scope` 限制 | `project` 以外开 |
+| `workbenchAdmin` | 工作台管理 | `server_status`、`capability_read`、`setting_set`、外观与默认模型调整 | 仅限本机且仅在真实用户回合生效 | `global` 开 |
 
-（协议字段 `externalTools` 保留用于向后兼容旧客户端，运行时由 `toolGroups` 统一治理，不再另设重复总开关。）
+「开始任务前」（`dispatch`）只在开了调度时有意义：`edits`（改代码的先问我）只靠提示词约束，`all`（都先问我）由服务端强制，`task_create` 的 `start` 不生效、`task_start` 拒绝。
+
+绑定项目的成员调度时只看得到、只能派它所属项目的任务与会话（`list_projects`、`session_list`、`session_read`、`task_*` 都按项目过滤）。
+
+调度在两种会话里不生效：共享聊天里的成员会话（公开上下文），以及被 `agent_call` 调用的成员会话（它为调用方工作，不再派活，深度见 §4.3）。
+
+2026-12-10 起 `taskBoard`、`memberCalls`、`externalTools` 三个键删除：前两个合并为 `orchestrate`，`externalTools` 早已由 `toolGroups` 取代。成员不再单独有「调用其他 Agent」（`riffet.agents`），调度包含它。
 
 权限分级（直接做 / 先问用户 / 无此能力）沿用 [ASSISTANT.md](ASSISTANT.md) §6 的规则；后台运行统一以 `dontAsk` 启动，审批与高危发布确认只能交由用户在收件箱处理。
 
@@ -166,17 +172,20 @@
 
 服务端按提供商报告 `supportsStandingMember`。TRAE CLI 从 0.217.0 起支持成员。隔离细节见 [助理启动配置](ASSISTANT.md) 和 [TRAE CLI 成员配置](TRAEX.md#团队成员)。
 
-- `NativeStandingHost` 从单例改为按 `agentMemberId` 解析：`launch(project, session)` 返回该成员独立的 `systemPromptFile`、`memoryDir`、`mcpConfigFiles`、`pluginDirs`、`protectedFiles`、`instructionFiles`、`skillsDir`。其中内置 `riffet:*` skill 按成员实际开启的 `taskBoard` / `delegations` 能力裁剪注入，未开启对应能力时不暴露相应技能说明。
+- `NativeStandingHost` 从单例改为按 `agentMemberId` 解析：`launch(project, session)` 返回该成员独立的 `systemPromptFile`、`memoryDir`、`mcpConfigFiles`、`pluginDirs`、`protectedFiles`、`instructionFiles`、`skillsDir`。其中内置 `riffet:*` skill 按成员实际开启的 `orchestrate` / `delegations` 能力裁剪注入，未开启对应能力时不暴露相应技能说明。
 - **预热键与工具列表不变量**（见 `apps/server/src/AGENTS.md`）：将 `agentMemberId` 纳入 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端预热池按成员隔离键匹配，避免不同成员误复用彼此的 CLI 进程；同步更新 `riffet-mcp/service.ts#draftOf`，按该成员的 `capabilities` 与 `scope` 精确裁剪暴露给 CLI 的 MCP 工具集。
 
 ### 4.3 跨成员协作：围绕工件，禁止自由群聊
 
-成员之间不提供自由多轮群聊，避免烧 token 空转与上下文漂移。协作只走两条受控路径：
+成员之间不提供自由多轮群聊，避免烧 token 空转与上下文漂移。Riffet 不另设一个总调度（super agent）：任何开了调度（`orchestrate`）的成员都可以派活，默认成员也只是其中之一。协作只走两条受控路径：
 
-1. **按需点名咨询 / 委派**：扩展 [AGENT-CALLS.md](AGENT-CALLS.md)，允许用户在任意会话中 `@成员名`（排在 `@Claude` / `@Codex` 之前），用户显式 `@` 一律视为当场授权；拥有 `memberCalls` 能力的成员则可在 `agent_list` 中看到团队成员并自主发起调用。被调用方仍是一条带 `agentMemberId` 且可点开查看、可随时插话的独立真实会话（深度上限 1，不与主对话混跑并发），并列在被调用成员侧栏行展开后的会话里；消息气泡右侧标出发送者头像与名称，来信气泡克制使用低饱和度色彩与用户本人消息区分。
-2. **项目看板闭环**：同一项目下的开发会话、QA 成员与发版成员共享项目看板（[TASK-BOARD.md](TASK-BOARD.md)）：
-   - QA 核查发现问题时，关联原任务则打回返工（沿用最多 2 轮上限，推不动进收件箱），发现主分支增量回归则直接在看板建单；
-   - 打包 / 发版成员在门禁中发现旧测试断言过时等仓库债务时，除记录本次构建结果外，顺手在看板建单跟踪，不再让问题埋在聊天历史里。
+1. **按需点名咨询 / 委派**：扩展 [AGENT-CALLS.md](AGENT-CALLS.md)，允许用户在任意会话中 `@成员名`（排在 `@Claude` / `@Codex` 之前），用户显式 `@` 一律视为当场授权；开了调度的成员可在 `agent_list` 中看到团队成员与各 Agent 并自主发起调用。被调用方仍是一条带 `agentMemberId` 且可点开查看、可随时插话的独立真实会话（深度上限 1，不与主对话混跑并发），并列在被调用成员侧栏行展开后的会话里；消息气泡右侧标出发送者头像与名称，来信气泡克制使用低饱和度色彩与用户本人消息区分。
+2. **看板任务**：有完成标准、需要跟进的工作走看板（[TASK-BOARD.md](TASK-BOARD.md)）。
+   - **执行者可以是成员**（`WorkItemAssignee` 的 `{ kind: 'member', memberId }`）：开始时以这个成员的身份开会话，带它的职责、记忆、模型与工具。绑定项目的成员在任务的项目里做，只能接它所属项目的任务；全局与个人成员和被调用时一样在自己的目录里做，任务的项目是它拆给 Agent 的子任务的默认项目。用户在任务详情的执行者菜单里选，调度成员用 `task_create` 的 `member` 参数。
+   - **谁派谁跟进**：任务记下 `supervisorMemberId`。调度成员派出的任务由它跟进；用户在看板上建的任务没有记督办成员，由「任务看板」设置里当前选的成员跟进，不选就不跟进（[TASK-BOARD.md](TASK-BOARD.md) §5.2）。跟进以督办成员的身份运行，用它的模型、记忆与每日上限。
+   - **最多两级**：调度成员 → 带头成员 → Agent。执行者是开了调度的成员时，它在自己任务的会话里用 `task_create` 建的是这个任务的子任务：执行者只能是 Agent，项目默认同一个，由它自己跟进；同时未完成的子任务最多 `TEAM_BUDGET.leaderOpenTasks`（8）个。子任务的执行者即使被改成成员，也不能再往下拆；Agent 会话没有看板工具，派不出第三级。
+   - **问题先交督办成员**：执行者用 `task_ask` 提问后，督办成员先看；它能从任务、评论和自己的职责里回答的，用 `task_continue` 回答，问题随之从收件箱撤下，这次回答和「继续」、返工一样计入连续推动的次数；只有用户能定的（审批、花钱、对外发送、删除、改需求、以用户名义做事）和推不动的交给用户。审批永远只能由用户处理。
+   - QA 核查发现问题时，关联原任务则打回返工（沿用最多 2 轮上限，推不动进收件箱），发现主分支增量回归则直接在看板建单；打包 / 发版成员在门禁中发现旧测试断言过时等仓库债务时，除记录本次构建结果外，顺手在看板建单跟踪，不再让问题埋在聊天历史里。
 
 ### 4.4 与自动化（闹钟）的衔接（远期规划，本期不实现）
 
@@ -202,11 +211,13 @@
 - **`continuous` 模式（连续对话）**：直接呈现当前主对话，支持 `/new` 开启新话题，交互与原个人助理页一致；绑定项目的成员保留与项目相关的路径预览与变更侧板，无项目成员按 [ASSISTANT.md](ASSISTANT.md) §3.1 隐藏代码专属控件。
 - **`fresh` 模式（按次新建）**：主区域直接是干净的新会话输入框（可附 2–3 条常用快捷提示词），每次发送创建一条属于该成员的新独立会话；下方或可切换列表展示该成员历次运行记录（时间、标题/摘要、状态），点开任意一条可查看完整转录或继续追问。
 
-「成员信息」抽屉沿用现有助理页结构，提供四项入口：
-1. **记忆**：查看全局 `USER.md`（只读跳转编辑）与本成员 `memory/` 主题文件（可删除）；
-2. **职责与配置**：编辑 `AGENTS.md`、默认底层 Agent/模型/权限、会话模式、作用域与每日运行上限；
-3. **能力**：开关 6 项 Riffet 能力，管理本成员的 Skill、能力包与 MCP；
-4. **文件与委托**：沿用现有弹窗，分别管理 `files/` 产出与本成员的委托。
+成员配置弹窗分三页：
+
+1. **基础**：头像与名称；Agent 与模型、作用范围与绑定项目、读写代码目录（仅绑定项目时）、对话模式、记忆整理、每日运行上限；绑定到它的机器人；导出与删除。
+2. **职责**：编辑成员的 `AGENTS.md`。全局 `USER.md` 在「设置 › 团队」的「关于我」里改，所有成员只读。
+3. **能力**：调度与开始任务前、后台委托、工作台管理；技能与工具（给其他会话发消息、插件工具组、手机、互联机器）。
+
+成员信息抽屉里的记忆、文件与委托入口不变。
 
 ### 5.3 创建与演进
 
@@ -225,10 +236,10 @@
 
 | 场景 | 名称 | 作用域 | 会话模式 | 能力搭配 | 记忆与运作方式 |
 | --- | --- | --- | --- | --- | --- |
-| 个人深聊专家 | 投资理财 | `personal` | `continuous` | `delegations`、`externalTools`（行情 MCP + 浏览器） | 独立持仓逻辑、标的复盘与风控纪律；网页/定时委托盯财报与异动，完全不碰代码与工作台 |
-| 高速迭代质量守门 | Riffet QA | `project: [riffet]` | `fresh` | `workspace`（只读或独立 worktree）、`taskBoard`（仅 `riffet`）、`externalTools`（浏览器） | 记账 `lastVerifiedCommit` 与历史高频回归区；独立上下文跑 `pnpm verify` 与跨端核对，发现实锤建单或打回返工，全绿静默 |
-| 经验型发版 / 打包 | SCM 打包 | `project: [arch_agent]` | `fresh` | `workspace`、`taskBoard`（仅 `arch_agent`） | 从旧打包长会话一键提炼；每次一句话起干净会话跑全套构建、上传与回读验收，遇过时测试顺手建单，关键发布动作进收件箱确认 |
-| 跨项目总管 | 个人助理（默认） | `global` | `continuous` | 全量按需开启（含 `memberCalls`、`workbenchAdmin`） | 负责跨项目统筹、日程提醒、不知道找谁时的统一入口，必要时通过 `@成员` 咨询专职成员 |
+| 个人深聊专家 | 投资理财 | `personal` | `continuous` | `delegations`、`toolGroups`（行情 MCP + 浏览器），关调度 | 独立持仓逻辑、标的复盘与风控纪律；网页/定时委托盯财报与异动，完全不碰代码与工作台 |
+| 高速迭代质量守门 | Riffet QA | `project: [riffet]` | `fresh` | `workspace`（只读或独立 worktree）、调度（仅 `riffet`）、`toolGroups`（浏览器） | 记账 `lastVerifiedCommit` 与历史高频回归区；独立上下文跑 `pnpm verify` 与跨端核对，发现实锤建单或打回返工，全绿静默 |
+| 经验型发版 / 打包 | SCM 打包 | `project: [arch_agent]` | `fresh` | `workspace`、调度（仅 `arch_agent`） | 从旧打包长会话一键提炼；每次一句话起干净会话跑全套构建、上传与回读验收，遇过时测试顺手建单，关键发布动作进收件箱确认 |
+| 跨项目总管 | 个人助理（默认） | `global` | `continuous` | 调度、委托、工作台管理 | 负责跨项目统筹、日程提醒、不知道找谁时的统一入口；把活派给专职成员或 Agent 并跟进 |
 
 ## 7. 从现有「个人助理」的迁移
 
@@ -237,7 +248,8 @@
 1. **目录与数据**：首次启动检测到旧 `<stateDir>/assistant/` 且无 `<stateDir>/team/` 时，执行一次性幂等迁移：
    - 将原 `USER.md` 复制到 `<stateDir>/team/USER.md`（若超过全局上限，保留副本并在通知中提示整理）；
    - 将 `<stateDir>/assistant/` 迁为 `<stateDir>/team/default/`（保留完整 git 历史、`AGENTS.md`、`memory/`、`.claude/skills/`、`packs/`、`files/`、`.mcp.json`）；
-   - 创建默认 `AgentMember`（`id: 'default'`，`name: '个人助理'`，`scope: { kind: 'global' }`，`sessionMode: 'continuous'`，沿用 `AppSettings.assistant` 的后端/模型/开关设置并开启原全量能力）。
+   - 创建默认 `AgentMember`（`id: 'default'`，`name: '个人助理'`，`scope: { kind: 'global' }`，`sessionMode: 'continuous'`，开启 `global` 的默认能力）。
+   - 2026-12-10 起 `AppSettings.assistant` 只剩 `timeZone`。服务端启动时一次性把旧的 `backendId` / `profileId` / `model`（默认成员没有 `target` 时）、`consolidation: false`、`dailyRuns`、`dispatch` 移进默认成员，`supervision: true` 变成 `workItems.supervisor = 'default'`，并从设置文件里删掉这些键（`SettingsService.readLegacyAssistant` 读、成员存好后 `clearLegacyAssistant` 删）。之后客户端再写这些键会被拒绝。
 2. **数据库关联**：
    - 原系统项目 `Project.system === 'assistant'` 与 `mainSessionId` 绑定至 `default` 成员；
    - `assistant_runs`、`delegations`、`pending_notices` 增加 `agent_member_id` 列，存量行回填 `'default'`；

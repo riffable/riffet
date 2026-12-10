@@ -147,7 +147,7 @@ import { SyncService } from './sync/service.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerTraceRoutes } from './routes/trace.js';
 import type { RouteDeps } from './routes/deps.js';
-import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, assistantChoice, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_AGENT_MEMBER_ID, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
 import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
@@ -379,16 +379,7 @@ export async function createApp(options: AppOptions = {}) {
     stateDir,
     defaultProject:()=>assistantProject(store,stateDir),
     defaultInstructions:text=>assistantInstructionsFile(store,stateDir,text),
-    assistantSettings:()=>settings.getSettings().assistant,
-    syncDefaultSettings:(target,extra)=>{
-      settings.setSettings({assistant:{
-        backendId:target?.backendId??null,
-        profileId:target?.profileId??null,
-        model:target?.model??null,
-        ...(extra?.consolidation!==undefined?{consolidation:extra.consolidation}:{}),
-        ...(extra?.dailyRuns!==undefined?{dailyRuns:extra.dailyRuns}:{}),
-      }});
-    },
+    legacyAssistant:{read:()=>settings.readLegacyAssistant(),clear:()=>settings.clearLegacyAssistant()},
     onMemberDeleted:id=>{
       assistantDelegationsRef?.endForMember(id,'owner');
       assistantRuns?.clearPending(id);
@@ -589,19 +580,28 @@ export async function createApp(options: AppOptions = {}) {
   const workItems=new WorkItemService(store,()=>({
     send:(sessionId,text,commandId)=>{orchestration.message(sessionId,text,commandId);},
     open:async(target,text,attach)=>{
+      // A member works the task as itself (docs/TEAM.md §4.3): its agent and model, in a project it may work in.
+      if(target.agentMemberId){
+        const member=team.get(target.agentMemberId);
+        if(member.archivedAt)throw new AppError('TEAM_MEMBER_ARCHIVED','This member is archived',409);
+        const scoped=member.scope.kind==='project'?member.scope.projectIds??[]:undefined;
+        const projectId=target.projectId??(scoped?scoped[0]!:member.projectId);
+        if(scoped&&!scoped.includes(projectId))throw new AppError('MEMBER_PROJECT_MISMATCH',`${member.name} works only in its own projects`,409);
+        return (await orchestration.open({projectId,agentMemberId:member.id,title:target.title},text,attach)).id;
+      }
       // A provider removed since the task was planned: the agent's default, and its model with it.
       const kept=!target.backendProfileId||(await nativeBackends.catalog.listBackends()).find(entry=>entry.backendId===target.backendId)?.profiles.some(profile=>profile.id===target.backendProfileId);
       const {backendProfileId:_profile,model:_model,...rest}=target;
-      return (await orchestration.open(kept?target:rest,text,attach)).id;
+      return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
   }));
   workItemsRef=workItems;
-  assistantRef=new AssistantBoard({store,workItems,workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
+  assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
     runtimeSessionIds:()=>nativeBackends.runtimeSessionIds(),runtimeStatus:id=>nativeBackends.hasRuntime(id)?nativeBackends.status(id):undefined,backends:onAvailability=>nativeBackends.catalog.listBackends({onAvailability}),automations:()=>{
       if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);
       return orchestrationRef.automations();
-    },work:()=>assistantWork,dispatch:()=>settings.getSettings().assistant?.dispatch??SETTING_DEFAULTS.assistant.dispatch});
+    },work:()=>assistantWork,dispatch:memberId=>team.find(memberId??DEFAULT_AGENT_MEMBER_ID)?.dispatch??'edits'});
   const workbenchQueries=createAssistantWorkbenchQueries({
     store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,
     nativeStatus:id=>nativeBackends.status(id),pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory:()=>plugins.workbenchInventory(),
@@ -647,7 +647,6 @@ export async function createApp(options: AppOptions = {}) {
   registerShareRoutes(app,deps,shares);
   const agentCalls=new AgentCallService({store,timeline,orchestration,
     team:()=>team,
-    assistantDefaults:()=>settings.getSettings().assistant,
     agents:()=>nativeBackends.catalog.listBackends(),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,
@@ -773,15 +772,10 @@ export async function createApp(options: AppOptions = {}) {
   const memberConsolidationEnabled=(memberId:string):boolean=>{
     const member=team.find(memberId);
     if(!member||member.archivedAt)return false;
-    if(member.id===DEFAULT_AGENT_MEMBER_ID){
-      return member.memory.consolidation&&(settings.getSettings().assistant?.consolidation??SETTING_DEFAULTS.assistant.consolidation);
-    }
     return member.memory.consolidation;
   };
   const memberDailyLimit=(memberId:string):number=>{
-    const member=team.find(memberId);
-    if(member&&member.id!==DEFAULT_AGENT_MEMBER_ID)return member.budget.dailyRuns;
-    return settings.getSettings().assistant?.dailyRuns??member?.budget.dailyRuns??ASSISTANT_BUDGET.dailyRuns;
+    return team.find(memberId)?.budget.dailyRuns??ASSISTANT_BUDGET.dailyRuns;
   };
   // Set while a background run adds its notice: its push is the run's own.
   let addingForRun=false;
@@ -794,9 +788,7 @@ export async function createApp(options: AppOptions = {}) {
       let project;
       try{project=store.getProject(member.projectId);}catch{return undefined;}
       if(project.archivedAt)return undefined;
-      const choice=member.id===DEFAULT_AGENT_MEMBER_ID
-        ?(member.target?memberChoice(member.target,backends):assistantChoice(settings.getSettings().assistant,backends))
-        :memberChoice(member.target,backends);
+      const choice=memberChoice(member.target,backends);
       return {memberId:member.id,project,choice,mainSessionId:memberMain(member.id),dailyRuns:memberDailyLimit(member.id)};
     },
     mainSessionOf:memberMain,
@@ -870,9 +862,15 @@ export async function createApp(options: AppOptions = {}) {
     answer:(sessionId,runId)=>agentCalls.answerOf(sessionId,runId),
     checked:workItemId=>supervision?.checked(workItemId),
     log:(message,fields)=>console.warn(`[riffet] ${message}`,fields)});
-  supervision=new Supervision({store,workItems,enabled:()=>settings.getSettings().assistant?.supervision??SETTING_DEFAULTS.assistant.supervision,
+  // 跟进 (docs/TASK-BOARD.md §5.2): the member that planned the task, else the board's; it has to be there and orchestrate.
+  const supervisorOf=(item:{supervisorMemberId?:string}):string|undefined=>{
+    const id=item.supervisorMemberId??settings.getSettings().workItems?.supervisor;
+    const member=id?team.find(id):undefined;
+    return member&&!member.archivedAt&&member.capabilities.orchestrate?member.id:undefined;
+  };
+  supervision=new Supervision({store,workItems,supervisor:supervisorOf,
     verifying:workItemId=>verification.verifying(workItemId),
-    enqueue:(key,brief,workItemId)=>{queue('supervise',key,brief,workItemId);},pending:workItemId=>runs.pending('supervise',workItemId),
+    enqueue:(key,brief,workItemId,memberId)=>{queue('supervise',key,brief,workItemId,memberId);},pending:workItemId=>runs.pending('supervise',workItemId),
     agentLabel:backendId=>(backendId&&isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined)??backendId??'Agent'});
   assistantWork={
     report:(sessionId,outcome,text)=>runs.report(sessionId,outcome,text) as {outcome:string},

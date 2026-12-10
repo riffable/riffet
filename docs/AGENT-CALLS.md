@@ -32,9 +32,10 @@
 调用工具对能用 Riffet 工具的会话一直列出（工具列表在 CLI 运行期间不变，见 `riffet-mcp/service.ts` 的说明），调用时由服务端核对：
 
 1. 读者在这个会话里 `@` 过的 Agent（任何一轮的 `NativeRunInput.agents`；同一个 Agent 以最近一次提到时的选择为准），或
-2. 读者在「技能与工具」里打开了「调用其他 Agent」（`toolGroups` 含 `riffet.agents`），可以调用任何能新建会话的 Agent。
+2. 读者在「技能与工具」里打开了「调用其他 Agent」（`toolGroups` 含 `riffet.agents`），可以调用任何能新建会话的 Agent，或
+3. 调用方是开了调度（`orchestrate`）的成员会话，可以调用任何 Agent 和团队成员（[TEAM.md](TEAM.md) §4.3）。共享聊天里的成员会话不算。
 
-其余一律 `AGENT_NOT_ALLOWED`。被调用会话本身不列这些工具（深度 1），所以不会成环。
+其余一律 `AGENT_NOT_ALLOWED`。被调用的成员会话（`origin.kind === 'call'`）没有调度：不列看板工具，也不能自主调用。被调用会话本身不列这些工具（深度 1），所以不会成环。
 
 调用方要能用 Riffet 工具（[设备](DEVICES.md) §2）：Claude、Codex、Cursor、Droid、Pi、Antigravity。Cursor 在「Ask each time」下每次调用先请读者确认，确认框里选 Allowlist 后不再问。
 

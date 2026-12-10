@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { assistantProject } from './index.js';
-import type { Session, WorkItem, WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -255,6 +255,38 @@ describe('work items', () => {
     expect(store.listRuns(opened[0]!.id)[0]!.prompt).toContain('Fix the login');
     expect(opened[0]!.title).toBe('Fix the login');
     expect((await items()).items.find(entry => entry.id === item.id)!.status).toBe('doing');
+  });
+
+  it('lets a member plan for another member, which works its task as itself and plans only sub-tasks for Agents under it', async () => {
+    const { store, call, project, items, assistant } = await boot();
+    const created = await call('POST', '/api/team/members', { name: 'QA', scope: { kind: 'project', projectIds: [project.id] } });
+    expect(created.statusCode, created.body).toBe(201);
+    const qa = created.json() as AgentMember;
+    // The member that plans a task follows it up (docs/TASK-BOARD.md §5.2).
+    const planned = await assistant.call('task_create', { title: 'Check the release', project: 'Tasks', member: 'QA', start: false }, { sessionId: 'a1', memberId: 'default' }) as { created: { task: number } };
+    const item = (await items()).items.find(entry => entry.number === planned.created.task)!;
+    expect(item).toMatchObject({ assignee: { kind: 'member', memberId: qa.id }, supervisorMemberId: 'default', projectId: project.id });
+    const started = await call('POST', `/api/work-items/${item.id}/start`);
+    expect(started.statusCode, started.body).toBe(200);
+    const lead = store.listSessions().find(session => session.workItemId === item.id)!;
+    expect(lead).toMatchObject({ agentMemberId: qa.id, projectId: project.id });
+
+    // Leading it, QA plans for Agents only, under its task, in its project, and follows them up itself.
+    await expect(assistant.call('task_create', { title: 'Ask someone', member: '个人助理', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const sub = await assistant.call('task_create', { title: 'Run the suite', agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id }) as { created: { task: number } };
+    expect((await items()).items.find(entry => entry.number === sub.created.task)).toMatchObject({ parentId: item.id, projectId: project.id, supervisorMemberId: qa.id, assignee: { kind: 'agent', backendId: 'cursor' } });
+    for (let index = 1; index < TEAM_BUDGET.leaderOpenTasks; index++) await assistant.call('task_create', { title: `Sub ${index}`, agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id });
+    await expect(assistant.call('task_create', { title: 'One too many', agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'LEADER_TASK_LIMIT' });
+
+    // Bound to its project, it neither sees nor touches a task elsewhere (docs/TEAM.md §4.1).
+    const elsewhere = (await call('POST', '/api/work-items', { title: 'Somewhere else', assignee: { kind: 'agent', backendId: 'cursor' } })).json() as WorkItem;
+    const scoped = { sessionId: lead.id, memberId: qa.id, allowedProjectIds: [project.id] };
+    const listed = await assistant.call('task_list', {}, scoped) as { tasks: Array<{ task: number }> };
+    expect(listed.tasks.map(entry => entry.task)).not.toContain(elsewhere.number);
+    expect(listed.tasks.map(entry => entry.task)).toContain(item.number);
+    for (const tool of ['task_get', 'task_start', 'task_comment']) {
+      await expect(assistant.call(tool, { task: elsewhere.number, text: 'hi' }, scoped)).rejects.toMatchObject({ code: 'WORK_ITEM_NOT_FOUND' });
+    }
   });
 
   it("keeps the owner's edit of the assistant's instructions across restarts, and restores Riffet's own on request", async () => {

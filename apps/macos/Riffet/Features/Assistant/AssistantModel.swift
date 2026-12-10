@@ -3,7 +3,7 @@ import Observation
 import RiffetKit
 
 /// What the 个人助理 needs from the server beyond RiffetKit's models: the project's `mainSessionId`,
-/// the saved agent and model choice (`AppSettings.assistant`), its instructions and its memory
+/// the saved agent and model choice (the `default` member's `target`), its instructions and its memory
 /// (docs/ASSISTANT.md §3). Read through `ServerJSON` until RiffetKit carries them.
 @MainActor @Observable
 final class AssistantModel {
@@ -38,13 +38,14 @@ final class AssistantModel {
         let mainSessionId: String?
     }
 
-    private struct SettingsRow: Decodable {
-        struct Saved: Decodable {
+    /// The `default` team member: the 个人助理's agent, provider and model are its `target`.
+    private struct MemberRow: Decodable {
+        struct Target: Decodable {
             let backendId: String?
             let profileId: String?
             let model: String?
         }
-        let assistant: Saved?
+        let target: Target?
     }
 
     /// The conversation the project names as its main one; it may be archived or deleted, so check it against the list.
@@ -61,8 +62,8 @@ final class AssistantModel {
                let row = rows.first(where: { $0.system == "assistant" }), row.mainSessionId != mainSessionId {
                 mainSessionId = row.mainSessionId
             }
-            if let settings = try? await ServerJSON.send("GET", "/api/settings", as: SettingsRow.self) {
-                let choice = Choice(backendId: settings.assistant?.backendId, profileId: settings.assistant?.profileId, model: settings.assistant?.model)
+            if let member = try? await ServerJSON.send("GET", "/api/team/members/default", as: MemberRow.self) {
+                let choice = Choice(backendId: member.target?.backendId, profileId: member.target?.profileId, model: member.target?.model)
                 if choice != saved { saved = choice }
             }
         }
@@ -76,12 +77,12 @@ final class AssistantModel {
         guard choice != saved else { return }
         saved = choice
         Task {
-            let body: [String: Any] = ["assistant": [
+            let body: [String: Any] = ["target": [
                 "backendId": choice.backendId as Any? ?? NSNull(),
                 "profileId": choice.profileId as Any? ?? NSNull(),
                 "model": choice.model as Any? ?? NSNull(),
             ]]
-            _ = try? await ServerJSON.send("PATCH", "/api/settings", body: body, as: ServerJSON.Done.self)
+            _ = try? await ServerJSON.send("PATCH", "/api/team/members/default", body: body, as: ServerJSON.Done.self)
         }
     }
 

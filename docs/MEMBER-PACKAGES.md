@@ -43,7 +43,7 @@ zip 文件，扩展名 `.riffet-member`，上限 `TEAM_BUDGET.packageBytes`（8 
 导入的规则：
 
 1. 走 `AgentTeamService.create()`，新 UUID，成员记 `origin: { packageId, version }`，再写其余文件，最后提交成员目录的 git。写入失败时删除这个成员。
-2. 权限只当申请：`capabilities` 取包里的值与本机该 `scope` 的 `defaultMemberCapabilities` 逐项取与，`memberCalls`、`workbenchAdmin` 一律 false。`permissionMode` 丢弃，用后端默认。
+2. 权限只当申请：`capabilities` 取包里的值与本机该 `scope` 的 `defaultMemberCapabilities` 逐项取与，`orchestrate`（调度）、`workbenchAdmin` 一律 false。`permissionMode` 丢弃，用后端默认。
 3. 项目绑定、`profileId` 由导入方重选；`scope.kind` 是 `project` 且未给 `projectIds` 时拒绝。
 4. 插件工具组保留，但对应插件在本机未启用时丢弃，列在 `dropped`（`plugin-disabled`）；本机不支持的后端同样丢弃后端与模型（`backend-unsupported`）。
 5. 成员级 `.mcp.json`、`.claude/settings.json` 的占位用给定的值替换；pack 里的占位保持原样，pack 进 git，不写密钥。

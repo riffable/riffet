@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { assistantChoice, DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
+import { DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
 import type {
   ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
@@ -505,14 +505,12 @@ export class ChannelService {
       const base = { projectId: plan.projectId, agentMemberId: null };
       return fallback(resolveNativeSessionInput(this.deps, { ...base, ...explicit }, undefined), () => resolveNativeSessionInput(this.deps, { ...base, ...kept }, undefined));
     }
-    // A member's own defaults are its `target`; the personal assistant without one follows the assistant settings.
+    // A member's own defaults are its `target`.
     const { member } = plan;
-    const choice = member.id === DEFAULT_AGENT_MEMBER_ID && !member.target?.backendId ? assistantChoice(this.deps.settings.getSettings().assistant, await this.deps.nativeBackends.catalog.listBackends()) : undefined;
-    const own = choice ? { backendId: choice.backendId, ...(choice.model ? { model: choice.model } : {}), ...(choice.profileId ? { backendProfileId: choice.profileId } : {}) } : {};
     const base = { ...(plan.projectId ? { projectId: plan.projectId } : {}), agentMemberId: member.id };
     return fallback(
-      resolveNativeSessionInput(this.deps, { ...base, ...(backendId ? explicit : { ...own, ...explicit }) }, undefined, reserved),
-      () => resolveNativeSessionInput(this.deps, { ...base, ...own, ...kept }, undefined, reserved),
+      resolveNativeSessionInput(this.deps, { ...base, ...explicit }, undefined, reserved),
+      () => resolveNativeSessionInput(this.deps, { ...base, ...kept }, undefined, reserved),
     );
   }
 
