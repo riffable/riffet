@@ -228,11 +228,12 @@ function release(lifecycle: RunLifecycle, event: Extract<RunEvent, { type: 'rele
 }
 
 const laneOf = (lane: QueueLane): { lane?: QueueLane } => lane === 'ordinary' ? {} : { lane };
+const sentOnOf = (ingress: { sentOn?: true }): { sentOn?: true } => ingress.sentOn ? { sentOn: true } : {};
 
 /** A steer sent on as a message and not written again yet. */
 function sentOn(lifecycle: RunLifecycle): boolean {
   const { ingress } = lifecycle;
-  return lifecycle.role === 'message' && (ingress.kind === 'queued' || ingress.kind === 'preparing') && ingress.lane === 'steer_fallback';
+  return lifecycle.role === 'message' && (ingress.kind === 'queued' || ingress.kind === 'preparing') && ingress.sentOn === true;
 }
 
 export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle | undefined {
@@ -258,16 +259,16 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
     }
     case 'taken':
       // It keeps the lane it was taken from, to go back there if the CLI refuses it.
-      return ingress.kind === 'queued' ? moved(lifecycle, { kind: 'preparing', step: event.step ?? 'runtime', ...laneOf(ingress.lane) }) : undefined;
+      return ingress.kind === 'queued' ? moved(lifecycle, { kind: 'preparing', step: event.step ?? 'runtime', ...laneOf(ingress.lane), ...sentOnOf(ingress) }) : undefined;
     case 'step':
       return ingress.kind === 'preparing' ? moved(lifecycle, { ...ingress, step: event.step }) : undefined;
     case 'refused':
-      return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary', refused: { since: event.at, reason: event.reason } }) : undefined;
+      return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary', ...sentOnOf(ingress), refused: { since: event.at, reason: event.reason } }) : undefined;
     case 'deferred':
-      return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary' }) : undefined;
+      return ingress.kind === 'preparing' ? moved(lifecycle, { kind: 'queued', lane: ingress.lane ?? 'ordinary', ...sentOnOf(ingress) }) : undefined;
     case 'returned':
-      // The stop it was to follow is over or was never made; only a steer sent on keeps saying so.
-      if (ingress.kind === 'preparing') return moved(lifecycle, { kind: 'queued', lane: ingress.lane === 'steer_fallback' ? 'steer_fallback' : 'ordinary' });
+      // The stop it was to follow is over or was never made; a steer sent on is still that.
+      if (ingress.kind === 'preparing') return moved(lifecycle, { kind: 'queued', lane: ingress.sentOn ? 'steer_fallback' : 'ordinary', ...sentOnOf(ingress) });
       return ingress.kind === 'queued' ? lifecycle : undefined;
     case 'fenced': {
       if (ingress.kind !== 'preparing') return undefined;
@@ -312,10 +313,10 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       return undefined;
     case 'fell_back':
       if (lifecycle.role !== 'steer' || ingress.kind !== 'queued' && ingress.kind !== 'preparing') return undefined;
-      return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } };
+      return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback', sentOn: true } };
     case 'proven_empty':
       if (lifecycle.role !== 'steer' || ingress.kind !== 'unconfirmed_blocking' || !lifecycle.releaseProofRequired) return undefined;
-      return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback' } };
+      return { role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback', sentOn: true } };
     case 'started_own_turn': {
       const steer = lifecycle.role === 'steer' && lifecycle.releaseProofRequired === true && (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking');
       // Sent on as a message on the driver's proof that the CLI held none of it, and the receipt says it ran after all.

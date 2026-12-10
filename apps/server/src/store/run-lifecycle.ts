@@ -27,9 +27,10 @@ export interface InputReceipt {
 }
 
 export type IngressState =
-  | { kind: 'queued'; lane: QueueLane; heldForStop?: true; refused?: { since: number; reason: 'cli_busy' | 'interaction' } }
+  /** `sentOn`: it was a steer first, whatever lane it waits in now; a receipt of that first write can still claim it. */
+  | { kind: 'queued'; lane: QueueLane; sentOn?: true; heldForStop?: true; refused?: { since: number; reason: 'cli_busy' | 'interaction' } }
   /** `lane`: the lane it was taken from when not the ordinary one, to return there if the CLI refuses it. */
-  | { kind: 'preparing'; step: 'runtime' | 'resuming' | 'awaiting_boundary'; lane?: QueueLane }
+  | { kind: 'preparing'; step: 'runtime' | 'resuming' | 'awaiting_boundary'; lane?: QueueLane; sentOn?: true }
   | { kind: 'fenced'; phase: 'writing' | 'awaiting_echo'; fencedAt?: number; submittedAt?: number; providerAcceptedAt?: number }
   | { kind: 'delivered'; receipt: InputReceipt }
   | { kind: 'unconfirmed_blocking'; cause: UnconfirmedCause }
@@ -154,7 +155,7 @@ function ingressOf(run: Run, native: Native): IngressState {
         : stage === 'steer_fallback' || finite(native.timings?.fallbackAt) ? 'steer_fallback' : 'ordinary';
       const since = native.timings?.blockedAt;
       return {
-        kind: 'queued', lane,
+        kind: 'queued', lane, ...(finite(native.timings?.fallbackAt) && !steer ? { sentOn: true as const } : {}),
         ...(stage === 'interrupt_pending' ? { heldForStop: true as const } : {}),
         ...(finite(since) ? { refused: { since, reason: stage === 'interaction' ? 'interaction' as const : 'cli_busy' as const } } : {}),
       };
@@ -162,7 +163,7 @@ function ingressOf(run: Run, native: Native): IngressState {
     case 'preparing':
       return {
         kind: 'preparing', step: stage === 'resuming' ? 'resuming' : stage === 'steer_waiting_boundary' ? 'awaiting_boundary' : 'runtime',
-        ...(finite(native.timings?.fallbackAt) && !steer ? { lane: 'steer_fallback' as const } : {}),
+        ...(finite(native.timings?.fallbackAt) && !steer ? { lane: 'steer_fallback' as const, sentOn: true as const } : {}),
       };
     case 'dispatching':
     case 'input_sent':
@@ -282,7 +283,7 @@ const proofClass = (proof: ReleaseProof): string => proof === 'turn_settled' || 
 
 function ingressShape(ingress: IngressState): string {
   switch (ingress.kind) {
-    case 'queued': return `queued:${ingress.lane}${ingress.heldForStop ? ':held' : ''}${ingress.refused ? ':refused' : ''}`;
+    case 'queued': return `queued:${ingress.lane}${ingress.sentOn ? ':sent-on' : ''}${ingress.heldForStop ? ':held' : ''}${ingress.refused ? ':refused' : ''}`;
     // The lane a preparing run came from is the machine's to remember; the older fields keep it in the caller's hands.
     case 'preparing': return `preparing:${ingress.step}`;
     case 'fenced': return `fenced:${ingress.phase}`;
@@ -397,7 +398,7 @@ export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | unde
   const a = from.ingress, b = to.ingress;
   if (a.kind !== b.kind && !INGRESS_EDGES[a.kind].includes(b.kind)) {
     // A steer sent on as a message on the driver's proof, whose receipt then says the first write was taken after all.
-    const proofOverruled = from.role === 'message' && (a.kind === 'queued' || a.kind === 'preparing') && a.lane === 'steer_fallback' && b.kind === 'delivered';
+    const proofOverruled = from.role === 'message' && (a.kind === 'queued' || a.kind === 'preparing') && a.sentOn === true && b.kind === 'delivered';
     if (!proofOverruled) return `ingress ${a.kind} -> ${b.kind}`;
   }
   if (a.kind === 'fenced' && b.kind === 'fenced' && a.phase === 'awaiting_echo' && b.phase === 'writing') return 'ingress fenced(awaiting_echo) -> fenced(writing)';

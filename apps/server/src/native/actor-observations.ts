@@ -68,6 +68,8 @@ export interface ActorObservationDeps {
   readonly continuedTurns: Map<string, string>;
   isClosed(): boolean;
   isInterrupting(): boolean;
+  /** The stop in progress set out to end this run. */
+  isStopTarget(runId: string): boolean;
   traits(backendId: string | undefined): NativeBackendTraits;
   requeueSteer(runId: string): boolean;
   wakeSoon(): void;
@@ -362,8 +364,11 @@ function continueTurn(deps: ActorObservationDeps, sessionId: string, event: Nati
     const patch = { nativeTurnId: turnId, previousTurnIds };
     if (stopped || !reopenable(run, ['provider_cancelled', 'provider_failed', 'turn_outcome_unknown', 'runtime_exit'])) {
       deps.store.annotateNativeRun(run.id, patch);
-    } else if (!overtaken(deps, run)) reopen(deps, run, patch);
-    else {
+    } else if (!overtaken(deps, run) || deps.isStopTarget(run.id)) {
+      // Also under a stop aimed at this very run: the CLI went on with the request the stop was to end. The run runs
+      // again, and the stop settles it as one of the runs it found, or fails and leaves it running.
+      reopen(deps, run, patch);
+    } else {
       // What was said of the old id no longer holds, and the new one cannot be watched now: the outcome is unknown,
       // which the new id's end, or a status naming it, still corrects.
       deps.idleSince.delete(run.id);

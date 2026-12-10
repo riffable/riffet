@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Stopping a reply just as the CLI re-sends the request under a new id no longer leaves the message at "outcome unconfirmed" while the reply keeps running when the stop itself does not go through. The message stays running and can be stopped again.
 - Long multi-line messages (such as prompts with multiple `@` member references) that scroll the composer without collapsing into a paste chip no longer stall as "Unable to confirm sending" in Antigravity and Claude Code.
 - A message whose reply turns out to be still running, after it was marked stopped or unconfirmed, no longer becomes "delivery unconfirmed" and holds the queue when the CLI never recorded the message itself. It follows that reply like any other running message.
 - A Feishu bot's answers now carry the files they name: an image written as `![…](path)` shows in the answer card (a large one is shrunk first, a small one stays small, and a long screenshot shows its top until opened), and a PDF, document, archive, audio or video file it links to follows the answer as its own message in the same topic. Only files in the conversation's project are sent; other links stay as text, and links to a line of code are left alone.

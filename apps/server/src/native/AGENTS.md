@@ -26,7 +26,7 @@ verify:
 - 空闲收敛只有一档 `actor-observations.ts#IDLE_RECONCILE_MS`（60 s），把丢了结束事件的回合记为「结果未确认」，迟到的真实结局仍可更正。它要盖过 Stop hook 链和转写的批量落盘，缩短会先显示「结果未确认」再自我更正。
 - 持久绑定到 App Server 的会话由该进程持有回合。重启时附着终端已退出且观察端暂时离线，已收到回执的 Run 继续等其原生结局。
 - 「状态点名了另一个回合」只对状态点名过本回合的 Run 生效（Run 的 `timings.turnNamedAt`，要持久化：只放内存的话，重启后这条规则对所有 Run 失效），否则回合 ID 不属于同一套编号的后端会在一开始就被判为结果未确认。
-- 一条消息对应一条回合链（docs/TURN-LIFECYCLE.md T7）：`native_turn_continued` 把 Run 的 `nativeTurnId` 换成新 ID、旧 ID 进 `previousTurnIds`（`actor-observations.ts#continueTurn`）。旧 ID 迟到的结束不再结算它；推断或驱动给的结局（结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit`）随接续重新打开，但用户的停止、停止进行中、之后已有消息写入（按写入栅栏时间比较，`overtaken`）都不重新打开。重新打开的 Run 记为已收到（`observed`），回显没到也不退回等回执：回合在跑就说明输入被收下了，否则它会在回执超时后变成 `uncertain` 占住队列。
+- 一条消息对应一条回合链（docs/TURN-LIFECYCLE.md T7）：`native_turn_continued` 把 Run 的 `nativeTurnId` 换成新 ID、旧 ID 进 `previousTurnIds`（`actor-observations.ts#continueTurn`）。旧 ID 迟到的结束不再结算它；推断或驱动给的结局（结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit`）随接续重新打开，但用户的停止、不以它为目标的停止进行中、之后已有消息写入（按写入栅栏时间比较，`overtaken`）都不重新打开；进行中的停止要结束的正是这条 Run 时照常重新打开，由停止的结果结算它。重新打开的 Run 记为已收到（`observed`），回显没到也不退回等回执：回合在跑就说明输入被收下了，否则它会在回执超时后变成 `uncertain` 占住队列。
 - 判定窗口（回执确认、空闲收敛、CLI 忙的退避、`lane.ts#nextLook` 的调度时刻）一律用 `options.clock.elapsedSince`，不直接用 `Date.now()` 差值：睡眠或事件循环卡住之后墙钟差值会让所有窗口同时到期（T9）。测试不传 `clock` 时退回墙钟。
 - 回合的 checkpoint 与消息同时发出，不等待它；checkpoint 只保留能证明早于回合认领时间的内容，宁可拒绝恢复也不还原回合自己的改动（`dispatch.ts#NativeDispatcher` 内的 `beforeTurn`）。
 - `SessionActor` 的处理函数不嵌套：处理一条消息期间到达的消息排在它后面。处理函数内部要应用自己读到的观测时调 `apply`，不调 `observe`，否则会被排到当前消息之后。

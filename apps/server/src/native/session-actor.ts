@@ -103,6 +103,8 @@ export class SessionActor {
   readonly nextAttempt = new Map<string, number>();
   startReservations = 0;
   interrupting = false;
+  /** The runs the stop in progress set out to end. */
+  private stopTargets: ReadonlySet<string> = new Set();
   interruptionTask: { commandId?: string; fingerprint?: string; task: Promise<Run | undefined> } | undefined;
   readonly recoveryChecks = new Map<string, Promise<NativeRunRecovery>>();
   recoveryActive = false;
@@ -162,6 +164,7 @@ export class SessionActor {
       continuedTurns: this.continuedTurns,
       isClosed: () => this.host.closed || this.shuttingDown,
       isInterrupting: () => this.interrupting,
+      isStopTarget: runId => this.stopTargets.has(runId),
       traits: backendId => this.traits(backendId),
       requeueSteer: runId => this.requeueSteer(runId),
       wakeSoon: () => this.wakeSoon(),
@@ -182,7 +185,7 @@ export class SessionActor {
       workspaceReserved: session => this.host.workspaceReserved(session),
       workspaceBusy: () => this.host.workspaceBusy(),
       getInterrupting: () => this.interrupting,
-      setInterrupting: value => { this.interrupting = value; },
+      setInterrupting: (value, targets) => { this.interrupting = value; this.stopTargets = new Set(value ? targets ?? this.stopTargets : []); },
       getRecoveryActive: () => this.recoveryActive,
       setRecoveryActive: value => { this.recoveryActive = value; },
       getInterruptionTask: () => this.interruptionTask,

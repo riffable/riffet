@@ -57,7 +57,8 @@ export interface ActorControlDeps {
   workspaceReserved(session: Session): boolean;
   workspaceBusy(): AppError;
   getInterrupting(): boolean;
-  setInterrupting(value: boolean): void;
+  /** `targets`: the runs this stop set out to end. */
+  setInterrupting(value: boolean, targets?: Iterable<string>): void;
   getRecoveryActive(): boolean;
   setRecoveryActive(value: boolean): void;
   getInterruptionTask(): { commandId?: string; fingerprint?: string; task: Promise<Run | undefined> } | undefined;
@@ -429,7 +430,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
       return run;
     };
   } else if (replacement && receipt?.streamed) submit = undefined;
-  deps.setInterrupting(true);
+  deps.setInterrupting(true, targets.keys());
   if (receipt) deps.setRecoveryActive(true);
   const withStopLock = (operation: () => Promise<Run | undefined>) => {
     if (!accepted?.streamed || queueOnly || !deps.native.terminateRuntime) return deps.runtime.withSession(sessionId, operation);
@@ -513,6 +514,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
       stop = ready.stop;
       targetRunId = ready.run.id;
       targets = stopTargets(deps.store, sessionId, stop, targetRunId);
+      deps.setInterrupting(true, targets.keys());
       // The provider has bound this command. A sender may still hold the lock waiting
       // for its own view of that receipt; it no longer needs to delay this stop.
       deps.adapter.requestInterrupt(sessionId);
