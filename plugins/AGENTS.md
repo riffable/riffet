@@ -30,6 +30,7 @@ verify:
 ## 外部行为
 
 - `channel-feishu` 依赖飞书/Lark 开放平台的长连接事件、卡片与消息接口（`plugins/riffet/channel-feishu/openapi.ts`）；平台字段变化先在 `plugins/riffet/channel-feishu/normalize.test.ts` 补样例。
+- `channel-feishu` 读回消息时（`plugins/riffet/channel-feishu/read.ts`）：合并转发的子消息（嵌套的转发也在内）只随 `GET /messages/{转发 id}` 铺平返回、不能单独读，其中的文件只能用最外层转发的 id 下载；卡片要带 `card_msg_content_type=user_card_content` 才是原样内容；话题按 `container_id_type=thread` 读，不支持时间范围。
 - `translate` 经 `host.models` 调用辅助模型，不持有密钥。
 
 ## 排障

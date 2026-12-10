@@ -6,10 +6,11 @@
 import * as Lark from '@larksuiteoapi/node-sdk';
 import type { ChannelAccount, ChannelAddress, ChannelContext, InboundAttachment, InboundMessage } from '@riffet/plugin-api';
 import { normalizeCardAction, toCallbackResponse } from './actions.js';
+import { renderBody, tidy, type RenderHooks } from './content.js';
+import { downloadable } from './read.js';
 import type { FeishuApi } from './openapi.js';
 
-type Loose = Record<string, unknown>;
-const record = (value: unknown): Loose => (value && typeof value === 'object' ? value as Loose : {});
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 
 const READY_TIMEOUT_MS = 25_000;
@@ -24,19 +25,12 @@ export interface NormalizeDeps {
   download(messageId: string, key: string, type: 'image' | 'file'): Promise<{ data: Buffer; mimeType: string }>;
 }
 
-const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp', 'image/heic': 'heic' };
-
 interface Mention { key: string; openId?: string; name?: string }
 
-/** A post's content is `{ title, content }`, or the same under a locale key. */
-function postBody(content: Loose): { title?: string; rows: unknown[][] } {
-  const body = Array.isArray(content.content) ? content : Object.values(content).map(record).find(candidate => Array.isArray(candidate.content)) ?? {};
-  return { title: text(body.title), rows: Array.isArray(body.content) ? body.content.filter(Array.isArray) as unknown[][] : [] };
-}
-
 /**
- * One `im.message.receive_v1` event as an `InboundMessage`, or undefined for what the channel does
- * not handle: another bot's or its own messages, and message types other than text, post, image, file.
+ * One `im.message.receive_v1` event as an `InboundMessage`, or undefined for the bot's own echo and
+ * malformed events. A forwarded bundle or a card arrives as `nested`: the event carries only a
+ * placeholder or a compatibility form, and the core reads the message in full once it is admitted.
  */
 export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): InboundMessage | undefined {
   const root = record(raw);
@@ -69,72 +63,43 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   // Any mention that is not this bot counts, `@_all` (key in the text, openId missing or `all`) included.
   let mentionsOthers = mentions.some(mention => mention.openId !== deps.botOpenId);
 
-  let content: Loose;
+  let content: Record<string, unknown>;
   try { content = record(JSON.parse(message.content)); } catch { return undefined; }
 
   const attachments: InboundAttachment[] = [];
-  const attach = (kind: 'image' | 'file', key: string, name?: string): void => {
-    attachments.push({
-      kind,
-      ...(name ? { name } : {}),
-      async download() {
-        const { data, mimeType } = await deps.download(messageId, key, kind);
-        return { data, mimeType, name: name ?? `${kind}-${key.slice(-8)}${EXTENSIONS[mimeType] ? `.${EXTENSIONS[mimeType]}` : ''}` };
-      },
-    });
+  const hooks: RenderHooks = {
+    mention(key, fallback) {
+      const mention = mentionOf(key);
+      if (mention?.openId === deps.botOpenId || key === deps.botOpenId) { mentionsBot = true; return ''; }
+      mentionsOthers = true;
+      return `@${mention?.name ?? fallback ?? ''}`;
+    },
+    attach(kind, key, name) { attachments.push(downloadable(deps.download, messageId, kind, key, name)); },
   };
 
-  let body = '';
-  if (messageType === 'text') {
-    body = text(content.text) ?? '';
-    if (body.includes('@_all')) mentionsOthers = true;
-    for (const mention of mentions) {
-      if (!mention.key) continue;
-      body = body.split(mention.key).join(mention.openId === deps.botOpenId ? '' : `@${mention.name ?? ''}`);
-    }
-  } else if (messageType === 'post') {
-    const { title, rows } = postBody(content);
-    const lines = rows.map(row => row.map(record).map(element => {
-      switch (element.tag) {
-        case 'text': return text(element.text) ?? '';
-        case 'a': return text(element.text) ?? text(element.href) ?? '';
-        case 'md': return text(element.text) ?? '';
-        case 'code_block': return `\n\`\`\`${text(element.language) ?? ''}\n${text(element.text) ?? ''}\n\`\`\`\n`;
-        case 'at': {
-          const mention = mentionOf(text(element.user_id) ?? '');
-          if (mention?.openId === deps.botOpenId || text(element.user_id) === deps.botOpenId) { mentionsBot = true; return ''; }
-          mentionsOthers = true;
-          return `@${text(element.user_name) ?? mention?.name ?? ''}`;
-        }
-        case 'img': { const key = text(element.image_key); if (key) attach('image', key); return ''; }
-        default: return '';
-      }
-    }).join(''));
-    body = [title, ...lines].filter(Boolean).join('\n');
-  } else if (messageType === 'image') {
-    const key = text(content.image_key);
-    if (!key) return undefined;
-    attach('image', key);
-  } else if (messageType === 'file') {
-    const key = text(content.file_key);
-    if (!key) return undefined;
-    attach('file', key, text(content.file_name));
-  } else {
-    return undefined;
-  }
+  if (messageType === 'text' && (text(content.text) ?? '').includes('@_all')) mentionsOthers = true;
+  const nested = messageType === 'merge_forward' || messageType === 'interactive';
+  const body = nested ? '' : renderBody(messageType, content, hooks) ?? `[${messageType}]`;
 
   const inThread = Boolean(threadId);
+  // Inside a thread every reply names the first message as its parent; only a reply to another one quotes.
+  const replyTo = parentId && (!threadId || parentId !== rootId) ? parentId : undefined;
+  const sentAt = Number(text(message.create_time));
   return {
     account: deps.account,
     messageId,
     address: { account: deps.account, chatId, chatType, threadKey, ...(aliases.length ? { aliases } : {}) },
     sender: { id: senderId, ...(fromBot ? { bot: true } : {}) },
-    text: body.replace(/[ \t]+\n/g, '\n').trim(),
+    text: tidy(body),
     attachments,
     mentionsBot,
     mentionsOthers,
     inThread,
     anchor: { messageId, inThread },
+    ...(Number.isFinite(sentAt) && sentAt > 0 ? { time: new Date(sentAt).toISOString() } : {}),
+    ...(replyTo ? { replyTo } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(nested ? { nested: true } : {}),
   };
 }
 

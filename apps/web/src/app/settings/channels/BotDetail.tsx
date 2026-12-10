@@ -112,6 +112,8 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpe
       onEditConfig={hasManualFields ? () => onDialog({ kind: 'replace', account, expandAdvanced: true }) : undefined}
     />}
 
+    {health && <OptionalScopes health={health} />}
+
     <SettingsGroup>
       <SettingsRow title={t`启用`}>
         <Switch aria-label={t`启用`} checked={account.enabled} disabled={busy} onCheckedChange={(enabled) => void run(() => api.updateChannelAccount(account.id, { enabled }), t`无法保存`)} />
@@ -193,6 +195,22 @@ export function BotDetail({ account, state, busy, run, onBack, onOpenCard, onOpe
       </DialogContent>
     </Dialog>
   </div>;
+}
+
+/** Scopes the bot works without; shown only while one is missing, never counted as pending. */
+function OptionalScopes({ health }: { health: ChannelHealth }) {
+  const { t, i18n } = useLingui();
+  const missing = (health.optionalScopes ?? []).filter((item) => !item.granted);
+  if (!missing.length) return null;
+  const grant = external(health.optionalGrantUrl);
+  return <SettingsGroup title={t`可选权限`} action={grant && <Button asChild size="xs" variant="ghost"><a {...grant}><Trans>去申请</Trans><IconExternalLink /></a></Button>}>
+    {missing.map((item) => <CheckItem
+      key={item.scope}
+      state="todo"
+      title={localizedText(item.title, [i18n.locale]) ?? item.scope}
+      detail={item.title ? <span className="select-text font-mono">{item.scope}</span> : undefined}
+    />)}
+  </SettingsGroup>;
 }
 
 const chatNameOf = (chats: ChannelChat[], key: string) => {

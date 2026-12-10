@@ -325,12 +325,16 @@ export class ChannelAccounts {
       try { remote = await provider.health(this.toChannelAccount(stored, secrets)); } catch { remote = {}; }
     }
     const config = accountConfig(stored);
-    const grantUrl = remote.missingScopes?.length ? provider?.links?.({ id, config, source: stored.source ?? 'manual' }, remote.missingScopes).grant : undefined;
+    const grant = (scopes: string[] | undefined): string | undefined => scopes?.length ? provider?.links?.({ id, config, source: stored.source ?? 'manual' }, scopes).grant : undefined;
+    const grantUrl = grant(remote.missingScopes);
+    const optionalGrantUrl = grant(remote.optionalScopes?.filter(item => !item.granted).map(item => item.scope));
     const value: ChannelHealth = {
       connected: false,
       ...(remote.activated !== undefined ? { activated: remote.activated } : {}),
       ...(remote.missingScopes ? { missingScopes: remote.missingScopes } : {}),
       ...(grantUrl ? { grantUrl } : {}),
+      ...(remote.optionalScopes?.length ? { optionalScopes: remote.optionalScopes } : {}),
+      ...(optionalGrantUrl ? { optionalGrantUrl } : {}),
     };
     this.state.healthCache.set(id, { at: Date.now(), value });
     return this.liveHealth(id, value);

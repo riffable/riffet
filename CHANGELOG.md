@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A Feishu bot now reads what a message leans on: a forwarded chat history in full (nested ones included), a card as it was sent, the message it quotes, and messages in its topic that the conversation has not seen; rich text keeps bold, links and code, and voice, stickers and other kinds no longer go unanswered. A forward on its own starts a turn too. The Agent can also read the chat it came from with `im_history` and `im_message`, and only that chat. New bots ask for the extra read permissions when scanned; for an existing bot, scan to re-authorize. Until an admin approves reading group messages that don't @ the bot, Optional permissions in the bot's settings lists it.
 - A conversation no longer counts as busy for good after you stop a turn while a follow-up is on its way in and the follow-up's receipt arrives later: it can be deleted, and its idle CLI is stopped as usual.
 - A follow-up that goes on as a regular message is no longer marked finished by the end of the turn it was first meant for, which could leave it unsent.
 - Riffet now runs on Node.js 22.21+ (lowered from 24.19+): database previews isolate the worker process with read-only permissions when SQLite authorizer hooks are unavailable, CLI brand accent colors keep 24-bit rendering in truecolor terminals, and Node 22's SQLite experimental warning is suppressed so CLI output stays clean.

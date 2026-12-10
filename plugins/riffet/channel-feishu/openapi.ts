@@ -3,6 +3,8 @@
  * concurrent requests coalesced), one error class that sorts failures by code, and the handful of
  * endpoints the channel uses. Only the long connection itself goes through the SDK.
  */
+import { CHANNEL_READ_BUDGET } from '@contracts';
+
 export type FeishuDomain = 'feishu' | 'lark';
 
 export const DOMAIN_BASE: Record<FeishuDomain, string> = {
@@ -192,7 +194,19 @@ export function createFeishuApi(options: FeishuApiOptions): FeishuApi {
         signal: AbortSignal.timeout(120_000),
       });
       if (!response.ok) throw new FeishuApiError(response.status, undefined, 'download-resource', (await response.text().catch(() => '')).slice(0, 200));
-      return { data: Buffer.from(await response.arrayBuffer()), mimeType: (response.headers.get('content-type') ?? 'application/octet-stream').split(';')[0]!.trim() };
+      // A file past the attachment limit is refused before (or while) its body is read, not after.
+      const tooLarge = () => new FeishuApiError(413, undefined, 'download-resource', `file is larger than ${CHANNEL_READ_BUDGET.fileBytes / 1024 / 1024} MB`);
+      if (Number(response.headers.get('content-length')) > CHANNEL_READ_BUDGET.fileBytes) { void response.body?.cancel().catch(() => undefined); throw tooLarge(); }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const reader = response.body?.getReader();
+      for (let next = await reader?.read(); reader && next && !next.done; next = await reader.read()) {
+        size += next.value.byteLength;
+        if (size > CHANNEL_READ_BUDGET.fileBytes) { void reader.cancel().catch(() => undefined); throw tooLarge(); }
+        chunks.push(Buffer.from(next.value));
+      }
+      const mimeType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim() || 'application/octet-stream';
+      return { data: Buffer.concat(chunks), mimeType };
     },
   };
 }

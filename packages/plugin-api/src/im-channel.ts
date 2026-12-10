@@ -5,7 +5,7 @@
 
 import type {
   ChannelAccountIdentity, ChannelCardCapabilities, ChannelCardOptions, ChannelConnectionStatus,
-  ChannelFieldSpec, ChannelKind, ChannelProviderHints, NativeInteraction,
+  ChannelFieldSpec, ChannelKind, ChannelProviderHints, LocalizedText, NativeInteraction,
 } from '@riffet/contracts';
 
 export type {
@@ -80,7 +80,61 @@ export interface InboundMessage {
   inThread: boolean;
   /** Where a reply to this message goes. */
   anchor: ReplyAnchor;
+  /** Platform send time, ISO 8601. */
+  time?: string;
+  /** The message this one quotes: a reply outside a thread, or to a particular message inside one. */
+  replyTo?: string;
+  /** The platform thread the message is in, the `threadId` that `readMessages` takes. */
+  threadId?: string;
+  /** The body holds more than `text`, such as a forwarded bundle or a card: `readMessage` returns it in full. */
+  nested?: boolean;
 }
+
+/**
+ * One message read back from a chat, written for an Agent: rich text and cards as Markdown, images
+ * and files as `[图片]` / `[文件 名称]` marks backed by `attachments`, a forwarded bundle's messages
+ * as `children`. Read only after the gate admitted the conversation, and only from that chat.
+ */
+export interface ChannelMessage {
+  id: string;
+  /** ISO 8601. */
+  time: string;
+  /** `self`: sent by this bot. `name` is the platform's display name when it could be resolved. */
+  sender: { id: string; name?: string; bot?: boolean; self?: boolean };
+  markdown: string;
+  attachments: InboundAttachment[];
+  /** A forwarded bundle's messages in order. Their attachments download through the outermost message. */
+  children?: ChannelMessage[];
+  /** Children left out by the read limits. */
+  omitted?: number;
+  /** Holds content that only `readMessage` returns (a page of `readMessages` does not expand bundles). */
+  nested?: boolean;
+  replyTo?: string;
+  threadId?: string;
+  /** Withdrawn or deleted on the platform; `markdown` is then a short mark. */
+  deleted?: boolean;
+}
+
+/** A page of a chat's messages, newest first. */
+export interface ChannelReadQuery {
+  /** A thread of the chat; the chat's top level otherwise, where a thread shows only its first message. */
+  threadId?: string;
+  limit: number;
+  /** From the previous page. */
+  cursor?: string;
+  /** ISO 8601 bounds for the chat's top level; a thread is read whole. */
+  since?: string;
+  until?: string;
+}
+
+export interface ChannelReadPage { messages: ChannelMessage[]; cursor?: string }
+
+/**
+ * Why a read failed, thrown as an `Error` with this under `readFailure`. `permission`: the bot lacks
+ * `scopes` (named as the platform names them); `absent`: the message or thread is not in that chat,
+ * or no longer exists.
+ */
+export interface ChannelReadFailure { reason: 'permission' | 'absent' | 'failed'; scopes?: string[] }
 
 /**
  * A press on something the core rendered. `ref` is the opaque id the core put on the control
@@ -309,11 +363,26 @@ export interface ChannelConnection {
   send(address: ChannelAddress, markdown: string, anchor?: ReplyAnchor): Promise<SentRef>;
   /** Marks the user's message as received / done (Feishu: a reaction). Best effort. */
   acknowledge(anchor: ReplyAnchor, state: 'received' | 'done' | 'failed'): Promise<void>;
+  /**
+   * Reads one message of `chatId` with its nested content expanded; fails with a `ChannelReadFailure`
+   * (`absent` when it belongs to another chat). Optional, as is `readMessages`: a platform without
+   * them gets no quotes, thread catch-up or chat-reading tools.
+   */
+  readMessage?(chatId: string, messageId: string): Promise<ChannelMessage>;
+  /** A page of `chatId`'s messages, newest first; fails with a `ChannelReadFailure`. */
+  readMessages?(chatId: string, query: ChannelReadQuery): Promise<ChannelReadPage>;
   close(): Promise<void>;
 }
 
 /** What a provider reports for the checklist; undefined fields are checks it could not make. */
-export interface ProviderHealth { activated?: boolean; missingScopes?: string[]; botName?: string; avatarUrl?: string }
+export interface ProviderHealth {
+  activated?: boolean;
+  missingScopes?: string[];
+  /** Scopes the bot works without but reads less, typically ones a tenant admin must approve; `title` says what each adds. */
+  optionalScopes?: Array<{ scope: string; granted: boolean; title?: LocalizedText }>;
+  botName?: string;
+  avatarUrl?: string;
+}
 
 /** The result of a platform's scan-to-create (or re-authorize) flow. */
 export interface ProviderRegistration {

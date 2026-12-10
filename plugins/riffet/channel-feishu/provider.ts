@@ -9,6 +9,7 @@ import { interactionCard, noticeCard, panelCard, projectPickerCard } from './car
 import { openSocket } from './connection.js';
 import { onboarding } from './onboarding.js';
 import { createFeishuApi, FeishuApiError, feishuDomain, type FeishuApi } from './openapi.js';
+import { createNames, createReader } from './read.js';
 import { closeOrphanedSurface, deliverCard, openTurnSurface, replyTarget, resumeTurnSurface, type SurfaceDeps } from './surface.js';
 
 const REACTION_RECEIVED = 'Typing';
@@ -75,6 +76,7 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
 
   const surfaces: SurfaceDeps = { api, log: ctx.log };
   const reactions = createReactions(api);
+  const reader = createReader({ api, names: createNames(api), botOpenId: bot.openId, appId: api.appId, ...(bot.name ? { botName: bot.name } : {}) });
   let closed = false;
 
   const send = async (address: ChannelAddress, card: Record<string, unknown>, anchor?: ReplyAnchor): Promise<SentRef> => ({
@@ -103,6 +105,8 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
     async acknowledge(anchor, state) {
       try { await reactions.set(anchor.messageId, state); } catch { /* a missing reaction is not worth a failure */ }
     },
+    readMessage: (chatId, messageId) => reader.readMessage(chatId, messageId),
+    readMessages: (chatId, query) => reader.readMessages(chatId, query),
     async close() {
       if (closed) return;
       closed = true;

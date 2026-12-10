@@ -733,6 +733,34 @@ export const SESSION_MESSAGE_BUDGET = {
   autonomous: 12,
 } as const;
 
+/** IM messages read back from a chat (docs/design/channels.md「读取聊天」): quotes, forwarded bundles, thread catch-up, im_history. */
+export const CHANNEL_READ_BUDGET = {
+  /** Forwarded bundles inside forwarded bundles expanded; deeper ones stay a mark. */
+  forwardDepth: 4,
+  /** Messages one expanded message keeps, nested bundles included; the rest is counted as left out. */
+  forwardMessages: 200,
+  /** Messages of the thread or shared chat caught up with one inbound message, and pages read to find them. */
+  catchUpMessages: 50,
+  catchUpPages: 4,
+  /** Messages im_history returns per call: by default and at most. */
+  pageDefault: 20,
+  pageMax: 50,
+  /** Characters of read material that go in the prompt; longer material goes in a Markdown attachment. */
+  inlineChars: 6_000,
+  /** Characters of read material kept for one inbound message or tool call; the rest is cut with a mark. */
+  materialChars: 200_000,
+  /** Images and files of quoted, forwarded or caught-up messages attached to one inbound message. */
+  materialFiles: 8,
+  /** Images im_message returns inline, and files (images included) it saves for the Agent to open. */
+  toolImages: 4,
+  toolFiles: 8,
+  /** Largest file fetched from the platform, the same as an attachment's limit; a bigger one is not downloaded. */
+  fileBytes: 24 * 1024 * 1024,
+  /** People whose display names are kept, and how long a chat's member list stays fresh. */
+  names: 2_000,
+  memberListTtlMs: 60 * 60_000,
+} as const;
+
 /** IM bot access requests of people who are not bound yet (docs/design/channels.md「承接与规则」); kept in memory only. */
 export const CHANNEL_ACCESS_BUDGET = {
   /** How long a request waits, and how long the same person is not asked again. */

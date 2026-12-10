@@ -25,8 +25,9 @@ import {
 } from './shared.js';
 import type {
   ActionReply, ChannelAddress, ChannelConnection, ChannelProvider, ImChannelProvider,
-  InboundAction, InboundMessage, ReplyAnchor,
+  InboundAction, InboundAttachment, InboundMessage, ReplyAnchor,
 } from './types.js';
+import { createChatReading, gatherMaterial, promptOf } from './reading.js';
 
 /** What a message resolves to under the rules: where it runs and who takes it. */
 type Plan =
@@ -142,6 +143,18 @@ export class ChannelService {
   connected(id: string): Promise<void> { return this.runtimes.get(id)?.settled ?? Promise.resolve(); }
   private provider(kind: string): ChannelProvider | undefined { return this.deps.providers().find(item => item.kind === kind); }
   private connectionOf(account: string): ChannelConnection | undefined { return this.runtimes.get(account)?.connection; }
+
+  /** The chat a session is bound to, on its live connection: all `im_history` / `im_message` may read. */
+  chatOf(sessionId: string): { connection: ChannelConnection; chatId: string; threadId?: string } | undefined {
+    const address = this.bindings.addressOf(sessionId);
+    const connection = address ? this.connectionOf(address.account) : undefined;
+    if (!address || !connection) return undefined;
+    const threadId = this.bindings.threadOf(sessionId);
+    return { connection, chatId: address.chatId, ...(threadId ? { threadId } : {}) };
+  }
+
+  /** The chat-reading tools of the Riffet MCP (docs/design/channels.md「读取聊天」). */
+  readonly chatReading = createChatReading(this);
 
   private providersChanged(): void {
     if (this.closed) return;
@@ -374,7 +387,7 @@ export class ChannelService {
     const parsed = parseCommand(m.text);
     const command = parsed && (!guest || GUEST_COMMANDS.has(parsed.name)) ? parsed : undefined;
     if (command) { await this.command(command, m, chat, conversation?.sessionId, connection); return; }
-    if (!m.text.trim() && !m.attachments.length) return;
+    if (!m.text.trim() && !m.attachments.length && !m.nested) return;
     void connection.acknowledge(m.anchor, 'received').catch(() => undefined);
     await this.submit(m, connection);
   }
@@ -524,16 +537,24 @@ export class ChannelService {
       const plan = this.resolve(m, chat);
       const existing = this.bindings.conversation(m.address, flat);
       let session = existing ? (() => { try { return store.getSession(existing.sessionId); } catch { return undefined; } })() : undefined;
+      // The last message the conversation admitted, read before this one becomes the anchor.
+      let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
+      const anchor = { messageId: m.anchor.messageId, ...(m.time ? { at: m.time } : {}), ...(m.threadId ? { threadId: m.threadId } : {}) };
       if (!('problem' in plan) && this.continuous(plan)) {
         const main = this.mainOf(plan.member);
         if (!session || session.archivedAt || session.id !== main?.id) {
           session = main;
-          if (main) this.bindings.bind(m.address, flat, main.id, m.anchor.messageId);
+          previous = main ? this.bindings.admittedOf(main.id) : undefined;
+          if (main) this.bindings.bind(m.address, flat, main.id, anchor);
         }
       }
       if (!session && 'problem' in plan) { await this.hold(m, chat, plan.problem, connection); return; }
-      const attachmentIds = await this.upload(m, session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined));
-      const input = { text: m.text.trim() || '请查看附件', attachmentIds, context: [] };
+      if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
+      const material = await gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length });
+      const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
+      // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
+      const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
+      const input = { text: promptOf(m.text, material, m.attachments.length > 0) || '请查看附件', attachmentIds, context: [] };
       this.anchors.set(m.messageId, m.anchor);
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
@@ -541,7 +562,7 @@ export class ChannelService {
         // Only the bound person's own private chat is private; anywhere else others read the replies or write the prompts.
         const shared = !(m.address.chatType === 'p2p' && this.identities.isBound(m.account, m.sender.id));
         const origin = { kind: 'channel' as const, channel: { kind: this.accounts.account(m.account).kind, account: m.account, chatId: m.address.chatId, ...(shared ? { audience: 'public' as const } : {}) } };
-        this.bindings.bind(m.address, flat, sessionId, m.anchor.messageId);
+        this.bindings.bind(m.address, flat, sessionId, anchor);
         created = sessionId;
         let run: Run;
         if (plan.kind === 'member' && plan.workspace) {
@@ -562,7 +583,7 @@ export class ChannelService {
         dispatch.kick();
         this.turnTracker.track(run);
       } else {
-        this.bindings.setAnchor(session.id, m.anchor.messageId);
+        this.bindings.setAnchor(session.id, m.address.chatId, anchor);
         const found = store.findRunByCommand(session.id, m.messageId);
         const run = found ? store.acceptNativeRun(session.id, m.messageId, input, found.native!.config) : (() => {
           sessionCommands.admit(session!);
@@ -598,15 +619,20 @@ export class ChannelService {
   }
 
   /** Attachments go to the project the conversation runs in; without one yet (a fresh task workspace) they are kept on their own. */
-  private async upload(m: InboundMessage, projectId: string | undefined): Promise<string[]> {
-    if (!m.attachments.length) return [];
-    if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
+  private async upload(attachments: InboundAttachment[], projectId: string | undefined, skipFailures = false): Promise<string[]> {
+    if (!attachments.length) return [];
     const project = projectId ? this.deps.store.getProject(projectId) : undefined;
     const ids: string[] = [];
-    for (const attachment of m.attachments) {
-      const file = await attachment.download();
-      if (file.data.byteLength > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'An attachment is larger than 24 MB');
-      ids.push((await this.deps.workspace.upload(project, { name: file.name, mimeType: file.mimeType, dataBase64: file.data.toString('base64') })).id);
+    for (const attachment of attachments) {
+      try {
+        let file;
+        try { file = await attachment.download(); }
+        catch (error) { throw new AppError('ATTACHMENT_UNAVAILABLE', `An attachment could not be downloaded: ${errorMessage(error)}`); }
+        if (file.data.byteLength > MAX_ATTACHMENT_BYTES) throw new AppError('ATTACHMENT_TOO_LARGE', 'An attachment is larger than 24 MB');
+        ids.push((await this.deps.workspace.upload(project, { name: file.name, mimeType: file.mimeType, dataBase64: file.data.toString('base64') })).id);
+      } catch (error) {
+        if (!skipFailures) throw error;
+      }
     }
     return ids;
   }

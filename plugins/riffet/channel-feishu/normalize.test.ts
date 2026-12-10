@@ -4,7 +4,8 @@ import { normalizeCardAction, toCallbackResponse } from './actions.js';
 import { normalizeMessageEvent, type NormalizeDeps } from './connection.js';
 import { callbackValue, formSubmitName, formatTokens, turnCard } from './cards.js';
 import { CotRun, type CotEvent } from './cot.js';
-import type { FeishuApi } from './openapi.js';
+import { FeishuApiError, type FeishuApi } from './openapi.js';
+import { createNames, createReader } from './read.js';
 import { openTurnSurface } from './surface.js';
 
 const deps: NormalizeDeps = { account: 'acc', botOpenId: 'ou_bot', download: async () => ({ data: Buffer.from('x'), mimeType: 'image/png' }) };
@@ -58,6 +59,110 @@ describe('feishu message events', () => {
     expect(await image.attachments[0]!.download()).toMatchObject({ mimeType: 'image/png', name: expect.stringMatching(/\.png$/) });
     const file = normalizeMessageEvent(event({ message_type: 'file', content: JSON.stringify({ file_key: 'f1', file_name: 'a.pdf' }), mentions: [] }), deps)!;
     expect(file.attachments[0]).toMatchObject({ kind: 'file', name: 'a.pdf' });
+  });
+});
+
+describe('feishu message bodies', () => {
+  it('keeps rich text styles and links, quotes inside a thread only when they name another message, and passes bundles and cards on as nested', () => {
+    const post = normalizeMessageEvent(event({ message_type: 'post', mentions: [], content: JSON.stringify({ title: 'T', content: [[
+      { tag: 'text', text: 'bold', style: ['bold'] }, { tag: 'text', text: ' and ' }, { tag: 'a', text: 'link', href: 'https://x.test' },
+    ], [{ tag: 'code_block', language: 'TS', text: 'a()' }]] }) }), deps)!;
+    expect(post.text).toBe('**T**\n**bold** and [link](https://x.test)\n\n```ts\na()\n```');
+
+    expect(normalizeMessageEvent(event({ root_id: 'om_r', parent_id: 'om_r' }), deps)!.replyTo).toBe('om_r');
+    expect(normalizeMessageEvent(event({ root_id: 'om_r', parent_id: 'om_r', thread_id: 'omt_1' }), deps)!.replyTo).toBeUndefined();
+    expect(normalizeMessageEvent(event({ root_id: 'om_r', parent_id: 'om_p', thread_id: 'omt_1' }), deps)!).toMatchObject({ replyTo: 'om_p', threadId: 'omt_1' });
+
+    const bundle = normalizeMessageEvent(event({ message_type: 'merge_forward', mentions: [], content: JSON.stringify({ content: 'Merged and Forwarded Message' }) }), deps)!;
+    expect(bundle).toMatchObject({ nested: true, text: '' });
+    expect(normalizeMessageEvent(event({ message_type: 'audio', mentions: [], content: JSON.stringify({ file_key: 'f', duration: 3200 }) }), deps)!.text).toBe('[语音 3 秒]');
+  });
+});
+
+describe('feishu reading a chat back', () => {
+  const at = (ms: number) => String(Date.parse('2026-12-01T00:00:00Z') + ms);
+  const item = (id: string, extra: Record<string, unknown>) => ({
+    message_id: id, chat_id: 'oc_1', create_time: at(0), msg_type: 'text', sender: { id: 'ou_a', id_type: 'open_id', sender_type: 'user' }, body: { content: JSON.stringify({ text: id }) }, ...extra,
+  });
+  function readerWith(answer: (path: string, query: Record<string, string | undefined>) => Record<string, unknown>) {
+    const downloads: string[] = [];
+    const api = {
+      appId: 'cli_test',
+      call: async (_method: string, path: string, opts?: { query?: Record<string, string | undefined> }) => answer(path, opts?.query ?? {}),
+      downloadResource: async (messageId: string, key: string) => { downloads.push(`${messageId}/${key}`); return { data: Buffer.from('x'), mimeType: 'image/png' }; },
+    } as unknown as FeishuApi;
+    return { reader: createReader({ api, names: createNames(api), botOpenId: 'ou_bot', appId: 'cli_test', botName: 'Akii' }), downloads };
+  }
+
+  it('rebuilds a forwarded bundle from the flat list, nested bundles included, and downloads its files through the outermost message', async () => {
+    // As the platform answers `GET /messages/{id}` for a bundle: flattened, linked by upper_message_id, from another chat.
+    const { reader, downloads } = readerWith(path => {
+      expect(path).toBe('/open-apis/im/v1/messages/om_f');
+      return { items: [
+        item('om_f', { msg_type: 'merge_forward', body: { content: 'Merged and Forwarded Message' } }),
+        item('om_1', { chat_id: 'oc_elsewhere', upper_message_id: 'om_f', msg_type: 'post', body: { content: JSON.stringify({ title: '', content: [[{ tag: 'text', text: 'see' }], [{ tag: 'img', image_key: 'img_1' }]] }) } }),
+        item('om_2', { chat_id: 'oc_elsewhere', upper_message_id: 'om_f', msg_type: 'merge_forward', body: { content: 'Merged and Forwarded Message' } }),
+        item('om_3', { chat_id: 'oc_deeper', upper_message_id: 'om_2', mentions: [{ key: '@_user_1', id: 'ou_bot', name: 'Akii' }], body: { content: JSON.stringify({ text: '@_user_1 inner' }) } }),
+      ] };
+    });
+    const message = await reader.readMessage('oc_1', 'om_f');
+    expect(message.children?.map(child => child.id)).toEqual(['om_1', 'om_2']);
+    expect(message.children?.[1]?.children?.[0]?.markdown).toBe('@Akii inner');
+    expect(message.nested).toBeUndefined();
+    expect(message.children?.[0]?.markdown).toBe('see\n[图片]');
+    await message.children![0]!.attachments[0]!.download();
+    expect(downloads).toEqual(['om_f/img_1']);
+  });
+
+  it('reads a card as sent and refuses a message or thread of another chat', async () => {
+    const card = { header: { title: { tag: 'plain_text', content: 'Daily' } }, body: { elements: [
+      { tag: 'markdown', content: '<at id=ou_x></at> **check** <font color="red">now</font>' },
+      { tag: 'input', placeholder: { content: 'not this' } }, { tag: 'hr' },
+    ] } };
+    const { reader } = readerWith((path, query) => {
+      if (path === '/open-apis/im/v1/messages/om_card') {
+        expect(query.card_msg_content_type).toBe('user_card_content');
+        return { items: [item('om_card', { msg_type: 'interactive', sender: { id: 'cli_other', id_type: 'app_id', sender_type: 'app' }, mentions: [{ key: 'ou_x', id: 'ou_x', name: 'Xu' }], body: { content: JSON.stringify(card) } })] };
+      }
+      if (path === '/open-apis/im/v1/messages/om_away') return { items: [item('om_away', { chat_id: 'oc_2' })] };
+      return { items: [item('om_t', { chat_id: 'oc_2', thread_id: 'omt_9' })] };
+    });
+    const read = await reader.readMessage('oc_1', 'om_card');
+    expect(read).toMatchObject({ markdown: '**Daily**\n@Xu **check** now\n---', sender: { bot: true } });
+    // Adjacent bold spans stay apart, a tag with a name inside closes, and a name with `$&` stays as written.
+    const { reader: other } = readerWith(() => ({ items: [item('om_b', { msg_type: 'interactive', mentions: [{ key: 'ou_y', id: 'ou_y', name: 'A$&B' }], body: { content: JSON.stringify({ body: { elements: [
+      { tag: 'markdown', content: '**A** **B**\n**C**' }, { tag: 'markdown', content: '<at id=ou_y>名字</at> hi' },
+    ] } }) } })] }));
+    expect((await other.readMessage('oc_1', 'om_b')).markdown).toBe('**A** **B**\n**C**\n@A$&B hi');
+    await expect(reader.readMessage('oc_1', 'om_away')).rejects.toMatchObject({ readFailure: { reason: 'absent' } });
+    await expect(reader.readMessages('oc_1', { threadId: 'omt_9', limit: 10 })).rejects.toMatchObject({ readFailure: { reason: 'absent' } });
+  });
+
+  it('reads a version 1 card forwarded inside a bundle: long fields on their own lines, short ones side by side, card bold made standard', async () => {
+    // Shape of a ticket bot's card as the platform returned it (2026-12-10), with its text replaced.
+    const card = { config: {}, header: { template: 'grey', title: { content: '操作失败', tag: 'plain_text' } }, elements: [
+      { tag: 'div', fields: [
+        { is_short: false, text: { tag: 'lark_md', content: '** 🌍️ 区域: ** cn' } },
+        { is_short: true, text: { tag: 'lark_md', content: '**A:** 1' } },
+        { is_short: true, text: { tag: 'lark_md', content: '**B:** 2' } },
+        { is_short: false, text: { tag: 'lark_md', content: '[详情](https://tickets.example.test/1)' } },
+      ] },
+      { tag: 'div', text: { tag: 'lark_md', content: '** ** 卡片已经失效 ** **' } },
+      { tag: 'hr' },
+      { tag: 'note', elements: [{ tag: 'lark_md', content: ' ⏱ 操作时间: 2026-12-09T20:19:06+08:00' }] },
+    ] };
+    const { reader } = readerWith(() => ({ items: [
+      item('om_f', { msg_type: 'merge_forward', body: { content: 'Merged and Forwarded Message' } }),
+      item('om_c', { chat_id: 'oc_elsewhere', upper_message_id: 'om_f', msg_type: 'interactive', sender: { id: 'cli_ticket', id_type: 'app_id', sender_type: 'app' }, body: { content: JSON.stringify(card) } }),
+    ] }));
+    const [child] = (await reader.readMessage('oc_1', 'om_f')).children!;
+    expect(child).toMatchObject({ sender: { id: 'cli_ticket', bot: true } });
+    expect(child!.markdown).toBe('**操作失败**\n**🌍️ 区域:** cn\n**A:** 1　**B:** 2\n[详情](https://tickets.example.test/1)\n卡片已经失效\n---\n⏱ 操作时间: 2026-12-09T20:19:06+08:00');
+  });
+
+  it('names a missing permission by the scopes the platform lists', async () => {
+    const { reader } = readerWith(() => { throw new FeishuApiError(400, 99991672, 'read-messages', 'Access denied. One of the following scopes is required: [im:message.group_msg, im:message:readonly].'); });
+    await expect(reader.readMessages('oc_1', { limit: 5 })).rejects.toMatchObject({ readFailure: { reason: 'permission', scopes: ['im:message.group_msg', 'im:message:readonly'] } });
   });
 });
 

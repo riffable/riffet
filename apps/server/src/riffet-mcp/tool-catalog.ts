@@ -7,6 +7,7 @@ import { deviceAppearanceTool } from './device-appearance.js';
 import { workbenchAppearanceTools } from './workbench-appearance.js';
 import { AGENT_MEMBER_TOOL } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL } from './session-tools.js';
+import { IM_TOOLS } from './im-tools.js';
 import { REMOTE_TOOL_NAMES } from './remote.js';
 
 /*
@@ -261,7 +262,7 @@ export const DEVICE_TOOLS: readonly DeviceTool[] = [
   },
 ];
 
-export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
+export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...IM_TOOLS, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
 
 /** `remote_*` as Extensions shows them; a conversation gets them per granted server (`remote.ts#buildRemoteTools`). */
 export const REMOTE_CATALOG: readonly ToolDefinition[] = [

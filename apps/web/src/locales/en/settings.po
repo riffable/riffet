@@ -3041,6 +3041,10 @@ msgstr "Editable"
 msgid "可覆盖来源凭据；已存 Key 留空保留，清除后使用来源凭据"
 msgstr "Overrides the source credentials. Leave the saved key blank to keep it; clear it to use the source credentials."
 
+#: src/app/settings/channels/BotDetail.tsx
+msgid "可选权限"
+msgstr "Optional permissions"
+
 #: src/app/settings/StorageSection.tsx
 msgid "可释放"
 msgstr "Reclaimable"

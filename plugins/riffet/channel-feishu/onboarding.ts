@@ -6,7 +6,13 @@ import * as Lark from '@larksuiteoapi/node-sdk';
 import type { ChannelAccount, ImChannelProvider, ProviderHealth, ProviderRegistration } from '@riffet/plugin-api';
 import { createFeishuApi, FeishuApiError, feishuDomain } from './openapi.js';
 
-/** What the provider calls, by the names in the platform's scan-to-create default template. */
+/**
+ * Reading messages back (quotes, forwarded bundles, threads, im_history) and the names of a chat's
+ * members. Not in the platform's scan-to-create template, so asked for on top of it.
+ */
+const READ_SCOPES = ['im:message:readonly', 'im:chat.members:read'];
+
+/** What the provider calls. None needs a tenant admin's review. */
 export const REQUIRED_SCOPES = [
   'im:message:send_as_bot',
   'im:message:update',
@@ -14,6 +20,15 @@ export const REQUIRED_SCOPES = [
   'im:message.group_at_msg:readonly',
   'im:resource',
   'im:message.reactions:write_only',
+  ...READ_SCOPES,
+];
+
+/**
+ * Scopes the bot works without but reads less: a group's messages that do not mention the bot is
+ * sensitive, so a tenant admin reviews it. The settings page lists it; scan-to-create does not ask.
+ */
+export const OPTIONAL_SCOPES = [
+  { scope: 'im:message.group_msg', title: { 'zh-Hans': '读取群里没有 @ 机器人的消息', en: 'Read group messages that do not mention the bot' } },
 ];
 
 const APP_NAME = 'Riffet';
@@ -39,6 +54,8 @@ const register: NonNullable<ImChannelProvider['register']> = async ({ externalId
     signal,
     ...(targetAppId ? { appId: targetAppId } : {}),
     appPreset: { name: APP_NAME, desc: APP_DESC, ...(avatar ? { avatar } : {}) },
+    // Additive; re-authorizing an existing bot shows the scopes it still lacks.
+    addons: { scopes: { tenant: READ_SCOPES } },
     onQRCodeReady: ({ url, expireIn }) => ready(url, expireIn),
   });
   const domain = result.user_info?.tenant_brand === 'lark' ? 'lark' : 'feishu';
@@ -68,8 +85,9 @@ const health: NonNullable<ImChannelProvider['health']> = async (account: Channel
     const list = Array.isArray(scopes.value.scopes) ? scopes.value.scopes as Array<{ scope_name?: string; grant_status?: number }> : [];
     const granted = new Set(list.filter(item => item.grant_status === 1).map(item => item.scope_name));
     out.missingScopes = REQUIRED_SCOPES.filter(name => !granted.has(name));
+    out.optionalScopes = OPTIONAL_SCOPES.map(item => ({ ...item, granted: granted.has(item.scope) }));
   } else if (scopes.reason instanceof FeishuApiError && scopes.reason.code === NOT_INSTALLED) notInstalled = true;
-  if (notInstalled) { out.activated = false; delete out.missingScopes; }
+  if (notInstalled) { out.activated = false; delete out.missingScopes; delete out.optionalScopes; }
   return out;
 };
 

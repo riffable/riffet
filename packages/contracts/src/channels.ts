@@ -168,6 +168,10 @@ export interface ChannelHealth {
   missingScopes?: string[];
   /** Opens the console page that requests `missingScopes`. */
   grantUrl?: string;
+  /** Scopes the bot works without but reads less (often reviewed by a tenant admin); never counted as pending. */
+  optionalScopes?: Array<{ scope: string; granted: boolean; title?: LocalizedText }>;
+  /** Opens the console page that requests the optional scopes not granted yet. */
+  optionalGrantUrl?: string;
   /** Set once any message reached the bot. */
   lastEventAt?: string;
   /** Manual setup only: whether the platform console still needs a post-connect step (described by `provider.hints.manualSetupStep`). */

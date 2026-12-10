@@ -55,6 +55,7 @@ verify:
 - 环境与依赖问题：`riffet doctor --json` 逐项列出 Node、tmux、各 CLI、端口和数据目录。
 - 数据库疑似损坏：服务启动一分钟后在 worker 里对 `workbench.db`、`journal.db` 各跑一次只读 `quick_check`（`storage/integrity.ts`），失败只写一条 `[riffet] <库>.db failed its integrity check` 错误日志，不删不改；`riffet doctor` 的 Storage 一节另做跨库一致性（缺失的大块数据、孤儿块、没有会话的日志、derived 超前于日志）。恢复用 `riffet restore --backup <dir> --state-dir <空目录>`。
 - 跨会话搜索两个字符的词（如「部署」）漏掉很久以前的消息：不足 3 个字符或含通配符的查询用不上 trigram 索引，按 `message_index_at` 索引从新到旧读，最多读 `MESSAGE_SEARCH_BUDGET.scanRows` 条（`store.ts#searchIndexedMessages`），索引超过这个行数时更早的消息搜不到，接口不告诉调用方结果被截断；按会话搜索不受限。
+- Riffet MCP 工具结果里 Agent 读到的只有一个计数或 id、没有正文：Claude Code 在结果带 `structuredContent` 时只把它交给模型，`content` 里的文字和图片被忽略。要模型读正文的工具不带 `structuredContent`（`channels/reading.ts#createChatReading`），或让两者内容一致（`riffet-mcp/tool-catalog.ts#textResult`）。
 - 越层导入：`node scripts/check-layers.mjs --list` 按模块对列出每个越层导入及所在文件。
 - 被调用会话（`origin.kind === 'call'`）不生成标题或标题里混入 `[Riffet 调用]` 导语：`agent-calls/service.ts` 传入占位 `title` 时须经 `orchestration.start` 显式标为 `titleSource: 'prompt'`（避免 `clientTitleSource` 误标成 `'user'`），且 `Store.firstUserMessage` 对 `call` 会话优先读取 `agent_call_turns.prompt`；旧库由 `store/maintenance.ts#repairAgentCallTitles` 启动时恢复。
 - 被调用会话进入 `waiting` 时的收件箱提醒：由 `agent-calls/delivery.ts#DeliveryCoordinator` 以幂等键 `call-waiting:<calleeId>` 写往 `callee.id`（`kind: 'waiting'`，`senderName` 保留调用方名称），跳过 `app.ts#stopNoticePush` 以免与 `PushService.sendWaiting` 重复推送，并在 `callee` 离开 `waiting`、调用结束或服务重启对账时由 `reconcileWaitingNotices` 自动撤回。

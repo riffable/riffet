@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createPairingCode } from '../pairing.js';
 import { projectTurn } from './projector.js';
-import type { AccessRequestView, ChannelConnection, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
+import type { AccessRequestView, ChannelConnection, ChannelMessage, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -18,6 +18,9 @@ function fakeProvider() {
   const panels: PanelView[] = [];
   let context!: ChannelContext;
   const registrations: ProviderRegistration[] = [];
+  /** The platform's messages by id, each in one chat; pages of threads by thread id, newest first. */
+  const chat = { messages: new Map<string, ChannelMessage & { chatId: string }>(), threads: new Map<string, string[]>(), reads: [] as string[] };
+  const absent = () => Object.assign(new Error('absent'), { readFailure: { reason: 'absent' } });
   const connection: ChannelConnection = {
     openTurn: async () => ({ update: () => undefined, finish: async () => undefined, state: () => ({ kind: 'feishu', data: {} }) }),
     resumeTurn: async () => undefined,
@@ -28,6 +31,18 @@ function fakeProvider() {
     updatePanel: async (_sent, view) => { panels.push(view); },
     send: async (_address, text) => { sent.push(text); return { messageId: 's' }; },
     acknowledge: async () => undefined,
+    readMessage: async (chatId, id) => {
+      chat.reads.push(`${chatId}/${id}`);
+      const found = chat.messages.get(id);
+      if (!found || found.chatId !== chatId) throw absent();
+      return found;
+    },
+    readMessages: async (chatId, query) => {
+      chat.reads.push(`${chatId}/${query.threadId ?? '*'}`);
+      const ids = chat.threads.get(query.threadId ?? '') ?? [];
+      if (ids.some(id => chat.messages.get(id)?.chatId !== chatId)) throw absent();
+      return { messages: ids.map(id => chat.messages.get(id)!) };
+    },
     close: async () => undefined,
   };
   const provider: ChannelProvider = { kind: 'riffet.channel-feishu/feishu', title: { 'zh-Hans': '飞书', en: 'Feishu' }, capabilities: { edit: true, actions: 'buttons', threads: true }, connect: async (_account, ctx) => { context = ctx; return connection; },
@@ -38,7 +53,7 @@ function fakeProvider() {
     account: '', messageId, address: { account: '', chatId: 'oc_1', chatType, threadKey: messageId }, sender: { id: sender }, text, attachments: [],
     mentionsBot: true, inThread: false, anchor: { messageId, inThread: false },
   });
-  return { provider, registrations, sent, pickers, cards, panels, context: () => context, message };
+  return { provider, registrations, sent, pickers, cards, panels, chat, context: () => context, message };
 }
 
 async function boot() {
@@ -421,6 +436,64 @@ describe('channel core', () => {
     store.acceptNativeRun(session.id, 'web-cmd-1', { text: 'private follow-up from web', attachmentIds: [], context: [] }, { model: session.model, mode: session.mode, approval: session.approval });
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(openedTurns).toHaveLength(2);
+  });
+
+  it('brings a quote and the unseen thread messages along, and reads back nothing outside the bound chat', async () => {
+    const { channels, store, inbound, bind, message, useProject, chat } = await boot();
+    await bind();
+    await useProject();
+    // Sent in this order, a second apart.
+    const order = ['q1', 'h1', 'b1', 'm1', 'h2', 'm2', 'x1', 'v1'];
+    const at = (id: string) => new Date(Date.parse('2026-12-01T00:00:00Z') + order.indexOf(id) * 1000).toISOString();
+    const put = (id: string, text: string, chatId = 'oc_1', sender: ChannelMessage['sender'] = { id: 'ou_someone', name: 'Someone' }) =>
+      chat.messages.set(id, { id, chatId, time: at(id), sender, markdown: text, attachments: [] });
+    put('q1', 'the quoted words');
+    put('h1', 'said before the bot was asked');
+    put('b1', 'the bot itself', 'oc_1', { id: 'ou_bot', self: true });
+    put('h2', 'said between two turns');
+    put('x1', 'another chat', 'oc_2');
+    const inThread = (id: string, text: string, extra: Partial<InboundMessage> = {}): InboundMessage => ({
+      ...message(id, text), address: { account: '', chatId: 'oc_1', chatType: 'p2p', threadKey: 'root' }, threadId: 't1', inThread: true, time: at(id), ...extra,
+    });
+
+    chat.threads.set('t1', ['m1', 'b1', 'h1']);
+    put('m1', 'look at this');
+    inbound(inThread('m1', 'look at this', { replyTo: 'q1' }));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1), { timeout: 5_000 });
+    const session = store.listSessions()[0]!;
+    const first = store.listRuns(session.id)[0]!.prompt;
+    expect(first).toContain('the quoted words');
+    expect(first).toContain('said before the bot was asked');
+    expect(first).not.toContain('the bot itself');
+
+    // The next turn gets only what came after the message the conversation last took in, by its time even
+    // when that message is not in the page read (it was in another thread or chat).
+    chat.threads.set('t1', ['m2', 'h2', 'b1', 'h1']);
+    put('m2', 'and now');
+    inbound(inThread('m2', 'and now'));
+    await vi.waitFor(() => expect(store.listRuns(session.id)).toHaveLength(2));
+    const second = store.listRuns(session.id)[1]!.prompt;
+    expect(second).toContain('said between two turns');
+    expect(second).not.toContain('said before the bot was asked');
+
+    // The tools read the bound chat and no other, whatever id they are given.
+    expect(channels.chatReading.allowed(session)).toBe(true);
+    expect(channels.chatReading.allowed({ ...session, id: 'not-bound' })).toBe(false);
+    await expect(channels.chatReading.call(session, 'im_message', { message: 'x1' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    chat.threads.set('t2', ['x1']);
+    await expect(channels.chatReading.call(session, 'im_history', { thread: 't2' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const read = await channels.chatReading.call(session, 'im_message', { message: 'h2' });
+    expect(read.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('said between two turns') });
+    // Claude Code gives the model only `structuredContent` when a result has one; the transcript must be all there is.
+    expect(read.structuredContent).toBeUndefined();
+    expect((await channels.chatReading.call(session, 'im_history', {})).structuredContent).toBeUndefined();
+    // A video in a message is saved for the Agent to open; the result names where.
+    const video = { kind: 'file' as const, name: 'clip.mp4', download: async () => ({ data: Buffer.from('mp4'), mimeType: 'video/mp4', name: 'clip.mp4' }) };
+    chat.messages.set('v1', { ...chat.messages.get('h2')!, id: 'v1', markdown: '[视频 clip.mp4]', attachments: [video] });
+    const withVideo = await channels.chatReading.call(session, 'im_message', { message: 'v1' });
+    const path = /（附件：(\S+clip\.mp4)）/.exec((withVideo.content[0] as { text: string }).text)?.[1];
+    expect(path && (await readFile(path, 'utf8'))).toBe('mp4');
+    expect(chat.reads.every(entry => entry.startsWith('oc_1/'))).toBe(true);
   });
 
   it('collects private-chat bind candidates only while unbound, confirms once without replaying, and ignores strangers once bound', async () => {
