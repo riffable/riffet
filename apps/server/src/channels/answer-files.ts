@@ -7,16 +7,27 @@
  * store and harness attachment caches, which hold other conversations' uploads, do not.
  */
 import path from 'node:path';
+import sharp from 'sharp';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import { CHANNEL_SEND_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { ProjectRef } from '../workspace/scope.js';
 import { readFileBounded, type WorkspaceService } from '../workspace/index.js';
+import { resizeImageForDisplay } from '../previews/image-resize.js';
 import type { TurnFile } from './types.js';
 
 /** Image types the platforms take; SVG and AVIF stay as written. */
 const SENDABLE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff', 'image/x-icon', 'image/heic']);
+
+/** Width and height as shown: EXIF orientations 5–8 turn the image a quarter. */
+async function dimensions(data: Buffer): Promise<{ width?: number; height?: number }> {
+  try {
+    const { width, height, orientation } = await sharp(data).metadata();
+    if (!width || !height) return {};
+    return orientation && orientation >= 5 ? { width: height, height: width } : { width, height };
+  } catch { return {}; }
+}
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -66,9 +77,12 @@ export async function answerFiles(answer: string, project: ProjectRef, workspace
     try {
       if (target.kind === 'image') {
         if (images >= CHANNEL_SEND_BUDGET.images) continue;
-        const { data, mimeType } = await workspace.readPreviewImage(project, target.path, { generatedImageHomes, storedAttachments: false });
-        if (!SENDABLE_IMAGES.has(mimeType) || data.length > CHANNEL_SEND_BUDGET.imageBytes) continue;
-        files.push({ kind: 'image', ref: target.ref, name: path.basename(target.path), mimeType, size: data.length, read: async () => data });
+        const { data: original, mimeType } = await workspace.readPreviewImage(project, target.path, { generatedImageHomes, storedAttachments: false });
+        if (!SENDABLE_IMAGES.has(mimeType)) continue;
+        const data = await resizeImageForDisplay(original, mimeType, CHANNEL_SEND_BUDGET.imageEdgePx);
+        if (data.length > CHANNEL_SEND_BUDGET.imageBytes) continue;
+        const pixels = await dimensions(data);
+        files.push({ kind: 'image', ref: target.ref, name: path.basename(target.path), mimeType, size: data.length, ...pixels, read: async () => data });
         images += 1;
       } else {
         if (others >= CHANNEL_SEND_BUDGET.files) continue;

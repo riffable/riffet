@@ -291,7 +291,7 @@ describe('feishu COT protocol and card footer', () => {
 
   it('shows uploaded answer images in the card and sends linked files after it in the thread', async () => {
     const { api, sent } = fakeApi();
-    const file = (kind: 'image' | 'file', ref: string, name: string) => ({ kind, ref, name, mimeType: 'application/octet-stream', size: 1, read: async () => Buffer.from('x') });
+    const file = (kind: 'image' | 'file', ref: string, name: string) => ({ kind, ref, name, mimeType: 'application/octet-stream', size: 1, width: 192, height: 192, read: async () => Buffer.from('x') });
     const view: TurnView = {
       sessionId: 's1', runId: 'r1', title: 'hi', status: 'running', source: 'channel', steps: [], answer: '',
       card: { header: true, process: false, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
@@ -304,7 +304,9 @@ describe('feishu COT protocol and card footer', () => {
       files: [file('image', 'out/chart.png', 'chart.png'), file('image', 'bad.png', 'bad.png'), file('file', 'out/report.pdf', 'report.pdf')],
     });
     const card = JSON.stringify(sent.find(item => item.kind === 'patch')!.content);
-    expect(card).toContain('![趋势](img_chart.png)');
+    // An image in running text is cut out into its own element at its pixel size; one in a table cell stays inline.
+    expect(card).toContain('{"tag":"img","img_key":"img_chart.png","alt":{"tag":"plain_text","content":"趋势"},"preview":true,"scale_type":"crop_center","size":"large"}');
+    expect(card).toContain('![表里](img_chart.png)');
     expect(card).not.toContain('bad.png');
     expect(card).toContain('报告见 季度报告，');
     expect(card).toContain('[main.ts](src/main.ts#L3)');

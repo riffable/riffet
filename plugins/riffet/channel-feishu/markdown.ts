@@ -6,13 +6,16 @@
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import remarkCjkFriendly from 'remark-cjk-friendly';
 import type { Code, List, Root, RootContent, Table } from 'mdast';
 
 export type CardElement = Record<string, unknown>;
 /** `native`: real table elements; `code`: tables as code blocks (after a table-limit error). */
 export type TableMode = 'native' | 'code';
-/** Local files of the answer the platform holds now: image targets by uploaded `image_key`, and links to files sent after the card. */
-export interface AnswerMedia { images: ReadonlyMap<string, string>; files: ReadonlySet<string> }
+/** An uploaded image: its `image_key` and pixel size, when known. */
+export interface AnswerImage { key: string; width?: number; height?: number }
+/** Local files of the answer the platform holds now: image targets by Markdown target, and links to files sent after the card. */
+export interface AnswerMedia { images: ReadonlyMap<string, AnswerImage>; files: ReadonlySet<string> }
 export interface RenderOptions { tables?: TableMode; single?: boolean; media?: AnswerMedia }
 
 const MAX_TABLE_COLUMNS = 10;
@@ -20,6 +23,8 @@ const MAX_TABLE_PAGE = 100;
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const parse = (source: string): Root => parser.parse(source);
+/** Bold as a Chinese reader means it: CommonMark leaves `**负担。**后面` unclosed, the Web does not. */
+const readingParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly);
 
 interface Positioned { position?: { start: { offset?: number }; end: { offset?: number } }; children?: unknown[] }
 const startOf = (node: Positioned): number | undefined => node.position?.start.offset;
@@ -40,8 +45,11 @@ function collectEdits(source: string, nodes: unknown[] | undefined, edits: Edit[
     const end = endOf(node);
     if (start === undefined || end === undefined) continue;
     const uploaded = node.type === 'image' && node.url ? media?.images.get(node.url) : undefined;
+    const bold = node.type === 'strong' ? hoistPunctuation(source.slice(start, end), node) : undefined;
     if (uploaded) {
-      edits.push({ start, end, text: `![${label(node.alt ?? '') || '图片'}](${uploaded})` });
+      edits.push({ start, end, text: `![${label(node.alt ?? '') || '图片'}](${uploaded.key})` });
+    } else if (bold) {
+      edits.push({ start, end, text: bold });
     } else if (node.type === 'link' && node.url && media?.files.has(node.url)) {
       // The file follows the card as its own message; its local path would be a dead link here.
       edits.push({ start, end, text: linkText(source, node, media).trim() || label(node.url.split('/').pop() ?? '') });
@@ -58,6 +66,23 @@ function collectEdits(source: string, nodes: unknown[] | undefined, edits: Edit[
       collectEdits(source, node.children, edits, media);
     }
   }
+}
+
+const OPENING_MARKS = '「『（《【“‘';
+const CLOSING_MARKS = '，。！？；：、）」』》】”’…';
+const MARKED_BOLD = new RegExp(`^(\\*\\*|__)([${OPENING_MARKS}]*)([\\s\\S]*?)([${CLOSING_MARKS}]*)\\1$`);
+const BOLD_AT_MARK = new RegExp(`[${CLOSING_MARKS}](?:\\*\\*|__)|(?:\\*\\*|__)[${OPENING_MARKS}]`);
+
+/**
+ * `**负担。**` with Chinese punctuation just inside the marks is not bold to the card renderer (the
+ * closing `**` follows punctuation and precedes a letter), so the punctuation moves outside: `**负担**。`.
+ * Only for plain bold text; one holding a link or an image is left alone.
+ */
+function hoistPunctuation(raw: string, node: Positioned): string | undefined {
+  if (descendantsOfType(node, 'link').length || descendantsOfType(node, 'image').length) return undefined;
+  const match = MARKED_BOLD.exec(raw);
+  if (!match || (!match[2] && !match[4]) || !match[3]!.trim()) return undefined;
+  return `${match[2]}**${match[3]}**${match[4]}`;
 }
 
 /** A link's text with the same edits applied inside it (an image in the label is one too). */
@@ -84,9 +109,9 @@ function applyEdits(source: string, start: number, end: number, edits: Edit[]): 
 
 /** Images dropped or turned into links, link titles removed: the part that needs the tree, done once up front. */
 function cleanInline(source: string, media?: AnswerMedia): string {
-  if (!/!\[|\]\([^)\n]*\s["'(]/.test(source) && !(media?.files.size && source.includes(']('))) return source;
+  if (!/!\[|\]\([^)\n]*\s["'(]/.test(source) && !BOLD_AT_MARK.test(source) && !(media?.files.size && source.includes(']('))) return source;
   const edits: Edit[] = [];
-  collectEdits(source, parse(source).children, edits, media);
+  collectEdits(source, readingParser.parse(source).children, edits, media);
   return edits.length ? applyEdits(source, 0, source.length, edits) : source;
 }
 
@@ -158,14 +183,40 @@ type Piece =
   | { type: 'element'; element: CardElement }
   | { type: 'code'; text: string };
 
-function pieces(source: string, tables: TableMode): Piece[] {
+/**
+ * An uploaded image as its own element, sized from its pixels. Card JSON 2.0 takes only preset
+ * sizes (a custom `"Wpx Hpx"` is dropped, `stretch` refused) and an image without one spans the
+ * card, so: a tall image shows its top in a `large` square (the click opens it whole), a small
+ * squarish one keeps to `medium` or `large`, and the rest spans the card at its own proportions.
+ */
+function imageElement(image: AnswerImage, alt: string): CardElement {
+  const base = { tag: 'img', img_key: image.key, alt: { tag: 'plain_text', content: alt }, preview: true };
+  const { width, height } = image;
+  if (!width || !height) return { ...base, scale_type: 'fit_horizontal' };
+  const ratio = height / width;
+  if (ratio > 1.2) return { ...base, scale_type: 'crop_top', size: 'large' };
+  if (Math.max(width, height) <= 320 && ratio >= 0.8) return { ...base, scale_type: 'crop_center', size: Math.max(width, height) < 120 ? 'medium' : 'large' };
+  return { ...base, scale_type: 'fit_horizontal' };
+}
+
+function pieces(source: string, tables: TableMode, images: ReadonlyMap<string, AnswerImage> = new Map()): Piece[] {
   const out: Piece[] = [];
   const slice = (node: Positioned): string => source.slice(startOf(node) ?? 0, endOf(node) ?? 0);
   const text = (value: string, list: boolean): void => { if (value.trim()) out.push({ type: 'text', text: value.trim(), list }); };
   const code = (node: Code): void => { if (node.value.trim()) out.push({ type: 'code', text: fence(node.value, node.lang) }); };
 
   for (const node of parse(source).children) {
-    if (node.type === 'code') code(node);
+    const shown = node.type === 'paragraph' ? node.children.filter(child => child.type === 'image' && images.has(child.url)) : [];
+    if (shown.length) {
+      // A paragraph holding uploaded images is cut around them; each image becomes an image element.
+      let position = startOf(node) ?? 0;
+      for (const image of shown as Array<RootContent & { url: string; alt?: string | null }>) {
+        text(source.slice(position, startOf(image) ?? position), false);
+        out.push({ type: 'element', element: imageElement(images.get(image.url)!, label(image.alt ?? '') || '图片') });
+        position = endOf(image) ?? position;
+      }
+      text(source.slice(position, endOf(node) ?? position), false);
+    } else if (node.type === 'code') code(node);
     else if (node.type === 'table') {
       const native = tables === 'native' ? nativeTable(source, node) : undefined;
       if (native) out.push({ type: 'element', element: native });
@@ -192,22 +243,24 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Car
     const texts = pieces(cleaned, 'code').map(piece => (piece.type === 'element' ? '' : piece.text)).filter(Boolean);
     return [markdown(texts.join('\n\n'))];
   }
-  const list = pieces(cleaned, options.tables ?? 'native');
+  const images = new Map([...(options.media?.images.values() ?? [])].map(image => [image.key, image]));
+  const list = pieces(cleaned, options.tables ?? 'native', images);
 
   const elements: CardElement[] = [];
   let buffer: string[] = [];
-  let previousWasParagraph = false;
+  let previous: 'paragraph' | 'list' | undefined;
   const flush = (): void => {
     if (buffer.length) elements.push(markdown(buffer.join('\n\n')));
     buffer = [];
-    previousWasParagraph = false;
+    previous = undefined;
   };
   for (const piece of list) {
     if (piece.type === 'text') {
-      // A list right after a paragraph is cut into its own element so the card renderer starts it cleanly.
-      if (piece.list && previousWasParagraph) flush();
+      // A list is cut from the text around it: after a paragraph the renderer glues its first marker
+      // onto that text, and text after a list is folded into the list's last item.
+      if (piece.list ? previous === 'paragraph' : previous === 'list') flush();
       buffer.push(piece.text);
-      previousWasParagraph = !piece.list;
+      previous = piece.list ? 'list' : 'paragraph';
     } else {
       flush();
       elements.push(piece.type === 'code' ? markdown(piece.text) : piece.element);

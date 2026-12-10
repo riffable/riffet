@@ -769,6 +769,8 @@ export const CHANNEL_SEND_BUDGET = {
   /** The platform's upload limits (Feishu: 10 MB per image, 30 MB per file). */
   imageBytes: 10 * 1024 * 1024,
   fileBytes: 30 * 1024 * 1024,
+  /** Longest edge of an image sent; a larger one is shrunk first, as the Web shows it. */
+  imageEdgePx: 1_600,
   /** How long the final answer waits for its images; the ones not uploaded by then stay out. Files go after the answer. */
   imageWaitMs: 30_000,
 } as const;

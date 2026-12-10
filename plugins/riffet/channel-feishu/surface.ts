@@ -10,7 +10,7 @@ import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnFil
 import { finalCards, placeholderCard, turnCard, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
 import { CotRun, type CotOutcome, type CotRunState } from './cot.js';
 import { CHANNEL_SEND_BUDGET } from '@contracts';
-import type { AnswerMedia } from './markdown.js';
+import type { AnswerImage, AnswerMedia } from './markdown.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 
 export interface SurfaceDeps {
@@ -138,8 +138,15 @@ export async function sendDegrading<T>(
   }
 }
 
-/** A card with the images its Markdown shows taken out. */
-const withoutImages = (card: Card): Card => JSON.parse(JSON.stringify(card).replace(/!\[[^\]]*\]\(img_[^)\s]*\)/g, '')) as Card;
+/** A card with its image elements, and the images its Markdown shows, taken out. */
+function withoutImages(card: Card): Card {
+  const strip = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replace(/!\[[^\]]*\]\(img_[^)\s]*\)/g, '');
+    if (Array.isArray(value)) return value.filter(item => (item as { tag?: unknown } | null)?.tag !== 'img').map(strip);
+    return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, strip(item)])) : value;
+  };
+  return strip(card) as Card;
+}
 
 // ── Persisted state ──
 
@@ -370,14 +377,15 @@ class FeishuTurnSurface implements TurnSurface {
   }
 
   /** The answer's images by `image_key`, uploaded before the final card within one deadline; one that fails or is late stays out. */
-  private async uploadImages(files: TurnFile[]): Promise<Map<string, string>> {
-    const keys = new Map<string, string>();
+  private async uploadImages(files: TurnFile[]): Promise<Map<string, AnswerImage>> {
+    const keys = new Map<string, AnswerImage>();
     const deadline = Date.now() + CHANNEL_SEND_BUDGET.imageWaitMs;
     for (const file of files) {
       if (file.kind !== 'image' || Date.now() >= deadline) continue;
       try {
         const data = await file.read();
-        keys.set(file.ref, await this.uploadOnce(() => this.deps.api.uploadImage(data, file.name)));
+        const key = await this.uploadOnce(() => this.deps.api.uploadImage(data, file.name));
+        keys.set(file.ref, { key, ...(file.width && file.height ? { width: file.width, height: file.height } : {}) });
       } catch (error) {
         this.deps.log.warn('feishu answer image upload failed', { error: String(error) });
       }

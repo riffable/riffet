@@ -259,6 +259,9 @@ export interface TurnFile {
     name: string;
     mimeType: string;
     size: number;
+    /** Pixel size of an image as `read()` returns it (already shrunk to the send limit); absent when unknown. */
+    width?: number;
+    height?: number;
     read(): Promise<Buffer>;
 }
 export interface TurnSurface {
