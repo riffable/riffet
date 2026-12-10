@@ -9,12 +9,19 @@ import type { NativeConfigWait } from '../backends/types.js';
 import type { SessionBlockage } from '../../../../packages/contracts/src/control.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { unconfirmedRun } from '../store/runs.js';
 import { admission, queueOf } from './lane.js';
 import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
 import type { StopAccepted } from './actor-interrupt.js';
 import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
 
 const now = () => Date.now();
+/** `delivery === 'observed' && state === 'running'`: its turn runs, or the turn a steer went into is still open. */
+const runsTurn = (run: Run): boolean => {
+  const life = lifecycleOf(run);
+  return life?.role === 'steer' ? Boolean(life.target.open) : life !== undefined && executionOfLifecycle(life)?.kind === 'running';
+};
 /** How long a drain holds deliveries without being renewed; whoever waits for a restart renews it as it polls. */
 const DRAIN_LEASE_MS = 30_000;
 /** The holder of a drain request that names none (callers that predate holders). */
@@ -223,10 +230,11 @@ export class NativeDispatcher {
       const runs = runsBySession.get(session.id) ?? [];
       const blocker = (reason: RestartBlocker['reason']) => blockers.push({ sessionId: session.id, title: session.displayTitle ?? session.title, backendId, reason });
       // An in-flight write blocks whether or not the session was archived meanwhile.
-      if (runs.some(run => ['preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''))) { blocker('delivery'); continue; }
+      if (runs.some(run => agree('native/dispatch.restartability.delivery', ['preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''),
+        ['preparing', 'fenced'].includes(lifecycleOf(run)?.ingress.kind ?? '')))) { blocker('delivery'); continue; }
       if (session.archivedAt) continue;
       if (this.traits(backendId).survivesRestart) continue;
-      if (runs.some(run => run.native?.delivery === 'observed' && run.state === 'running')
+      if (runs.some(run => agree('native/dispatch.restartability.turn', run.native?.delivery === 'observed' && run.state === 'running', runsTurn(run)))
         || ['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) { blocker('turn'); continue; }
       try {
         const activity = this.native.status(session.id).activity;
@@ -269,7 +277,7 @@ export class NativeDispatcher {
     const needsActor = !existingActor && !this.closed && (
       Boolean(session.terminalHold)
       || recoverableStreamedStops(this.store, session.id).some(receipt => !receipt.result)
-      || this.store.listActiveRuns(session.id).some(run => run.native?.delivery === 'uncertain')
+      || this.store.listActiveRuns(session.id).some(run => unconfirmedRun(run, 'native/dispatch.blockage'))
     );
     const actor = existingActor ?? (needsActor ? this.actor(session.id) : undefined);
     const stopping = actor?.stopBlockage(session);

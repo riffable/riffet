@@ -1,8 +1,11 @@
 import type { NativeRunRecovery, NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import { AppError, runFailure } from '../errors.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { unconfirmedRun } from '../store/runs.js';
 import { pendingStopWrite } from './stop-receipt.js';
 import { isSlashCommand } from './actor-observations.js';
+import { queuedIngress } from './lane.js';
 import type { ActorControlDeps } from './actor-interrupt.js';
 
 function recoveryRun(store: Store, sessionId: string, runId: string): Run {
@@ -13,7 +16,8 @@ function recoveryRun(store: Store, sessionId: string, runId: string): Run {
 
 function queuedRunIds(store: Store, sessionId: string): string[] {
   return store.listActiveRuns(sessionId)
-    .filter(run => run.native?.delivery === 'queued' && !run.native.intent).map(run => run.id);
+    .filter(run => agree('native/actor-recovery.queuedRunIds', run.native?.delivery === 'queued' && !run.native.intent,
+      lifecycleOf(run)?.role === 'message' && queuedIngress(run) !== undefined)).map(run => run.id);
 }
 
 /** Checks only the persisted request and existing provider evidence; never submits input. */
@@ -44,8 +48,11 @@ export function eligibleForLaterTurnRelease(status: NativeStatus | undefined): b
 
 export function awaitingFencedSteer(run: Run): boolean {
   const native = run.native;
-  return Boolean(native?.intent === 'steer' && native.inputReleaseProofRequired
-    && !native.nativeMessageId && !native.queueReleasedAt && ['input_sent', 'uncertain'].includes(native.delivery));
+  const life = lifecycleOf(run);
+  return agree('native/actor-recovery.awaitingFencedSteer', Boolean(native?.intent === 'steer' && native.inputReleaseProofRequired
+    && !native.nativeMessageId && !native.queueReleasedAt && ['input_sent', 'uncertain'].includes(native.delivery)),
+    life?.role === 'steer' && Boolean(life.releaseProofRequired)
+      && (life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'fenced' && life.ingress.phase === 'awaiting_echo'));
 }
 
 /** Uses the existing manual proof, then follows the hook's before-write rejection path. */
@@ -83,9 +90,11 @@ export async function releaseFencedSteer(deps: ActorControlDeps, sessionId: stri
 
 export function awaitingLaterTurn(run: Run): boolean {
   const native = run.native;
-  return Boolean(native && native.delivery === 'uncertain' && !native.intent && !native.queueReleasedAt
-    && !native.nativeMessageId && !isSlashCommand(native)
-    && (native.timings?.inputSentAt !== undefined || native.timings?.dispatchAt !== undefined));
+  if (!native) return false;
+  const life = lifecycleOf(run);
+  return agree('native/actor-recovery.awaitingLaterTurn', native.delivery === 'uncertain' && !native.intent && !native.queueReleasedAt && !native.nativeMessageId,
+    life?.role === 'message' && life.ingress.kind === 'unconfirmed_blocking')
+    && !isSlashCommand(native) && (native.timings?.inputSentAt !== undefined || native.timings?.dispatchAt !== undefined);
 }
 
 function mayReleaseInput(
@@ -93,7 +102,11 @@ function mayReleaseInput(
   options: { allowRecreatedTerminal?: boolean; allowBusy?: boolean } = {},
 ): boolean {
   const native = run.native;
-  return Boolean(native && (native.delivery === 'uncertain' || native.delivery === 'observed' && native.stage === 'stop_unconfirmed') && !native.queueReleasedAt
+  const life = native && lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return Boolean(native && agree('native/actor-recovery.mayReleaseInput',
+    (native.delivery === 'uncertain' || native.delivery === 'observed' && native.stage === 'stop_unconfirmed') && !native.queueReleasedAt,
+    life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'delivered' && execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed')
     && !session.archivedAt && !deps.getInterrupting() && !deps.workspaceReserved(session)
     && (options.allowBusy ? eligibleForLaterTurnRelease(status) : idleForRecovery(status))
     && (native.nativeSessionId

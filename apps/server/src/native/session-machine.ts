@@ -274,7 +274,7 @@ class Ledger {
   /** `Store.requeueSteer`: the steer goes on as the next message. */
   requeueSteer(runId: string): void {
     const current = this.getRun(runId);
-    const fallback = steerFallbackPatch(current.native, this.clock.now(), false);
+    const fallback = steerFallbackPatch(current, this.clock.now(), false);
     const step = fallback && stepRun(current, fallback.event, fallback.native, fallback.run, this.stepContext(current));
     const moves = Boolean(step && (!step.illegal || step.older));
     if (step && moves) this.overlay.set(runId, step.run);

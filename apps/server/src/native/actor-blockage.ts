@@ -8,11 +8,20 @@ import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import type { NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { holdsUnconfirmed, type Admission } from './lane.js';
 import { recoverableStreamedStops } from './stop-receipt.js';
 import { withinStopStage } from './actor-interrupt.js';
 
 const now = () => Date.now();
+
+/** Its stop did not confirm: the input is still unconfirmed under it, or the turn is left unresolved. */
+const stopUnconfirmedOf = (run: Run): boolean => {
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return life?.ingress.kind === 'unconfirmed_blocking' && life.ingress.cause === 'stop_unconfirmed'
+    || execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed';
+};
 
 export interface ActorBlockageDeps {
   readonly sessionId: string;
@@ -72,8 +81,8 @@ export function buildInputReleaseBlockage(
   if (session.id !== deps.sessionId || session.archivedAt || session.kind !== 'native') return null;
   const hold = session.terminalHold;
   const unfinished = hold ? [] : deps.store.listActiveRuns(session.id);
-  const stopUnconfirmed = hold ? undefined : unfinished.find(run => run.state === 'interrupted'
-    && run.native?.stage === 'stop_unconfirmed' && run.native.delivery === 'uncertain');
+  const stopUnconfirmed = hold ? undefined : unfinished.find(run => agree('native/actor-blockage.stopUnconfirmed',
+    run.state === 'interrupted' && run.native?.stage === 'stop_unconfirmed' && run.native.delivery === 'uncertain', stopUnconfirmedOf(run)));
   const unconfirmed = hold || stopUnconfirmed ? undefined : unfinished.find(run =>
     holdsUnconfirmed(run, status, item => deps.store.isSteerTargetTurnEnded(item)));
   const run = hold

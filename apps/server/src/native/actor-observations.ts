@@ -7,7 +7,7 @@ import type { ExecutionAdapter } from './execution-adapter.js';
 import type { StopReceipt } from './stop-receipt.js';
 import { wallClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { LIFECYCLE_MODEL_SINCE } from '../store/runs.js';
-import { lifecycleOf, lifecycleViolations, shapeOf } from '../store/run-lifecycle.js';
+import { agree, lifecycleOf, lifecycleViolations, shapeOf } from '../store/run-lifecycle.js';
 import {
   IDLE_RECONCILE_MS, matchingTerminalIn, reduce,
   type ActorMemory, type Clock, type DurableView, type Effect, type MachineEvent,
@@ -62,7 +62,8 @@ export function matchingTerminal(store: Store, run: Run): TerminalInfo | undefin
 export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: NativeStatus): boolean {
   let released = false;
   for (const run of runs) {
-    if (run.native?.intent !== 'steer' || run.native.delivery !== 'uncertain') continue;
+    if (!agree('native/actor-observations.releaseEndedSteers', run.native?.intent === 'steer' && run.native.delivery === 'uncertain',
+      lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking')) continue;
     if (!steerTurnEnded(run, status, item => store.isSteerTargetTurnEnded(item))) continue;
     const at = new Date().toISOString();
     if (store.applyRunEvent(run.id, { type: 'released', at, proof: 'target_turn_ended' }, { queueReleasedAt: at })) released = true;
@@ -72,12 +73,17 @@ export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: 
 
 export const INPUT_CONFIRMATION_MS = 30_000;
 
+const awaitingEcho = (life: ReturnType<typeof lifecycleOf>): boolean => life?.ingress.kind === 'fenced' && life.ingress.phase === 'awaiting_echo';
+
 export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[], at = now()): void {
   for (const run of runs) {
+    // `stop_unconfirmed` and a dispatching/running fence read into the same lifecycle shape whichever literal
+    // delivery the older fields kept (docs/TURN-LIFECYCLE.md §12.4); re-polling status is specific to `observed`
+    // itself, so it stays a direct read rather than `observedRun`.
     if (run.native?.delivery === 'observed' && typeof deps.native.status === 'function') {
       applyObservation(deps, run.sessionId, { type: 'status', status: deps.native.status(run.sessionId) });
     }
-    if (run.native?.delivery === 'input_sent') step(deps, run.sessionId, { type: 'delivery_check', run, at, confirmationMs: deps.options.confirmationMs ?? INPUT_CONFIRMATION_MS });
+    if (agree('native/actor-observations.watchDeliveries.sent', run.native?.delivery === 'input_sent', awaitingEcho(lifecycleOf(run)))) step(deps, run.sessionId, { type: 'delivery_check', run, at, confirmationMs: deps.options.confirmationMs ?? INPUT_CONFIRMATION_MS });
   }
 }
 

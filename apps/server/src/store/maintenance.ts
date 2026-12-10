@@ -5,8 +5,8 @@ import { restartObservation } from '../session-identity.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
-import { bucketOfRun } from './run-lifecycle.js';
-import { isRetiredUnconfirmed, LIFECYCLE_MODEL_SINCE } from './runs.js';
+import { agree, bucketOfRun, lifecycleOf } from './run-lifecycle.js';
+import { isRetiredUnconfirmed, LIFECYCLE_MODEL_SINCE, observedRun, steerRun, unconfirmedRun } from './runs.js';
 import { ACTIVE_SESSION_STATES, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
 import type { RunEvent } from './run-machine.js';
 
@@ -337,40 +337,44 @@ export function recoverInterruptedRuns(port: StorePort): void {
       if (!run.native) continue;
       const session = port.getSession(run.sessionId);
       const delivery = run.native.delivery;
-      if (delivery === 'queued' || delivery === 'preparing') {
-        if (run.native.intent === 'steer') { port.requeueSteer(run.id); continue; }
-        if (delivery !== 'queued' || run.state !== 'queued' || run.error) {
+      const life = lifecycleOf(run)!;
+      if (agree('store/maintenance.recoverInterruptedRuns.queued', delivery === 'queued' || delivery === 'preparing',
+        life.ingress.kind === 'queued' || life.ingress.kind === 'preparing')) {
+        if (steerRun(run, 'store/maintenance.recoverInterruptedRuns.queuedSteer')) { port.requeueSteer(run.id); continue; }
+        if (agree('store/maintenance.recoverInterruptedRuns.notPlainQueued', delivery !== 'queued' || run.state !== 'queued' || Boolean(run.error),
+          life.ingress.kind !== 'queued' || Boolean(run.error))) {
           // The time it had already been refused for still counts against the limit.
           const since = run.native.timings?.blockedAt;
           const back: RunEvent = delivery === 'preparing' && typeof since === 'number' && Number.isFinite(since)
             ? { type: 'refused', at: since, reason: run.native.stage === 'interaction' ? 'interaction' : 'cli_busy' } : { type: 'returned' };
           port.applyRunEvent(run.id, back, { delivery: 'queued' }, { state: 'queued', error: undefined });
         }
-      } else if ((delivery === 'dispatching' || delivery === 'input_sent') && run.state === 'running' && run.native.intent !== 'steer') {
+      } else if (agree('store/maintenance.recoverInterruptedRuns.reopenedByOutcome', (delivery === 'dispatching' || delivery === 'input_sent') && run.state === 'running' && run.native.intent !== 'steer',
+        life.ingress.kind === 'fenced' && run.state === 'running' && life.role !== 'steer')) {
         // An older server parked a turn found running before its echo here; it reads as received, and is recorded so.
         port.annotateNativeRun(run.id, { delivery: 'observed', stage: 'executing' });
-      } else if (delivery === 'dispatching' || delivery === 'input_sent') {
-        const released = run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && port.isSteerTargetTurnEnded(run);
+      } else if (agree('store/maintenance.recoverInterruptedRuns.unfenced', delivery === 'dispatching' || delivery === 'input_sent', life.ingress.kind === 'fenced')) {
+        const released = steerRun(run, 'store/maintenance.recoverInterruptedRuns.unfencedSteer') && !run.native.inputReleaseProofRequired && port.isSteerTargetTurnEnded(run);
         port.applyRunEvent(run.id, { type: 'unconfirmed', cause: run.native.stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'server_restart' },
           { delivery: 'uncertain' }, { state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'delivering' }) });
         if (released) { const at = now(); port.applyRunEvent(run.id, { type: 'released', at, proof: 'target_turn_ended' }, { queueReleasedAt: at }); }
       } else if (!run.native.queueReleasedAt && (restartObservation(run.native.backendId) === 'hook'
-        && (delivery === 'observed' || delivery === 'uncertain' && run.native.nativeMessageId && run.native.nativeTurnId
+        && (observedRun(run, 'store/maintenance.recoverInterruptedRuns.hookObserved') || delivery === 'uncertain' && run.native.nativeMessageId && run.native.nativeTurnId
           && ['runtime_exit', 'turn_outcome_unknown'].includes(run.native.stage ?? '')
           // Reopened only when a status or hook followed its turn: its end may still be reported.
           && (run.native.timings?.turnNamedAt !== undefined || run.native.expectsTurnOutcome === true || run.native.intent === 'steer'))
-        || restartObservation(run.native.backendId) === 'daemon' && delivery === 'observed' && run.native.nativeTurnId)) {
+        || restartObservation(run.native.backendId) === 'daemon' && observedRun(run, 'store/maintenance.recoverInterruptedRuns.daemonObserved') && run.native.nativeTurnId)) {
         // A steer follows its target's turn: found again, it is open; unconfirmed until now, this is its receipt.
-        const found: RunEvent = run.native.intent !== 'steer' ? { type: 'reopened' }
+        const found: RunEvent = !steerRun(run, 'store/maintenance.recoverInterruptedRuns.foundSteer') ? { type: 'reopened' }
           : delivery === 'observed' ? { type: 'target_reopened' }
             : { type: 'receipt', via: 'echo', at: Date.now(), nativeMessageId: run.native.nativeMessageId!, targetOpen: true };
         const reopened = port.applyRunEvent(run.id, found, { delivery: 'observed', stage: 'executing' }, { state: 'running', error: undefined });
         // Already running: only its label is brought up to date. A stop nobody confirmed stays on record.
-        if (!reopened && delivery === 'observed' && run.state === 'running' && run.native.stage !== 'executing' && run.native.stage !== 'stop_unconfirmed') {
+        if (!reopened && observedRun(run, 'store/maintenance.recoverInterruptedRuns.alreadyObserved') && run.state === 'running' && run.native.stage !== 'executing' && run.native.stage !== 'stop_unconfirmed') {
           port.annotateNativeRun(run.id, { stage: 'executing' });
         }
       } else if (isRetiredUnconfirmed(session, run.native)
-        || delivery === 'uncertain' && run.native.intent === 'steer' && !run.native.inputReleaseProofRequired && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
+        || unconfirmedRun(run, 'store/maintenance.recoverInterruptedRuns.unconfirmedSteer') && steerRun(run, 'store/maintenance.recoverInterruptedRuns.unconfirmedSteerRun') && !run.native.inputReleaseProofRequired && !run.native.queueReleasedAt && port.isSteerTargetTurnEnded(run)) {
         const at = now();
         port.applyRunEvent(run.id, { type: 'released', at, proof: isRetiredUnconfirmed(session, run.native) ? 'session_rotated' : 'target_turn_ended' }, { queueReleasedAt: at });
       }

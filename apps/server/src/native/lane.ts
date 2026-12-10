@@ -1,4 +1,6 @@
 import type { NativeQueue, NativeStatus, Run } from '../../../../packages/contracts/src/index.js';
+import { agree, bucketOf, executionOfLifecycle, lifecycleOf, type IngressState, type RunLifecycle } from '../store/run-lifecycle.js';
+import { steerRun } from '../store/runs.js';
 
 /**
  * One conversation's queue: which message starts next, and what holds it. The dispatcher starts a
@@ -44,6 +46,21 @@ export interface Admission { next?: Run; held?: QueueHold; waitsForConfig?: true
 
 const IN_FLIGHT = new Set(['preparing', 'dispatching', 'input_sent', 'observed', 'uncertain']);
 
+/** A message that was a steer first (`timings.fallbackAt`). */
+const sentOnRun = (run: Run): boolean => {
+  const life = lifecycleOf(run);
+  return life?.role === 'message' && life.sentOn === true;
+};
+
+/** `native.delivery === 'queued'` on a run the queue still owes something. */
+export function queuedIngress(run: Run): Extract<IngressState, { kind: 'queued' }> | undefined {
+  const life = lifecycleOf(run);
+  return life?.ingress.kind === 'queued' ? life.ingress : undefined;
+}
+
+/** Still counted as an input in flight: `IN_FLIGHT.has(native.delivery)` on the active runs of a conversation. */
+const inFlight = (life: RunLifecycle | undefined): boolean => Boolean(life) && bucketOf(life!) === 'active' && life!.ingress.kind !== 'queued';
+
 /**
  * Whether the turn a steer was addressed to is over. A steer reaches only its own turn (a hook's
  * context at that turn's tool boundary, or a provider call naming the turn), so once the CLI is no
@@ -54,11 +71,14 @@ const IN_FLIGHT = new Set(['preparing', 'dispatching', 'input_sent', 'observed',
  * connection lost).
  */
 export function steerTurnEnded(run: Run, status: NativeStatus | undefined, settled?: (run: Run) => boolean): boolean {
-  if (run.native?.intent !== 'steer' || run.native.inputReleaseProofRequired) return false;
-  if (run.native.stage === 'steer_stopped') return true;
+  const life = lifecycleOf(run);
+  if (agree('native/lane.steerTurnEnded.proof', run.native?.intent !== 'steer' || Boolean(run.native.inputReleaseProofRequired), life?.role !== 'steer' || Boolean(life.releaseProofRequired))) return false;
+  const native = run.native!;
+  if (agree('native/lane.steerTurnEnded.stopped', native.stage === 'steer_stopped',
+    life?.ingress.kind === 'unconfirmed_blocking' && life.ingress.cause === 'target_stopped' || life?.ingress.kind === 'unconfirmed_released' && life.ingress.cause === 'target_stopped')) return true;
   if (status) {
     const active = status.activeTurn;
-    if (active && active.nativeSessionId === run.native.nativeSessionId && active.turnId !== run.native.nativeTurnId) return true;
+    if (active && active.nativeSessionId === native.nativeSessionId && active.turnId !== native.nativeTurnId) return true;
     if (!active && status.phase === 'idle') return true;
   }
   return Boolean(settled?.(run));
@@ -68,16 +88,29 @@ export function steerTurnEnded(run: Run, status: NativeStatus | undefined, settl
 export function holdsUnconfirmed(run: Run, status: NativeStatus | undefined, settled?: (run: Run) => boolean): boolean {
   const native = run.native;
   if (!native) return false;
-  if (native.intent === 'steer' && native.inputReleaseProofRequired) {
-    return native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain';
+  const life = lifecycleOf(run)!;
+  if (agree('native/lane.holdsUnconfirmed.proof', native.intent === 'steer' && Boolean(native.inputReleaseProofRequired), life.role === 'steer' && Boolean(life.releaseProofRequired))) {
+    return agree('native/lane.holdsUnconfirmed.written', native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain',
+      life.ingress.kind === 'fenced' || life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'unconfirmed_released');
   }
-  return native.delivery === 'uncertain' && !steerTurnEnded(run, status, settled);
+  // Not the general `unconfirmedRun`: a lost runtime (`cause: 'runtime_lost'`) is unambiguously `uncertain`, but
+  // `stage: 'stop_unconfirmed'` on a turn the CLI may still be running reads into the same lifecycle shape whether
+  // the older fields kept `delivery: 'observed'` (turn still counted running) or moved it to `uncertain` (turn let
+  // go); only the latter holds here, and those two are told apart only by the literal field, not by anything the
+  // model keeps (docs/TURN-LIFECYCLE.md §12.4).
+  const execution = executionOfLifecycle(life);
+  return agree('native/lane.holdsUnconfirmed', native.delivery === 'uncertain',
+    life.ingress.kind === 'unconfirmed_blocking' || life.ingress.kind === 'unconfirmed_released'
+      || execution?.kind === 'unresolved' && execution.cause === 'runtime_lost') && !steerTurnEnded(run, status, settled);
 }
 
 /** The queued message that starts first: a stop's follow-up, then a steer sent on as a message, then the oldest. */
 function nextQueued(runs: readonly Run[]): Run | undefined {
-  const queued = runs.filter(run => run.native?.intent !== 'steer' && run.native?.delivery === 'queued');
-  return queued.find(run => run.native!.stage === 'interrupt_followup') ?? queued.find(run => Number.isFinite(run.native!.timings?.fallbackAt)) ?? queued[0];
+  const queued = runs.filter(run => agree('native/lane.nextQueued', run.native?.intent !== 'steer' && run.native?.delivery === 'queued',
+    lifecycleOf(run)?.role === 'message' && queuedIngress(run) !== undefined));
+  return queued.find(run => agree('native/lane.nextQueued.followup', run.native!.stage === 'interrupt_followup', queuedIngress(run)?.lane === 'stop_followup'))
+    ?? queued.find(run => agree('native/lane.nextQueued.fallback', Number.isFinite(run.native!.timings?.fallbackAt), sentOnRun(run)))
+    ?? queued[0];
 }
 
 export function admission(facts: LaneFacts): Admission {
@@ -94,13 +127,14 @@ export function admission(facts: LaneFacts): Admission {
   // An earlier message that may still be on its way in holds every later one: its execution may still be
   // in flight. A steer whose turn is over cannot; a preparing one only while a
   // worker is preparing it (one left behind has written nothing and must not stall the queue).
-  const holding = runs.filter(run => run.native && IN_FLIGHT.has(run.native.delivery) && !steerTurnEnded(run, status, steerTurnSettled)
-    && (run.native.delivery !== 'preparing' || run.native.intent === 'steer' || facts.sending));
+  const holding = runs.filter(run => run.native && agree('native/lane.admission.inFlight', IN_FLIGHT.has(run.native.delivery), inFlight(lifecycleOf(run))) && !steerTurnEnded(run, status, steerTurnSettled)
+    && (agree('native/lane.admission.preparing', run.native.delivery !== 'preparing', lifecycleOf(run)!.ingress.kind !== 'preparing') || steerRun(run, 'native/lane.admission.steer') || facts.sending));
   // Steers are sent only by their own operation, never by the queue, and go first.
-  const steering = runs.find(run => run.native?.intent === 'steer' && (run.native.delivery === 'queued' || run.native.delivery === 'preparing'));
+  const steering = runs.find(run => steerRun(run, 'native/lane.admission.steering')
+    && agree('native/lane.admission.steering.queued', run.native!.delivery === 'queued' || run.native!.delivery === 'preparing', lifecycleOf(run)!.ingress.kind === 'queued' || lifecycleOf(run)!.ingress.kind === 'preparing'));
   if (steering) return held('steering', steering.id);
   const earlier = holding[0];
-  if (earlier) return held(earlier.native!.delivery === 'observed' ? 'turn_running' : 'sending', earlier.id);
+  if (earlier) return held(agree('native/lane.admission.earlier', earlier.native!.delivery === 'observed', lifecycleOf(earlier)!.ingress.kind === 'delivered') ? 'turn_running' : 'sending', earlier.id);
   if (facts.sending) return held('sending');
   if (status?.phase === 'attention') return held('attention', undefined, facts.pendingRelaunch && Boolean(facts.providerHold));
   if (facts.providerHold) return held(facts.providerHold, undefined, facts.pendingRelaunch);
@@ -159,16 +193,21 @@ export function nextLook(facts: LookFacts): number | undefined {
   for (const run of facts.runs) {
     const native = run.native;
     if (!native) continue;
-    if (native.delivery === 'queued' && native.intent !== 'steer') {
+    const life = lifecycleOf(run)!;
+    if (agree('native/lane.nextLook.queued', native.delivery === 'queued' && native.intent !== 'steer', life.role === 'message' && life.ingress.kind === 'queued')) {
       queued = true;
       const retry = facts.retryAt(run.id);
       if (retry > at) consider(retry);
-    } else if (native.delivery === 'input_sent') {
+    } else if (agree('native/lane.nextLook.awaitingEcho', native.delivery === 'input_sent', life.ingress.kind === 'fenced' && life.ingress.phase === 'awaiting_echo')) {
       const due = at + facts.confirmationMs + 1 - elapsed(native.timings?.inputSentAt ?? at);
-      const unacceptedSteer = native.intent === 'steer' && !native.timings?.providerAcceptedAt;
+      const unacceptedSteer = agree('native/lane.nextLook.unacceptedSteer', native.intent === 'steer' && !native.timings?.providerAcceptedAt,
+        life.role === 'steer' && !(life.ingress.kind === 'fenced' && life.ingress.providerAcceptedAt));
       // Past the window but still input_sent: an unaccepted steer times out immediately, while an
       // ordinary send whose provider is busy is polled again on this conversation only.
       consider(due > at ? due : unacceptedSteer ? at : at + facts.intervalMs);
+      // `stop_unconfirmed` and a dispatching/running fence read into the same lifecycle shape whichever literal
+      // delivery the older fields kept (docs/TURN-LIFECYCLE.md §12.4); the idle-reconcile window this guards is
+      // specific to `observed`, so it stays a direct read rather than `observedRun`.
     } else if (native.delivery === 'observed') {
       const since = facts.idleSince(run.id);
       const left = since === undefined ? undefined : facts.idleWindow(run) - elapsed(since);

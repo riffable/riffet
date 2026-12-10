@@ -1,7 +1,7 @@
 import type { NativeRunDetails, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { normalizeRunIdentity, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
 import {
-  agrees, illegalEdge, legacyLifecycleOf, lifecycleOf, refreshed, shapeOf, storedLifecycle, withLifecycle, type RunLifecycle,
+  agree, agrees, illegalEdge, legacyLifecycleOf, lifecycleOf, refreshed, shapeOf, storedLifecycle, withLifecycle, type RunLifecycle,
 } from './run-lifecycle.js';
 import { advance, type RunEvent } from './run-machine.js';
 
@@ -90,10 +90,13 @@ export function annotatedRun(current: Run, nativePatch: Partial<NativeRunDetails
  * A steer goes on as the next message. `proven`: the driver proved the CLI holds none of what was written, which only a
  * fenced steer still awaiting that proof can claim. Undefined when this is not a steer the write applies to.
  */
-export function steerFallbackPatch(native: NativeRunDetails | undefined, nowMs: number, proven: boolean):
+export function steerFallbackPatch(run: Run | undefined, nowMs: number, proven: boolean):
   { event: RunEvent; native: Partial<NativeRunDetails>; run: Partial<Run> } | undefined {
-  if (native?.intent !== 'steer') return undefined;
-  if (proven && (!native.inputReleaseProofRequired || native.nativeMessageId || native.queueReleasedAt)) return undefined;
+  const native = run?.native;
+  const life = run && lifecycleOf(run);
+  if (agree('store/run-step.steerFallbackPatch.steer', native?.intent !== 'steer', life?.role !== 'steer') || !native) return undefined;
+  if (proven && agree('store/run-step.steerFallbackPatch.proof', !native.inputReleaseProofRequired || Boolean(native.nativeMessageId) || Boolean(native.queueReleasedAt),
+    life?.role !== 'steer' || !life.releaseProofRequired || life.ingress.kind === 'delivered' || life.ingress.kind === 'unconfirmed_released')) return undefined;
   return {
     event: { type: proven ? 'proven_empty' : 'fell_back' },
     native: {

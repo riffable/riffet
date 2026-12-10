@@ -1,5 +1,6 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
 import { isDeliveringRun } from '../store/runs.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
  * Where a conversation stands. Derived from its active runs and the operations in flight, never
@@ -30,9 +31,12 @@ export function phaseOf(runs: readonly Run[], inFlight: InFlight): SessionPhase 
   if (inFlight.recovering) return 'recovering';
   const deliveries = new Set(runs.map(run => run.native?.delivery));
   if (inFlight.sending || runs.some(isDeliveringRun)) return 'sending';
+  // `observed` and `uncertain` with `stage: 'stop_unconfirmed'` read into the same lifecycle shape (the model does not
+  // keep whether the delivery that named it was still thought running or already let go); the literal field alone
+  // tells these two legacy phases apart, so it stays a direct read here.
   if (deliveries.has('observed')) return 'running';
   if (deliveries.has('uncertain')) return 'unconfirmed';
-  return deliveries.has('queued') ? 'queued' : 'idle';
+  return agree('native/trace.phaseOf.queued', deliveries.has('queued'), runs.some(run => lifecycleOf(run)?.ingress.kind === 'queued')) ? 'queued' : 'idle';
 }
 
 /**

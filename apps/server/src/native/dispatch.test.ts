@@ -973,7 +973,7 @@ describe('NativeDispatcher durable delivery', () => {
 
     // An archived session's write in flight still blocks a restart.
     const archived = createSession(), inFlight = accept(archived.id, 'archived-in-flight', 'hello');
-    seedNativeRun(store, inFlight.id, ['queued'], { delivery: 'dispatching', stage: 'sending' }, { state: 'running' });
+    seedNativeRun(store, inFlight.id, ['queued'], { delivery: 'dispatching', stage: 'dispatching', timings: { dispatchAt: Date.now() } }, { state: 'queued' });
     store.updateSession(archived.id, { archivedAt: new Date().toISOString() });
     expect(send.restartability().blockers.some(item => item.sessionId === archived.id && item.reason === 'delivery')).toBe(true);
 
