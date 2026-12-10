@@ -1,16 +1,12 @@
 import type { Run, Session } from '../../../../packages/contracts/src/index.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { releasedFromQueue } from '../store/runs.js';
 import type { NativeBackendHost } from './types.js';
 
 /** The queue fence was let go of for this run: released with no receipt, or settled by the release, or a receipt that came after it. */
 export function queueReleasedOf(run: Run | undefined): boolean {
   const life = run && lifecycleOf(run);
-  if (!life) return false;
-  // A stop or a turn's outcome that took the input's place settled it without a release.
-  if (life.ingress.kind === 'unconfirmed_released') return life.ingress.proof !== 'turn_settled' && life.ingress.proof !== 'stop_confirmed';
-  if (life.ingress.kind !== 'delivered') return false;
-  const execution = executionOfLifecycle(life);
-  return life.ingress.receipt.late === true || execution?.kind === 'settled' && execution.finality === 'inferred' && execution.by === 'released';
+  return Boolean(life && releasedFromQueue(life));
 }
 
 /**

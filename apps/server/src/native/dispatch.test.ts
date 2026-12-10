@@ -295,7 +295,9 @@ function seedDeliveredRun(
     renderedText: run.native?.renderedText ?? run.prompt,
     baselineSequence: 0,
     ...(options.receipt === false ? {} : { nativeMessageId: 'native-receipt-1' }),
-    timings: options.timings ?? { inputSentAt: nowForTest() - 1_000, ...(delivery === 'observed' ? { firstOutputAt: nowForTest() - 500 } : {}) },
+    timings: options.timings ?? {
+      dispatchAt: nowForTest() - 1_100, inputSentAt: nowForTest() - 1_000, ...(delivery === 'observed' ? { firstOutputAt: nowForTest() - 500 } : {}),
+    },
   }, {
     state: delivery === 'observed' ? 'running' : delivery === 'uncertain' ? 'interrupted' : 'queued',
     ...(delivery === 'uncertain' ? { error: 'CLI 已退出，消息执行结果尚未确认。' } : {}),

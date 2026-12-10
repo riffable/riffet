@@ -8,6 +8,54 @@ import { assertStopBinding, needsStopJournal, saveStopReceipt, type StopReceipt 
 import { isSlashCommand, matchingTerminal, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 import type { ActorControlDeps } from './actor-interrupt.js';
 import type { RunEvent } from '../store/run-machine.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import {
+  endedBeforeStop, failedDeliveryRun, observedRun, queueReleasedRun, releasedFromQueue, runningStateRun, steerRun, unconfirmedLifecycle, unconfirmedRun,
+} from '../store/runs.js';
+
+const ingressKind = (run: Run | undefined): string | undefined => run && lifecycleOf(run)?.ingress.kind;
+
+/** Written and still the target of a stop: on its way in, or received with its turn (a steer's target turn) still running. */
+function stoppableTarget(run: Run): boolean {
+  const life = lifecycleOf(run);
+  if (!life || releasedFromQueue(life)) return false;
+  if (life.ingress.kind === 'fenced') return true;
+  if (life.ingress.kind !== 'delivered') return false;
+  return life.role === 'message' ? executionOfLifecycle(life)?.kind === 'running' : Boolean(life.target.open);
+}
+
+/** A message written and not unresolved: on its way in or received. What the older fields call a delivered foreground input. */
+function foregroundInput(run: Run): boolean {
+  const life = lifecycleOf(run);
+  return life?.role === 'message' && (life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind !== 'unresolved');
+}
+
+/** Settled by the stop itself: withdrawn before it went, let go on the stop's confirmation, or its turn stopped. */
+function stopSettled(run: Run): boolean {
+  const life = lifecycleOf(run);
+  if (!life) return false;
+  const { ingress } = life;
+  if (ingress.kind === 'aborted') return ingress.cause === 'withdrawn' || ingress.cause === 'replaced_by_steer';
+  if (ingress.kind === 'unconfirmed_released') return ingress.proof === 'stop_confirmed';
+  const execution = executionOfLifecycle(life);
+  return execution?.kind === 'settled' && execution.by === 'user_stop';
+}
+
+/** A turn the provider itself ended: its record of a completed, failed or cancelled turn. */
+function providerSettled(run: Run): boolean {
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider';
+}
+
+/** A message whose end is recorded under it, short of a withdrawal or an acknowledgement. */
+function turnEnded(run: Run): boolean {
+  const life = lifecycleOf(run);
+  if (life?.role !== 'message') return false;
+  if (life.ingress.kind === 'aborted') return life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected';
+  const execution = executionOfLifecycle(life);
+  return execution?.kind === 'settled' && execution.by !== 'user_ack' && !(execution.finality === 'inferred' && (execution.by === 'released' || execution.by === 'dropped'));
+}
 
 export const now = () => Date.now();
 
@@ -39,7 +87,9 @@ export function assertRunStopTarget(store: Store, sessionId: string, runId: stri
     throw new AppError('NATIVE_STOP_UNCONFIRMED', 'Reconnect before stopping the original task', 409);
   }
   if (allowEnded && status.phase === 'idle' && !status.activeTurn && !status.activeTurnId) return;
-  if (native.queueReleasedAt || native.delivery === 'queued' || native.delivery === 'preparing' || (run.state !== 'running' && run.state !== 'queued')) {
+  if (agree('native/actor-interrupt-execution.assertRunStopTarget.changed',
+    Boolean(native.queueReleasedAt || native.delivery === 'queued' || native.delivery === 'preparing' || (run.state !== 'running' && run.state !== 'queued')),
+    !stoppableTarget(run))) {
     throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
   }
   const active = status.activeTurn;
@@ -59,9 +109,11 @@ export function assertRunStopTarget(store: Store, sessionId: string, runId: stri
   }
   // Some terminal drivers report phase but do not expose an active provider turn. The target must
   // be the sole delivered foreground run, with the terminal lease unchanged since delivery.
-  const foreground = store.listActiveRuns(sessionId).filter(other => !other.native?.intent
-    && (other.native?.delivery === 'dispatching' || other.native?.delivery === 'input_sent' || other.native?.delivery === 'observed'));
-  if (foregroundActive && terminalAvailable && terminal.epoch === native.terminalEpoch && native.delivery === 'observed' && native.nativeTurnId
+  const foreground = store.listActiveRuns(sessionId).filter(other => agree('native/actor-interrupt-execution.assertRunStopTarget.foreground',
+    !other.native?.intent && (other.native?.delivery === 'dispatching' || other.native?.delivery === 'input_sent' || other.native?.delivery === 'observed'),
+    foregroundInput(other)));
+  if (foregroundActive && terminalAvailable && terminal.epoch === native.terminalEpoch
+    && observedRun(run, 'native/actor-interrupt-execution.assertRunStopTarget.observed') && native.nativeTurnId
     && foreground.length === 1 && foreground[0]?.id === runId) return;
   throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The running task could not be identified; check the original task status', 409);
 }
@@ -82,7 +134,7 @@ export function ownedStopTarget(deps: ActorControlDeps, sessionId: string, stop:
   // not a new owner. An App Server can remain running after its TUI exits.
   assertStopBinding(deps.store, sessionId, stoppedTerminal?.state === 'exited' ? { ...stop, terminalEpoch: undefined } : stop);
   const targets = stopTargets(deps.store, sessionId, stop, runId);
-  const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !run.native?.intent);
+  const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !steerRun(run, 'native/actor-interrupt-execution.ownedStopTarget.foreground'));
   if (foreground.length !== 1 || !foreground[0].native || isSlashCommand(foreground[0].native)) return false;
   const [run] = foreground;
   if (run.native?.timings?.dispatchAt === undefined && !run.native?.nativeMessageId) return false;
@@ -90,7 +142,8 @@ export function ownedStopTarget(deps: ActorControlDeps, sessionId: string, stop:
   const terminal = matchingTerminal(deps.store, run);
   if (session.terminalId && (!terminal || terminal.state !== 'exited' && terminal.epoch !== run.native?.terminalEpoch)) return false;
   if (!terminal && (!run.native?.nativeSessionId || run.native.nativeSessionId !== session.nativeSessionId)) return false;
-  const soleForeground = [...stopTargets(deps.store, sessionId).keys()].filter(id => !deps.store.getRun(id).native?.intent).length === 1;
+  const soleForeground = [...stopTargets(deps.store, sessionId).keys()]
+    .filter(id => !steerRun(deps.store.getRun(id), 'native/actor-interrupt-execution.ownedStopTarget.sole')).length === 1;
   const status = deps.native.status(sessionId);
   if (confirmedBeforeSoftStop && soleForeground && (status.phase === 'offline'
     || status.connection && status.connection.state !== 'connected' || !status.activeTurn && !status.activeTurnId)) return true;
@@ -109,9 +162,10 @@ export function stopTargets(store: Store, sessionId: string, stop?: NativeStopRe
   return new Map(store.listActiveRuns(sessionId).filter(run => {
     if (runId && runId !== run.id) return false;
     const native = run.native;
-    if (!native || native.delivery === 'queued') return false;
+    if (!native || agree('native/actor-interrupt-execution.stopTargets.queued', native.delivery === 'queued', ingressKind(run) === 'queued')) return false;
     if (!stop) return true;
-    const preparing = native.delivery === 'preparing' && !native.nativeSessionId && !stop.turnId;
+    const preparing = agree('native/actor-interrupt-execution.stopTargets.preparing', native.delivery === 'preparing', ingressKind(run) === 'preparing')
+      && !native.nativeSessionId && !stop.turnId;
     if (!preparing && (native.nativeSessionId ?? '') !== stop.nativeSessionId) return false;
     if (runId !== undefined) return true;
     if (stop.terminalId !== undefined && native.terminalId !== undefined && native.terminalId !== stop.terminalId) return false;
@@ -119,9 +173,12 @@ export function stopTargets(store: Store, sessionId: string, stop?: NativeStopRe
     if (turnChain(run).includes(stop.turnId)) return true;
     // A fallback gets a new provider turn. A replay of the old stop cannot infer that it stopped
     // the new send while the fallback is still waiting for its turn identity.
-    if (!native.intent && native.timings?.fallbackAt !== undefined) return false;
-    if (!native.nativeTurnId && (native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain')) {
-      return !(native.delivery === 'uncertain' && isSlashCommand(native));
+    if (!steerRun(run, 'native/actor-interrupt-execution.stopTargets.steer') && native.timings?.fallbackAt !== undefined) return false;
+    const life = lifecycleOf(run);
+    if (!native.nativeTurnId && agree('native/actor-interrupt-execution.stopTargets.unbound',
+      native.delivery === 'dispatching' || native.delivery === 'input_sent' || native.delivery === 'uncertain',
+      life?.ingress.kind === 'fenced' || Boolean(life && unconfirmedLifecycle(life)))) {
+      return !(unconfirmedRun(run, 'native/actor-interrupt-execution.stopTargets.unconfirmed') && isSlashCommand(native));
     }
     return false;
   }).map(run => [run.id, run.native!.delivery]));
@@ -152,10 +209,11 @@ function stopEnded(deps: ActorControlDeps, sessionId: string, receipt: StopRecei
     const precise = events.filter(outcome);
     if (pending && outcome(pending)) precise.push(pending);
     if (precise.length) return precise.some(event => !statusFromJournalTurns || event.data.turnEndStatus !== 'interrupted');
-    return deps.store.findRunsByNativeTurn(sessionId, nativeId, turnId).some(run =>
-        run.native?.stage === 'provider_cancelled' && run.native.delivery === 'cancelled' && run.state === 'interrupted'
+    return deps.store.findRunsByNativeTurn(sessionId, nativeId, turnId).some(run => agree('native/actor-interrupt-execution.stopEnded.provider',
+      run.native?.stage === 'provider_cancelled' && run.native.delivery === 'cancelled' && run.state === 'interrupted'
         || run.native?.stage === 'provider_failed' && run.state === 'failed'
-        || run.native?.stage === 'completed' && run.state === 'completed');
+        || run.native?.stage === 'completed' && run.state === 'completed',
+      providerSettled(run)));
   });
 }
 
@@ -188,11 +246,11 @@ export async function recoverStop(deps: ActorControlDeps, sessionId: string, rec
     }
   }
   const original = (receipt.targets ?? []).map(([id]) => deps.store.getRun(id))
-    .find(run => !run.native?.queueReleasedAt && run.native?.nativeSessionId === receipt.request.nativeSessionId
+    .find(run => !queueReleasedRun(run, 'native/actor-interrupt-execution.recoverStop.original') && run.native?.nativeSessionId === receipt.request.nativeSessionId
       && (runId ? run.id === runId : turnIds.some(turnId => turnChain(run).includes(turnId))
         || receipt.outcome?.kind === 'input_retracted' && run.commandId === receipt.outcome.commandId))
     ?? turnIds.flatMap(turnId => stopRuns(deps.store, sessionId, receipt.request.nativeSessionId, turnId))
-      .find(run => !run.native?.intent && !run.native?.queueReleasedAt);
+      .find(run => !steerRun(run, 'native/actor-interrupt-execution.recoverStop.steer') && !queueReleasedRun(run, 'native/actor-interrupt-execution.recoverStop.released'));
   if (submit || (!receipt.outcome && deps.traits(session.backendId).stopKeepsPendingInput)) {
     const status = deps.native.status(sessionId);
     if (status.phase !== 'idle' || status.activeTurn || status.activity?.background || status.activity?.compacting
@@ -229,8 +287,9 @@ export function completedResult(outcome?: NativeInterruptOutcome, fallback: 'sto
 export function pendingFencedSteer(store: Store, sessionId: string, stop?: NativeStopRequest): boolean {
   return store.listActiveRuns(sessionId).some(run => {
     const native = run.native;
-    return native?.intent === 'steer' && !native.nativeMessageId
-      && native.inputReleaseProofRequired && (!stop || native.nativeSessionId === stop.nativeSessionId
+    const life = lifecycleOf(run);
+    return native && agree('native/actor-interrupt-execution.pendingFencedSteer.proof', native.intent === 'steer' && Boolean(native.inputReleaseProofRequired),
+      life?.role === 'steer' && life.releaseProofRequired === true) && !native.nativeMessageId && (!stop || native.nativeSessionId === stop.nativeSessionId
         && Boolean(stop.turnId && (native.nativeTurnId === stop.turnId || native.previousTurnIds?.includes(stop.turnId))));
   });
 }
@@ -253,22 +312,23 @@ function settleConfirmedStop(deps: ActorControlDeps, targets: Map<string, Native
   const runs = [...targets.keys()].map(id => deps.store.getRun(id));
   if (outcome.kind !== 'input_retracted' && turnIds.length) {
     // The Journal end has already been observed. Return its Run without rewriting its result.
-    return runs.find(run => !run.native?.intent && run.native?.nativeTurnId && turnIds.includes(run.native.nativeTurnId)
-      && (run.state === 'completed' || run.state === 'failed'
-        || run.state === 'interrupted' && run.native.delivery === 'cancelled'));
+    return runs.find(run => run.native?.nativeTurnId && turnIds.includes(run.native.nativeTurnId)
+      && agree('native/actor-interrupt-execution.settleConfirmedStop.ended', !run.native.intent && (run.state === 'completed' || run.state === 'failed'
+        || run.state === 'interrupted' && run.native.delivery === 'cancelled'), turnEnded(run)));
   }
   if (outcome.kind === 'already_ended') return undefined;
   // Without a turn id, a command id or a single unbound input must identify the stopped Run.
-  const candidates = runs.filter(run => run.native && !run.native.intent && !run.native.nativeTurnId && !run.native.queueReleasedAt
+  const candidates = runs.filter(run => run.native && !steerRun(run, 'native/actor-interrupt-execution.settleConfirmedStop.steer') && !run.native.nativeTurnId
+    && !queueReleasedRun(run, 'native/actor-interrupt-execution.settleConfirmedStop.released')
     && (outcome.kind !== 'input_retracted' || (!run.native.nativeMessageId && (!outcome.commandId || run.commandId === outcome.commandId))));
   if (candidates.length !== 1) return undefined;
   const [run] = candidates;
-  if (run.native?.delivery !== 'cancelled') {
+  if (!agree('native/actor-interrupt-execution.settleConfirmedStop.before', run.native?.delivery === 'cancelled', stopSettled(run))) {
     // The driver confirmed this input stopped, even if it normally keeps pending input on Stop.
     settleInterrupted(deps, new Map([[run.id, targets.get(run.id)!]]), {});
   }
   const settled = deps.store.getRun(run.id);
-  return settled.native?.delivery === 'cancelled' ? settled : undefined;
+  return agree('native/actor-interrupt-execution.settleConfirmedStop.after', settled.native?.delivery === 'cancelled', stopSettled(settled)) ? settled : undefined;
 }
 
 /** The receipt holds driver evidence even if the Journal cannot currently record it. */
@@ -276,7 +336,8 @@ function settleBeforeJournalRecovery(deps: ActorControlDeps, targets: Map<string
   if (!outcome.turnId || outcome.kind === 'input_retracted') return;
   for (const id of targets.keys()) {
     const run = deps.store.getRun(id);
-    if (!run.native || run.native.intent || run.native.nativeTurnId !== outcome.turnId || run.state !== 'running') continue;
+    if (!run.native || steerRun(run, 'native/actor-interrupt-execution.settleBeforeJournalRecovery.steer') || run.native.nativeTurnId !== outcome.turnId
+      || !runningStateRun(run, 'native/actor-interrupt-execution.settleBeforeJournalRecovery.running')) continue;
     if (outcome.kind === 'already_ended' && outcome.status === 'completed') {
       deps.store.applyRunEvent(id, { type: 'ended', outcome: 'completed', at: now() }, { stage: 'completed' }, { state: 'completed' });
     } else if (outcome.kind === 'already_ended' && outcome.status === 'failed') {
@@ -329,7 +390,8 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
         onAttempt?.();
         const run = acceptFollowUp(deps.store, submit, promotedRunId);
         accepted = run;
-        if (!run.native || isSlashCommand(run.native) || run.native.delivery !== 'queued' || run.state !== 'queued') return undefined;
+        if (!run.native || isSlashCommand(run.native) || !agree('native/actor-interrupt-execution.replaceTurn.claimQueued',
+          run.native.delivery === 'queued' && run.state === 'queued', ingressKind(run) === 'queued')) return undefined;
         return { run, initial: run.native, isSlash: isSlashCommand(run.native) };
       },
       arm: (claimed) => deps.armDelivery(claimed.run, claimed.initial),
@@ -339,12 +401,12 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     });
     if (replacement.status === 'delivered') {
       const after = deps.store.getRun(replacement.run.id);
-      if (after.native?.delivery === 'failed') return after;
-      if (after.native?.delivery !== 'queued') {
+      if (failedDeliveryRun(after, 'native/actor-interrupt-execution.replaceTurn.failed')) return after;
+      if (!agree('native/actor-interrupt-execution.replaceTurn.queued', after.native?.delivery === 'queued', ingressKind(after) === 'queued')) {
         const oldTurn = stop?.turnId ?? activeTurnId;
         const activeAfter = deps.readStatus(sessionId)?.activeTurn;
-        const confirmedReplacement = after.native?.delivery === 'observed' && Boolean(after.native.nativeMessageId)
-          && (!oldTurn || (Boolean(after.native.nativeTurnId) && after.native.nativeTurnId !== oldTurn && activeAfter?.turnId !== oldTurn));
+        const confirmedReplacement = observedRun(after, 'native/actor-interrupt-execution.replaceTurn.observed') && Boolean(after.native?.nativeMessageId)
+          && (!oldTurn || (Boolean(after.native?.nativeTurnId) && after.native?.nativeTurnId !== oldTurn && activeAfter?.turnId !== oldTurn));
         if (!confirmedReplacement) {
           throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The replacement send did not confirm that the previous turn stopped', 409);
         }
@@ -359,7 +421,7 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     }
   }
   if (stop) assertOrOwnStopTarget(deps, sessionId, stop, runId);
-  const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !run.native?.intent);
+  const foreground = [...targets.keys()].map(id => deps.store.getRun(id)).filter(run => !steerRun(run, 'native/actor-interrupt-execution.performInterrupt.foreground'));
   const fallbackTurnId = stop?.turnId ?? activeTurnId ?? (foreground.length === 1 ? foreground[0].native?.nativeTurnId : undefined);
   const terminal = session.terminalId ? deps.store.findTerminal(session.terminalId) : undefined;
   const target = stop ?? { requestId: '', nativeSessionId: session.nativeSessionId ?? '', turnId: fallbackTurnId,
@@ -395,7 +457,8 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
   const release = async (): Promise<Run | undefined> => {
     const [original] = foreground;
     const current = deps.store.getRun(original.id);
-    if (['failed', 'completed', 'cancelled'].includes(current.state) || current.native?.stage === 'provider_cancelled') {
+    if (agree('native/actor-interrupt-execution.release.ended',
+      ['failed', 'completed', 'cancelled'].includes(current.state) || current.native?.stage === 'provider_cancelled', endedBeforeStop(current, true))) {
       onConfirmed?.({ kind: 'already_ended', turnId: current.native?.nativeTurnId, journaled: true });
       return current;
     }
@@ -424,8 +487,8 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
       // An already injected steer belongs to the retiring CLI even if the request named
       // only its parent. A queued fallback belongs to the next runtime.
       for (const [id, delivery] of stopTargets(deps.store, sessionId)) {
-        const input = deps.store.getRun(id).native;
-        if (input?.intent && input.nativeSessionId === session.nativeSessionId) targets.set(id, delivery);
+        const input = deps.store.getRun(id);
+        if (steerRun(input, 'native/actor-interrupt-execution.release.steer') && input.native?.nativeSessionId === session.nativeSessionId) targets.set(id, delivery);
       }
       await withinStopStage(deps.native.terminateRuntime!(session),
         Math.max(0, Math.min(SERVER_BUDGET.nativeStopShutdownMs, SERVER_BUDGET.nativeStopRuntimeMs - runtimeElapsed())));
@@ -452,7 +515,10 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     ...(stop && targetedStop ? { expectedStop: stop } : {}),
     ...(runId ? { checkTarget: (status, allowEnded) => assertRunStopTarget(deps.store, sessionId, runId, status, allowEnded) } : {}),
   });
-  const knownEnded = () => foreground.some(run => ['completed', 'failed', 'cancelled'].includes(deps.store.getRun(run.id).state));
+  const knownEnded = () => foreground.some(run => {
+    const current = deps.store.getRun(run.id);
+    return agree('native/actor-interrupt-execution.knownEnded', ['completed', 'failed', 'cancelled'].includes(current.state), endedBeforeStop(current, false));
+  });
   const idleOrExited = () => {
     const status = deps.native.status(sessionId);
     return status.phase === 'idle' && !status.activeTurn && !status.activeTurnId
@@ -533,10 +599,10 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
 
 function acceptFollowUp(store: Store, submit: () => Run, promotedRunId?: string): Run {
   const accepted = submit();
-  if (accepted.native?.delivery === 'queued' && accepted.state === 'queued') {
+  if (agree('native/actor-interrupt-execution.acceptFollowUp.queued', accepted.native?.delivery === 'queued' && accepted.state === 'queued', ingressKind(accepted) === 'queued')) {
     return store.applyRunEvent(accepted.id, { type: 'follows_stop' }, {
       stage: 'interrupt_followup',
-      ...(accepted.id === promotedRunId ? { timings: { ...accepted.native.timings, promotedAt: accepted.native.timings?.promotedAt ?? now() } } : {}),
+      ...(accepted.id === promotedRunId ? { timings: { ...accepted.native?.timings, promotedAt: accepted.native?.timings?.promotedAt ?? now() } } : {}),
     }) ?? accepted;
   }
   return accepted;
@@ -547,22 +613,34 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
   for (const [runId, initialDelivery] of targets) {
     const run = deps.store.getRun(runId);
     const delivery = run.native?.delivery;
-    if (!delivery || ['completed', 'failed', 'cancelled'].includes(run.state)) continue;
-    if (traits.stopKeepsPendingInput && run.native?.intent !== 'steer'
-      && (delivery === 'dispatching' || delivery === 'input_sent'
+    // A received steer whose target turn already closed has nothing left to stop (the machine refuses `target_stopped`).
+    if (!delivery || agree('native/actor-interrupt-execution.settleInterrupted.ended', ['completed', 'failed', 'cancelled'].includes(run.state)
+      || run.native?.intent === 'steer' && Boolean(run.native.nativeMessageId) && delivery !== 'uncertain'
+        && !(delivery === 'observed' && !run.native.queueReleasedAt && (run.state === 'running' || run.state === 'queued')),
+    endedBeforeStop(run, false))) continue;
+    const steer = steerRun(run, 'native/actor-interrupt-execution.settleInterrupted.steer');
+    const life = lifecycleOf(run);
+    if (traits.stopKeepsPendingInput && !steer && agree('native/actor-interrupt-execution.settleInterrupted.keepsPending',
+      delivery === 'dispatching' || delivery === 'input_sent'
         || delivery === 'uncertain' && !run.native?.nativeMessageId
-        || delivery === 'observed' && !run.native?.nativeTurnId)) continue;
-    // A hook can decline its pending input while native stop is in flight. It is already the next turn.
-    if (delivery === 'queued' && run.native?.stage === 'steer_fallback') continue;
+        || delivery === 'observed' && !run.native?.nativeTurnId,
+      life?.ingress.kind === 'fenced' || life?.ingress.kind === 'unconfirmed_blocking'
+        || life?.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind !== 'unresolved' && !run.native?.nativeTurnId)) continue;
+    // A hook can decline its pending input while native stop is in flight. It is already the next turn, also once
+    // a later hold or refusal has moved its stage on: its fallback time still marks it.
+    if (agree('native/actor-interrupt-execution.settleInterrupted.fallback',
+      delivery === 'queued' && run.native?.stage !== 'interrupt_followup'
+        && (run.native?.stage === 'steer_fallback' || run.native?.timings?.fallbackAt !== undefined),
+      life?.ingress.kind === 'queued' && life.ingress.lane === 'steer_fallback')) continue;
     const preparing = initialDelivery === 'preparing';
-    if (preparing && run.native?.intent === 'steer') { deps.requeueSteer(run.id); continue; }
-    const allowed: NativeDeliveryState[] = preparing ? ['queued', 'preparing'] : [delivery];
-    if (!preparing && run.native?.intent === 'steer' && !run.native.nativeMessageId) {
+    if (preparing && steer) { deps.requeueSteer(run.id); continue; }
+    if (!preparing && steer && run.native && !run.native.nativeMessageId) {
       const releasedAt = run.native.queueReleasedAt ?? new Date().toISOString();
       const forced = detail?.code === 'NATIVE_STOP_FORCED';
       deps.store.applyRunEvent(run.id, { type: 'target_stopped', at: releasedAt, ...(forced ? { runtimeEnded: true as const } : {}) }, {
         delivery: 'uncertain', stage: 'steer_stopped',
-        ...(!run.native.inputReleaseProofRequired || forced ? { queueReleasedAt: releasedAt } : {}),
+        ...(!agree('native/actor-interrupt-execution.settleInterrupted.proof', Boolean(run.native.inputReleaseProofRequired),
+          life?.role === 'steer' && life.releaseProofRequired === true) || forced ? { queueReleasedAt: releasedAt } : {}),
         timings: { ...run.native.timings, interruptedAt: now() },
       }, { state: 'interrupted', ...(run.error ? { error: run.error, errorRef: run.errorRef } : runFailure('RUN_STEER_UNCONFIRMED')) });
       continue;
@@ -570,7 +648,7 @@ function settleInterrupted(deps: ActorControlDeps, targets: Map<string, NativeDe
     const at = now();
     // A received steer has no turn of its own to stop: its target's stop closes it.
     const stopped: RunEvent = preparing ? { type: 'withdrawn' }
-      : run.native?.intent === 'steer' ? { type: 'target_stopped', at: new Date(at).toISOString() } : { type: 'stopped', at };
+      : steer ? { type: 'target_stopped', at: new Date(at).toISOString() } : { type: 'stopped', at };
     const changed = deps.store.applyRunEvent(run.id, stopped, {
       delivery: 'cancelled',
       stage: preparing ? 'cancelled' : 'interrupted',
