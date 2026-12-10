@@ -175,6 +175,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Android, swiping left again on Settings right after quick swipes from Team no longer brings out the member's details panel and pulls it back.
 - On iPhone, Settings' Open on launch shows New session when nothing was chosen, which is the tab the app opens, instead of Assistant.
 - With the tab bar off, each pane keeps only the conversation it shows, so splitting the canvas no longer brings up conversations opened long ago that had piled up out of sight (Web).
 - When a Claude Code subagent compacts its context, its transcript shows one compaction row as the conversation does, instead of the continuation summary as a long user message (Web; subagents read before this update keep what was shown).

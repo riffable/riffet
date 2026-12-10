@@ -39,5 +39,6 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 ## 排障
 
 - 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
+- 快速连滑底栏 tab 后，手势按上一个 tab 处理（如在「设置」左滑弹出「团队」的详情面板）：`navigation.tab` 要等页面停稳才更新，按 tab 决定手势的条件改读 `tabSwipe.heading`。
 - 新增字符串在英文界面显示中文：检查两个语言目录是否都补了键。
 - 设计取值与 Web 不一致：先看 `pnpm gen:theme:check` 与 `pnpm gen:icons:check`，再看是否绕过了 `DesignMetrics`。

@@ -1311,6 +1311,9 @@ internal fun Workbench(
         }
         // Where the pages are heading: a right swipe while sliding back to 新会话 already opens the drawer.
         val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }
+        // `navigation.tab` waits for the pages to land, so quick swipes from 团队 to 设置 still read 团队 there;
+        // the details panel of a tab root follows the heading, or a left swipe on 设置 would open 团队's.
+        val onTeamTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.ASSISTANT.ordinal } }
         val previous = remember { arrayOf(layout) }
         val prior = previous[0]
         val shrinking = layout.width < prior.width || layout.height < prior.height
@@ -1736,7 +1739,7 @@ internal fun Workbench(
                 if (open) navigation.drawerOpen = false
                 navigation.detailsOpen = open
             },
-            endEnabled = active != null || memberEntries != null && onTeamRoot,
+            endEnabled = covering || onTeamTab && (active != null || memberEntries != null && onTeamRoot),
             startEnabled = !overTabs && onFirstTab,
             backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
             startDrawer = startDrawer,
