@@ -112,8 +112,40 @@ function validComposer(grid: CellGrid, composer: SurfaceComposer): boolean {
     && Number.isInteger(continuationLeft) && continuationLeft >= composer.left && continuationLeft < input.right;
 }
 
-function band(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
+/** A full-width zone over rows `[top, bottom)`; undefined when the range is empty. */
+export function rowBand(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
   return top < bottom ? { left: 0, right: grid.cols, top, bottom } : undefined;
+}
+
+/**
+ * The column where input text starts after a prompt glyph at `glyphX`. TUIs reserve one column
+ * between the glyph and the text, also when a capture trims the trailing blank. Undefined when
+ * that column is not left of `right` (the grid edge unless the composer ends earlier).
+ */
+export function promptInputLeft(grid: CellGrid, row: number, glyphX: number, right = grid.cols): number | undefined {
+  const afterGlyph = glyphX + (grid.cell(glyphX, row)?.width === 2 ? 2 : 1);
+  const left = afterGlyph + (grid.cell(afterGlyph, row)?.char.trim() ? 0 : 1);
+  return left < right ? left : undefined;
+}
+
+/** The last row below `before` (default: the whole grid) whose text matches; -1 when none does. */
+export function lastRowMatching(grid: CellGrid, pattern: RegExp, before = grid.rows): number {
+  for (let y = Math.min(grid.rows, before) - 1; y >= 0; y--) {
+    if (pattern.test(grid.rowText(y) ?? '')) return y;
+  }
+  return -1;
+}
+
+/** The first `leftChar` and the last `rightChar` on a box border row; undefined unless they enclose at least one cell. */
+export function borderColumns(grid: CellGrid, y: number, leftChar: string, rightChar: string): { left: number; right: number } | undefined {
+  let left = -1;
+  let right = -1;
+  for (let x = 0; x < grid.cols; x++) {
+    const ch = grid.cell(x, y)?.char;
+    if (left < 0 && ch === leftChar) left = x;
+    if (ch === rightChar) right = x;
+  }
+  return left >= 0 && right > left + 1 ? { left, right } : undefined;
 }
 
 function findZones(grid: CellGrid, profile: TuiSurfaceProfile, composer?: SurfaceComposer): SurfaceZones {
@@ -122,9 +154,9 @@ function findZones(grid: CellGrid, profile: TuiSurfaceProfile, composer?: Surfac
   return {
     composer,
     status,
-    footer: composer && band(grid, composer.bottom, grid.rows),
+    footer: composer && rowBand(grid, composer.bottom, grid.rows),
     overlay,
-    transcript: band(grid, 0, status?.top ?? composer?.top ?? overlay?.top ?? grid.rows),
+    transcript: rowBand(grid, 0, status?.top ?? composer?.top ?? overlay?.top ?? grid.rows),
   };
 }
 

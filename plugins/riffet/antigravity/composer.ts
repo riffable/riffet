@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { samePromptText } from '@contracts';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
-  SurfaceTracker, surfaceFrameFromString,
+  SurfaceTracker, lastRowMatching, promptInputLeft, rowBand, surfaceFrameFromString,
   type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
@@ -15,7 +15,6 @@ const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
 const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b/i;
-const band = (grid: CellGrid, top: number, bottom: number): SurfaceZone => ({ left: 0, right: grid.cols, top, bottom });
 
 function rules(grid: CellGrid): number[] {
   const rows: number[] = [];
@@ -49,18 +48,16 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   const match = PROMPT.exec(grid.rowText(row) ?? '');
   if (!match) return;
   const promptX = match[0].indexOf('>');
-  const afterPrompt = promptX + 1;
-  // agy reserves one column between '>' and the draft, including when the frame omits trailing blanks.
-  const inputLeft = afterPrompt + (grid.cell(afterPrompt, row)?.char.trim() ? 0 : 1);
-  if (inputLeft >= grid.cols) return;
+  const inputLeft = promptInputLeft(grid, row, promptX);
+  if (inputLeft === undefined) return;
   const continuationLeft = promptX + 2;
   for (let y = row + 1; y < bottom; y++) {
     const line = grid.rowText(y) ?? '';
     if (line.trim() && !line.startsWith(' '.repeat(continuationLeft))) return;
   }
   return {
-    ...band(grid, top, bottom + 1),
-    input: { ...band(grid, row, bottom), left: inputLeft },
+    ...rowBand(grid, top, bottom + 1)!,
+    input: { ...rowBand(grid, row, bottom)!, left: inputLeft },
     continuationLeft,
     hint: { x: inputLeft, y: row },
     legacyFocus: true,
@@ -69,14 +66,14 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
 
 function locateOverlay(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined {
   const onboarding = onboardingScreen(grid.plainText());
-  const lastRule = rules(grid).at(-1) ?? -1;
+  const lastRule = lastRowMatching(grid, RULE);
   for (let y = 0; y < grid.rows; y++) {
     const line = grid.rowText(y) ?? '';
     const input = composer && y >= composer.input.top && y < composer.input.bottom;
     if ((onboarding && /^(?:Welcome to Antigravity CLI!|Terms of Service & Data Use) *$/.test(line))
       || (input && y === composer.input.top && CHOICE.test(line))
       || (y >= (composer?.bottom ?? lastRule + 1) && (CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)))) {
-      return band(grid, y, y + 1);
+      return rowBand(grid, y, y + 1);
     }
   }
 }
@@ -88,8 +85,8 @@ export const ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile = {
   foreground: () => 'ready', // The local protocol and live trajectory also have to confirm foreground idle.
   background: (grid, { composer }) => {
     if (!composer) return 'unknown';
-    const lastRule = rules(grid).at(-1);
-    return lastRule !== undefined && taskBlock(grid, composer.bottom, lastRule) ? 'present' : 'none';
+    const lastRule = lastRowMatching(grid, RULE);
+    return lastRule >= 0 && taskBlock(grid, composer.bottom, lastRule) ? 'present' : 'none';
   },
   allowSoftwareCursor: true,
   placeholderStyles: ['dim', 'inverse_then_dim', 'muted_fg'],

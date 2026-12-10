@@ -1,5 +1,5 @@
 import {
-  readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceZone, type TuiSurfaceProfile,
+  lastRowMatching, promptInputLeft, readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceZone, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { TuiScreenMarkers } from './types.js';
 
@@ -216,10 +216,8 @@ function composerGeometry(grid: CellGrid, top: number, bottom: number, promptY: 
   const promptX = firstContentColumn(grid, promptY);
   const prompt = grid.cell(promptX, promptY);
   if (!prompt || promptX < left || !/^[❯>!]$/.test(prompt.char)) return undefined;
-  const afterPrompt = promptX + prompt.width;
-  // Claude reserves one column between the prompt and the text, including when tmux omits trailing blanks.
-  const inputLeft = afterPrompt + (grid.cell(afterPrompt, promptY)?.char.trim() ? 0 : 1);
-  if (inputLeft >= right || endContentColumn(grid, promptY) > right) return undefined;
+  const inputLeft = promptInputLeft(grid, promptY, promptX, right);
+  if (inputLeft === undefined || endContentColumn(grid, promptY) > right) return undefined;
   for (let y = promptY + 1; y < inputBottom; y += 1) {
     if (firstContentColumn(grid, y) < inputLeft || endContentColumn(grid, y) > right) return undefined;
   }
@@ -253,9 +251,7 @@ function locateBoxedComposer(grid: CellGrid): SurfaceComposer | undefined {
 }
 
 function lastContentRow(grid: CellGrid, end = grid.rows): number {
-  let y = end - 1;
-  while (y >= 0 && !grid.rowText(y)?.trim()) y -= 1;
-  return y;
+  return lastRowMatching(grid, /\S/, end);
 }
 
 /** A full-screen draft can push the top rule and prompt glyph beyond the captured viewport. */

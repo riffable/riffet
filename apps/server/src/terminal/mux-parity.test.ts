@@ -888,8 +888,53 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
       }
     }, 30_000);
 
-    it('2B: Cursor, Antigravity & Grok styled screens via real riffet-mux match readSurface 100%', async () => {
-      vi.stubEnv('RIFFET_TERMINAL_BACKEND', 'mux');
+    // The parity gate. Each cell paints one byte stream into real tmux and real riffet-mux, reads both
+    // through `service.surfaceFrame` and the backend's own profile, and requires identical SurfaceReadings.
+    // A missing backend or frame class is a type error. The five classes cover what 2A and the old 2B
+    // scenarios exercised: idle = empty prompt (composer-empty, cursor/agy empty prompt), placeholder =
+    // dimmed CLI suggestion (composer-suggestion, cursor/agy/grok placeholder), draft = user text in the
+    // composer (paste/multiline draft), busy = a turn or background work on screen (stream, cursor busy,
+    // agy background task), dialog = an approval or question owning the keyboard (permission-dialog).
+    type Backend = 'claude' | 'cursor' | 'antigravity' | 'grok';
+    type FrameClass = 'idle' | 'placeholder' | 'draft' | 'busy' | 'dialog';
+    const BACKENDS: readonly Backend[] = ['claude', 'cursor', 'antigravity', 'grok'];
+    const FRAME_CLASSES: readonly FrameClass[] = ['idle', 'placeholder', 'draft', 'busy', 'dialog'];
+
+    interface PaintFrame {
+      cols: number;
+      rows: number;
+      cursorX: number;
+      cursorY: number;
+      cursorVisible: boolean;
+      alternateScreen: boolean;
+      rawLines: readonly string[];
+    }
+    type Axes = Pick<SurfaceReading, 'keyboard' | 'foreground' | 'background' | 'draft'>
+      & Partial<Pick<SurfaceReading, 'draftText' | 'reason'>>;
+    interface Case {
+      profile: TuiSurfaceProfile;
+      frame: PaintFrame;
+      context?: SurfaceObservationContext;
+      axes: Axes;
+      check?: (tmuxFrame: TerminalSurfaceFrame, muxFrame: TerminalSurfaceFrame, reading: SurfaceReading) => void;
+    }
+    type Matrix = Record<Backend, Record<FrameClass, Case>>;
+
+    const requireTmux = () => {
+      if (!tmuxAvailable) {
+        throw new Error('Group 2 compares every frame against real tmux, and a usable tmux (recent enough, able to start a server) was not found. Install tmux; this gate does not skip.');
+      }
+    };
+
+    const paintFrame = (page: string[], size: Partial<Pick<PaintFrame, 'cols' | 'rows'>>, cursor: Pick<PaintFrame, 'cursorX' | 'cursorY'>, alternateScreen = false): PaintFrame =>
+      ({ cols: size.cols ?? 100, rows: size.rows ?? 40, ...cursor, cursorVisible: true, alternateScreen, rawLines: page });
+
+    const claudeCell = (scenario: string, axes: Axes, nativeTurnOpen = false): Case => {
+      const recording = readSurfaceRecording(join(repoRoot, 'apps/server/src/backends/claude/fixtures/frames/2.1.332', `${scenario}.json`));
+      return { profile: CLAUDE_SURFACE_PROFILE, frame: recording.frames[0]!, context: { nativeTurnOpen }, axes };
+    };
+
+    const loadMatrix = async (): Promise<Matrix> => {
       const cursorMod = await loadPluginModule<{
         CURSOR_SURFACE_PROFILE: TuiSurfaceProfile;
         inspectCursorSurface: (frame: TerminalSurfaceFrame) => { reading: SurfaceReading; state: unknown; controls: unknown };
@@ -898,302 +943,221 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
         ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile;
         composerHolds: (composer: string, text: string, hasImages?: boolean, binding?: { frame?: TerminalSurfaceFrame; reading: SurfaceReading }) => boolean;
       }>('plugins', 'riffet', 'antigravity', 'composer.ts');
-      const grokMod = await loadPluginModule<{
-        GROK_SURFACE_PROFILE: TuiSurfaceProfile;
-      }>('plugins', 'riffet', 'grok', 'screen.ts');
+      const grokMod = await loadPluginModule<{ GROK_SURFACE_PROFILE: TuiSurfaceProfile }>('plugins', 'riffet', 'grok', 'screen.ts');
 
-      type ScreenCase = {
-        name: string;
-        profile: TuiSurfaceProfile;
-        cols: number;
-        rows: number;
-        cursorX: number;
-        cursorY: number;
-        cursorVisible: boolean;
-        alternateScreen: boolean;
-        rawLines: string[];
-        expectedAxes: Pick<SurfaceReading, 'keyboard' | 'foreground' | 'background' | 'draft'>;
-        extraCheck?: (muxFrame: TerminalSurfaceFrame, muxReading: SurfaceReading, refFrame: TerminalSurfaceFrame) => void;
+      const main = { keyboard: 'main_composer', foreground: 'ready', background: 'none' } as const;
+      const cursorFooter = [
+        '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
+        '  /private/tmp/probe · master',
+      ];
+      const cursorStateParity: Case['check'] = (tmuxFrame, muxFrame) => {
+        expect(cursorMod.inspectCursorSurface(muxFrame).state).toEqual(cursorMod.inspectCursorSurface(tmuxFrame).state);
+        expect(cursorMod.inspectCursorSurface(muxFrame).controls).toEqual(cursorMod.inspectCursorSurface(tmuxFrame).controls);
       };
 
-      const agyRule = '─'.repeat(100);
-      const cases: ScreenCase[] = [
-        // Cursor 1: idle with dim placeholder & workspace footer
-        {
-          name: 'cursor-idle-dim-placeholder',
-          profile: cursorMod.CURSOR_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 4,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '  Cursor Agent',
-            '',
-            '  → \x1b[2mAdd a follow-up\x1b[0m',
-            '    ctrl+r to review changed files',
-            '',
-            '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
-            '  /private/tmp/probe · master',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'placeholder' },
-          extraCheck: (muxFrame, _muxReading, refFrame) => {
-            expect(cursorMod.inspectCursorSurface(muxFrame).state).toEqual(cursorMod.inspectCursorSurface(refFrame).state);
-            expect(cursorMod.inspectCursorSurface(muxFrame).controls).toEqual(cursorMod.inspectCursorSurface(refFrame).controls);
-          },
-        },
-        // Cursor 2: busy with spinner + stop hint + background tasks count
-        {
-          name: 'cursor-busy-with-tasks',
-          profile: cursorMod.CURSOR_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 4,
-          cursorY: 3,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '  Cursor Agent',
-            '',
-            ' ⠘⠆ Working',
-            '  → \x1b[2mAdd a follow-up\x1b[0m                           \x1b[2mctrl+c to stop\x1b[0m',
-            '    2 tasks · Enter to view jobs',
-            '  Claude Opus 5.5 300K High Fast · MAX · 12.1%                         Run Everything',
-            '  /private/tmp/probe · master',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'busy', background: 'present', draft: 'placeholder' },
-        },
-        // Cursor 3: user draft (unstyled text -> foreignDraft)
-        {
-          name: 'cursor-user-draft',
-          profile: cursorMod.CURSOR_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 16,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '  Cursor Agent',
-            '',
-            '  → fix 中文 bug',
-            '',
-            '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
-            '  /private/tmp/probe · master',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'foreignDraft' },
-        },
-        // Cursor 4: empty '→ ' prompt with no placeholder (riffet-mux trims trailing default-style spaces)
-        {
-          name: 'cursor-empty-prompt-no-placeholder',
-          profile: cursorMod.CURSOR_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 4,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '  Cursor Agent',
-            '',
-            '  → ',
-            '',
-            '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
-            '  /private/tmp/probe · master',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'empty' },
-        },
-        // Antigravity 1: double-rule '>' composer with dim placeholder + background task block
-        {
-          name: 'antigravity-placeholder-with-bg-task',
-          profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 2,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '● ! sleep 120 && echo done (run in background)',
-            `\x1b[38;5;244m${agyRule}\x1b[0m`,
-            '> \x1b[2mPlan mode: research & plan only (shift+tab to cycle)\x1b[0m',
-            `\x1b[38;5;244m${agyRule}\x1b[0m`,
-            '  ● [23:22:10] ! sleep 120 && echo done running',
-            `\x1b[38;5;244m${agyRule}\x1b[0m`,
-            '                  auto · Gemini 3.8 Flash · high · 1 task(s) · /tasks',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: 'placeholder' },
-        },
-        // Antigravity 2: empty '>' prompt with no placeholder (riffet-mux trims trailing default-style spaces)
-        {
-          name: 'antigravity-empty-prompt-no-placeholder',
-          profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 2,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: true,
-          rawLines: [
-            '',
-            `\x1b[38;5;8m${agyRule}\x1b[0m`,
-            '\x1b[38;5;12m>\x1b[0m ',
-            `\x1b[38;5;8m${agyRule}\x1b[0m`,
-            '? for shortcuts                                      accept-edits · Gemini 4 Hydrogen · high',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'empty' },
-        },
-        // Antigravity 3: double-rule '>' composer with multiline Chinese draft
-        {
-          name: 'antigravity-multiline-draft',
-          profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 12,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            `\x1b[38;5;244m${agyRule}\x1b[0m`,
-            '> 第一行中文草稿',
-            '  第二行续行',
-            `\x1b[38;5;244m${agyRule}\x1b[0m`,
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'foreignDraft' },
-          extraCheck: (_muxFrame, muxReading) => {
-            expect(agyMod.composerHolds(muxReading.draftText ?? '', '第一行中文草稿\n第二行续行')).toBe(true);
-          },
-        },
-        // Grok: boxed composer with dim placeholder & footer
-        {
-          name: 'grok-boxed-dim-placeholder',
-          profile: grokMod.GROK_SURFACE_PROFILE,
-          cols: 100,
-          rows: 40,
-          cursorX: 4,
-          cursorY: 2,
-          cursorVisible: true,
-          alternateScreen: false,
-          rawLines: [
-            '  Grok Build',
-            '╭──────────────────────────────────────────────────────────────────────────────╮',
-            '│ ❯ \x1b[2mAsk anything...\x1b[0m                                                            │',
-            '╰──────────────────────────────────────────────────────────────────────────────╯',
-            '  Enter:send  Ctrl+x:shortcuts',
-          ],
-          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'placeholder' },
-        },
-      ];
+      const rule = (color: number) => `\x1b[38;5;${color}m${'─'.repeat(100)}\x1b[0m`;
+      const agy = (page: string[], cursorPos: Pick<PaintFrame, 'cursorX' | 'cursorY'>, alternateScreen = false) =>
+        paintFrame(page, {}, cursorPos, alternateScreen);
+      const agyFooter = '? for shortcuts                                      accept-edits · Gemini 4 Hydrogen · high';
 
-      const env = createEnv('rmp-2b-tuis-');
+      const grokTop = `╭${'─'.repeat(78)}╮`;
+      const grokBottom = `╰${'─'.repeat(78)}╯`;
+      const grokPrompt = (styled: string, width: number) => `│ ❯ ${styled}${' '.repeat(75 - width)}│`;
+      const grok = (page: string[], cursorX: number) => paintFrame(page, {}, { cursorX, cursorY: 2 });
+      const grokFooter = '  Enter:send  Ctrl+x:shortcuts';
+
+      return {
+        claude: {
+          idle: claudeCell('composer-empty', { ...main, draft: 'empty' }),
+          placeholder: claudeCell('composer-suggestion', { ...main, draft: 'placeholder' }),
+          draft: claudeCell('composer-paste-single', { ...main, draft: 'foreignDraft' }),
+          busy: claudeCell('stream', { ...main, foreground: 'busy', draft: 'empty', reason: 'foreground_busy' }, true),
+          dialog: claudeCell('permission-dialog', { keyboard: 'dialog', foreground: 'unknown', background: 'unknown', draft: 'unknown', reason: 'dialog' }),
+        },
+        cursor: {
+          idle: {
+            profile: cursorMod.CURSOR_SURFACE_PROFILE,
+            frame: paintFrame(['  Cursor Agent', '', '  → ', '', ...cursorFooter], {}, { cursorX: 4, cursorY: 2 }),
+            axes: { ...main, draft: 'empty' },
+          },
+          placeholder: {
+            profile: cursorMod.CURSOR_SURFACE_PROFILE,
+            frame: paintFrame([
+              '  Cursor Agent', '', '  → \x1b[2mAdd a follow-up\x1b[0m', '    ctrl+r to review changed files', '', ...cursorFooter,
+            ], {}, { cursorX: 4, cursorY: 2 }),
+            axes: { ...main, draft: 'placeholder' },
+            check: cursorStateParity,
+          },
+          draft: {
+            profile: cursorMod.CURSOR_SURFACE_PROFILE,
+            frame: paintFrame(['  Cursor Agent', '', '  → fix 中文 bug', '', ...cursorFooter], {}, { cursorX: 16, cursorY: 2 }),
+            axes: { ...main, draft: 'foreignDraft' },
+          },
+          busy: {
+            profile: cursorMod.CURSOR_SURFACE_PROFILE,
+            frame: paintFrame([
+              '  Cursor Agent', '', ' ⠘⠆ Working',
+              '  → \x1b[2mAdd a follow-up\x1b[0m                           \x1b[2mctrl+c to stop\x1b[0m',
+              '    2 tasks · Enter to view jobs', ...cursorFooter,
+            ], {}, { cursorX: 4, cursorY: 3 }),
+            axes: { ...main, foreground: 'busy', background: 'present', draft: 'placeholder', reason: 'foreground_busy' },
+            check: cursorStateParity,
+          },
+          dialog: {
+            profile: cursorMod.CURSOR_SURFACE_PROFILE,
+            frame: paintFrame([
+              '  Cursor Agent', '', '  Run this command?', '  $ rm -rf build',
+              '  → Proceed (y)', '    Reject & propose changes (esc or n)', '', ...cursorFooter,
+            ], {}, { cursorX: 4, cursorY: 4 }),
+            axes: { keyboard: 'dialog', foreground: 'unknown', background: 'unknown', draft: 'unknown', reason: 'dialog' },
+          },
+        },
+        antigravity: {
+          idle: {
+            profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+            frame: agy(['', rule(8), '\x1b[38;5;12m>\x1b[0m ', rule(8), agyFooter], { cursorX: 2, cursorY: 2 }, true),
+            axes: { ...main, draft: 'empty' },
+          },
+          placeholder: {
+            profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+            frame: agy([
+              rule(244), '> \x1b[2mPlan mode: research & plan only (shift+tab to cycle)\x1b[0m', rule(244),
+              '                  auto · Gemini 3.8 Flash · high',
+            ], { cursorX: 2, cursorY: 1 }),
+            axes: { ...main, draft: 'placeholder' },
+          },
+          draft: {
+            profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+            frame: agy([rule(244), '> 第一行中文草稿', '  第二行续行', rule(244)], { cursorX: 12, cursorY: 2 }),
+            axes: { ...main, draft: 'foreignDraft', draftText: '第一行中文草稿\n第二行续行' },
+            check: (_tmux, _mux, reading) => {
+              expect(agyMod.composerHolds(reading.draftText ?? '', '第一行中文草稿\n第二行续行')).toBe(true);
+            },
+          },
+          // agy's profile fixes foreground to 'ready'; the running background task is the busy evidence on screen.
+          busy: {
+            profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+            frame: agy([
+              '● ! sleep 120 && echo done (run in background)', rule(244),
+              '> \x1b[2mPlan mode: research & plan only (shift+tab to cycle)\x1b[0m', rule(244),
+              '  ● [23:22:10] ! sleep 120 && echo done running', rule(244),
+              '                  auto · Gemini 3.8 Flash · high · 1 task(s) · /tasks',
+            ], { cursorX: 2, cursorY: 2 }),
+            axes: { ...main, background: 'present', draft: 'placeholder' },
+          },
+          dialog: {
+            profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+            frame: agy([
+              rule(244), '> ', rule(244), '> 1. Allow once', '  2. Reject', '  enter Confirm · esc to cancel',
+            ], { cursorX: 2, cursorY: 1 }),
+            axes: { keyboard: 'dialog', foreground: 'unknown', background: 'unknown', draft: 'unknown', reason: 'dialog' },
+          },
+        },
+        grok: {
+          idle: {
+            profile: grokMod.GROK_SURFACE_PROFILE,
+            frame: grok(['  Grok Build', grokTop, grokPrompt('', 0), grokBottom, grokFooter], 4),
+            axes: { ...main, draft: 'empty' },
+          },
+          placeholder: {
+            profile: grokMod.GROK_SURFACE_PROFILE,
+            frame: grok(['  Grok Build', grokTop, grokPrompt('\x1b[2mAsk anything...\x1b[0m', 15), grokBottom, grokFooter], 4),
+            axes: { ...main, draft: 'placeholder' },
+          },
+          draft: {
+            profile: grokMod.GROK_SURFACE_PROFILE,
+            frame: grok(['  Grok Build', grokTop, grokPrompt('fix 中文 bug', 12), grokBottom, grokFooter], 16),
+            axes: { ...main, draft: 'foreignDraft', draftText: 'fix 中文 bug' },
+          },
+          busy: {
+            profile: grokMod.GROK_SURFACE_PROFILE,
+            frame: paintFrame([
+              '  Grok Build', ' ⠋ Working 3s [stop]', grokTop, grokPrompt('\x1b[2mAsk anything...\x1b[0m', 15), grokBottom,
+              '  Ctrl+c:cancel  Enter:send',
+            ], {}, { cursorX: 4, cursorY: 3 }),
+            axes: { ...main, foreground: 'busy', draft: 'placeholder', reason: 'foreground_busy' },
+          },
+          dialog: {
+            profile: grokMod.GROK_SURFACE_PROFILE,
+            frame: grok(['  Grok Build', '┃  › Allow once', grokTop, grokPrompt('', 0), grokBottom, grokFooter], 4),
+            axes: { keyboard: 'dialog', foreground: 'unknown', background: 'unknown', draft: 'unknown', reason: 'dialog' },
+          },
+        },
+      };
+    };
+
+    /** Paints one frame into a fresh pane on the named host and returns what `surfaceFrame` captures. */
+    async function paintOnHost(host: 'tmux' | 'mux', label: string, frame: PaintFrame): Promise<TerminalSurfaceFrame> {
+      vi.stubEnv('RIFFET_TERMINAL_BACKEND', host);
+      const env = createEnv(`rmp-2m-${host}-`);
       const session = env.store.createSession({ projectId: env.project.id, kind: 'native', backendId: 'codex' });
       const scriptPath = writeRawPainterScript(env.dir);
-      const cmdFile = join(env.dir, 'cmd.json');
-
-      const padLines = (lines: string[], rows: number) =>
-        Array.from({ length: rows }, (_, y) => lines[y] ?? '');
-
-      const first = cases[0]!;
-      const p0 = join(env.dir, 'case-0.bin');
-      const d0 = join(env.dir, 'case-0.done');
-      writeFileSync(p0, buildFramePaintPayload({ ...first, rawLines: padLines(first.rawLines, first.rows) }));
-
+      const payload = join(env.dir, 'frame.bin');
+      const done = join(env.dir, 'frame.done');
+      writeFileSync(payload, buildFramePaintPayload(frame));
       const term = await env.service.create(env.project, {
         kind: 'native',
         sessionId: session.id,
-        cols: first.cols,
-        rows: first.rows,
-        launchSpec: {
-          command: process.execPath,
-          args: [scriptPath, p0, d0, cmdFile],
-          cwd: env.dir,
-        },
+        cols: frame.cols,
+        rows: frame.rows,
+        launchSpec: { command: process.execPath, args: [scriptPath, payload, done], cwd: env.dir },
       });
+      expect(term.host, `${label} host`).toBe(host);
+      await vi.waitFor(() => expect(existsSync(done)).toBe(true), { timeout: 8_000, interval: 15 });
+      const captured = await env.service.surfaceFrame(term.id, { fresh: true });
+      expect(captured, `${label} ${host} frame`).toBeDefined();
+      return captured!;
+    }
 
-      for (const [idx, tc] of cases.entries()) {
-        const padded = padLines(tc.rawLines, tc.rows);
-        if (idx === 0) {
-          await vi.waitFor(() => expect(existsSync(d0)).toBe(true), { timeout: 8_000, interval: 15 });
-        } else {
-          const pFile = join(env.dir, `case-${idx}.bin`);
-          const dFile = join(env.dir, `case-${idx}.done`);
-          writeFileSync(pFile, buildFramePaintPayload({ ...tc, rawLines: padded }));
-          writeFileSync(cmdFile, JSON.stringify({ seq: idx, payloadFile: pFile, doneFile: dFile }));
-          await vi.waitFor(() => expect(existsSync(dFile)).toBe(true), { timeout: 8_000, interval: 15 });
-        }
-
-        const muxFrame = (await env.service.surfaceFrame(term.id, { fresh: true }))!;
-        expect(muxFrame, tc.name).toBeDefined();
-        expect(muxFrame.cursorX, `${tc.name} cursorX`).toBe(tc.cursorX);
-        expect(muxFrame.cursorY, `${tc.name} cursorY`).toBe(tc.cursorY);
-        expect(muxFrame.cursorVisible, `${tc.name} cursorVisible`).toBe(tc.cursorVisible);
-        expect(muxFrame.paneInMode, `${tc.name} paneInMode`).toBe(false);
-        expect(muxFrame.coverage, `${tc.name} coverage`).toBe('continuous');
-        expect(muxFrame.quietMs, `${tc.name} quietMs`).toBeGreaterThanOrEqual(0);
-        expect(muxFrame.outputRevision, `${tc.name} outputRevision`).toBeGreaterThan(0);
-
-        const refFrame = surfaceFrameFromString(padded.join('\n'), {
-          styleAvailable: true,
-          cols: tc.cols,
-          rows: tc.rows,
-          cursorX: tc.cursorX,
-          cursorY: tc.cursorY,
-          cursorVisible: tc.cursorVisible,
-          alternateScreen: tc.alternateScreen,
-          paneInMode: false,
-          paneDead: false,
-        });
-
-        const refReading = readSurface(refFrame, tc.profile);
-        const muxReading = readSurface(muxFrame, tc.profile);
-
-        expect({
-          keyboard: muxReading.keyboard,
-          foreground: muxReading.foreground,
-          background: muxReading.background,
-          draft: muxReading.draft,
-        }, `${tc.name} axes`).toEqual(tc.expectedAxes);
-
-        expect(muxReading.keyboard, `${tc.name} keyboard parity`).toBe(refReading.keyboard);
-        expect(muxReading.foreground, `${tc.name} foreground parity`).toBe(refReading.foreground);
-        expect(muxReading.background, `${tc.name} background parity`).toBe(refReading.background);
-        expect(muxReading.draft, `${tc.name} draft parity`).toBe(refReading.draft);
-        expect(muxReading.draftText, `${tc.name} draftText parity`).toBe(refReading.draftText);
-        expect(muxReading.zones.composer, `${tc.name} composer bounds parity`).toEqual(refReading.zones.composer);
-        tc.extraCheck?.(muxFrame, muxReading, refFrame);
+    /** The frame as both hosts report it and the reading each yields; the readings must be identical. */
+    async function readOnBothHosts(label: string, cell: Pick<Case, 'profile' | 'frame' | 'context'>) {
+      requireTmux();
+      const context = cell.context ?? { nativeTurnOpen: false };
+      const tmuxFrame = await paintOnHost('tmux', label, cell.frame);
+      const muxFrame = await paintOnHost('mux', label, cell.frame);
+      for (const [host, frame] of [['tmux', tmuxFrame], ['mux', muxFrame]] as const) {
+        expect(frame.cursorX, `${label} ${host} cursorX`).toBe(cell.frame.cursorX);
+        expect(frame.cursorY, `${label} ${host} cursorY`).toBe(cell.frame.cursorY);
+        expect(frame.cursorVisible, `${label} ${host} cursorVisible`).toBe(cell.frame.cursorVisible);
+        expect(frame.alternateScreen, `${label} ${host} alternateScreen`).toBe(cell.frame.alternateScreen);
+        expect(frame.paneInMode, `${label} ${host} paneInMode`).toBe(false);
+        expect(frame.paneDead, `${label} ${host} paneDead`).toBe(false);
       }
+      expect(muxFrame.coverage, `${label} coverage`).toBe('continuous');
+      expect(muxFrame.outputRevision, `${label} outputRevision`).toBeGreaterThan(0);
+      const tmuxReading = readSurface(tmuxFrame, cell.profile, context);
+      const muxReading = readSurface(muxFrame, cell.profile, context);
+      expect(muxReading, `${label} reading: riffet-mux vs tmux`).toEqual(tmuxReading);
+      return { tmuxFrame, muxFrame, reading: muxReading };
+    }
 
-      // Also verify real recorded Antigravity 1.5.25 alt-screen fixture (80x24 CJK paste-scroll)
-      const agyRecording = readSurfaceRecording(
-        join(repoRoot, 'plugins/riffet/antigravity/fixtures/frames/paste-scroll.json'),
-      );
-      const agySample = agyRecording.frames[0]!;
-      const agyEnv = createEnv('rmp-2b-agy-fix-');
-      const agySession = agyEnv.store.createSession({ projectId: agyEnv.project.id, kind: 'native', backendId: 'codex' });
-      const agyScript = writeRawPainterScript(agyEnv.dir);
-      const agyP = join(agyEnv.dir, 'agy.bin');
-      const agyD = join(agyEnv.dir, 'agy.done');
-      writeFileSync(agyP, buildFramePaintPayload(agySample));
-      const agyTerm = await agyEnv.service.create(agyEnv.project, {
-        kind: 'native',
-        sessionId: agySession.id,
-        cols: agySample.cols,
-        rows: agySample.rows,
-        launchSpec: { command: process.execPath, args: [agyScript, agyP, agyD], cwd: agyEnv.dir },
-      });
-      await vi.waitFor(() => expect(existsSync(agyD)).toBe(true), { timeout: 8_000, interval: 15 });
-      const agyMuxFrame = (await agyEnv.service.surfaceFrame(agyTerm.id, { fresh: true }))!;
-      const agyRefFrame = replaySurfaceFrame(agyRecording, agySample);
-      const agyMuxReading = readSurface(agyMuxFrame, agyMod.ANTIGRAVITY_SURFACE_PROFILE);
-      const agyRefReading = readSurface(agyRefFrame, agyMod.ANTIGRAVITY_SURFACE_PROFILE);
-      expect(agyMuxFrame.alternateScreen).toBe(true);
-      expect(agyMuxReading.keyboard).toBe(agyRefReading.keyboard);
-      expect(agyMuxReading.foreground).toBe(agyRefReading.foreground);
-      expect(agyMuxReading.background).toBe(agyRefReading.background);
-      expect(agyMuxReading.draft).toBe(agyRefReading.draft);
-      expect(agyMuxReading.draftText).toBe(agyRefReading.draftText);
-      expect(agyMuxReading.zones.composer).toEqual(agyRefReading.zones.composer);
+    it('2B: the matrix covers every backend and frame class', async () => {
+      const matrix = await loadMatrix();
+      expect(Object.keys(matrix).sort()).toEqual([...BACKENDS].sort());
+      for (const backend of BACKENDS) expect(Object.keys(matrix[backend]).sort(), backend).toEqual([...FRAME_CLASSES].sort());
+    });
+
+    const cells = BACKENDS.flatMap(backend => FRAME_CLASSES.map(frameClass => [backend, frameClass] as const));
+    it.each(cells)('2B: %s / %s frame reads identically on real tmux and riffet-mux', async (backend, frameClass) => {
+      const cell = (await loadMatrix())[backend][frameClass];
+      const label = `${backend}/${frameClass}`;
+      const { tmuxFrame, muxFrame, reading } = await readOnBothHosts(label, cell);
+      expect({
+        keyboard: reading.keyboard, foreground: reading.foreground, background: reading.background, draft: reading.draft,
+        draftText: cell.axes.draftText === undefined ? undefined : reading.draftText,
+        reason: reading.reason,
+      }, `${label} axes`).toEqual(cell.axes);
+      cell.check?.(tmuxFrame, muxFrame, reading);
+    }, 30_000);
+
+    it('2C: recorded Antigravity 1.5.25 alt-screen paste-scroll frame reads identically on tmux, riffet-mux and replay', async () => {
+      const { ANTIGRAVITY_SURFACE_PROFILE } = await loadPluginModule<{ ANTIGRAVITY_SURFACE_PROFILE: TuiSurfaceProfile }>(
+        'plugins', 'riffet', 'antigravity', 'composer.ts');
+      const recording = readSurfaceRecording(join(repoRoot, 'plugins/riffet/antigravity/fixtures/frames/paste-scroll.json'));
+      const sample = recording.frames[0]!;
+      const { reading } = await readOnBothHosts('antigravity/paste-scroll', { profile: ANTIGRAVITY_SURFACE_PROFILE, frame: sample });
+      const replayed = readSurface(replaySurfaceFrame(recording, sample), ANTIGRAVITY_SURFACE_PROFILE);
+      expect({ ...reading, unknownSince: undefined }).toEqual({ ...replayed, unknownSince: undefined });
     }, 30_000);
   });
 

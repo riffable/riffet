@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  readSurface, surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS,
+  borderColumns, lastRowMatching, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS,
   type SurfaceStringOptions, type TuiSurfaceProfile,
 } from './surface.js';
 import type { TerminalSurfaceFrame } from './surface-grid.js';
@@ -321,5 +321,40 @@ describe('SurfaceTracker', () => {
     suspendedMs = 10_000;
     expect(proseTracker.observe(at(11_000, '  Static prose')).foreground).toBe('unknown');
     expect(proseTracker.observe(at(12_000, '  Static prose')).foreground).toBe('ready');
+  });
+});
+
+describe('surface geometry helpers', () => {
+  const grid = (lines: string[], cols = 12) => surfaceFrameFromString(lines.join('\n'), { styleAvailable: false, cols, rows: lines.length }).grid;
+
+  it('reserves one column after the prompt glyph, with or without trailing blanks', () => {
+    const g = grid(['> ', '>x', '  ❯ hi']);
+    expect(promptInputLeft(g, 0, 0)).toBe(2);
+    expect(promptInputLeft(g, 1, 0)).toBe(1);
+    expect(promptInputLeft(g, 2, 2)).toBe(4);
+  });
+
+  it('rejects an input column at or past the right edge', () => {
+    const g = grid(['> x'], 3);
+    expect(promptInputLeft(g, 0, 0)).toBe(2);
+    expect(promptInputLeft(g, 0, 0, 2)).toBeUndefined();
+    expect(promptInputLeft(g, 0, 0, 1)).toBeUndefined();
+    expect(promptInputLeft(grid(['>'], 1), 0, 0)).toBeUndefined();
+  });
+
+  it('builds full-width bands and finds the last matching row', () => {
+    const g = grid(['a', 'b', 'a', '']);
+    expect(rowBand(g, 1, 3)).toEqual({ left: 0, right: 12, top: 1, bottom: 3 });
+    expect(rowBand(g, 2, 2)).toBeUndefined();
+    expect(lastRowMatching(g, /a/)).toBe(2);
+    expect(lastRowMatching(g, /a/, 2)).toBe(0);
+    expect(lastRowMatching(g, /z/)).toBe(-1);
+  });
+
+  it('measures box borders and requires an interior', () => {
+    const g = grid(['  ╭────╮', '  ╭╮', ''], 10);
+    expect(borderColumns(g, 0, '╭', '╮')).toEqual({ left: 2, right: 7 });
+    expect(borderColumns(g, 1, '╭', '╮')).toBeUndefined();
+    expect(borderColumns(g, 2, '╭', '╮')).toBeUndefined();
   });
 });

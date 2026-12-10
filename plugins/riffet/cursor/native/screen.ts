@@ -1,7 +1,7 @@
 import type { NativeStatus } from '@contracts';
 import {
-  AppError, readSurface, surfaceFrameFromString, type CellGrid, type SurfaceComposer, type SurfaceReading,
-  type SurfaceTracker, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
+  AppError, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, type CellGrid, type SurfaceComposer,
+  type SurfaceReading, type SurfaceTracker, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import { readCursorFollowUpTray, summarizeCursorFollowUps, type CursorFollowUpTray, type FollowUps } from './follow-ups.js';
@@ -202,10 +202,6 @@ function layout(grid: CellGrid) {
   return { tail, lines, status, afterComposer, prompt, exitArmed, subview, selectedCommand };
 }
 
-function zone(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined {
-  return top < bottom ? { left: 0, right: grid.cols, top, bottom } : undefined;
-}
-
 function hintOffset(text: string): number | undefined {
   const suffix = STOP_HINT.exec(text);
   if (suffix && EMPTY_PROMPT.test(text.slice(0, suffix.index).replace(PROMPT_BAR, '').trim())) return suffix.index;
@@ -215,15 +211,14 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   const { tail, afterComposer, prompt } = layout(grid);
   if (!prompt) return undefined;
   const match = PROMPT_BAR.exec(prompt.text)!;
-  const afterPrompt = match[0].indexOf('→') + 1;
-  // Cursor reserves one column between '→' and the draft, even when trailing blanks are trimmed.
-  const left = afterPrompt + (grid.cell(afterPrompt, prompt.y)?.char.trim() ? 0 : 1);
+  const left = promptInputLeft(grid, prompt.y, match[0].indexOf('→'));
+  if (left === undefined) return undefined;
   const top = prompt.y;
   const reviewHint = tail.findIndex((row, index) => row.y > top && index < afterComposer && BELOW_COMPOSER.test(row.text));
   const bottom = tail[(reviewHint < 0 ? afterComposer : reviewHint) - 1]!.y + 1;
   const right = bottom === top + 1 ? hintOffset(prompt.text) ?? grid.cols : grid.cols;
   if (left >= right) return undefined;
-  const bounds = zone(grid, top, bottom)!;
+  const bounds = rowBand(grid, top, bottom)!;
   return {
     ...bounds, input: { left, right, top, bottom },
     continuationLeft: 0, hint: { x: left, y: top }, legacyFocus: true,
@@ -236,11 +231,11 @@ export const CURSOR_SURFACE_PROFILE: TuiSurfaceProfile = {
   locateStatus(grid, composer) {
     const status = tailRows(grid, composer.top, 3)
       .findLast(row => SPINNER_LINE.test(row.text) || BUSY_STATUS.test(row.text));
-    return status && zone(grid, status.y, status.y + 1);
+    return status && rowBand(grid, status.y, status.y + 1);
   },
   locateOverlay(grid, composer) {
     const { tail, subview } = layout(grid);
-    if (subview) return zone(grid, tail.at(-1)!.y, grid.rows);
+    if (subview) return rowBand(grid, tail.at(-1)!.y, grid.rows);
     const candidates = tail.slice(-10);
     const selection = composer && APPROVAL_CHOICE.test(grid.rowText(composer.top) ?? '');
     const overlay = candidates.find(row => {
@@ -249,7 +244,7 @@ export const CURSOR_SURFACE_PROFILE: TuiSurfaceProfile = {
     });
     // Feedback replaces the composer, so a stale footer must not confer focus.
     if (composer && FEEDBACK_PROMPT.test(grid.rowText(composer.top) ?? '')) return composer;
-    if (overlay) return zone(grid, overlay.y, grid.rows);
+    if (overlay) return rowBand(grid, overlay.y, grid.rows);
   },
   foreground(grid, { composer }) {
     if (!composer) return 'unknown';

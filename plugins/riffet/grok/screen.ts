@@ -1,6 +1,7 @@
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
-  AppError, readSurface, redactSensitiveText, stripTerminalSequences, surfaceFrameFromString, SurfaceTracker,
+  AppError, borderColumns, lastRowMatching, promptInputLeft, readSurface, redactSensitiveText, rowBand,
+  stripTerminalSequences, surfaceFrameFromString, SurfaceTracker,
   type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
@@ -40,24 +41,6 @@ const TRUST = 'Do you trust the contents of this directory?';
 const PASTE_CHIP = /^\[Pasted:\s*(?:(\d+)\s+lines?|(\d+(?:\.\d+)?)\s*(B|KB|MB))\]$/i;
 const SCROLLBAR = /^[▁▂▃▄▅▆▇█▀░▒▓]$/;
 
-function lastRowMatching(grid: CellGrid, pattern: RegExp, before = grid.rows): number {
-  for (let y = Math.min(grid.rows, before) - 1; y >= 0; y--) {
-    if (pattern.test(grid.rowText(y) ?? '')) return y;
-  }
-  return -1;
-}
-
-function borderColumns(grid: CellGrid, y: number, leftChar: string, rightChar: string): { left: number; right: number } | undefined {
-  let left = -1;
-  let right = -1;
-  for (let x = 0; x < grid.cols; x++) {
-    const ch = grid.cell(x, y)?.char;
-    if (left < 0 && ch === leftChar) left = x;
-    if (ch === rightChar) right = x;
-  }
-  return left >= 0 && right > left + 1 ? { left, right } : undefined;
-}
-
 function locateBoxedComposer(grid: CellGrid, footerY: number): SurfaceComposer | undefined {
   const bottom = lastRowMatching(grid, BOX_BOTTOM, footerY);
   if (bottom < 2) return undefined;
@@ -79,9 +62,8 @@ function locateBoxedComposer(grid: CellGrid, footerY: number): SurfaceComposer |
     break;
   }
   if (promptX < 0) return undefined;
-  const afterPrompt = promptX + 1;
-  const inputLeft = afterPrompt + (grid.cell(afterPrompt, promptRow)?.char.trim() ? 0 : 1);
-  if (inputLeft >= boxRight) return undefined;
+  const inputLeft = promptInputLeft(grid, promptRow, promptX, boxRight);
+  if (inputLeft === undefined) return undefined;
 
   let hasScrollbar = false;
   for (let y = promptRow; y < bottom; y++) {
@@ -115,9 +97,8 @@ function locateUnboxedComposer(grid: CellGrid, footerY: number): SurfaceComposer
     if (promptX >= 0 && ch === '│') right = x;
   }
   if (left < 0 || promptX < 0) return undefined;
-  const afterPrompt = promptX + 1;
-  const inputLeft = afterPrompt + (grid.cell(afterPrompt, row)?.char.trim() ? 0 : 1);
-  if (inputLeft >= right) return undefined;
+  const inputLeft = promptInputLeft(grid, row, promptX, right);
+  if (inputLeft === undefined) return undefined;
   const zoneRight = Math.min(grid.cols, right + (right < grid.cols ? 1 : 0));
   return {
     left, right: zoneRight, top: row, bottom: row + 1,
@@ -138,7 +119,7 @@ function locateOverlay(grid: CellGrid): SurfaceZone | undefined {
   for (let y = 0; y < grid.rows; y++) {
     const line = grid.rowText(y) ?? '';
     if (APPROVAL.test(line) || line.includes(TRUST)) {
-      return { left: 0, right: grid.cols, top: y, bottom: y + 1 };
+      return rowBand(grid, y, y + 1);
     }
   }
   return undefined;
@@ -149,7 +130,7 @@ function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | 
   for (let y = composer.top - 1; y >= start; y--) {
     const line = grid.rowText(y) ?? '';
     if (BUSY_STATUS.test(line) || QUEUED.test(line) || RETRYING.test(line)) {
-      return { left: 0, right: grid.cols, top: y, bottom: y + 1 };
+      return rowBand(grid, y, y + 1);
     }
   }
   return undefined;
