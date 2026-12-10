@@ -85,7 +85,7 @@ const CATALOG_FILE = 'apps/server/src/backends/catalog.ts';
 const PLUGIN_ENTRY = /^plugins\/riffet\/[^/]+\/index\.ts$/;
 
 // Traits used only by core built-in drivers and intentionally not exposed on the plugin AgentTraits API yet.
-const CORE_ONLY_TRAITS = new Set(['extensionToggles', 'modelSourceCatalogFromCli', 'crossFamilyProfileContinuation', 'requiresTmux']);
+const CORE_ONLY_TRAITS = new Set(['extensionToggles', 'modelSourceCatalogFromCli', 'crossFamilyProfileContinuation']);
 /**
  * Traits the core no longer reads but `AgentTraits` keeps, marked `@deprecated`, so plugins built against a released
  * API still compile (docs/TURN-LIFECYCLE.md §4.3).

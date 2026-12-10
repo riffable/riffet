@@ -43,8 +43,8 @@ msgstr "{0, plural, other {交给了 # 项委托}}"
 msgid "{0} · 不可用"
 msgstr "{0} · 不可用"
 
+#. placeholder {0}: machine.muxInfo.version
 #. placeholder {0}: machine.node.version
-#. placeholder {0}: machine.tmuxInfo.version
 #: src/app/settings/SupportSections.tsx
 msgid "{0} · 内置"
 msgstr "{0} · 内置"
@@ -58,12 +58,6 @@ msgstr "{0} · 开发构建"
 #: src/app/settings/UpdateSection.tsx
 msgid "{0} · 未记录发布版本"
 msgstr "{0} · 未记录发布版本"
-
-#. placeholder {0}: machine.tmuxInfo.version
-#. placeholder {1}: machine.tmuxInfo.minVersion
-#: src/app/settings/SupportSections.tsx
-msgid "{0} · 需要 {1}+"
-msgstr "{0} · 需要 {1}+"
 
 #. placeholder {0}: kindLabel(KIND_META[item.kind].label)
 #. placeholder {1}: formatBytes(item.bytes)
@@ -895,6 +889,7 @@ msgid "不可恢复"
 msgstr "不可恢复"
 
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/SupportSections.tsx
 msgid "不可用"
 msgstr "不可用"
 
@@ -6783,15 +6778,6 @@ msgstr "未命名会话"
 #: src/app/settings/ProviderModelList.tsx
 msgid "未声明"
 msgstr "未声明"
-
-#: src/app/settings/SupportSections.tsx
-msgid "未安装"
-msgstr "未安装"
-
-#. placeholder {0}: machine.tmuxInfo.minVersion
-#: src/app/settings/SupportSections.tsx
-msgid "未安装 · 需要 {0}+"
-msgstr "未安装 · 需要 {0}+"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "未完成"

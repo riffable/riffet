@@ -43,8 +43,8 @@ msgstr ""
 msgid "{0} · 不可用"
 msgstr ""
 
+#. placeholder {0}: machine.muxInfo.version
 #. placeholder {0}: machine.node.version
-#. placeholder {0}: machine.tmuxInfo.version
 #: src/app/settings/SupportSections.tsx
 msgid "{0} · 内置"
 msgstr ""
@@ -57,12 +57,6 @@ msgstr ""
 #. placeholder {0}: health.version
 #: src/app/settings/UpdateSection.tsx
 msgid "{0} · 未记录发布版本"
-msgstr ""
-
-#. placeholder {0}: machine.tmuxInfo.version
-#. placeholder {1}: machine.tmuxInfo.minVersion
-#: src/app/settings/SupportSections.tsx
-msgid "{0} · 需要 {1}+"
 msgstr ""
 
 #. placeholder {0}: kindLabel(KIND_META[item.kind].label)
@@ -895,6 +889,7 @@ msgid "不可恢复"
 msgstr ""
 
 #: src/app/settings/BackendProfilesSection.tsx
+#: src/app/settings/SupportSections.tsx
 msgid "不可用"
 msgstr ""
 
@@ -6782,15 +6777,6 @@ msgstr ""
 
 #: src/app/settings/ProviderModelList.tsx
 msgid "未声明"
-msgstr ""
-
-#: src/app/settings/SupportSections.tsx
-msgid "未安装"
-msgstr ""
-
-#. placeholder {0}: machine.tmuxInfo.minVersion
-#: src/app/settings/SupportSections.tsx
-msgid "未安装 · 需要 {0}+"
 msgstr ""
 
 #: src/app/design/surfaces/SessionChapter.tsx

@@ -46,13 +46,6 @@ delete process.env.RIFFET_SUPERVISOR_PID;
 export const BUNDLED_NODE = process.env.RIFFET_BUNDLED_NODE === '1';
 
 /**
- * Path to the private `tmux` binary bundled inside the macOS App (`RIFFET_BUNDLED_TMUX`), read once
- * and removed from the environment so user terminals and agents keep their own PATH and tmux.
- */
-export const BUNDLED_TMUX: string | undefined = process.env.RIFFET_BUNDLED_TMUX?.trim() || undefined;
-delete process.env.RIFFET_BUNDLED_TMUX;
-
-/**
  * Path to the private `riffet-mux` binary bundled inside the macOS App or distribution package
  * (`RIFFET_BUNDLED_MUX`), read once and removed from the environment so user terminals and agents
  * never inherit the host override.

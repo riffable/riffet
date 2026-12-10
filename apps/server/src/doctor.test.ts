@@ -140,7 +140,6 @@ describe('doctor', () => {
   it('prefers riffet-mux over tmux in Runtime checks and only fails when both are unavailable', () => {
     const base: DoctorMachineReport = {
       tmux: false,
-      tmuxInfo: { status: 'missing', minVersion: '3.2', installCommand: 'brew install tmux' },
       tailscale: { present: false, message: 'not found' },
       warnings: [],
       checkedAt: '2026-12-10T00:00:00.000Z',
@@ -148,7 +147,6 @@ describe('doctor', () => {
 
     const muxActive = runtimeTerminalChecks({
       machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0', bundled: true } },
-      affectedTmuxAgents: ['Claude Code'],
       hasLegacyTmuxSocket: false,
       preferredHost: 'mux',
     });
@@ -157,7 +155,6 @@ describe('doctor', () => {
 
     const muxWithLegacySock = runtimeTerminalChecks({
       machine: { ...base, mux: true, muxInfo: { status: 'ok', version: '0.1.0' } },
-      affectedTmuxAgents: ['Claude Code'],
       hasLegacyTmuxSocket: true,
       preferredHost: 'mux',
     });
@@ -170,9 +167,7 @@ describe('doctor', () => {
         mux: false,
         muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' },
         tmux: true,
-        tmuxInfo: { status: 'ok', version: '3.5a', minVersion: '3.2' },
       },
-      affectedTmuxAgents: ['Claude Code'],
       preferredHost: 'mux',
     });
     expect(fallbackToTmux.find(check => check.id === 'mux')?.status).toBe('warn');
@@ -180,7 +175,6 @@ describe('doctor', () => {
 
     const bothMissing = runtimeTerminalChecks({
       machine: { ...base, mux: false, muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' } },
-      affectedTmuxAgents: ['Claude Code'],
       preferredHost: 'mux',
     });
     expect(bothMissing.find(check => check.id === 'mux')?.status).toBe('fail');

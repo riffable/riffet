@@ -42,15 +42,7 @@ export function BackendPicker({ backends, backendId, disabled, onChange, onOpen,
               <AgentLogo backend={entry.backendId} size={14} className="size-3.5" />
               <span className="flex min-w-0 flex-col py-1">
                 <span>{label(entry.backendId)}</span>
-                {entry.missingPrerequisite ? (
-                  <span className="text-xs text-warning">
-                    {entry.missingPrerequisite.status === 'too_old'
-                      ? t`tmux 过旧 · 需要 ${entry.missingPrerequisite.minVersion}+`
-                      : t`需要 tmux ${entry.missingPrerequisite.minVersion}+`}
-                  </span>
-                ) : !entry.available && entry.reason ? (
-                  <span className="text-xs text-fg-3">{entry.reason}</span>
-                ) : null}
+                {!entry.available && entry.reason && <span className="text-xs text-fg-3">{entry.reason}</span>}
               </span>
             </DropdownMenuRadioItem>
           ))}

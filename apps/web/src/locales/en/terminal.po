@@ -770,10 +770,6 @@ msgstr "Reopen"
 msgid "重新打开 {backendLabel} 后继续原生会话。"
 msgstr "Reopen {backendLabel} to continue the native session."
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "重新检测"
-msgstr "Check again"
-
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "重新连接"

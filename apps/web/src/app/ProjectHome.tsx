@@ -39,7 +39,6 @@ import { useLists, useStores } from './state/stores';
 import { QuickChatHistory } from './QuickChatHistory';
 import type { SessionAction } from './Sidebar';
 import { QuickAction } from './QuickAction';
-import { PrerequisiteNotice } from './RuntimePrerequisite';
 import { AssistantSetup } from './work-items/AssistantSetup';
 import { isDefaultMember } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
@@ -168,7 +167,6 @@ interface Props extends NewSessionComposerProps {
  */
 export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
-  const { catalog: catalogStore } = useStores();
   const quickChat = backendId === 'chat';
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
   const assistant = Boolean(member) || isAssistantProject(project);
@@ -220,18 +218,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   }, [member, memberToolGroupsKey, pickScope]);
   const activeServerId = serverId ?? (project && !project.system ? (serverOfObject(project.id) ?? '') : '');
   const activeServer = serverOptions?.find((item) => item.id === activeServerId) ?? serverOptions?.[0];
-  const remoteServerName = activeServerId ? activeServer?.name : undefined;
-  const activePrerequisite = !quickChat ? backend?.missingPrerequisite : undefined;
-  const [recheckingPrereq, setRecheckingPrereq] = useState(false);
-  const recheckPrerequisite = useCallback(async () => {
-    setRecheckingPrereq(true);
-    try {
-      await catalogStore.recheckBackends(activeServerId);
-      onRetryCatalog();
-    } finally {
-      setRecheckingPrereq(false);
-    }
-  }, [catalogStore, activeServerId, onRetryCatalog]);
   const { phones } = useControllablePhones(member ? toolGroups : NO_TOOL_GROUPS);
   const pluginTools = usePluginToolGroups(member ? toolGroups : NO_TOOL_GROUPS);
   const linkedServerTools = useLinkableServers(toolGroups, !quickChat && !activeServerId);
@@ -314,17 +300,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     if (!grouped || !backend?.profiles.length) return undefined;
     const saved = settings.nativeBackendDefaults?.[backendId]?.profileId ?? backend.profiles.find((profile) => profile.isDefault)?.id;
     return backend.profiles.map((profile) => {
-      if (backend.missingPrerequisite) {
-        return {
-          id: profile.id,
-          label: profile.name,
-          models: [],
-          loading: false,
-          missingPrerequisite: backend.missingPrerequisite,
-          ...(remoteServerName ? { prerequisiteServerName: remoteServerName } : {}),
-          preferred: profile.id === saved,
-        };
-      }
       const entry = grouped.find((item) => item.profile.id === profile.id);
       const list = entry?.available === false ? [] : entry?.models ?? [];
       const remembered = rememberedModelName(backendId, profile.id, list);
@@ -340,7 +315,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         ...(remembered ? { rememberedModelId: composeChoice(profile.id, remembered) } : {}),
       };
     });
-  }, [grouped, backend, backendId, settings.nativeBackendDefaults, settings.defaultModel, assistant, label, t, remoteServerName]);
+  }, [grouped, backend, backendId, settings.nativeBackendDefaults, settings.defaultModel, assistant, label, t]);
   const slash = useSlashCatalog(quickChat || backend?.available === false ? undefined : backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}), ...(activeServerId ? { serverId: activeServerId } : {}) });
   const selected = backendSelection(backendId, activeCatalog, selection);
   const effectiveSelection = launchSelection(activeCatalog, selected);
@@ -380,18 +355,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
       const label = profile?.name ?? agent.label;
       // The provider in force lists the composer's own catalog; the others, while it has several
       // that have not all been read, are listed like another agent's and fill in as they answer.
-      if (entry.missingPrerequisite) {
-        return {
-          id,
-          label,
-          agent,
-          preferred: profile?.id === saved,
-          models: [],
-          loading: false,
-          missingPrerequisite: entry.missingPrerequisite,
-          ...(remoteServerName ? { prerequisiteServerName: remoteServerName } : {}),
-        };
-      }
       if (id === activeSourceId) return { id, label, agent, models: activeModels, loading: catalogLoading && !models.length, ...(!models.length && (backendIssue || modelsError) ? { issue: backendIssue || modelsError } : {}) };
       const probe = agentModels.probed(entry.backendId, profile?.id);
       const isDefault = profile?.id === defaultProfile;
@@ -456,7 +419,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   useEffect(() => {
     if (!agentChoices || !agentPickerOpen) return;
     for (const entry of pickerBackends) {
-      if (entry.missingPrerequisite) continue;
       if (entry.backendId === backendId && groupedProviders) continue;
       const defaultProfile = (entry.profiles.find((profile) => profile.isDefault) ?? entry.profiles[0])?.id;
       for (const profileId of entry.profiles.length ? entry.profiles.map((profile) => profile.id) : [undefined]) {
@@ -555,7 +517,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const pillClass = 'flex h-7 max-w-full items-center gap-1.5 rounded-control px-2 text-xs text-fg-2 transition-colors outline-none hover:bg-hover hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg focus-visible:ring-2 focus-visible:ring-focus';
 
   const creationNotices: FeedbackMessage[] = [];
-  if (backendIssue && !activePrerequisite) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
+  if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
   if (selectionHeld) creationNotices.push({ id: 'selection', text: t`模型选择已保留，目录恢复前暂不能发送。`, tone: 'neutral' });
   if (needsRemoteDirectory) creationNotices.push({ id: 'remote-directory', text: t`先在 ${activeServer?.name ?? ''} 选择一个目录`, tone: 'neutral' });
 
@@ -656,7 +618,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         pickersDisabled={catalogWaited && models.length > 0}
         modelsLoading={catalogLoading}
         modelsError={modelsError}
-        onRetryModels={recheckPrerequisite}
+        onRetryModels={onRetryCatalog}
         toolbar={!quickChat && capabilities?.permissions.length ? (
           <ApprovalPicker
             side={fullscreen ? 'top' : 'bottom'}
@@ -738,12 +700,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         activeProviderId={providerChoices ? activeProfileId : agentSources ? activeSourceId : undefined}
         modelLeading={agentSources && <><AgentLogo backend={backendId} size={14} className="shrink-0" /><span className="sr-only">{label(backendId)}</span></>}
         modelSourceLabel={activeServerId && activeServer ? t`来自 ${activeServer.name}` : undefined}
-        onPreviewModelProvider={(id) => {
-          const other = splitOther(`${id}${OTHER_AGENT}`);
-          if (other && id !== activeSourceId && !pickerBackends.find((entry) => entry.backendId === other.backendId)?.missingPrerequisite) {
-            agentModels.load(other.backendId, other.profileId);
-          }
-        }}
+        onPreviewModelProvider={(id) => { const other = splitOther(`${id}${OTHER_AGENT}`); if (other && id !== activeSourceId) agentModels.load(other.backendId, other.profileId); }}
         onSelectModelProvider={selectModelProvider}
         onModelPickerOpenChange={agentChoices ? (open) => { setAgentPickerOpen(open); if (open) onAgentPickerOpen(); } : undefined}
         modelUsageTarget={activeAgentMissing ? undefined : { serverId: activeServerId, backendId, profileId: activeProfileId }}
@@ -834,16 +791,6 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         }}
         onError={onError}
       />
-      {activePrerequisite && (
-        <PrerequisiteNotice
-          prerequisite={activePrerequisite}
-          subject={label(backendId)}
-          serverName={remoteServerName}
-          rechecking={recheckingPrereq}
-          onRecheck={() => void recheckPrerequisite()}
-          className="mt-2"
-        />
-      )}
       <FeedbackNotices scope={`${project?.id ?? 'global'}:${backendId}:${activeProfileId ?? ''}`} messages={creationNotices}
         className="mt-2" noticeClassName="items-start rounded-container px-3 py-2 text-xs" icon={null}
         action={message => message.id.startsWith('backend:')

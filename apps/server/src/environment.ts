@@ -30,7 +30,7 @@ const execFile = promisify(execFileCallback);
 const LEAKED_PREFIXES = ['ANTHROPIC_', 'CLAUDE_', 'CLAUDE_CODE_', 'CURSOR_', 'MIRAGE_', 'SSH_', 'RIFFET_RESTART_'];
 /** Shell/session bookkeeping and caller terminal identity that would confuse a fresh login or colour detection inside a terminal. */
 const LEAKED_KEYS = new Set([
-  'TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED', 'RIFFET_BUNDLED_TMUX',
+  'TMUX', 'TMUX_PANE', 'OLDPWD', 'SHLVL', '_', 'PROMPT_COMMAND', 'RIFFET_RESTART_DETACHED',
   'COLORFGBG', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERM_SESSION_ID',
 ]);
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconChevronDown, IconColumns2, IconPlus, IconRefreshCw, IconRows2, IconTerminal, IconX } from '@/components/icons';
-import { TERMINAL_BUDGET, type RuntimePrerequisite, type TerminalInfo, type TerminalProfile } from '@contracts';
+import { IconChevronDown, IconColumns2, IconPlus, IconRows2, IconTerminal, IconX } from '@/components/icons';
+import { TERMINAL_BUDGET, type TerminalInfo, type TerminalProfile } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -9,7 +9,6 @@ import { ResizeHandle } from '@/components/ui/resize-handle';
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { DOCK_MIN, dockMaxHeight } from '@/app/state/uiStore';
-import { CommandSnippet, usePrerequisiteCopy } from '@/app/RuntimePrerequisite';
 import type { CreateShellOptions } from '@/app/use-terminal-actions';
 import { TerminalView } from './TerminalView';
 
@@ -28,8 +27,6 @@ interface Props {
   onChanged: (terminal: TerminalInfo) => void;
   onClose: (terminal: TerminalInfo) => void;
   onError: (message: string) => void;
-  /** Host prerequisite missing when starting a shell on this project's server. */
-  prerequisite?: { prerequisite: RuntimePrerequisite; serverName?: string };
   /** Fill the mobile full-screen surface selected by the owning shell. */
   fullscreen?: boolean;
 }
@@ -45,12 +42,11 @@ export function shellTabLabel(terminal: TerminalInfo): string {
 }
 
 export function TerminalDock({
-  terminals, profiles = EMPTY_PROFILES, selectedId, height, onHeightChange, onSelect, onCreate, onHide, onChanged, onClose, onError, prerequisite, fullscreen = false,
+  terminals, profiles = EMPTY_PROFILES, selectedId, height, onHeightChange, onSelect, onCreate, onHide, onChanged, onClose, onError, fullscreen = false,
 }: Props) {
   const { t } = useLingui();
   const active = terminals.find((terminal) => terminal.id === selectedId) ?? terminals[0];
   const [splitId, setSplitId] = useState<string | null>(null);
-  const [rechecking, setRechecking] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
   const [dockWidth, setDockWidth] = useState(0);
   useEffect(() => {
@@ -232,42 +228,11 @@ export function TerminalDock({
             );
           })}
         </div>
-      ) : prerequisite ? (
-        <TerminalPrerequisiteEmpty
-          prerequisite={prerequisite.prerequisite}
-          serverName={prerequisite.serverName}
-          rechecking={rechecking}
-          onRecheck={() => {
-            if (rechecking) return;
-            setRechecking(true);
-            void onCreate().finally(() => setRechecking(false));
-          }}
-        />
       ) : (
         <EmptyState className="flex-1 py-4" title={t`没有运行中的终端`} description={t`终端运行在服务器，关闭浏览器后仍会保留。`}>
           <Button size="sm" onClick={() => void onCreate()}><IconPlus /><Trans>新建终端</Trans></Button>
         </EmptyState>
       )}
     </section>
-  );
-}
-
-function TerminalPrerequisiteEmpty({ prerequisite, serverName, rechecking, onRecheck }: {
-  prerequisite: RuntimePrerequisite;
-  serverName?: string;
-  rechecking: boolean;
-  onRecheck: () => void;
-}) {
-  const copy = usePrerequisiteCopy(prerequisite, { ...(serverName ? { serverName } : {}) });
-  return (
-    <EmptyState className="flex-1 py-4" icon={<IconTerminal />} title={copy.title} description={copy.description}>
-      <div className="flex w-full max-w-80 flex-col items-center gap-2.5">
-        <CommandSnippet command={prerequisite.installCommand} />
-        <Button size="sm" variant="secondary" busy={rechecking} onClick={onRecheck}>
-          <IconRefreshCw />
-          <Trans>重新检测</Trans>
-        </Button>
-      </div>
-    </EmptyState>
   );
 }

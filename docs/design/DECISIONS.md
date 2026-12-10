@@ -1816,7 +1816,7 @@
 - **原因**：直接把缺 `tmux` 归为未安装会让已装 Claude Code 的用户在菜单里找不到该 Agent；全局报错又会误伤不依赖 `tmux` 的 Codex 等后端和历史会话阅读；在界面后台替用户静默执行 `brew` / `apt` 涉及 `sudo` 与全局环境修改，不可控。Mac App 内嵌私有 `tmux` 只需约 2–3 MB 即可消除本机用户的全部安装摩擦。
 - **否决**：在菜单里隐藏缺 `tmux` 的已安装 Agent；在首次引导里新增独立「安装 tmux」步骤（打扰只用 Codex 的用户）；在 Web 后台替用户静默跑 `brew install` / `apt install`；因为兼容旧版 `tmux < 3.2` 退回旧的 `tmux attach` 轮询方案。
 - **范围**：契约、服务端、CLI、Web 与 macOS 打包先行落地；Mac 原生与移动端模型面板按 W 类对齐消费 `missingPrerequisite`。
-- **规则**：[模式](system/patterns.md) §1.3、§1.5；[终端](../TERMINAL.md)；代码见 `packages/contracts/src/backends.ts`、`apps/server/src/terminal/tmux-bin.ts`、`apps/server/src/backends/catalog.ts`、`apps/server/src/doctor.ts`、`apps/web/src/app/session/ModelPicker.tsx`、`apps/web/src/app/terminal/TerminalDock.tsx`、`apps/macos/scripts/build-server-payload.sh`。
+- **规则**：[模式](system/patterns.md) §1.3、§1.5；[终端](../TERMINAL.md)；代码见 `packages/contracts/src/backends.ts`、`apps/server/src/backends/catalog.ts`、`apps/server/src/doctor.ts`、`apps/web/src/app/session/ModelPicker.tsx`、`apps/web/src/app/terminal/TerminalDock.tsx`、`apps/macos/scripts/build-server-payload.sh`（其中 `tmux` 探测与打包逻辑已于 2026-12-10 随 `riffet-mux` 取代移除）。
 
 ## 2026-12-09 · iOS 设置首页的封面
 
@@ -1986,3 +1986,11 @@
   - 滚到任一端或回到最新一行时自动出现：先实现过，用户认为到底时不需要额外的出现，往回拉一下就够。
 - **范围**：Android。iPhone 待跟进，tab 栏用系统的滚动时缩小。
 - **规则**：[移动端页面](system/mobile.md) §1.1、§9.1；[Android](system/android.md) §3.1。实现见 `ui/app/ScrollAway.kt`。
+
+## 2026-12-10 · `riffet-mux` 取代 `tmux`：移除 Mac 私有 `tmux` 打包与 Web `tmux` 运行前提界面
+
+- **决定**：移除 `Riffet.app` 中内嵌的私有 `tmux` 二进制及其 Homebrew 动态库重定位逻辑（保留单文件 `riffet-mux` 与内嵌 Node），同步移除服务端 `tmux-bin.ts`、契约里的 `RuntimePrerequisite` / `MachineTmuxInfo` / `missingPrerequisite` 字段及 Web 端一整套「缺少 `tmux 3.2+`」的就地安装引导组件；设置 › 诊断「本机环境」改展示 `Node.js` 与 `riffet-mux`。保留 CLI 侧的 Node.js 兼容路径扫描与 `riffet update` 升级前 `engines.node` 校验。
+- **原因**：自研单文件终端宿主 `riffet-mux`（[RIFFET-MUX.md](../RIFFET-MUX.md)）已作为默认终端宿主随包交付，不再要求用户安装外部 `tmux`；继续在 Mac 打包机强依赖 Homebrew `tmux` 或在 Web 诊断/选择器里把缺 `tmux` 提示给用户反而会增加构建负担并误导用户。
+- **替代**：2026-12-09「运行前提（Node / tmux）分级暴露，Mac 内嵌私有 tmux」中所有与 `tmux` 打包、探测及界面提示相关的部分；该决定中的 CLI Node 门槛提示与 `riffet update` 前置校验继续保留。
+- **范围**：契约、服务端、Web 与 macOS 打包脚本。
+- **规则**：[RIFFET-MUX.md](../RIFFET-MUX.md)；代码见 `apps/server/src/terminal/mux-bin.ts`、`apps/server/src/doctor.ts`、`apps/web/src/app/settings/SupportSections.tsx`、`apps/macos/scripts/build-server-payload.sh`。

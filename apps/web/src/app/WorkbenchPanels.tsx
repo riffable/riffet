@@ -221,7 +221,6 @@ export function DockHost({ mode, show, onCreate, onChanged, onClose, onError }: 
   const open = useUi((state) => state.dockOpen);
   const height = useUi((state) => state.dockHeight);
   const selectedId = useUi((state) => state.selectedTerminalId);
-  const terminalPrerequisite = useUi((state) => state.terminalPrerequisite);
   const projectId = useNav((state) => state.projectId);
   const terminals = useLists((state) => state.terminals);
   const profiles = useSettings((state) => state.terminal?.profiles);
@@ -234,7 +233,7 @@ export function DockHost({ mode, show, onCreate, onChanged, onClose, onError }: 
   useEffect(() => {
     const opened = open && !wasOpen.current;
     wasOpen.current = open;
-    if (show && opened && shell.length === 0 && ui.get().terminalPrerequisite?.projectId !== projectId) void onCreate();
+    if (show && opened && shell.length === 0) void onCreate();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the open transition creates
   }, [open]);
   // When the last tab goes, a shell that was live ended (closed or `exit`), so the dock hides, as an
@@ -265,7 +264,6 @@ export function DockHost({ mode, show, onCreate, onChanged, onClose, onError }: 
       onChanged={onChanged}
       onClose={onClose}
       onError={onError}
-      {...(terminalPrerequisite && terminalPrerequisite.projectId === projectId ? { prerequisite: terminalPrerequisite } : {})}
     /></Suspense></ErrorBoundary>
   );
   if (mode === 'desktop') return <Collapse open={open} className="shrink-0 duration-[var(--duration-slow)]">{dock(false)}</Collapse>;

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
-import { detectTailscale } from '@riffet/plugin-api/kit';
+import { detectTailscale, tmuxTooOld } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
 import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
@@ -19,7 +19,6 @@ import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
-import { probeTmux, tmuxInstallCommand } from './terminal/tmux-bin.js';
 import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
@@ -30,12 +29,12 @@ import { readSurfaceDriftSamples } from './surface-drift.js';
 export type { DoctorCheck, DoctorStatus };
 
 /** The CLIs the core still checks itself, in report order; an Agent from a plugin reports through `doctorChecks`. */
-const BACKENDS: Record<string, { label: string; env?: string; command: string; install: string; versions: CliVersionRange; requiresTmux?: boolean }> = {
+const BACKENDS: Record<string, { label: string; env?: string; command: string; install: string; versions: CliVersionRange }> = {
   codex: { label: 'Codex CLI', env: 'CODEX_CLI', command: 'codex', install: 'Install it with `npm i -g @openai/codex`, or set CODEX_CLI / the profile executable.', versions: codexFlavor.cliVersions },
-  claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS, requiresTmux: true },
+  claude: { label: 'Claude Code', env: 'CLAUDE_CLI', command: 'claude', install: 'Install it with `npm i -g @anthropic-ai/claude-code`, or set CLAUDE_CLI / the profile executable.', versions: CLAUDE_CLI_VERSIONS },
   dsh: { label: 'DeepSeek Harness', command: 'dsh', install: `Install it with \`npm i -g @deepseek-ai/dsh@${DSH_CLI_VERSIONS.minimum}\`, or set the profile executable.`, versions: DSH_CLI_VERSIONS },
   traex: { label: 'TRAE CLI', env: 'TRAEX_CLI', command: 'traex', install: 'Install the TRAE CLI (`traex`), or set TRAEX_CLI / the profile executable.', versions: traexFlavor.cliVersions },
-  pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS, requiresTmux: true },
+  pi: { label: 'pi', env: 'PI_CLI', command: 'pi', install: 'Install it with `npm i -g @earendil-works/pi-coding-agent`, or set PI_CLI / the profile executable.', versions: PI_CLI_VERSIONS },
 };
 
 /** The bundled CLI and the TypeScript source sit at different depths, so look upward for our own manifest. */
@@ -237,27 +236,31 @@ export type DoctorMachineReport = MachineReport & {
 
 export async function machineReport(): Promise<DoctorMachineReport> {
   const cwd = process.cwd();
-  const [muxInfo, tmuxInfo, tailscale] = await Promise.all([probeMux({ fresh: true, cwd }), probeTmux({ fresh: true, cwd }), detectTailscale(cwd)]);
+  const [muxInfo, tmuxRun, tailscale] = await Promise.all([
+    probeMux({ fresh: true, cwd }),
+    runProcess('tmux', ['-V'], { cwd, timeoutMs: 3000, maxOutputBytes: 16 * 1024 }),
+    detectTailscale(cwd),
+  ]);
   const minVersion = packageManifest()?.engines?.node?.replace(/^>=\s*/, '').trim();
   const preferredHost = preferredTerminalHost();
   const muxOk = muxInfo.status === 'ok';
-  const tmuxOk = tmuxInfo.status === 'ok';
+  const tmuxOld = tmuxRun.code === 0 && tmuxTooOld(tmuxRun.stdout);
+  const tmuxOk = tmuxRun.code === 0 && !tmuxOld;
   const warnings: string[] = [];
   if (preferredHost === 'tmux' || !muxOk) {
     if (preferredHost === 'mux' && !muxOk && !tmuxOk) {
       warnings.push(muxInfo.reason ?? (muxInfo.status === 'unsupported' ? 'riffet-mux is not supported on this platform.' : 'riffet-mux was not found or could not be started.'));
     }
-    if (tmuxInfo.status === 'missing') {
+    if (tmuxRun.code !== 0) {
       warnings.push('tmux was not found or could not be started.');
-    } else if (tmuxInfo.status === 'too_old') {
-      warnings.push(`tmux ${tmuxInfo.version ?? 'unknown'} is too old: terminals need tmux ${tmuxInfo.minVersion} or newer.`);
+    } else if (tmuxOld) {
+      warnings.push(`${tmuxRun.stdout.trim().replace(/[\r\n]+/g, ' ').slice(0, 1000)} is too old: terminals need tmux ${TMUX_MIN_VERSION} or newer.`);
     }
   }
   return {
     mux: muxOk,
     muxInfo,
     tmux: tmuxOk,
-    tmuxInfo,
     node: { version: process.version, ...(minVersion ? { minVersion } : {}), ...(BUNDLED_NODE ? { bundled: true } : {}) },
     tailscale,
     warnings,
@@ -265,21 +268,16 @@ export async function machineReport(): Promise<DoctorMachineReport> {
   };
 }
 
-/** Terminal-host checks for the Runtime section: riffet-mux is preferred; missing tmux only blocks when mux is unavailable or tmux is explicitly forced. */
+/** Terminal-host checks for the Runtime section: riffet-mux is preferred; legacy tmux only warns when draining or forced. */
 export function runtimeTerminalChecks(input: {
   machine: DoctorMachineReport;
-  affectedTmuxAgents: string[];
   hasLegacyTmuxSocket?: boolean;
   preferredHost?: 'tmux' | 'mux';
 }): DoctorCheck[] {
   const muxInfo = input.machine.muxInfo;
   const muxOk = muxInfo ? muxInfo.status === 'ok' : Boolean(input.machine.mux);
-  const tmuxInfo = input.machine.tmuxInfo;
   const tmuxOk = input.machine.tmux;
   const preferredHost = input.preferredHost ?? preferredTerminalHost();
-  const installCmd = tmuxInfo?.installCommand ?? tmuxInstallCommand();
-  const tmuxAvailableDetail = [tmuxInfo?.version ?? 'available', tmuxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ');
-  const tmuxMissingDetail = `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; ${input.affectedTmuxAgents.length ? `${input.affectedTmuxAgents.join(', ')} and shell terminals` : 'only shell terminals'} need tmux ${TMUX_MIN_VERSION}+`;
   const checks: DoctorCheck[] = [];
 
   if (muxInfo || input.machine.mux !== undefined) {
@@ -295,31 +293,29 @@ export function runtimeTerminalChecks(input: {
   }
 
   if (tmuxOk) {
-    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: muxOk && preferredHost === 'mux' ? `${tmuxAvailableDetail} (legacy fallback)` : tmuxAvailableDetail });
+    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: muxOk && preferredHost === 'mux' ? 'available (legacy fallback)' : 'available' });
   } else if (muxOk && preferredHost === 'mux') {
     if (input.hasLegacyTmuxSocket) {
       checks.push({
         id: 'tmux',
         label: 'tmux',
         status: 'warn',
-        detail: `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version} is too old` : 'not installed'}; legacy tmux sessions may still be draining`,
-        fix: `Install or upgrade tmux with \`${installCmd}\` to drain remaining tmux sessions.`,
+        detail: 'not available; legacy tmux sessions may still be draining',
       });
     } else {
       checks.push({
         id: 'tmux',
         label: 'tmux',
         status: 'ok',
-        detail: `${tmuxInfo?.status === 'too_old' && tmuxInfo.version ? `tmux ${tmuxInfo.version}` : 'not installed'} (optional; riffet-mux is active)`,
+        detail: 'not installed (optional; riffet-mux is active)',
       });
     }
   } else {
     checks.push({
       id: 'tmux',
       label: 'tmux',
-      status: !muxOk || preferredHost === 'tmux' ? 'fail' : 'warn',
-      detail: tmuxMissingDetail,
-      fix: `Install or upgrade tmux with \`${installCmd}\`.`,
+      status: 'fail',
+      detail: input.machine.warnings.find(warning => warning.includes('too old')) ?? `not found or could not be started; legacy tmux fallback needs tmux ${TMUX_MIN_VERSION}+`,
     });
   }
 
@@ -335,13 +331,8 @@ export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Stora
 export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: DoctorMachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
-  const affectedTmuxAgents = [
-    ...core.filter(check => check.installed && BACKENDS[check.id]?.requiresTmux).map(check => check.label),
-    ...agents.filter(check => check.installed && check.requiresTmux !== false).map(check => check.label),
-  ];
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
-    affectedTmuxAgents,
     hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
   });
   const installed = [...agents, ...core, ...others].some(check => check.installed);

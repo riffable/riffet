@@ -18,7 +18,6 @@ import { SessionSideSetting } from '../session/SessionSideSetting';
 import { canAskNotifications, saveNotifications } from '../settings/notifications';
 import { ThemeGallery, ThemeModeChoice } from '../settings/ThemeChoices';
 import { TabStyleSetting } from '../tabs/TabStyleSetting';
-import { CommandSnippet, PrerequisiteNotice, usePrerequisiteCopy } from '../RuntimePrerequisite';
 import { useCatalog, useLists, useNav, useSettings, useStores } from '../state/stores';
 
 type Page = 'welcome' | 'appearance' | 'agent' | 'project' | 'layout' | 'notify' | 'phone';
@@ -59,18 +58,16 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
   const [page, setPage] = useState<Page>('welcome');
   const [forward, setForward] = useState(true);
 
-  // Agent: a page only when there is something to decide, several to pick from, none to run,
-  // or an installed Agent blocked on a missing host prerequisite (e.g. tmux 3.2+).
+  // Agent: a page only when there is something to decide, several to pick from or none to run.
   const agents = pickable(backends);
   const runnable = agents.filter(usable);
-  const blockedByPrereq = agents.filter((entry) => !entry.cliMissing && Boolean(entry.missingPrerequisite));
-  const agentNeeded = !backendsRead || runnable.length !== 1 || blockedByPrereq.length > 0;
+  const agentNeeded = !backendsRead || runnable.length !== 1;
   const [agent, setAgent] = useState<NativeBackendId>();
   const [rechecking, setRechecking] = useState(false);
   const chosenAgent = agent && runnable.some((entry) => entry.backendId === agent) ? agent
     : runnable.find((entry) => entry.backendId === defaultBackendId)?.backendId ?? runnable[0]?.backendId;
-  // The one Agent found skips its page when nothing else is waiting on a prerequisite, and becomes default.
-  const onlyAgent = backendsRead && runnable.length === 1 && blockedByPrereq.length === 0 ? runnable[0]!.backendId : undefined;
+  // The one Agent found skips its page, and is still made the server's default when it has none.
+  const onlyAgent = backendsRead && runnable.length === 1 ? runnable[0]!.backendId : undefined;
   useEffect(() => {
     if (onlyAgent && !defaultBackendId) void settingsStore.updateBackendDefaults(onlyAgent, (current) => current ?? {}, { defaultBackendId: onlyAgent }).catch(() => undefined);
   }, [onlyAgent, defaultBackendId, settingsStore]);
@@ -136,7 +133,7 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
   };
   const recheck = async () => {
     setRechecking(true);
-    try { await catalog.recheckBackends(''); } finally { setRechecking(false); }
+    try { await catalog.refreshBackends(); } finally { setRechecking(false); }
   };
   // Found on a recheck: the page has nothing left to decide when only one turned up.
   useEffect(() => { if (page === 'agent' && onlyAgent && !rechecking) advance('agent'); });
@@ -211,13 +208,9 @@ export function Onboarding({ loadBootstrap, onSelectProject, onSelectNoProject, 
       }
       case 'agent': {
         if (!backendsRead) { primary.current = undefined; return <div className="grid h-40 place-items-center"><Spinner className="size-5" /></div>; }
-        if (runnable.length > 0) {
+        if (runnable.length > 1) {
           primary.current = () => void saveAgent();
-          return <AgentChoicePage agents={agents} value={chosenAgent} onChange={setAgent} onContinue={() => void saveAgent()} rechecking={rechecking} onRecheck={() => void recheck()} />;
-        }
-        if (blockedByPrereq.length > 0) {
-          primary.current = () => void recheck();
-          return <AgentPrerequisitePage blocked={blockedByPrereq} rechecking={rechecking} onRecheck={() => void recheck()} />;
+          return <AgentChoicePage agents={agents} value={chosenAgent} onChange={setAgent} onContinue={() => void saveAgent()} />;
         }
         primary.current = () => void recheck();
         return <AgentMissingPage agents={agents} rechecking={rechecking} onRecheck={() => void recheck()} />;
@@ -358,30 +351,14 @@ export function LayoutPage({ onContinue }: { onContinue: () => void }) {
   );
 }
 
-export function AgentChoicePage({ agents, value, onChange, onContinue, rechecking = false, onRecheck }: {
-  agents: NativeBackendCatalogEntry[];
-  value: NativeBackendId | undefined;
-  onChange: (value: NativeBackendId) => void;
-  onContinue: () => void;
-  rechecking?: boolean;
-  onRecheck?: () => void;
-}) {
+export function AgentChoicePage({ agents, value, onChange, onContinue }: { agents: NativeBackendCatalogEntry[]; value: NativeBackendId | undefined; onChange: (value: NativeBackendId) => void; onContinue: () => void }) {
   const { t } = useLingui();
   const label = useBackendLabel();
-  const blocked = agents.filter((entry) => !entry.cliMissing && Boolean(entry.missingPrerequisite));
-  const sharedPrereq = blocked[0]?.missingPrerequisite;
-  const blockedNames = blocked.map((entry) => label(entry.backendId)).join(' / ');
   const options = useMemo(() => agents.map((entry) => ({
     value: entry.backendId,
     label: label(entry.backendId),
     // Only what keeps a card from being picked: on every other card a line would only repeat 可用.
-    ...(usable(entry) ? {} : {
-      description: entry.missingPrerequisite
-        ? (entry.missingPrerequisite.status === 'too_old'
-          ? t`tmux 过旧 · 需要 ${entry.missingPrerequisite.minVersion}+`
-          : t`需要 tmux ${entry.missingPrerequisite.minVersion}+`)
-        : entry.needsLogin ? t`未登录` : entry.reason?.trim() || t`未安装`,
-    }),
+    ...(usable(entry) ? {} : { description: entry.needsLogin ? t`未登录` : entry.reason?.trim() || t`未安装` }),
     tile: <AgentLogo backend={entry.backendId} size={20} />,
     disabled: !usable(entry),
   })), [agents, label, t]);
@@ -389,35 +366,6 @@ export function AgentChoicePage({ agents, value, onChange, onContinue, recheckin
     <OnboardingColumn title={t`默认用哪个 Agent`} subtitle={t`新建会话时可以换`}
       foot={<PrimaryAction onClick={onContinue}><Trans>继续</Trans></PrimaryAction>}>
       <ChoiceCards ariaLabel={t`默认 Agent`} value={value ?? ''} onValueChange={(next) => onChange(next as NativeBackendId)} options={options} />
-      {sharedPrereq && (
-        <PrerequisiteNotice
-          prerequisite={sharedPrereq}
-          subject={blockedNames}
-          rechecking={rechecking}
-          onRecheck={onRecheck}
-          className="mt-2"
-        />
-      )}
-    </OnboardingColumn>
-  );
-}
-
-export function AgentPrerequisitePage({ blocked, rechecking, onRecheck }: {
-  blocked: NativeBackendCatalogEntry[];
-  rechecking: boolean;
-  onRecheck: () => void;
-}) {
-  const label = useBackendLabel();
-  const prereq = blocked[0]!.missingPrerequisite!;
-  const subject = blocked.map((entry) => label(entry.backendId)).join(' / ');
-  const copy = usePrerequisiteCopy(prereq, { subject });
-  return (
-    <OnboardingColumn
-      title={copy.title}
-      subtitle={copy.description}
-      foot={<PrimaryAction busy={rechecking} onClick={onRecheck}><Trans>重新检测</Trans></PrimaryAction>}
-    >
-      <CommandSnippet command={prereq.installCommand} />
     </OnboardingColumn>
   );
 }

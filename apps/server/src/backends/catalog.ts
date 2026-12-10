@@ -2,12 +2,11 @@ import { catalogEntry } from '../../../../packages/contracts/src/index.js';
 import { createHash } from 'node:crypto';
 import type {
   GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
-  NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, RuntimePrerequisite, Session,
+  NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
 import { invalidateMuxProbe, preferredTerminalHost, probeMux } from '../terminal/mux-bin.js';
-import { invalidateTmuxProbe, probeTmux, tmuxPrerequisiteFrom } from '../terminal/tmux-bin.js';
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
@@ -186,7 +185,6 @@ export class BackendCatalog {
     this.modelListings.clear();
     this.usageReads.clear();
     this.availability.clear();
-    invalidateTmuxProbe();
     invalidateMuxProbe();
     for (const driver of this.registry.list()) driver.invalidateModels?.();
   }
@@ -530,34 +528,23 @@ export class BackendCatalog {
    * its last answer is used at once and a stale one is refreshed behind it, so a settings read waits on a
    * CLI only the first time.
    */
-  private async prerequisiteFor(
+  private async terminalHostIssue(
     driver: NativeBackendDriver,
     capabilities: NativeBackendCapabilities,
     cliMissing: boolean | undefined,
     fresh = false,
-  ): Promise<{ reason: string; missingPrerequisite?: RuntimePrerequisite } | undefined> {
+  ): Promise<string | undefined> {
     if (cliMissing) return undefined;
-    if (driver.traits?.requiresTmux !== true && capabilities.requiresLiveTerminal !== true) return undefined;
+    if (capabilities.supportsTerminal !== true && capabilities.requiresLiveTerminal !== true) return undefined;
     const explicitBackend = process.env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase();
     if (preferredTerminalHost() === 'mux') {
       const mux = await probeMux({ fresh });
       if (mux.status === 'ok') return undefined;
       if (explicitBackend === 'mux') {
-        return {
-          reason: `${driver.label} requires riffet-mux when RIFFET_TERMINAL_BACKEND=mux${mux.reason ? ` (${mux.reason})` : ''}.`,
-        };
+        return `${driver.label} requires riffet-mux when RIFFET_TERMINAL_BACKEND=mux${mux.reason ? ` (${mux.reason})` : ''}.`;
       }
     }
-    const missingPrerequisite = tmuxPrerequisiteFrom(await probeTmux({ fresh }));
-    return missingPrerequisite
-      ? { reason: this.prerequisiteReason(driver.label, missingPrerequisite), missingPrerequisite }
-      : undefined;
-  }
-
-  private prerequisiteReason(label: string, prerequisite: RuntimePrerequisite): string {
-    return prerequisite.status === 'too_old' && prerequisite.version
-      ? `${label} requires tmux ${prerequisite.minVersion}+ (found ${prerequisite.version}). Run: ${prerequisite.installCommand}`
-      : `${label} requires tmux ${prerequisite.minVersion}+. Run: ${prerequisite.installCommand}`;
+    return undefined;
   }
 
   async availableBackendIds(): Promise<NativeBackendId[]> {
@@ -570,7 +557,7 @@ export class BackendCatalog {
         this.backendAvailability(driver, profile, { staleOk: true }),
       ]);
       if (!probe.result.available) return undefined;
-      if (await this.prerequisiteFor(driver, capabilities, probe.result.cliMissing)) return undefined;
+      if (await this.terminalHostIssue(driver, capabilities, probe.result.cliMissing)) return undefined;
       return driver.id;
     }));
     return checked.filter((id): id is NativeBackendId => id !== undefined);
@@ -581,10 +568,7 @@ export class BackendCatalog {
    * {@link availableBackendIds} does: a page reading the list should not wait on every CLI starting.
    */
   async listBackends(options: { onAvailability?: (id: NativeBackendId, checkedAt: number) => void; installation?: 'cached' | 'recheck-missing'; staleOk?: boolean } = {}): Promise<NativeBackendCatalogEntry[]> {
-    if (options.installation === 'recheck-missing') {
-      invalidateTmuxProbe();
-      invalidateMuxProbe();
-    }
+    if (options.installation === 'recheck-missing') invalidateMuxProbe();
     const entries = await Promise.all(this.registry.list().map(async (driver): Promise<NativeBackendCatalogEntry | undefined> => {
       const profiles = this.profiles(driver);
       const profile = profiles.find(item => item.isDefault) ?? profiles[0];
@@ -606,15 +590,13 @@ export class BackendCatalog {
       // the default profiles that settings and background readers share.
       const cliMissing = availability.cliMissing && options.installation
         && (profiles.length === 1 || await (probe.otherProfilesMissing ??= this.otherProfilesMissing(driver, profiles, profile)));
-      const prerequisite = await this.prerequisiteFor(driver, capabilities, cliMissing || availability.cliMissing);
-      const missingPrerequisite = prerequisite?.missingPrerequisite;
-      const available = availability.available && !prerequisite;
-      const reason = prerequisite
-        ? prerequisite.reason
-        : availability.reason ? safeBackendReason(availability.reason, profile) : undefined;
+      const hostIssue = await this.terminalHostIssue(driver, capabilities, cliMissing || availability.cliMissing);
+      const available = availability.available && !hostIssue;
+      const reason = hostIssue
+        ?? (availability.reason ? safeBackendReason(availability.reason, profile) : undefined);
       const rawDefaultModel = typeof profile.config.defaultModel === 'string' ? profile.config.defaultModel : undefined;
       const defaultModel = rawDefaultModel ? driver.normalizeModel?.(rawDefaultModel, profile) ?? rawDefaultModel : undefined;
-      return { backendId: driver.id, label: driver.label, available, ...(cliMissing ? { cliMissing: true } : {}), ...(missingPrerequisite ? { missingPrerequisite } : {}), ...(availability.needsLogin ? { needsLogin: true } : {}), profiles: profiles.map(({ config: _config, ...item }) => item), capabilities, models: [], ...(reason ? { reason } : {}), ...(defaultModel ? { defaultModel } : {}), ...cliVersionOf(driver, availability) };
+      return { backendId: driver.id, label: driver.label, available, ...(cliMissing ? { cliMissing: true } : {}), ...(availability.needsLogin ? { needsLogin: true } : {}), profiles: profiles.map(({ config: _config, ...item }) => item), capabilities, models: [], ...(reason ? { reason } : {}), ...(defaultModel ? { defaultModel } : {}), ...cliVersionOf(driver, availability) };
     }));
     return entries.filter((entry): entry is NativeBackendCatalogEntry => entry !== undefined);
   }
@@ -638,12 +620,10 @@ export class BackendCatalog {
       this.driverCapabilities(driver, check),
       this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
-    const prerequisite = await this.prerequisiteFor(driver, capabilities, availability.cliMissing);
-    const missingPrerequisite = prerequisite?.missingPrerequisite;
-    const available = availability.available && !prerequisite;
-    let reason = prerequisite
-      ? prerequisite.reason
-      : availability.reason ? safeBackendReason(availability.reason, selected) : undefined;
+    const hostIssue = await this.terminalHostIssue(driver, capabilities, availability.cliMissing);
+    const available = availability.available && !hostIssue;
+    let reason = hostIssue
+      ?? (availability.reason ? safeBackendReason(availability.reason, selected) : undefined);
     let models: ModelInfo[] = [];
     if (available && capabilities.supportsModelSelection) {
       try {
@@ -664,7 +644,6 @@ export class BackendCatalog {
     return {
       backendId, label: driver.label, available,
       ...(availability.cliMissing ? { cliMissing: true } : {}),
-      ...(missingPrerequisite ? { missingPrerequisite } : {}),
       ...(availability.needsLogin ? { needsLogin: true } : {}),
       ...(reason ? { reason } : {}),
       profiles: profiles.map(({ config: _config, ...item }) => item), capabilities, models,

@@ -289,14 +289,6 @@ msgstr ""
 msgid "Temperature"
 msgstr ""
 
-#: src/app/session/ModelPicker.tsx
-msgid "tmux 过旧"
-msgstr ""
-
-#. placeholder {0}: entry.missingPrerequisite.minVersion
-#: src/app/session/BackendPicker.tsx
-msgid "tmux 过旧 · 需要 {0}+"
-msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
@@ -3218,14 +3210,6 @@ msgstr ""
 msgid "需确认"
 msgstr ""
 
-#: src/app/session/ModelPicker.tsx
-msgid "需要 tmux"
-msgstr ""
-
-#. placeholder {0}: entry.missingPrerequisite.minVersion
-#: src/app/session/BackendPicker.tsx
-msgid "需要 tmux {0}+"
-msgstr ""
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "需要回答"

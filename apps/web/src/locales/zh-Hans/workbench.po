@@ -94,20 +94,6 @@ msgstr "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
 msgid "{schedules, plural, other {# 个定时计划继续运行。}}"
 msgstr "{schedules, plural, other {# 个定时计划继续运行。}}"
 
-#. placeholder {0}: prerequisite.version
-#: src/app/RuntimePrerequisite.tsx
-msgid "{serverName} 当前为 tmux {0}，升级后无需重启服务"
-msgstr "{serverName} 当前为 tmux {0}，升级后无需重启服务"
-
-#: src/app/RuntimePrerequisite.tsx
-msgid "{serverName} 的 tmux 版本过低，升级后无需重启服务"
-msgstr "{serverName} 的 tmux 版本过低，升级后无需重启服务"
-
-#. placeholder {0}: prerequisite.minVersion
-#: src/app/RuntimePrerequisite.tsx
-msgid "{subject} 需要 tmux {0}+"
-msgstr "{subject} 需要 tmux {0}+"
-
 #: src/app/workspace/SessionOutputPill.tsx
 msgid "{total} 个文件"
 msgstr "{total} 个文件"
@@ -168,15 +154,6 @@ msgstr "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 #: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr "Shell 终端"
-
-#: src/app/RuntimePrerequisite.tsx
-msgid "tmux 过旧"
-msgstr "tmux 过旧"
-
-#. placeholder {0}: entry.missingPrerequisite.minVersion
-#: src/app/onboarding/Onboarding.tsx
-msgid "tmux 过旧 · 需要 {0}+"
-msgstr "tmux 过旧 · 需要 {0}+"
 
 #: src/app/workspace/PaneTabItems.tsx
 msgid "Worktree"
@@ -1049,10 +1026,6 @@ msgstr "固定标签"
 msgid "图片无法加载"
 msgstr "图片无法加载"
 
-#: src/app/RuntimePrerequisite.tsx
-msgid "在 {serverName} 安装后即可使用，无需重启服务"
-msgstr "在 {serverName} 安装后即可使用，无需重启服务"
-
 #. placeholder {0}: project.name
 #: src/app/Sidebar.tsx
 msgid "在“{0}”中新建会话"
@@ -1496,15 +1469,6 @@ msgstr "归档当前会话"
 #: src/app/Sidebar.tsx
 msgid "归档项目"
 msgstr "归档项目"
-
-#: src/app/RuntimePrerequisite.tsx
-msgid "当前 tmux 版本过低，升级后无需重启服务"
-msgstr "当前 tmux 版本过低，升级后无需重启服务"
-
-#. placeholder {0}: prerequisite.version
-#: src/app/RuntimePrerequisite.tsx
-msgid "当前为 tmux {0}，升级后无需重启服务"
-msgstr "当前为 tmux {0}，升级后无需重启服务"
 
 #. placeholder {0}: currentSession.title
 #: src/app/SessionSearchDialog.tsx
@@ -2919,10 +2883,6 @@ msgstr "状态未知"
 msgid "独立一行"
 msgstr "独立一行"
 
-#: src/app/RuntimePrerequisite.tsx
-msgid "用于保持会话与终端，安装后无需重启服务"
-msgstr "用于保持会话与终端，安装后无需重启服务"
-
 #: src/app/onboarding/Onboarding.tsx
 msgid "用手机上的 Riffet 扫码，离开电脑也能处理审批"
 msgstr "用手机上的 Riffet 扫码，离开电脑也能处理审批"
@@ -3712,7 +3672,6 @@ msgstr "重新打开关闭的标签"
 #: src/app/onboarding/Onboarding.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/ProjectHome.tsx
-#: src/app/RuntimePrerequisite.tsx
 msgid "重新检测"
 msgstr "重新检测"
 
@@ -3758,17 +3717,6 @@ msgstr "隐藏已归档"
 #: src/app/workbenchPalette.tsx
 msgid "隐藏终端"
 msgstr "隐藏终端"
-
-#: src/app/RuntimePrerequisite.tsx
-msgid "需要 tmux"
-msgstr "需要 tmux"
-
-#. placeholder {0}: entry.missingPrerequisite.minVersion
-#. placeholder {0}: prerequisite.minVersion
-#: src/app/onboarding/Onboarding.tsx
-#: src/app/RuntimePrerequisite.tsx
-msgid "需要 tmux {0}+"
-msgstr "需要 tmux {0}+"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "需要你时通知你"

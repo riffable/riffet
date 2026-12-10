@@ -4,10 +4,8 @@ import type { TerminalInfo } from '@contracts';
 import { api } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
-import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
-import { prerequisiteFromError } from './RuntimePrerequisite';
 import { useStores } from './state/stores';
 
 export interface CreateShellOptions {
@@ -24,7 +22,7 @@ export interface CreateShellOptions {
 /** Opening and closing the dock's shell terminals. */
 export function useTerminalActions() {
   const { t } = useLingui();
-  const { catalog, lists, nav, ui } = useStores();
+  const { lists, nav, ui } = useStores();
   const upsertTerminal = lists.upsertTerminal;
 
   const createShell = useCallback(async (options?: CreateShellOptions): Promise<TerminalInfo | undefined> => {
@@ -40,27 +38,17 @@ export function useTerminalActions() {
         ...(options?.profileId ? { profileId: options.profileId } : { title: `${current.name} · ${shells.length + 1}` }),
         ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
       });
-      const hadPrereq = Boolean(ui.get().terminalPrerequisite);
       upsertTerminal(terminal);
       if (!options?.embedded) {
-        ui.set({ terminalPrerequisite: undefined, ...(!options?.keepSelection ? { selectedTerminalId: terminal.id } : {}) });
+        if (!options?.keepSelection) ui.set({ selectedTerminalId: terminal.id });
         ui.setDockOpen(true);
       }
-      if (hadPrereq) void catalog.recheckBackends(serverOfObject(current.id) ?? '');
       return terminal;
     } catch (error) {
-      const prerequisite = !options?.embedded ? prerequisiteFromError(error) : undefined;
-      if (prerequisite) {
-        const serverId = serverOfObject(current.id);
-        const serverName = serverId ? lists.get().servers.find((item) => item.id === serverId)?.name : undefined;
-        ui.set({ terminalPrerequisite: { projectId: current.id, prerequisite, ...(serverName ? { serverName } : {}) } });
-        ui.setDockOpen(true);
-        return undefined;
-      }
       toast.error(errorMessage(error, t`无法启动终端`));
       return undefined;
     }
-  }, [catalog, lists, nav, ui, upsertTerminal, t]);
+  }, [lists, nav, ui, upsertTerminal, t]);
 
   /** The new-session card: show the dock's shells if it is hidden, otherwise start another one. */
   const openShell = useCallback(async () => {

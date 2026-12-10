@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { ModelStatus, NativeBackendUsage, NativeModelFallback, RuntimePrerequisite } from '@contracts';
+import type { ModelStatus, NativeBackendUsage, NativeModelFallback } from '@contracts';
 import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -19,7 +19,6 @@ import { presentFailure } from './failurePresentation';
 import { isComposingKey } from './composerKeyboard';
 import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { useSessionViewShows } from './sessionViewPrefs';
-import { PrerequisitePanel } from '../RuntimePrerequisite';
 
 const kindOrder: Record<ParamKind, number> = { effort: 0, toggle: 1, select: 2, fast: 3, max: 4 };
 const mobilePickerTriggerClass = 'inline-flex h-11 w-full min-w-0 items-center justify-between gap-1.5 rounded-control border border-line-strong bg-bg px-3 text-base text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 disabled:hover:bg-transparent data-[state=open]:bg-hover data-[state=open]:text-fg';
@@ -198,10 +197,6 @@ export interface ModelProviderChoices {
   /** No catalog yet: the row says so instead of looking empty. */
   loading?: boolean;
   issue?: string;
-  /** Host runtime prerequisite (e.g. tmux 3.2+) missing for an installed agent. */
-  missingPrerequisite?: RuntimePrerequisite;
-  /** Linked server name when `missingPrerequisite` belongs to a remote server. */
-  prerequisiteServerName?: string;
   /**
    * The agent this provider runs under, when the column lists several agents (a new session).
    * Consecutive providers of one agent sit under its name; an agent with one provider is one row.
@@ -326,7 +321,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
    * Reads the catalog again. An empty list without a diagnostic retries directly; a failure opens
    * the existing popover so its reason and retry remain readable on touch screens too.
    */
-  onRetry?: () => Promise<void> | void;
+  onRetry?: () => void;
   side?: 'top' | 'bottom';
   /**
    * The menu's edge on its trigger's, so the list stays put as the trigger's tags change width:
@@ -387,7 +382,6 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const setOpen = useCallback((next: boolean) => { if (!controlled) setOpenState(next); onOpenChangeRef.current?.(next); }, [controlled]);
   const [openCycle, setOpenCycle] = useState(0);
   const [query, setQuery] = useState('');
-  const [recheckingPrereq, setRecheckingPrereq] = useState(false);
   const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const contentRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -442,7 +436,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
       return Math.max(rowsOf(own.length), ...own.map((runner) => runnerTier ? rowsOf(runner.providers.length) : 0));
     })) : rowsOf(providers.length);
     // Another agent's list still on its way may be long; the height is held once the menu opens, so it is allowed for.
-    const lists = providers.map((provider) => provider.missingPrerequisite ? MODEL_LIST_MAX : provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : 72);
+    const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : 72);
     const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
     return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
   }, [providerColumn, providers, providerLabel, agentColumn, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
@@ -703,7 +697,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   };
   const columnClass = 'relative flex shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain edge-r p-1 [contain:size]';
   const rowClass = (shown: boolean, muted?: boolean) => cn('flex min-h-11 w-full shrink-0 items-center gap-2 rounded-menu-item px-2 text-left text-sm transition-colors md:h-8 md:min-h-0 [&_svg]:shrink-0', shown ? 'bg-hover text-fg' : 'text-fg-2', muted && !shown && 'text-fg-4');
-  const unusable = (provider: ModelProviderChoices) => Boolean(provider.missingPrerequisite) || (Boolean(provider.issue) && !provider.models.length);
+  const unusable = (provider: ModelProviderChoices) => Boolean(provider.issue) && !provider.models.length;
   const selectProvider = (provider: ModelProviderChoices) => {
     preview(provider);
     if (onSelectProvider && provider.id !== activeProvider?.id && !unusable(provider)) onSelectProvider(provider.id);
@@ -740,11 +734,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
   const providerList = !providerColumn ? null : agentColumn ? (
     <>
       <div ref={agentsRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-44')}>
-        {groups.map((group, index) => {
-          const groupPrereq = group.providers.length > 0 && group.providers.every((provider) => Boolean(provider.missingPrerequisite))
-            ? group.providers[0]!.missingPrerequisite
-            : undefined;
-          return (<Fragment key={group.agent.id}>
+        {groups.map((group, index) => (<Fragment key={group.agent.id}>
           {index > 0 && group.agent.section !== groups[index - 1]!.agent.section && <div aria-hidden className="-mx-1 my-1 h-px shrink-0 bg-line" />}
           <button
             type="button"
@@ -756,16 +746,10 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           >
             {group.agent.icon}
             <span className="min-w-0 flex-1 truncate">{group.agent.label}</span>
-            {groupPrereq ? (
-              <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-fg-4">
-                <StatusDot tone="warning" />
-                <span>{groupPrereq.status === 'too_old' ? t`tmux 过旧` : t`需要 tmux`}</span>
-              </span>
-            ) : !providerTier && group.providers.some((provider) => provider.loading) ? <Spinner /> : null}
+            {!providerTier && group.providers.some((provider) => provider.loading) && <Spinner />}
             {group.agent.id === activeAgentId && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
           </button>
-        </Fragment>);
-        })}
+        </Fragment>))}
       </div>
       {providerTier && previewRunners.length > 0 && (
         <div ref={runnersRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-40')}>
@@ -837,7 +821,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     // The portal mounts its content a render after `open`, so the content is read on the next
     // frame, found through the list it holds; the frame painted before it is the same height.
     const frame = requestAnimationFrame(() => {
-      const height = (document.getElementById(listId)?.closest<HTMLElement>('.ui-popover-content') ?? contentRef.current)?.offsetHeight;
+      const height = document.getElementById(listId)?.closest<HTMLElement>('.ui-popover-content')?.offsetHeight;
       if (height) setLockedHeight((previous) => (previewIsActive ? Math.max(previous ?? 0, height) : previous ?? height));
     });
     return () => cancelAnimationFrame(frame);
@@ -859,24 +843,6 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
     </div>
   ) : null;
   const hasFallbackSpace = Boolean(!inlineParams && modelFallback);
-
-  const recheckPrerequisite = onRetry ? async () => {
-    if (recheckingPrereq) return;
-    setRecheckingPrereq(true);
-    try { await onRetry(); } finally { setRecheckingPrereq(false); }
-  } : undefined;
-  const shownPrerequisite = providerColumn ? previewProvider?.missingPrerequisite : activeProvider?.missingPrerequisite ?? providers?.[0]?.missingPrerequisite;
-  const shownPrereqOwner = providerColumn ? previewProvider : activeProvider ?? providers?.[0];
-  const prerequisitePane = shownPrerequisite ? (
-    <PrerequisitePanel
-      prerequisite={shownPrerequisite}
-      subject={shownPrereqOwner?.agent?.label ?? shownPrereqOwner?.label}
-      icon={shownPrereqOwner?.agent?.icon}
-      serverName={shownPrereqOwner?.prerequisiteServerName}
-      rechecking={recheckingPrereq || loading || refreshing}
-      onRecheck={recheckPrerequisite ? () => void recheckPrerequisite() : undefined}
-    />
-  ) : null;
 
   // On mobile the sheet needs its own scroll lock; on desktop let Popover inherit modal state when inside a Dialog.
   const picker = (
@@ -929,7 +895,7 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
         )}
         {!inlineParams && fallbackBanner}
         {/* The failure is the active agent's; another one previewed brings its own note in the list. */}
-        {failure && previewIsActive && !shownPrerequisite && (
+        {failure && previewIsActive && (
           <div role="status" className="flex shrink-0 items-center gap-2 edge-b px-3 py-1.5 text-2xs text-fg-3">
             <Tip label={failureDetail}><span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span></Tip>
             {onRetry && <Button size="xs" variant="quiet" className="-my-1 shrink-0" disabled={loading || refreshing} onClick={onRetry}>{t`重试`}</Button>}
@@ -939,14 +905,12 @@ export function ModelPicker({ models, value, params = [], onChange, onParamChang
           <div className="flex min-h-0 flex-1">
             {providerList}
             <div className="flex min-w-0 flex-1 flex-col">
-              {prerequisitePane ?? <>
-                {searchHeader}
-                {modelList}
-              </>}
+              {searchHeader}
+              {modelList}
             </div>
           </div>
         ) : (
-          prerequisitePane ?? <>
+          <>
             {searchHeader}
             {modelList}
           </>

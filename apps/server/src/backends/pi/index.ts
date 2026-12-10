@@ -59,7 +59,6 @@ export const PI_TRAITS: NativeBackendTraits = {
   untaggedEcho: false,
   offlineMayBeRunning: true,
   survivesRestart: true,
-  requiresTmux: true,
   screenDialogs: false,
   resumesByNativeId: true,
   riffetTools: true,

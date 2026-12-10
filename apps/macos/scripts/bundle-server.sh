@@ -52,9 +52,6 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   NODE='"$DIR/bin/node"'
   CLI='"$DIR/dist/cli.js"'
   BUNDLED='export RIFFET_BUNDLED_NODE=1'
-  if [[ -x "$PAYLOAD/bin/tmux" ]]; then
-    BUNDLED="$BUNDLED"$'\n''export RIFFET_BUNDLED_TMUX="$DIR/bin/tmux"'
-  fi
   if [[ -x "$PAYLOAD/bin/riffet-mux" ]]; then
     BUNDLED="$BUNDLED"$'\n''export RIFFET_BUNDLED_MUX="$DIR/bin/riffet-mux"'
   fi
@@ -89,18 +86,10 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   TIMESTAMP=--timestamp
   [[ "$IDENTITY" == "-" ]] && TIMESTAMP=--timestamp=none
   sign() { codesign --force "$TIMESTAMP" --options runtime --sign "$IDENTITY" "$@"; }
-  # Native modules and bundled dylibs first, then the runtimes that load them (inside-out signing).
+  # Native modules first, then the runtimes that load them (inside-out signing).
   while IFS= read -r -d '' binary; do
     sign "$binary"
   done < <(find "$DEST/node_modules" -type f \( -name '*.node' -o -name 'spawn-helper' -o -name '*.dylib' -o -path '*/@esbuild/darwin-*/bin/esbuild' \) -print0)
-  if [[ -d "$DEST/lib" ]]; then
-    while IFS= read -r -d '' dylib; do
-      sign "$dylib"
-    done < <(find "$DEST/lib" -type f -name '*.dylib' -print0)
-  fi
-  if [[ -x "$DEST/bin/tmux" ]]; then
-    sign "$DEST/bin/tmux"
-  fi
   if [[ -x "$DEST/bin/riffet-mux" ]]; then
     sign "$DEST/bin/riffet-mux"
   fi

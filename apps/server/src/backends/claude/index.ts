@@ -158,7 +158,6 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   // Escape ends a running or approval-waiting turn and does nothing at an idle prompt (stops.ts#STOP_KEY).
   repeatableStop: true,
   detachedSubagents: true,
-  requiresTmux: true,
   cachesModels: true,
   terminalName: 'Claude',
   resumesByNativeId: true,
