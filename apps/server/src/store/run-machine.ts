@@ -90,7 +90,9 @@ function moved(lifecycle: RunLifecycle, ingress: IngressState, execution?: TurnE
   if (lifecycle.role === 'steer') return { ...lifecycle, ingress };
   const next = execution === undefined ? executionOf(lifecycle) : execution ?? undefined;
   const sentOn = lifecycle.sentOn ? { sentOn: true as const } : {};
-  if (UNWRITTEN.has(ingress.kind) || !next) return { role: 'message', ...sentOn, ingress } as Message;
+  // Written again, it no longer leans on the proof its first write as a steer was given.
+  const proof = 'releaseProofRequired' in lifecycle && lifecycle.releaseProofRequired && UNWRITTEN.has(ingress.kind) ? { releaseProofRequired: true as const } : {};
+  if (UNWRITTEN.has(ingress.kind) || !next) return { role: 'message', ...sentOn, ...proof, ingress } as Message;
   return { role: 'message', ...sentOn, ingress, execution: next } as Message;
 }
 
@@ -324,7 +326,8 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       return { role: 'message', sentOn: true, ingress: { kind: 'queued', lane: 'steer_fallback' } };
     case 'proven_empty':
       if (lifecycle.role !== 'steer' || ingress.kind !== 'unconfirmed_blocking' || !lifecycle.releaseProofRequired) return undefined;
-      return { role: 'message', sentOn: true, ingress: { kind: 'queued', lane: 'steer_fallback' } };
+      // Proven absent under the binding it was written with, and only under that one.
+      return { role: 'message', sentOn: true, releaseProofRequired: true, ingress: { kind: 'queued', lane: 'steer_fallback' } };
     case 'started_own_turn': {
       const steer = lifecycle.role === 'steer' && lifecycle.releaseProofRequired === true && (ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking');
       // Sent on as a message on the driver's proof that the CLI held none of it, and the receipt says it ran after all.

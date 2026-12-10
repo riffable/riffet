@@ -4720,6 +4720,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -4900,6 +4901,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -5080,6 +5082,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -5260,6 +5263,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -5440,6 +5444,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -5620,6 +5625,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "ordinary",
@@ -5807,6 +5813,7 @@
         "lifecycle": {
           "role": "message",
           "sentOn": true,
+          "releaseProofRequired": true,
           "ingress": {
             "kind": "queued",
             "lane": "ordinary",
@@ -6367,6 +6374,7 @@
           "lifecycle": {
             "role": "message",
             "sentOn": true,
+            "releaseProofRequired": true,
             "ingress": {
               "kind": "queued",
               "lane": "ordinary",
@@ -7385,6 +7393,7 @@
           "lifecycle": {
             "role": "message",
             "sentOn": true,
+            "releaseProofRequired": true,
             "ingress": {
               "kind": "queued",
               "lane": "ordinary",
@@ -7570,6 +7579,7 @@
         "lifecycle": {
           "role": "message",
           "sentOn": true,
+          "releaseProofRequired": true,
           "ingress": {
             "kind": "queued",
             "lane": "ordinary",
@@ -10416,6 +10426,7 @@
       "lifecycle": {
         "role": "message",
         "sentOn": true,
+        "releaseProofRequired": true,
         "ingress": {
           "kind": "queued",
           "lane": "future-value",
@@ -10577,6 +10588,7 @@
         "lifecycle": {
           "role": "message",
           "sentOn": true,
+          "releaseProofRequired": true,
           "ingress": {
             "kind": "queued",
             "lane": "future-value",
@@ -11062,6 +11074,7 @@
           "lifecycle": {
             "role": "message",
             "sentOn": true,
+            "releaseProofRequired": true,
             "ingress": {
               "kind": "queued",
               "lane": "future-value",

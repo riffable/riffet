@@ -655,9 +655,8 @@ function settleFencedSteerReceipt(c: Ctx, event: NativeWorkbenchEvent): void {
     native?.intent === undefined && native?.timings?.fallbackAt !== undefined && ['queued', 'preparing'].includes(native.delivery),
     life?.role === 'message' && life.sentOn === true && (life.ingress.kind === 'queued' || life.ingress.kind === 'preparing'));
   const steer = Boolean(run) && steerRun(run!, 'native/session-machine.settleFencedSteerReceipt.steer');
-  // A message sent on from a steer keeps the steer's proof requirement only in the older field until the migration.
-  const proofRequired = steer ? agree('native/session-machine.settleFencedSteerReceipt.proof', Boolean(native?.inputReleaseProofRequired),
-    life?.role === 'steer' && life.releaseProofRequired === true) : Boolean(native?.inputReleaseProofRequired);
+  const proofRequired = agree('native/session-machine.settleFencedSteerReceipt.proof', Boolean(native?.inputReleaseProofRequired),
+    Boolean(life && 'releaseProofRequired' in life && life.releaseProofRequired));
   if (!run || !native || !(steer || recoveringFallback) || !proofRequired
     || native.nativeMessageId || queueReleasedRun(run, 'native/session-machine.settleFencedSteerReceipt.released') || !chat || !turn
     || (!recoveringFallback && !agree('native/session-machine.settleFencedSteerReceipt.written', ['dispatching', 'input_sent', 'uncertain'].includes(native.delivery),

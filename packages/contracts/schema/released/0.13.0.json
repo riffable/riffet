@@ -2520,6 +2520,10 @@
                         "type": "boolean",
                         "const": true
                       },
+                      "releaseProofRequired": {
+                        "type": "boolean",
+                        "const": true
+                      },
                       "ingress": {
                         "anyOf": [
                           {
@@ -3862,6 +3866,10 @@
                             "const": "message"
                           },
                           "sentOn": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "releaseProofRequired": {
                             "type": "boolean",
                             "const": true
                           },
@@ -6596,6 +6604,10 @@
                                   "const": "message"
                                 },
                                 "sentOn": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
+                                "releaseProofRequired": {
                                   "type": "boolean",
                                   "const": true
                                 },
@@ -13767,6 +13779,10 @@
                                   "type": "boolean",
                                   "const": true
                                 },
+                                "releaseProofRequired": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
                                 "ingress": {
                                   "anyOf": [
                                     {
@@ -15101,6 +15117,10 @@
                                 "const": "message"
                               },
                               "sentOn": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "releaseProofRequired": {
                                 "type": "boolean",
                                 "const": true
                               },

@@ -63,9 +63,12 @@ export interface SteerTarget {
  * `sentOn`: the message was a steer first and goes on as a message. It stays true for the rest of its life, whatever
  * lane it waits in and whatever becomes of it: while it has not been written again, a receipt of that first write can
  * still claim it.
+ *
+ * `releaseProofRequired` on a message not written yet: it was a steer the driver proved absent from the CLI only under
+ * the binding it was written with (chat, terminal and its epoch), so it may be written again only under that binding.
  */
 export type RunLifecycle =
-  | { role: 'message'; sentOn?: true; ingress: Unwritten }
+  | { role: 'message'; sentOn?: true; releaseProofRequired?: true; ingress: Unwritten }
   | { role: 'message'; sentOn?: true; ingress: Written; execution?: TurnExecution }
   | { role: 'steer'; ingress: IngressState; target: SteerTarget; releaseProofRequired?: true; sourceRunId?: string };
 

@@ -205,7 +205,7 @@ export function legacyLifecycleOf(run: Run): RunLifecycle | undefined {
     };
   }
   const sentOn = finite(native.timings?.fallbackAt) ? { sentOn: true as const } : {};
-  if (!isWritten(ingress)) return { role: 'message', ...sentOn, ingress };
+  if (!isWritten(ingress)) return { role: 'message', ...sentOn, ...(native.inputReleaseProofRequired ? { releaseProofRequired: true as const } : {}), ingress };
   const execution = executionOf(run, native, ingress);
   return execution ? { role: 'message', ...sentOn, ingress, execution } : { role: 'message', ...sentOn, ingress };
 }
@@ -266,7 +266,8 @@ function executionShape(execution: TurnExecution | undefined): string {
  * shape differ only in data. A steer whose target turn is still open is in a different state from one whose target ended.
  */
 export function shapeOf(lifecycle: RunLifecycle): string {
-  const steer = lifecycle.role === 'steer' ? `${lifecycle.releaseProofRequired ? ' proof-required' : ''}${lifecycle.target.open ? ' open' : ''}` : '';
+  const steer = lifecycle.role === 'steer' ? `${lifecycle.releaseProofRequired ? ' proof-required' : ''}${lifecycle.target.open ? ' open' : ''}`
+    : 'releaseProofRequired' in lifecycle && lifecycle.releaseProofRequired ? ' proof-required' : '';
   const role = lifecycle.role === 'message' && lifecycle.sentOn ? 'message:sent-on' : lifecycle.role;
   return `${role} ${ingressShape(lifecycle.ingress)}${steer}${executionShape(executionOfLifecycle(lifecycle))}`;
 }
@@ -284,7 +285,8 @@ export function refreshed(stored: RunLifecycle, legacy: RunLifecycle): RunLifecy
   if (stored.role === 'steer') return legacy.role === 'steer' ? { ...stored, ingress, target: legacy.target } : stored;
   const fresh = executionOfLifecycle(legacy), execution = executionOfLifecycle(stored);
   const sentOn = stored.sentOn ? { sentOn: true as const } : {};
-  if (!execution) return { role: 'message', ...sentOn, ingress } as RunLifecycle;
+  const proof = 'releaseProofRequired' in stored && stored.releaseProofRequired && !isWritten(ingress) ? { releaseProofRequired: true as const } : {};
+  if (!execution) return { role: 'message', ...sentOn, ...proof, ingress } as RunLifecycle;
   const turn = fresh?.turn ?? execution.turn;
   const timed = execution.kind === 'running' && fresh?.kind === 'running'
     ? { ...(fresh.busyAt !== undefined ? { busyAt: fresh.busyAt } : {}), ...(fresh.firstOutputAt !== undefined ? { firstOutputAt: fresh.firstOutputAt } : {}) } : {};

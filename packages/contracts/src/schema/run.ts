@@ -151,7 +151,10 @@ const SteerTargetSchema = z.object({
 });
 
 export const RunLifecycleSchema = z.discriminatedUnion('role', [
-  z.object({ role: z.literal('message'), sentOn: z.literal(true).optional(), ingress: IngressStateSchema, execution: TurnExecutionSchema.optional() }),
+  z.object({
+    role: z.literal('message'), sentOn: z.literal(true).optional(), releaseProofRequired: z.literal(true).optional(),
+    ingress: IngressStateSchema, execution: TurnExecutionSchema.optional(),
+  }),
   z.object({
     role: z.literal('steer'), ingress: IngressStateSchema, target: SteerTargetSchema,
     releaseProofRequired: z.literal(true).optional(), sourceRunId: z.string().optional(),
