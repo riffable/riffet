@@ -781,8 +781,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   configWait(session: Session) {
     const runtime = this.runtimes.get(session.id);
-    if (!runtime) return undefined;
-    if (!session.configPending && !runtime.status.profilePending) return undefined;
+    if (!session.configPending && !runtime?.status.profilePending) return undefined;
+    if (this.restarting.has(session.id) || this.profileSwitchTimers.has(session.id)) {
+      return { cause: 'applying', needsTerminal: false };
+    }
+    if (!runtime) return { cause: 'next_launch', needsTerminal: false };
     const { phase, interaction, profilePending } = runtime.status;
     if (phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
     if (interaction) return { cause: 'interaction', needsTerminal: false };
@@ -793,7 +796,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         needsTerminal: false,
       };
     }
-    return { cause: 'foreground_busy', needsTerminal: false };
+    return { cause: 'next_turn', needsTerminal: false };
   }
 
   appServerRuntime(sessionId: string) {

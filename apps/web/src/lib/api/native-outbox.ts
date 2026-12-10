@@ -83,7 +83,7 @@ function validSteerTarget(target: NativeTurnTarget | undefined): boolean {
 /** The dedicated mapper is shared by first send and retry; it cannot acquire current config/target. */
 export function nativeSteerInput(entry: NativeSendOutboxEntry): NativeSteerInput {
   if (entry.invalidReason || entry.version !== 2 || !validSteerTarget(entry.steerTarget) || entry.mode || entry.body.expectedConfigRevision !== undefined || entry.body.stop !== undefined || entry.sourceRunId !== undefined && (typeof entry.sourceRunId !== 'string' || !entry.sourceRunId)) {
-    throw new Error(entry.invalidReason ?? i18n._(msg`补充消息的发送记录不完整，请恢复内容后重试`));
+    throw new Error(entry.invalidReason ?? i18n._(msg`补充草稿不完整，请恢复后重试`));
   }
   const { commandId, text, attachments, context, references, agents } = entry.body;
   return { commandId, text, ...(attachments ? { attachments } : {}), ...(context ? { context } : {}), ...(references ? { references } : {}), ...(agents ? { agents } : {}), target: { nativeSessionId: entry.steerTarget!.nativeSessionId, turnId: entry.steerTarget!.turnId } };
@@ -110,9 +110,9 @@ export function listNativeSendRequests(sessionId: string): NativeSendOutboxEntry
       const steer = key.startsWith(nativeSteerOutboxPrefix);
       if (steer) {
         try { nativeSteerInput(parsed); }
-        catch { parsed.invalidReason ??= i18n._(msg`补充消息的发送记录不完整，请恢复内容后重试`); }
+        catch { parsed.invalidReason ??= i18n._(msg`补充草稿不完整，请恢复后重试`); }
       } else if (isSteerEntry(parsed)) {
-        parsed.invalidReason = i18n._(msg`补充消息的发送记录无法读取，请恢复内容后重试`);
+        parsed.invalidReason = i18n._(msg`无法读取补充草稿，请恢复后重试`);
       }
       const prior = result.get(parsed.body.commandId);
       if (prior && JSON.stringify(prior) !== JSON.stringify(parsed)) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);

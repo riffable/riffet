@@ -6,15 +6,15 @@ import type { ClaudeSessionState } from './session-state.js';
 import type { NativeConfigWait } from '../types.js';
 
 const configWaitLabels: Record<AdmissionRejection['reason'], Record<string, string>> = {
-  live_background_work: { 'zh-Hans': '新设置在后台任务结束后生效', en: 'New settings take effect after background tasks finish' },
-  background_unknown: { 'zh-Hans': '终端里的后台任务状态尚未确认', en: 'Background tasks in the terminal need to be checked' },
-  foreground_busy: { 'zh-Hans': '新设置在本回合结束后生效', en: 'New settings take effect after this turn' },
-  interaction: { 'zh-Hans': '新设置在当前交互完成后生效', en: 'New settings take effect after the current interaction' },
-  write_in_progress: { 'zh-Hans': '新设置在当前操作结束后生效', en: 'New settings take effect after the current operation' },
-  starting: { 'zh-Hans': '新设置在 Agent 启动后生效', en: 'New settings take effect after the agent starts' },
-  surface_unknown: { 'zh-Hans': '新设置等待终端输入就绪', en: 'New settings are waiting for the terminal prompt' },
-  composer_draft: { 'zh-Hans': '终端里有未发送的草稿，新设置尚未生效', en: 'An unsent terminal draft is holding up the new settings' },
-  binding_changed: { 'zh-Hans': '新设置等待终端重新连接', en: 'New settings are waiting for the terminal to reconnect' },
+  live_background_work: { 'zh-Hans': '后台任务结束后生效', en: 'Applies after background tasks' },
+  background_unknown: { 'zh-Hans': '需在终端确认后台任务', en: 'Check background tasks in terminal' },
+  foreground_busy: { 'zh-Hans': '本轮结束后生效', en: 'Applies after this turn' },
+  interaction: { 'zh-Hans': '完成当前确认后生效', en: 'Applies after current prompt' },
+  write_in_progress: { 'zh-Hans': '发送完成后生效', en: 'Applies after sending' },
+  starting: { 'zh-Hans': 'Agent 启动后生效', en: 'Applies after agent starts' },
+  surface_unknown: { 'zh-Hans': '等待终端可输入后生效', en: 'Waiting for terminal prompt' },
+  composer_draft: { 'zh-Hans': '处理终端未发送内容后生效', en: 'Clear terminal draft to apply' },
+  binding_changed: { 'zh-Hans': '终端重连后生效', en: 'Applies after terminal reconnects' },
 };
 
 /** An action is valid only for the configuration, terminal and known background tasks shown to the reader. */

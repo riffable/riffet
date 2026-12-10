@@ -45,9 +45,9 @@ function nativeDeliveryLabel(status: NativeDeliveryStatus): string {
   switch (status) {
     case '': return '';
     case 'sending': return i18n._(msg`发送中`);
-    case 'waiting_boundary': return i18n._(msg`等待当前步骤结束`);
-    case 'awaiting_receipt': return i18n._(msg`等待送达确认`);
-    case 'steer_fallback': return i18n._(msg`改为下一条消息`);
+    case 'waiting_boundary': return i18n._(msg`工具完成后补充`);
+    case 'awaiting_receipt': return i18n._(msg`等待接收确认`);
+    case 'steer_fallback': return i18n._(msg`已排队，本轮后发送`);
     case 'resuming': return i18n._(msg`恢复中`);
     case 'outcome_unknown': return i18n._(msg`暂时无法获取任务状态`);
     case 'unconfirmed': return i18n._(msg`暂时无法确认是否已发送`);

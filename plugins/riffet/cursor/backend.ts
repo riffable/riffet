@@ -951,18 +951,21 @@ export class CursorBackend implements AgentBackend {
     if (this.shutdown || !context.session.configPending) return undefined;
     const status = this.built?.native.status(context.session.id);
     const hold = this.dispatchHold(_host, context);
-    if (!status || status.phase === 'offline') return undefined;
+    if (!status || status.phase === 'offline') {
+      if (hold === 'turn_running') return { cause: 'applying', needsTerminal: false };
+      return context.session.terminalId ? { cause: 'next_launch', needsTerminal: false } : undefined;
+    }
     if (status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (status.interaction || status.requiredAction?.reason === 'login') {
       return { cause: 'interaction', needsTerminal: status.requiredAction?.target === 'terminal' };
     }
     if (status.requiredAction?.reason === 'terminal') {
-      return { cause: status.notice?.includes('草稿') ? 'composer_draft' : 'surface_unknown', needsTerminal: true };
+      return { cause: status.notice?.includes('草稿') || status.notice?.toLowerCase().includes('draft') ? 'composer_draft' : 'surface_unknown', needsTerminal: true };
     }
     if (hold === 'attention') return { cause: 'composer_draft', needsTerminal: true };
     if (status.phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
     if (status.activity?.background) return { cause: 'live_background_work', needsTerminal: false };
-    return { cause: 'binding_changed', needsTerminal: false };
+    return { cause: 'applying', needsTerminal: false };
   }
 
   status(host: AgentHost, context: AgentContext) {

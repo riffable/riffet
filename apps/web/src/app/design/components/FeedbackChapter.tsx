@@ -80,6 +80,11 @@ export function FeedbackChapter() {
         <Specimen name={t`会话阻塞`} wide>
           <div className="grid w-full max-w-xl gap-2">
             <BlockageNotice onAction={async () => {}} blockage={{
+              id: 'applying', operation: 'reconfigure', reason: SESSION_BLOCKAGE_REASON.pendingConfig, since: '2026-12-09T00:00:00.000Z',
+              context: { cause: 'applying' },
+              actions: [{ kind: DISCARD_PENDING_CONFIG_ACTION.id, token: 'specimen' }],
+            }} />
+            <BlockageNotice onAction={async () => {}} blockage={{
               id: 'config', operation: 'send', reason: SESSION_BLOCKAGE_REASON.sendWaitingForConfig, since: '2026-12-09T00:00:00.000Z',
               context: { cause: 'live_background_work' },
               actions: [{ kind: APPLY_CONFIG_ACTION, token: 'specimen' }, { kind: DISCARD_PENDING_CONFIG_ACTION.id, token: 'specimen' }],

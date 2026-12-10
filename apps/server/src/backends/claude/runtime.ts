@@ -444,8 +444,11 @@ export class ClaudeSessionRuntime {
   }
 
   configWait(config: Session) {
+    if (!config.configPending) return undefined;
+    if (this.binding.writeInProgress) return { cause: 'applying', needsTerminal: false };
+    if (!this.isLive()) return { cause: 'next_launch', needsTerminal: false };
     const decision = this.relaunchAdmission();
-    return !this.isLive() || decision.allow ? undefined : this.relaunchControl(config, decision.reason).wait;
+    return decision.allow ? { cause: 'applying', needsTerminal: false } : this.relaunchControl(config, decision.reason).wait;
   }
 
   async runtimeAction(request: NativeRuntimeActionRequest): Promise<void> {

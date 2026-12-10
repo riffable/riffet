@@ -121,7 +121,7 @@ export interface NativeRuntimeActionRequest { action: string; revision: string; 
 export const APPLY_CONFIG_ACTION = 'apply-config';
 export const DISCARD_PENDING_CONFIG_ACTION: NativeRuntimeAction = {
   id: 'discard-pending-config',
-  label: { 'zh-Hans': '先用原设置', en: 'Keep current settings' },
+  label: { 'zh-Hans': '取消切换', en: 'Cancel switch' },
 };
 
 /** An observation about one foreground turn. It never settles the turn or releases its queue. */

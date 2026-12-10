@@ -536,6 +536,10 @@ msgstr "无法访问剪贴板"
 msgid "无法读取密钥"
 msgstr "无法读取密钥"
 
+#: src/lib/api/native-outbox.ts
+msgid "无法读取补充草稿，请恢复后重试"
+msgstr "无法读取补充草稿，请恢复后重试"
+
 #: src/components/ContentPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
@@ -764,12 +768,8 @@ msgid "蓝色"
 msgstr "蓝色"
 
 #: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录不完整，请恢复内容后重试"
-msgstr "补充消息的发送记录不完整，请恢复内容后重试"
-
-#: src/lib/api/native-outbox.ts
-msgid "补充消息的发送记录无法读取，请恢复内容后重试"
-msgstr "补充消息的发送记录无法读取，请恢复内容后重试"
+msgid "补充草稿不完整，请恢复后重试"
+msgstr "补充草稿不完整，请恢复后重试"
 
 #: src/components/ui/feedback-notice.tsx
 #: src/components/ui/overlays.tsx

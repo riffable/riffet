@@ -60,6 +60,9 @@ object L10n {
             "stop_held_by_terminal" -> "release.terminal"
             "send_waiting_for_terminal" -> "send.terminal"
             "config_pending", "send_waiting_for_config" -> when (blockage.context["cause"]?.content) {
+                "applying" -> "config.applying"
+                "next_launch" -> "config.nextLaunch"
+                "next_turn" -> "config.nextTurn"
                 "live_background_work" -> "config.background"
                 "background_unknown" -> "config.unknownBackground"
                 "foreground_busy" -> "config.foreground"

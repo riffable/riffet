@@ -240,7 +240,7 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
       ...(!archived && working && backendCapabilities?.supportsInterrupt ? [{ id: 'stop-task', icon: <IconSquare />, label: native.interrupting ? t`正在停止` : t`停止任务`, disabled: serverOffline || native.interrupting || !native.connected, onSelect: stop }] : []),
       ...(native.status.profilePending && !session.configPending && !archived ? [{
         id: 'apply-profile', icon: <IconRotateCw />, label: t`重启并应用`,
-        hint: t`新配置将在后端重启后生效`, disabled: serverOffline || restartingBackend,
+        hint: t`新配置重启后生效`, disabled: serverOffline || restartingBackend,
         onSelect: () => void restartBackend(),
       }] : []),
       // On a desktop the views are tabs under the title.

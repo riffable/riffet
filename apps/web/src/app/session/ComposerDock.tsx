@@ -249,8 +249,8 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
           </span>}
           <div className="min-w-0 flex-1">
             <span className="block text-sm text-fg-2 max-md:line-clamp-2 max-md:break-words md:truncate">{run.prompt}</span>
-            {waitingForConfig && (configWaitRunId === undefined || configWaitRunId === run.id) && <span className="block text-xs text-fg-3"><Trans>等待新设置生效后发送</Trans></span>}
-            {steerFellBack(run) && <span role="status" className="block text-2xs text-fg-3"><Trans>改为下一条消息</Trans></span>}
+            {waitingForConfig && (configWaitRunId === undefined || configWaitRunId === run.id) && <span className="block text-xs text-fg-3"><Trans>新设置生效后发送</Trans></span>}
+            {steerFellBack(run) && <span role="status" className="block text-2xs text-fg-3"><Trans>已排队，本轮后发送</Trans></span>}
           </div>
         </div>
         {(steerOn || sendOn || onEdit || onRemove) && <span className="flex shrink-0 items-center justify-end">
@@ -282,7 +282,7 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
         <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={cn('flex h-11 w-full items-center gap-2 px-1 text-left md:h-8', !expandable && queueExit)}>
           <IconMessagesSquare className="size-3.5 shrink-0 text-fg-4" />
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg"><Trans>{count ?? runs.length} 条排队消息</Trans>
-            {waitingForConfig && configWaitRunId !== null && expandable && !open && <span className="block text-xs font-normal text-fg-3"><Trans>等待新设置生效后发送</Trans></span>}
+            {waitingForConfig && configWaitRunId !== null && expandable && !open && <span className="block text-xs font-normal text-fg-3"><Trans>新设置生效后发送</Trans></span>}
           </span>
           <IconChevronDown className={cn('size-3.5 shrink-0 text-fg-4 transition-transform duration-[var(--duration-base)] ease-[var(--ease-standard)]', open && 'rotate-180')} />
         </button>

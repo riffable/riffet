@@ -197,10 +197,6 @@ msgstr ""
 msgid "CLI 仍显示同一个待处理交互，请先同步当前状态。"
 msgstr ""
 
-#: src/app/session/useSessionSync.ts
-msgid "CLI 已响应，但当前交互已变化。请同步状态或查看终端，不要重复提交。"
-msgstr ""
-
 #. placeholder {0}: item.sourceStatus
 #: src/app/session/TimelineTools.tsx
 msgid "CLI 状态：{0}"
@@ -530,6 +526,10 @@ msgstr ""
 msgid "任务失败"
 msgstr ""
 
+#: src/app/session/nativeRunCommands.ts
+msgid "任务已结束或状态更新中，请稍后重试"
+msgstr ""
+
 #: src/app/session/ComposerMenus.tsx
 msgid "会话"
 msgstr ""
@@ -826,6 +826,10 @@ msgstr ""
 msgid "原文副本随本会话保存"
 msgstr ""
 
+#: src/app/session/nativeRunCommands.ts
+msgid "原消息不可用，无法重试"
+msgstr ""
+
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "参数"
 msgstr ""
@@ -852,10 +856,6 @@ msgstr ""
 
 #: src/app/session/nativeRunCommands.ts
 msgid "发送失败，可恢复内容后重试"
-msgstr ""
-
-#: src/app/session/nativeRunCommands.ts
-msgid "发送记录缺失，无法重试"
 msgstr ""
 
 #: src/app/session/Composer.tsx
@@ -1285,6 +1285,10 @@ msgstr ""
 msgid "工作流已完成"
 msgstr ""
 
+#: src/app/session/Timeline.tsx
+msgid "工具完成后补充"
+msgstr ""
+
 #: src/app/session/ComposerPickers.tsx
 msgid "工具定义"
 msgstr ""
@@ -1404,6 +1408,11 @@ msgstr ""
 
 #: src/app/session/ComposerMenus.tsx
 msgid "已归档"
+msgstr ""
+
+#: src/app/session/ComposerDock.tsx
+#: src/app/session/Timeline.tsx
+msgid "已排队，本轮后发送"
 msgstr ""
 
 #: src/app/session/marks.tsx
@@ -1537,14 +1546,6 @@ msgstr ""
 
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "当前主线"
-msgstr ""
-
-#: src/app/session/nativeRunCommands.ts
-msgid "当前任务尚未同步，请检查会话后重试"
-msgstr ""
-
-#: src/app/session/nativeRunCommands.ts
-msgid "当前任务已结束或尚未同步，请检查会话后重试"
 msgstr ""
 
 #: src/app/session/VisualizationPreview.tsx
@@ -1778,11 +1779,6 @@ msgstr ""
 msgid "收起更早话题"
 msgstr ""
 
-#: src/app/session/ComposerDock.tsx
-#: src/app/session/Timeline.tsx
-msgid "改为下一条消息"
-msgstr ""
-
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
 msgstr ""
@@ -1849,6 +1845,10 @@ msgstr ""
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "新文件"
+msgstr ""
+
+#: src/app/session/ComposerDock.tsx
+msgid "新设置生效后发送"
 msgstr ""
 
 #: src/app/session/Timeline.tsx
@@ -2412,6 +2412,10 @@ msgstr ""
 msgid "版本不兼容"
 msgstr ""
 
+#: src/app/session/nativeRunCommands.ts
+msgid "状态更新中，请稍后再试"
+msgstr ""
+
 #: src/app/session/SessionHandoff.tsx
 msgid "生成"
 msgstr ""
@@ -2431,6 +2435,10 @@ msgstr ""
 
 #: src/app/session/SessionHandoff.tsx
 msgid "由对话记录拼成"
+msgstr ""
+
+#: src/app/session/useSessionSync.ts
+msgid "界面已更新，请检查状态或查看终端，勿重复提交"
 msgstr ""
 
 #: src/app/model-chat/ModelChatParamsTab.tsx
@@ -2543,11 +2551,7 @@ msgid "等待处理"
 msgstr ""
 
 #: src/app/session/Timeline.tsx
-msgid "等待当前步骤结束"
-msgstr ""
-
-#: src/app/session/ComposerDock.tsx
-msgid "等待新设置生效后发送"
+msgid "等待接收确认"
 msgstr ""
 
 #: src/app/session/TimelineBlocks.tsx
@@ -2557,10 +2561,6 @@ msgstr ""
 #: src/app/session/SubagentSession.tsx
 msgctxt "terminal-awaiting-confirmation"
 msgid "等待确认"
-msgstr ""
-
-#: src/app/session/Timeline.tsx
-msgid "等待送达确认"
 msgstr ""
 
 #: src/app/session/Attempts.tsx

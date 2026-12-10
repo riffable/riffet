@@ -231,9 +231,12 @@ export class AntigravityBackend implements AgentBackend {
     const session = context.session;
     if (!session.configPending) return undefined;
     const runtime = this.runtimes.get(session.id);
-    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
+    if (runtime?.applying) return { cause: 'applying', needsTerminal: false };
+    if (!runtime || runtime.stopped || runtime.status.phase === 'offline') {
+      return session.terminalId ? { cause: 'next_launch', needsTerminal: false } : undefined;
+    }
     const { phase, interaction, requiredAction, activity } = runtime.status;
-    if (phase === 'starting' || runtime.applying) return { cause: 'starting', needsTerminal: false };
+    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (runtime.configBlocked === 'draft') return { cause: 'composer_draft', needsTerminal: true };
     if (interaction || requiredAction?.reason === 'setup') {
       return { cause: 'interaction', needsTerminal: requiredAction?.target === 'terminal' };
@@ -241,7 +244,7 @@ export class AntigravityBackend implements AgentBackend {
     if (runtime.terminalBlocked || requiredAction?.reason === 'terminal') return { cause: 'surface_unknown', needsTerminal: true };
     if (phase === 'busy' || runtime.cancelling) return { cause: 'foreground_busy', needsTerminal: false };
     if (activity?.background) return { cause: 'live_background_work', needsTerminal: false };
-    return { cause: 'foreground_busy', needsTerminal: false };
+    return { cause: 'applying', needsTerminal: false };
   }
 
   async start(host: AgentHost): Promise<void> {

@@ -661,7 +661,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       if (!applied && current?.id === response.interactionId && current.revision === response.revision) {
         // A reset/thread replacement can still leave this card visible. Do not freeze it as
         // success when its receipt was deliberately fenced out; preserve its recovery controls.
-        return { status: 'uncertain', message: t`CLI 已响应，但当前交互已变化。请同步状态或查看终端，不要重复提交。` };
+        return { status: 'uncertain', message: t`界面已更新，请检查状态或查看终端，勿重复提交` };
       }
     }
     return result;

@@ -160,7 +160,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     const nativeSessionId = active?.nativeSessionId ?? session.nativeSessionId;
     const terminal = session.terminalId ? stores?.lists.get().terminals.find(item => item.id === session.terminalId) : undefined;
     const binding = control.current?.terminalBinding ?? (terminal && { terminalId: terminal.id, terminalEpoch: terminal.epoch });
-    if (!nativeSessionId || session.terminalId && !binding) throw new Error(i18n._(msg`当前任务尚未同步，请检查会话后重试`));
+    if (!nativeSessionId || session.terminalId && !binding) throw new Error(i18n._(msg`状态更新中，请稍后再试`));
     return { requestId: newId(), nativeSessionId, ...(active ? { turnId: active.turnId } : {}), ...binding };
   };
   const isOfflineNow = useCallback(() => {
@@ -279,7 +279,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
 
   const steer = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean) => {
     const target = store.get().status.activeTurn;
-    if (!target) { latest.current.onError(i18n._(msg`当前任务已结束或尚未同步，请检查会话后重试`)); return Promise.resolve(false); }
+    if (!target) { latest.current.onError(i18n._(msg`任务已结束或状态更新中，请稍后重试`)); return Promise.resolve(false); }
     return submitPrompt(text, attachments, references, target, undefined, onStored);
   }, [store, latest, submitPrompt]);
 
@@ -320,7 +320,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     const offline = isOfflineNow();
     if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     const entry = listNativeSendRequests(session.id).find((item) => item.body.commandId === run.commandId);
-    if (!entry) { latest.current.onError(i18n._(msg`发送记录缺失，无法重试`)); return; }
+    if (!entry) { latest.current.onError(i18n._(msg`原消息不可用，无法重试`)); return; }
     if (entry.invalidReason) { latest.current.onError(entry.invalidReason); return; }
     setRunActionPending(store, run.id, true);
     const streamedStop = entry.mode === 'interrupt' && control.current?.stops !== undefined ? entry.body.stop : undefined;

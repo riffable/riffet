@@ -163,8 +163,8 @@ function configNotice(runtime: Runtime): NativeRuntimeNotice | undefined {
     tone: 'neutral',
     label:
       runtime.configBlocked === 'draft'
-        ? { en: 'An unsent terminal draft is holding up the new settings', 'zh-Hans': '终端里有未发送的草稿，新设置尚未生效' }
-        : { en: 'New settings take effect after Antigravity restarts when idle', 'zh-Hans': '新设置在 Antigravity 空闲并重启后生效' },
+        ? { en: 'Clear terminal draft to apply', 'zh-Hans': '处理终端未发送内容后生效' }
+        : { en: 'Applies after Antigravity restarts', 'zh-Hans': 'Antigravity 空闲重启后生效' },
   };
 }
 

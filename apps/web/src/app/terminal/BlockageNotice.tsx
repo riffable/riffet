@@ -3,19 +3,23 @@ import { useLingui } from '@lingui/react/macro';
 import { APPLY_CONFIG_ACTION, DISCARD_PENDING_CONFIG_ACTION, SESSION_BLOCKAGE_REASON, type NativeRunRecovery, type NativeRuntimeAction, type NativeRuntimeControl, type NativeStatus, type Session, type SessionBlockage } from '@contracts';
 import { IconCircleAlert, IconInfo } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
 import { confirmDialog } from '@/lib/dialogs';
 import { localizedText } from '@/lib/plugins';
+import { useLingering, WAIT_GRACE_MS } from '../session/sessionLayout';
 
 type Action = SessionBlockage['actions'][number];
 
-function NoticeLayout({ label, actions, danger }: { label: string; actions?: ReactNode; danger?: boolean }) {
+function NoticeLayout({ label, actions, danger, progress }: { label: string; actions?: ReactNode; danger?: boolean; progress?: boolean }) {
   return (
     <Notice tone={danger ? 'danger' : 'neutral'} icon={null}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {/* The glyph travels with the label: beside taller buttons the label is centred in the row, and the glyph with it. */}
         <span className="flex items-start gap-2.5">
-          <span className="flex h-5 shrink-0 items-center">{danger ? <IconCircleAlert className="size-4 text-danger" /> : <IconInfo className="size-4 text-fg-3" />}</span>
+          <span className="flex h-5 shrink-0 items-center">
+            {progress ? <Spinner className="size-3.5 text-fg-3" /> : danger ? <IconCircleAlert className="size-4 text-danger" /> : <IconInfo className="size-4 text-fg-3" />}
+          </span>
           {label}
         </span>
         {actions && <div className="flex flex-wrap gap-1.5 max-md:[&_button]:min-h-11">{actions}</div>}
@@ -39,6 +43,7 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
 }) {
   const { t } = useLingui();
   const label = useBlockageLabel(blockage);
+  const progress = blockage.context?.cause === 'applying' || blockage.operation === 'stop';
   const count = blockage.context?.backgroundTasks;
   const names = blockage.context?.taskNames;
   const actions = blockage.deadline ? [] : blockage.actions.flatMap(action => {
@@ -56,7 +61,7 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
           })) await onAction(blockage, action);
         }}>{t`结束后台任务并切换`}</Button>];
       case DISCARD_PENDING_CONFIG_ACTION.id:
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`先用原设置`}</Button>];
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`取消切换`}</Button>];
       case 'restart-backend':
         return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
           if (await confirmDialog({
@@ -75,49 +80,52 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
             : [];
         return [...recoveryButton, <Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked || checking} onClick={async () => {
           if (await confirmDialog({
-            title: t`结束会话进程？`,
-            description: t`这会结束该会话 CLI 内的后台任务和子 Agent`,
-            confirmLabel: t`结束会话进程`, destructive: true,
+            title: t`强制结束会话？`,
+            description: t`会同时中止后台任务和子 Agent`,
+            confirmLabel: t`强制结束`, destructive: true,
           })) await onAction(blockage, action);
-        }}>{t`结束会话进程`}</Button>];
+        }}>{t`强制结束`}</Button>];
       }
       case 'return-after-terminal-exit':
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`交还给工作台`}</Button>];
+        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`在此继续`}</Button>];
       case 'open-terminal':
         return onOpenTerminal && token === terminalToken ? [<Button key={kind} size="sm" variant="ghost" disabled={blocked} onClick={onOpenTerminal}>{t`打开终端`}</Button>] : [];
       // check-status belongs to the affected message.
       default: return [];
     }
   });
-  return <NoticeLayout label={label} actions={actions.length ? actions : undefined} />;
+  return <NoticeLayout label={label} actions={actions.length ? actions : undefined} progress={progress} />;
 }
 
 function useBlockageLabel(blockage: SessionBlockage): string {
   const { t } = useLingui();
   switch (blockage.operation) {
-    case 'stop': return blockage.reason === SESSION_BLOCKAGE_REASON.stopWaitingForCli ? t`等待会话进程确认停止` : t`停止中`;
+    case 'stop': return blockage.reason === SESSION_BLOCKAGE_REASON.stopWaitingForCli ? t`等待 Agent 停止…` : t`停止中`;
     case 'release_input':
-      if (blockage.reason === SESSION_BLOCKAGE_REASON.stopHeldByTerminal) return t`终端进程退出后才能交还会话`;
-      if (blockage.reason === SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed) return t`无法确认上一条消息已停止`;
-      return t`等待上一条消息结束`;
+      if (blockage.reason === SESSION_BLOCKAGE_REASON.stopHeldByTerminal) return t`退出终端任务后可继续`;
+      if (blockage.reason === SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed) return t`无法确认上条消息已停止`;
+      return t`等待上条消息结束`;
     case 'send':
     case 'reconfigure':
       if (blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal) return t`等待终端操作`;
       if (blockage.reason !== SESSION_BLOCKAGE_REASON.pendingConfig && blockage.reason !== SESSION_BLOCKAGE_REASON.sendWaitingForConfig) {
-        return blockage.operation === 'send' ? t`消息暂时无法发送` : t`新设置尚未生效`;
+        return blockage.operation === 'send' ? t`消息暂时无法发送` : t`空闲后生效`;
       }
       switch (blockage.context?.cause) {
-        case 'live_background_work': return t`新设置在后台任务结束后生效`;
-        case 'background_unknown': return t`终端里的后台任务状态尚未确认`;
-        case 'foreground_busy': return t`新设置在本回合结束后生效`;
-        case 'interaction': return t`新设置在当前交互完成后生效`;
-        case 'write_in_progress': return t`新设置在当前操作结束后生效`;
-        case 'starting': return t`新设置在 Agent 启动后生效`;
-        case 'surface_unknown': return t`新设置等待终端输入就绪`;
-        case 'composer_draft': return t`终端里有未发送的草稿，新设置尚未生效`;
-        case 'binding_changed': return t`新设置等待终端重新连接`;
-        case 'profile_pending': return t`新配置将在后端重启后生效`;
-        default: return t`新设置尚未生效`;
+        case 'applying': return t`正在应用新设置…`;
+        case 'next_launch': return t`下次启动时生效`;
+        case 'next_turn': return t`下一条消息生效`;
+        case 'live_background_work': return t`后台任务结束后生效`;
+        case 'background_unknown': return t`需在终端确认后台任务`;
+        case 'foreground_busy': return t`本轮结束后生效`;
+        case 'interaction': return t`完成当前确认后生效`;
+        case 'write_in_progress': return t`发送完成后生效`;
+        case 'starting': return t`Agent 启动后生效`;
+        case 'surface_unknown': return t`等待终端可输入后生效`;
+        case 'composer_draft': return t`处理终端未发送内容后生效`;
+        case 'binding_changed': return t`终端重连后生效`;
+        case 'profile_pending': return t`重启后生效`;
+        default: return t`空闲后生效`;
       }
   }
 }
@@ -155,18 +163,24 @@ export function useSessionBlockage({ session, backendId, status, blockage, disab
   // With a way out beside it, the notice states the unknown outcome once and carries the check too.
   const checkRunId = blockage?.operation === 'release_input' && !messageOwnsCheck && !blockage.deadline
     && blockage.actions.some(action => action.kind === 'end-runtime') ? blockage.target?.runId : undefined;
+  // Brief automatic configuration transitions must not push the transcript up and drop it again.
+  const applyingOnly = Boolean(!session.archivedAt && config && config.operation === 'reconfigure' && config.context?.cause === 'applying');
+  const applyingShown = useLingering(applyingOnly, WAIT_GRACE_MS);
   const blockageNotice = useMemo(() => {
     if (session.archivedAt) return undefined;
-    if (blockage) return messageOwnsCheck ? undefined : <BlockageNotice key={blockage.id} blockage={blockage}
-      disabled={disabled} pendingAction={pendingAction} onAction={onAction}
-      onCheck={checkRunId && onCheck ? () => onCheck(checkRunId) : undefined} checking={checking}
-      recovery={checkRunId ? recovery : undefined} onContinue={checkRunId && onContinue ? () => onContinue(checkRunId) : undefined}
-      onOpenTerminal={onOpenTerminal} terminalToken={terminalToken} />;
+    if (blockage) {
+      if (applyingOnly && !applyingShown) return undefined;
+      return messageOwnsCheck ? undefined : <BlockageNotice key={blockage.id} blockage={blockage}
+        disabled={disabled} pendingAction={pendingAction} onAction={onAction}
+        onCheck={checkRunId && onCheck ? () => onCheck(checkRunId) : undefined} checking={checking}
+        recovery={checkRunId ? recovery : undefined} onContinue={checkRunId && onContinue ? () => onContinue(checkRunId) : undefined}
+        onOpenTerminal={onOpenTerminal} terminalToken={terminalToken} />;
+    }
     if (legacy) return <LegacyConfigNotice control={legacyControl} waitingForTurn={status.phase === 'busy'} waitingForMessage={waitingForMessage}
       canKeep={legacyKeep} disabled={disabled} pendingAction={pendingAction} revision={revision ?? 0} onAction={onLegacyAction}
       onOpenTerminal={configOwnsTerminalNotice ? onOpenTerminal : undefined} onRestart={restart} />;
     return undefined;
-  }, [session.archivedAt, blockage, disabled, pendingAction, onAction, onCheck, checking, recovery, onContinue, checkRunId, onOpenTerminal, terminalToken, messageOwnsCheck,
+  }, [session.archivedAt, blockage, applyingOnly, applyingShown, disabled, pendingAction, onAction, onCheck, checking, recovery, onContinue, checkRunId, onOpenTerminal, terminalToken, messageOwnsCheck,
     legacy, legacyControl, legacyKeep, status.phase, waitingForMessage, revision, onLegacyAction, configOwnsTerminalNotice, restart]);
   return { blockageNotice, noticeRunId: checkRunId, waitingForConfig: Boolean(config || legacy), configOwnsTerminalNotice, revision,
     configWaitRunId: legacy ? undefined : config?.operation === 'send' ? config.target?.runId ?? null : null };
@@ -188,13 +202,13 @@ function LegacyConfigNotice({ control, waitingForTurn, waitingForMessage, canKee
   const notice = control?.notice;
   const apply = waitingForTurn ? undefined : notice?.action;
   const keep = !waitingForTurn && canKeep ? DISCARD_PENDING_CONFIG_ACTION : undefined;
-  const label = waitingForTurn ? t`新设置在本回合结束后生效` : localizedText(notice?.label)
-    ?? (onOpenTerminal ? t`新设置等待终端输入就绪` : onRestart ? t`新配置将在后端重启后生效`
-      : waitingForMessage ? t`新设置随下一条消息生效` : t`新设置尚未生效`);
+  const label = waitingForTurn ? t`本轮结束后生效` : localizedText(notice?.label)
+    ?? (onOpenTerminal ? t`等待终端可输入后生效` : onRestart ? t`重启后生效`
+      : waitingForMessage ? t`下一条消息生效` : t`空闲后生效`);
   const applyId = apply?.id;
   const keepId = keep?.id;
   const applyLabel = localizedText(apply?.label);
-  const keepLabel = localizedText(keep?.label);
+  const keepLabel = keepId === DISCARD_PENDING_CONFIG_ACTION.id ? t`取消切换` : localizedText(keep?.label);
   const applying = Boolean(applyId && pendingAction === applyId);
   const keeping = Boolean(keepId && pendingAction === keepId);
   const applyConfirmed = async () => {

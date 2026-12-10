@@ -409,7 +409,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     if (!run) return;
     const result = await native.checkNativeRun(run);
     if (result && !result.canContinue && !result.run.native?.queueReleasedAt && result.run.native?.delivery === 'uncertain') {
-      toast.info(working ? t`上一条消息仍在运行` : t`暂时无法继续，请打开终端查看或结束会话进程`);
+      toast.info(working ? t`上一条消息仍在运行` : t`暂时无法继续，可查看终端或强制结束`);
     }
   }, [native.runs, native.checkNativeRun, working, t]);
   const continueBlockedRun = useCallback((runId: string) => {
