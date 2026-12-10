@@ -4,13 +4,14 @@ import type { ChannelCardOptions } from '../../../../packages/contracts/src/chan
 import { accountRules, chatKey, effectiveRules } from './bindings.js';
 import { followSession } from './follow.js';
 import { isTerminalRun, projectTurn } from './projector.js';
+import { answerFiles } from './answer-files.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
 import {
   errorMessage, KIB, MIB, MODEL_NAMES_FINAL_WAIT_MS, PERSIST_EVERY_MS, PUSH_DELAY_MS,
   type ChannelSharedState, type SessionFollow, type Tracker,
 } from './shared.js';
-import type { ChannelAddress, ChannelConnection, InteractionView, ReplyAnchor, TurnSurface, TurnView } from './types.js';
+import type { ChannelAddress, ChannelConnection, InteractionView, ReplyAnchor, TurnFile, TurnSurface, TurnView } from './types.js';
 
 export class ChannelTurnTracker {
   constructor(
@@ -123,6 +124,12 @@ export class ChannelTurnTracker {
     return view;
   }
 
+  private async answerFiles(sessionId: string, answer: string): Promise<TurnFile[]> {
+    const { store, workspace, nativeBackends } = this.state.deps;
+    const project = this.state.projectOf(store.getSession(sessionId).projectId);
+    return project ? answerFiles(answer, project, workspace, nativeBackends.catalog.imageHomes().generated) : [];
+  }
+
   private ensureSurface(tracker: Tracker, view: TurnView): Promise<TurnSurface | undefined> {
     if (tracker.surface) return Promise.resolve(tracker.surface);
     const connection = this.state.connectionOf(tracker.address.account);
@@ -186,6 +193,10 @@ export class ChannelTurnTracker {
       } catch { /* the session is gone; the lost view follows */ }
       let view: TurnView;
       try { view = this.viewOf(tracker, true); } catch { view = this.lostView(tracker); }
+      if (view.status === 'completed' && view.answer) {
+        const files = await this.answerFiles(tracker.sessionId, view.answer).catch(() => []);
+        if (files.length) view = { ...view, files };
+      }
       const surface = await this.ensureSurface(tracker, view);
       if (surface) await surface.finish(view);
       else if (connection && (view.answer || view.error)) await connection.send(tracker.address, view.answer || view.error!, tracker.anchor).catch(() => undefined);

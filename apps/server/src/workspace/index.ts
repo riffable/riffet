@@ -582,12 +582,13 @@ export class WorkspaceService {
    * attachment object may be read from a configured harness home. Riffet's own registered
    * attachments use the attachment reader; all other state and credential files remain denied.
    */
-  async readPreviewImage(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; harnessImageHomes?: readonly string[]; generatedImageHomes?: readonly string[] } = {}): Promise<{ mimeType: string; data: Buffer }> {
+  /** `storedAttachments: false`: the attachment store is not read here (it holds every conversation's uploads). */
+  async readPreviewImage(project: ProjectRef, filePath: string, options: { allowOutside?: boolean; harnessImageHomes?: readonly string[]; generatedImageHomes?: readonly string[]; storedAttachments?: boolean } = {}): Promise<{ mimeType: string; data: Buffer }> {
     const root = await projectRoot(project);
     const requested = path.resolve(root, expandHomePath(filePath));
     const attachmentId = path.basename(requested, '.bin');
     let data: Buffer;
-    if (validId(attachmentId) && requested === path.join(this.stateDir, 'attachments', `${attachmentId}.bin`)) {
+    if (options.storedAttachments !== false && validId(attachmentId) && requested === path.join(this.stateDir, 'attachments', `${attachmentId}.bin`)) {
       // Tools can return an uploaded attachment's local path rather than its id. Resolve only
       // registered objects through the same metadata, size and symlink checks as /attachments/:id.
       ({ data } = await this.readAttachment(attachmentId));

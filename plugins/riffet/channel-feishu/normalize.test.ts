@@ -199,6 +199,7 @@ describe('feishu card callbacks', () => {
 
 function fakeApi() {
   const calls: Array<{ method: string; path: string; body?: Record<string, unknown> }> = [];
+  const sent: Array<{ kind: string; target: string; content: unknown }> = [];
   const api: FeishuApi = {
     appId: 'cli_test',
     call: async (method, path, opts) => {
@@ -208,14 +209,18 @@ function fakeApi() {
     },
     callRaw: async () => ({}),
     botInfo: async () => ({ openId: 'ou_bot' }),
-    sendCard: async () => 'om_card',
-    replyCard: async () => 'om_card',
-    patchCard: async () => undefined,
+    sendCard: async (chatId, card) => { sent.push({ kind: 'interactive', target: chatId, content: card }); return 'om_card'; },
+    replyCard: async (id, card) => { sent.push({ kind: 'interactive', target: id, content: card }); return 'om_card'; },
+    patchCard: async (id, card) => { sent.push({ kind: 'patch', target: id, content: card }); },
+    sendMessage: async (chatId, msgType, content) => { sent.push({ kind: msgType, target: chatId, content }); return `om_${msgType}`; },
+    replyMessage: async (id, msgType, content) => { sent.push({ kind: msgType, target: id, content }); return `om_${msgType}`; },
+    uploadImage: async (_data, name) => { sent.push({ kind: 'upload-image', target: '', content: name }); if (name === 'bad.png') throw new FeishuApiError(400, 234001, 'upload-image', 'bad'); return `img_${name}`; },
+    uploadFile: async (_data, name) => { sent.push({ kind: 'upload-file', target: '', content: name }); return `file_${name}`; },
     addReaction: async () => 'r1',
     removeReaction: async () => undefined,
     downloadResource: async () => ({ data: Buffer.alloc(0), mimeType: 'text/plain' }),
   };
-  return { api, calls };
+  return { api, calls, sent };
 }
 
 describe('feishu COT protocol and card footer', () => {
@@ -269,8 +274,8 @@ describe('feishu COT protocol and card footer', () => {
       if (method === 'POST' && path.startsWith('/open-apis/im/v1/message_cot/complete/')) order.push('cot-complete');
       return baseCall(method, path, opts);
     };
-    api.replyCard = async () => { order.push('card-send'); return 'om_card'; };
-    api.sendCard = async () => { order.push('card-send'); return 'om_card'; };
+    api.replyMessage = async () => { order.push('card-send'); return 'om_card'; };
+    api.sendMessage = async () => { order.push('card-send'); return 'om_card'; };
 
     const view: TurnView = {
       sessionId: 's1', runId: 'r1', title: 'hi', status: 'running', source: 'channel', steps: [], answer: '',
@@ -282,6 +287,30 @@ describe('feishu COT protocol and card footer', () => {
 
     await surface.finish({ ...view, status: 'completed', answer: 'final answer' });
     expect(order).toEqual(['cot-open', 'cot-complete', 'card-send']);
+  });
+
+  it('shows uploaded answer images in the card and sends linked files after it in the thread', async () => {
+    const { api, sent } = fakeApi();
+    const file = (kind: 'image' | 'file', ref: string, name: string) => ({ kind, ref, name, mimeType: 'application/octet-stream', size: 1, read: async () => Buffer.from('x') });
+    const view: TurnView = {
+      sessionId: 's1', runId: 'r1', title: 'hi', status: 'running', source: 'channel', steps: [], answer: '',
+      card: { header: true, process: false, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
+      footer: {},
+    };
+    const surface = await openTurnSurface({ api, log: { info: () => undefined, warn: () => undefined } }, { account: 'a', chatId: 'oc_1', chatType: 'group', threadKey: 'om_1' }, view);
+    await surface.finish({
+      ...view, status: 'completed',
+      answer: '图表：![趋势](out/chart.png)\n\n失败的：![坏图](bad.png)\n\n报告见 [季度报告](out/report.pdf)，代码在 [main.ts](src/main.ts#L3)。\n\n| 图 |\n| --- |\n| ![表里](out/chart.png) |',
+      files: [file('image', 'out/chart.png', 'chart.png'), file('image', 'bad.png', 'bad.png'), file('file', 'out/report.pdf', 'report.pdf')],
+    });
+    const card = JSON.stringify(sent.find(item => item.kind === 'patch')!.content);
+    expect(card).toContain('![趋势](img_chart.png)');
+    expect(card).not.toContain('bad.png');
+    expect(card).toContain('报告见 季度报告，');
+    expect(card).toContain('[main.ts](src/main.ts#L3)');
+    // Images upload before the card; the file uploads after it and follows as a reply in the same thread.
+    expect(sent.map(item => item.kind)).toEqual(['interactive', 'upload-image', 'upload-image', 'patch', 'upload-file', 'file']);
+    expect(sent.at(-1)).toMatchObject({ target: 'om_1', content: { file_key: 'file_report.pdf' } });
   });
 
   it('renders agent name with model and compact threshold-colored token context in card footer', () => {

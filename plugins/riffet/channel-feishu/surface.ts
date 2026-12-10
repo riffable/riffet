@@ -6,9 +6,11 @@
  * The final render is split into several cards when the limits need it.
  */
 import { randomUUID } from 'node:crypto';
-import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnSurface, TurnView } from '@riffet/plugin-api';
+import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnFile, TurnSurface, TurnView } from '@riffet/plugin-api';
 import { finalCards, placeholderCard, turnCard, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
 import { CotRun, type CotOutcome, type CotRunState } from './cot.js';
+import { CHANNEL_SEND_BUDGET } from '@contracts';
+import type { AnswerMedia } from './markdown.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 
 export interface SurfaceDeps {
@@ -100,15 +102,18 @@ export function replyTarget(address: ChannelAddress, anchor?: ReplyAnchor): stri
 }
 
 /** Replies always open or continue a thread; a withdrawn anchor falls back to a plain chat message. */
-export async function deliverCard(api: FeishuApi, chatId: string, target: string | undefined, card: Card, uuid: string = randomUUID()): Promise<string> {
-  if (!target || !isMessageId(target)) return api.sendCard(chatId, card, uuid);
+async function deliver(api: FeishuApi, chatId: string, target: string | undefined, msgType: string, content: unknown, uuid: string): Promise<string> {
+  if (!target || !isMessageId(target)) return api.sendMessage(chatId, msgType, content, uuid);
   try {
-    return await api.replyCard(target, card, true, uuid);
+    return await api.replyMessage(target, msgType, content, true, uuid);
   } catch (error) {
-    if (error instanceof FeishuApiError && error.code === 230011) return api.sendCard(chatId, card, uuid);
+    if (error instanceof FeishuApiError && error.code === 230011) return api.sendMessage(chatId, msgType, content, uuid);
     throw error;
   }
 }
+
+export const deliverCard = (api: FeishuApi, chatId: string, target: string | undefined, card: Card, uuid: string = randomUUID()): Promise<string> =>
+  deliver(api, chatId, target, 'interactive', card, uuid);
 
 /** Sends one card, degrading the answer or swapping in the placeholder as the platform demands. */
 export async function sendDegrading<T>(
@@ -116,6 +121,8 @@ export async function sendDegrading<T>(
   build: (mode: AnswerMode) => Card,
   placeholder: () => Card,
   send: (card: Card) => Promise<T>,
+  /** Fixes what the error points at in the content itself; true retries in the same mode. */
+  recover?: (error: FeishuApiError) => boolean,
 ): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -123,12 +130,16 @@ export async function sendDegrading<T>(
     } catch (error) {
       if (!(error instanceof FeishuApiError)) throw error;
       if (error.isModeration()) return send(placeholder());
+      if (attempt < 6 && recover?.(error)) continue;
       const next = degradeFor(state.mode, error);
       if (!next || attempt >= 6) throw error;
       state.mode = next;
     }
   }
 }
+
+/** A card with the images its Markdown shows taken out. */
+const withoutImages = (card: Card): Card => JSON.parse(JSON.stringify(card).replace(/!\[[^\]]*\]\(img_[^)\s]*\)/g, '')) as Card;
 
 // ── Persisted state ──
 
@@ -346,31 +357,89 @@ class FeishuTurnSurface implements TurnSurface {
     return this.withRateLimitRetry(() => deliverCard(this.deps.api, this.chatId, this.target, card, uuid));
   }
 
+  /** One upload: retried only when rate limited, so a stalled uplink costs one timeout, not six. */
+  private async uploadOnce(work: () => Promise<string>): Promise<string> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        if (!(error instanceof FeishuApiError) || !error.isRateLimit() || attempt >= 3) throw error;
+        await sleep(this.budget.rateLimited());
+      }
+    }
+  }
+
+  /** The answer's images by `image_key`, uploaded before the final card within one deadline; one that fails or is late stays out. */
+  private async uploadImages(files: TurnFile[]): Promise<Map<string, string>> {
+    const keys = new Map<string, string>();
+    const deadline = Date.now() + CHANNEL_SEND_BUDGET.imageWaitMs;
+    for (const file of files) {
+      if (file.kind !== 'image' || Date.now() >= deadline) continue;
+      try {
+        const data = await file.read();
+        keys.set(file.ref, await this.uploadOnce(() => this.deps.api.uploadImage(data, file.name)));
+      } catch (error) {
+        this.deps.log.warn('feishu answer image upload failed', { error: String(error) });
+      }
+    }
+    return keys;
+  }
+
+  /** The answer's other files, after its cards and in the same thread, in the order it names them. */
+  private async sendFiles(files: TurnFile[]): Promise<void> {
+    for (const file of files) {
+      if (file.kind !== 'file') continue;
+      try {
+        const data = await file.read();
+        const key = await this.uploadOnce(() => this.deps.api.uploadFile(data, file.name));
+        const uuid = randomUUID();
+        this.extra.push(await this.withRateLimitRetry(() => deliver(this.deps.api, this.chatId, this.target, 'file', { file_key: key }, uuid)));
+      } catch (error) {
+        this.deps.log.warn('feishu answer file failed', { error: String(error) });
+      }
+    }
+  }
+
   private async renderFinal(view: TurnView): Promise<void> {
+    const files = view.files ?? [];
+    const images = await this.uploadImages(files);
+    // A linked file follows the cards; its local path would be a dead link in them either way.
+    const media: AnswerMedia = { images, files: new Set(files.filter(file => file.kind === 'file').map(file => file.ref)) };
     const state = { mode: this.mode };
     let cards: Card[] = [];
     const build = (mode: AnswerMode): Card => {
       this.mode = mode;
-      cards = finalCards(view, mode);
+      cards = finalCards(view, mode, media);
       return cards[0]!;
+    };
+    // An image the card refuses is dropped, not the card: the rest goes out as text.
+    const recover = (error: FeishuApiError): boolean => {
+      if (!error.isInvalidImageKey() || !images.size) return false;
+      this.deps.log.warn('feishu card refused the answer images', { error: String(error) });
+      images.clear();
+      return true;
     };
     const first = this.messageId;
     const sendFirst = (card: Card): Promise<string> => first
       ? this.withRateLimitRetry(() => this.deps.api.patchCard(first, card)).then(() => first)
       : this.sendOnce(card);
     let placeholder = false;
-    const firstId = await sendDegrading(state, build, () => { placeholder = true; return placeholderCard(view); }, sendFirst);
+    const firstId = await sendDegrading(state, build, () => { placeholder = true; return placeholderCard(view); }, sendFirst, recover);
     this.messageId = firstId;
     this.sentLength = view.answer.length;
     // The first card is the original message; the rest follow it as replies. A placeholder has no rest.
     for (const card of placeholder ? [] : cards.slice(1)) {
       try {
-        this.extra.push(await this.sendOnce(card));
+        this.extra.push(await this.sendOnce(card).catch(error => {
+          if (!(error instanceof FeishuApiError) || !error.isInvalidImageKey()) throw error;
+          return this.sendOnce(withoutImages(card));
+        }));
       } catch (error) {
         this.deps.log.warn('feishu continuation card failed', { error: String(error) });
         break;
       }
     }
+    await this.sendFiles(files);
   }
 }
 

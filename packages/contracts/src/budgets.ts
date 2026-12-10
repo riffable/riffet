@@ -761,6 +761,18 @@ export const CHANNEL_READ_BUDGET = {
   memberListTtlMs: 60 * 60_000,
 } as const;
 
+/** Local files an IM bot's answer names and sends with it (docs/design/channels.md「出站」的「图片与文件」). */
+export const CHANNEL_SEND_BUDGET = {
+  /** Images shown in one answer, and files sent after it; the rest stay as written. */
+  images: 10,
+  files: 5,
+  /** The platform's upload limits (Feishu: 10 MB per image, 30 MB per file). */
+  imageBytes: 10 * 1024 * 1024,
+  fileBytes: 30 * 1024 * 1024,
+  /** How long the final answer waits for its images; the ones not uploaded by then stay out. Files go after the answer. */
+  imageWaitMs: 30_000,
+} as const;
+
 /** IM bot access requests of people who are not bound yet (docs/design/channels.md「承接与规则」); kept in memory only. */
 export const CHANNEL_ACCESS_BUDGET = {
   /** How long a request waits, and how long the same person is not asked again. */

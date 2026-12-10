@@ -20,6 +20,6 @@ Talk to Riffet conversations from Feishu or Lark. Message the bot in a private c
 
 ## Data
 
-The App Secret is stored on the server in a private file and is never sent to clients; settings only show whether it is set. Images and files you send are downloaded by the server and attached to the conversation (up to 20 per message, 24 MB each).
+The App Secret is stored on the server in a private file and is never sent to clients; settings only show whether it is set. Images and files you send are downloaded by the server and attached to the conversation (up to 20 per message, 24 MB each). Project files an answer shows as an image or links to are uploaded to Feishu: images appear in the answer, and PDFs, documents, archives, audio and video follow it as separate messages. Files outside the project are not sent.
 
 With the plugin off, bots disconnect. They and their chats are kept and reconnect when the plugin is turned on again.

@@ -243,6 +243,25 @@ export interface TurnView {
   card: ChannelCardOptions;
   /** Opaque ref for the stop control; absent once the turn ended. */
   stopRef?: string;
+  /**
+   * Local files the answer names, on the final view of a completed turn only; already checked
+   * against what the conversation may share. Absent otherwise.
+   */
+  files?: TurnFile[];
+}
+
+/**
+ * A local file named in `answer`. `image`: an `![…](ref)` target, shown in place. `file`: a
+ * `[…](ref)` target, sent after the answer as its own message, the link kept as its label.
+ */
+export interface TurnFile {
+  kind: 'image' | 'file';
+  /** The Markdown target as parsed (mdast `url`), to find the image or link in `answer`. */
+  ref: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  read(): Promise<Buffer>;
 }
 
 export interface TurnSurface {

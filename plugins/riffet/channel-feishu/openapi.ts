@@ -18,6 +18,18 @@ const TOKEN_REFRESH_MARGIN_MS = 60_000;
 /** Business codes meaning the tenant token is unusable; one fresh token and one retry. */
 const TOKEN_INVALID_CODES = new Set([99991661, 99991663, 99991668, 99991671]);
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A 30 MB file on a slow uplink; images (10 MB at most) use the plain request timeout. */
+const UPLOAD_TIMEOUT_MS = 180_000;
+
+/** The upload's `file_type`: the few the platform previews by type, everything else as a plain file. */
+function fileType(name: string): string {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'doc' || ext === 'docx') return 'doc';
+  if (ext === 'xls' || ext === 'xlsx') return 'xls';
+  if (ext === 'ppt' || ext === 'pptx') return 'ppt';
+  return 'stream';
+}
 
 const CARD_LIMIT_CODES = new Set([230099, 11310]);
 const ELEMENT_LIMIT = /element exceeds the limit|element count over limit/i;
@@ -71,7 +83,10 @@ function findDetail(value: unknown, depth = 0): string | undefined {
 export interface RequestOptions {
   query?: Record<string, string | undefined>;
   body?: unknown;
+  /** A multipart body (uploads); takes the place of `body`. */
+  form?: FormData;
   label?: string;
+  timeoutMs?: number;
 }
 
 export interface FeishuApi {
@@ -85,6 +100,13 @@ export interface FeishuApi {
   sendCard(chatId: string, card: unknown, uuid?: string): Promise<string>;
   replyCard(messageId: string, card: unknown, inThread: boolean, uuid?: string): Promise<string>;
   patchCard(messageId: string, card: unknown): Promise<void>;
+  /** Any other message type, `content` as the type's JSON object. */
+  sendMessage(chatId: string, msgType: string, content: unknown, uuid?: string): Promise<string>;
+  replyMessage(messageId: string, msgType: string, content: unknown, inThread: boolean, uuid?: string): Promise<string>;
+  /** An image to show in a card (`image_type=message`); resolves with its `image_key`. */
+  uploadImage(data: Buffer, name: string): Promise<string>;
+  /** A file to send as a file message; resolves with its `file_key`. */
+  uploadFile(data: Buffer, name: string): Promise<string>;
   addReaction(messageId: string, emoji: string): Promise<string>;
   removeReaction(messageId: string, reactionId: string): Promise<void>;
   downloadResource(messageId: string, fileKey: string, type: 'image' | 'file'): Promise<{ data: Buffer; mimeType: string }>;
@@ -133,9 +155,9 @@ export function createFeishuApi(options: FeishuApiOptions): FeishuApi {
     try {
       response = await fetch(url(path, opts.query), {
         method,
-        headers: { Authorization: `Bearer ${token}`, ...(opts.body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}) },
-        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        headers: { Authorization: `Bearer ${token}`, ...(opts.body !== undefined && !opts.form ? { 'Content-Type': 'application/json; charset=utf-8' } : {}) },
+        ...(opts.form ? { body: opts.form } : opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
       throw new FeishuApiError(0, undefined, label, error instanceof Error ? error.message : String(error));
@@ -159,7 +181,20 @@ export function createFeishuApi(options: FeishuApiOptions): FeishuApi {
     if (typeof id !== 'string' || !id) throw new FeishuApiError(200, undefined, label, 'response has no message_id');
     return id;
   };
-  const interactive = (card: unknown) => ({ msg_type: 'interactive', content: JSON.stringify(card) });
+  const message = (msgType: string, content: unknown) => ({ msg_type: msgType, content: JSON.stringify(content) });
+  const sendMessage = async (chatId: string, msgType: string, content: unknown, uuid: string | undefined, label: string) =>
+    messageId(await call('POST', '/open-apis/im/v1/messages', { query: { receive_id_type: 'chat_id' }, body: { receive_id: chatId, ...message(msgType, content), ...(uuid ? { uuid } : {}) }, label }), label);
+  const replyMessage = async (id: string, msgType: string, content: unknown, inThread: boolean, uuid: string | undefined, label: string) =>
+    messageId(await call('POST', `/open-apis/im/v1/messages/${encodeURIComponent(id)}/reply`, { body: { ...message(msgType, content), reply_in_thread: inThread, ...(uuid ? { uuid } : {}) }, label }), label);
+  const upload = async (path: string, fields: Record<string, string>, field: string, data: Buffer, name: string, key: string, label: string, timeoutMs: number): Promise<string> => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    form.append(field, new Blob([new Uint8Array(data)]), name);
+    const result = await call('POST', path, { form, label, timeoutMs });
+    const value = result[key];
+    if (typeof value !== 'string' || !value) throw new FeishuApiError(200, undefined, label, `response has no ${key}`);
+    return value;
+  };
 
   return {
     appId: options.appId,
@@ -171,12 +206,12 @@ export function createFeishuApi(options: FeishuApiOptions): FeishuApi {
       if (!bot?.open_id) throw new FeishuApiError(200, undefined, 'bot-info', 'bot open_id is missing; is the bot capability enabled for this app');
       return { openId: bot.open_id, ...(bot.app_name ? { name: bot.app_name } : {}), ...(bot.avatar_url ? { avatarUrl: bot.avatar_url } : {}) };
     },
-    async sendCard(chatId, card, uuid) {
-      return messageId(await call('POST', '/open-apis/im/v1/messages', { query: { receive_id_type: 'chat_id' }, body: { receive_id: chatId, ...interactive(card), ...(uuid ? { uuid } : {}) }, label: 'send-card' }), 'send-card');
-    },
-    async replyCard(id, card, inThread, uuid) {
-      return messageId(await call('POST', `/open-apis/im/v1/messages/${encodeURIComponent(id)}/reply`, { body: { ...interactive(card), reply_in_thread: inThread, ...(uuid ? { uuid } : {}) }, label: 'reply-card' }), 'reply-card');
-    },
+    sendCard: (chatId, card, uuid) => sendMessage(chatId, 'interactive', card, uuid, 'send-card'),
+    replyCard: (id, card, inThread, uuid) => replyMessage(id, 'interactive', card, inThread, uuid, 'reply-card'),
+    sendMessage: (chatId, msgType, content, uuid) => sendMessage(chatId, msgType, content, uuid, `send-${msgType}`),
+    replyMessage: (id, msgType, content, inThread, uuid) => replyMessage(id, msgType, content, inThread, uuid, `reply-${msgType}`),
+    uploadImage: (data, name) => upload('/open-apis/im/v1/images', { image_type: 'message' }, 'image', data, name, 'image_key', 'upload-image', REQUEST_TIMEOUT_MS),
+    uploadFile: (data, name) => upload('/open-apis/im/v1/files', { file_type: fileType(name), file_name: name }, 'file', data, name, 'file_key', 'upload-file', UPLOAD_TIMEOUT_MS),
     async patchCard(id, card) {
       await call('PATCH', `/open-apis/im/v1/messages/${encodeURIComponent(id)}`, { body: { content: JSON.stringify(card) }, label: 'patch-card' });
     },

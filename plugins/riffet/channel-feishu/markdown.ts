@@ -11,7 +11,9 @@ import type { Code, List, Root, RootContent, Table } from 'mdast';
 export type CardElement = Record<string, unknown>;
 /** `native`: real table elements; `code`: tables as code blocks (after a table-limit error). */
 export type TableMode = 'native' | 'code';
-export interface RenderOptions { tables?: TableMode; single?: boolean }
+/** Local files of the answer the platform holds now: image targets by uploaded `image_key`, and links to files sent after the card. */
+export interface AnswerMedia { images: ReadonlyMap<string, string>; files: ReadonlySet<string> }
+export interface RenderOptions { tables?: TableMode; single?: boolean; media?: AnswerMedia }
 
 const MAX_TABLE_COLUMNS = 10;
 const MAX_TABLE_PAGE = 100;
@@ -28,30 +30,45 @@ const safeUrl = (url: string): string => url.replace(/ /g, '%20').replace(/\(/g,
 
 interface Edit { start: number; end: number; text: string }
 
-function collectEdits(source: string, nodes: unknown[] | undefined, edits: Edit[]): void {
+/** Link text without what would end it early. */
+const label = (value: string): string => value.replace(/[[\]\n]/g, ' ').trim();
+
+function collectEdits(source: string, nodes: unknown[] | undefined, edits: Edit[], media?: AnswerMedia): void {
   for (const raw of nodes ?? []) {
     const node = raw as Positioned & { type: string; url?: string; title?: string | null; alt?: string | null; children?: unknown[] };
     const start = startOf(node);
     const end = endOf(node);
     if (start === undefined || end === undefined) continue;
-    if (node.type === 'image') {
+    const uploaded = node.type === 'image' && node.url ? media?.images.get(node.url) : undefined;
+    if (uploaded) {
+      edits.push({ start, end, text: `![${label(node.alt ?? '') || '图片'}](${uploaded})` });
+    } else if (node.type === 'link' && node.url && media?.files.has(node.url)) {
+      // The file follows the card as its own message; its local path would be a dead link here.
+      edits.push({ start, end, text: linkText(source, node, media).trim() || label(node.url.split('/').pop() ?? '') });
+    } else if (node.type === 'image') {
       // Feishu resolves an image in card Markdown by `img_key`; a URL or a file path is an invalid key
       // that fails the whole card, so a remote image degrades to a link and a local path disappears.
       const url = node.url ?? '';
       edits.push({ start, end, text: /^https?:\/\//i.test(url) ? `[${node.alt || '图片'}](${safeUrl(url)})` : '' });
     } else if (node.type === 'link' && node.title) {
-      const children = (node.children ?? []) as Positioned[];
-      const first = children[0] ? startOf(children[0]) : undefined;
-      const last = children.length ? endOf(children[children.length - 1]!) : undefined;
-      const nested: Edit[] = [];
-      collectEdits(source, node.children, nested);
-      let label = first !== undefined && last !== undefined ? applyEdits(source, first, last, nested) : (node.url ?? '');
-      if (!label.trim()) label = node.url ?? '';
-      edits.push({ start, end, text: `[${label}](${safeUrl(node.url ?? '')})` });
+      let text = linkText(source, node, media);
+      if (!text.trim()) text = node.url ?? '';
+      edits.push({ start, end, text: `[${text}](${safeUrl(node.url ?? '')})` });
     } else {
-      collectEdits(source, node.children, edits);
+      collectEdits(source, node.children, edits, media);
     }
   }
+}
+
+/** A link's text with the same edits applied inside it (an image in the label is one too). */
+function linkText(source: string, node: Positioned, media?: AnswerMedia): string {
+  const children = (node.children ?? []) as Positioned[];
+  const first = children[0] ? startOf(children[0]) : undefined;
+  const last = children.length ? endOf(children[children.length - 1]!) : undefined;
+  if (first === undefined || last === undefined) return '';
+  const nested: Edit[] = [];
+  collectEdits(source, node.children, nested, media);
+  return applyEdits(source, first, last, nested);
 }
 
 function applyEdits(source: string, start: number, end: number, edits: Edit[]): string {
@@ -66,10 +83,10 @@ function applyEdits(source: string, start: number, end: number, edits: Edit[]): 
 }
 
 /** Images dropped or turned into links, link titles removed: the part that needs the tree, done once up front. */
-function cleanInline(source: string): string {
-  if (!/!\[|\]\([^)\n]*\s["'(]/.test(source)) return source;
+function cleanInline(source: string, media?: AnswerMedia): string {
+  if (!/!\[|\]\([^)\n]*\s["'(]/.test(source) && !(media?.files.size && source.includes(']('))) return source;
   const edits: Edit[] = [];
-  collectEdits(source, parse(source).children, edits);
+  collectEdits(source, parse(source).children, edits, media);
   return edits.length ? applyEdits(source, 0, source.length, edits) : source;
 }
 
@@ -168,7 +185,7 @@ function pieces(source: string, tables: TableMode): Piece[] {
 }
 
 export function renderMarkdown(source: string, options: RenderOptions = {}): CardElement[] {
-  const cleaned = cleanInline(source);
+  const cleaned = cleanInline(source, options.media);
   if (!cleaned.trim()) return [];
   if (options.single) {
     // One element: tables are code blocks, since a native table cannot live inside Markdown text.

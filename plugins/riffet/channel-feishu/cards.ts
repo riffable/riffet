@@ -7,7 +7,7 @@
  * in a header or button fails the whole card (200621), and no icon is better than a guess.
  */
 import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnSubagent, TurnView } from '@riffet/plugin-api';
-import { renderMarkdown, type CardElement, type TableMode } from './markdown.js';
+import { renderMarkdown, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
 
 export { callbackValue, type Card, type CallbackValue };
@@ -88,17 +88,17 @@ function stablePrefix(text: string): string {
   return cut > head.length / 2 ? head.slice(0, cut) : head;
 }
 
-export function answerElements(answer: string, mode: AnswerMode): CardElement[] {
+export function answerElements(answer: string, mode: AnswerMode, media?: AnswerMedia): CardElement[] {
   if (!answer.trim()) return [];
-  if (mode === 'native') return renderMarkdown(answer);
-  if (mode === 'code-tables') return renderMarkdown(answer, { tables: 'code' });
-  if (mode === 'single') return renderMarkdown(answer, { single: true });
-  if (byteLength(answer) <= WINDOW_PREFIX_BYTES + WINDOW_TAIL_CHARS * 3) return renderMarkdown(answer, { single: true });
+  if (mode === 'native') return renderMarkdown(answer, { media });
+  if (mode === 'code-tables') return renderMarkdown(answer, { tables: 'code', media });
+  if (mode === 'single') return renderMarkdown(answer, { single: true, media });
+  if (byteLength(answer) <= WINDOW_PREFIX_BYTES + WINDOW_TAIL_CHARS * 3) return renderMarkdown(answer, { single: true, media });
   const prefix = stablePrefix(answer);
   const tailStart = Math.max(prefix.length, answer.length - WINDOW_TAIL_CHARS);
   const lineStart = answer.indexOf('\n', tailStart);
   const tail = answer.slice(lineStart >= 0 && lineStart - tailStart < 200 ? lineStart + 1 : tailStart);
-  return [...renderMarkdown(prefix, { single: true }), grey('…'), ...renderMarkdown(tail, { single: true })];
+  return [...renderMarkdown(prefix, { single: true, media }), grey('…'), ...renderMarkdown(tail, { single: true, media })];
 }
 
 // ── The turn card ──
@@ -360,11 +360,11 @@ function splitTable(element: CardElement, maxBytes: number): CardElement[] {
  * elements and a safe serialized size each. The first card carries the header and the prompt, the
  * last one the footer; the caller sends the first by editing the original message and the rest as replies.
  */
-export function finalCards(view: TurnView, mode: AnswerMode = 'native'): Card[] {
+export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: AnswerMedia): Card[] {
   const lead = promptBlock(view);
   const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0, mode);
   const header = headerOf(view);
-  const answer = answerElements(view.answer, mode).flatMap(element =>
+  const answer = answerElements(view.answer, mode, media).flatMap(element =>
     element.tag === 'markdown' ? splitMarkdown(element, CARD_SAFE_BYTES / 2) : element.tag === 'table' ? splitTable(element, CARD_SAFE_BYTES / 2) : [element]);
 
   const groups: CardElement[][] = [[...lead]];
