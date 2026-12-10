@@ -48,3 +48,4 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
 - 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#checkInputRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
 - agy 的原生状态报 `idle` 时，反馈问卷、菜单或草稿仍可能占住终端。`poll.ts` 在这三种情况下提示打开终端。终端结构或焦点持续 8 秒无法判定时，也会发布 `phase: 'attention'` 和 `requiredAction: { reason: 'terminal', target: 'terminal' }`。输入框恢复空闲后，轮询撤回提示并唤醒派发器。
+- 空输入框无 placeholder 时（如 `accept-edits` 模式），`riffet-mux` 会裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度计算 `input.left`，否则 `SurfaceTracker` 会因 `cursorX !== input.left` 将空输入误判为 `foreignDraft` 并卡在「等待终端操作」。

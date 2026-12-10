@@ -87,4 +87,11 @@ it('uses the physical insertion point and preserves a user draft even when it re
   expect(read(screen, { ...geometry, paneInMode: true })).toMatchObject({ keyboard: 'terminal_blocker', foreground: 'unknown' });
   expect(read(screen, { ...geometry, cursorY: 2 })).toMatchObject({ keyboard: 'unknown', reason: 'focus_unknown' });
   expect(read(`${rule}\n> Plan mode: research & plan only (shift+tab to cycle)\n${rule}`)).toMatchObject({ draft: 'placeholder' });
+  // Frames that trim trailing default-style blanks (such as riffet-mux) report rowText ">" with cursorX = 2.
+  expect(read(`${rule}\n>\n${rule}`, { cursorVisible: true, cursorY: 1, cursorX: 2 })).toMatchObject({
+    keyboard: 'main_composer', foreground: 'ready', draft: 'empty', draftText: '',
+  });
+  expect(read(`${rule}\n>\n${rule}`, { cursorVisible: true, cursorY: 1, cursorX: 3 })).toMatchObject({
+    keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft', draftText: '',
+  });
 });

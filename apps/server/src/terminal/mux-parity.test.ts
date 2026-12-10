@@ -984,6 +984,26 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
           ],
           expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'foreignDraft' },
         },
+        // Cursor 4: empty '→ ' prompt with no placeholder (riffet-mux trims trailing default-style spaces)
+        {
+          name: 'cursor-empty-prompt-no-placeholder',
+          profile: cursorMod.CURSOR_SURFACE_PROFILE,
+          cols: 100,
+          rows: 40,
+          cursorX: 4,
+          cursorY: 2,
+          cursorVisible: true,
+          alternateScreen: false,
+          rawLines: [
+            '  Cursor Agent',
+            '',
+            '  → ',
+            '',
+            '  Claude Opus 5.5 300K High Fast · MAX · 7.4%                          Run Everything',
+            '  /private/tmp/probe · master',
+          ],
+          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'empty' },
+        },
         // Antigravity 1: double-rule '>' composer with dim placeholder + background task block
         {
           name: 'antigravity-placeholder-with-bg-task',
@@ -1005,7 +1025,26 @@ describe.skipIf(!muxAvailable)('riffet-mux real-binary E2E parity & screen-reade
           ],
           expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: 'placeholder' },
         },
-        // Antigravity 2: double-rule '>' composer with multiline Chinese draft
+        // Antigravity 2: empty '>' prompt with no placeholder (riffet-mux trims trailing default-style spaces)
+        {
+          name: 'antigravity-empty-prompt-no-placeholder',
+          profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,
+          cols: 100,
+          rows: 40,
+          cursorX: 2,
+          cursorY: 2,
+          cursorVisible: true,
+          alternateScreen: true,
+          rawLines: [
+            '',
+            `\x1b[38;5;8m${agyRule}\x1b[0m`,
+            '\x1b[38;5;12m>\x1b[0m ',
+            `\x1b[38;5;8m${agyRule}\x1b[0m`,
+            '? for shortcuts                                      accept-edits · Gemini 4 Hydrogen · high',
+          ],
+          expectedAxes: { keyboard: 'main_composer', foreground: 'ready', background: 'none', draft: 'empty' },
+        },
+        // Antigravity 3: double-rule '>' composer with multiline Chinese draft
         {
           name: 'antigravity-multiline-draft',
           profile: agyMod.ANTIGRAVITY_SURFACE_PROFILE,

@@ -214,11 +214,15 @@ function hintOffset(text: string): number | undefined {
 function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   const { tail, afterComposer, prompt } = layout(grid);
   if (!prompt) return undefined;
-  const left = PROMPT_BAR.exec(prompt.text)![0].length;
+  const match = PROMPT_BAR.exec(prompt.text)!;
+  const afterPrompt = match[0].indexOf('→') + 1;
+  // Cursor reserves one column between '→' and the draft, even when trailing blanks are trimmed.
+  const left = afterPrompt + (grid.cell(afterPrompt, prompt.y)?.char.trim() ? 0 : 1);
   const top = prompt.y;
   const reviewHint = tail.findIndex((row, index) => row.y > top && index < afterComposer && BELOW_COMPOSER.test(row.text));
   const bottom = tail[(reviewHint < 0 ? afterComposer : reviewHint) - 1]!.y + 1;
   const right = bottom === top + 1 ? hintOffset(prompt.text) ?? grid.cols : grid.cols;
+  if (left >= right) return undefined;
   const bounds = zone(grid, top, bottom)!;
   return {
     ...bounds, input: { left, right, top, bottom },

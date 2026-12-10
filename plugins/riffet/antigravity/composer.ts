@@ -47,17 +47,22 @@ function locateComposer(grid: CellGrid): SurfaceComposer | undefined {
   if (top === undefined || top + 1 >= bottom) return;
   const row = top + 1;
   const match = PROMPT.exec(grid.rowText(row) ?? '');
-  if (!match || match[0].length >= grid.cols) return;
-  const continuationLeft = match[0].indexOf('>') + 2;
+  if (!match) return;
+  const promptX = match[0].indexOf('>');
+  const afterPrompt = promptX + 1;
+  // agy reserves one column between '>' and the draft, including when the frame omits trailing blanks.
+  const inputLeft = afterPrompt + (grid.cell(afterPrompt, row)?.char.trim() ? 0 : 1);
+  if (inputLeft >= grid.cols) return;
+  const continuationLeft = promptX + 2;
   for (let y = row + 1; y < bottom; y++) {
     const line = grid.rowText(y) ?? '';
     if (line.trim() && !line.startsWith(' '.repeat(continuationLeft))) return;
   }
   return {
     ...band(grid, top, bottom + 1),
-    input: { ...band(grid, row, bottom), left: match[0].length },
+    input: { ...band(grid, row, bottom), left: inputLeft },
     continuationLeft,
-    hint: { x: match[0].length, y: row },
+    hint: { x: inputLeft, y: row },
     legacyFocus: true,
   };
 }
