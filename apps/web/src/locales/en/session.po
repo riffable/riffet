@@ -289,7 +289,6 @@ msgstr "System"
 msgid "Temperature"
 msgstr "Temperature"
 
-
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
 msgstr "Token breakdown"
@@ -443,6 +442,10 @@ msgstr "Main conversation"
 #: src/app/session/SessionAside.tsx
 msgid "二进制"
 msgstr "Binary"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "二进制文件"
+msgstr "Binary file"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "互联机器"
@@ -705,6 +708,10 @@ msgstr "Other answers can't be cleared yet."
 msgid "其余尝试"
 msgstr "Other attempts"
 
+#: src/app/session/lineDiff.ts
+msgid "其余部分未显示"
+msgstr "The rest is not shown"
+
 #. placeholder {0}: compactTokens(breakdownTotal)
 #: src/app/session/ComposerPickers.tsx
 msgid "内容估算 · ~{0}"
@@ -897,6 +904,11 @@ msgstr "Blocked"
 #: src/app/session/Timeline.tsx
 msgid "另一个 Agent"
 msgstr "Another agent"
+
+#. placeholder {0}: file.omitted.hunks
+#: src/app/session/lineDiff.ts
+msgid "另有 {0} 处改动未显示"
+msgstr "More changes not shown: {0}"
 
 #: src/app/session/marks.tsx
 msgid "只能收藏位图图片"
@@ -1334,6 +1346,7 @@ msgid "已关 {n}"
 msgstr "{n} off"
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "已删除"
 msgstr "Deleted"
 
@@ -1770,6 +1783,10 @@ msgstr "Collapse compare"
 #: src/app/session/Timeline.tsx
 msgid "收起更早话题"
 msgstr "Collapse earlier topics"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "改动过大，未保留内容"
+msgstr "Too large; content not kept"
 
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
@@ -3209,7 +3226,6 @@ msgstr "Hide raw error"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"
 msgstr "Needs input"
-
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "需要回答"

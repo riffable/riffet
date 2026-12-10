@@ -289,7 +289,6 @@ msgstr "System"
 msgid "Temperature"
 msgstr "Temperature"
 
-
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
 msgstr "Token 构成"
@@ -443,6 +442,10 @@ msgstr "主对话"
 #: src/app/session/SessionAside.tsx
 msgid "二进制"
 msgstr "二进制"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "二进制文件"
+msgstr "二进制文件"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "互联机器"
@@ -705,6 +708,10 @@ msgstr "其他回答暂不能清空。"
 msgid "其余尝试"
 msgstr "其余尝试"
 
+#: src/app/session/lineDiff.ts
+msgid "其余部分未显示"
+msgstr "其余部分未显示"
+
 #. placeholder {0}: compactTokens(breakdownTotal)
 #: src/app/session/ComposerPickers.tsx
 msgid "内容估算 · ~{0}"
@@ -897,6 +904,11 @@ msgstr "受阻"
 #: src/app/session/Timeline.tsx
 msgid "另一个 Agent"
 msgstr "另一个 Agent"
+
+#. placeholder {0}: file.omitted.hunks
+#: src/app/session/lineDiff.ts
+msgid "另有 {0} 处改动未显示"
+msgstr "另有 {0} 处改动未显示"
 
 #: src/app/session/marks.tsx
 msgid "只能收藏位图图片"
@@ -1334,6 +1346,7 @@ msgid "已关 {n}"
 msgstr "已关 {n}"
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "已删除"
 msgstr "已删除"
 
@@ -1770,6 +1783,10 @@ msgstr "收起对比"
 #: src/app/session/Timeline.tsx
 msgid "收起更早话题"
 msgstr "收起更早话题"
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "改动过大，未保留内容"
+msgstr "改动过大，未保留内容"
 
 #: src/app/session/ZoomPanImage.tsx
 msgid "放大"
@@ -3209,7 +3226,6 @@ msgstr "隐藏原始错误"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"
 msgstr "需确认"
-
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "需要回答"

@@ -23,7 +23,9 @@ import riffet.core.activeToolStates
 import riffet.core.describeJobRow
 import riffet.core.describeToolRow
 import riffet.core.isCommandTitle
-import riffet.core.lineDiff
+import riffet.core.FileDiff
+import riffet.core.fileDiffLines
+import riffet.core.fileDiffs
 import riffet.i18n.L10n
 import riffet.core.stripRoot
 import riffet.core.toolDiffStats
@@ -97,13 +99,19 @@ fun imageSizeLabel(bytes: Long): String {
 sealed interface ToolBlock {
     data class QuestionAnswer(val question: String?, val answers: List<String>, val options: List<String> = emptyList()) : ToolBlock
 
+    /** One file's diffs in the call, as one card: its hunks with the unchanged lines between them folded. */
     data class Diff(
         val path: String?,
-        val before: String,
-        val after: String,
-        /** Null when the inputs are too large to diff cheaply; the host shows both sides instead. */
+        val file: FileDiff,
+        /** The card's rows and the whole file's counts; null when the file came with no text (binary, or too large to keep). */
         val diff: LineDiff?,
-    ) : ToolBlock
+    ) : ToolBlock {
+        val before: String get() = file.before
+        val after: String get() = file.after
+        val created: Boolean get() = file.status == "created"
+        val deleted: Boolean get() = file.status == "deleted"
+        val binary: Boolean get() = file.binary
+    }
 
     data class Terminal(val terminalId: String) : ToolBlock
 
@@ -182,16 +190,8 @@ private fun toolBlock(item: JsonObject, root: String?): ToolBlock? = when (text(
         answers = (item["answers"] as? JsonArray)?.mapNotNull { text(it) }.orEmpty(),
         options = (item["options"] as? JsonArray)?.mapNotNull { text(it) }.orEmpty(),
     )
-    "diff" -> {
-        val before = text(item["oldText"]).orEmpty()
-        val after = text(item["newText"]).orEmpty()
-        ToolBlock.Diff(
-            path = text(item["path"])?.let { stripRoot(it, root) },
-            before = before,
-            after = after,
-            diff = lineDiff(before, after, 3, long(item["lineOffset"]) ?: 0L, long(item["trailingLines"]) ?: 0L),
-        )
-    }
+    // A file's diffs are one block, made by `toolBlocks` where the first of them is.
+    "diff" -> null
     "terminal" -> ToolBlock.Terminal(text(item["terminalId"]).orEmpty())
     else -> {
         val content = item["content"] as? JsonObject
@@ -199,6 +199,23 @@ private fun toolBlock(item: JsonObject, root: String?): ToolBlock? = when (text(
             "text" -> text(content?.get("text"))?.let { ToolBlock.Text(it) }
             "image" -> content?.let { toolImage(it, root) }?.let { ToolBlock.Image(it) }
             else -> null
+        }
+    }
+}
+
+/** [contents] as blocks; a file's diffs are one block where the first of them is. */
+private fun toolBlocks(contents: List<JsonObject>, root: String?): List<ToolBlock> {
+    val files = fileDiffs(contents).toMap()
+    return contents.mapIndexedNotNull { index, item ->
+        val file = files[index]
+        if (file != null) {
+            ToolBlock.Diff(
+                path = file.path?.let { stripRoot(it, root) },
+                file = file,
+                diff = if (file.hunks.isNotEmpty() || file.omitted != null) fileDiffLines(file) else null,
+            )
+        } else {
+            toolBlock(item, root)
         }
     }
 }
@@ -308,7 +325,7 @@ fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): To
         files = stats?.files ?: 0,
         command = view.command,
         locations = view.locations.filterNot { it.line == null && it.path in diffPaths },
-        blocks = view.contents.mapNotNull { toolBlock(it, root) },
+        blocks = toolBlocks(view.contents, root),
         images = images,
         opensSubagent = view.kind == "agent",
         row = row,

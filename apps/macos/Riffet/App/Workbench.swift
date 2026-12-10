@@ -1251,6 +1251,10 @@ final class Workbench {
         try? await store.activityText(blobRef: blobRef)
     }
 
+    func expand(row key: String) async -> Bool {
+        (try? await store.expandRow(key: key))?.boolValue ?? false
+    }
+
     func respond(_ response: NativeInteractionResponse) async -> String? {
         do {
             let result = try await store.respondInteraction(response: response)

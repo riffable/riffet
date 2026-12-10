@@ -11,10 +11,11 @@ import { Markdown } from '@/app/session/Markdown';
 import { SESSION_ASIDE_MIN_WIDTH } from '@/app/session/sessionLayout';
 import { MessageCommandBlock } from '@/app/session/messageCommands';
 import { joinQuotes } from '@/app/session/quotes';
-import { AssistantMessage, BackgroundWorkIndicator, CodeBlock, DiffView, Disclosure, MessageFooter, StatusRow, ThoughtRow, ToolMetaSlot, ToolTargetSlot, ToolVerbLabel, UserMessage, WorkingIndicator } from '@/app/session/Timeline';
+import { AssistantMessage, BackgroundWorkIndicator, CodeBlock, DiffView, Disclosure, FileDiffView, MessageFooter, StatusRow, ThoughtRow, ToolMetaSlot, ToolTargetSlot, ToolVerbLabel, UserMessage, WorkingIndicator } from '@/app/session/Timeline';
 import type { ToolRowPresentation } from '@/app/session/toolView';
 import { TurnProcess } from '@/app/session/TurnProcess';
 import { cn } from '@/lib/utils';
+import type { FileDiff } from '../../../../../../packages/timeline/src/lineDiff';
 import { Chapter, Frame, Matrix, PaintRevision, Plate, Specimen, useRootValue, Value } from '../specimen';
 import { AttachmentChip, ComposerCard, CustomPermissionMenu, ModelPill, SplitPermissionMenu, TriggerMenu } from './ComposerFigure';
 import { DictationBar } from '@/app/session/DictationBar';
@@ -313,6 +314,16 @@ function Tools() {
   );
 }
 
+/** One file a command changed in three places, the last left out of the row's preview. */
+const MULTI_HUNK_FILE: FileDiff = {
+  path: 'apps/server/src/native/dispatch.test.ts', status: 'modified', binary: false,
+  hunks: [
+    { lineOffset: 286, before: '  const run = accept(session.id);\n  store.transitionNativeRun(run.id, [\'queued\'], { delivery: \'input_sent\' });\n  return run;', after: '  const run = accept(session.id);\n  seedNativeRun(store, run.id, [\'queued\'], { delivery: \'input_sent\' });\n  return run;' },
+    { lineOffset: 563, before: '    const owner = accept(session.id);\n    store.transitionNativeRun(owner.id, [\'queued\'], {});\n    store.recoverInterruptedRuns();', after: '    const owner = accept(session.id);\n    seedNativeRun(store, owner.id, [\'queued\'], {});\n    store.recoverInterruptedRuns();' },
+  ],
+  omitted: { hunks: 19, added: 19, removed: 19 },
+};
+
 const SWATCHES: Array<[string, string, string]> = [
   ['--diff-add', 'bg-[var(--diff-add)]', 'bg-[var(--diff-del)]'],
   ['--diff-add-gutter', 'bg-[var(--diff-add-gutter)]', 'bg-[var(--diff-del-gutter)]'],
@@ -337,6 +348,11 @@ function Code() {
       <Frame className="p-8 max-md:p-5">
         <div className="mx-auto max-w-2xl">
           <DiffView path="apps/web/src/lib/focus.ts" before={'export function restore(el) {\n  window.scrollTo(0, 0);\n}\n'} after={'export function restore(el) {\n  el?.focus();\n}\n'} />
+        </div>
+      </Frame>
+      <Frame className="p-8 max-md:p-5">
+        <div className="mx-auto max-w-2xl">
+          <FileDiffView file={MULTI_HUNK_FILE} />
         </div>
       </Frame>
       <Matrix

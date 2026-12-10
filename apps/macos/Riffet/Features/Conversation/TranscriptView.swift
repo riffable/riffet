@@ -57,6 +57,7 @@ struct TranscriptView: View {
             },
             stopActivity: { [workbench] id in await workbench.stop(activity: id) },
             activityText: { [workbench] ref in await workbench.text(of: ref) },
+            expandRow: { [workbench] key in await workbench.expand(row: key) },
             // Forking would open a second conversation in the assistant's directory; rewinding is about project code.
             turn: workbench.isAssistantSession(session) ? nil : { [workbench, orchestrator, session] action, runId in
                 orchestrator.perform(action, runId: runId, session: session, workbench: workbench)

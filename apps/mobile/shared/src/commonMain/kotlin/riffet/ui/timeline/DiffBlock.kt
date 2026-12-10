@@ -51,7 +51,9 @@ import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 import riffet.core.DiffLine
 import riffet.core.DiffLineType
-import riffet.core.lineDiff
+import riffet.core.FileDiff
+import riffet.core.FileDiffHunk
+import riffet.core.fileDiffLines
 import riffet_mobile.shared.generated.resources.*
 
 /*
@@ -81,16 +83,18 @@ private const val DIFF_WIDEST_MEASURED = 8
 /** One diff line's height in `codeBlock`, for the placeholder a large diff shows while it is worked out. */
 private val DIFF_LINE_HEIGHT = 20.dp
 
+/** [diff] is null when the file came with no text: a binary file, or a patch too large to keep. */
 private class PreparedDiff(val diff: LineDiff?, val highlighted: List<AnnotatedString>?) {
     companion object {
-        fun of(before: String, after: String, lineOffset: Long, trailingLines: Long, language: String?, colors: RiffetColors, codeColors: RiffetCodeColors): PreparedDiff {
-            val diff = lineDiff(before, after, 3, lineOffset, trailingLines)
+        fun of(file: FileDiff, language: String?, colors: RiffetColors, codeColors: RiffetCodeColors): PreparedDiff {
+            val diff = if (file.hunks.isNotEmpty() || file.omitted != null) fileDiffLines(file) else null
             val highlighted = if (diff != null && isHighlightable(language)) diff.lines.map { highlightCode(it.text, language, colors, codeColors) } else null
             return PreparedDiff(diff, highlighted)
         }
     }
 }
 
+/** One edit as a diff card; a file with no old text is shown as made by it. */
 @Composable
 internal fun DiffBlock(
     path: String?,
@@ -100,6 +104,21 @@ internal fun DiffBlock(
     trailingLines: Long,
     onOpenFile: (String, Int?) -> Unit,
 ) {
+    val file = remember(path, before, after, lineOffset, trailingLines) {
+        FileDiff(path, if (before.isEmpty()) "created" else "modified", false, listOf(FileDiffHunk(before, after, lineOffset.takeIf { it != 0L }, trailingLines = trailingLines.takeIf { it != 0L })))
+    }
+    DiffBlock(path, file, onOpenFile)
+}
+
+/** One file's changes in a tool call (`FileDiffView` on the web): its hunks in one card, the unchanged lines between them folded. */
+@Composable
+internal fun DiffBlock(
+    path: String?,
+    file: FileDiff,
+    onOpenFile: (String, Int?) -> Unit,
+) {
+    val before = file.before
+    val after = file.after
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = TimelineTheme.colors
     val environment = rememberResourceEnvironment()
@@ -108,12 +127,12 @@ internal fun DiffBlock(
     // The LCS is up to a million cells and every line is highlighted: a small edit is drawn in the
     // first frame, a large one is worked out off the main thread behind a block of its final height.
     val small = before.length + after.length <= SYNC_DIFF_CHARS
-    val inFrame = remember(before, after, lineOffset, trailingLines, environment, language, colors, codeColors) {
-        if (small) PreparedDiff.of(before, after, lineOffset, trailingLines, language, colors, codeColors) else null
+    val inFrame = remember(file, environment, language, colors, codeColors) {
+        if (small) PreparedDiff.of(file, language, colors, codeColors) else null
     }
-    var worked by remember(before, after, lineOffset, trailingLines, environment, language, colors, codeColors) { mutableStateOf<PreparedDiff?>(null) }
-    LaunchedEffect(before, after, lineOffset, trailingLines, environment, language, colors, codeColors) {
-        if (!small) worked = withContext(Dispatchers.Default) { PreparedDiff.of(before, after, lineOffset, trailingLines, language, colors, codeColors) }  // compose-pitfalls: allow a large edit, opened by the reader, shows a block of its height while it is worked out
+    var worked by remember(file, environment, language, colors, codeColors) { mutableStateOf<PreparedDiff?>(null) }
+    LaunchedEffect(file, environment, language, colors, codeColors) {
+        if (!small) worked = withContext(Dispatchers.Default) { PreparedDiff.of(file, language, colors, codeColors) }  // compose-pitfalls: allow a large edit, opened by the reader, shows a block of its height while it is worked out
     }
     val prepared = inFrame ?: worked
     val diff = prepared?.diff
@@ -155,16 +174,18 @@ internal fun DiffBlock(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (diff != null && diff.added > 0) {
-                Text("+${diff.added}", style = TimelineTheme.type.codeSmall, color = colors.success)
+            val added = diff?.added ?: file.counted?.added ?: 0
+            val removed = diff?.removed ?: file.counted?.removed ?: 0
+            if (added > 0) {
+                Text("+$added", style = TimelineTheme.type.codeSmall, color = colors.success)
             }
-            if (diff != null && diff.removed > 0) {
+            if (removed > 0) {
                 Spacer(Modifier.width(6.dp))
-                Text("−${diff.removed}", style = TimelineTheme.type.codeSmall, color = colors.danger)
+                Text("−$removed", style = TimelineTheme.type.codeSmall, color = colors.danger)
             }
-            if (before.isEmpty()) {
+            if (file.status == "created" || file.status == "deleted") {
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(Res.string.timeline_new_file), style = TimelineTheme.type.caption, color = colors.fg3)
+                Text(stringResource(if (file.status == "created") Res.string.timeline_new_file else Res.string.timeline_deleted_file), style = TimelineTheme.type.caption, color = colors.fg3)
             }
         }
         Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.line))
@@ -173,14 +194,14 @@ internal fun DiffBlock(
             val lines = before.count { it == '\n' } + after.count { it == '\n' } + 2
             Box(Modifier.fillMaxWidth().height(minOf(320.dp, DIFF_LINE_HEIGHT * lines + 8.dp)))
         } else if (diff == null) {
-            CodeBlock(
-                text = after,
-                language = path?.let(::languageForPath),
-                background = colors.bg,
-                foreground = colors.fg2,
-                maxHeight = 320.dp,
-                rounded = false,
-            )
+            if (file.binary || file.counted != null) {
+                Text(
+                    text = stringResource(if (file.binary) Res.string.files_binary else Res.string.timeline_diff_not_kept),
+                    style = TimelineTheme.type.caption,
+                    color = colors.fg3,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
         } else {
             // Long lines scroll sideways rather than wrapping: a wrapped diff line loses the
             // column alignment that makes it readable. Every row is as wide as the widest (the

@@ -1077,7 +1077,10 @@ struct RowBuilder {
                 value.append(text.plain(answer.answers.isEmpty ? String(localized: "已跳过") : answer.answers.joined(separator: String(localized: "、")), size: 13, color: style.color(\.fg)))
                 cursor += textBlock(value, x: x, y: cursor, width: width)
             case let .diff(diff):
-                cursor += self.diff(path: diff.path, diff: diff.diff, before: diff.before, after: diff.after, x: x, y: cursor, width: width)
+                // A file that came with counts but no text says why there are no lines.
+                let note = diff.diff != nil ? nil : diff.binary ? String(localized: "二进制文件") : diff.file.counted != nil ? String(localized: "改动过大，未保留内容") : nil
+                let counted = diff.file.counted.map { (Int($0.added), Int($0.removed)) }
+                cursor += self.diff(path: diff.path, diff: diff.diff, before: diff.before, after: diff.after, note: note, counted: counted, x: x, y: cursor, width: width)
             case let .terminal(terminal):
                 cursor += textBlock(text.plain(String(localized: "终端输出 · \(terminal.terminalId)"), size: 12, color: style.color(\.fg4)), x: x, y: cursor, width: width, selectable: false)
             case let .text(output):
@@ -1647,20 +1650,25 @@ struct RowBuilder {
         return value.attributedSubstring(from: NSRange(location: 0, length: max(0, location - 1)))
     }
 
-    private mutating func diff(path: String?, diff: LineDiff?, before: String, after: String, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    private mutating func diff(path: String?, diff: LineDiff?, before: String, after: String, note: String? = nil, counted: (Int, Int)? = nil, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let boxIndex = fragments.count
         fragments.append(Fragment(frame: .zero, kind: .box(BoxSpec(fill: style.color(\.bg), stroke: style.color(\.line), radius: min(8, style.radii.container)))))
         var cursor = y
         if let path {
             let first = diff?.lines.first { $0.type == .add || $0.type == .del }.flatMap { ($0.newNo ?? $0.oldNo)?.intValue }
-            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor + 1, width: width - 2, height: 27), kind: .diffHeader(DiffHeaderSpec(path: path, line: first, added: Int(diff?.added ?? 0), removed: Int(diff?.removed ?? 0)))))
+            let added = diff.map { Int($0.added) } ?? counted?.0 ?? 0, removed = diff.map { Int($0.removed) } ?? counted?.1 ?? 0
+            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor + 1, width: width - 2, height: 27), kind: .diffHeader(DiffHeaderSpec(path: path, line: first, added: added, removed: removed))))
             cursor += 28
         }
-        let lines = Self.diffLines(diff, before: before, after: after, limit: Self.codeLineLimit)
-        let spec = Self.diffSpec(lines, style: style)
-        let height = min(CGFloat(lines.count) * spec.lineHeight + 8, 420)
-        fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor, width: width - 2, height: height), kind: .diff(spec)))
-        cursor += height
+        // A change with no text and nothing to say about it (an empty file written, a rename) has no body.
+        let lines = note.map { [DiffLineSpec(kind: .gap, old: "", new: "", text: $0)] }
+            ?? (diff == nil && before.isEmpty && after.isEmpty ? [] : Self.diffLines(diff, before: before, after: after, limit: Self.codeLineLimit))
+        if !lines.isEmpty {
+            let spec = Self.diffSpec(lines, style: style)
+            let height = min(CGFloat(lines.count) * spec.lineHeight + 8, 420)
+            fragments.append(Fragment(frame: CGRect(x: x + 1, y: cursor, width: width - 2, height: height), kind: .diff(spec)))
+            cursor += height
+        }
         fragments[boxIndex].frame = CGRect(x: x, y: y, width: width, height: cursor - y)
         return cursor - y
     }

@@ -21,7 +21,8 @@ import { previewOnPlainClick, useFileAccess } from './fileAccess';
 import { FailureDetails } from './FailureDetails';
 import { presentFailure } from './failurePresentation';
 import { ZoomableImage } from './ImageViewer';
-import { lineDiff } from './lineDiff';
+import { fileDiffLines } from './lineDiff';
+import type { FileDiff } from '../../../../../packages/timeline/src/lineDiff';
 import { useRemembered } from './rememberedState';
 import { outputRateDescription, outputTokensPerSecond, formatTokensPerSecond } from './speed';
 import { useSessionViewShows } from './sessionViewPrefs';
@@ -173,23 +174,39 @@ const DIFF_ROW: Record<'same' | 'add' | 'del', { row: string; gutter: string; si
  */
 const DIFF_PREVIEW_LINES = 300;
 
-export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOffset, trailingLines, onOpenPath, onRevealPath, outside, remember = 'diff' }: { path?: string; /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string }) {
+type DiffCardProps = { /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string };
+
+/** One edit as a diff card; a file with no old text is shown as made by it. */
+export function DiffView({ path, before, after, lineOffset, newLineOffset, trailingLines, ...card }: DiffCardProps & { path?: string; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number }) {
+  const file = useMemo<FileDiff>(() => ({
+    ...(path ? { path } : {}), status: before ? 'modified' : 'created', binary: false,
+    hunks: [{ before, after, ...(lineOffset !== undefined ? { lineOffset } : {}), ...(newLineOffset !== undefined ? { newLineOffset } : {}), ...(trailingLines !== undefined ? { trailingLines } : {}) }],
+  }), [path, before, after, lineOffset, newLineOffset, trailingLines]);
+  return <FileDiffView file={file} {...card} />;
+}
+
+/** One file's changes in a tool call: its hunks in one card, the unchanged lines between them folded. */
+export function FileDiffView({ file, nameOnly, onOpenPath, onRevealPath, outside, remember = 'diff' }: DiffCardProps & { file: FileDiff }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
+  const { path } = file;
   const canOpen = !resources || Boolean(path && resources.resources[path]);
-  const diff = useMemo(() => lineDiff(before, after, 3, lineOffset, trailingLines, newLineOffset ?? lineOffset), [before, after, lineOffset, newLineOffset, trailingLines]);
+  const diff = useMemo(() => file.hunks.length || file.omitted ? fileDiffLines(file) : undefined, [file]);
   const [expanded, setExpanded] = useRemembered(`${remember}:all`, false);
   const hiddenLines = diff && !expanded ? Math.max(0, diff.lines.length - DIFF_PREVIEW_LINES) : 0;
   const shownLines = diff ? (hiddenLines ? diff.lines.slice(0, DIFF_PREVIEW_LINES) : diff.lines) : [];
   // Prose is read, not scanned by column: its lines run to a paragraph each, so they fold instead of scrolling sideways.
   const wrap = Boolean(path && /\.(md|mdx|mdc|markdown|txt|rst)$/i.test(path));
   // A file that did not exist has no old line numbers to show.
-  const created = !before;
-  const stats = (diff || created) && (
+  const created = file.status === 'created';
+  const added = (diff?.added ?? 0) + (diff ? 0 : file.counted?.added ?? 0);
+  const removed = (diff?.removed ?? 0) + (diff ? 0 : file.counted?.removed ?? 0);
+  const stats = (
     <span className="ml-1 flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
       {created && <span className="font-sans text-fg-3"><Trans>新文件</Trans></span>}
-      {diff && diff.added > 0 && <span className="text-[var(--diff-add-marker)]">+{diff.added}</span>}
-      {diff && diff.removed > 0 && <span className="text-[var(--diff-del-marker)]">−{diff.removed}</span>}
+      {file.status === 'deleted' && <span className="font-sans text-fg-3"><Trans>已删除</Trans></span>}
+      {added > 0 && <span className="text-[var(--diff-add-marker)]">+{added}</span>}
+      {removed > 0 && <span className="text-[var(--diff-del-marker)]">−{removed}</span>}
     </span>
   );
   return (
@@ -230,7 +247,9 @@ export function DiffView({ path, nameOnly, before, after, lineOffset, newLineOff
             </Tip>
           )}
         </div>
-      ) : <CodeBlock className="rounded-none border-0" maxHeight="max-h-80" copy={after} remember={`${remember}:file`}>{after}</CodeBlock>}
+      ) : (file.binary || file.counted) && (
+        <div className={cn('font-sans text-2xs text-fg-3', CODE_PADDING)}>{file.binary ? <Trans>二进制文件</Trans> : <Trans>改动过大，未保留内容</Trans>}</div>
+      )}
     </div>
   );
 }

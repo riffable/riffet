@@ -176,6 +176,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- A command that changes many files no longer shows a run of empty "New file" cards in its tool call. Each file's changes form one card, every file shows at least one change and exact line counts, the rest is counted and can be loaded in full (Web, Mac, Android, iPhone).
 - On Android, swiping left again on Settings right after quick swipes from Team no longer brings out the member's details panel and pulls it back.
 - On iPhone, Settings' Open on launch shows New session when nothing was chosen, which is the tab the app opens, instead of Assistant.
 - With the tab bar off, each pane keeps only the conversation it shows, so splitting the canvas no longer brings up conversations opened long ago that had piled up out of sight (Web).

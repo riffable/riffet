@@ -86,6 +86,8 @@ struct TranscriptActions {
     var stopActivity: (String) async -> Bool = { _ in false }
     /// The full text behind an activity's preview; nil when it cannot be read.
     var activityText: (String) async -> String? = { _ in nil }
+    /// Replaces a row sent as a preview (`truncated`) with all of it; false when it was whole or cannot be read.
+    var expandRow: (String) async -> Bool = { _ in false }
     /// Fork or rewind from a finished answer's run; nil where the transcript offers neither (a subagent's).
     var turn: ((TurnAction, String) -> Void)?
     /// Saves, highlights and edits marks (收藏); nil where answers cannot be marked (a subagent's).
@@ -1304,6 +1306,11 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                 ui.toggle(action, row: key)
             }
             relayout(index)
+            // An opened tool call sent as a preview loads the rest of itself: the diffs a long one left out.
+            if case let .toggle(id) = action, id.hasPrefix("tool:"), ui.isOpen(id) {
+                let item = String(id.dropFirst("tool:".count))
+                Task { [actions] in _ = await actions.expandRow(item) }
+            }
         case let .openSubagent(id, title):
             actions.openSubagent?(id, title)
         case .openSessionInfo:

@@ -38,7 +38,7 @@ import { useSessionViewShows } from './sessionViewPrefs';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
 
-export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
+export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, FileDiffView, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
 export { MergedToolRow, TaskNotificationRow, ToolContents, toolIcons, ToolMetaSlot, ToolRow, ToolTargetSlot, ToolVerbLabel, TurnTriggerBlock, useItemsDiffStats, JobRow } from './TimelineTools';
 
 function nativeDeliveryLabel(status: NativeDeliveryStatus): string {

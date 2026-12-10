@@ -3,7 +3,8 @@
  * diffs. The web renders hunks from it; the channel card's footer sums it.
  */
 
-export interface DiffLine { type: 'same' | 'add' | 'del' | 'gap'; text: string; oldNo?: number; newNo?: number; }
+/** `count` is the unchanged lines a `gap` row stands for, when it says. */
+export interface DiffLine { type: 'same' | 'add' | 'del' | 'gap'; text: string; oldNo?: number; newNo?: number; count?: number }
 
 /** Every line of one edit, aligned once; `lineDiff` derives each caller's hunks from it. */
 export interface AlignedDiff { full: DiffLine[]; added: number; removed: number }
@@ -121,6 +122,92 @@ function asChangeStatus(value: unknown): 'created' | 'modified' | 'deleted' | un
 }
 
 /**
+ * What a `diff` block did to its file. An explicit `status` or `created` decides; without either, a whole-file
+ * block with no old text made the file. A hunk (it has a line offset) or a block with no text at all never did.
+ */
+export function diffStatus(block: Record<string, unknown>): 'created' | 'modified' | 'deleted' {
+  const explicit = asChangeStatus(block.status);
+  if (explicit) return explicit;
+  if (typeof block.created === 'boolean') return block.created ? 'created' : 'modified';
+  const partial = typeof block.lineOffset === 'number' || typeof block.newLineOffset === 'number';
+  const before = typeof block.oldText === 'string' ? block.oldText : '';
+  const after = typeof block.newText === 'string' ? block.newText : '';
+  return !partial && before === '' && after !== '' ? 'created' : 'modified';
+}
+
+export interface FileDiffHunk {
+  before: string;
+  after: string;
+  lineOffset?: number;
+  newLineOffset?: number;
+  trailingLines?: number;
+  /** Only the hunk's first lines came: the row is a preview. Its counts are the whole hunk's. */
+  clipped?: { added: number; removed: number };
+}
+
+/** A tool call's `diff` blocks for one file, in the order the call reported them: what one diff card shows. */
+export interface FileDiff {
+  path?: string;
+  status: 'created' | 'modified' | 'deleted';
+  binary: boolean;
+  hunks: FileDiffHunk[];
+  /** Hunks the row's preview left out (`omittedHunks`), and the lines they add and remove. */
+  omitted?: { hunks: number; added: number; removed: number };
+  /** Lines changed by blocks that carry counts but no text: a binary file, or a patch too large to keep. */
+  counted?: { added: number; removed: number };
+}
+
+const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+
+/** The `diff` blocks of `contents` grouped by file, in first-appearance order; a block without a path is a file of its own. */
+export function fileDiffs(contents: readonly Record<string, unknown>[]): FileDiff[] {
+  const files = new Map<string, FileDiff>();
+  contents.forEach((block, index) => {
+    if (block.type !== 'diff') return;
+    const path = typeof block.path === 'string' && block.path ? block.path : undefined;
+    const key = path ?? `\0${index}`;
+    let file = files.get(key);
+    if (!file) files.set(key, file = { ...(path ? { path } : {}), status: diffStatus(block), binary: false, hunks: [] });
+    else if (file.status === 'modified' && block.status === 'created') file.status = 'created';
+    if (block.binary === true) file.binary = true;
+    const hunks = count(block.omittedHunks);
+    if (hunks) {
+      const omitted = file.omitted ?? { hunks: 0, added: 0, removed: 0 };
+      file.omitted = { hunks: omitted.hunks + hunks, added: omitted.added + count(block.added), removed: omitted.removed + count(block.removed) };
+      return;
+    }
+    const before = typeof block.oldText === 'string' ? block.oldText : '';
+    const after = typeof block.newText === 'string' ? block.newText : String(block.newText ?? '');
+    if (!before && !after) {
+      if (typeof block.added === 'number' || typeof block.removed === 'number') {
+        const counted = file.counted ?? { added: 0, removed: 0 };
+        file.counted = { added: counted.added + count(block.added), removed: counted.removed + count(block.removed) };
+      }
+      return;
+    }
+    file.hunks.push({
+      before, after,
+      ...(typeof block.lineOffset === 'number' ? { lineOffset: block.lineOffset } : {}),
+      ...(typeof block.newLineOffset === 'number' ? { newLineOffset: block.newLineOffset } : {}),
+      ...(typeof block.trailingLines === 'number' ? { trailingLines: block.trailingLines } : {}),
+      ...(block.clipped === true ? { clipped: { added: count(block.added), removed: count(block.removed) } } : {}),
+    });
+  });
+  return [...files.values()];
+}
+
+/**
+ * Unchanged lines between hunk `previous` and `next` of one file, by the old side; undefined when `next` does not
+ * say where it starts (an edit's own old and new strings), so only a break can stand between them. A hunk at the
+ * top of the file carries no offset.
+ */
+export function linesBetweenHunks(previous: FileDiffHunk, next: FileDiffHunk): number | undefined {
+  if (typeof next.lineOffset !== 'number') return undefined;
+  const oldLines = previous.before === '' ? 0 : previous.before.split('\n').length;
+  return Math.max(0, next.lineOffset - (previous.lineOffset ?? 0) - oldLines - (previous.trailingLines ?? 0));
+}
+
+/**
  * The files one tool call changed, from its structured `fileSnapshots` (when captured) or the `diff`
  * blocks of its folded data, in the order they appear. Unsettled (in-progress, pending, cancelled)
  * and failed edits are excluded; what a command was actually seen to change on disk (`observed`)
@@ -169,18 +256,10 @@ export function toolFileChanges(data: Record<string, unknown>): ToolFileChange[]
     if (block.type !== 'diff' || typeof block.path !== 'string' || !block.path) return [];
     const observed = block.observed === true;
     if ((failed || unsettled) && !observed) return [];
-    const explicitStatus = asChangeStatus(block.status);
     const binary = block.binary === true;
-    const before = typeof block.oldText === 'string' ? block.oldText : '';
-    const after = typeof block.newText === 'string' ? block.newText : '';
     const stats = binary ? { added: 0, removed: 0 } : contentDiffStats([block]) ?? { added: 0, removed: 0 };
-    const isPartialHunk = typeof block.lineOffset === 'number' || typeof block.newLineOffset === 'number';
-    const created = explicitStatus !== undefined
-      ? explicitStatus === 'created'
-      : typeof block.created === 'boolean'
-        ? block.created
-        : !isPartialHunk && before === '' && after !== '';
-    const status: 'created' | 'modified' | 'deleted' = explicitStatus ?? (created ? 'created' : 'modified');
+    const status = diffStatus(block);
+    const created = status === 'created';
     return [{
       path: block.path,
       added: stats.added,

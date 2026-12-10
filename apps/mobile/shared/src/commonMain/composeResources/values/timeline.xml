@@ -29,6 +29,8 @@
     <!-- Diffs -->
     <string name="timeline_changed_files">文件变更</string>
     <string name="timeline_new_file">新文件</string>
+    <string name="timeline_deleted_file">已删除</string>
+    <string name="timeline_diff_not_kept">改动过大，未保留内容</string>
 
     <!-- Attachments and markdown media -->
     <string name="timeline_attachment">附件</string>

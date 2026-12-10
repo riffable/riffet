@@ -25164,6 +25164,26 @@
           }
         }
       }
+    },
+    "二进制文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Binary file"
+          }
+        }
+      }
+    },
+    "改动过大，未保留内容": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too large; content not kept"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

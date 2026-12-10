@@ -624,7 +624,7 @@ data class ToolView(
 )
 
 /** `String(x)` for the JSON values that can appear in a command array. */
-private fun jsString(element: JsonElement?): String = when (element) {
+internal fun jsString(element: JsonElement?): String = when (element) {
     null, is JsonNull -> ""
     is JsonPrimitive -> element.content
     else -> ""
@@ -639,6 +639,8 @@ fun toolDiffStats(view: ToolView): ToolDiffStats? {
     var added = 0
     var removed = 0
     for (item in diffs) {
+        // A backend can supply the applied patch counts even when the texts are only a preview (`contentDiffStats`).
+        if (item["added"] is JsonPrimitive && item["removed"] is JsonPrimitive) { added += count(item["added"]); removed += count(item["removed"]); continue }
         val before = (item["oldText"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: ""
         val after = jsString(item["newText"])
         val diff = lineDiff(before, after, 0)
@@ -885,6 +887,8 @@ data class DiffLine(
     val text: String,
     val oldNo: Long? = null,
     val newNo: Long? = null,
+    /** The unchanged lines a [DiffLineType.GAP] row stands for, when it says. */
+    val count: Long? = null,
 )
 
 data class LineDiff(val lines: List<DiffLine>, val added: Int, val removed: Int)
@@ -893,7 +897,9 @@ private const val DIFF_CELL_LIMIT = 1_200_000L
 
 /**
  * Line diff with LCS; returns null when the inputs are too large to diff cheaply. `lineOffset`
- * and `trailingLines` describe unchanged lines the server already trimmed from both sides.
+ * and `trailingLines` describe unchanged lines the server already trimmed from both sides;
+ * `newLineOffset` is where the new side starts when an earlier hunk moved it, and `leading` the
+ * unchanged lines the first gap row counts (the web's `lineDiff`).
  */
 fun lineDiff(
     before: String,
@@ -901,6 +907,8 @@ fun lineDiff(
     context: Int = 3,
     lineOffset: Long = 0,
     trailingLines: Long = 0,
+    newLineOffset: Long = lineOffset,
+    leading: Long = lineOffset,
 ): LineDiff? {
     val a = if (before.isEmpty()) emptyList() else before.split("\n")
     val b = if (after.isEmpty()) emptyList() else after.split("\n")
@@ -953,18 +961,18 @@ fun lineDiff(
         for (k in maxOf(0, index - context)..minOf(full.size - 1, index + context)) keep[k] = true
     }
     val lines = mutableListOf<DiffLine>()
-    var skipped = lineOffset
+    var skipped = leading
     full.forEachIndexed { index, line ->
         if (keep[index]) {
             if (skipped > 0) {
-                lines.add(DiffLine(DiffLineType.GAP, UiText.text("core.diff.unchangedLines", skipped)))
+                lines.add(unchangedLines(skipped))
                 skipped = 0
             }
             lines.add(
-                if (lineOffset != 0L) {
+                if (lineOffset != 0L || newLineOffset != 0L) {
                     line.copy(
                         oldNo = line.oldNo?.let { it + lineOffset },
-                        newNo = line.newNo?.let { it + lineOffset },
+                        newNo = line.newNo?.let { it + newLineOffset },
                     )
                 } else {
                     line
@@ -975,7 +983,7 @@ fun lineDiff(
         }
     }
     skipped += trailingLines
-    if (skipped > 0 && lines.isNotEmpty()) lines.add(DiffLine(DiffLineType.GAP, UiText.text("core.diff.unchangedLines", skipped)))
+    if (skipped > 0 && lines.isNotEmpty()) lines.add(unchangedLines(skipped))
     return LineDiff(lines = lines, added = added, removed = removed)
 }
 

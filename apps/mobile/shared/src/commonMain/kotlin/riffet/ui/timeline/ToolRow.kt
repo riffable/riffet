@@ -53,6 +53,7 @@ import riffet.core.ToolView
 import riffet.core.activeToolStates
 import riffet.core.describeJobRow
 import riffet.core.describeToolRow
+import riffet.core.fileDiffs
 import riffet.core.isCommandTitle
 import riffet.core.splitToolPath
 import riffet.core.stripRoot
@@ -647,7 +648,15 @@ private fun ToolContents(
         }
     }
 
-    view.contents.forEach { item -> ToolContentBlock(item, root, sessionId, onOpenFile) }
+    // A file's diffs are one card, where the first of them is.
+    val files = remember(view.contents) { fileDiffs(view.contents).toMap() }
+    view.contents.forEachIndexed { index, item ->
+        val file = files[index]
+        when {
+            file != null -> DiffBlock(file.path?.let { stripRoot(it, root) }, file, onOpenFile)
+            jsonText(item["type"]) != "diff" -> ToolContentBlock(item, root, sessionId, onOpenFile)
+        }
+    }
 
     val nothingToShow = view.command == null &&
         view.locations.isEmpty() &&
@@ -701,15 +710,6 @@ private fun ToolContentBlock(
                 )
             }
         }
-
-        "diff" -> DiffBlock(
-            path = jsonText(item["path"])?.let { stripRoot(it, root) },
-            before = jsonText(item["oldText"]).orEmpty(),
-            after = jsonText(item["newText"]).orEmpty(),
-            lineOffset = jsonLong(item["lineOffset"]) ?: 0L,
-            trailingLines = jsonLong(item["trailingLines"]) ?: 0L,
-            onOpenFile = onOpenFile,
-        )
 
         "terminal" -> Text(
             text = stringResource(Res.string.timeline_terminal_output, jsonText(item["terminalId"]).orEmpty()),

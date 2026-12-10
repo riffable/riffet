@@ -37,6 +37,8 @@ object UiText {
     private val zhHans: Map<String, String> = mapOf(
         "core.tool.call" to "工具调用",
         "core.diff.unchangedLines" to "{0} 行未改动",
+        "core.diff.clipped" to "其余部分未显示",
+        "core.diff.omittedHunks" to "另有 {0} 处改动未显示",
         "core.speed.tokens.provider" to "精确 token 数",
         "core.speed.tokens.estimated" to "估算 token 数",
         "core.speed.tokens.mixed" to "部分估算的 token 数",
@@ -57,6 +59,8 @@ object UiText {
     private val en: Map<String, String> = mapOf(
         "core.tool.call" to "Tool call",
         "core.diff.unchangedLines" to "{0} unchanged lines",
+        "core.diff.clipped" to "The rest is not shown",
+        "core.diff.omittedHunks" to "More changes not shown: {0}",
         "core.speed.tokens.provider" to "Exact token count",
         "core.speed.tokens.estimated" to "Estimated token count",
         "core.speed.tokens.mixed" to "Partly estimated token count",

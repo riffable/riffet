@@ -63,6 +63,8 @@ struct ConversationTool: View {
                 TranscriptReveal(open: isExpanded) {
                     details(tool).padding(.bottom, RiffetTranscript.detailBelow - (RiffetTranscript.rowPitch - RiffetTranscript.rowLine) / 2)
                 }
+                // An opened call sent as a preview loads the rest of itself: the diffs a long one left out.
+                .task(id: isExpanded) { if isExpanded { _ = await workbench.expand(row: item.key) } }
             }
             ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in
                 ConversationToolImage(image: image, workbench: workbench, projectID: projectID, sessionID: item.event.sessionId)
@@ -496,8 +498,8 @@ struct ConversationToolHeader: View {
     }
 }
 
-/// A change: the file's path, then its lines with one gutter (the new line's number, a removed line's old
-/// one), added and removed lines on the palette's diff fills. Wrapped lines hang under their text.
+/// A file's changes in the call: the path, then its hunks' lines with one gutter (the new line's number, a removed
+/// line's old one), added and removed lines on the palette's diff fills. Wrapped lines hang under their text.
 private struct ConversationToolDiff: View {
     let diff: ToolBlockDiff
     let workbench: Workbench
@@ -527,11 +529,10 @@ private struct ConversationToolDiff: View {
                         .riffetFont(.caption).foregroundStyle(palette.fg2).buttonStyle(.plain)
                         .frame(minHeight: RiffetTranscript.rowPitch).padding(.horizontal, side)
                 }
-            } else {
-                Group {
-                    ConversationCode(text: diff.before, language: String(localized: "修改前", bundle: .riffet), output: true, stateID: stateID + ".before")
-                    ConversationCode(text: diff.after, language: String(localized: "修改后", bundle: .riffet), output: true, stateID: stateID + ".after")
-                }.padding(.horizontal, side)
+            } else if diff.binary || diff.file.counted != nil {
+                // The file came with counts but no text.
+                Text(diff.binary ? String(localized: "二进制文件", bundle: .riffet) : String(localized: "改动过大，未保留内容", bundle: .riffet))
+                    .riffetFont(.caption).foregroundStyle(palette.fg3).padding(.horizontal, side)
             }
         }.accessibilityElement(children: .contain)
     }
@@ -540,7 +541,8 @@ private struct ConversationToolDiff: View {
         switch line.type {
         case .add: return ToolMonoLine(gutter: number(line.newNo), marker: "+ ", markerColor: palette.uiColor(\.diffAddMarker), text: line.text, color: palette.uiColor(\.fg), fill: palette.uiColor(\.diffAdd))
         case .del: return ToolMonoLine(gutter: number(line.oldNo), marker: "− ", markerColor: palette.uiColor(\.diffDelMarker), text: line.text, color: palette.uiColor(\.fg2), fill: palette.uiColor(\.diffDel))
-        case .gap: return ToolMonoLine(marker: "  ", text: "⋯", color: palette.uiColor(\.fg4))
+        // Unchanged lines fold to a mark; what the preview left out is said.
+        case .gap: return ToolMonoLine(marker: "  ", text: line.count == nil && line.text != "⋯" ? line.text : "⋯", color: palette.uiColor(\.fg4))
         default: return ToolMonoLine(gutter: number(line.newNo), marker: "  ", text: line.text, color: palette.uiColor(\.fg))
         }
     }

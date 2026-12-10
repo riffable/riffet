@@ -2645,6 +2645,16 @@
         }
       }
     },
+    "改动过大，未保留内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too large; content not kept"
+          }
+        }
+      }
+    },
     "二进制文件差异" : {
       "localizations" : {
         "en" : {

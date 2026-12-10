@@ -29,6 +29,8 @@
     <!-- Diffs -->
     <string name="timeline_changed_files">Changes</string>
     <string name="timeline_new_file">New file</string>
+    <string name="timeline_deleted_file">Deleted</string>
+    <string name="timeline_diff_not_kept">Too large; content not kept</string>
 
     <!-- Attachments and markdown media -->
     <string name="timeline_attachment">Attachment</string>

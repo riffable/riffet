@@ -643,6 +643,8 @@ internal class SessionSync(
     suspend fun expandRow(key: String): Boolean {
         val lane = main ?: return false
         val row = lock.withLock { lane.rows.window.row(key) } ?: return false
+        // Opened again: the row this version expanded to is still held.
+        if (lock.withLock { lane.expanded[key]?.seq == row.seq }) return true
         val blob = row.truncated?.blobRef ?: return false
         val text = try {
             api.sessionBlob(lane.sessionId, blob)

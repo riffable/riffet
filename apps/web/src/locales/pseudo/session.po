@@ -289,7 +289,6 @@ msgstr ""
 msgid "Temperature"
 msgstr ""
 
-
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "Token 构成"
 msgstr ""
@@ -442,6 +441,10 @@ msgstr ""
 
 #: src/app/session/SessionAside.tsx
 msgid "二进制"
+msgstr ""
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "二进制文件"
 msgstr ""
 
 #: src/app/session/ToolsPicker.tsx
@@ -705,6 +708,10 @@ msgstr ""
 msgid "其余尝试"
 msgstr ""
 
+#: src/app/session/lineDiff.ts
+msgid "其余部分未显示"
+msgstr ""
+
 #. placeholder {0}: compactTokens(breakdownTotal)
 #: src/app/session/ComposerPickers.tsx
 msgid "内容估算 · ~{0}"
@@ -896,6 +903,11 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "另一个 Agent"
+msgstr ""
+
+#. placeholder {0}: file.omitted.hunks
+#: src/app/session/lineDiff.ts
+msgid "另有 {0} 处改动未显示"
 msgstr ""
 
 #: src/app/session/marks.tsx
@@ -1334,6 +1346,7 @@ msgid "已关 {n}"
 msgstr ""
 
 #: src/app/session/SessionAside.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "已删除"
 msgstr ""
 
@@ -1769,6 +1782,10 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "收起更早话题"
+msgstr ""
+
+#: src/app/session/TimelineBlocks.tsx
+msgid "改动过大，未保留内容"
 msgstr ""
 
 #: src/app/session/ZoomPanImage.tsx
@@ -3209,7 +3226,6 @@ msgstr ""
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "需确认"
 msgstr ""
-
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "需要回答"

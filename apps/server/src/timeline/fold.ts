@@ -50,7 +50,7 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
  */
 
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
-export const FOLD_VERSION = 25;
+export const FOLD_VERSION = 26;
 const READ_BATCH = 2000;
 const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);

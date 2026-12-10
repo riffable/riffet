@@ -856,7 +856,7 @@ struct FullDiffView: View {
             let style = TranscriptStyle.current(dark: colorScheme == .dark)
             let before = before, after = after
             let work = Task.detached(priority: .userInitiated) {
-                let diff = lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0)
+                let diff = lineDiff(before: before, after: after, context: 3, lineOffset: 0, trailingLines: 0, newLineOffset: 0, leading: 0)
                 return RowBuilder.diffSpec(RowBuilder.diffLines(diff, before: before, after: after, english: true), style: style)
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }

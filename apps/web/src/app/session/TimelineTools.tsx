@@ -18,13 +18,14 @@ import { releaseRowExpansionOf } from '@/sync/window';
 import { ActivityContext, ActivityDetails, BackgroundTaskMetadata, BackgroundTaskOutcome, BackgroundTaskStatus, finishedMs, RowOutcome, StopButton, TaskLaunchContext } from './Activities';
 import { useImageSource } from './imageSource';
 import { alignmentCached } from './lineDiff';
+import { fileDiffs, type FileDiff } from '../../../../../packages/timeline/src/lineDiff';
 import { Markdown } from './Markdown';
 import { MarkSourceContext } from './marks';
 import type { TimelineItem } from './model';
 import { RememberedScope, useRemembered } from './rememberedState';
 import { promptFromTranscript, specificSubagentLabel, SubagentContext, useNativeJob, useSubagentRunning, useSubagentTranscript } from './subagents';
 import {
-  CodeBlock, compactDuration, compactTokens, DiffView, Disclosure, FileDownloadButton,
+  CodeBlock, compactDuration, compactTokens, Disclosure, FileDiffView, FileDownloadButton,
   pathActionClass, PathRevealButton, PathLink, ToolPathText,
 } from './TimelineBlocks';
 import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
@@ -95,6 +96,24 @@ function ToolImage({ content, root, maxHeight }: { content: Record<string, unkno
   );
 }
 
+/**
+ * A tool call's diffs as one card per file, each at the index of the file's first diff, paths written as the project
+ * shows them. Kept per contents list so a row that renders again hands its cards the same files.
+ */
+const fileDiffCache = new WeakMap<readonly unknown[], { root: string | undefined; files: Array<{ first: number; diff: FileDiff }> }>();
+function fileDiffsOf(contents: ToolView['contents'], root: string | undefined): Array<{ first: number; diff: FileDiff }> {
+  const cached = fileDiffCache.get(contents);
+  if (cached && cached.root === root) return cached.files;
+  const firsts = new Map<string, number>();
+  contents.forEach((item, index) => { if (item.type === 'diff') { const key = str(item.path) ?? `\0${index}`; if (!firsts.has(key)) firsts.set(key, index); } });
+  const files = fileDiffs(contents).map((diff, order) => ({
+    first: [...firsts.values()][order]!,
+    diff: diff.path ? { ...diff, path: stripRoot(diff.path, root) } : diff,
+  }));
+  fileDiffCache.set(contents, { root, files });
+  return files;
+}
+
 export function ToolContents({ view, onOpenPath, onRevealPath, root }: { view: ToolView; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string }) {
   const { t } = useLingui();
   return toolContents(view, t`、`, root, onOpenPath, onRevealPath);
@@ -102,7 +121,8 @@ export function ToolContents({ view, onOpenPath, onRevealPath, root }: { view: T
 
 /** Build the body once; a null body means there is nothing for the row to disclose. */
 function toolContents(view: ToolView, listSeparator: string, root?: string, onOpenPath?: (path: string, line?: number) => void, onRevealPath?: (path: string) => void) {
-  const soleDiff = view.contents.filter(item => item.type === 'diff').length === 1;
+  const files = fileDiffsOf(view.contents, root);
+  const soleDiff = files.length === 1;
   const blocks = view.contents.map((item, index) => {
     if (item.type === 'question_answer' && typeof item.question === 'string' && Array.isArray(item.answers)) {
       const answers = item.answers.filter((answer): answer is string => typeof answer === 'string');
@@ -110,7 +130,12 @@ function toolContents(view: ToolView, listSeparator: string, root?: string, onOp
       return <div key={index} className="space-y-1 text-sm"><div className="text-fg-3">{item.question}</div>{options.length > 0 && <div className="text-xs text-fg-3"><Trans>选项：{options.join(listSeparator)}</Trans></div>}<div className="whitespace-pre-wrap text-fg">{answers.join(listSeparator) || <Trans>已跳过</Trans>}</div></div>;
     }
     const diffPath = str(item.path) ? stripRoot(str(item.path)!, root) : undefined;
-    if (item.type === 'diff') return <DiffView key={index} remember={`diff:${index}`} path={diffPath} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} before={typeof item.oldText === 'string' ? item.oldText : ''} after={String(item.newText ?? '')} {...(typeof item.lineOffset === 'number' ? { lineOffset: item.lineOffset } : {})} {...(typeof item.newLineOffset === 'number' ? { newLineOffset: item.newLineOffset } : {})} {...(typeof item.trailingLines === 'number' ? { trailingLines: item.trailingLines } : {})} onOpenPath={(path) => onOpenPath?.(path)} {...(onRevealPath ? { onRevealPath: (path: string) => onRevealPath(path) } : {})} />;
+    if (item.type === 'diff') {
+      // A file's card stands where its first diff was; the file's later diffs are in it.
+      const file = files.find(candidate => candidate.first === index);
+      // Named by path, not position: expanding a preview moves the indexes but not the files.
+      return file && <FileDiffView key={index} remember={`diff:${file.diff.path ?? index}`} file={file.diff} nameOnly={soleDiff} outside={diffPath ? isOutsideProject(diffPath, root) : false} onOpenPath={(path) => onOpenPath?.(path)} {...(onRevealPath ? { onRevealPath: (path: string) => onRevealPath(path) } : {})} />;
+    }
     if (item.type === 'terminal') return <div key={index} className="text-xs text-fg-3"><Trans>终端输出 · {String(item.terminalId ?? '')}</Trans></div>;
     // Prose a tool wrote for the reader (a plan body, for one) is Markdown, not output to
     // read as a code block — at a few thousand characters the difference decides whether it is read.

@@ -104,6 +104,8 @@ final class Workbench {
     /// The optimistic "停止中" is the store's; the server's later state is what the row finally shows.
     func stop(activity id: String) async { await perform { _ = try await store.stopActivity(activityId: id) } }
     func text(of blobRef: String) async -> String? { try? await store.activityText(blobRef: blobRef) }
+    /// Replaces a row sent as a preview (`truncated`) with all of it; false when it was whole or cannot be read.
+    func expand(row key: String) async -> Bool { (try? await store.expandRow(key: key))?.boolValue ?? false }
     private(set) var backends: [NativeBackendCatalogEntry] = []
     private(set) var backendError: String?
     /// The first agent list has been read (or failed); until then "no agent" is not yet an answer.
