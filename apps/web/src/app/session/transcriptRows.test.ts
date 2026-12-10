@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rowKeyForMessage } from './focus-message';
 import type { TimelineItem } from './model';
+import { standingAt } from './standingSamples';
 import { heldFooterRow, transcriptTurns, type TranscriptRow } from './transcriptRows';
 
 const TURN = 'run:turn-1';
@@ -150,6 +151,7 @@ describe('transcriptTurns interaction tool boundaries', () => {
         native: {
           delivery: 'preparing',
           intent: 'steer',
+          standing: standingAt('sending', 'steer'),
           ownerRunId: 'run-1',
           nativeTurnId: 'turn-1',
           input: { text: 'also check edge cases', attachmentIds: [], context: [] },

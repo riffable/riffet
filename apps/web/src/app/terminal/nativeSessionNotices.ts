@@ -4,6 +4,7 @@ import type { FeedbackMessage } from '@/components/ui/feedback-notice';
 import { HAN } from '@/lib/errors';
 import { presentFailure } from '../session/failurePresentation';
 import { nativeTaskOutcome } from '../session/delivery';
+import { hasDeliveryError } from '../../../../../packages/timeline/src/standing';
 import type { connectionNoticeState } from '../session/transcriptLoad';
 import type { useSessionSync } from '../session/useSessionSync';
 import type { SessionView } from '../state/navStore';
@@ -41,7 +42,7 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
   const activeTurn = native.control?.activeTurn;
   const runOwns = (message: string | undefined) => Boolean(message && native.runs.some(run => run.native
     && (run.error === message || run.native.diagnostic?.message === message)
-    && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || nativeTaskOutcome(run))));
+    && (hasDeliveryError(run) || nativeTaskOutcome(run))));
   // A send owns what its launch did: its row shows the failure and the way back, so the conversation does not
   // say it again (one place per failure, DECISIONS 2026-11-12). The row is there before the launch, so nothing flashes.
   const sendOwnsLaunch = Boolean(native.control?.inbox.some(entry => entry.kind === 'message'));

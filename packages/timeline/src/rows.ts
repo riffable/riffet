@@ -28,11 +28,14 @@ type Pending = NonNullable<Extract<TimelineRow, { kind: 'user' }>['pending']>;
 export function pendingOf(item: TimelineItem): Pending | undefined {
   if (item.kind !== 'user' || !item.run || !item.event.projectionKey.startsWith('pending:')) return undefined;
   const { run } = item;
-  const native = run.native;
-  if (run.state === 'failed' || native?.delivery === 'failed') return 'failed';
-  if (native ? native.delivery === 'queued' : run.state === 'queued') return 'queued';
-  if (native?.delivery === 'preparing') return 'preparing';
-  return native && (native.nativeMessageId || native.delivery === 'observed') ? undefined : 'unconfirmed';
+  const standing = run.native?.standing;
+  // A run that is not a native submission has no standing; it reads its own state.
+  if (!standing) return run.state === 'failed' ? 'failed' : run.state === 'queued' ? 'queued' : 'unconfirmed';
+  if (standing.status === 'task_failed' || standing.status === 'send_failed') return 'failed';
+  if (standing.status === 'queued' || standing.status === 'submitting') return 'queued';
+  // Taken up but not yet written: the preparing group (resuming, a steer waiting its boundary, or plain runtime startup).
+  if ((standing.status === 'sending' || standing.status === 'resuming' || standing.status === 'waiting_boundary') && standing.input === 'unwritten') return 'preparing';
+  return standing.input === 'received' ? undefined : 'unconfirmed';
 }
 
 /**

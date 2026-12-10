@@ -3,6 +3,7 @@ import type { Run, RunMetrics, SessionGoal } from '@contracts';
 import type { TimelineItem } from './model';
 import { todoPlanForDock } from './ComposerDock';
 import { inQueue, messagePlace, sendPhase } from './delivery';
+import { isInFlight, isSteerRun, runInput, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { showsRunningCompaction } from './Activities';
 import { sameMap, sameSet, useStable } from './stable';
 import type { SubagentBrief } from './SessionWorkActions';
@@ -127,7 +128,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
         for (const run of native.runs) {
           const details = run.native;
           if (added.has(run.id) || run.commandId === inlineCommandId || inInbox.has(run.id) || inInbox.has(run.commandId)) continue;
-          if (!details || details.fingerprint !== 'client-pending' || details.stage !== 'http_pending' || details.intent === 'steer') continue;
+          if (!details || details.fingerprint !== 'client-pending' || !runStatusIn(run, 'submitting') || isSteerRun(run)) continue;
           added.add(run.id);
           queued.push(run);
         }
@@ -137,7 +138,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
     // Fallback for a server that sends no control snapshot.
     // The run the server starts next when nothing runs: the oldest one it holds. None while an
     // earlier send is still on its way into the CLI: the session is about to work, and the rest wait.
-    const starting = native.runs.some((run) => sendPhase(run) === 'starting' || (run.native?.delivery === 'input_sent' && (run.state === 'queued' || run.state === 'running')));
+    const starting = native.runs.some((run) => sendPhase(run) === 'starting' || runStatusIn(run, 'awaiting_receipt'));
     const next = starting ? undefined : native.runs.reduce<Run | undefined>((first, run) => inQueue(run) && (!first || run.createdAt < first.createdAt) ? run : first, undefined);
     return native.runs.filter((run) => messagePlace(run, working, run === next, queue) === 'dock' && run.commandId !== inlineCommandId);
   }, [control, native.runs, working, inlineCommandId, queue]);
@@ -173,15 +174,8 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const sendingTurn = !working && (control
     ? control.inbox.some((entry) => entry.placement === 'sending' && entry.kind === 'message'
       && (entry.status === 'queued' || entry.status === 'preparing' || entry.status === 'sending'))
-    : Boolean(latestVisibleUserRun?.native
-      && latestVisibleUserRun.native.intent !== 'steer'
-      && !latestVisibleUserRun.native.queueReleasedAt
-      && latestVisibleUserRun.state === 'queued'
-      && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(latestVisibleUserRun.native.delivery)
-      && !latestVisibleUserRun.native.nativeMessageId
-      && !latestVisibleUserRun.native.timings?.observedAt
-      && !latestVisibleUserRun.native.timings?.providerAcceptedAt));
-  const resumingTurn = sendingTurn && latestVisibleUserRun?.native?.delivery === 'preparing' && latestVisibleUserRun.native.stage === 'resuming';
+    : Boolean(latestVisibleUserRun && !isSteerRun(latestVisibleUserRun) && isInFlight(latestVisibleUserRun) && runInput(latestVisibleUserRun) !== 'received'));
+  const resumingTurn = sendingTurn && runStatusIn(latestVisibleUserRun, 'resuming');
   const showWorking = (busy || sendingTurn) && !(compacting && showsRunningCompaction(visibleTimeline));
   /**
    * The active turn's presence in `visibleTimeline` and its start time, derived from the same

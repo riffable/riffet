@@ -8,6 +8,7 @@ import { PENDING_ROW_POS, SYNC_BUDGET, type SyncLane, type TimelineRow } from '.
 import { buildTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
 import { timelineRuns, type FoldChat } from './fold.js';
+import { withStanding } from '../store/run-lifecycle.js';
 import { timelineRows } from '../../../../packages/timeline/src/rows.js';
 import { JournalLaneWriter, subagentMetaId, turnMetaId } from '../journal/ingest.js';
 import { Journal, laneKey } from '../journal/journal.js';
@@ -37,7 +38,8 @@ function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebu
   const range = journal.range.bind(journal);
   journal.range = (key, after, limit) => { ranges.push(after); return range(key, after, limit); };
   const service = new TimelineService({
-    db, journal, listRuns: () => runs, onRunChanged: listener => { runListeners.add(listener); return () => runListeners.delete(listener); },
+    // As the store hands runs out: with their standing.
+    db, journal, listRuns: () => runs.map(withStanding), onRunChanged: listener => { runListeners.add(listener); return () => runListeners.delete(listener); },
     nativeChat: chat, listJobs: () => options.jobs ?? [],
     onJobChanged: listener => { jobListeners.add(listener); return () => jobListeners.delete(listener); },
     coldSweep: false, busy: options.busy ?? (() => false), activity: options.activity ?? (() => ({ at: options.idleSince ?? new Date().toISOString(), running: false })),
@@ -46,7 +48,7 @@ function open(path = join(dir, 'state.db'), options: { debounceMs?: number; rebu
   const frames: TimelineChange[] = [];
   return {
     db, journal, writer, runs, service, frames, ranges, chat,
-    setRun(run: Run) { const at = runs.findIndex(item => item.id === run.id); if (at >= 0) runs[at] = run; else runs.push(run); for (const listener of runListeners) listener(run); },
+    setRun(run: Run) { const at = runs.findIndex(item => item.id === run.id); if (at >= 0) runs[at] = run; else runs.push(run); for (const listener of runListeners) listener(withStanding(run)); },
     setJob(job: NativeJob) { for (const listener of jobListeners) listener(S, job); },
     listen(lane: SyncLane = 'main') { return service.subscribe(S, lane, change => frames.push(change)); },
     ready: (lane: SyncLane = 'main') => service.ready(S, lane),
@@ -97,7 +99,7 @@ function foldedFromScratch(env: ReturnType<typeof open>, lane: SyncLane = 'main'
     .filter(entity => entity.kind !== 'tombstone' && !(entity.kind === 'draft' && entity.turnId && ended.has(entity.turnId)))
     .sort((left, right) => left.identity - right.identity)
     .map(entity => ({ ...(entity.payload as object), sessionId: S, sequence: entity.identity }) as WorkbenchEvent);
-  const runs = lane === 'main' ? timelineRuns(env.runs) : [];
+  const runs = lane === 'main' ? timelineRuns(env.runs.map(withStanding)) : [];
   const generation = env.journal.peek(key)?.generation;
   const chat = lane === 'main' ? env.chat() : undefined;
   return timelineRows(buildTimeline(projectEvents(events), runs, undefined, undefined, chat?.nativeSessionId, generation ? { generation, from: 1 } : undefined, chat?.previousNativeSessionIds));

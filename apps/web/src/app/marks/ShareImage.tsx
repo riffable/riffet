@@ -15,6 +15,7 @@ import { Markdown } from '../session/Markdown';
 import { PrintRenderingContext } from '../session/printRendering';
 import { findQuote, rangeAt } from '../session/textQuote';
 import { timelineItemTime, type TimelineItem } from '../session/model';
+import { isDeliveryOpen } from '../../../../../packages/timeline/src/standing';
 
 /** The turn an answer belongs to: the prompt it replied to and the model that wrote it (a display name). */
 export interface ShareTurn { prompt?: string; model?: string }
@@ -57,7 +58,7 @@ export function promptBefore(timeline: readonly TimelineItem[], at: string | und
   let found: Extract<TimelineItem, { kind: 'user' }> | undefined;
   if (at) for (const item of timeline) {
     if (item.kind !== 'user') continue;
-    if (item.run?.native && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(item.run.native.delivery)) continue;
+    if (isDeliveryOpen(item.run)) continue;
     if (timelineItemTime(item) > at) break;
     found = item;
   }

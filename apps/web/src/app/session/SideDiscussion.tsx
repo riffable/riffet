@@ -27,6 +27,7 @@ import { ModelPicker } from './ModelPicker';
 import { isSessionDeleted, onSessionsDeleted } from '@/lib/session-deletion';
 import { requestSessionDeletion, useDeletionLoading } from '../SessionDeletion';
 import { useLists } from '../state/stores';
+import { runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 export interface DiscussionDraft { id: string; source: DiscussionSource; request?: DiscussionCreateRequest }
 export type DiscussionTarget = { draft: DiscussionDraft } | { session: Session; run?: Run };
@@ -416,7 +417,7 @@ function DiscussionConversation({ session, initialRun, enterBehavior, onSessionC
   const activeTurn = native.control?.activeTurn;
   const stopping = native.interrupting || activeTurn?.phase === 'stopping';
   const working = stopping || native.sending || (native.control ? Boolean(activeTurn)
-    : native.status.phase === 'busy' || native.runs.some(run => run.state === 'running'));
+    : native.status.phase === 'busy' || native.runs.some(run => run.native ? runStatusIn(run, 'running') : run.state === 'running'));
   const busy = stopping || (working && activeTurn?.phase !== 'attention');
   const turnProgress = !stopping && native.connected && !native.status.interaction && !native.status.requiredAction
     && activeTurn?.phase === 'running' ? activeTurn.progress : undefined;

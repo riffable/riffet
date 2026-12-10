@@ -3,13 +3,14 @@ import { bucketOf, standingOf, type NativeRunDetails, type Run, type RunStanding
 import { canRestore } from '../apps/server/src/native/control.js';
 import { legacyLifecycleOf } from '../apps/server/src/store/run-lifecycle.js';
 import { run, WRITTEN, type Legacy } from '../apps/server/src/store/run-lifecycle-rows.js';
-import { nativeDeliveryStatus, steerFellBack } from '../apps/web/src/app/session/delivery';
-import { canRestoreUnsentRun } from '../apps/web/src/app/session/model';
+import { kotlinRestorable, legacyCanRestoreUnsentRun, legacyNativeDeliveryStatus, legacyNeedsCheck, legacySteerFellBack } from './legacy-run-readers.js';
 
 /*
- * What the server now says a run stands at (`standingOf`) against what the clients work out from the older fields.
- * Every row where they differ is a named exception below: the record of each visible change the client migration makes.
- * An exception that no longer holds fails, so the list cannot go stale.
+ * What the server now says a run stands at (`standingOf`) against what the clients worked out from the older
+ * fields, before the migration (the frozen copies in `legacy-run-readers.ts`, not web's live code — that parity
+ * is `web-standing-parity.test.ts`'s job). Every row where they differ is a named exception below: the record
+ * of each visible change the client migration makes. An exception that no longer holds fails, so the list
+ * cannot go stale.
  */
 
 interface Row { name: string; run: Run }
@@ -37,29 +38,16 @@ const rows = [...fromTable, ...extras];
 
 const standingOfRun = (r: Run): RunStanding => standingOf(legacyLifecycleOf(r)!);
 
-/** Web's label for the standing, in web's current words. */
+/** Web's label for the standing, in web's current words. A message written and waiting its echo shows as still
+ * sending (the older fields never distinguished it from `sending`); only a steer keeps `awaiting_receipt`. */
 function labelOf(standing: RunStanding): string {
   switch (standing.status) {
     case 'queued': case 'sending': case 'submitting': return standing.sentOn ? 'steer_fallback' : 'sending';
-    case 'received': case 'running': case 'completed': return standing.sentOn ? 'steer_fallback' : '';
-    // Web words a message that waits for its echo as still sending; only a steer says it waits for a receipt.
     case 'awaiting_receipt': return standing.sentOn ? 'steer_fallback' : standing.kind === 'steer' ? 'awaiting_receipt' : 'sending';
+    case 'received': case 'running': case 'completed': return standing.sentOn ? 'steer_fallback' : '';
     case 'resuming': case 'waiting_boundary': return standing.sentOn ? 'steer_fallback' : standing.status;
     default: return standing.status;
   }
-}
-
-/** `Timeline.tsx#needsCheck`. */
-const webNeedsCheck = (r: Run): boolean => Boolean(r.native && (r.native.delivery === 'uncertain' || r.native.stage === 'turn_outcome_unknown'
-  || r.native.stage === 'acknowledged' || r.native.stage === 'stop_unconfirmed'));
-
-/** `SessionComposer.kt#canRestoreUnsentMessage`, which the Android and iOS clients share. */
-function kotlinRestorable(r: Run): boolean {
-  const native = r.native!;
-  const unreceived = !native.nativeMessageId && native.timings?.observedAt === undefined && native.timings?.providerAcceptedAt === undefined;
-  const failed = r.state === 'failed' && native.delivery === 'failed';
-  const steer = failed && native.intent === 'steer' && (native.stage === 'steer_rejected' || native.stage === 'outbox_failure') && unreceived;
-  return steer || (failed && native.stage === 'outbox_failure' && !native.nativeMessageId);
 }
 
 interface LabelException { row: string; web: string; standing: string; why: string }
@@ -101,7 +89,7 @@ describe('run standing against what clients work out today', () => {
   });
 
   it.each(rows.map(row => [row.name, row] as const))('shows the label web shows: %s', (_name, row) => {
-    const web = nativeDeliveryStatus(row.run, true, false);
+    const web = legacyNativeDeliveryStatus(row.run, true, false);
     const standing = labelOf(standingOfRun(row.run));
     const exception = exceptionFor(LABEL_EXCEPTIONS, row.name);
     if (exception) expect({ web, standing }, `${row.name}: ${exception.why}`).toEqual({ web: exception.web, standing: exception.standing });
@@ -109,7 +97,7 @@ describe('run standing against what clients work out today', () => {
   });
 
   it.each(rows.map(row => [row.name, row] as const))('offers check where web does: %s', (_name, row) => {
-    const web = webNeedsCheck(row.run);
+    const web = legacyNeedsCheck(row.run);
     const standing = standingOfRun(row.run).actions.includes('check');
     const exception = exceptionFor(CHECK_EXCEPTIONS, row.name);
     if (exception) expect({ web, standing }, `${row.name}: ${exception.why}`).toEqual({ web: exception.web, standing: exception.standing });
@@ -126,7 +114,7 @@ describe('run standing against what clients work out today', () => {
 
   it('records where web and Kotlin restore differently from the server', () => {
     const found = rows
-      .map(row => ({ row: row.name, server: canRestore(row.run), web: canRestoreUnsentRun(row.run), kotlin: kotlinRestorable(row.run) }))
+      .map(row => ({ row: row.name, server: canRestore(row.run), web: legacyCanRestoreUnsentRun(row.run), kotlin: kotlinRestorable(row.run) }))
       .filter(entry => entry.server !== entry.web || entry.server !== entry.kotlin);
     expect(found).toEqual(RESTORABLE_DIFFERENCES);
   });
@@ -134,7 +122,7 @@ describe('run standing against what clients work out today', () => {
   // A refused steer was not taken, so its text comes back: standing follows the clients, not the control snapshot's stricter rule.
   it('restores a steer rejected after its dispatch, as web and Kotlin do', () => {
     const row = rows.find(entry => entry.name === 'extra: steer rejected after its dispatch')!;
-    expect({ web: canRestoreUnsentRun(row.run), kotlin: kotlinRestorable(row.run), server: canRestore(row.run), standing: standingOfRun(row.run).actions.includes('restore') })
+    expect({ web: legacyCanRestoreUnsentRun(row.run), kotlin: kotlinRestorable(row.run), server: canRestore(row.run), standing: standingOfRun(row.run).actions.includes('restore') })
       .toEqual({ web: true, kotlin: true, server: false, standing: true });
   });
 
@@ -146,6 +134,6 @@ describe('run standing against what clients work out today', () => {
   });
 
   it('marks a run that was a steer first, as web does', () => {
-    for (const row of rows) expect(standingOfRun(row.run).sentOn === true, row.name).toBe(steerFellBack(row.run));
+    for (const row of rows) expect(standingOfRun(row.run).sentOn === true, row.name).toBe(legacySteerFellBack(row.run));
   });
 });

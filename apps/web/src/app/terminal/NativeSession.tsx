@@ -78,7 +78,7 @@ import { useNativeQueueDock, type RestoreDraft } from './useNativeQueue';
 import { useNativeSendCommands } from './useNativeSendCommands';
 import { useNativeLifecycle, useTurnAction } from './useNativeSessionActions';
 import { useTerminalDrawer } from './useTerminalDrawer';
-
+import { holdsUnconfirmed, isInFlight, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
 export { commandNeedsTerminal } from './useNativeSendCommands';
 
 const TerminalView = lazy(() => import('./TerminalView').then((module) => ({ default: module.TerminalView })));
@@ -275,7 +275,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const requiredSettings = knownRequiredAction?.target === 'settings' || knownRequiredAction?.target === 'provider';
   const providerFailureOwnedByAction = requiredSettings && native.connected && connectionState === 'failed';
   const requiredActionDiagnostic = providerFailureOwnedByAction ? native.status.connection?.message : undefined;
-  const nativeRunInProgress = native.runs.some((run) => Boolean(run.native) && (run.state === 'queued' || run.state === 'running'));
+  const nativeRunInProgress = native.runs.some((run) => runOccupying(run));
   const effective = native.control ?? native.status;
   const { approval, requestedApproval, mode, switchingConfig, switchingModel, configRelaunching, changeApproval, changeMode, handleSwitchingModel } = useNativeConfigSwitch({
     session, reportedApproval: native.connected && (!effective.connection || effective.connection.state === 'connected') ? effective.approval : undefined, defaultApproval: backendCapabilities?.defaultPermission ?? backendCapabilities?.permissions[0]?.id, nativeRunInProgress, sending: native.sending, interaction, phase, onSessionChanged, onError,
@@ -408,7 +408,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     const run = native.runs.find(candidate => candidate.id === runId);
     if (!run) return;
     const result = await native.checkNativeRun(run);
-    if (result && !result.canContinue && !result.run.native?.queueReleasedAt && result.run.native?.delivery === 'uncertain') {
+    if (result && !result.canContinue && holdsUnconfirmed(result.run)) {
       toast.info(working ? t`上一条消息仍在运行` : t`暂时无法继续，可查看终端或强制结束`);
     }
   }, [native.runs, native.checkNativeRun, working, t]);
@@ -428,8 +428,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     waitingOnTerminal: knownRequiredAction?.reason === 'terminal',
     onOpenTerminal: supportsTerminal && terminalLive && !drawer ? openTerminal : undefined, terminalToken: terminal && `${terminal.id}:${terminal.epoch}`,
   });
-  const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (run.native?.delivery === 'queued' && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
-  const acceptedRunPreparing = native.runs.some((run) => ['queued', 'running'].includes(run.state) && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''));
+  const runActionPending = useCallback((run: Run) => archived || native.sending || native.interrupting || (runStatusIn(run, 'queued') && native.hasUnknownSubmission) || native.runActionIds.has(run.id), [archived, native.sending, native.interrupting, native.hasUnknownSubmission, native.runActionIds]);
+  const acceptedRunPreparing = native.runs.some((run) => isInFlight(run));
   const starting = reopening || (!silentConfigBoot && phase === 'starting') || (!connectionNotice && phase === 'offline' && (session.state === 'starting' || acceptedRunPreparing));
   const [queueOverride, setQueueOverride] = useState('');
   const runningTargetKey = `${session.id}:${native.status.activeTurn?.turnId ?? ''}`;

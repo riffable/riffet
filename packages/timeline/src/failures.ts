@@ -1,14 +1,14 @@
 import type { Run } from '../../contracts/src/index.js';
-import { hasNativeInputReceipt } from './model.js';
+import { runStatus } from './standing.js';
 import { isRecord, str } from './values.js';
 
 /** A confirmed input keeps its delivery success even when its task's later outcome is missing. */
 export function nativeTaskOutcome(run: Run): 'unknown' | 'failed' | undefined {
-  const native = run.native;
-  if (!native) return undefined;
-  const received = hasNativeInputReceipt(run);
-  if (native.stage === 'turn_outcome_unknown' || received && (native.delivery === 'uncertain' || native.stage === 'acknowledged')) return 'unknown';
-  return received && native.delivery === 'failed' ? 'failed' : undefined;
+  switch (runStatus(run)) {
+    case 'outcome_unknown': return 'unknown';
+    case 'task_failed': return 'failed';
+    default: return undefined;
+  }
 }
 
 const SUMMARY_LENGTH = 180;

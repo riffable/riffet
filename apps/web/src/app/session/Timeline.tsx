@@ -21,6 +21,7 @@ import { useAnswerShare } from '../marks/ShareImage';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { MessageWithMentions, unwrittenMentions } from './agentMentions';
 import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase, type NativeDeliveryStatus } from './delivery';
+import { canContinueFrom, hasDeliveryError, isInFlight, isSteerRun, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { FailureDetails } from './FailureDetails';
 import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
 import { Markdown } from './Markdown';
@@ -221,7 +222,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const resources = useTranscriptResources();
   const taskOutcome = run ? nativeTaskOutcome(run) : undefined;
   const status = run ? nativeDeliveryStatus(run, stopShown, hasTurnOutput) : '';
-  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && run?.native?.intent !== 'steer' && ['queued', 'preparing', 'dispatching', 'input_sent'].includes(run?.native?.delivery ?? '');
+  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && !isSteerRun(run) && isInFlight(run);
   const delivery = !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(status) : '';
   const rest = useRestReveal();
   // A message that is nothing but a quote stays as it was written: there would be no bubble to hang the chip from.
@@ -233,13 +234,13 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const [errorOpen, setErrorOpen] = useRemembered(`delivery-error:${run?.id ?? ''}`, false);
   // While it is on its way the status says enough; the time returns once it has arrived or settled.
   const sending = Boolean(delivery && run && ['submitting', 'queued', 'starting', 'sent'].includes(sendPhase(run) ?? '')
-    && !(status === 'steer_fallback' && run.native?.delivery === 'observed'));
+    && !(status === 'steer_fallback' && runStatusIn(run, 'received', 'running', 'completed')));
   const recovery = run ? nativeRecoveries?.[run.id] : undefined;
   const diagnostic = run?.native?.diagnostic;
-  const deliveryError = !failureShown && run?.native && (run.native.delivery === 'failed' || run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown') ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
-  const needsCheck = run?.native && (run.native.delivery === 'uncertain' || run.native.stage === 'turn_outcome_unknown' || run.native.stage === 'acknowledged' || run.native.stage === 'stop_unconfirmed');
+  const deliveryError = !failureShown && run && hasDeliveryError(run) ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
+  const needsCheck = runAllows(run, 'check');
   const openTerminal = needsCheck && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
-  const continueAction = run && recovery?.canContinue && !run.native?.queueReleasedAt && onContinueNativeRun
+  const continueAction = run && recovery && canContinueFrom(recovery.canContinue, run) && onContinueNativeRun
     ? <button type="button" disabled={runActionPending} onClick={() => onContinueNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}>{recovery.queuedRunIds.length ? <Trans>继续发送 {recovery.queuedRunIds.length} 条消息</Trans> : <Trans>继续对话</Trans>}</button>
     : null;
   const peerSender = sender && sender.kind !== 'owner' ? sender : undefined;
@@ -291,13 +292,13 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           )}
           {branch && <span className="font-mono text-fg-4">{branch}</span>}
           {!peerSender && from && <span className="inline-flex items-center gap-1"><IconBot aria-hidden className="size-3" />{from === 'coordinator' ? <Trans>主对话</Trans> : <Trans>另一个 Agent</Trans>}</span>}
-          {run?.native?.intent === 'steer' && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
+          {isSteerRun(run) && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
           {delivery && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
           {!taskOutcome && openTerminal}
-          {run?.native?.delivery === 'uncertain' && run.native.stage === 'http_unknown' && onRetryNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRetryNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>重试发送</Trans></button>}
+          {run && runAllows(run, 'retry') && onRetryNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRetryNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>重试发送</Trans></button>}
           {!taskOutcome && needsCheck && run && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {!taskOutcome && continueAction}
-          {(run?.native?.delivery === 'queued' || run?.native?.delivery === 'preparing') && run.native.stage !== 'http_pending' && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
+          {run && runAllows(run, 'cancel') && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
           {run && canRestoreUnsentRun(run) && onRestoreNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRestoreNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>恢复到输入框</Trans></button>}
           {metaSlot}
           {time && !sending && <time dateTime={time} className="shrink-0 tabular-nums">{formatDateTime(time)}</time>}

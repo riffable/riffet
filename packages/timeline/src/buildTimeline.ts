@@ -1,5 +1,6 @@
 import { samePromptText, type NativeJob, type NativeWorkbenchEvent, type ReasoningChannel, type Run, type TaskNotificationResult, type TaskNotificationStatus, type UserAttachment, type WorkbenchEvent } from '../../contracts/src/index.js';
 import { chunkText, messageAttachments, nativeSourceIds, timelineItemTime, type TimelineItem } from './model.js';
+import { hasEchoId, hasReceivedInput, holdsUnconfirmed, isDispatched, isInFlight, isSteerRun, runStatusIn } from './standing.js';
 import { activityOf, messagePhase, type ProjectedEvent } from './projectEvents.js';
 import { isRecord, records, str, taskReportDetail } from './values.js';
 import { describeFailure } from './failures.js';
@@ -59,9 +60,10 @@ function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: Tim
   let matchedNewTopic = false;
   for (const run of runs) {
     const native = run.native;
-    if (!native || native.intent === 'steer' || native.nativeMessageId || echoed.has(run.id)) continue;
+    if (!native || isSteerRun(run) || native.nativeMessageId || echoed.has(run.id)) continue;
     const chat = runChatId(native);
-    if (native.delivery === 'queued' || native.delivery === 'preparing') continue;
+    // Only an input that was written can have an echo.
+    if (!isDispatched(run)) continue;
     const newTopic = native.backendId === 'claude' && native.slashCommand === true
       && native.renderedText?.trim() === '/clear' && run.prompt.trim() === '/new';
     if (newTopic) {
@@ -205,7 +207,7 @@ const conversationTypes = new Set(['native_input_receipt', 'user_message_chunk',
 /** Codex and TRAE CLI id a receipt `<chat>:<turn>:user` and the turn's output under the same `<chat>:<turn>:`. */
 function receiptTurnPrefix(run: Run): string | undefined {
   const native = run.native;
-  if (!native || native.delivery === 'queued' || native.delivery === 'preparing') return undefined;
+  if (!native || !isDispatched(run)) return undefined;
   const chat = runChatId(native);
   const id = native.nativeMessageId;
   if (!chat || !id?.startsWith(`${chat}:`) || !id.endsWith(':user')) return undefined;
@@ -235,8 +237,8 @@ function receiptLocator(rows: TimelineItem[], runs: Run[], nativeChatId: string 
   let byPrefix: Map<string, TimelineItem> | undefined;
   return (run) => {
     const native = run.native;
-    if (!native || native.delivery === 'queued' || native.delivery === 'preparing') return undefined;
-    if (!native.nativeMessageId?.trim() && native.delivery !== 'observed') return undefined;
+    if (!native || !isDispatched(run)) return undefined;
+    if (!hasEchoId(run) && !hasReceivedInput(run)) return undefined;
     const chat = runChatId(native);
     if (nativeChatId && chat && chat !== nativeChatId) return undefined;
     if (!byRun) {
@@ -287,8 +289,8 @@ function compactedTurn(events: ProjectedEvent[], context: TimelineContext, pass:
   const compactedRun = nativeChatId && firstConversationEvent && !firstConversationEvent.runId
     && !events.some((event) => event.type === 'user_message_chunk')
     && !runs.some((run) => locate(run))
-    ? runs.findLast((run) => run.native?.intent !== 'steer' && ['running', 'completed'].includes(run.state) && run.native?.delivery === 'observed'
-      && run.native.nativeMessageId && runChatId(run.native) === nativeChatId)
+    ? runs.findLast((run) => !isSteerRun(run) && runStatusIn(run, 'running', 'completed') && hasReceivedInput(run)
+      && run.native!.nativeMessageId && runChatId(run.native!) === nativeChatId)
     : undefined;
   if (!compactedRun || !firstConversationEvent) return undefined;
   const event = {
@@ -326,7 +328,7 @@ function eventRow(event: ProjectedEvent, index: number, context: TimelineContext
       // must retain distinct identity. An unconfirmed submission has no id to pair on, so the
       // receipt falls back to `unconfirmedNativeRun` above, which keeps it a single message.
       const commandRun = runs.find(run => run.native && run.commandId === event.data.commandId
-        && (run.native.intent !== 'steer' || run.native.nativeTurnId === (event as Partial<NativeWorkbenchEvent>).nativeTurnId));
+        && (!isSteerRun(run) || run.native.nativeTurnId === (event as Partial<NativeWorkbenchEvent>).nativeTurnId));
       // One native Run represents a single user submission. Once a `user_message_chunk` has already
       // claimed it (including in a frozen turn), any later `user_message_chunk` carrying a reused
       // CLI request alias (such as a Cursor `turnSteer` reusing the turn's `requestId`) is a distinct
@@ -537,8 +539,7 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
       // A pre-dispatch cancellation has no user-visible CLI message to reconcile. Keep a real
       // echoed message above, and keep in-flight stops (state='interrupted') visible as well.
       if (run.state === 'cancelled') continue;
-      const activeDelivery = !run.native.queueReleasedAt
-        && ['queued', 'preparing', 'dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery);
+      const activeDelivery = isInFlight(run) || holdsUnconfirmed(run);
       // Earlier confirmed turns were removed by compaction as well. Their receipts are not
       // fresh prompts and must not be appended after the restored latest turn's answer.
       if (compacted && !activeDelivery && run.native.nativeMessageId) continue;
@@ -571,8 +572,7 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
     // it was sent, not when it was typed: a message queued behind a turn would otherwise be filed
     // above that turn's whole answer until the store echoes it.
     const native = run.native;
-    const received = Boolean(native && native.delivery !== 'queued' && native.delivery !== 'preparing'
-      && (native.nativeMessageId || native.delivery === 'observed'));
+    const received = Boolean(native) && hasReceivedInput(run);
     const pending = !received && (run.state === 'queued' || run.state === 'running');
     // A `/compact` the CLI writes no row for until the compaction ends: the compaction it started is
     // already in the transcript (its hook), and is the only output the command has. The command goes before it.
@@ -581,12 +581,12 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
     else if (entry !== undefined) {
       // Where it was sent, in the log's own order: no clock of the CLI's is compared with ours.
       // A steer joins the turn it was sent into, so only it is filed among that turn's own rows.
-      items.splice(journalIndex(items, entry, recordedAt, native?.intent === 'steer' ? undefined : turnStarts), 0, resolved);
+      items.splice(journalIndex(items, entry, recordedAt, isSteerRun(run) ? undefined : turnStarts), 0, resolved);
       recordedAt.set(resolved, entry);
     }
     else if (compaction) items.splice(items.indexOf(compaction), 0, resolved);
-    else if (pending && native?.intent !== 'steer') items.push(resolved);
-    else if (pending && native?.intent === 'steer' && (native.delivery === 'queued' || native.delivery === 'preparing')) {
+    else if (pending && !isSteerRun(run)) items.push(resolved);
+    else if (pending && isSteerRun(run) && !isDispatched(run) && native) {
       const end = targetTurnEndIndex(items, native);
       items.splice(end >= 0 ? end + 1 : chronologicalIndex(items, Date.parse(run.createdAt)), 0, resolved);
     }
@@ -759,8 +759,8 @@ function logPlace(item: TimelineItem, recordedAt: Map<TimelineItem, number>, tur
   const recorded = recordedAt.get(item);
   if (recorded !== undefined) return recorded;
   if (item.event.sequence === Number.MAX_SAFE_INTEGER) {
-    const delivery = item.kind === 'user' ? item.run?.native?.delivery : undefined;
-    return delivery === 'queued' || delivery === 'preparing' ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+    const userRun = item.kind === 'user' ? item.run : undefined;
+    return userRun?.native && !isDispatched(userRun) ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
   }
   // A manual compaction is its own command, never late output of an earlier turn (even in older logs
   // recorded before activities stopped inheriting an already-ended turn).

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { OutputRate, Run, RunMetrics } from '@contracts';
+import type { OutputRate, Run, RunMetrics, RunStatus } from '@contracts';
 import { IconFilePenLine, IconFileText, IconGitBranch, IconSearch, IconSquareTerminal } from '@/components/icons';
 import { Kbd, Spinner } from '@/components/ui/controls';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ import { AttachmentChip, ComposerCard, CustomPermissionMenu, ModelPill, SplitPer
 import { DictationBar } from '@/app/session/DictationBar';
 import { HoldBubble, HoldToTalkBar } from '@/app/session/HoldToTalk';
 import type { DictationView } from '@/app/session/useDictation';
+import { standingAt } from '@/app/session/standingSamples';
 import { Dim, Legend, Line, Mark } from './wire';
 
 /** The reading column's text measure: the cap less the padding at 768 and up (`md:px-12` on both sides). */
@@ -194,21 +195,22 @@ const ISO = '2026-11-14T09:41:00';
 function SteerDelivery() {
   const { t } = useLingui();
   const prompt = t`把设置页的焦点顺序修一下`;
-  const sample = (id: string, native: Partial<NonNullable<Run['native']>>, state: Run['state'] = 'queued'): Run => ({
+  const sample = (id: string, status: RunStatus, native: Partial<NonNullable<Run['native']>>, state: Run['state'] = 'queued', fellBack = false): Run => ({
     id, sessionId: 'design', commandId: id, prompt, state, createdAt: ISO, updatedAt: ISO,
     native: {
       input: { text: prompt, attachmentIds: [], context: [] }, config: { mode: 'agent' },
-      fingerprint: 'design', delivery: 'preparing', intent: 'steer', attempt: 1, configRevision: 0, ...native,
+      fingerprint: 'design', delivery: 'preparing', intent: 'steer', attempt: 1, configRevision: 0, ...native, // older fields: removed with the contract fields
+      standing: standingAt(status, fellBack ? 'message' : 'steer', fellBack ? { sentOn: true } : {}),
     },
   });
-  const fallback = sample('steer-fallback', { intent: undefined, delivery: 'queued', stage: 'steer_fallback' });
+  const fallback = sample('steer-fallback', 'queued', { intent: undefined, delivery: 'queued', stage: 'steer_fallback' }, 'queued', true);
   const messages = [
-    sample('steer-preparing', { stage: 'steer_preparing' }),
-    sample('steer-boundary', { stage: 'steer_waiting_boundary' }),
-    sample('steer-confirmation', { delivery: 'input_sent', stage: 'steer_confirmation', timings: { providerAcceptedAt: 1 } }),
-    sample('steer-observed', { delivery: 'observed', nativeMessageId: 'receipt' }, 'running'),
-    sample('steer-rejected', { delivery: 'failed', stage: 'steer_rejected' }, 'failed'),
-    sample('steer-fallback-sent', { intent: undefined, delivery: 'observed', timings: { fallbackAt: 1 } }, 'running'),
+    sample('steer-preparing', 'sending', { stage: 'steer_preparing' }),
+    sample('steer-boundary', 'waiting_boundary', { stage: 'steer_waiting_boundary' }),
+    sample('steer-confirmation', 'awaiting_receipt', { delivery: 'input_sent', stage: 'steer_confirmation', timings: { providerAcceptedAt: 1 } }),
+    sample('steer-observed', 'received', { delivery: 'observed', nativeMessageId: 'receipt' }, 'running'),
+    sample('steer-rejected', 'send_failed', { delivery: 'failed', stage: 'steer_rejected' }, 'failed'),
+    sample('steer-fallback-sent', 'running', { intent: undefined, delivery: 'observed', timings: { fallbackAt: 1 } }, 'running', true),
   ];
   return (
     <Specimen name={t`补充到当前任务`} prop="UserMessage · QueueDock">
@@ -226,7 +228,8 @@ function Messages() {
     id: 'resume-example', sessionId: 'design', commandId: 'resume-example',
     prompt: t`把设置页的焦点顺序修一下`, state: 'queued', createdAt: ISO, updatedAt: ISO,
     native: { input: { text: '', attachmentIds: [], context: [] }, config: { mode: 'agent' },
-      fingerprint: 'design', delivery: 'preparing', stage: 'resuming', attempt: 1, configRevision: 0 },
+      fingerprint: 'design', delivery: 'preparing', stage: 'resuming', attempt: 1, configRevision: 0, // older fields: removed with the contract fields
+      standing: standingAt('resuming') },
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">

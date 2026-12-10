@@ -19,6 +19,7 @@ import { NativeJobStore, SubagentStore } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
 import type { EarlierLoad } from './useEarlierHistory';
+import { holdsUnconfirmed, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 interface Options {
   onSessionChanged: (session: Session) => void;
@@ -569,7 +570,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     seed: inlineRun,
   }), [handoff, inlineRun, runs, synced.rows, synced.hasBefore, synced.hasAfter, synced.generation, synced.resumable]);
   const httpPendingKey = useMemo(() => runs
-    .filter((run) => run.native?.stage === 'http_pending' && isLocalCopy(run))
+    .filter((run) => runStatusIn(run, 'submitting') && isLocalCopy(run))
     .map((run) => run.commandId)
     .join(','), [runs]);
   const rows = useMemo(() => withLocalOutbox(synced.rows, outboxRuns), [synced.rows, outboxRuns]);
@@ -614,13 +615,13 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     return settleLocalCopies(store, tracking);
   }, [httpPendingKey, store, tracking]);
 
-  const hasUnknownSubmission = runs.some((run) => run.native?.delivery === 'uncertain' && run.native.stage === 'http_unknown');
+  const hasUnknownSubmission = runs.some((run) => runAllows(run, 'retry'));
   // The server says whether an unconfirmed delivery still holds the conversation (a steer whose turn is over does not); an older server leaves it to the runs.
   const queue = state.status.queue;
   const controlHeld = synced.control?.held;
   const hasUncertainSubmission = hasUnknownSubmission || (synced.control
     ? controlHeld?.reason === 'unconfirmed'
-    : queue ? queue.held?.reason === 'unconfirmed' : runs.some((run) => run.native?.delivery === 'uncertain' && !run.native.queueReleasedAt));
+    : queue ? queue.held?.reason === 'unconfirmed' : runs.some(holdsUnconfirmed));
   const retryConnection = useCallback(() => engine.current?.retry(), []);
   const loadOlder = useCallback((): Promise<EarlierLoad> => engine.current?.pageUp() ?? Promise.resolve('none'), []);
   const loadLater = useCallback((): Promise<EarlierLoad> => engine.current?.pageDown() ?? Promise.resolve('none'), []);

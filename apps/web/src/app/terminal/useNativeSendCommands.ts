@@ -7,6 +7,7 @@ import { errorMessage } from '@/lib/utils';
 import type { SlashCommand } from '../session/model';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { useSessionSync } from '../session/useSessionSync';
+import { isSteerRun, runFailed } from '../../../../../packages/timeline/src/standing';
 
 type NativeSync = ReturnType<typeof useSessionSync>;
 
@@ -82,10 +83,10 @@ export function useNativeSendCommands({ native, submitIntent, steerUnavailable, 
   const retryableFailedRunId = useMemo(() => {
     if (retryBlocked) return undefined;
     const latestRun = [...native.runs]
-      .filter((run) => run.native && run.native.intent !== 'steer')
+      .filter((run) => run.native && !isSteerRun(run))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .at(-1);
-    return latestRun?.state === 'failed' && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
+    return latestRun && runFailed(latestRun) && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
   }, [retryBlocked, native.runs]);
   const retryFailedTurn = useCallback(async (runId: string) => {
     const run = latest.current.native.runs.find((item) => item.id === runId);

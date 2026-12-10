@@ -22,6 +22,7 @@ import { TranscriptCatchUp, TurnProcess } from './TurnProcess';
 import type { ProcessFoldTiming } from './viewPrefs';
 import { rescaledHeight } from './virtualRows';
 import { markTargetOf } from './marks';
+import { runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 const time = (value: string) => { const at = new Date(value).getTime(); return Number.isFinite(at) ? at : undefined; };
 
@@ -29,7 +30,7 @@ const time = (value: string) => { const at = new Date(value).getTime(); return N
 export function isSettledNewTopic(item: TimelineItem): boolean {
   if (item.kind !== 'user' || item.text.trim() !== '/new' || item.attachments.length || item.references?.length) return false;
   if (!item.run) return true;
-  return item.run.state === 'completed' && !item.run.error;
+  return (item.run.native ? runStatusIn(item.run, 'completed') : item.run.state === 'completed') && !item.run.error;
 }
 
 /**

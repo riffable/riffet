@@ -1,4 +1,5 @@
 import type { ModelInfo, NativeContext, Run } from '@contracts';
+import { runAllows } from '../../../../../packages/timeline/src/standing';
 
 /*
  * The session view's shared vocabulary: the row and picker types every surface agrees on, and the
@@ -38,9 +39,5 @@ export interface ContextUsage extends Omit<NativeContext, 'breakdown'> {
 
 /** Only an explicit pre-delivery rejection can become a new sendable draft. */
 export function canRestoreUnsentRun(run: Run | undefined): boolean {
-  const native = run?.native;
-  return run?.state === 'failed' && native?.delivery === 'failed'
-    && (native.stage === 'steer_rejected' || native.stage === 'outbox_failure'
-      || native.stage === 'prepare' && native.timings?.dispatchAt === undefined)
-    && !native.nativeMessageId && native.timings?.observedAt === undefined && native.timings?.providerAcceptedAt === undefined;
+  return runAllows(run, 'restore');
 }

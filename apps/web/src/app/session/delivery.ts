@@ -1,42 +1,36 @@
 import type { NativeQueue, Run, SessionControlSnapshot } from '@contracts';
-import { hasNativeInputReceipt } from '../../../../../packages/timeline/src/model';
+import { isSteerRun, runAllows, runOccupying, runStanding, runStatusIn } from '../../../../../packages/timeline/src/standing';
 export { nativeTaskOutcome } from '../../../../../packages/timeline/src/failures';
 
 export type NativeDeliveryStatus = '' | 'sending' | 'waiting_boundary' | 'awaiting_receipt' | 'steer_fallback' | 'resuming' | 'outcome_unknown' | 'unconfirmed' | 'task_failed' | 'send_failed' | 'stopped' | 'cancelled';
 
+/** A steer the server could not hand to its turn goes on as a message. */
 export function steerFellBack(run: Run): boolean {
-  const native = run.native;
-  return Boolean(native && native.intent !== 'steer' && (native.stage === 'steer_fallback' || native.timings?.fallbackAt !== undefined));
+  const standing = runStanding(run);
+  return standing?.kind === 'message' && standing.sentOn === true;
 }
 
 /**
- * What a prompt says about its delivery. A turn stopped after the prompt arrived is the turn's
- * outcome, not the prompt's: `stopShown` false leaves `stopped` to the row that ends the turn.
+ * What a prompt says about its delivery, in the words the interface has labels for. A turn stopped after the
+ * prompt arrived is the turn's outcome, not the prompt's: `stopShown` false leaves `stopped` to the row that ends
+ * the turn. Output of the turn already seen (`hasTurnOutput`) means a message is past sending, whatever the status says.
  */
 export function nativeDeliveryStatus(run: Run, stopShown = true, hasTurnOutput = false): NativeDeliveryStatus {
-  if (!run.native) return '';
-  const native = run.native;
-  const isSteer = native.intent === 'steer';
-  const received = (!isSteer && (hasTurnOutput || run.state === 'running')) || hasNativeInputReceipt(run);
-  if (native.stage === 'stop_unconfirmed') return received ? 'outcome_unknown' : 'unconfirmed';
-  if (steerFellBack(run) && !['uncertain', 'failed', 'cancelled'].includes(native.delivery)) return 'steer_fallback';
-  switch (native.delivery) {
-    case 'queued': return received ? '' : 'sending';
-    case 'preparing':
-      if (received) return '';
-      if (isSteer && native.stage === 'steer_waiting_boundary') return 'waiting_boundary';
-      return native.stage === 'resuming' ? 'resuming' : 'sending';
-    case 'dispatching': return received ? '' : 'sending';
-    case 'input_sent':
-      // RPC acceptance can precede the native echo. Keep the receipt wait on the prompt.
-      if (isSteer && native.stage === 'steer_confirmation') {
-        return native.nativeMessageId || native.timings?.observedAt !== undefined ? '' : 'awaiting_receipt';
-      }
-      return received || run.state === 'completed' ? '' : 'sending';
-    case 'observed': return '';
-    case 'uncertain': return received ? 'outcome_unknown' : 'unconfirmed';
-    case 'failed': return received ? 'task_failed' : 'send_failed';
-    case 'cancelled': return native.stage === 'acknowledged' ? received ? 'outcome_unknown' : 'unconfirmed' : native.stage === 'turn_outcome_unknown' ? 'outcome_unknown' : native.nativeMessageId || run.state === 'interrupted' ? stopShown ? 'stopped' : '' : 'cancelled';
+  const standing = runStanding(run);
+  if (!standing) return '';
+  const { status, sentOn } = standing;
+  const received = hasTurnOutput && standing.kind === 'message';
+  switch (status) {
+    case 'submitting': case 'queued': case 'sending': return sentOn ? 'steer_fallback' : received ? '' : 'sending';
+    case 'resuming': return sentOn ? 'steer_fallback' : received ? '' : status;
+    case 'waiting_boundary': return sentOn ? 'steer_fallback' : status;
+    // Written, echo not seen: a message shows it the same as still being written; only a steer keeps its own label.
+    case 'awaiting_receipt': return sentOn ? 'steer_fallback' : standing.kind === 'steer' ? status : received ? '' : 'sending';
+    case 'received': case 'running': case 'completed': return sentOn ? 'steer_fallback' : '';
+    case 'unconfirmed': return received ? 'outcome_unknown' : status;
+    case 'send_failed': return received ? 'task_failed' : status;
+    case 'outcome_unknown': case 'task_failed': case 'cancelled': return status;
+    case 'stopped': return stopShown ? status : '';
   }
 }
 
@@ -48,19 +42,22 @@ export function nativeDeliveryStatus(run: Run, stopShown = true, hasTurnOutput =
  *   submitting ─▶ queued ─▶ starting ─▶ sent
  *        └───────────┴──────────┴──────▶ uncertain · failed · cancelled
  *
- * `submitting` is this tab's own copy before the server answered (`http_pending`); `starting` is
+ * `submitting` is this tab's own copy before the server answered; `starting` is
  * the server preparing and dispatching it; `sent` is the CLI having it.
  */
 export type SendPhase = 'submitting' | 'queued' | 'starting' | 'sent' | 'uncertain' | 'failed' | 'cancelled';
 
 export function sendPhase(run: Run): SendPhase | undefined {
-  const native = run.native;
-  if (!native) return undefined;
-  switch (native.delivery) {
-    case 'queued': return native.stage === 'http_pending' ? 'submitting' : 'queued';
-    case 'preparing': case 'dispatching': return 'starting';
-    case 'input_sent': case 'observed': return 'sent';
-    default: return native.delivery;
+  const standing = runStanding(run);
+  if (!standing) return undefined;
+  switch (standing.status) {
+    case 'submitting': return 'submitting';
+    case 'queued': return 'queued';
+    case 'sending': case 'resuming': case 'waiting_boundary': return 'starting';
+    case 'awaiting_receipt': case 'received': case 'running': case 'completed': return 'sent';
+    case 'unconfirmed': case 'outcome_unknown': return 'uncertain';
+    case 'task_failed': case 'send_failed': return 'failed';
+    case 'stopped': case 'cancelled': return 'cancelled';
   }
 }
 
@@ -71,7 +68,7 @@ export function sendPhase(run: Run): SendPhase | undefined {
  */
 export function inQueue(run: Run, control?: SessionControlSnapshot): boolean {
   if (control) return control.inbox.some((entry) => entry.placement === 'queued' && (entry.id === run.id || entry.commandId === run.commandId));
-  return run.native?.intent !== 'steer' && sendPhase(run) === 'queued';
+  return !isSteerRun(run) && sendPhase(run) === 'queued';
 }
 
 /**
@@ -88,12 +85,13 @@ export function inQueue(run: Run, control?: SessionControlSnapshot): boolean {
  * reason to wait) stays in the transcript, so a direct send does not pass through the dock.
  */
 export function messagePlace(run: Run, sessionWorking: boolean, next = false, queue?: NativeQueue): 'dock' | 'transcript' {
-  if (run.native?.intent === 'steer') return 'transcript';
+  if (isSteerRun(run)) return 'transcript';
   const phase = sendPhase(run);
   if (queue) {
     if (phase === 'queued') return queue.held ? 'dock' : queue.next === run.id || !queue.next && next ? 'transcript' : 'dock';
     return phase === 'submitting' && (queue.held || queue.next) ? 'dock' : 'transcript';
   }
-  if (phase === 'queued') return sessionWorking || !next || run.native?.stage ? 'dock' : 'transcript';
+  if (phase === 'queued') return sessionWorking || !next ? 'dock' : 'transcript';
   return phase === 'submitting' && sessionWorking ? 'dock' : 'transcript';
 }
+

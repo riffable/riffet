@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- A message's delivery status now reads the same on the web, Android, iPhone and Mac. A slash command the CLI refused shows as not sent rather than a failed task; a stop nobody could confirm offers Check; a message that failed before it was written can be restored on Android and iPhone too; a reply whose end was never heard is marked like an unconfirmed delivery; and a message that is only unconfirmed or was let go no longer marks its turn as stopped.
 - Stopping a reply just as the CLI re-sends the request under a new id no longer leaves the message at "outcome unconfirmed" while the reply keeps running when the stop itself does not go through. The message stays running and can be stopped again.
 - Long multi-line messages (such as prompts with multiple `@` member references) that scroll the composer without collapsing into a paste chip no longer stall as "Unable to confirm sending" in Antigravity and Claude Code.
 - A message whose reply turns out to be still running, after it was marked stopped or unconfirmed, no longer becomes "delivery unconfirmed" and holds the queue when the CLI never recorded the message itself. It follows that reply like any other running message.
