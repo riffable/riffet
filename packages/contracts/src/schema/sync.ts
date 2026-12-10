@@ -8,7 +8,7 @@
  * closed: the frames carry them, and a new strict value would fail decoding.
  */
 import { z } from 'zod/v4';
-import { AgentMentionSchema, CapturedSessionReferenceSchema, NativeRunInputSchema, RunMetricsSchema, RunSchema, RunMetricsTokenSourceSchema, StepMetricsSchema, MetricsWindowSchema, TextRefSchema } from './run.js';
+import { AgentMentionSchema, CapturedSessionReferenceSchema, NativeRunInputSchema, RunMetricsSchema, RunSchema, RunStandingSchema, RunMetricsTokenSourceSchema, StepMetricsSchema, MetricsWindowSchema, TextRefSchema } from './run.js';
 import { SessionSchema } from './session.js';
 
 /** `main`, or a subagent's lane keyed by the tool call that started it. */
@@ -383,6 +383,7 @@ export const InboxEntrySchema = z.object({
     at: z.string(),
   }).optional(),
   actions: z.array(InboxActionSchema),
+  standing: RunStandingSchema,
 });
 
 const SessionBlockageSchema = z.object({

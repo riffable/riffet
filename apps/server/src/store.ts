@@ -28,6 +28,7 @@ import * as derivedSearch from './store/derived-search.js';
 import * as maintenance from './store/maintenance.js';
 import * as runsApi from './store/runs.js';
 import type { RunEvent } from './store/run-machine.js';
+import { withStanding } from './store/run-lifecycle.js';
 import {
   ACTIVE_SESSION_STATES, clientTitleSource, deepFreeze, DELETED_PREFIX,
   fingerprint, normalizeNativeConfig, normalizedNativeSessionInput, now,
@@ -277,7 +278,8 @@ export class Store {
   private all<T>(table: string): T[] { return (this.sql(`SELECT json FROM ${table} ORDER BY rowid`).all() as { json: string }[]).map(row => JSON.parse(row.json) as T); }
   private session(json: string): IdentifiedSession { return normalizeSessionIdentity(JSON.parse(json) as Session); }
   private run(json: string): IdentifiedRun { return this.identified(JSON.parse(json) as Run); }
-  private identified(run: Run): IdentifiedRun { return normalizeRunIdentity(run, () => this.ownerBackendId(run.sessionId)); }
+  /** The one decode point for runs read from the database: `standing` is computed here, whatever was stored. */
+  private identified(run: Run): IdentifiedRun { return withStanding(normalizeRunIdentity(run, () => this.ownerBackendId(run.sessionId))); }
   private allSessions(): IdentifiedSession[] {
     this.sessionCache ??= (this.sql('SELECT json FROM sessions ORDER BY rowid').all() as { json: string }[]).map(row => {
       const session = this.session(row.json);

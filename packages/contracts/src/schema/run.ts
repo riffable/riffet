@@ -93,6 +93,84 @@ export const NativeRunConfigSchema = z.object({
   approval: z.string().optional(),
 });
 
+/*
+ * The lifecycle is a closed union on `kind` (and `role`): a client that does not know a state cannot show the run, so a
+ * new one is a contract change. The enums inside a state are open, as elsewhere in the registry. `message` is one
+ * branch here although the interface splits it by whether its ingress was written: the schema accepts the superset.
+ */
+const QueueLaneSchema = z.enum(['ordinary', 'stop_followup', 'steer_fallback']).meta({ open: true });
+const UnconfirmedCauseSchema = z.enum(['no_receipt', 'runtime_exit', 'connection_lost', 'server_restart', 'stop_unconfirmed', 'target_stopped']).meta({ open: true });
+const ReleaseProofSchema = z.enum(['user', 'later_turn', 'target_turn_ended', 'session_rotated', 'runtime_ended', 'stop_confirmed', 'turn_settled', 'legacy']).meta({ open: true });
+const AbortCauseSchema = z.enum(['withdrawn', 'replaced_by_steer', 'not_sent', 'rejected']).meta({ open: true });
+
+const InputReceiptSchema = z.object({
+  via: z.enum(['echo', 'provider', 'outcome', 'command']).meta({ open: true }),
+  at: z.number().optional(),
+  nativeMessageId: z.string().optional(),
+  late: z.literal(true).optional(),
+});
+
+export const IngressStateSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('queued'), lane: QueueLaneSchema, heldForStop: z.literal(true).optional(),
+    refused: z.object({ since: z.number(), reason: z.enum(['cli_busy', 'interaction']).meta({ open: true }) }).optional(),
+  }),
+  z.object({ kind: z.literal('preparing'), step: z.enum(['runtime', 'resuming', 'awaiting_boundary']).meta({ open: true }), lane: QueueLaneSchema.optional() }),
+  z.object({
+    kind: z.literal('fenced'), phase: z.enum(['writing', 'awaiting_echo']).meta({ open: true }),
+    fencedAt: z.number().optional(), submittedAt: z.number().optional(), providerAcceptedAt: z.number().optional(),
+  }),
+  z.object({ kind: z.literal('delivered'), receipt: InputReceiptSchema }),
+  z.object({ kind: z.literal('unconfirmed_blocking'), cause: UnconfirmedCauseSchema }),
+  z.object({ kind: z.literal('unconfirmed_released'), cause: UnconfirmedCauseSchema, releasedAt: z.string(), proof: ReleaseProofSchema }),
+  z.object({ kind: z.literal('aborted'), cause: AbortCauseSchema, restorable: z.boolean() }),
+]);
+
+const TurnBindingSchema = z.object({
+  nativeSessionId: z.string().optional(),
+  turnId: z.string(),
+  previousTurnIds: z.array(z.string()).optional(),
+  namedAt: z.number().optional(),
+});
+
+/** One branch for `settled`, though the interface splits it by `finality`: the schema accepts the superset. */
+export const TurnExecutionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), turn: TurnBindingSchema.optional(), busyAt: z.number().optional(), firstOutputAt: z.number().optional() }),
+  z.object({ kind: z.literal('unresolved'), turn: TurnBindingSchema.optional(), cause: z.enum(['stop_unconfirmed', 'runtime_lost']).meta({ open: true }) }),
+  z.object({
+    kind: z.literal('settled'),
+    finality: z.enum(['authoritative', 'inferred']).meta({ open: true }),
+    turn: TurnBindingSchema.optional(), at: z.number().optional(), error: z.string().optional(),
+    by: z.enum(['provider', 'user_stop', 'user_ack', 'idle', 'superseded', 'continued', 'runtime_exit', 'dropped', 'released']).meta({ open: true }),
+    outcome: z.enum(['completed', 'failed', 'cancelled', 'stopped', 'unknown']).meta({ open: true }),
+  }),
+]);
+
+const SteerTargetSchema = z.object({
+  nativeSessionId: z.string(), turnId: z.string(), ownerRunId: z.string().optional(), open: z.literal(true).optional(),
+});
+
+export const RunLifecycleSchema = z.discriminatedUnion('role', [
+  z.object({ role: z.literal('message'), sentOn: z.literal(true).optional(), ingress: IngressStateSchema, execution: TurnExecutionSchema.optional() }),
+  z.object({
+    role: z.literal('steer'), ingress: IngressStateSchema, target: SteerTargetSchema,
+    releaseProofRequired: z.literal(true).optional(), sourceRunId: z.string().optional(),
+  }),
+]);
+
+export const RunStatusSchema = z.enum([
+  'submitting', 'queued', 'sending', 'resuming', 'waiting_boundary', 'awaiting_receipt', 'received', 'running', 'completed',
+  'unconfirmed', 'outcome_unknown', 'task_failed', 'send_failed', 'stopped', 'cancelled',
+]).meta({ open: true });
+export const RunActionSchema = z.enum(['check', 'restore', 'cancel', 'retry']).meta({ open: true });
+export const RunStandingSchema = z.object({
+  status: RunStatusSchema,
+  kind: z.enum(['message', 'steer']).meta({ open: true }),
+  sentOn: z.literal(true).optional(),
+  occupying: z.boolean(),
+  actions: z.array(RunActionSchema),
+});
+
 export const NativeRunDetailsSchema = z.object({
   checkpointAttempted: z.boolean().optional(),
   input: NativeRunInputSchema,
@@ -126,6 +204,8 @@ export const NativeRunDetailsSchema = z.object({
   slashCommand: z.boolean().optional(),
   configRevision: z.number(),
   metrics: RunMetricsSchema.optional(),
+  lifecycle: RunLifecycleSchema.optional(),
+  standing: RunStandingSchema.optional(),
 });
 
 export const RunSchema = z.object({

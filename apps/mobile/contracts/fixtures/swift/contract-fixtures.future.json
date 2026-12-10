@@ -4717,6 +4717,47 @@
         "steps": 1,
         "futureField": 4
       },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
+        "futureField": 4
+      },
       "futureField": 4
     },
     "createdAt": "text",
@@ -4852,6 +4893,47 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1,
+        "futureField": 4
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
         "futureField": 4
       },
       "futureField": 4
@@ -4991,6 +5073,47 @@
         "steps": 1,
         "futureField": 4
       },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
+        "futureField": 4
+      },
       "futureField": 4
     },
     "createdAt": "text",
@@ -5126,6 +5249,47 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1,
+        "futureField": 4
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
         "futureField": 4
       },
       "futureField": 4
@@ -5265,6 +5429,47 @@
         "steps": 1,
         "futureField": 4
       },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
+        "futureField": 4
+      },
       "futureField": 4
     },
     "createdAt": "text",
@@ -5400,6 +5605,47 @@
         "tokens": "provider",
         "window": "stream",
         "steps": 1,
+        "futureField": 4
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "ordinary",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "cli_busy",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1,
+            "futureField": 4
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1,
+          "futureField": 4
+        },
+        "futureField": 4
+      },
+      "standing": {
+        "status": "submitting",
+        "kind": "message",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "check"
+        ],
         "futureField": 4
       },
       "futureField": 4
@@ -5544,6 +5790,47 @@
           "tokens": "provider",
           "window": "stream",
           "steps": 1,
+          "futureField": 4
+        },
+        "lifecycle": {
+          "role": "message",
+          "sentOn": true,
+          "ingress": {
+            "kind": "queued",
+            "lane": "ordinary",
+            "heldForStop": true,
+            "refused": {
+              "since": 1,
+              "reason": "cli_busy",
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "execution": {
+            "kind": "running",
+            "turn": {
+              "nativeSessionId": "text",
+              "turnId": "text",
+              "previousTurnIds": [
+                "text"
+              ],
+              "namedAt": 1,
+              "futureField": 4
+            },
+            "busyAt": 1,
+            "firstOutputAt": 1,
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "standing": {
+          "status": "submitting",
+          "kind": "message",
+          "sentOn": true,
+          "occupying": true,
+          "actions": [
+            "check"
+          ],
           "futureField": 4
         },
         "futureField": 4
@@ -6063,6 +6350,47 @@
             "steps": 1,
             "futureField": 4
           },
+          "lifecycle": {
+            "role": "message",
+            "sentOn": true,
+            "ingress": {
+              "kind": "queued",
+              "lane": "ordinary",
+              "heldForStop": true,
+              "refused": {
+                "since": 1,
+                "reason": "cli_busy",
+                "futureField": 4
+              },
+              "futureField": 4
+            },
+            "execution": {
+              "kind": "running",
+              "turn": {
+                "nativeSessionId": "text",
+                "turnId": "text",
+                "previousTurnIds": [
+                  "text"
+                ],
+                "namedAt": 1,
+                "futureField": 4
+              },
+              "busyAt": 1,
+              "firstOutputAt": 1,
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ],
+            "futureField": 4
+          },
           "futureField": 4
         },
         "createdAt": "text",
@@ -6300,6 +6628,16 @@
           "actions": [
             "send_now"
           ],
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ],
+            "futureField": 4
+          },
           "futureField": 4
         }
       ],
@@ -7027,6 +7365,47 @@
             "steps": 1,
             "futureField": 4
           },
+          "lifecycle": {
+            "role": "message",
+            "sentOn": true,
+            "ingress": {
+              "kind": "queued",
+              "lane": "ordinary",
+              "heldForStop": true,
+              "refused": {
+                "since": 1,
+                "reason": "cli_busy",
+                "futureField": 4
+              },
+              "futureField": 4
+            },
+            "execution": {
+              "kind": "running",
+              "turn": {
+                "nativeSessionId": "text",
+                "turnId": "text",
+                "previousTurnIds": [
+                  "text"
+                ],
+                "namedAt": 1,
+                "futureField": 4
+              },
+              "busyAt": 1,
+              "firstOutputAt": 1,
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ],
+            "futureField": 4
+          },
           "futureField": 4
         },
         "createdAt": "text",
@@ -7167,6 +7546,47 @@
           "tokens": "provider",
           "window": "stream",
           "steps": 1,
+          "futureField": 4
+        },
+        "lifecycle": {
+          "role": "message",
+          "sentOn": true,
+          "ingress": {
+            "kind": "queued",
+            "lane": "ordinary",
+            "heldForStop": true,
+            "refused": {
+              "since": 1,
+              "reason": "cli_busy",
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "execution": {
+            "kind": "running",
+            "turn": {
+              "nativeSessionId": "text",
+              "turnId": "text",
+              "previousTurnIds": [
+                "text"
+              ],
+              "namedAt": 1,
+              "futureField": 4
+            },
+            "busyAt": 1,
+            "firstOutputAt": 1,
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "standing": {
+          "status": "submitting",
+          "kind": "message",
+          "sentOn": true,
+          "occupying": true,
+          "actions": [
+            "check"
+          ],
           "futureField": 4
         },
         "futureField": 4
@@ -7582,6 +8002,16 @@
           "actions": [
             "send_now"
           ],
+          "standing": {
+            "status": "submitting",
+            "kind": "message",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "check"
+            ],
+            "futureField": 4
+          },
           "futureField": 4
         }
       ],
@@ -9960,6 +10390,41 @@
         "tokens": "future-value",
         "window": "future-value",
         "steps": 1
+      },
+      "lifecycle": {
+        "role": "message",
+        "sentOn": true,
+        "ingress": {
+          "kind": "queued",
+          "lane": "future-value",
+          "heldForStop": true,
+          "refused": {
+            "since": 1,
+            "reason": "future-value"
+          }
+        },
+        "execution": {
+          "kind": "running",
+          "turn": {
+            "nativeSessionId": "text",
+            "turnId": "text",
+            "previousTurnIds": [
+              "text"
+            ],
+            "namedAt": 1
+          },
+          "busyAt": 1,
+          "firstOutputAt": 1
+        }
+      },
+      "standing": {
+        "status": "future-value",
+        "kind": "future-value",
+        "sentOn": true,
+        "occupying": true,
+        "actions": [
+          "future-value"
+        ]
       }
     },
     "createdAt": "text",
@@ -10084,6 +10549,41 @@
           "tokens": "future-value",
           "window": "future-value",
           "steps": 1
+        },
+        "lifecycle": {
+          "role": "message",
+          "sentOn": true,
+          "ingress": {
+            "kind": "queued",
+            "lane": "future-value",
+            "heldForStop": true,
+            "refused": {
+              "since": 1,
+              "reason": "future-value"
+            }
+          },
+          "execution": {
+            "kind": "running",
+            "turn": {
+              "nativeSessionId": "text",
+              "turnId": "text",
+              "previousTurnIds": [
+                "text"
+              ],
+              "namedAt": 1
+            },
+            "busyAt": 1,
+            "firstOutputAt": 1
+          }
+        },
+        "standing": {
+          "status": "future-value",
+          "kind": "future-value",
+          "sentOn": true,
+          "occupying": true,
+          "actions": [
+            "future-value"
+          ]
         }
       },
       "createdAt": "text",
@@ -10532,6 +11032,41 @@
             "tokens": "future-value",
             "window": "future-value",
             "steps": 1
+          },
+          "lifecycle": {
+            "role": "message",
+            "sentOn": true,
+            "ingress": {
+              "kind": "queued",
+              "lane": "future-value",
+              "heldForStop": true,
+              "refused": {
+                "since": 1,
+                "reason": "future-value"
+              }
+            },
+            "execution": {
+              "kind": "running",
+              "turn": {
+                "nativeSessionId": "text",
+                "turnId": "text",
+                "previousTurnIds": [
+                  "text"
+                ],
+                "namedAt": 1
+              },
+              "busyAt": 1,
+              "firstOutputAt": 1
+            }
+          },
+          "standing": {
+            "status": "future-value",
+            "kind": "future-value",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "future-value"
+            ]
           }
         },
         "createdAt": "text",
@@ -10741,7 +11276,16 @@
           },
           "actions": [
             "future-value"
-          ]
+          ],
+          "standing": {
+            "status": "future-value",
+            "kind": "future-value",
+            "sentOn": true,
+            "occupying": true,
+            "actions": [
+              "future-value"
+            ]
+          }
         }
       ],
       "held": {

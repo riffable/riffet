@@ -1,5 +1,6 @@
 import type { ActiveTurnState, InboxAction, InboxEntry, SessionControlSnapshot } from '../../../../packages/contracts/src/control.js';
-import type { NativeQueue, NativeRunDetails, NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { standingOf, type NativeQueue, type NativeRunDetails, type NativeStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
  * The control snapshot clients render (docs/DISPATCH-ARCHITECTURE.md §4.2). Pure: the dispatcher
@@ -84,7 +85,7 @@ function sent(native: NativeRunDetails): boolean {
 }
 
 /** A failure that never left the server, or an uncertain run with no evidence it was written. */
-function canRestore(run: Run): boolean {
+export function canRestore(run: Run): boolean {
   const native = run.native;
   if (!native || native.queueReleasedAt || sent(native) || (native.stage !== undefined && MAYBE_SENT.has(native.stage))) return false;
   if (native.delivery === 'uncertain') return true;
@@ -206,6 +207,7 @@ function inboxOf(input: ControlSnapshotInput, active: ActiveTurnState | null, fo
         ...(run.error ? { error: run.error, ...(run.errorRef ? { errorRef: run.errorRef } : {}) } : {}),
         ...(native.diagnostic ? { diagnostic: native.diagnostic } : {}),
         actions: actionsOf(run, placement, entryStatusValue, active, input),
+        standing: native.standing ?? standingOf(lifecycleOf(run)!),
       };
     });
 }

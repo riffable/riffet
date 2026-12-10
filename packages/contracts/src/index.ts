@@ -40,6 +40,8 @@ export * from './council.js';
 export type * from './agent-calls.js';
 export type * from './session.js';
 export type * from './run.js';
+export * from './run-lifecycle.js';
+export * from './run-standing.js';
 export * from './terminal.js';
 export * from './budgets.js';
 export type * from './servers.js';

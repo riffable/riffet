@@ -1,5 +1,6 @@
 import type { NativeInteraction, NativeQueue, NativeStatus, TurnProgress } from './native.js';
 import type { NativeRunInput, OutputRate } from './run.js';
+import type { RunStanding } from './run-standing.js';
 import type { CapturedSessionReference } from './session.js';
 import type { TextRef } from './settings.js';
 
@@ -34,6 +35,8 @@ export interface InboxEntry {
   diagnostic?: { code?: string; message: string; stage?: string; at: string };
   /** Actions the server allows for this entry. A client does not infer a second set. */
   actions: readonly InboxAction[];
+  /** What clients show for the run behind this entry. */
+  standing: RunStanding;
 }
 
 export interface ActiveTurnState {

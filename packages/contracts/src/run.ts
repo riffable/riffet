@@ -1,5 +1,7 @@
 import type { NativeBackendId } from './agent-ids.js';
 import type { CapturedSessionReference, Session, SessionReferenceInput } from './session.js';
+import type { RunLifecycle } from './run-lifecycle.js';
+import type { RunStanding } from './run-standing.js';
 import type { TextRef } from './settings.js';
 
 export interface NativeRunInput {
@@ -102,6 +104,10 @@ export interface NativeRunDetails {
    * missing one. Absent means "this turn was not measured", never "zero".
    */
   metrics?: RunMetrics;
+  /** The lifecycle the run machine last gave this run (docs/TURN-LIFECYCLE.md §12). Absent on a run written before the machine, and on one read from an older server. */
+  lifecycle?: RunLifecycle;
+  /** What clients show for this run, computed by the server from its lifecycle. Always set by a server that has it; never inferred by a client. */
+  standing?: RunStanding;
 }
 
 /** Where a token count came from. An estimate is always labelled as one in the UI. */

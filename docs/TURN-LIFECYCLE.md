@@ -578,3 +578,22 @@ P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客
 - 外壳先把内核改过的记忆写回 actor，再按顺序应用 Effect；某次读取抛错时，之前的 Effect 照常应用，随后把错误抛出。存储的同步订阅者（`runChanged` 等）因此在整步结束后才运行，不再夹在两次写入之间。
 
 内核层属性测试（`session-machine.test.ts`）用一个只靠 `stepRun` 应用 Effect 的内存存储，随机交错回声、回执、结局及其修订、重新打开、接续、输出、状态、时钟推进、丢失回执、用户放行和停止，每步检查 I1、I2、I3、I5 以及每个 Effect 都是合法迁移。I1 有两处不是无条件成立：驱动明确报告更早的回合重新运行（`native_turn_reopened`，或修订号更高的结局推翻猜测的结束）时，内核照驱动说的重新打开，即使之后已有消息写入；生成器在后一条消息写入后不产生这两种事件。端到端的 `dispatch.property.test.ts`（真实存储、actor、锁）继续保留。
+
+### 12.9 投递状况
+
+客户端不解读生命周期。服务端由生命周期算出一份「投递状况」（`packages/contracts/src/run-standing.ts#standingOf`，纯函数，只看生命周期），放在 `run.native.standing` 和收件箱条目的 `standing` 上：
+
+| 字段 | 含义 |
+|---|---|
+| `status` | 这条 Run 现在的状况，封闭词表：`queued`、`sending`、`resuming`、`waiting_boundary`、`awaiting_receipt`、`received`、`running`、`completed`、`unconfirmed`、`outcome_unknown`、`task_failed`、`send_failed`、`stopped`、`cancelled`。`submitting` 只由客户端用在自己尚未得到应答的副本上 |
+| `kind` | `message` 或 `steer` |
+| `sentOn` | 原本是 steer、转成消息发送 |
+| `occupying` | 仍占着会话（分桶 `active`） |
+| `actions` | 只取决于这条 Run 的动作：`check`（状况为 `unconfirmed` 或 `outcome_unknown`）、`restore`（未写入且可恢复）、`cancel`（还在排队或准备中）。`retry` 只由客户端用在自己的副本上 |
+
+- 写入点只有两处：`store/run-lifecycle.ts#withLifecycle` 在写生命周期的同时写它，所以状态机写出的 Run 和随之发出的 `run_updated` 都带着；`store.ts#identified` 是从数据库读出 Run 的唯一解码点，每次读出都重算，所以不会过期，旧行也有。
+- 取决于会话的动作（立即发送、引导、编辑）留在控制快照的收件箱条目上：它们随当前回合变化，不随 Run 变化。
+- `received` 表示 CLI 已收下、此后不再跟踪：steer（它的回合是目标回合），或回合没被看着就被放行的消息。CLI 退出打断的回合读作 `stopped`。
+- 生命周期类型在 `packages/contracts/src/run-lifecycle.ts`，随 `run.native.lifecycle` 出现在 TS 契约里，供服务端和插件使用；Kotlin 与 Swift 不解码它。
+- `tests/run-standing-parity.test.ts` 用服务端写得出的全部旧字段组合（`store/run-lifecycle-rows.ts#WRITTEN`）逐行对照 Web 原有的标签、核对与恢复规则。对不上的行在测试里逐条列为例外；目前只有一条标签差异：被 CLI 拒绝的斜杠命令由「任务失败」改读作「发送失败」。
+- 这一步只加不删：旧字段仍在线上，四端改读 `standing` 之后一并删除。

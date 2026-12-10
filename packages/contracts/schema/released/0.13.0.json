@@ -2506,6 +2506,793 @@
                   "window",
                   "steps"
                 ]
+              },
+              "lifecycle": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "const": "message"
+                      },
+                      "sentOn": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "ingress": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "queued"
+                              },
+                              "lane": {
+                                "type": "string",
+                                "enum": [
+                                  "ordinary",
+                                  "stop_followup",
+                                  "steer_fallback"
+                                ],
+                                "open": true
+                              },
+                              "heldForStop": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "refused": {
+                                "type": "object",
+                                "properties": {
+                                  "since": {
+                                    "type": "number"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": [
+                                      "cli_busy",
+                                      "interaction"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "since",
+                                  "reason"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "lane"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "preparing"
+                              },
+                              "step": {
+                                "type": "string",
+                                "enum": [
+                                  "runtime",
+                                  "resuming",
+                                  "awaiting_boundary"
+                                ],
+                                "open": true
+                              },
+                              "lane": {
+                                "type": "string",
+                                "enum": [
+                                  "ordinary",
+                                  "stop_followup",
+                                  "steer_fallback"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "step"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fenced"
+                              },
+                              "phase": {
+                                "type": "string",
+                                "enum": [
+                                  "writing",
+                                  "awaiting_echo"
+                                ],
+                                "open": true
+                              },
+                              "fencedAt": {
+                                "type": "number"
+                              },
+                              "submittedAt": {
+                                "type": "number"
+                              },
+                              "providerAcceptedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "phase"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "delivered"
+                              },
+                              "receipt": {
+                                "type": "object",
+                                "properties": {
+                                  "via": {
+                                    "type": "string",
+                                    "enum": [
+                                      "echo",
+                                      "provider",
+                                      "outcome",
+                                      "command"
+                                    ],
+                                    "open": true
+                                  },
+                                  "at": {
+                                    "type": "number"
+                                  },
+                                  "nativeMessageId": {
+                                    "type": "string"
+                                  },
+                                  "late": {
+                                    "type": "boolean",
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "via"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "receipt"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "unconfirmed_blocking"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "no_receipt",
+                                  "runtime_exit",
+                                  "connection_lost",
+                                  "server_restart",
+                                  "stop_unconfirmed",
+                                  "target_stopped"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "unconfirmed_released"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "no_receipt",
+                                  "runtime_exit",
+                                  "connection_lost",
+                                  "server_restart",
+                                  "stop_unconfirmed",
+                                  "target_stopped"
+                                ],
+                                "open": true
+                              },
+                              "releasedAt": {
+                                "type": "string"
+                              },
+                              "proof": {
+                                "type": "string",
+                                "enum": [
+                                  "user",
+                                  "later_turn",
+                                  "target_turn_ended",
+                                  "session_rotated",
+                                  "runtime_ended",
+                                  "stop_confirmed",
+                                  "turn_settled",
+                                  "legacy"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause",
+                              "releasedAt",
+                              "proof"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "aborted"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "withdrawn",
+                                  "replaced_by_steer",
+                                  "not_sent",
+                                  "rejected"
+                                ],
+                                "open": true
+                              },
+                              "restorable": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause",
+                              "restorable"
+                            ]
+                          }
+                        ]
+                      },
+                      "execution": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "running"
+                              },
+                              "turn": {
+                                "type": "object",
+                                "properties": {
+                                  "nativeSessionId": {
+                                    "type": "string"
+                                  },
+                                  "turnId": {
+                                    "type": "string"
+                                  },
+                                  "previousTurnIds": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "namedAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "turnId"
+                                ]
+                              },
+                              "busyAt": {
+                                "type": "number"
+                              },
+                              "firstOutputAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "unresolved"
+                              },
+                              "turn": {
+                                "type": "object",
+                                "properties": {
+                                  "nativeSessionId": {
+                                    "type": "string"
+                                  },
+                                  "turnId": {
+                                    "type": "string"
+                                  },
+                                  "previousTurnIds": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "namedAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "turnId"
+                                ]
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "stop_unconfirmed",
+                                  "runtime_lost"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "settled"
+                              },
+                              "finality": {
+                                "type": "string",
+                                "enum": [
+                                  "authoritative",
+                                  "inferred"
+                                ],
+                                "open": true
+                              },
+                              "turn": {
+                                "type": "object",
+                                "properties": {
+                                  "nativeSessionId": {
+                                    "type": "string"
+                                  },
+                                  "turnId": {
+                                    "type": "string"
+                                  },
+                                  "previousTurnIds": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "namedAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "turnId"
+                                ]
+                              },
+                              "at": {
+                                "type": "number"
+                              },
+                              "error": {
+                                "type": "string"
+                              },
+                              "by": {
+                                "type": "string",
+                                "enum": [
+                                  "provider",
+                                  "user_stop",
+                                  "user_ack",
+                                  "idle",
+                                  "superseded",
+                                  "continued",
+                                  "runtime_exit",
+                                  "dropped",
+                                  "released"
+                                ],
+                                "open": true
+                              },
+                              "outcome": {
+                                "type": "string",
+                                "enum": [
+                                  "completed",
+                                  "failed",
+                                  "cancelled",
+                                  "stopped",
+                                  "unknown"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "finality",
+                              "by",
+                              "outcome"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "ingress"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "const": "steer"
+                      },
+                      "ingress": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "queued"
+                              },
+                              "lane": {
+                                "type": "string",
+                                "enum": [
+                                  "ordinary",
+                                  "stop_followup",
+                                  "steer_fallback"
+                                ],
+                                "open": true
+                              },
+                              "heldForStop": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "refused": {
+                                "type": "object",
+                                "properties": {
+                                  "since": {
+                                    "type": "number"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "enum": [
+                                      "cli_busy",
+                                      "interaction"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "since",
+                                  "reason"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "lane"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "preparing"
+                              },
+                              "step": {
+                                "type": "string",
+                                "enum": [
+                                  "runtime",
+                                  "resuming",
+                                  "awaiting_boundary"
+                                ],
+                                "open": true
+                              },
+                              "lane": {
+                                "type": "string",
+                                "enum": [
+                                  "ordinary",
+                                  "stop_followup",
+                                  "steer_fallback"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "step"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "fenced"
+                              },
+                              "phase": {
+                                "type": "string",
+                                "enum": [
+                                  "writing",
+                                  "awaiting_echo"
+                                ],
+                                "open": true
+                              },
+                              "fencedAt": {
+                                "type": "number"
+                              },
+                              "submittedAt": {
+                                "type": "number"
+                              },
+                              "providerAcceptedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "phase"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "delivered"
+                              },
+                              "receipt": {
+                                "type": "object",
+                                "properties": {
+                                  "via": {
+                                    "type": "string",
+                                    "enum": [
+                                      "echo",
+                                      "provider",
+                                      "outcome",
+                                      "command"
+                                    ],
+                                    "open": true
+                                  },
+                                  "at": {
+                                    "type": "number"
+                                  },
+                                  "nativeMessageId": {
+                                    "type": "string"
+                                  },
+                                  "late": {
+                                    "type": "boolean",
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "via"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "receipt"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "unconfirmed_blocking"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "no_receipt",
+                                  "runtime_exit",
+                                  "connection_lost",
+                                  "server_restart",
+                                  "stop_unconfirmed",
+                                  "target_stopped"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "unconfirmed_released"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "no_receipt",
+                                  "runtime_exit",
+                                  "connection_lost",
+                                  "server_restart",
+                                  "stop_unconfirmed",
+                                  "target_stopped"
+                                ],
+                                "open": true
+                              },
+                              "releasedAt": {
+                                "type": "string"
+                              },
+                              "proof": {
+                                "type": "string",
+                                "enum": [
+                                  "user",
+                                  "later_turn",
+                                  "target_turn_ended",
+                                  "session_rotated",
+                                  "runtime_ended",
+                                  "stop_confirmed",
+                                  "turn_settled",
+                                  "legacy"
+                                ],
+                                "open": true
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause",
+                              "releasedAt",
+                              "proof"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "aborted"
+                              },
+                              "cause": {
+                                "type": "string",
+                                "enum": [
+                                  "withdrawn",
+                                  "replaced_by_steer",
+                                  "not_sent",
+                                  "rejected"
+                                ],
+                                "open": true
+                              },
+                              "restorable": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "cause",
+                              "restorable"
+                            ]
+                          }
+                        ]
+                      },
+                      "target": {
+                        "type": "object",
+                        "properties": {
+                          "nativeSessionId": {
+                            "type": "string"
+                          },
+                          "turnId": {
+                            "type": "string"
+                          },
+                          "ownerRunId": {
+                            "type": "string"
+                          },
+                          "open": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "nativeSessionId",
+                          "turnId"
+                        ]
+                      },
+                      "releaseProofRequired": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "sourceRunId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "ingress",
+                      "target"
+                    ]
+                  }
+                ]
+              },
+              "standing": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "submitting",
+                      "queued",
+                      "sending",
+                      "resuming",
+                      "waiting_boundary",
+                      "awaiting_receipt",
+                      "received",
+                      "running",
+                      "completed",
+                      "unconfirmed",
+                      "outcome_unknown",
+                      "task_failed",
+                      "send_failed",
+                      "stopped",
+                      "cancelled"
+                    ],
+                    "open": true
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "message",
+                      "steer"
+                    ],
+                    "open": true
+                  },
+                  "sentOn": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "occupying": {
+                    "type": "boolean"
+                  },
+                  "actions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "check",
+                        "restore",
+                        "cancel",
+                        "retry"
+                      ],
+                      "open": true
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "kind",
+                  "occupying",
+                  "actions"
+                ]
               }
             },
             "required": [
@@ -3049,6 +3836,793 @@
                       "tokens",
                       "window",
                       "steps"
+                    ]
+                  },
+                  "lifecycle": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "const": "message"
+                          },
+                          "sentOn": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "ingress": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "queued"
+                                  },
+                                  "lane": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ordinary",
+                                      "stop_followup",
+                                      "steer_fallback"
+                                    ],
+                                    "open": true
+                                  },
+                                  "heldForStop": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
+                                  "refused": {
+                                    "type": "object",
+                                    "properties": {
+                                      "since": {
+                                        "type": "number"
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "cli_busy",
+                                          "interaction"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "since",
+                                      "reason"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "lane"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "preparing"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "enum": [
+                                      "runtime",
+                                      "resuming",
+                                      "awaiting_boundary"
+                                    ],
+                                    "open": true
+                                  },
+                                  "lane": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ordinary",
+                                      "stop_followup",
+                                      "steer_fallback"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "step"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "fenced"
+                                  },
+                                  "phase": {
+                                    "type": "string",
+                                    "enum": [
+                                      "writing",
+                                      "awaiting_echo"
+                                    ],
+                                    "open": true
+                                  },
+                                  "fencedAt": {
+                                    "type": "number"
+                                  },
+                                  "submittedAt": {
+                                    "type": "number"
+                                  },
+                                  "providerAcceptedAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "phase"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "delivered"
+                                  },
+                                  "receipt": {
+                                    "type": "object",
+                                    "properties": {
+                                      "via": {
+                                        "type": "string",
+                                        "enum": [
+                                          "echo",
+                                          "provider",
+                                          "outcome",
+                                          "command"
+                                        ],
+                                        "open": true
+                                      },
+                                      "at": {
+                                        "type": "number"
+                                      },
+                                      "nativeMessageId": {
+                                        "type": "string"
+                                      },
+                                      "late": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "via"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "receipt"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "unconfirmed_blocking"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "no_receipt",
+                                      "runtime_exit",
+                                      "connection_lost",
+                                      "server_restart",
+                                      "stop_unconfirmed",
+                                      "target_stopped"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "unconfirmed_released"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "no_receipt",
+                                      "runtime_exit",
+                                      "connection_lost",
+                                      "server_restart",
+                                      "stop_unconfirmed",
+                                      "target_stopped"
+                                    ],
+                                    "open": true
+                                  },
+                                  "releasedAt": {
+                                    "type": "string"
+                                  },
+                                  "proof": {
+                                    "type": "string",
+                                    "enum": [
+                                      "user",
+                                      "later_turn",
+                                      "target_turn_ended",
+                                      "session_rotated",
+                                      "runtime_ended",
+                                      "stop_confirmed",
+                                      "turn_settled",
+                                      "legacy"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause",
+                                  "releasedAt",
+                                  "proof"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "aborted"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "withdrawn",
+                                      "replaced_by_steer",
+                                      "not_sent",
+                                      "rejected"
+                                    ],
+                                    "open": true
+                                  },
+                                  "restorable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause",
+                                  "restorable"
+                                ]
+                              }
+                            ]
+                          },
+                          "execution": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "running"
+                                  },
+                                  "turn": {
+                                    "type": "object",
+                                    "properties": {
+                                      "nativeSessionId": {
+                                        "type": "string"
+                                      },
+                                      "turnId": {
+                                        "type": "string"
+                                      },
+                                      "previousTurnIds": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "namedAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "turnId"
+                                    ]
+                                  },
+                                  "busyAt": {
+                                    "type": "number"
+                                  },
+                                  "firstOutputAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "kind"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "unresolved"
+                                  },
+                                  "turn": {
+                                    "type": "object",
+                                    "properties": {
+                                      "nativeSessionId": {
+                                        "type": "string"
+                                      },
+                                      "turnId": {
+                                        "type": "string"
+                                      },
+                                      "previousTurnIds": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "namedAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "turnId"
+                                    ]
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "stop_unconfirmed",
+                                      "runtime_lost"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "settled"
+                                  },
+                                  "finality": {
+                                    "type": "string",
+                                    "enum": [
+                                      "authoritative",
+                                      "inferred"
+                                    ],
+                                    "open": true
+                                  },
+                                  "turn": {
+                                    "type": "object",
+                                    "properties": {
+                                      "nativeSessionId": {
+                                        "type": "string"
+                                      },
+                                      "turnId": {
+                                        "type": "string"
+                                      },
+                                      "previousTurnIds": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "namedAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "turnId"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "number"
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "provider",
+                                      "user_stop",
+                                      "user_ack",
+                                      "idle",
+                                      "superseded",
+                                      "continued",
+                                      "runtime_exit",
+                                      "dropped",
+                                      "released"
+                                    ],
+                                    "open": true
+                                  },
+                                  "outcome": {
+                                    "type": "string",
+                                    "enum": [
+                                      "completed",
+                                      "failed",
+                                      "cancelled",
+                                      "stopped",
+                                      "unknown"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "finality",
+                                  "by",
+                                  "outcome"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "ingress"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "const": "steer"
+                          },
+                          "ingress": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "queued"
+                                  },
+                                  "lane": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ordinary",
+                                      "stop_followup",
+                                      "steer_fallback"
+                                    ],
+                                    "open": true
+                                  },
+                                  "heldForStop": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
+                                  "refused": {
+                                    "type": "object",
+                                    "properties": {
+                                      "since": {
+                                        "type": "number"
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "cli_busy",
+                                          "interaction"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "since",
+                                      "reason"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "lane"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "preparing"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "enum": [
+                                      "runtime",
+                                      "resuming",
+                                      "awaiting_boundary"
+                                    ],
+                                    "open": true
+                                  },
+                                  "lane": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ordinary",
+                                      "stop_followup",
+                                      "steer_fallback"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "step"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "fenced"
+                                  },
+                                  "phase": {
+                                    "type": "string",
+                                    "enum": [
+                                      "writing",
+                                      "awaiting_echo"
+                                    ],
+                                    "open": true
+                                  },
+                                  "fencedAt": {
+                                    "type": "number"
+                                  },
+                                  "submittedAt": {
+                                    "type": "number"
+                                  },
+                                  "providerAcceptedAt": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "phase"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "delivered"
+                                  },
+                                  "receipt": {
+                                    "type": "object",
+                                    "properties": {
+                                      "via": {
+                                        "type": "string",
+                                        "enum": [
+                                          "echo",
+                                          "provider",
+                                          "outcome",
+                                          "command"
+                                        ],
+                                        "open": true
+                                      },
+                                      "at": {
+                                        "type": "number"
+                                      },
+                                      "nativeMessageId": {
+                                        "type": "string"
+                                      },
+                                      "late": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "via"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "receipt"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "unconfirmed_blocking"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "no_receipt",
+                                      "runtime_exit",
+                                      "connection_lost",
+                                      "server_restart",
+                                      "stop_unconfirmed",
+                                      "target_stopped"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "unconfirmed_released"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "no_receipt",
+                                      "runtime_exit",
+                                      "connection_lost",
+                                      "server_restart",
+                                      "stop_unconfirmed",
+                                      "target_stopped"
+                                    ],
+                                    "open": true
+                                  },
+                                  "releasedAt": {
+                                    "type": "string"
+                                  },
+                                  "proof": {
+                                    "type": "string",
+                                    "enum": [
+                                      "user",
+                                      "later_turn",
+                                      "target_turn_ended",
+                                      "session_rotated",
+                                      "runtime_ended",
+                                      "stop_confirmed",
+                                      "turn_settled",
+                                      "legacy"
+                                    ],
+                                    "open": true
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause",
+                                  "releasedAt",
+                                  "proof"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "aborted"
+                                  },
+                                  "cause": {
+                                    "type": "string",
+                                    "enum": [
+                                      "withdrawn",
+                                      "replaced_by_steer",
+                                      "not_sent",
+                                      "rejected"
+                                    ],
+                                    "open": true
+                                  },
+                                  "restorable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "cause",
+                                  "restorable"
+                                ]
+                              }
+                            ]
+                          },
+                          "target": {
+                            "type": "object",
+                            "properties": {
+                              "nativeSessionId": {
+                                "type": "string"
+                              },
+                              "turnId": {
+                                "type": "string"
+                              },
+                              "ownerRunId": {
+                                "type": "string"
+                              },
+                              "open": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "nativeSessionId",
+                              "turnId"
+                            ]
+                          },
+                          "releaseProofRequired": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "sourceRunId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "ingress",
+                          "target"
+                        ]
+                      }
+                    ]
+                  },
+                  "standing": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "submitting",
+                          "queued",
+                          "sending",
+                          "resuming",
+                          "waiting_boundary",
+                          "awaiting_receipt",
+                          "received",
+                          "running",
+                          "completed",
+                          "unconfirmed",
+                          "outcome_unknown",
+                          "task_failed",
+                          "send_failed",
+                          "stopped",
+                          "cancelled"
+                        ],
+                        "open": true
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "message",
+                          "steer"
+                        ],
+                        "open": true
+                      },
+                      "sentOn": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "occupying": {
+                        "type": "boolean"
+                      },
+                      "actions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "check",
+                            "restore",
+                            "cancel",
+                            "retry"
+                          ],
+                          "open": true
+                        }
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "kind",
+                      "occupying",
+                      "actions"
                     ]
                   }
                 },
@@ -4983,6 +6557,793 @@
                             "window",
                             "steps"
                           ]
+                        },
+                        "lifecycle": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "const": "message"
+                                },
+                                "sentOn": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
+                                "ingress": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "queued"
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        },
+                                        "heldForStop": {
+                                          "type": "boolean",
+                                          "const": true
+                                        },
+                                        "refused": {
+                                          "type": "object",
+                                          "properties": {
+                                            "since": {
+                                              "type": "number"
+                                            },
+                                            "reason": {
+                                              "type": "string",
+                                              "enum": [
+                                                "cli_busy",
+                                                "interaction"
+                                              ],
+                                              "open": true
+                                            }
+                                          },
+                                          "required": [
+                                            "since",
+                                            "reason"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "lane"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "preparing"
+                                        },
+                                        "step": {
+                                          "type": "string",
+                                          "enum": [
+                                            "runtime",
+                                            "resuming",
+                                            "awaiting_boundary"
+                                          ],
+                                          "open": true
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "step"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "fenced"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "writing",
+                                            "awaiting_echo"
+                                          ],
+                                          "open": true
+                                        },
+                                        "fencedAt": {
+                                          "type": "number"
+                                        },
+                                        "submittedAt": {
+                                          "type": "number"
+                                        },
+                                        "providerAcceptedAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "phase"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "delivered"
+                                        },
+                                        "receipt": {
+                                          "type": "object",
+                                          "properties": {
+                                            "via": {
+                                              "type": "string",
+                                              "enum": [
+                                                "echo",
+                                                "provider",
+                                                "outcome",
+                                                "command"
+                                              ],
+                                              "open": true
+                                            },
+                                            "at": {
+                                              "type": "number"
+                                            },
+                                            "nativeMessageId": {
+                                              "type": "string"
+                                            },
+                                            "late": {
+                                              "type": "boolean",
+                                              "const": true
+                                            }
+                                          },
+                                          "required": [
+                                            "via"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "receipt"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_blocking"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_released"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
+                                        },
+                                        "proof": {
+                                          "type": "string",
+                                          "enum": [
+                                            "user",
+                                            "later_turn",
+                                            "target_turn_ended",
+                                            "session_rotated",
+                                            "runtime_ended",
+                                            "stop_confirmed",
+                                            "turn_settled",
+                                            "legacy"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "releasedAt",
+                                        "proof"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "aborted"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "withdrawn",
+                                            "replaced_by_steer",
+                                            "not_sent",
+                                            "rejected"
+                                          ],
+                                          "open": true
+                                        },
+                                        "restorable": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "restorable"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "execution": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "running"
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "busyAt": {
+                                          "type": "number"
+                                        },
+                                        "firstOutputAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unresolved"
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "stop_unconfirmed",
+                                            "runtime_lost"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "settled"
+                                        },
+                                        "finality": {
+                                          "type": "string",
+                                          "enum": [
+                                            "authoritative",
+                                            "inferred"
+                                          ],
+                                          "open": true
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "at": {
+                                          "type": "number"
+                                        },
+                                        "error": {
+                                          "type": "string"
+                                        },
+                                        "by": {
+                                          "type": "string",
+                                          "enum": [
+                                            "provider",
+                                            "user_stop",
+                                            "user_ack",
+                                            "idle",
+                                            "superseded",
+                                            "continued",
+                                            "runtime_exit",
+                                            "dropped",
+                                            "released"
+                                          ],
+                                          "open": true
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "enum": [
+                                            "completed",
+                                            "failed",
+                                            "cancelled",
+                                            "stopped",
+                                            "unknown"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "finality",
+                                        "by",
+                                        "outcome"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "ingress"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "const": "steer"
+                                },
+                                "ingress": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "queued"
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        },
+                                        "heldForStop": {
+                                          "type": "boolean",
+                                          "const": true
+                                        },
+                                        "refused": {
+                                          "type": "object",
+                                          "properties": {
+                                            "since": {
+                                              "type": "number"
+                                            },
+                                            "reason": {
+                                              "type": "string",
+                                              "enum": [
+                                                "cli_busy",
+                                                "interaction"
+                                              ],
+                                              "open": true
+                                            }
+                                          },
+                                          "required": [
+                                            "since",
+                                            "reason"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "lane"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "preparing"
+                                        },
+                                        "step": {
+                                          "type": "string",
+                                          "enum": [
+                                            "runtime",
+                                            "resuming",
+                                            "awaiting_boundary"
+                                          ],
+                                          "open": true
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "step"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "fenced"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "writing",
+                                            "awaiting_echo"
+                                          ],
+                                          "open": true
+                                        },
+                                        "fencedAt": {
+                                          "type": "number"
+                                        },
+                                        "submittedAt": {
+                                          "type": "number"
+                                        },
+                                        "providerAcceptedAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "phase"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "delivered"
+                                        },
+                                        "receipt": {
+                                          "type": "object",
+                                          "properties": {
+                                            "via": {
+                                              "type": "string",
+                                              "enum": [
+                                                "echo",
+                                                "provider",
+                                                "outcome",
+                                                "command"
+                                              ],
+                                              "open": true
+                                            },
+                                            "at": {
+                                              "type": "number"
+                                            },
+                                            "nativeMessageId": {
+                                              "type": "string"
+                                            },
+                                            "late": {
+                                              "type": "boolean",
+                                              "const": true
+                                            }
+                                          },
+                                          "required": [
+                                            "via"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "receipt"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_blocking"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_released"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
+                                        },
+                                        "proof": {
+                                          "type": "string",
+                                          "enum": [
+                                            "user",
+                                            "later_turn",
+                                            "target_turn_ended",
+                                            "session_rotated",
+                                            "runtime_ended",
+                                            "stop_confirmed",
+                                            "turn_settled",
+                                            "legacy"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "releasedAt",
+                                        "proof"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "aborted"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "withdrawn",
+                                            "replaced_by_steer",
+                                            "not_sent",
+                                            "rejected"
+                                          ],
+                                          "open": true
+                                        },
+                                        "restorable": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "restorable"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "target": {
+                                  "type": "object",
+                                  "properties": {
+                                    "nativeSessionId": {
+                                      "type": "string"
+                                    },
+                                    "turnId": {
+                                      "type": "string"
+                                    },
+                                    "ownerRunId": {
+                                      "type": "string"
+                                    },
+                                    "open": {
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "nativeSessionId",
+                                    "turnId"
+                                  ]
+                                },
+                                "releaseProofRequired": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
+                                "sourceRunId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "ingress",
+                                "target"
+                              ]
+                            }
+                          ]
+                        },
+                        "standing": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "submitting",
+                                "queued",
+                                "sending",
+                                "resuming",
+                                "waiting_boundary",
+                                "awaiting_receipt",
+                                "received",
+                                "running",
+                                "completed",
+                                "unconfirmed",
+                                "outcome_unknown",
+                                "task_failed",
+                                "send_failed",
+                                "stopped",
+                                "cancelled"
+                              ],
+                              "open": true
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "message",
+                                "steer"
+                              ],
+                              "open": true
+                            },
+                            "sentOn": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "occupying": {
+                              "type": "boolean"
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "check",
+                                  "restore",
+                                  "cancel",
+                                  "retry"
+                                ],
+                                "open": true
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "kind",
+                            "occupying",
+                            "actions"
+                          ]
                         }
                       },
                       "required": [
@@ -5881,6 +8242,66 @@
                             ],
                             "open": true
                           }
+                        },
+                        "standing": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "submitting",
+                                "queued",
+                                "sending",
+                                "resuming",
+                                "waiting_boundary",
+                                "awaiting_receipt",
+                                "received",
+                                "running",
+                                "completed",
+                                "unconfirmed",
+                                "outcome_unknown",
+                                "task_failed",
+                                "send_failed",
+                                "stopped",
+                                "cancelled"
+                              ],
+                              "open": true
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "message",
+                                "steer"
+                              ],
+                              "open": true
+                            },
+                            "sentOn": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "occupying": {
+                              "type": "boolean"
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "check",
+                                  "restore",
+                                  "cancel",
+                                  "retry"
+                                ],
+                                "open": true
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "kind",
+                            "occupying",
+                            "actions"
+                          ]
                         }
                       },
                       "required": [
@@ -5892,7 +8313,8 @@
                         "prompt",
                         "createdAt",
                         "updatedAt",
-                        "actions"
+                        "actions",
+                        "standing"
                       ]
                     }
                   },
@@ -11279,6 +13701,793 @@
                             "window",
                             "steps"
                           ]
+                        },
+                        "lifecycle": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "const": "message"
+                                },
+                                "sentOn": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
+                                "ingress": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "queued"
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        },
+                                        "heldForStop": {
+                                          "type": "boolean",
+                                          "const": true
+                                        },
+                                        "refused": {
+                                          "type": "object",
+                                          "properties": {
+                                            "since": {
+                                              "type": "number"
+                                            },
+                                            "reason": {
+                                              "type": "string",
+                                              "enum": [
+                                                "cli_busy",
+                                                "interaction"
+                                              ],
+                                              "open": true
+                                            }
+                                          },
+                                          "required": [
+                                            "since",
+                                            "reason"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "lane"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "preparing"
+                                        },
+                                        "step": {
+                                          "type": "string",
+                                          "enum": [
+                                            "runtime",
+                                            "resuming",
+                                            "awaiting_boundary"
+                                          ],
+                                          "open": true
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "step"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "fenced"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "writing",
+                                            "awaiting_echo"
+                                          ],
+                                          "open": true
+                                        },
+                                        "fencedAt": {
+                                          "type": "number"
+                                        },
+                                        "submittedAt": {
+                                          "type": "number"
+                                        },
+                                        "providerAcceptedAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "phase"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "delivered"
+                                        },
+                                        "receipt": {
+                                          "type": "object",
+                                          "properties": {
+                                            "via": {
+                                              "type": "string",
+                                              "enum": [
+                                                "echo",
+                                                "provider",
+                                                "outcome",
+                                                "command"
+                                              ],
+                                              "open": true
+                                            },
+                                            "at": {
+                                              "type": "number"
+                                            },
+                                            "nativeMessageId": {
+                                              "type": "string"
+                                            },
+                                            "late": {
+                                              "type": "boolean",
+                                              "const": true
+                                            }
+                                          },
+                                          "required": [
+                                            "via"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "receipt"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_blocking"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_released"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
+                                        },
+                                        "proof": {
+                                          "type": "string",
+                                          "enum": [
+                                            "user",
+                                            "later_turn",
+                                            "target_turn_ended",
+                                            "session_rotated",
+                                            "runtime_ended",
+                                            "stop_confirmed",
+                                            "turn_settled",
+                                            "legacy"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "releasedAt",
+                                        "proof"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "aborted"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "withdrawn",
+                                            "replaced_by_steer",
+                                            "not_sent",
+                                            "rejected"
+                                          ],
+                                          "open": true
+                                        },
+                                        "restorable": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "restorable"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "execution": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "running"
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "busyAt": {
+                                          "type": "number"
+                                        },
+                                        "firstOutputAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unresolved"
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "stop_unconfirmed",
+                                            "runtime_lost"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "settled"
+                                        },
+                                        "finality": {
+                                          "type": "string",
+                                          "enum": [
+                                            "authoritative",
+                                            "inferred"
+                                          ],
+                                          "open": true
+                                        },
+                                        "turn": {
+                                          "type": "object",
+                                          "properties": {
+                                            "nativeSessionId": {
+                                              "type": "string"
+                                            },
+                                            "turnId": {
+                                              "type": "string"
+                                            },
+                                            "previousTurnIds": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "namedAt": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "turnId"
+                                          ]
+                                        },
+                                        "at": {
+                                          "type": "number"
+                                        },
+                                        "error": {
+                                          "type": "string"
+                                        },
+                                        "by": {
+                                          "type": "string",
+                                          "enum": [
+                                            "provider",
+                                            "user_stop",
+                                            "user_ack",
+                                            "idle",
+                                            "superseded",
+                                            "continued",
+                                            "runtime_exit",
+                                            "dropped",
+                                            "released"
+                                          ],
+                                          "open": true
+                                        },
+                                        "outcome": {
+                                          "type": "string",
+                                          "enum": [
+                                            "completed",
+                                            "failed",
+                                            "cancelled",
+                                            "stopped",
+                                            "unknown"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "finality",
+                                        "by",
+                                        "outcome"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "ingress"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "const": "steer"
+                                },
+                                "ingress": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "queued"
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        },
+                                        "heldForStop": {
+                                          "type": "boolean",
+                                          "const": true
+                                        },
+                                        "refused": {
+                                          "type": "object",
+                                          "properties": {
+                                            "since": {
+                                              "type": "number"
+                                            },
+                                            "reason": {
+                                              "type": "string",
+                                              "enum": [
+                                                "cli_busy",
+                                                "interaction"
+                                              ],
+                                              "open": true
+                                            }
+                                          },
+                                          "required": [
+                                            "since",
+                                            "reason"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "lane"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "preparing"
+                                        },
+                                        "step": {
+                                          "type": "string",
+                                          "enum": [
+                                            "runtime",
+                                            "resuming",
+                                            "awaiting_boundary"
+                                          ],
+                                          "open": true
+                                        },
+                                        "lane": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ordinary",
+                                            "stop_followup",
+                                            "steer_fallback"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "step"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "fenced"
+                                        },
+                                        "phase": {
+                                          "type": "string",
+                                          "enum": [
+                                            "writing",
+                                            "awaiting_echo"
+                                          ],
+                                          "open": true
+                                        },
+                                        "fencedAt": {
+                                          "type": "number"
+                                        },
+                                        "submittedAt": {
+                                          "type": "number"
+                                        },
+                                        "providerAcceptedAt": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "phase"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "delivered"
+                                        },
+                                        "receipt": {
+                                          "type": "object",
+                                          "properties": {
+                                            "via": {
+                                              "type": "string",
+                                              "enum": [
+                                                "echo",
+                                                "provider",
+                                                "outcome",
+                                                "command"
+                                              ],
+                                              "open": true
+                                            },
+                                            "at": {
+                                              "type": "number"
+                                            },
+                                            "nativeMessageId": {
+                                              "type": "string"
+                                            },
+                                            "late": {
+                                              "type": "boolean",
+                                              "const": true
+                                            }
+                                          },
+                                          "required": [
+                                            "via"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "receipt"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_blocking"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "unconfirmed_released"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "no_receipt",
+                                            "runtime_exit",
+                                            "connection_lost",
+                                            "server_restart",
+                                            "stop_unconfirmed",
+                                            "target_stopped"
+                                          ],
+                                          "open": true
+                                        },
+                                        "releasedAt": {
+                                          "type": "string"
+                                        },
+                                        "proof": {
+                                          "type": "string",
+                                          "enum": [
+                                            "user",
+                                            "later_turn",
+                                            "target_turn_ended",
+                                            "session_rotated",
+                                            "runtime_ended",
+                                            "stop_confirmed",
+                                            "turn_settled",
+                                            "legacy"
+                                          ],
+                                          "open": true
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "releasedAt",
+                                        "proof"
+                                      ]
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "aborted"
+                                        },
+                                        "cause": {
+                                          "type": "string",
+                                          "enum": [
+                                            "withdrawn",
+                                            "replaced_by_steer",
+                                            "not_sent",
+                                            "rejected"
+                                          ],
+                                          "open": true
+                                        },
+                                        "restorable": {
+                                          "type": "boolean"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "cause",
+                                        "restorable"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "target": {
+                                  "type": "object",
+                                  "properties": {
+                                    "nativeSessionId": {
+                                      "type": "string"
+                                    },
+                                    "turnId": {
+                                      "type": "string"
+                                    },
+                                    "ownerRunId": {
+                                      "type": "string"
+                                    },
+                                    "open": {
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "nativeSessionId",
+                                    "turnId"
+                                  ]
+                                },
+                                "releaseProofRequired": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
+                                "sourceRunId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "ingress",
+                                "target"
+                              ]
+                            }
+                          ]
+                        },
+                        "standing": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "submitting",
+                                "queued",
+                                "sending",
+                                "resuming",
+                                "waiting_boundary",
+                                "awaiting_receipt",
+                                "received",
+                                "running",
+                                "completed",
+                                "unconfirmed",
+                                "outcome_unknown",
+                                "task_failed",
+                                "send_failed",
+                                "stopped",
+                                "cancelled"
+                              ],
+                              "open": true
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "message",
+                                "steer"
+                              ],
+                              "open": true
+                            },
+                            "sentOn": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "occupying": {
+                              "type": "boolean"
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "check",
+                                  "restore",
+                                  "cancel",
+                                  "retry"
+                                ],
+                                "open": true
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "kind",
+                            "occupying",
+                            "actions"
+                          ]
                         }
                       },
                       "required": [
@@ -11814,6 +15023,793 @@
                           "tokens",
                           "window",
                           "steps"
+                        ]
+                      },
+                      "lifecycle": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "role": {
+                                "type": "string",
+                                "const": "message"
+                              },
+                              "sentOn": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "ingress": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "queued"
+                                      },
+                                      "lane": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ordinary",
+                                          "stop_followup",
+                                          "steer_fallback"
+                                        ],
+                                        "open": true
+                                      },
+                                      "heldForStop": {
+                                        "type": "boolean",
+                                        "const": true
+                                      },
+                                      "refused": {
+                                        "type": "object",
+                                        "properties": {
+                                          "since": {
+                                            "type": "number"
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "enum": [
+                                              "cli_busy",
+                                              "interaction"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "since",
+                                          "reason"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "lane"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "preparing"
+                                      },
+                                      "step": {
+                                        "type": "string",
+                                        "enum": [
+                                          "runtime",
+                                          "resuming",
+                                          "awaiting_boundary"
+                                        ],
+                                        "open": true
+                                      },
+                                      "lane": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ordinary",
+                                          "stop_followup",
+                                          "steer_fallback"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "step"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "fenced"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": [
+                                          "writing",
+                                          "awaiting_echo"
+                                        ],
+                                        "open": true
+                                      },
+                                      "fencedAt": {
+                                        "type": "number"
+                                      },
+                                      "submittedAt": {
+                                        "type": "number"
+                                      },
+                                      "providerAcceptedAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "phase"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "delivered"
+                                      },
+                                      "receipt": {
+                                        "type": "object",
+                                        "properties": {
+                                          "via": {
+                                            "type": "string",
+                                            "enum": [
+                                              "echo",
+                                              "provider",
+                                              "outcome",
+                                              "command"
+                                            ],
+                                            "open": true
+                                          },
+                                          "at": {
+                                            "type": "number"
+                                          },
+                                          "nativeMessageId": {
+                                            "type": "string"
+                                          },
+                                          "late": {
+                                            "type": "boolean",
+                                            "const": true
+                                          }
+                                        },
+                                        "required": [
+                                          "via"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "receipt"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "unconfirmed_blocking"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "no_receipt",
+                                          "runtime_exit",
+                                          "connection_lost",
+                                          "server_restart",
+                                          "stop_unconfirmed",
+                                          "target_stopped"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "unconfirmed_released"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "no_receipt",
+                                          "runtime_exit",
+                                          "connection_lost",
+                                          "server_restart",
+                                          "stop_unconfirmed",
+                                          "target_stopped"
+                                        ],
+                                        "open": true
+                                      },
+                                      "releasedAt": {
+                                        "type": "string"
+                                      },
+                                      "proof": {
+                                        "type": "string",
+                                        "enum": [
+                                          "user",
+                                          "later_turn",
+                                          "target_turn_ended",
+                                          "session_rotated",
+                                          "runtime_ended",
+                                          "stop_confirmed",
+                                          "turn_settled",
+                                          "legacy"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause",
+                                      "releasedAt",
+                                      "proof"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "aborted"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "withdrawn",
+                                          "replaced_by_steer",
+                                          "not_sent",
+                                          "rejected"
+                                        ],
+                                        "open": true
+                                      },
+                                      "restorable": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause",
+                                      "restorable"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "execution": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "running"
+                                      },
+                                      "turn": {
+                                        "type": "object",
+                                        "properties": {
+                                          "nativeSessionId": {
+                                            "type": "string"
+                                          },
+                                          "turnId": {
+                                            "type": "string"
+                                          },
+                                          "previousTurnIds": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "namedAt": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "turnId"
+                                        ]
+                                      },
+                                      "busyAt": {
+                                        "type": "number"
+                                      },
+                                      "firstOutputAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "unresolved"
+                                      },
+                                      "turn": {
+                                        "type": "object",
+                                        "properties": {
+                                          "nativeSessionId": {
+                                            "type": "string"
+                                          },
+                                          "turnId": {
+                                            "type": "string"
+                                          },
+                                          "previousTurnIds": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "namedAt": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "turnId"
+                                        ]
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "stop_unconfirmed",
+                                          "runtime_lost"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "settled"
+                                      },
+                                      "finality": {
+                                        "type": "string",
+                                        "enum": [
+                                          "authoritative",
+                                          "inferred"
+                                        ],
+                                        "open": true
+                                      },
+                                      "turn": {
+                                        "type": "object",
+                                        "properties": {
+                                          "nativeSessionId": {
+                                            "type": "string"
+                                          },
+                                          "turnId": {
+                                            "type": "string"
+                                          },
+                                          "previousTurnIds": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "namedAt": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "turnId"
+                                        ]
+                                      },
+                                      "at": {
+                                        "type": "number"
+                                      },
+                                      "error": {
+                                        "type": "string"
+                                      },
+                                      "by": {
+                                        "type": "string",
+                                        "enum": [
+                                          "provider",
+                                          "user_stop",
+                                          "user_ack",
+                                          "idle",
+                                          "superseded",
+                                          "continued",
+                                          "runtime_exit",
+                                          "dropped",
+                                          "released"
+                                        ],
+                                        "open": true
+                                      },
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "completed",
+                                          "failed",
+                                          "cancelled",
+                                          "stopped",
+                                          "unknown"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "finality",
+                                      "by",
+                                      "outcome"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "role",
+                              "ingress"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "role": {
+                                "type": "string",
+                                "const": "steer"
+                              },
+                              "ingress": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "queued"
+                                      },
+                                      "lane": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ordinary",
+                                          "stop_followup",
+                                          "steer_fallback"
+                                        ],
+                                        "open": true
+                                      },
+                                      "heldForStop": {
+                                        "type": "boolean",
+                                        "const": true
+                                      },
+                                      "refused": {
+                                        "type": "object",
+                                        "properties": {
+                                          "since": {
+                                            "type": "number"
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "enum": [
+                                              "cli_busy",
+                                              "interaction"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "since",
+                                          "reason"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "lane"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "preparing"
+                                      },
+                                      "step": {
+                                        "type": "string",
+                                        "enum": [
+                                          "runtime",
+                                          "resuming",
+                                          "awaiting_boundary"
+                                        ],
+                                        "open": true
+                                      },
+                                      "lane": {
+                                        "type": "string",
+                                        "enum": [
+                                          "ordinary",
+                                          "stop_followup",
+                                          "steer_fallback"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "step"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "fenced"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": [
+                                          "writing",
+                                          "awaiting_echo"
+                                        ],
+                                        "open": true
+                                      },
+                                      "fencedAt": {
+                                        "type": "number"
+                                      },
+                                      "submittedAt": {
+                                        "type": "number"
+                                      },
+                                      "providerAcceptedAt": {
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "phase"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "delivered"
+                                      },
+                                      "receipt": {
+                                        "type": "object",
+                                        "properties": {
+                                          "via": {
+                                            "type": "string",
+                                            "enum": [
+                                              "echo",
+                                              "provider",
+                                              "outcome",
+                                              "command"
+                                            ],
+                                            "open": true
+                                          },
+                                          "at": {
+                                            "type": "number"
+                                          },
+                                          "nativeMessageId": {
+                                            "type": "string"
+                                          },
+                                          "late": {
+                                            "type": "boolean",
+                                            "const": true
+                                          }
+                                        },
+                                        "required": [
+                                          "via"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "receipt"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "unconfirmed_blocking"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "no_receipt",
+                                          "runtime_exit",
+                                          "connection_lost",
+                                          "server_restart",
+                                          "stop_unconfirmed",
+                                          "target_stopped"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "unconfirmed_released"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "no_receipt",
+                                          "runtime_exit",
+                                          "connection_lost",
+                                          "server_restart",
+                                          "stop_unconfirmed",
+                                          "target_stopped"
+                                        ],
+                                        "open": true
+                                      },
+                                      "releasedAt": {
+                                        "type": "string"
+                                      },
+                                      "proof": {
+                                        "type": "string",
+                                        "enum": [
+                                          "user",
+                                          "later_turn",
+                                          "target_turn_ended",
+                                          "session_rotated",
+                                          "runtime_ended",
+                                          "stop_confirmed",
+                                          "turn_settled",
+                                          "legacy"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause",
+                                      "releasedAt",
+                                      "proof"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "aborted"
+                                      },
+                                      "cause": {
+                                        "type": "string",
+                                        "enum": [
+                                          "withdrawn",
+                                          "replaced_by_steer",
+                                          "not_sent",
+                                          "rejected"
+                                        ],
+                                        "open": true
+                                      },
+                                      "restorable": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "cause",
+                                      "restorable"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "target": {
+                                "type": "object",
+                                "properties": {
+                                  "nativeSessionId": {
+                                    "type": "string"
+                                  },
+                                  "turnId": {
+                                    "type": "string"
+                                  },
+                                  "ownerRunId": {
+                                    "type": "string"
+                                  },
+                                  "open": {
+                                    "type": "boolean",
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "nativeSessionId",
+                                  "turnId"
+                                ]
+                              },
+                              "releaseProofRequired": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "sourceRunId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "role",
+                              "ingress",
+                              "target"
+                            ]
+                          }
+                        ]
+                      },
+                      "standing": {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "submitting",
+                              "queued",
+                              "sending",
+                              "resuming",
+                              "waiting_boundary",
+                              "awaiting_receipt",
+                              "received",
+                              "running",
+                              "completed",
+                              "unconfirmed",
+                              "outcome_unknown",
+                              "task_failed",
+                              "send_failed",
+                              "stopped",
+                              "cancelled"
+                            ],
+                            "open": true
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "message",
+                              "steer"
+                            ],
+                            "open": true
+                          },
+                          "sentOn": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "occupying": {
+                            "type": "boolean"
+                          },
+                          "actions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "check",
+                                "restore",
+                                "cancel",
+                                "retry"
+                              ],
+                              "open": true
+                            }
+                          }
+                        },
+                        "required": [
+                          "status",
+                          "kind",
+                          "occupying",
+                          "actions"
                         ]
                       }
                     },
@@ -13374,6 +17370,66 @@
                             ],
                             "open": true
                           }
+                        },
+                        "standing": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "submitting",
+                                "queued",
+                                "sending",
+                                "resuming",
+                                "waiting_boundary",
+                                "awaiting_receipt",
+                                "received",
+                                "running",
+                                "completed",
+                                "unconfirmed",
+                                "outcome_unknown",
+                                "task_failed",
+                                "send_failed",
+                                "stopped",
+                                "cancelled"
+                              ],
+                              "open": true
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "message",
+                                "steer"
+                              ],
+                              "open": true
+                            },
+                            "sentOn": {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            "occupying": {
+                              "type": "boolean"
+                            },
+                            "actions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "check",
+                                  "restore",
+                                  "cancel",
+                                  "retry"
+                                ],
+                                "open": true
+                              }
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "kind",
+                            "occupying",
+                            "actions"
+                          ]
                         }
                       },
                       "required": [
@@ -13385,7 +17441,8 @@
                         "prompt",
                         "createdAt",
                         "updatedAt",
-                        "actions"
+                        "actions",
+                        "standing"
                       ]
                     }
                   },

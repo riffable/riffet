@@ -48,7 +48,7 @@ function unionBranches(schema: JsonSchema): JsonSchema[] | undefined {
 function branchSignature(branch: JsonSchema): string {
   if ('const' in branch) return `const:${JSON.stringify(branch.const)}`;
   const properties = object(branch.properties) ? branch.properties as Record<string, JsonSchema> : {};
-  for (const key of ['type', 'kind', 'mode', 'ok']) {
+  for (const key of ['type', 'kind', 'mode', 'ok', 'role']) {
     const property = properties[key];
     if (property && 'const' in property) return `${key}:${JSON.stringify(property.const)}`;
   }
