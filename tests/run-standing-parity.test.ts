@@ -71,6 +71,8 @@ const CHECK_EXCEPTIONS: CheckException[] = [];
 const RESTORE_EXCEPTIONS: RestoreException[] = [
   { row: 'extra: uncertain, nothing written', server: true, standing: false,
     why: 'Only the control snapshot offered it, and no client reads that action for an entry outside the queue.' },
+  { row: 'extra: steer rejected after its dispatch', server: false, standing: true,
+    why: 'A refused steer was not taken, so its text comes back; web and Kotlin already offered it.' },
 ];
 
 /** Web's `restorable` and Kotlin's against the server's `canRestore`, on every row where the three do not all say the same. */
@@ -127,11 +129,11 @@ describe('run standing against what clients work out today', () => {
     expect(found).toEqual(RESTORABLE_DIFFERENCES);
   });
 
-  // To be settled before clients read standing.actions: a rejected steer was not taken, so its text should come back.
-  it('tracks the steer rejected after its dispatch at today\'s values', () => {
+  // A refused steer was not taken, so its text comes back: standing follows the clients, not the control snapshot's stricter rule.
+  it('restores a steer rejected after its dispatch, as web and Kotlin do', () => {
     const row = rows.find(entry => entry.name === 'extra: steer rejected after its dispatch')!;
     expect({ web: canRestoreUnsentRun(row.run), kotlin: kotlinRestorable(row.run), server: canRestore(row.run), standing: standingOfRun(row.run).actions.includes('restore') })
-      .toEqual({ web: true, kotlin: true, server: false, standing: false });
+      .toEqual({ web: true, kotlin: true, server: false, standing: true });
   });
 
   it('records where occupying parts from the run state', () => {

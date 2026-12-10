@@ -309,7 +309,8 @@ export function advance(lifecycle: RunLifecycle, event: RunEvent): RunLifecycle 
       if (ingress.kind === 'fenced' && ingress.phase === 'writing' && !execution) return moved(lifecycle, { kind: 'aborted', cause: 'not_sent', restorable: event.restorable });
       return undefined;
     case 'rejected':
-      if ((ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking') && !execution) return moved(lifecycle, { kind: 'aborted', cause: 'rejected', restorable: false });
+      // A refused steer was not taken, so its text can be restored; a refused command is over.
+      if ((ingress.kind === 'fenced' || ingress.kind === 'unconfirmed_blocking') && !execution) return moved(lifecycle, { kind: 'aborted', cause: 'rejected', restorable: lifecycle.role === 'steer' });
       return undefined;
     case 'fell_back':
       if (lifecycle.role !== 'steer' || ingress.kind !== 'queued' && ingress.kind !== 'preparing') return undefined;

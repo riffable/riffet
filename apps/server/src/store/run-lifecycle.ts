@@ -90,7 +90,9 @@ function ingressOf(run: Run, native: Native): IngressState {
     if (native.nativeMessageId) return { kind: 'delivered', receipt: receipt! };
     if (stage === 'provider_failed' && !steer && !(native.slashCommand === true && !native.nativeTurnId)) return released(run, native, 'turn_settled');
     const rejected = stage === 'provider_failed' || stage === 'steer_rejected' && finite(native.timings?.dispatchAt);
-    return { kind: 'aborted', cause: rejected ? 'rejected' : 'not_sent', restorable: !native.queueReleasedAt && !crossedFence(native) };
+    // A steer the CLI refused was not taken: its text can go back to the composer, written or not.
+    const restorable = steer && stage === 'steer_rejected' || !native.queueReleasedAt && !crossedFence(native);
+    return { kind: 'aborted', cause: rejected ? 'rejected' : 'not_sent', restorable };
   }
   if (native.delivery === 'cancelled') {
     if (native.nativeMessageId) return { kind: 'delivered', receipt: receipt! };
