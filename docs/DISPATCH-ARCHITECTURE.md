@@ -322,7 +322,7 @@ const canAutoFold =
 
 **M2 的差异。**
 
-- 邮箱在 actor 的边界上：唤醒、后端观测、命令结束三类消息经 `native/mailbox.ts#Mailbox` 逐条处理，处理函数不嵌套。发送、引导、停止、恢复检查仍是会话锁下的异步操作，它们在 `await` 之间直接做比较后写入，观测到的内容和完成信号回到同一个邮箱。没有改写成「状态 + 消息 → 状态 + 副作用」的纯函数：Node 单线程下同步处理函数本身是原子的，跨 `await` 的一致性由写入入口保证（当时是 `transitionNativeRun` 的比较后写入，2026-12-10 起是 `Store.applyRunEvent`：事件在 Run 当前状态不适用时不写入），改写不会增加保证，只会增加一份与 `runs` 表并存的内存状态。
+- 邮箱在 actor 的边界上：唤醒、后端观测、命令结束三类消息经 `native/mailbox.ts#Mailbox` 逐条处理，处理函数不嵌套。发送、引导、停止、恢复检查仍是会话锁下的异步操作，它们在 `await` 之间直接做比较后写入，观测到的内容和完成信号回到同一个邮箱。没有改写成「状态 + 消息 → 状态 + 副作用」的纯函数：Node 单线程下同步处理函数本身是原子的，跨 `await` 的一致性由写入入口保证（当时是 `transitionNativeRun` 的比较后写入，2026-12-10 起是 `Store.applyRunEvent`：事件在 Run 当前状态不适用时不写入），改写不会增加保证，只会增加一份与 `runs` 表并存的内存状态。2026-12-10 修订：观测的处理已改写成纯函数（`native/session-machine.ts#reduce`，docs/TURN-LIFECYCLE.md §12.8）。当时担心的第二份状态没有出现：内核经只读端口按需读 `runs` 表，只返回要做的写入，常驻内存的仍是原来那几个 Map。改写换来的是可以脱离存储和时钟、以毫秒级的属性测试检查不变量。发送、引导、停止、恢复仍是会话锁下的异步操作，逐步移入。
 - 阶段不是存储的状态机，而是推导值（`native/trace.ts#SessionPhase`，取值 `stopping`、`recovering`、`sending`、`running`、`unconfirmed`、`queued`、`idle`），与 `SessionControlSnapshot` 一样由未完结的 run 和在途操作算出。§4.2 的五个主状态对应客户端看到的 `ActiveTurnState.phase`。按 run 记录证据的几个 Map（回执前到达的回合结果、修订号、空闲起点）保留为字段，各自有上限或随 run 结束清除。
 - 验收里的「并发 stop/steer/send/configure 零竞态」由 `native/dispatch.property.test.ts` 检查：模拟 CLI 加随机交错，覆盖终端型和协议型两种后端，性质是 S1、S3、A3 和静止后无残留。它找出并已修复两处活性缺陷：回执晚于回合结束时 run 永远停在 `running`；队列只被后端状态挡住且空闲推送缺失时不再前进。
 - 可观测性：阶段变化与每个 run 的投递状态变化写入服务日志的 `dispatch` 范围（`native/trace.ts#DispatchTrace`）。

@@ -102,8 +102,8 @@ dispatch 日志只记 `cause: observation`，不记是哪条观测、来自哪�
 ### 4.4 证据隔离（P3 已实施）
 
 - 不另设尝试号：一条消息至多写入一次（DELIVERY S1），写入栅栏就标定了它唯一的一次尝试。证据只认写入之后的：`busyAt` 只在 `input_sent`、`observed` 时记，`firstOutputAt` 只认基线序号之后的输出，空闲起点只在 `observed` 后开始计。
-- 证据按回合归属（`actor-observations.ts#ownTurn`）：状态的 `activeTurn`、输出事件的回合 ID 与 Run 的回合不同就不计入；Run 还没有回合 ID 时，指向我们另一条消息的回合、或已听到结束的回合，也不计入。
-- 状态点名的回合属于先写入的消息（按写入栅栏的时间 `dispatchAt`，不按创建顺序：「立即发送」和重启后的引导会先写入后创建的 Run），或者这个回合的结束已经听到（`heardEnds`，覆盖停下的消息在 Run 结算后才被 CLI 记下、没有 Run 绑定到该回合的情形）时（`actor-observations.ts#earlierTurn`），这条状态落后于那一回合的结束：不据此把较新的消息判为「被后续回合取代」，也不因它推迟空闲收敛。
+- 证据按回合归属（`session-machine.ts#ownTurn`）：状态的 `activeTurn`、输出事件的回合 ID 与 Run 的回合不同就不计入；Run 还没有回合 ID 时，指向我们另一条消息的回合、或已听到结束的回合，也不计入。
+- 状态点名的回合属于先写入的消息（按写入栅栏的时间 `dispatchAt`，不按创建顺序：「立即发送」和重启后的引导会先写入后创建的 Run），或者这个回合的结束已经听到（`heardEnds`，覆盖停下的消息在 Run 结算后才被 CLI 记下、没有 Run 绑定到该回合的情形）时（`session-machine.ts#earlierTurn`），这条状态落后于那一回合的结束：不据此把较新的消息判为「被后续回合取代」，也不因它推迟空闲收敛。
 - 结束丢失、又没有 Run 绑定到该回合时，落后的状态无法和下一条消息自己的回合区分。这是结束丢失的问题，由迟到的结束或空闲收敛处理，不在证据隔离里猜。
 - P2 之后这些证据不再决定结局，`busyAt`、`firstOutputAt` 只用于统计（首字耗时）和旧客户端的忙碌判断；隔离的作用是让它们和「被取代」的判断不被前一回合污染。
 - Cursor `interrupt` 结束时对 `paneBusyAt` 的重置保留，只服务没有 live tap 的兜底路径；有 tap 时停下的 run 按它的 request 隔离（§4.6）。
@@ -372,7 +372,7 @@ Mac：W，沿用同步接口。iPhone 和 Android 同样沿用同步接口。
 | Antigravity | CHAINED、EARLY_CONTINUE 不结束回合；下一个 execution 按 agy 自己的顺序（下一条执行器记录与步骤里出现的下一个 execution 一致）报为接续（`transcript.ts#mapAgySnapshot`）；下一个 execution 出现但对不上时按完成结束；下一个还没出现时回合保持开着；agy 此时退出，Run 由空闲收敛记为结果未确认，日志里的回合没有结束（已知缺口） |
 | Claude | 只凭 hook 看到被顶掉（`superseded`）时不报 Run 终态（`runtime.ts#onTurnEnded`）；转写里的下一条提示行结束上一回合：有具名结束按记录，没有时写 `interrupted`（`lane-read.ts#open`），Run 记为结果未确认。完整导入保留 scratch 中已有的结束 |
 | Codex、TraeX | 发送期间开始的回合只在用户项带本条消息标记、或 `turn/start` 应答给出该回合时认领（`turns.ts#bindDispatchedTurn`）；审批请求不再认领 |
-| 核心 | 接续与重新打开（`actor-observations.ts#continueTurn`、`reopenNamedTurn`）；停止结束后重读状态（`actor-interrupt.ts`）；清醒时钟（`packages/plugin-api/src/kit/awake-clock.ts`）接入回执确认、空闲收敛、CLI 忙的退避和调度时刻（`lane.ts#nextLook`），恢复通知让每个会话清空空闲起点并重读状态（`session-actor.ts#resumed`）；重建后重写 `meta.input`（`sync/sent-input.ts#rejournal`） |
+| 核心 | 接续与重新打开（`session-machine.ts#continueTurn`、`reopenNamedTurn`）；停止结束后重读状态（`actor-interrupt.ts`）；清醒时钟（`packages/plugin-api/src/kit/awake-clock.ts`）接入回执确认、空闲收敛、CLI 忙的退避和调度时刻（`lane.ts#nextLook`），恢复通知让每个会话清空空闲起点并重读状态（`session-actor.ts#resumed`）；重建后重写 `meta.input`（`sync/sent-input.ts#rejournal`） |
 
 ### 10.5 迁移
 
@@ -494,9 +494,9 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 ### 12.4 第一期保留的旧编码缺口
 
 - 旧编码把「回执」等同于 `nativeMessageId`。回合在回声之前被重新打开时，旧代码把投递写回 `input_sent`，模型上表现为 `unconfirmed_*` 或无 ID 的 `delivered` 回到 `fenced`，以及未确认的输入丢掉它绑定的回合。重新打开现在写 `observed`（§12.7），写入点全部改成事件后 `illegalEdge` 里为这三条边留的口子已删除。旧服务端留下的 `input_sent` 且 `running` 的行读作已收到并运行，重启时改记为 `observed`。
-- steer 回退为消息后沿用原 `commandId`。它重新过栅栏并清掉回合绑定后，原目标回合迟到或重放的结局若带着这个 `commandId` 仍能绑上并结算它。第一期只挡住了尚未过栅栏的情形（`actor-observations.ts#canApplyTurnOutcome`）。
+- steer 回退为消息后沿用原 `commandId`。它重新过栅栏并清掉回合绑定后，原目标回合迟到或重放的结局若带着这个 `commandId` 仍能绑上并结算它。第一期只挡住了尚未过栅栏的情形（`session-machine.ts#canApplyTurnOutcome`）。
 - 对单条 Run 读 `queueReleasedAt`、`stage` 的判断还留在 `native/`、`store/` 和各后端的回执认领里；列表级的放行过滤已全部由分桶取代。
-- 属性测试曾有一个早于这次重构的反例：停止在途时 CLI 换 ID 重发请求（旧 ID 先报取消、再报续跑），随后停止调用失败，Run 停在 `turn_outcome_unknown` 而回合仍在新 ID 下运行。原因是「停止进行中」一律不重新打开。现在停止记下它要结束的 Run（`SessionActor` 的 `stopTargets`），续跑的正是其中之一时照常重新打开（`actor-observations.ts#continueTurn`）：停止成功会把它作为目标结算为用户停止，失败则它继续运行。
+- 属性测试曾有一个早于这次重构的反例：停止在途时 CLI 换 ID 重发请求（旧 ID 先报取消、再报续跑），随后停止调用失败，Run 停在 `turn_outcome_unknown` 而回合仍在新 ID 下运行。原因是「停止进行中」一律不重新打开。现在停止记下它要结束的 Run（`SessionActor` 的 `stopTargets`），续跑的正是其中之一时照常重新打开（`session-machine.ts#continueTurn`）：停止成功会把它作为目标结算为用户停止，失败则它继续运行。
 
 ### 12.5 不变量
 
@@ -517,9 +517,9 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 | 期次 | 内容 | 状态 |
 |---|---|---|
 | P1 | 模型与旧字段解码、迁移校验、分桶与两个列表查询、清除列表级放行过滤 | 已落地 |
-| P2 | 按 Run 推进的纯内核与事件写入口（§12.7，已落地，写入点全部改完，§12.4 的三条边已删）；会话级 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（放在 `apps/server/src/native/`）；I1–I7 属性测试；删除 §12.4 的三条边 | 进行中 |
+| P2 | 按 Run 推进的纯内核与事件写入口（§12.7，已落地，写入点全部改完，§12.4 的三条边已删）；会话级 `reduce(state, event, clock) → { state, effects }` 与 Effect 外壳（§12.8：观测与回执超时已落地，唤醒与准入、发送、引导、恢复、停止还在外壳里）；内核层属性测试（I1、I2、I3、I5 已落地） | 进行中 |
 | P3 | 持久化模型本身，删除旧字段（契约升大版本，四端与插件 API 同一次升级），时间线与控制快照共用一份投递状态投影，历史行一次性迁移 | 未做 |
-| P4 | TUI Surface Kit 的输入框几何原语，四个后端 × 五类画面的 tmux 与 riffet-mux 读数一致性门禁 | 未做 |
+| P4 | TUI Surface Kit 的输入框几何原语（`packages/plugin-api/src/kit/surface.ts`），四个后端 × 五类画面的 tmux 与 riffet-mux 读数一致性门禁（`apps/server/src/terminal/mux-parity.test.ts` 第 2 组） | 已落地 |
 
 ### 12.7 按 Run 推进的内核
 
@@ -565,3 +565,16 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 - 停止结束了 CLI 本身时（`target_stopped` 带 `runtimeEnded`），要求驱动证明的 steer 也随之放行。
 
 P2 里 steer 仍在目标回合结束时才关闭（`target.open`），因为客户端还在按旧字段显示它，改为送达即关闭放在 P3。
+
+### 12.8 会话级内核
+
+`apps/server/src/native/session-machine.ts#reduce(state, event, clock)` 决定一次观测对这个会话的 Run 意味着什么，返回 `{ state, effects, failure? }`。它不写存储、不读墙钟：
+
+- `state.durable`（`DurableView`）是到存储的只读端口，按需读取，不是第二份副本。`state.memory`（`ActorMemory`）是 actor 在消息之间记住的东西：空闲起点、回执前到达的结局、修订号、听到过的结束和接续、停止是否在途及其目标。内核不改传入的 Map，只在第一次要改时复制，没动过的字段原样返回。
+- 事件目前有三种：`events`（CLI 写下的事件）、`status`（后端报告的状态）、`delivery_check`（回执是否超时）。唤醒与准入、发送、引导、恢复、停止还在外壳里，按 §12.6 逐步移入。
+- `Effect` 是内核要外壳做的事，按原处理顺序排列：`run_event`（`Store.applyRunEvent`）、`annotate`（`Store.annotateNativeRun`）、`requeue_steer`、`wake_soon`、`session_activity`、`release_ended_steers`。最后一种仍由外壳对着存储判断，因为「目标回合是否结束」要查会话里别的 Run，必须在前面的写入生效之后再查。
+- 同一步里后面的判断要读到前面的写入（回执先绑定回合，结局再按回合找到这条 Run）。内核通过 `Ledger` 读：它把这一步已经产生的写入叠在 `durable` 上，叠加用的是存储自己写入时调用的同一组纯函数（`store/run-step.ts#stepRun`、`annotatedRun`、`steerFallbackPatch`），所以只有一份「一条 Run 写入后变成什么」的实现。
+- 每个写入类 Effect 带着内核的预期（`expect`：写入后的状态，或存储会拒绝）。外壳 `actor-observations.ts#applyEffect` 写完后比较，不一致就报告 `session step expected run …`，测试里任何一次报告都会让用例失败。
+- 外壳先把内核改过的记忆写回 actor，再按顺序应用 Effect；某次读取抛错时，之前的 Effect 照常应用，随后把错误抛出。存储的同步订阅者（`runChanged` 等）因此在整步结束后才运行，不再夹在两次写入之间。
+
+内核层属性测试（`session-machine.test.ts`）用一个只靠 `stepRun` 应用 Effect 的内存存储，随机交错回声、回执、结局及其修订、重新打开、接续、输出、状态、时钟推进、丢失回执、用户放行和停止，每步检查 I1、I2、I3、I5 以及每个 Effect 都是合法迁移。I1 有两处不是无条件成立：驱动明确报告更早的回合重新运行（`native_turn_reopened`，或修订号更高的结局推翻猜测的结束）时，内核照驱动说的重新打开，即使之后已有消息写入；生成器在后一条消息写入后不产生这两种事件。端到端的 `dispatch.property.test.ts`（真实存储、actor、锁）继续保留。

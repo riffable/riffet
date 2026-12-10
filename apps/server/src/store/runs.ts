@@ -5,13 +5,11 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
-import { NATIVE_MODEL_LIMIT, restartObservation, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
+import { NATIVE_MODEL_LIMIT, restartObservation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
-import {
-  agrees, bucketOfRun, illegalEdge, shapeOf, legacyLifecycleOf, lifecycleOf, lifecycleViolations, refreshed, storedLifecycle, withLifecycle,
-  type LifecycleBucket,
-} from './run-lifecycle.js';
-import { advance, type RunEvent } from './run-machine.js';
+import { bucketOfRun, shapeOf, legacyLifecycleOf, lifecycleOf, lifecycleViolations, type LifecycleBucket } from './run-lifecycle.js';
+import type { RunEvent } from './run-machine.js';
+import { annotatedRun, isRetiredUnconfirmed, steerFallbackPatch, stepRun, withErrorRef, type Step, type StepContext } from './run-step.js';
 import {
   fingerprint, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
   type MessageSearchHit, type PendingForkBrief, type StorePort,
@@ -149,14 +147,8 @@ export function steerQueuedNativeRun(port: StorePort, sessionId: string, sourceR
 
 export function requeueSteer(port: StorePort, id: string, options?: { provenInputEmpty: true }): IdentifiedRun | undefined {
   return port.transaction(() => {
-    const native = port.getRun(id).native;
-    if (native?.intent !== 'steer') return undefined;
-    if (options && (!native.inputReleaseProofRequired || native.nativeMessageId || native.queueReleasedAt)) return undefined;
-    return applyRunEvent(port, id, { type: options ? 'proven_empty' : 'fell_back' }, {
-      intent: undefined, ownerRunId: undefined, diagnostic: undefined,
-      ...(!options ? { nativeTurnId: undefined, renderedText: undefined } : {}),
-      delivery: 'queued', stage: 'steer_fallback', timings: { ...native.timings, fallbackAt: native.timings?.fallbackAt ?? Date.now() },
-    }, { state: 'queued', error: undefined });
+    const fallback = steerFallbackPatch(port.getRun(id).native, Date.now(), Boolean(options));
+    return fallback && applyRunEvent(port, id, fallback.event, fallback.native, fallback.run);
   });
 }
 
@@ -246,9 +238,6 @@ export function listRuns(port: StorePort, sessionId: string): IdentifiedRun[] {
   return (port.sql('SELECT json FROM runs WHERE session_id=? ORDER BY rowid').all(sessionId) as { json: string }[]).map(r => port.run(r.json));
 }
 
-/** `errorRef` words `error`: a patch that writes the message without naming its ref leaves no ref behind. */
-const withErrorRef = (patch: Partial<Run>): Partial<Run> => 'error' in patch && !('errorRef' in patch) ? { ...patch, errorRef: undefined } : patch;
-
 /** Patches a run's own fields. A native run's lifecycle moves only through `applyRunEvent`. */
 export function updateRun(port: StorePort, id: string, patch: Partial<Run>): IdentifiedRun {
   const current = getRun(port, id);
@@ -261,13 +250,7 @@ export function updateRun(port: StorePort, id: string, patch: Partial<Run>): Ide
   return item;
 }
 
-/** A confirmed Claude handoff ends this input's claim on the queue, while its delivery stays unknown. */
-export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails): boolean {
-  return native.delivery === 'uncertain' && !native.inputReleaseProofRequired && !native.nativeMessageId && !native.queueReleasedAt
-    && retiresInputsOnIdRotation(session.backendId) && native.backendId === session.backendId
-    && !!native.nativeSessionId && native.nativeSessionId !== session.nativeSessionId
-    && session.previousNativeSessionIds?.includes(native.nativeSessionId) === true;
-}
+export { isRetiredUnconfirmed };
 
 /**
  * The lifecycle's edges are checked where every one of them is written (`run-lifecycle.ts#illegalEdge`). A run created
@@ -275,14 +258,12 @@ export function isRetiredUnconfirmed(session: Session, native: NativeRunDetails)
  * not apply. One from before is read into the model on a best effort, so an edge that looks wrong there is reported
  * and let through.
  */
-function legalEdge(port: StorePort, current: Run, next: Run): boolean {
-  const illegal = illegalEdge(lifecycleOf(current)!, lifecycleOf(next)!);
-  if (!illegal) return true;
+function legalEdge(current: Run, step: Step): boolean {
+  if (!step.illegal) return true;
+  const next = step.run;
   const detail = `${current.native!.delivery}/${current.native!.stage ?? ''}/${current.state} -> ${next.native!.delivery}/${next.native!.stage ?? ''}/${next.state}`;
-  const since = port.getSetting<string | undefined>(LIFECYCLE_MODEL_SINCE, undefined);
-  const older = since !== undefined && current.createdAt < since;
-  lifecycleViolations.report(`[dispatch] run ${current.id} ${older ? 'made' : 'was refused'} a transition its lifecycle does not allow (${illegal}): ${detail}`);
-  return older;
+  lifecycleViolations.report(`[dispatch] run ${current.id} ${step.older ? 'made' : 'was refused'} a transition its lifecycle does not allow (${step.illegal}): ${detail}`);
+  return step.older;
 }
 
 /** Writes a run its transition produced and tells everyone who follows runs. Inside the caller's transaction. */
@@ -297,12 +278,11 @@ function commit(port: StorePort, current: Run, run: IdentifiedRun): void {
   }
 }
 
-function patched(port: StorePort, current: IdentifiedRun, native: NativeRunDetails, runPatch: Partial<Run>): IdentifiedRun {
-  return port.identified({
-    ...current, ...withErrorRef(runPatch),
-    id: current.id, sessionId: current.sessionId, commandId: current.commandId, prompt: current.prompt, updatedAt: now(), native,
-  });
-}
+const stepContext = (port: StorePort, current: Run): StepContext => ({
+  now: now(),
+  session: () => port.getSession(current.sessionId),
+  modelSince: () => port.getSetting<string | undefined>(LIFECYCLE_MODEL_SINCE, undefined),
+});
 
 /**
  * Writes what a run carries without moving it: an id, a turn binding, a time, a diagnostic. A patch that reads as
@@ -312,16 +292,13 @@ export function annotateNativeRun(port: StorePort, id: string, nativePatch: Part
   return port.transaction(() => {
     const current = getRun(port, id);
     if (!current.native) return undefined;
-    const written = patched(port, current, { ...current.native, ...nativePatch }, runPatch);
-    const before = legacyLifecycleOf(current)!, after = legacyLifecycleOf(written)!;
-    if (shapeOf(before) !== shapeOf(after)) {
-      lifecycleViolations.report(`[dispatch] run ${id} was refused a data patch that reads as a change of state ("${shapeOf(before)}" to "${shapeOf(after)}")`);
+    const result = annotatedRun(current, nativePatch, runPatch, stepContext(port, current))!;
+    if ('refused' in result) {
+      lifecycleViolations.report(`[dispatch] run ${id} was refused a data patch that reads as a change of state ("${result.refused.before}" to "${result.refused.after}")`);
       return undefined;
     }
-    const stored = storedLifecycle(current.native);
-    const run = { ...written, native: withLifecycle(written.native!, stored ? refreshed(stored, after) : after) };
-    commit(port, current, run);
-    return run;
+    commit(port, current, result.run);
+    return result.run;
   });
 }
 
@@ -334,24 +311,14 @@ export function applyRunEvent(port: StorePort, id: string, event: RunEvent, nati
   return port.transaction(() => {
     const current = getRun(port, id);
     if (!current.native) return undefined;
-    let next = advance(lifecycleOf(current)!, event);
-    if (!next) return undefined;
-    const native = { ...current.native, ...nativePatch };
-    // A send crossing the handoff can first become uncertain after the binding has already moved.
-    if (next.ingress.kind === 'unconfirmed_blocking' && isRetiredUnconfirmed(port.getSession(current.sessionId), native)) {
-      native.queueReleasedAt = now();
-      next = advance(next, { type: 'released', at: native.queueReleasedAt, proof: 'session_rotated' }) ?? next;
+    const step = stepRun(current, event, nativePatch, runPatch, stepContext(port, current));
+    if (!step) return undefined;
+    if (!step.agreed) {
+      lifecycleViolations.report(`[dispatch] run ${id} ${event.type}: the fields written read as "${shapeOf(step.fields)}", the run is "${shapeOf(step.next)}"`);
     }
-    const written = patched(port, current, native, runPatch);
-    const fields = legacyLifecycleOf(written)!;
-    if (!agrees(next, fields)) {
-      lifecycleViolations.report(`[dispatch] run ${id} ${event.type}: the fields written read as "${shapeOf(fields)}", the run is "${shapeOf(next)}"`);
-    }
-    // The older fields stay the record of what a run carries; the machine's word is the state it is in.
-    const run = { ...written, native: withLifecycle(written.native!, shapeOf(next) === shapeOf(fields) ? refreshed(next, fields) : next) };
-    if (!legalEdge(port, current, run)) return undefined;
-    commit(port, current, run);
-    return run;
+    if (!legalEdge(current, step)) return undefined;
+    commit(port, current, step.run);
+    return step.run;
   });
 }
 

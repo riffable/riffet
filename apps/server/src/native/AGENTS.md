@@ -12,6 +12,7 @@ verify:
 
 - `dispatch.ts#NativeDispatcher`：消息从 `queued` 到终态的唯一推进方，也负责暂停派发与重启判断。
 - `session-actor.ts#SessionActor`：一个会话的调度状态与在途操作。外部来的三类消息（唤醒、后端观测、命令结束）都经 `mailbox.ts#Mailbox` 逐条处理。
+- `session-machine.ts#reduce`：一次观测（CLI 事件、后端状态、回执超时检查）对会话里各条 Run 的结论，纯函数，返回要做的写入（`Effect`）。`actor-observations.ts` 是它的外壳：备好输入、按顺序应用 Effect（docs/TURN-LIFECYCLE.md §12.8）。
 - `lane.ts#admission`：下一条该谁启动、被什么挡住；客户端看到的队列状态与调度器用同一份结果（`lane.ts#queueOf`）。`lane.ts#nextLook` 给出该会话下一次需要再看的时刻。
 - `reclaim.ts#AgentReclaimer`：按上次使用时间与内存预算停掉空闲 CLI。
 - `terminal-hold.ts#TerminalHolds`：会话交给终端（`riffet resume`）期间的单写入方约束。
@@ -21,12 +22,13 @@ verify:
 
 - 一条消息写入 CLI 至多一次，超时、重启、收敛都不重写；不确定的投递记为 `uncertain` 并占住队列（`lane.ts#holdsUnconfirmed`），可由用户确认，也可凭后端证据写入 `queueReleasedAt`。放行只解除队列阻塞，历史结果仍可由带标回执更正。契约见 docs/DELIVERY.md §2。
 - CLI 不在提示符、也没有在跑回合时，消息只允许反复被拒 `session-actor.ts#CLI_BUSY_LIMIT_MS`；排在活跃回合后面不计时。只有待处理的设置重启可以暂停这个计时，后台任务不行。
+- `session-machine.ts` 里不写存储、不调 `Date.now()`、不碰 actor 的 Map：读走 `DurableView` 和 `Ledger`，时间走传入的 `clock`，写入只以 `Effect` 返回。同一步里要读到自己前面的写入时经 `Ledger`，它用 `store/run-step.ts` 的同一组函数叠加，不在内核里另写一遍写入规则。存储实际写出的结果与 Effect 的 `expect` 不一致会被报告并让测试失败。
 - 画面空闲不指明回合，不结算任何 Run：完成、失败、取消只来自带 `commandId` 或回合 ID 的结束事件（docs/TURN-LIFECYCLE.md T4）。只能看画面判断结束的后端，在驱动里判断并指明回合后再报。
-- 证据按回合归属（docs/TURN-LIFECYCLE.md T5）：`busyAt`、`firstOutputAt` 只认写入之后、属于本回合的状态和输出（`actor-observations.ts#ownTurn`）；状态点名我们更早一条消息的回合时，它落后于那一回合的结束，不触发「被后续回合取代」（`actor-observations.ts#earlierTurn`）。「直接发送」紧跟在停止之后，前一回合的尾部输出和滞后的状态都会出现。
-- 空闲收敛只有一档 `actor-observations.ts#IDLE_RECONCILE_MS`（60 s），把丢了结束事件的回合记为「结果未确认」，迟到的真实结局仍可更正。它要盖过 Stop hook 链和转写的批量落盘，缩短会先显示「结果未确认」再自我更正。
+- 证据按回合归属（docs/TURN-LIFECYCLE.md T5）：`busyAt`、`firstOutputAt` 只认写入之后、属于本回合的状态和输出（`session-machine.ts#ownTurn`）；状态点名我们更早一条消息的回合时，它落后于那一回合的结束，不触发「被后续回合取代」（`session-machine.ts#earlierTurn`）。「直接发送」紧跟在停止之后，前一回合的尾部输出和滞后的状态都会出现。
+- 空闲收敛只有一档 `session-machine.ts#IDLE_RECONCILE_MS`（60 s），把丢了结束事件的回合记为「结果未确认」，迟到的真实结局仍可更正。它要盖过 Stop hook 链和转写的批量落盘，缩短会先显示「结果未确认」再自我更正。
 - 持久绑定到 App Server 的会话由该进程持有回合。重启时附着终端已退出且观察端暂时离线，已收到回执的 Run 继续等其原生结局。
 - 「状态点名了另一个回合」只对状态点名过本回合的 Run 生效（Run 的 `timings.turnNamedAt`，要持久化：只放内存的话，重启后这条规则对所有 Run 失效），否则回合 ID 不属于同一套编号的后端会在一开始就被判为结果未确认。
-- 一条消息对应一条回合链（docs/TURN-LIFECYCLE.md T7）：`native_turn_continued` 把 Run 的 `nativeTurnId` 换成新 ID、旧 ID 进 `previousTurnIds`（`actor-observations.ts#continueTurn`）。旧 ID 迟到的结束不再结算它；推断或驱动给的结局（结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit`）随接续重新打开，但用户的停止、不以它为目标的停止进行中、之后已有消息写入（按写入栅栏时间比较，`overtaken`）都不重新打开；进行中的停止要结束的正是这条 Run 时照常重新打开，由停止的结果结算它。重新打开的 Run 记为已收到（`observed`），回显没到也不退回等回执：回合在跑就说明输入被收下了，否则它会在回执超时后变成 `uncertain` 占住队列。
+- 一条消息对应一条回合链（docs/TURN-LIFECYCLE.md T7）：`native_turn_continued` 把 Run 的 `nativeTurnId` 换成新 ID、旧 ID 进 `previousTurnIds`（`session-machine.ts#continueTurn`）。旧 ID 迟到的结束不再结算它；推断或驱动给的结局（结果未确认、`provider_cancelled`、`provider_failed`、`runtime_exit`）随接续重新打开，但用户的停止、不以它为目标的停止进行中、之后已有消息写入（按写入栅栏时间比较，`overtaken`）都不重新打开；进行中的停止要结束的正是这条 Run 时照常重新打开，由停止的结果结算它。重新打开的 Run 记为已收到（`observed`），回显没到也不退回等回执：回合在跑就说明输入被收下了，否则它会在回执超时后变成 `uncertain` 占住队列。
 - 判定窗口（回执确认、空闲收敛、CLI 忙的退避、`lane.ts#nextLook` 的调度时刻）一律用 `options.clock.elapsedSince`，不直接用 `Date.now()` 差值：睡眠或事件循环卡住之后墙钟差值会让所有窗口同时到期（T9）。测试不传 `clock` 时退回墙钟。
 - 回合的 checkpoint 与消息同时发出，不等待它；checkpoint 只保留能证明早于回合认领时间的内容，宁可拒绝恢复也不还原回合自己的改动（`dispatch.ts#NativeDispatcher` 内的 `beforeTurn`）。
 - `SessionActor` 的处理函数不嵌套：处理一条消息期间到达的消息排在它后面。处理函数内部要应用自己读到的观测时调 `apply`，不调 `observe`，否则会被排到当前消息之后。
@@ -55,7 +57,7 @@ verify:
 - 软停在 5 秒内收到原生会话和原回合的取消受理 `onAccepted` 后，可等结束至 13 秒；软停与回收共享 23 秒，已有绑定总上限仍为 30 秒。晚到或其他回合的回执不延长等待。写入前暂时无法核对的拒绝在同一窗口重查，已受理的取消不重发。用完时间后，`actor-interrupt-execution.ts#performInterrupt` 在会话锁中复核绑定并释放原运行时。强停的 Run 写入 `NATIVE_STOP_FORCED`，保留原生会话 ID 供后续队列恢复。
 
 - 历史 Codex 会话空闲后还有进程时，查巡检的 `subscribed` 保留条件。控制 watch 释放和转写跟随结束后，以 runtime 报告的最近使用时间计算空闲期。持久 socket 地址可以仍指向上一次写入的进程。
-- 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。它沿用原 `commandId`，原目标回合的结束事件带着这个 ID 到达时不结算它：未过写入栅栏的输入没有启动任何回合（`actor-observations.ts#canApplyTurnOutcome`）。
+- 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。它沿用原 `commandId`，原目标回合的结束事件带着这个 ID 到达时不结算它：未过写入栅栏的输入没有启动任何回合（`session-machine.ts#canApplyTurnOutcome`）。
 
 - Cursor 补充消息要按 `commandId` 查 Run。停在 `steer_waiting_boundary` 时，插件还在等目标回合的模型工具。领取后，`native.nativeInputBoundary` 记录 hook 事件、`tool_name`、`tool_use_id` 和主会话里的 `toolCallId`。用后者核对 Cursor chat store 的工具结果，再看 Run 的 `nativeMessageId`。CLI 日志中的成功 hook 也可能是 `AwaitShell` 的内部读文件。
 
