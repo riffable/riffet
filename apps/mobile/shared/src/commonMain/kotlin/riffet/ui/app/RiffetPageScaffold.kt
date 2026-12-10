@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -131,6 +132,7 @@ internal fun RiffetPageScaffold(
     val active = pageShowsGlass
     val capture = rememberMaterialCapture()
     val insets = remember { ChromeInsets() }
+    val edgeRow = pageColor()
     val bodyModifier = Modifier.fillMaxSize()
         .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
         .riffetMaterialSource(zIndex = 1f, capture = capture, enabled = active)
@@ -141,6 +143,16 @@ internal fun RiffetPageScaffold(
             drawRect(Brush.verticalGradient(0f to top, 0.45f to top.copy(alpha = top.alpha * 0.36f), 1f to top.copy(alpha = 0f), endY = height),
                 size = Size(size.width, height))
         }
+        // The top bar's blur clamps at its upper edge, the screen's top, repeating the body's first row through it: a
+        // coloured stroke scrolling past the top flashed the whole bar for a frame. The recorded first row stays what
+        // the page has there without content: its colour and the glow. Under the status bar and the top bar, the row
+        // itself is never seen.
+        .then(if (extendSystemBars) Modifier.drawWithContent {
+            drawContent()
+            val row = Size(size.width, 1f)
+            drawRect(edgeRow, size = row)
+            glow?.invoke()?.takeIf { it.isSpecified }?.let { drawRect(it, size = row) }
+        } else Modifier)
         // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
         .blurOnTap()
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
