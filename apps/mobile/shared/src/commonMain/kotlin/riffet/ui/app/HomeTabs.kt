@@ -57,6 +57,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.input.pointer.changedToDown
@@ -444,12 +445,18 @@ internal fun HomeShell(
     val style = LocalInterfaceStyle.current
     val surfaces = LocalRiffetSurfaces.current
     var barHeight by remember { mutableStateOf(0.dp) }
+    val tabletPanes = LocalTabletPanes.current != null
+    // Reading on moves the bar (and a tab's composer above it) out of the way; a rail or the tablet's panes stay.
+    val away = rememberScrollAway()
     val tabContent: @Composable () -> Unit = {
         CompositionLocalProvider(LocalTabChrome provides chrome,
             LocalTabContentBottomPadding provides if (!rail && chrome.pushed == 0) barHeight else 0.dp,
+            LocalScrollAway provides away.takeIf { !rail && !tabletPanes },
             content = content)
     }
-    if (LocalTabletPanes.current != null) {
+    // Another tab, or a page pushed over this one or popped off it, starts with the bar in place.
+    LaunchedEffect(away, tab, chrome.pushed) { away.show() }
+    if (tabletPanes) {
         Box(Modifier.fillMaxSize().keyboardPadding()) { tabContent() }
         return
     }
@@ -531,6 +538,8 @@ internal fun HomeShell(
     // unfolds it, at the finger's pace. Opening the disc unfolds it on its own spring.
     val unfolded = animateFloatAsState(if (navOpen) 1f else 0f, motion.spatialFraction(), label = "dock")
     val latestPosition by rememberUpdatedState(position)
+    // The pages starting to move (a swipe or a tap on the bar) bring the bar back before they settle.
+    LaunchedEffect(away) { snapshotFlow { latestPosition() }.collect { away.show() } }
     val fold = remember(dockTab) {
         derivedStateOf {
             val docked = dockTab ?: return@derivedStateOf 0f
@@ -598,6 +607,7 @@ internal fun HomeShell(
                         modifier = Modifier
                             .then(if (barShown) Modifier.snackbarBottomBar() else Modifier.leaving())
                             .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                            .scrollsAway(away)
                             .graphicsLayer { translationY = (size.height + gesture) * hidden.value },
                     )
                 }

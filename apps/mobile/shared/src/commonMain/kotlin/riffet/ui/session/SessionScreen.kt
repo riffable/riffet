@@ -1,6 +1,9 @@
 package riffet.ui.session
 
 import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.app.dropsWithScrollAway
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -686,6 +689,11 @@ fun SessionScreen(
             L10n.requiredActionTitle(it.reason, it.target, "") != null
     } == true
     val interactionCard = interaction?.takeUnless { (hasRequiredAction || blockage != null) && it.actions.isEmpty() }
+    // Reading on moves the composer out of the way, in a tab with the bar under it (the shell's), else on its own.
+    val scrollAway = riffet.ui.app.LocalScrollAway.current ?: riffet.ui.app.rememberScrollAway()
+    val navigationBars = WindowInsets.navigationBars
+    ComposerStays(scrollAway, holding = interactionCard != null || blockage != null)
+    LaunchedEffect(scrollAway, current.id) { scrollAway.show() }
     val connectionMessage = status?.connection?.takeIf { it.state == "failed" || it.state == "conflict" }?.let {
         it.message ?: stringResource(Res.string.session_connection_failed)
     }
@@ -888,6 +896,8 @@ fun SessionScreen(
                     layout(viewport.width, viewport.height) { viewport.place(0, 0) }
                 },
                 floatingBottomBar = true,
+                scrollAway = scrollAway,
+                bottomBarScrollsAway = true,
                 splitConversation = tabletop,
                 topBarTint = header?.tint,
                 glow = header?.glow,
@@ -1062,8 +1072,12 @@ fun SessionScreen(
                                     latestJump++
                                     store.jumpToLatest()
                                     follow.resume()
+                                    // Asked for the newest line: the composer comes back with it.
+                                    scrollAway.show()
                                 },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(chromePadding).padding(end = 8.dp, bottom = 4.dp),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(chromePadding).padding(end = 8.dp, bottom = 4.dp)
+                                    // Down to the edge the composer left: the way back to it.
+                                    .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) },
                             )
                         }
                     }
@@ -1698,3 +1712,17 @@ class SessionHeader internal constructor(
     internal val glow: () -> androidx.compose.ui.graphics.Color,
     internal val content: @Composable (status: @Composable () -> Unit) -> Unit,
 )
+
+/**
+ * The composer stays while a question or a blockage waits above it; only the page shown pins it. Its own scope, so
+ * the tab changing does not recompose the screen.
+ */
+@Composable
+private fun ComposerStays(scrollAway: riffet.ui.app.ScrollAway, holding: Boolean) {
+    val shown = riffet.ui.app.LocalPageActive.current
+    val key = remember { Any() }
+    DisposableEffect(scrollAway, key, shown && holding) {
+        scrollAway.pin(key, shown && holding)
+        onDispose { scrollAway.pin(key, false) }
+    }
+}

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -109,6 +110,10 @@ internal fun RiffetPageScaffold(
     bottomBar: (@Composable () -> Unit)? = null,
     /** Floating controls above the body. Outside the recorded body, their material samples it as chrome does. */
     overlay: (@Composable BoxScope.(PaddingValues) -> Unit)? = null,
+    /** What the body's scrolls are reported to: the tab shell's, unless the page keeps its own. */
+    scrollAway: ScrollAway? = LocalScrollAway.current,
+    /** The bottom bar leaves with [scrollAway] (a conversation's composer); the body keeps its room either way. */
+    bottomBarScrollsAway: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -155,6 +160,9 @@ internal fun RiffetPageScaffold(
         } else Modifier)
         // A tap on the page body ends a field's focus; chrome (top and bottom bar) keeps its own taps.
         .blurOnTap()
+        .nestedScroll(scrollAway ?: NoScrollAway)
+    // A tabletop dock stands under the hinge, clear of the reading half: it stays.
+    val leaving = if (bottomBarScrollsAway && scrollAway != null) Modifier.scrollsAway(scrollAway, enabled = hinge == null) else Modifier
     SubcomposeLayout(modifier.fillMaxSize()) { constraints ->
         val chromeConstraints = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)
         val upperLimit = hinge?.top?.roundToInt()?.coerceIn(0, constraints.maxHeight) ?: constraints.maxHeight
@@ -167,7 +175,7 @@ internal fun RiffetPageScaffold(
             }
         }.single().measure(chromeConstraints)
         val bottom = subcompose("bottom") {
-            if (bottomBar != null) Column(Modifier.fillMaxWidth().then(if (keyboardInDock) Modifier else bottomSurface)) {
+            if (bottomBar != null) Column(Modifier.fillMaxWidth().then(leaving).then(if (keyboardInDock) Modifier else bottomSurface)) {
                 // A floating island owns its material pass; continuous chrome already owns it.
                 // Branch on placement, so switching material never remounts the input subtree.
                 CompositionLocalProvider(LocalTightTabletopDock provides tightDock) {
