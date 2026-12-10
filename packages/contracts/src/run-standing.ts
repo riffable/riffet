@@ -6,13 +6,13 @@ export type RunStatus =
   | 'submitting'
   /** Waits its turn in the queue. */
   | 'queued'
-  /** Taken up: runtime starting, being written, or written and waiting for its echo. */
+  /** Taken up: the runtime is starting or the input is being written. */
   | 'sending'
   /** Taken up, the CLI is being resumed. */
   | 'resuming'
   /** A steer waiting for a step boundary. */
   | 'waiting_boundary'
-  /** A steer the provider accepted, echo not seen yet. */
+  /** Written, its echo not seen yet. */
   | 'awaiting_receipt'
   /** The CLI has it and nothing more is tracked of it: a steer (its turn is its target's), or a message that was let go before its turn was watched. */
   | 'received'
@@ -81,8 +81,7 @@ function statusOf(lifecycle: RunLifecycle, occupying: boolean): RunStatus {
   switch (ingress.kind) {
     case 'queued': return 'queued';
     case 'preparing': return ingress.step === 'resuming' ? 'resuming' : ingress.step === 'awaiting_boundary' ? 'waiting_boundary' : 'sending';
-    case 'fenced':
-      return lifecycle.role === 'steer' && ingress.phase === 'awaiting_echo' ? 'awaiting_receipt' : 'sending';
+    case 'fenced': return ingress.phase === 'awaiting_echo' ? 'awaiting_receipt' : 'sending';
     case 'delivered': return lifecycle.role === 'steer' ? 'received' : executionStatus(executionOfLifecycle(lifecycle), occupying);
     case 'unconfirmed_blocking': return 'unconfirmed';
     case 'unconfirmed_released': {

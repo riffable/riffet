@@ -9,7 +9,7 @@ const steer = (ingress: Extract<RunLifecycle, { role: 'steer' }>['ingress']): Ru
 // One lifecycle per status the server sends, with the actions and occupancy it carries.
 const CASES: Array<[Exclude<RunStatus, 'submitting'>, RunLifecycle, { actions: string[]; occupying: boolean }]> = [
   ['queued', { role: 'message', ingress: { kind: 'queued', lane: 'ordinary' } }, { actions: ['cancel'], occupying: true }],
-  ['sending', { role: 'message', ingress: { kind: 'fenced', phase: 'awaiting_echo' } }, { actions: [], occupying: true }],
+  ['sending', { role: 'message', ingress: { kind: 'fenced', phase: 'writing' } }, { actions: [], occupying: true }],
   ['resuming', { role: 'message', ingress: { kind: 'preparing', step: 'resuming' } }, { actions: ['cancel'], occupying: true }],
   ['waiting_boundary', steer({ kind: 'preparing', step: 'awaiting_boundary' }), { actions: ['cancel'], occupying: true }],
   ['awaiting_receipt', steer({ kind: 'fenced', phase: 'awaiting_echo', providerAcceptedAt: 1 }), { actions: [], occupying: true }],
@@ -46,6 +46,8 @@ describe('standingOf', () => {
     expect(standingOf(ended('idle'))).toMatchObject({ status: 'outcome_unknown', actions: ['check'] });
     expect(standingOf(steer({ kind: 'fenced', phase: 'awaiting_echo' })).status).toBe('awaiting_receipt');
     expect(standingOf(steer({ kind: 'fenced', phase: 'writing' })).status).toBe('sending');
+    expect(standingOf({ role: 'message', ingress: { kind: 'fenced', phase: 'awaiting_echo' } }).status).toBe('awaiting_receipt');
+    expect(standingOf({ role: 'message', ingress: { kind: 'fenced', phase: 'writing' } }).status).toBe('sending');
   });
 
   it('says how far the input got', () => {

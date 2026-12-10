@@ -42,7 +42,9 @@ function labelOf(standing: RunStanding): string {
   switch (standing.status) {
     case 'queued': case 'sending': case 'submitting': return standing.sentOn ? 'steer_fallback' : 'sending';
     case 'received': case 'running': case 'completed': return standing.sentOn ? 'steer_fallback' : '';
-    case 'resuming': case 'waiting_boundary': case 'awaiting_receipt': return standing.sentOn ? 'steer_fallback' : standing.status;
+    // Web words a message that waits for its echo as still sending; only a steer says it waits for a receipt.
+    case 'awaiting_receipt': return standing.sentOn ? 'steer_fallback' : standing.kind === 'steer' ? 'awaiting_receipt' : 'sending';
+    case 'resuming': case 'waiting_boundary': return standing.sentOn ? 'steer_fallback' : standing.status;
     default: return standing.status;
   }
 }
