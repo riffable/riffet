@@ -30,6 +30,7 @@ import {
   type TimelineChange,
   type TurnMeta,
   type TurnTally,
+  endedRun,
 } from './fold-helpers.js';
 import { extractDirectRowOutputs } from './outputs.js';
 import type { RowState, TimelineTables } from './tables.js';
@@ -52,7 +53,6 @@ export { rowFrames, timelineRuns, type ResetReason, type RowEntry, type Timeline
 /** Bumped when a change to the fold rules must refold every lane: it changes every lane's generation. */
 export const FOLD_VERSION = 26;
 const READ_BATCH = 2000;
-const TERMINAL_RUN = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TOOL_TYPES = new Set(['tool_call', 'tool_call_update']);
 
 /** `epoch` counts the times a lane's rows were dropped for being cold: it changes the generation, so a client holding the old rows is sent a snapshot. */
@@ -833,7 +833,7 @@ export class LaneFold {
     if (this.places.slice(start).some(place => before.has(place.turn))) return false;
     if ([...before].some(key => this.outlines.get(key)?.status === 'running')) return false;
     for (const item of this.items.slice(0, start)) {
-      if (item.kind === 'user' && (pendingOf(item) || (item.run ? !TERMINAL_RUN.has(item.run.state) : isRunRow(item)))) return false;
+      if (item.kind === 'user' && (pendingOf(item) || (item.run ? !endedRun(item.run, 'timeline/fold.hasLiveUserRun') : isRunRow(item)))) return false;
       if (item.kind === 'activity' && isLiveActivity(item.activity)) return false;
       if (item.kind === 'tool' && item.job?.status === 'running') return false;
     }

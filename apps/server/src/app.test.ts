@@ -253,7 +253,7 @@ describe('app route surface after ACP removal', () => {
       expect(oversized.json().error.code).toBe('SESSION_REFERENCE_TOO_LARGE');
       const sourceRun = store.acceptNativeRun(source.id, 'large-confirmed-run', { text: 'Original saved prompt', attachmentIds: [], context: [] }, { mode: 'agent' });
       seedRun(store, sourceRun.id, { native: { ...sourceRun.native!, delivery: 'observed', timings: { observedAt: Date.now() - 1000 },
-        renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) } });
+        renderedText: 'x'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }, state: 'running' });
       const log = new NativeEventLog(store.journal, source.id);
       log.assign({ sessionId: source.id, nativeId: 'journal-message', sequence: 1, type: 'agent_message_chunk', createdAt: new Date().toISOString(),
         data: { content: { text: 'Saved journal answer' }, attachments: [{ name: 'preview.png', type: 'image', data: 'A'.repeat(SESSION_REFERENCE_BUDGET.snapshotBytes + 1) }] } });
@@ -304,14 +304,14 @@ describe('app route surface after ACP removal', () => {
       expect(snapshot.messages.map(message => message.text)).toEqual(['Choose a database', 'Use SQLite because this is a local workbench.']);
       expect(store.journal.sessionBlob(source.id, ref.snapshotRef)).toBeUndefined();
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
-      seedRun(store, run.id,{native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
+      seedRun(store, run.id,{state:'running',native:{...run.native!,delivery:'observed',renderedText:'delivered reference'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      seedRun(store, run.id,{native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
+      seedRun(store, run.id,{state:'interrupted',native:{...run.native!,delivery:'cancelled',renderedText:'delivered reference',nativeMessageId:'confirmed-input'}});
       expect(contextReferences.readForAgent(recipient.id, ref.snapshotRef,0,1)).toMatchObject({messages:[{role:'user'}],next:1});
-      seedRun(store, run.id,{native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
+      seedRun(store, run.id,{state:'failed',native:{...run.native!,delivery:'failed',renderedText:'prepared but not delivered'}});
       expect(() => contextReferences.readForAgent(recipient.id, ref.snapshotRef)).toThrow();
       expect(() => contextReferences.readForAgent(source.id, ref.snapshotRef)).toThrow();
-      seedRun(store, run.id,{native:run.native});
+      seedRun(store, run.id,{state:'queued',native:run.native});
       const rendered = await contextReferences.render(run);
       expect(rendered.text).toContain(contextReferences.path(recipient.id, ref.snapshotRef));
       expect(await readFile(contextReferences.path(recipient.id, ref.snapshotRef), 'utf8')).toContain('Use SQLite');
@@ -342,13 +342,13 @@ describe('app route surface after ACP removal', () => {
       log.assign({ ...event('hidden-prompt', 'user_message_chunk', 'Private internal input'), data: { hidden: true, content: { type: 'text', text: 'Private internal input' } } });
       const originalPrompt = 'Follow up with the exact wording';
       const exact = store.acceptNativeRun(source.id, 'source-exact', { text: originalPrompt, attachmentIds: [], context: [] }, { mode: 'agent' });
-      seedNativeRun(store, exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' });
+      seedNativeRun(store, exact.id, ['queued'], { delivery: 'observed', nativeMessageId: 'exact-original-id' }, { state: 'running' });
       log.assign({ ...event('exact-new-id', 'user_message_chunk', `${originalPrompt}\n\nInjected references`), nativeAliases: ['exact-original-id'] });
       log.assign({ ...event('queue-receipt', 'native_input_receipt', 'Unrelated queue input'), runId: exact.id });
       const compacted = store.acceptNativeRun(source.id, 'source-compacted', { text: 'Persisted request before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      seedNativeRun(store, compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' });
+      seedNativeRun(store, compacted.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-input', nativeTurnId: 'compacted-turn' }, { state: 'running' });
       const compactedSteer = store.acceptNativeRun(source.id, 'source-compacted-steer', { text: 'Later correction before compaction', attachmentIds: [], context: [] }, { mode: 'agent' });
-      seedNativeRun(store, compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' });
+      seedNativeRun(store, compactedSteer.id, ['queued'], { delivery: 'observed', nativeMessageId: 'compacted-steer', nativeTurnId: 'compacted-turn', intent: 'steer' }, { state: 'running' });
       log.assign(event('compacted-answer', 'agent_message_chunk', 'The compacted turn answer', 'compacted-turn'));
       store.acceptNativeRun(source.id, 'source-not-delivered', { text: 'This request is still queued', attachmentIds: [], context: [] }, { mode: 'agent' });
       const later = await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-later' });
@@ -378,7 +378,7 @@ describe('app route surface after ACP removal', () => {
       const longText = '长段😀'.repeat(35_000);
       log.assign(event('large-readable', 'agent_message_chunk', longText));
       const longRun = (await post(`/api/sessions/${recipient.id}/native/send`, { ...request, commandId: 'reference-paged' })).json();
-      seedRun(store, longRun.id, { native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
+      seedRun(store, longRun.id, { state: 'running', native: { ...longRun.native, delivery: 'observed', renderedText: 'delivered reference' } });
       let start = 0, offset = 0, recovered = '';
       do {
         const page = contextReferences.readForAgent(recipient.id, longRun.native.contextSnapshots[0].snapshotRef, start, 20, '长段', offset) as { messages: Array<{ text: string }>; next?: number; nextOffset?: number };

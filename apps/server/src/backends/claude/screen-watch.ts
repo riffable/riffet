@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { agree } from '../../store/run-lifecycle.js';
+import { deliveredMessage } from '../input-release.js';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, NativeTurnTarget, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
@@ -415,10 +417,12 @@ export class ClaudeScreenWatch {
       // Claude can put a submitted prompt back before its first output without writing an end.
       // After restart only the observed Run for this Journal turn can vouch for the draft.
       if (this.deps.sends.restoredInput(current, terminal, journal?.promptId ?? turnId)) return 'ready';
-      const run = journal && this.deps.host.listRuns?.(this.deps.session().id).findLast(({ native }) =>
-        native?.delivery === 'observed' && native.intent !== 'steer'
-        && native.nativeSessionId === this.deps.nativeSessionId && native.terminalId === terminal.id
-        && native.nativeTurnId !== undefined && (native.nativeTurnId === turnId || native.nativeTurnId === journal.promptId));
+      const run = journal && this.deps.host.listRuns?.(this.deps.session().id).findLast(candidate => {
+        const native = candidate.native;
+        return agree('claude/screen-watch.ownedDraft', native?.delivery === 'observed' && native.intent !== 'steer', deliveredMessage(candidate))
+          && native?.nativeSessionId === this.deps.nativeSessionId && native.terminalId === terminal.id
+          && native.nativeTurnId !== undefined && (native.nativeTurnId === turnId || native.nativeTurnId === journal.promptId);
+      });
       const text = run?.native?.renderedText ?? run?.native?.input.text;
       if (text !== undefined && this.deps.composer.ownsDraft(current, terminal, text)) return 'ready';
     };

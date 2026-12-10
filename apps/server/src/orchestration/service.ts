@@ -37,8 +37,9 @@ import { AttemptManager } from './attempts.js';
 import { AutomationEngine } from './automations-engine.js';
 import { continuationSection, sourceLanguage, summaryHeading, writeBrief, writeMaterial, type BriefSource } from './brief.js';
 import { requestHandoffSummary } from './handoff-summary.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import {
-  launchTarget, reviewComments, reviewMessage, sameLaunchExtensions, textInput, wakeupMessage,
+  failedRun, launchTarget, reviewComments, reviewMessage, sameLaunchExtensions, steerRun, textInput, wakeupMessage,
   type FireOptions, type FrozenInput, type Ids, type OrchestrationDeps, type OrchestrationHost,
 } from './shared.js';
 
@@ -116,7 +117,12 @@ export class OrchestrationService {
     const session = this.deps.store.getSession(sessionId);
     if (['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) return true;
     if (['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase)) return true;
-    return this.deps.store.listActiveRuns(sessionId).some(run => ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''));
+    return this.deps.store.listActiveRuns(sessionId).some(run => {
+      const life = lifecycleOf(run);
+      return agree('orchestration/service.activelyRunning', ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''),
+        life ? life.ingress.kind === 'preparing' || life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered'
+          : ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''));
+    });
   }
 
   /**
@@ -245,8 +251,8 @@ export class OrchestrationService {
     if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations accept text input', 409);
     const existing = this.deps.store.findRunByCommand(session.id, commandId);
     if (existing) {
-      if (existing.native?.delivery === 'failed') return { status: 'failed', run: existing };
-      return existing.native?.intent === 'steer' ? { status: 'steered', run: existing } : { status: 'queued', run: existing };
+      if (failedRun(existing, 'orchestration/service.steerExistingFailed')) return { status: 'failed', run: existing };
+      return steerRun(existing, 'orchestration/service.steerExisting') ? { status: 'steered', run: existing } : { status: 'queued', run: existing };
     }
     if (!(await this.deps.nativeBackends.supportsSteer(session))) return { status: 'unavailable', reason: 'unsupported' };
     const current = this.deps.store.getSession(session.id);
@@ -260,9 +266,9 @@ export class OrchestrationService {
     this.deps.nativeBackends.assertAvailable(current);
     const runs = this.deps.store.listRuns(session.id);
     const owner = (active.ownerRunId
-      ? runs.find(run => run.id === active.ownerRunId && run.native?.intent !== 'steer')
+      ? runs.find(run => run.id === active.ownerRunId && !steerRun(run, 'orchestration/service.steerOwner'))
       : undefined)
-      ?? runs.findLast(run => run.native?.intent !== 'steer' && run.native?.nativeTurnId === active.turnId);
+      ?? runs.findLast(run => !steerRun(run, 'orchestration/service.steerOwnerByTurn') && run.native?.nativeTurnId === active.turnId);
     const config = owner?.native?.resolvedConfig ?? owner?.native?.config ?? { model: current.model, mode: current.mode, approval: current.approval };
     let accepted: Run;
     try {
@@ -275,8 +281,8 @@ export class OrchestrationService {
       throw error;
     }
     const run = await this.deps.dispatch.steer(session.id, accepted.id);
-    if (run.native?.delivery === 'failed') return { status: 'failed', run };
-    return run.native?.intent === 'steer' ? { status: 'steered', run } : { status: 'queued', run };
+    if (failedRun(run, 'orchestration/service.steerFailed')) return { status: 'failed', run };
+    return steerRun(run, 'orchestration/service.steerResult') ? { status: 'steered', run } : { status: 'queued', run };
   }
 
   /**

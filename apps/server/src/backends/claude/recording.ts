@@ -428,7 +428,7 @@ export async function replayRecording(recording: ClaudeRecording, options: Claud
       config: { mode: 'agent' },
       commitDispatchFence: binding => {
         const run = {
-          id: request.runId, commandId: request.commandId, sessionId: id, state: 'running',
+          id: request.runId, commandId: request.commandId, sessionId: id, state: 'queued',
           prompt: request.input.text, createdAt: session.createdAt, updatedAt: session.updatedAt,
           native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching', attempt: 1, configRevision: 1, fingerprint: request.input.text, timings: { dispatchAt: 0 } },
         } as Run;

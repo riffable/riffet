@@ -129,13 +129,13 @@ describe('run machine', () => {
     const receipt: RunEvent = { type: 'receipt', via: 'provider', at, nativeMessageId: 'message-1', targetOpen: true };
     expect(through({ type: 'taken' }, { type: 'fenced', at }, { type: 'submitted', at }, receipt, { type: 'target_ended' }))
       .toMatchObject({ role: 'steer', ingress: { kind: 'delivered' }, target: { turnId: 'turn-0' } });
-    expect(through({ type: 'taken' }, { type: 'fell_back' })).toEqual({ role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback', sentOn: true } });
+    expect(through({ type: 'taken' }, { type: 'fell_back' })).toEqual({ role: 'message', sentOn: true, ingress: { kind: 'queued', lane: 'steer_fallback' } });
     // Written behind a fence the driver must clear: it holds through a stop, and only proof it took nothing requeues it.
     const fenced: RunEvent[] = [{ type: 'taken' }, { type: 'fenced', at, releaseProofRequired: true }, { type: 'submitted', at }];
     expect(through(...fenced, { type: 'fell_back' })).toMatchObject({ role: 'steer', ingress: { kind: 'fenced' } });
     expect(through(...fenced, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' })).toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_blocking', cause: 'target_stopped' } });
     expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'fell_back' })).toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_blocking' } });
-    expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'proven_empty' })).toEqual({ role: 'message', ingress: { kind: 'queued', lane: 'steer_fallback', sentOn: true } });
+    expect(through(...fenced, { type: 'unconfirmed', cause: 'no_receipt' }, { type: 'proven_empty' })).toEqual({ role: 'message', sentOn: true, ingress: { kind: 'queued', lane: 'steer_fallback' } });
     expect(through({ type: 'taken' }, { type: 'fenced', at }, { type: 'target_stopped', at: '2026-12-10T00:00:00.000Z' }))
       .toMatchObject({ role: 'steer', ingress: { kind: 'unconfirmed_released', cause: 'target_stopped', proof: 'target_turn_ended' } });
   });

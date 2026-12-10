@@ -24,7 +24,8 @@ import { serverProfileBudget, type ServerProfile } from './memory/profile.js';
 import { startIntegrityCheck } from './storage/integrity.js';
 import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
 import { AppError } from './errors.js';
-import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, startAppMaintenance } from './app-wiring.js';
+import { agree, lifecycleOf } from './store/run-lifecycle.js';
+import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
 import { clearAuxiliaryAuthCache, completeForPlugin, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
@@ -277,7 +278,7 @@ export async function createApp(options: AppOptions = {}) {
       orchestration.message(sessionId,text,commandId);
     },
     opened:question=>{void push.notice(question.sessionId,question.text,`question-${question.id}`).catch(()=>undefined);}});
-  store.onRunChanged(run=>{if(run.state==='queued')questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
+  store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
@@ -298,8 +299,8 @@ export async function createApp(options: AppOptions = {}) {
   const documentProofs=new WorkbenchDocumentProofs(store);
   const stopWatchingAppearance=store.onRunChanged(run=>{
     // A steer introduces another message into an existing turn. Its origin cannot inherit the owner's target.
-    if(run.native?.intent==='steer' && run.native.ownerRunId) workbenchAppearance.release(run.native.ownerRunId);
-    if(run.state!=='running' && run.state!=='queued') workbenchAppearance.release(run.id);
+    if(agree('app.workbenchAppearance.steer',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer') && run.native?.ownerRunId) workbenchAppearance.release(run.native.ownerRunId);
+    if(runStateIs(run,'app.workbenchAppearance.ended','ended')) workbenchAppearance.release(run.id);
   });
   // Agent calls (docs/AGENT-CALLS.md) need the orchestration and the timeline made further down; the MCP tools and delivery reach them through this.
   let agentCallsRef:AgentCallService|undefined;

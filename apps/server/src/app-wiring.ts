@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { PluginAgentHost, PluginAgentRunProgress, PluginAgentRunRequest, PluginAgentRunResult, PluginManifest } from '@riffet/plugin-api';
+import { agree, executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
 import { SERVER_BUDGET, STORAGE_BUDGET, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
 import type { SecurityAudit } from './access/audit.js';
 import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
@@ -52,9 +53,9 @@ export function createActiveWorkbenchRunResolver(deps: {
     const run = deps.store.getRun(turn.ownerRunId);
     if (
       run.sessionId !== sessionId
-      || run.state !== 'running'
+      || !runStateIs(run, 'app-wiring.createActiveWorkbenchRunResolver', 'running')
       || !run.native
-      || run.native.intent
+      || agree('app-wiring.createActiveWorkbenchRunResolver.steer', Boolean(run.native.intent), lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : Boolean(run.native.intent))
       || run.native.nativeSessionId !== turn.nativeSessionId
       || (run.native.nativeTurnId && run.native.nativeTurnId !== turn.turnId)
     ) return undefined;
@@ -93,8 +94,26 @@ export function createNativeInputReader(workspace: WorkspaceService) {
   };
 }
 
+/** What the older `run.state` said of a native run, read from its lifecycle (a run without `native` keeps the older value). */
+export function runStateIs(run: Run, label: string, state: 'queued' | 'running' | 'ended'): boolean {
+  const legacy = state === 'ended' ? run.state !== 'queued' && run.state !== 'running' : run.state === state;
+  const life = lifecycleOf(run);
+  if (!life) return legacy;
+  const execution = executionOfLifecycle(life);
+  const queued = ['queued', 'preparing', 'fenced'].includes(life.ingress.kind);
+  const running = life.role === 'steer' ? Boolean(life.target.open) : execution?.kind === 'running' || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed');
+  return agree(label, legacy, state === 'queued' ? queued : state === 'running' ? running : !(queued || running));
+}
+
+/** `run.native?.delivery === 'observed'`, read from the lifecycle. */
+function observedRun(run: Run, label: string): boolean {
+  const legacy = run.native?.delivery === 'observed';
+  const life = lifecycleOf(run);
+  return agree(label, legacy, life ? life.ingress.kind === 'delivered' : legacy);
+}
+
 function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observedAtStatus: boolean): boolean {
-  if (run.state !== 'running' || status?.phase !== 'attention') return false;
+  if (!runStateIs(run, 'app-wiring.isWaitingPluginRun', 'running') || status?.phase !== 'attention') return false;
   const owner = run.native?.ownerRunId ?? run.id;
   const turn = status.activeTurn;
   if (turn?.ownerRunId) return turn.ownerRunId === owner;
@@ -102,7 +121,7 @@ function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observed
     && (!run.native.nativeSessionId || run.native.nativeSessionId === turn.nativeSessionId);
   if (status.activeTurnId) return status.activeTurnId === owner || status.activeTurnId === run.native?.nativeTurnId;
   // Older backends can signal attention without a turn id. Use a status seen after this run's receipt.
-  return observedAtStatus && run.native?.delivery === 'observed';
+  return observedAtStatus && observedRun(run, 'app-wiring.isWaitingPluginRun.observed');
 }
 
 /** Wait for a submitted run and hold the live readers for as long as the plugin is observing it. */
@@ -118,7 +137,7 @@ async function awaitPluginAgentRun(
   const timeoutMs = Math.min(15 * 60_000, Math.max(5_000, Math.floor(request.timeoutMs ?? 5 * 60_000)));
   const { onProgress, signal } = request;
   type SettledRun = Run & { state: PluginAgentRunResult['status'] };
-  const terminal = (run: Run): run is SettledRun => run.state !== 'queued' && run.state !== 'running';
+  const terminal = (run: Run): run is SettledRun => runStateIs(run, 'app-wiring.awaitPluginAgentRun.terminal', 'ended');
   let previous: PluginAgentRunProgress | undefined;
   const report = (progress: PluginAgentRunProgress) => {
     if (!onProgress || signal?.aborted) return;
@@ -166,7 +185,7 @@ async function awaitPluginAgentRun(
     const updateStatus = (status: NativeStatus) => {
       const wasWaiting = waiting();
       nativeStatus = status;
-      observedAtStatus = current.state === 'running' && current.native?.delivery === 'observed';
+      observedAtStatus = runStateIs(current, 'app-wiring.awaitPluginAgentRun.running', 'running') && observedRun(current, 'app-wiring.awaitPluginAgentRun.observed');
       if (wasWaiting !== waiting()) schedule();
     };
     try {

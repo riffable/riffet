@@ -961,7 +961,7 @@ describe('Claude transcript source', () => {
     dirs.push(dir);
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
     // The send whose receipt never came (no prompt hook fires for a `!` command): only its row can confirm it.
-    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', native: {
+    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', state: 'interrupted', native: {
       backendId: 'claude', nativeSessionId: file.id, input: { text: '! kill 1', attachmentIds: [], context: [] }, renderedText: '! kill 1',
       delivery: 'uncertain', timings: { dispatchAt: Date.UTC(2026, 9, 20) },
     } } as unknown as Run;
@@ -1005,7 +1005,7 @@ describe('Claude transcript source', () => {
     const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-report-'));
     dirs.push(dir);
     const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
-    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', native: {
+    const run = { id: 'run-sent', commandId: 'riffet-command', sessionId: 'wb', state: 'interrupted', native: {
       backendId: 'claude', nativeSessionId: file.id, input: { text: 'resume all tasks', attachmentIds: [], context: [] }, renderedText: 'resume all tasks',
       delivery: 'uncertain', timings: { dispatchAt: Date.UTC(2026, 9, 20) },
     } } as unknown as Run;

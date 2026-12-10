@@ -6,6 +6,7 @@ import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { generatedTitlePatch, isPlaceholderTitle, isPromptTitle, TITLE_FROM_AGENT, TITLE_FROM_GENERATED, TITLE_FROM_PROMPT, TITLE_FROM_PROVIDER, TITLE_FROM_USER, titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { requestTitle, type TitleRequest } from './request.js';
 
 /**
@@ -139,8 +140,18 @@ export class TitleService {
     this.abortController.abort();
   }
 
+  /** The older state is `running` or `completed`, read from the lifecycle. */
+  private started(run: Run): boolean {
+    const legacy = run.state === 'running' || run.state === 'completed';
+    const life = lifecycleOf(run);
+    const execution = life && executionOfLifecycle(life);
+    return agree('titles/service.started', legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered'
+      : execution?.kind === 'running' || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed')
+        || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
+  }
+
   private onRun(run: Run): void {
-    if ((run.state !== 'running' && run.state !== 'completed') || this.closed || this.attempted.has(run.sessionId) || !this.options.titleModel()) return;
+    if (!this.started(run) || this.closed || this.attempted.has(run.sessionId) || !this.options.titleModel()) return;
     const { store } = this.options;
     let session: Session;
     try { session = store.getSession(run.sessionId); } catch { return; }

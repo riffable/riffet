@@ -3,7 +3,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { AgentCallDeps } from './service.js';
-import { resultReady, turnState } from './state.js';
+import { completedRun, resultReady, turnState } from './state.js';
 import type { CallListEntry, CallTurnRow } from './store.js';
 
 /*
@@ -175,7 +175,7 @@ export class CallResults {
    * delivering an empty body while journal folding lags behind the run store update.
    */
   answerReady(sessionId: string, run: Run): boolean {
-    if (run.state !== 'completed') return true;
+    if (!completedRun(run, 'agent-calls/results.answerReady')) return true;
     const turn = this.locateTurn(sessionId, run.id);
     if (!turn) return false;
     if (turn.status === 'completed') return true;

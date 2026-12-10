@@ -15,7 +15,8 @@ import { booleanArg, intArg, stringArg, waitArg } from './arguments.js';
 import { DeliveryCoordinator, type ForegroundLease } from './delivery.js';
 import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parseMemberValue } from './directory.js';
 import { CallResults, runOf, type TurnResult } from './results.js';
-import { ACTIVE_SESSION_STATES, ENDED, isCancelledRun, isTerminalCallState, resultReady } from './state.js';
+import { ACTIVE_SESSION_STATES, ENDED, endedRun, isCancelledRun, isTerminalCallState, receivedRun, resultReady, runningRun, steerFallbackRun, steerRun, uncertainRun } from './state.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { AgentCallStore, type CallTurnRow } from './store.js';
 
 /*
@@ -201,8 +202,8 @@ export class AgentCallService {
     let received = opened.received;
     if (opened.steerRunId) {
       const latestSteer = runOf(this.deps.store, opened.steerRunId);
-      received = Boolean(latestSteer?.native?.nativeMessageId);
-      if (latestSteer && latestSteer.native?.intent !== 'steer' && latestSteer.native?.stage === 'steer_fallback') {
+      received = latestSteer ? receivedRun(latestSteer, 'agent-calls/service.steerReceived') : false;
+      if (latestSteer && steerFallbackRun(latestSteer, 'agent-calls/service.steerFallback')) {
         delivery = 'queued';
         notes.push('The previous turn finished before the guidance arrived, so your message was queued as the next turn; its answer will arrive separately when it finishes.');
       } else {
@@ -305,11 +306,11 @@ export class AgentCallService {
     };
   }
 
-  private ended(runId: string): boolean { const run = runOf(this.deps.store, runId); return !run || ENDED.has(run.state); }
+  private ended(runId: string): boolean { const run = runOf(this.deps.store, runId); return !run || endedRun(run, 'agent-calls/service.ended'); }
 
   private callerWaitState(runId: string): 'active' | 'stopped' | 'ended' {
     const run = runOf(this.deps.store, runId);
-    return !run ? 'ended' : !ENDED.has(run.state) ? 'active' : isCancelledRun(run) ? 'stopped' : 'ended';
+    return !run ? 'ended' : !endedRun(run, 'agent-calls/service.callerWaitState') ? 'active' : isCancelledRun(run) ? 'stopped' : 'ended';
   }
 
   private checkRecentDisconnects(run: Run): void {
@@ -353,10 +354,13 @@ export class AgentCallService {
         return result;
       }
       const unconfirmed = () => new AppError('NATIVE_STOP_UNCONFIRMED', 'The call has not confirmed that it stopped', 409);
-      if (run.state === 'interrupted') throw unconfirmed();
+      const life = lifecycleOf(run);
+      const lifeExecution = life && executionOfLifecycle(life);
+      if (agree('agent-calls/service.stopInterrupted', run.state === 'interrupted', life ? life.ingress.kind === 'unconfirmed_blocking'
+        || (lifeExecution?.kind === 'unresolved' && lifeExecution.cause === 'runtime_lost') : run.state === 'interrupted')) throw unconfirmed();
       const delivery = run.native?.delivery;
       try {
-        if (delivery === 'queued' || delivery === 'preparing') this.deps.cancel(freshTurn.callId, run.id);
+        if (agree('agent-calls/service.stopQueued', delivery === 'queued' || delivery === 'preparing', life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing')) this.deps.cancel(freshTurn.callId, run.id);
         else await this.deps.interruptRun(freshTurn.callId, run.id);
       } catch (error) {
         // The named task may finish while the dispatcher waits for the session lock.
@@ -403,10 +407,14 @@ export class AgentCallService {
    */
   private callerRun(sessionId: string): string | undefined {
     const runs = this.deps.store.listActiveRuns(sessionId);
-    const running = runs.find(run => run.state === 'running' && !run.native?.intent) ?? runs.find(run => run.state === 'running');
+    const running = runs.find(run => runningRun(run, 'agent-calls/service.callerRun') && !steerRun(run, 'agent-calls/service.callerRun.steer')) ?? runs.find(run => runningRun(run, 'agent-calls/service.callerRun'));
     if (running) return running.id;
-    const inFlight = (run: Run) => ['observed', 'input_sent', 'dispatching'].includes(run.native?.delivery ?? '');
-    return (runs.find(run => inFlight(run) && !run.native?.intent) ?? runs.find(inFlight))?.id;
+    const inFlight = (run: Run) => {
+      const legacy = ['observed', 'input_sent', 'dispatching'].includes(run.native?.delivery ?? '');
+      const life = lifecycleOf(run);
+      return agree('agent-calls/service.inFlight', legacy, life ? life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered' : legacy);
+    };
+    return (runs.find(run => inFlight(run) && !steerRun(run, 'agent-calls/service.callerRun.inFlightSteer')) ?? runs.find(inFlight))?.id;
   }
 
   private callerSenderName(caller: Session): string | undefined {
@@ -542,7 +550,7 @@ export class AgentCallService {
     const unfinished = this.unfinishedRuns(session.id);
     const last = turns.at(-1);
     if (ACTIVE_SESSION_STATES.has(session.state) || unfinished.length > 0) {
-      if (unfinished.some(run => run.native?.delivery === 'uncertain')) {
+      if (unfinished.some(run => uncertainRun(run, 'agent-calls/service.followUpBusy'))) {
         throw new AppError('CALL_BUSY', 'This conversation has an unconfirmed message; check its delivery status or start a new call', 409);
       }
       if (session.state === 'waiting') {
@@ -595,7 +603,7 @@ export class AgentCallService {
         turn: this.calls.get(last.runId) ?? last,
         delivery: 'steered',
         steerRunId: attempt.run.id,
-        received: Boolean(attempt.run.native?.nativeMessageId),
+        received: receivedRun(attempt.run, 'agent-calls/service.steerAttemptReceived'),
       };
     }
     if (attempt.status === 'queued') {

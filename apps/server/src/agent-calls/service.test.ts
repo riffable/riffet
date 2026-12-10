@@ -444,7 +444,7 @@ describe('AgentCallService', () => {
     const caller = h.caller([{ backendId: 'codex' }]);
     // The caller's own turn is running and its tool call waits; Esc ends the turn but not the tool call.
     const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('ask codex'), { mode: 'default' });
-    seedRun(h.store, own.id, { state: 'running' });
+    seedNativeRun(h.store, own.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: `turn-${own.id}` }, { state: 'running' });
     h.store.updateSession(caller.id, { state: 'running' });
     const waiting = h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', wait: 30 });
     const called = await vi.waitFor(() => {
@@ -1216,7 +1216,7 @@ describe('AgentCallService', () => {
           const queued = store.requeueSteer(run.id)!;
           return { status: 'queued', run: queued };
         }
-        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation', nativeMessageId: 'msg-steer-1' }, { state: 'running' })!;
+        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeMessageId: 'msg-steer-1' }, { state: 'running' })!;
         return { status: 'steered', run: sent };
       },
     });
@@ -1327,7 +1327,7 @@ describe('AgentCallService', () => {
           const failed = seedNativeRun(store, run.id, ['queued'], { delivery: 'failed', stage: 'steer_rejected' }, { state: 'failed', error: 'Cannot steer' })!;
           return { status: 'failed', run: failed };
         }
-        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation' }, { state: 'running' })!;
+        const sent = seedNativeRun(store, run.id, ['queued'], { delivery: 'input_sent', stage: 'steer_confirmation' }, { state: 'queued' })!;
         return { status: 'steered', run: sent };
       },
     });

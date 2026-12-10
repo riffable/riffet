@@ -3,7 +3,8 @@ import type { AgentCallDeps } from './service.js';
 import type { CallResults } from './results.js';
 import { deliveryText, runOf } from './results.js';
 import {
-  canAdoptContinuation, deliveryCommandId, isPermanentDeliveryError, isTerminalCallState, resultReady, shouldDeliver, turnState,
+  canAdoptContinuation, completedRun, deliveryCommandId, failedDelivery, isPermanentDeliveryError, isTerminalCallState, resultReady, runningRun, shouldDeliver,
+  steerFallbackRun, steerRun, turnState, uncertainRun,
 } from './state.js';
 import type { AgentCallStore, CallTurnRow } from './store.js';
 
@@ -128,7 +129,7 @@ export class DeliveryCoordinator {
     const tracked = this.host.calls.findByActiveRun(run.id);
     if (!tracked || tracked.byServer || tracked.suppressed || tracked.abandonedByStop) return;
     if (!tracked.deliveredState || tracked.deliveredState === 'completed') return;
-    if ((run.state === 'running' || run.state === 'completed') && tracked.deliveredAt !== undefined) {
+    if ((runningRun(run, 'agent-calls/delivery.reopenRunning') || completedRun(run, 'agent-calls/delivery.reopenCompleted')) && tracked.deliveredAt !== undefined) {
       this.host.calls.rearm(tracked.runId, run.id);
       this.retries.delete(tracked.runId);
     }
@@ -136,7 +137,7 @@ export class DeliveryCoordinator {
 
   private handleSteerFallbackAdoption(run: Run): void {
     if (!run.commandId.startsWith('call-follow-steer-')) return;
-    if (run.native?.intent === 'steer' || run.native?.stage !== 'steer_fallback') return;
+    if (!steerFallbackRun(run, 'agent-calls/delivery.steerFallbackAdoption')) return;
     if (this.host.calls.get(run.id)) return;
     const { store } = this.host.deps;
     let session: Session;
@@ -179,7 +180,7 @@ export class DeliveryCoordinator {
 
     const isAdoptableUserRun = (candidate: Run): boolean =>
       !knownTurnRuns.has(candidate.id)
-      && candidate.native?.intent !== 'steer'
+      && !steerRun(candidate, 'agent-calls/delivery.isAdoptableUserRun')
       && !candidate.commandId.startsWith('call-open-')
       && !candidate.commandId.startsWith('call-follow-');
 
@@ -187,13 +188,13 @@ export class DeliveryCoordinator {
     const triggerIndex = runs.findIndex(item => item.id === run.id);
     if (triggerIndex > activeIndex && isAdoptableUserRun(run)) {
       // Only adopt a newer run if it is still progressing or already completed (not an older aborted run).
-      if (!resultReady(run) || run.state === 'completed') adopted = run;
+      if (!resultReady(run) || completedRun(run, 'agent-calls/delivery.adoptTrigger')) adopted = run;
     } else if (run.id === latest.activeRunId) {
       // Handles interrupt-and-send where the replacement run was queued before the previous run settled.
       for (let i = runs.length - 1; i > activeIndex; i--) {
         const candidate = runs[i]!;
         if (!isAdoptableUserRun(candidate)) continue;
-        if (!resultReady(candidate) || candidate.state === 'completed') { adopted = candidate; break; }
+        if (!resultReady(candidate) || completedRun(candidate, 'agent-calls/delivery.adoptCandidate')) { adopted = candidate; break; }
       }
     }
     if (!adopted) return;
@@ -300,9 +301,9 @@ export class DeliveryCoordinator {
         if (!this.host.deps.orchestration.steer) return false;
         if (targetCaller.state === 'waiting') return false;
         const unfinishedCaller = store.listActiveRuns(targetCaller.id);
-        if (unfinishedCaller.some(item => item.native?.delivery === 'uncertain')) return false;
+        if (unfinishedCaller.some(item => uncertainRun(item, 'agent-calls/delivery.canAttemptSteer'))) return false;
         const priorSteer = store.findRunByCommand(targetCaller.id, steerCommandId);
-        if (priorSteer?.native?.delivery === 'failed') return false;
+        if (priorSteer && failedDelivery(priorSteer, 'agent-calls/delivery.priorSteerFailed')) return false;
         return true;
       };
       const eligible = (): { turn: CallTurnRow; caller: Session; callerActive: boolean } | undefined => {
@@ -320,8 +321,8 @@ export class DeliveryCoordinator {
       // Crash-recovery idempotency: if a previous attempt already submitted a non-failed run, just advance the watermark.
       const priorBase = store.findRunByCommand(initial.caller.id, baseCommandId);
       const priorSteer = store.findRunByCommand(initial.caller.id, steerCommandId);
-      const alreadyAccepted = (priorBase && priorBase.native?.delivery !== 'failed')
-        || (priorSteer && priorSteer.native?.delivery !== 'failed');
+      const alreadyAccepted = (priorBase && !failedDelivery(priorBase, 'agent-calls/delivery.priorBase'))
+        || (priorSteer && !failedDelivery(priorSteer, 'agent-calls/delivery.priorSteer'));
       if (initial.callerActive && !alreadyAccepted && !canAttemptSteer(initial.caller)) continue;
       try {
         await this.host.deps.timeline.ready(callee.id, 'main');
@@ -332,7 +333,7 @@ export class DeliveryCoordinator {
         const latestRun = runOf(store, freshTurn.activeRunId);
         if (!latestRun || !resultReady(latestRun)) continue;
         // Guard against journal-to-timeline fold lag on freshly completed runs.
-        if (latestRun.state === 'completed' && !results.answerReady(callee.id, latestRun)) {
+        if (completedRun(latestRun, 'agent-calls/delivery.latestCompleted') && !results.answerReady(callee.id, latestRun)) {
           const prev = this.retries.get(freshTurn.runId);
           const first = prev?.foldLagSince ?? Date.now();
           if (Date.now() - first < AGENT_CALL_BUDGET.answerSettleMs) {

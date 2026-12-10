@@ -297,7 +297,7 @@ async function makeHarness(options: { savedTerminal?: 'live' | 'exited'; screen?
     const recorded = request.commitDispatchFence(binding);
     if (!recorded?.native && binding) {
       runs.set(request.runId, {
-        id: request.runId, commandId: request.commandId, sessionId: request.session.id, state: 'running',
+        id: request.runId, commandId: request.commandId, sessionId: request.session.id, state: 'queued',
         prompt: request.input.text, createdAt: '', updatedAt: '',
         native: { ...binding, input: request.input, config: request.config, delivery: 'dispatching',
           attempt: 1, configRevision: 4, fingerprint: request.input.text, timings: { dispatchAt: Date.now() } },
@@ -2292,7 +2292,7 @@ describe('Claude sending into the composer', () => {
     await h.deliverSessionStart('default');
     const next = randomUUID();
     // The dispatcher fenced a normal input before Claude's write reached the filesystem.
-    h.host.listRuns = () => [{ native: { nativeSessionId: first, slashCommand: false, delivery: 'input_sent' } } as Run];
+    h.host.listRuns = () => [{ state: 'queued', native: { nativeSessionId: first, slashCommand: false, delivery: 'input_sent' } } as Run];
     const send = h.adapter.send(h.host, request(h, '/new'));
     await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) || undefined);
     expect(h.control.pastes).toEqual(['/clear']);
@@ -3531,6 +3531,7 @@ describe('Claude sending while background work is tracked', () => {
     h.host.listRuns = () => [run];
     const sending = h.adapter.send(h.host, { ...request(h, 'it is a devbox'), commandId: run.commandId, runId: run.id,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text: 'it is a devbox', attachmentIds: [], context: [] }, config: { mode: 'agent' },
           fingerprint: 'input', delivery: 'dispatching', attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() } };
         return run;
@@ -3632,6 +3633,7 @@ describe('Claude sending while background work is tracked', () => {
     const messages = h.listen();
     const sending = h.adapter.send(h.host, { ...request(h, 'same input'), runId: run.id, commandId: run.commandId,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text: 'same input', attachmentIds: [], context: [] }, config: { mode: 'agent' },
           fingerprint: 'input', delivery: 'dispatching', attempt: 1, configRevision: 4, timings: { dispatchAt: Date.now() } };
         return run;
@@ -4022,6 +4024,7 @@ describe('Claude prompt claiming and late confirmation', () => {
     }));
     await expect(h.adapter.send(h.host, { ...request(h, text), commandId: run.commandId, runId: run.id,
       commitDispatchFence: binding => {
+        run.state = 'queued';
         run.native = { ...binding, input: { text, attachmentIds: [], context: [] }, renderedText: text, config: { mode: 'agent' },
           fingerprint: text, attempt: 1, configRevision: 4, delivery: 'dispatching', timings: { dispatchAt: Date.now() } };
         return run;

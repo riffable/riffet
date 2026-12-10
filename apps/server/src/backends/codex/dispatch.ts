@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { realpath } from 'node:fs/promises';
 import type { NativeInteraction, NativeRunConfig, NativeStatus, NativeTurnTarget, Project, Run } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection } from '../shared/model-selection.js';
 import { AppError } from '../../errors.js';
@@ -101,6 +102,14 @@ export interface CodexDispatchContext {
  * It does not own the turn records (`turns.ts`), the settings it sends (`settings.ts`) or the status:
  * it records the submission in the turns, reads the settings, and asks the runtime to republish the status.
  */
+/** Written into the CLI with its turn not known to have ended: no receipt yet, or one whose turn is unresolved. */
+function unwritten(run: Run): boolean {
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  const kind = life?.ingress.kind;
+  return kind === 'fenced' || kind === 'unconfirmed_blocking' || kind === 'unconfirmed_released' || execution?.kind === 'unresolved';
+}
+
 export class CodexDispatch {
   /** A written operation without a receipted turn may still start, even after its local wait ends. */
   private unboundNativeCommand: string | undefined;
@@ -548,8 +557,8 @@ export class CodexDispatch {
     const runs = this.ctx.host.listRuns?.(this.ctx.sessionId);
     const unresolved = (run: Run) => run.native && !run.native.nativeTurnId
       && (!run.native.nativeSessionId || run.native.nativeSessionId === this.ctx.threadId())
-      && ['dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery)
-      && !['completed', 'failed', 'cancelled'].includes(run.state) && run.native.stage !== 'acknowledged'
+      && agree('codex/dispatch.interrupt.unresolved', ['dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery)
+        && !['completed', 'failed', 'cancelled'].includes(run.state) && run.native.stage !== 'acknowledged', unwritten(run))
       && /^\s*\/(compact|review)(?=\s|$)/.test(run.native.input.text);
     if (this.unboundNativeCommand && runs) {
       const run = runs.find(run => run.commandId === this.unboundNativeCommand);

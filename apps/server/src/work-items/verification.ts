@@ -1,6 +1,7 @@
-import type { NativeBackendId, Session, WorkItem, WorkItemVerification } from '../../../../packages/contracts/src/index.js';
+import type { NativeBackendId, Run, Session, WorkItem, WorkItemVerification } from '../../../../packages/contracts/src/index.js';
 import { taskVerifyBrief } from '../prompts/index.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import type { WorkItemService } from './service.js';
 
 /*
@@ -10,6 +11,24 @@ import type { WorkItemService } from './service.js';
  */
 
 const ENDED = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
+
+/** `ended`: the older state is not `queued` or `running`, read from the lifecycle. */
+const endedRun = (run: Run, label: string): boolean => {
+  const legacy = ENDED.has(run.state);
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
+    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+};
+
+/** `run.state === 'completed'`, read from the lifecycle. */
+const completedRun = (run: Run, label: string): boolean => {
+  const legacy = run.state === 'completed';
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered' && !life.target.open
+    : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
+};
 const STOPPED: ReadonlySet<Session['state']> = new Set(['idle', 'failed', 'interrupted']);
 const STARTUP_LOOK_MS = 15_000;
 const LISTED = 40;
@@ -59,7 +78,7 @@ export class Verification {
       const itemId = session.state === 'waiting' ? this.running.get(session.id) : undefined;
       if (itemId) setImmediate(() => this.deps.checked?.(itemId));
     });
-    const offRun = this.deps.store.onRunChanged(run => { if (ENDED.has(run.state)) void this.settle(run.sessionId); });
+    const offRun = this.deps.store.onRunChanged(run => { if (endedRun(run, 'work-items/verification.onRunChanged')) void this.settle(run.sessionId); });
     // Checks whose conversation ended while the server was stopped.
     for (const item of this.deps.workItems.list()) if (item.verification?.state === 'running' && item.verification.sessionId) this.running.set(item.verification.sessionId, item.id);
     const first = setTimeout(() => { for (const sessionId of [...this.running.keys()]) void this.settle(sessionId); }, STARTUP_LOOK_MS);
@@ -115,15 +134,15 @@ export class Verification {
     const itemId = this.running.get(sessionId);
     if (!itemId || this.settling.has(sessionId)) return;
     const run = this.deps.store.listRuns(sessionId)[0];
-    if (!run || !ENDED.has(run.state)) return;
+    if (!run || !endedRun(run, 'work-items/verification.settle')) return;
     this.settling.add(sessionId);
     try { await this.finish(itemId, sessionId, run); } finally { this.settling.delete(sessionId); }
   }
 
-  private async finish(itemId: string, sessionId: string, run: { id: string; state: string }): Promise<void> {
+  private async finish(itemId: string, sessionId: string, run: Run): Promise<void> {
     let text = '';
     try { text = await this.deps.answer(sessionId, run.id); } catch (error) { this.deps.log?.('task check: could not read the answer', { sessionId, error: error instanceof Error ? error.message : String(error) }); }
-    const done = run.state === 'completed' && Boolean(text);
+    const done = completedRun(run, 'work-items/verification.finish') && Boolean(text);
     this.running.delete(sessionId);
     const finished = this.deps.workItems.finishVerification(itemId, sessionId, {
       state: done ? 'done' : 'failed', ...(done ? { verdict: verdictOf(text) } : {}), ...(text ? { text } : {}),

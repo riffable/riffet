@@ -1,4 +1,5 @@
 import type { NativeActivity, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
+import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
 import { activityEvent, activityId } from '../../journal/activity.js';
 import { firstMessageTitlePatch, PROVIDER_TITLE_LIMIT } from '../../session-title.js';
 import { piRuntimeModelValue } from './models.js';
@@ -30,7 +31,8 @@ export function restorePiDeliveries(host: NativeBackendHost, state: PiConversati
       state.turns.set(native.nativeMessageId.slice(4), { runId: run.id, commandId: run.commandId });
       continue;
     }
-    if (!['dispatching', 'input_sent', 'uncertain'].includes(native.delivery) || !native.nativeInputBoundary || state.deliveries.has(run.commandId)) continue;
+    if (!agree('pi/runtime-reconcile.restorePiDeliveries', ['dispatching', 'input_sent', 'uncertain'].includes(native.delivery),
+      ['fenced', 'unconfirmed_blocking', 'unconfirmed_released'].includes(lifecycleOf(run)?.ingress.kind ?? '')) || !native.nativeInputBoundary || state.deliveries.has(run.commandId)) continue;
     try {
       const boundary = record(JSON.parse(native.nativeInputBoundary));
       if (boundary?.v !== 2 || !(boundary.lastEntryId === null || typeof boundary.lastEntryId === 'string')) continue;

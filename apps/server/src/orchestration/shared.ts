@@ -23,7 +23,24 @@ import type { NativeDispatcher } from '../native/dispatch.js';
 import type { NoticeLog } from '../riffet-mcp/notices.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import type { SessionCommands } from './session-commands.js';
+
+/** `run.native?.intent === 'steer'`, read from the lifecycle. */
+export function steerRun(run: Run, label: string): boolean {
+  const legacy = run.native?.intent === 'steer';
+  const life = lifecycleOf(run);
+  return agree(label, legacy, life ? life.role === 'steer' : legacy);
+}
+
+/** `run.native?.delivery === 'failed'` (or a failed state), read from the lifecycle. */
+export function failedRun(run: Run, label: string, withState = false): boolean {
+  const legacy = run.native?.delivery === 'failed' || (withState && run.state === 'failed');
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, !life ? legacy : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
+    || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed');
+}
 
 export const GROUPS = 'orchestration:attempt-groups';
 /** Before 0.7 templates, schedules and wake-ups were settings keys; `migrateLegacyAutomations` folds them in once. */

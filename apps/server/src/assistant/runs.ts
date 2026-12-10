@@ -4,6 +4,7 @@ import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, assistantChoice
 import { AppError } from '../errors.js';
 import { assistantRunBrief } from '../prompts/index.js';
 import type { Store } from '../store.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
  * The team members' background runs (docs/ASSISTANT.md §7.1, docs/TEAM.md): short conversations in a member's
@@ -403,9 +404,11 @@ export class AssistantRuns {
   private trackSetupWait(run: AssistantRun, session: Session): AssistantRun {
     // The background task's first input is still on our side of the send fence. Its CLI
     // therefore needs the owner before the job can run. Both facts survive a server restart.
-    const delivery = session.state === 'waiting'
-      ? this.deps.store.findRunByCommand(session.id, `assistant-run-${run.id}`)?.native?.delivery : undefined;
-    const waiting = delivery === 'queued' || delivery === 'preparing';
+    const first = session.state === 'waiting' ? this.deps.store.findRunByCommand(session.id, `assistant-run-${run.id}`) : undefined;
+    const delivery = first?.native?.delivery;
+    const life = first && lifecycleOf(first);
+    const waiting = agree('assistant/runs.trackSetupWait', delivery === 'queued' || delivery === 'preparing',
+      life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing');
     if (waiting === (run.setupWaitAt !== undefined)) return run;
     const now = Date.now();
     const updated = waiting ? { ...run, setupWaitAt: now } : {
@@ -426,7 +429,13 @@ export class AssistantRuns {
     if (session.state === 'waiting') return true;
     if (ACTIVE.has(session.state)) return false;
     const runs = this.deps.store.listRuns(session.id);
-    return runs.length > 0 && this.deps.store.listActiveRuns(session.id).length === 0 && runs.every(run => ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state));
+    return runs.length > 0 && this.deps.store.listActiveRuns(session.id).length === 0 && runs.every(run => {
+      const legacy = ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
+      const life = lifecycleOf(run);
+      const execution = life && executionOfLifecycle(life);
+      return agree('assistant/runs.settled', legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
+        || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+    });
   }
 
   /**

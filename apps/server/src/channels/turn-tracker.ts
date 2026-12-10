@@ -3,7 +3,7 @@ import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import { accountRules, chatKey, effectiveRules } from './bindings.js';
 import { followSession } from './follow.js';
-import { isTerminalRun, projectTurn } from './projector.js';
+import { completedRun, isTerminalRun, projectTurn } from './projector.js';
 import { answerFiles } from './answer-files.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
@@ -111,7 +111,7 @@ export class ChannelTurnTracker {
       const page = timeline.page(session.id, row.subagent.lane, { before: Number.MAX_SAFE_INTEGER, rows: 24, bytes: 64 * KIB });
       subagentRows.set(row.key, { rows: page.rows, truncated: page.hasBefore });
     }
-    const finalAnswer = final && turn && run.state === 'completed' ? timeline.turnText(session.id, turn.turn)?.answer : undefined;
+    const finalAnswer = final && turn && completedRun(run, 'channels/turn-tracker.finalAnswer') ? timeline.turnText(session.id, turn.turn)?.answer : undefined;
     const agentName = this.models.backendName(session);
     const modelName = this.models.modelName(session);
     const models = this.models.modelEntry(session)?.models;

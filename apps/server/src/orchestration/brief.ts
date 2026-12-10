@@ -1,6 +1,8 @@
 import { samePromptText, type GitStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { briefPart, type BriefLanguage, type BriefPart } from '../prompts/index.js';
 import type { IdentifiedSession } from '../session-identity.js';
+import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { failedRun, steerRun } from './shared.js';
 
 /** Upper bound on a brief, in characters: enough to carry a long thread's gist without crowding out the work. */
 const BRIEF_BUDGET = 24_000;
@@ -58,7 +60,7 @@ interface SegmentedTurn extends Turn {
 function matchesRunIdentity(run: Run, seg: Pick<SegmentedTurn, 'messageId' | 'turnId' | 'runId'>): boolean {
   if (seg.runId && seg.runId === run.id) return true;
   if (seg.messageId && run.native?.nativeMessageId && seg.messageId === run.native.nativeMessageId) return true;
-  if (seg.turnId && run.native?.nativeTurnId && seg.turnId === run.native.nativeTurnId && run.native.intent !== 'steer') return true;
+  if (seg.turnId && run.native?.nativeTurnId && seg.turnId === run.native.nativeTurnId && !steerRun(run, 'orchestration/brief.matchesRunIdentity')) return true;
   return false;
 }
 
@@ -87,10 +89,14 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
     const timings = run.native?.timings;
     const sent = timings?.dispatchAt ?? timings?.inputSentAt ?? timings?.providerAcceptedAt;
     if (sent !== undefined && Number.isFinite(sent)) return sent;
-    if (run.native && ['queued', 'preparing', 'failed', 'cancelled'].includes(run.native.delivery)) return undefined;
+    const life = lifecycleOf(run);
+    const execution = life && executionOfLifecycle(life);
+    const unstarted = run.native ? ['queued', 'preparing', 'failed', 'cancelled'].includes(run.native.delivery) : false;
+    if (agree('orchestration/brief.startedAt', unstarted, life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' || life.ingress.kind === 'aborted'
+      || execution?.kind === 'settled' && execution.by !== 'released' && !(execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed') : unstarted)) return undefined;
     return Date.parse(run.createdAt);
   };
-  const starts = source.runs.filter(run => run.native?.intent !== 'steer').map(startedAt).filter((value): value is number => value !== undefined).sort((a, b) => a - b);
+  const starts = source.runs.filter(run => !steerRun(run, 'orchestration/brief.starts')).map(startedAt).filter((value): value is number => value !== undefined).sort((a, b) => a - b);
   const nextStart = (run: Run) => { const start = startedAt(run); return start === undefined ? undefined : starts.find(value => value > start); };
   let runs = source.runs;
   let until: number | undefined;
@@ -98,7 +104,7 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
     let index = runs.findIndex(run => run.id === source.upToRunId);
     if (index >= 0) {
       until = nextStart(runs[index]!);
-      while (index + 1 < runs.length && runs[index + 1]?.native?.intent === 'steer') index += 1;
+      while (index + 1 < runs.length && (runs[index + 1] && steerRun(runs[index + 1]!, 'orchestration/brief.upTo'))) index += 1;
       runs = runs.slice(0, index + 1);
     }
   }
@@ -138,8 +144,8 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
           if (!matchesRunPrompt(run, seg.prompt)) return false;
           // Hook-delivered steers do not emit a separate user_message_chunk, so do
           // not let an un-echoed steer claim a prompt that a later non-steer turn needs.
-          if (run.native?.intent === 'steer') {
-            const laterNonSteer = allDispatched.slice(cursor + offset + 1).filter(later => later.native?.intent !== 'steer' && matchesRunPrompt(later, seg.prompt)).length;
+          if (steerRun(run, 'orchestration/brief.match')) {
+            const laterNonSteer = allDispatched.slice(cursor + offset + 1).filter(later => !steerRun(later, 'orchestration/brief.laterNonSteer') && matchesRunPrompt(later, seg.prompt)).length;
             if (laterSegments < laterNonSteer) return false;
           }
           return true;
@@ -149,7 +155,7 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
       // Do not skip an earlier dispatched run that still has a matching transcript turn ahead, or
       // spend a run on an older CLI-typed turn when later segments need the same prompt.
       if (identityMatch < 0) {
-        if (match > 0 && allDispatched.slice(cursor, cursor + match).some(skipped => skipped.native?.intent !== 'steer' && segmented.slice(index + 1).some(later => matchesRunIdentity(skipped, later) || matchesRunPrompt(skipped, later.prompt)))) continue;
+        if (match > 0 && allDispatched.slice(cursor, cursor + match).some(skipped => !steerRun(skipped, 'orchestration/brief.skipped') && segmented.slice(index + 1).some(later => matchesRunIdentity(skipped, later) || matchesRunPrompt(skipped, later.prompt)))) continue;
         const candidate = allDispatched[cursor + match]!;
         const laterMatchingSegments = segmented.slice(index + 1).filter(later => matchesRunPrompt(candidate, later.prompt)).length;
         const laterRuns = allDispatched.slice(cursor + match + 1).filter(later => matchesRunPrompt(later, seg.prompt)).length;
@@ -174,7 +180,7 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
     const turns: Turn[] = segmented.slice(0, cutoff).map(({ at: _at, messageId: _m, turnId: _t, runId: _r, ...turn }) => turn);
     const trailingFrom = lastTargetRun ? runs.indexOf(lastTargetRun) + 1 : 0;
     for (const run of runs.slice(trailingFrom)) {
-      if (run.native?.intent === 'steer' || (startedAt(run) === undefined && run.native?.delivery !== 'failed' && run.state !== 'failed')) continue;
+      if (steerRun(run, 'orchestration/brief.trailing') || (startedAt(run) === undefined && !failedRun(run, 'orchestration/brief.trailingFailed', true))) continue;
       turns.push({ prompt: run.prompt.trim(), ...(run === opening ? { continues: true } : {}), replies: [], actions: [] });
     }
     return { ...(opening ? { inherited: opening.prompt.trim() } : {}), turns };
@@ -190,7 +196,7 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
     if (message.kind === 'user') historical.push({ prompt: message.text, replies: [], actions: [] });
     else if (historical.length) (message.kind === 'assistant' ? historical.at(-1)!.replies : historical.at(-1)!.actions).push(message.text);
   }
-  const turns = runs.filter(run => run.native?.intent !== 'steer').map((run): Turn => {
+  const turns = runs.filter(run => !steerRun(run, 'orchestration/brief.turns')).map((run): Turn => {
     const start = startedAt(run), next = nextStart(run);
     const within = start === undefined ? [] : messages.filter(message => Date.parse(message.at) >= start && (next === undefined || Date.parse(message.at) < next));
     return {

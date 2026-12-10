@@ -27,10 +27,9 @@ export interface InputReceipt {
 }
 
 export type IngressState =
-  /** `sentOn`: it was a steer first, whatever lane it waits in now; a receipt of that first write can still claim it. */
-  | { kind: 'queued'; lane: QueueLane; sentOn?: true; heldForStop?: true; refused?: { since: number; reason: 'cli_busy' | 'interaction' } }
+  | { kind: 'queued'; lane: QueueLane; heldForStop?: true; refused?: { since: number; reason: 'cli_busy' | 'interaction' } }
   /** `lane`: the lane it was taken from when not the ordinary one, to return there if the CLI refuses it. */
-  | { kind: 'preparing'; step: 'runtime' | 'resuming' | 'awaiting_boundary'; lane?: QueueLane; sentOn?: true }
+  | { kind: 'preparing'; step: 'runtime' | 'resuming' | 'awaiting_boundary'; lane?: QueueLane }
   | { kind: 'fenced'; phase: 'writing' | 'awaiting_echo'; fencedAt?: number; submittedAt?: number; providerAcceptedAt?: number }
   | { kind: 'delivered'; receipt: InputReceipt }
   | { kind: 'unconfirmed_blocking'; cause: UnconfirmedCause }
@@ -59,9 +58,14 @@ export interface SteerTarget {
   open?: true;
 }
 
+/**
+ * `sentOn`: the message was a steer first and goes on as a message. It stays true for the rest of its life, whatever
+ * lane it waits in and whatever becomes of it: while it has not been written again, a receipt of that first write can
+ * still claim it.
+ */
 export type RunLifecycle =
-  | { role: 'message'; ingress: Unwritten }
-  | { role: 'message'; ingress: Written; execution?: TurnExecution }
+  | { role: 'message'; sentOn?: true; ingress: Unwritten }
+  | { role: 'message'; sentOn?: true; ingress: Written; execution?: TurnExecution }
   | { role: 'steer'; ingress: IngressState; target: SteerTarget; releaseProofRequired?: true; sourceRunId?: string };
 
 /**
@@ -155,7 +159,7 @@ function ingressOf(run: Run, native: Native): IngressState {
         : stage === 'steer_fallback' || finite(native.timings?.fallbackAt) ? 'steer_fallback' : 'ordinary';
       const since = native.timings?.blockedAt;
       return {
-        kind: 'queued', lane, ...(finite(native.timings?.fallbackAt) && !steer ? { sentOn: true as const } : {}),
+        kind: 'queued', lane,
         ...(stage === 'interrupt_pending' ? { heldForStop: true as const } : {}),
         ...(finite(since) ? { refused: { since, reason: stage === 'interaction' ? 'interaction' as const : 'cli_busy' as const } } : {}),
       };
@@ -163,7 +167,7 @@ function ingressOf(run: Run, native: Native): IngressState {
     case 'preparing':
       return {
         kind: 'preparing', step: stage === 'resuming' ? 'resuming' : stage === 'steer_waiting_boundary' ? 'awaiting_boundary' : 'runtime',
-        ...(finite(native.timings?.fallbackAt) && !steer ? { lane: 'steer_fallback' as const, sentOn: true as const } : {}),
+        ...(finite(native.timings?.fallbackAt) && !steer ? { lane: 'steer_fallback' as const } : {}),
       };
     case 'dispatching':
     case 'input_sent':
@@ -253,9 +257,10 @@ export function legacyLifecycleOf(run: Run): RunLifecycle | undefined {
       ...(native.sourceRunId ? { sourceRunId: native.sourceRunId } : {}),
     };
   }
-  if (!isWritten(ingress)) return { role: 'message', ingress };
+  const sentOn = finite(native.timings?.fallbackAt) ? { sentOn: true as const } : {};
+  if (!isWritten(ingress)) return { role: 'message', ...sentOn, ingress };
   const execution = executionOf(run, native, ingress);
-  return execution ? { role: 'message', ingress, execution } : { role: 'message', ingress };
+  return execution ? { role: 'message', ...sentOn, ingress, execution } : { role: 'message', ...sentOn, ingress };
 }
 
 type Stored = NativeRunDetails & { lifecycle?: RunLifecycle };
@@ -275,7 +280,8 @@ export function lifecycleOf(run: Run): RunLifecycle | undefined {
   return run.native ? storedLifecycle(run.native) ?? legacyLifecycleOf(run) : undefined;
 }
 
-const executionOfLifecycle = (lifecycle: RunLifecycle): TurnExecution | undefined =>
+/** The turn a message started, as far as anything is known of it. A steer has none: it goes into its target's turn. */
+export const executionOfLifecycle = (lifecycle: RunLifecycle): TurnExecution | undefined =>
   lifecycle.role === 'message' && 'execution' in lifecycle ? lifecycle.execution : undefined;
 
 /** The class of a release's proof the older fields can tell apart: they record that it was released, not on what. */
@@ -283,7 +289,7 @@ const proofClass = (proof: ReleaseProof): string => proof === 'turn_settled' || 
 
 function ingressShape(ingress: IngressState): string {
   switch (ingress.kind) {
-    case 'queued': return `queued:${ingress.lane}${ingress.sentOn ? ':sent-on' : ''}${ingress.heldForStop ? ':held' : ''}${ingress.refused ? ':refused' : ''}`;
+    case 'queued': return `queued:${ingress.lane}${ingress.heldForStop ? ':held' : ''}${ingress.refused ? ':refused' : ''}`;
     // The lane a preparing run came from is the machine's to remember; the older fields keep it in the caller's hands.
     case 'preparing': return `preparing:${ingress.step}`;
     case 'fenced': return `fenced:${ingress.phase}`;
@@ -306,7 +312,8 @@ function executionShape(execution: TurnExecution | undefined): string {
  */
 export function shapeOf(lifecycle: RunLifecycle): string {
   const steer = lifecycle.role === 'steer' ? `${lifecycle.releaseProofRequired ? ' proof-required' : ''}${lifecycle.target.open ? ' open' : ''}` : '';
-  return `${lifecycle.role} ${ingressShape(lifecycle.ingress)}${steer}${executionShape(executionOfLifecycle(lifecycle))}`;
+  const role = lifecycle.role === 'message' && lifecycle.sentOn ? 'message:sent-on' : lifecycle.role;
+  return `${role} ${ingressShape(lifecycle.ingress)}${steer}${executionShape(executionOfLifecycle(lifecycle))}`;
 }
 
 /**
@@ -321,11 +328,12 @@ export function refreshed(stored: RunLifecycle, legacy: RunLifecycle): RunLifecy
     : was.kind === 'unconfirmed_released' || was.kind === 'preparing' || read.kind !== was.kind ? was : read;
   if (stored.role === 'steer') return legacy.role === 'steer' ? { ...stored, ingress, target: legacy.target } : stored;
   const fresh = executionOfLifecycle(legacy), execution = executionOfLifecycle(stored);
-  if (!execution) return { ...stored, ingress } as RunLifecycle;
+  const sentOn = stored.sentOn ? { sentOn: true as const } : {};
+  if (!execution) return { role: 'message', ...sentOn, ingress } as RunLifecycle;
   const turn = fresh?.turn ?? execution.turn;
   const timed = execution.kind === 'running' && fresh?.kind === 'running'
     ? { ...(fresh.busyAt !== undefined ? { busyAt: fresh.busyAt } : {}), ...(fresh.firstOutputAt !== undefined ? { firstOutputAt: fresh.firstOutputAt } : {}) } : {};
-  return { role: 'message', ingress, execution: { ...execution, ...(turn ? { turn } : {}), ...timed } } as RunLifecycle;
+  return { role: 'message', ...sentOn, ingress, execution: { ...execution, ...(turn ? { turn } : {}), ...timed } } as RunLifecycle;
 }
 
 /**
@@ -364,6 +372,18 @@ export function bucketOfRun(run: Run): LifecycleBucket | null {
  */
 export const lifecycleViolations = { report: (message: string): void => { console.error(message); } };
 
+/**
+ * A reader being moved off the older fields computes its answer both ways through here: the older answer is the one
+ * returned, and a difference is reported (and fails the test that produced it). Once a reader has gone through the
+ * suites without a report, its older expression and this call are deleted and the lifecycle's answer stands alone.
+ */
+export function agree<T>(label: string, legacy: T, modelled: T): T {
+  if (legacy !== modelled && JSON.stringify(legacy) !== JSON.stringify(modelled)) {
+    lifecycleViolations.report(`[lifecycle] ${label}: the fields say ${JSON.stringify(legacy)}, the lifecycle says ${JSON.stringify(modelled)}`);
+  }
+  return legacy;
+}
+
 type IngressKind = IngressState['kind'];
 type ExecutionKind = TurnExecution['kind'] | 'none';
 
@@ -398,7 +418,7 @@ export function illegalEdge(from: RunLifecycle, to: RunLifecycle): string | unde
   const a = from.ingress, b = to.ingress;
   if (a.kind !== b.kind && !INGRESS_EDGES[a.kind].includes(b.kind)) {
     // A steer sent on as a message on the driver's proof, whose receipt then says the first write was taken after all.
-    const proofOverruled = from.role === 'message' && (a.kind === 'queued' || a.kind === 'preparing') && a.sentOn === true && b.kind === 'delivered';
+    const proofOverruled = from.role === 'message' && from.sentOn === true && (a.kind === 'queued' || a.kind === 'preparing') && b.kind === 'delivered';
     if (!proofOverruled) return `ingress ${a.kind} -> ${b.kind}`;
   }
   if (a.kind === 'fenced' && b.kind === 'fenced' && a.phase === 'awaiting_echo' && b.phase === 'writing') return 'ingress fenced(awaiting_echo) -> fenced(writing)';

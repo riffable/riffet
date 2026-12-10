@@ -5,6 +5,7 @@ import { describeToolRow, type ToolRowPresentation } from '../../../../packages/
 import { stripRoot } from '../../../../packages/timeline/src/toolTitle.js';
 import { isRecord, str } from '../../../../packages/timeline/src/values.js';
 import { mergeRedactionHits, redactOutbound, type OutboundRedaction } from '../settings/outbound-redaction.js';
+import { agree, executionOfLifecycle, lifecycleOf, type RunLifecycle } from '../store/run-lifecycle.js';
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import type { ModelPickerView, TurnFooter, TurnStep, TurnSubagent, TurnToolIcon, TurnView } from './types.js';
 
@@ -17,7 +18,27 @@ const OUTPUT_LIMIT = 800;
 const PROMPT_LIMIT = 500;
 const TERMINAL: ReadonlySet<Run['state']> = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 
-export const isTerminalRun = (run: Run): boolean => TERMINAL.has(run.state);
+/** Whether the older `queued` or `running` state holds: the input waits, its turn runs, or a steer's target turn is open. */
+const unended = (life: RunLifecycle): boolean => {
+  const execution = executionOfLifecycle(life);
+  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running'
+    || (execution?.kind === 'unresolved' && execution.cause === 'stop_unconfirmed') || (life.role === 'steer' && Boolean(life.target.open));
+};
+
+export const isTerminalRun = (run: Run): boolean => {
+  const legacy = TERMINAL.has(run.state);
+  const life = lifecycleOf(run);
+  return agree('channels/projector.isTerminalRun', legacy, life ? !unended(life) : legacy);
+};
+
+/** `run.state === 'completed'`, read from the lifecycle. */
+export function completedRun(run: Run, label: string): boolean {
+  const legacy = run.state === 'completed';
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered' && !life.target.open
+    : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
+}
 
 export interface ProjectInput {
   session: Session;
@@ -405,9 +426,15 @@ export function projectTurn(input: ProjectInput): TurnView {
   const trailingPlain = answers.findLast(row => row.phase === undefined);
   const streamed = (explicitFinal ?? (terminal || !input.card.process ? trailingPlain : undefined))?.text ?? '';
   // Only a finished turn has a settled answer; an interrupted one keeps what was streamed, never the thoughts.
-  const answer = redacted(run.state === 'completed' && input.finalAnswer?.trim() ? input.finalAnswer : streamed);
-  const error = run.state === 'completed' ? undefined : redacted(run.error ?? failures.at(-1) ?? '').trim() || undefined;
-  const status: TurnView['status'] = run.state === 'queued' ? 'queued' : run.state === 'running' ? (input.waiting ? 'waiting' : 'running') : run.state;
+  const completed = completedRun(run, 'channels/projector.projectTurn');
+  const answer = redacted(completed && input.finalAnswer?.trim() ? input.finalAnswer : streamed);
+  const error = completed ? undefined : redacted(run.error ?? failures.at(-1) ?? '').trim() || undefined;
+  const lifeNow = lifecycleOf(run);
+  const lifeExecution = lifeNow && executionOfLifecycle(lifeNow);
+  const queued = agree('channels/projector.projectTurn.queued', run.state === 'queued', lifeNow ? ['queued', 'preparing', 'fenced'].includes(lifeNow.ingress.kind) : run.state === 'queued');
+  const running = agree('channels/projector.projectTurn.running', run.state === 'running', !lifeNow ? run.state === 'running' : lifeNow.role === 'steer' ? Boolean(lifeNow.target.open)
+    : lifeExecution?.kind === 'running' || (lifeExecution?.kind === 'unresolved' && lifeExecution.cause === 'stop_unconfirmed'));
+  const status: TurnView['status'] = queued ? 'queued' : running ? (input.waiting ? 'waiting' : 'running') : run.state;
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
   const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));
   const selection = session.model ? parseSelection(readSelection(input.models, session.model)) : undefined;

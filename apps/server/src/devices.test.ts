@@ -257,7 +257,7 @@ describe('device channel',()=>{
       expect(accepted.statusCode, accepted.body).toBe(202);
       const run = booted.store.getRun(accepted.json().id);
       const nativeSessionId = 'native-appearance', turnId = 'turn-appearance';
-      seedRun(booted.store, run.id, { state: 'running', native: { ...run.native!, nativeSessionId, nativeTurnId: turnId } });
+      seedRun(booted.store, run.id, { state: 'running', native: { ...run.native!, delivery: 'observed', stage: 'executing', nativeSessionId, nativeTurnId: turnId } });
       status.mockReturnValue({ phase: 'busy', activeTurn: { nativeSessionId, turnId, ownerRunId: run.id } });
       const call = (change: Record<string, string> = {}) => rpc('tools/call', {
         name, arguments: { device: target.device.id, ...change },

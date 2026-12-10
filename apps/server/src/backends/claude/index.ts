@@ -42,6 +42,8 @@ import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_P
 import { normalizeClaudeModel, selectedModel, validateModelSelection, gatewayCatalogs, claudeGatewayModels, claudeModels } from './models.js';
 import { QUICK_EXIT_MS, QUICK_EXIT_LIMIT, ClaudeSessionRuntime } from './runtime.js';
 import { recordCompatSignal } from '../../compat-signals.js';
+import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
+import { releasedWithoutReceipt } from '../input-release.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 export { CLAUDE_CLI_VERSIONS } from './launch.js';
 export { CLAUDE_CONFIG_SETTLE_MS } from './binding.js';
@@ -99,7 +101,7 @@ function queuedInputEvents(runs: readonly Run[], session: Session, row: ClaudeRo
   // A released uncertain run still fences earlier runs, but must not claim future inputs by text.
   const sent = selected?.run.native!.renderedText;
   if (!selected || candidates[1]?.offset === selected.offset
-    || (selected.run.native!.queueReleasedAt && !selected.run.native!.nativeMessageId)
+    || agree('claude/index.queueReceipt.released', Boolean(selected.run.native!.queueReleasedAt && !selected.run.native!.nativeMessageId), releasedWithoutReceipt(selected.run))
     || sent === undefined || !claudeSamePrompt(sent, text)) return [];
   const { run } = selected;
   const prefix = `claude:${nativeSessionId}:queue:`;
@@ -432,9 +434,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     if (nativeSessionId) {
       // A Riffet send is fenced before its observed prompt is written. A terminal send may be
       // known only from its prompt hook while Claude is still writing the transcript.
-      if (hasLiveConversation() || host.listRuns?.(session.id).some(({ native }) => native?.nativeSessionId === nativeSessionId
-        && !(native.slashCommand ?? native.input.text.trimStart().startsWith('/'))
-        && ['dispatching', 'input_sent', 'observed', 'uncertain'].includes(native.delivery))) return;
+      if (hasLiveConversation() || host.listRuns?.(session.id).some(run => run.native?.nativeSessionId === nativeSessionId
+        && !(run.native.slashCommand ?? run.native.input.text.trimStart().startsWith('/'))
+        && agree('claude/index.hasConversation', ['dispatching', 'input_sent', 'observed', 'uncertain'].includes(run.native.delivery),
+          ['fenced', 'delivered', 'unconfirmed_blocking', 'unconfirmed_released'].includes(lifecycleOf(run)?.ingress.kind ?? '')))) return;
       const file = await findClaudeTranscript(configDirOf(request.profile), nativeSessionId, request.project.cwd);
       const hasTranscriptConversation = file && await hasClaudeConversation(file, session).catch(() => true);
       assertCurrent();
@@ -894,14 +897,14 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       const current = host.getSession(sessionId);
       if (this.closing || this.runtimes.get(sessionId) !== runtime || current.nativeSessionId !== runtime.nativeSessionId) return;
       // Only count Runs the handoff actually releases, after the old transcript had its last chance to claim them.
-      const unreceipted = new Set(host.listRuns?.(sessionId).filter(({ native }) => native?.backendId === backendId
-        && native.nativeSessionId === runtime.nativeSessionId && native.delivery === 'uncertain'
-        && !native.nativeMessageId && !native.queueReleasedAt && !native.slashCommand).map(run => run.id));
+      const unreceipted = new Set(host.listRuns?.(sessionId).filter(run => run.native?.backendId === backendId
+        && run.native.nativeSessionId === runtime.nativeSessionId && !run.native.slashCommand
+        && agree('claude/index.unreceipted', run.native.delivery === 'uncertain' && !run.native.nativeMessageId && !run.native.queueReleasedAt, lifecycleOf(run)?.ingress.kind === 'unconfirmed_blocking')).map(run => run.id));
       this.creating.delete(sessionId);
       const retiring = this.dispose(host, sessionId);
       const next = host.setNativeSessionId(sessionId, nextId, [...current.previousNativeSessionIds ?? [], runtime.nativeSessionId].slice(-MAX_PREVIOUS_NATIVE_SESSIONS));
       if (unreceipted.size) for (const run of host.listRuns?.(sessionId) ?? []) {
-        if (unreceipted.has(run.id) && run.native?.queueReleasedAt && !run.native.nativeMessageId) runtime.recordReceiptOrphan(run.id);
+        if (unreceipted.has(run.id) && agree('claude/index.receiptOrphan', Boolean(run.native?.queueReleasedAt && !run.native.nativeMessageId), releasedWithoutReceipt(run))) runtime.recordReceiptOrphan(run.id);
       }
       // A terminal-only conversation can have no watcher. Register its next hook route before answering Claude.
       const [, replacement] = await Promise.all([retiring, this.ensureRuntime(host, next, project, profile, false)]);
