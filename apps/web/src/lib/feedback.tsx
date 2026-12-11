@@ -103,9 +103,9 @@ export function useFeedbackTimer<T extends HTMLElement>(current: boolean, onFini
       if (visible && !latest.current.current) timer = window.setTimeout(sync, remaining + 1);
     };
     const intersection = new IntersectionObserver(entries => {
-      inside = (entries[0]?.intersectionRatio ?? 0) >= 0.999;
+      inside = (entries[0]?.intersectionRatio ?? 0) >= 0.98;
       sync();
-    }, { threshold: [0, 1] });
+    }, { threshold: [0, 0.98] });
     intersection.observe(element);
     const mutation = new MutationObserver(sync);
     mutation.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden', 'data-state'] });

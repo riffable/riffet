@@ -25,6 +25,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 ## 外部行为
 
 - 1.5.25 会在展开的草稿中把 Tab 变成四个空格，折叠后保留 Tab，并裁掉消息末尾的换行。输入区显示 `↑ N more lines` 时，核对约半个窗格高的可见尾部及末行的光标；禁止假设多行粘贴必然折叠，滚动校验从末尾反向对齐可见行（支持含空行或短行的多行长草稿）。
+- 1.5.25 在输入框下方边框与底部横线之间的活动任务栏（active-items tray）不仅列 `● [HH:MM:SS]` 后台 shell 命令，也列运行中的 `Agent(<type>)` subagent 与 `Swarm(<title>)` 项。`composer.ts#taskBlock` 须一并识别这些行并与菜单/选项/问卷（`locateOverlay`）互斥，否则主回合空闲但后台 subagent 仍在跑时会被 `locateComposer` 误判为 `missing_composer` 并在 8 秒后触发「等待终端操作」。
 - 文件编辑的增删行取自已完成步骤的原生 `FileEdit.diff.unifiedDiff.lines`。实时流和 SQLite 共用同一套转换；历史回填写回原工具结果，保留回合的结束状态。
 - 命令审批带 `persistSuggestionType: PERSIST_SUGGESTION_TYPE_SUGGESTED` 与 `suggestedPersistPattern` 时，卡片与 TUI 一样给四项：允许一次、本对话允许（回包 `persistGrants.allow: ["command(<前缀>)"]`）、始终允许（同一回包，另把该规则写进数据根下 agy 的 settings.json（`permissions.allow`），与 TUI 第 3 项一致；1.5.25 实测服务端不因 `scope` 落盘，保存由客户端做）、拒绝。其他审批（如工作区外写文件）的额外选项请求里看不出来，仍只给允许、拒绝。回执比对 `allow` 与 `persistGrants`。
 

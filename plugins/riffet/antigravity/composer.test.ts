@@ -32,6 +32,40 @@ it('reads the composer above the background task list', () => {
   expect(emptyComposer(read(withTasks('> hello there')))).toBe(false);
 });
 
+it('reads the composer above agy 1.5.25 active-items tray rows for running subagents and swarms', () => {
+  const screen = [
+    rule,
+    '>',
+    rule,
+    '  ● Agent(self) upload members to devbox · Gemini 4 Neon  Running command · 12s',
+    '  ⠋ Agent(explorer) inspect repo · Gemini 4 Neon  Reading file · 1m05s',
+    '  ● Swarm(Refactor) latest post · 3 posts',
+    rule,
+    '                                    accept-edits · Gemini 4 Neon · 3 task(s) · /tasks',
+  ].join('\n');
+  expect(read(screen, { cursorVisible: true, cursorX: 2, cursorY: 1 })).toMatchObject({
+    keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: 'empty',
+  });
+  // Overlay/choice controls inside the bottom block must not be mistaken for taskBlock.
+  const menuInTray = [
+    rule,
+    '>',
+    rule,
+    '  ● Agent(self) upload members · Gemini 4 Neon  Running · 12s',
+    '  > 1. Yes',
+    rule,
+  ].join('\n');
+  expect(read(menuInTray, { cursorVisible: true, cursorX: 2, cursorY: 1 })).toMatchObject({
+    keyboard: 'unknown', reason: 'missing_composer',
+  });
+  expect(editableComposer(read(menuInTray, { cursorVisible: true, cursorX: 2, cursorY: 1 }))).toBe(false);
+  // Choice below the tray's bottom rule still triggers dialog overlay.
+  const menuBelowTray = `${screen}\n> 1. Yes`;
+  expect(read(menuBelowTray, { cursorVisible: true, cursorX: 2, cursorY: 1 })).toMatchObject({
+    keyboard: 'dialog',
+  });
+});
+
 it('does not take an earlier prompt in the transcript for the composer when a dialog sits at the bottom', () => {
   const screen = [rule, '> hello there', '▸ Thought for 2s', rule, 'Allow this command?', '> Yes', '  No', rule].join('\n');
   expect(composerHolds(read(screen).draftText ?? '', 'hello there')).toBe(false);

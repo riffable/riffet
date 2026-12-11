@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconX } from '@/components/icons';
 import { useFeedbackTimer, useRetainedFeedback } from '@/lib/feedback';
@@ -53,10 +53,22 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
   const [focusReading, setFocusReading] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const [preview, setPreview] = useState<HTMLDivElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const finished = useRef(onFinished);
   finished.current = onFinished;
   if (current && leaving) setLeaving(false);
-  const ref = useFeedbackTimer<HTMLDivElement>(current, () => setLeaving(true), revision, !leaving, detailOpen || pointerReading || focusReading);
+  const timerRef = useFeedbackTimer<HTMLDivElement>(current, () => setLeaving(true), revision, !leaving, detailOpen || pointerReading || focusReading);
+  const setRowRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    timerRef(node);
+  }, [timerRef]);
+  // Removing a focused child (e.g. unmounting the action button when the drawer opens or the source clears)
+  // does not fire `blur`, so clear `focusReading` whenever focus is no longer inside this row.
+  useEffect(() => {
+    if (!focusReading) return;
+    const element = containerRef.current;
+    if (!element || !element.contains(document.activeElement)) setFocusReading(false);
+  }, [focusReading, current, action]);
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => setOpened(true));
     return () => cancelAnimationFrame(frame);
@@ -76,8 +88,8 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
     return () => window.clearTimeout(timer);
   }, [leaving]);
   return <><Collapse open={opened && !leaving}>
-    <div ref={ref} className="pointer-events-auto"
-      onPointerEnter={() => setPointerReading(true)} onPointerLeave={() => setPointerReading(false)}
+    <div ref={setRowRef} className="pointer-events-auto"
+      onPointerEnter={() => setPointerReading(true)} onPointerLeave={() => setPointerReading(false)} onPointerCancel={() => setPointerReading(false)}
       onFocusCapture={() => setFocusReading(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusReading(false); }}>
       <Notice tone={current || closing ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
         {!current && recovered && <span className="mr-2 text-xs text-fg-3"><Trans>已恢复</Trans></span>}

@@ -48,6 +48,8 @@ const CLAUDE_TMUX_NOTICE_PATTERN = /^ {2}tmux\s+/;
 const CLAUDE_EFFORT_BADGE_PATTERN = /^\s+[◉●]\s+.*\/effort\s*$/;
 /** A right-aligned shortcut hint in the badge's place (`ctrl+y to paste deleted text`, frames of 2.1.332). */
 const CLAUDE_KEY_HINT_PATTERN = /^\s{20,}(?:ctrl|shift|alt|meta)\+\S+ to \S[^\n]*$/;
+/** A right-aligned update notice sitting directly above the composer's top rule. */
+const CLAUDE_UPDATE_NOTICE_PATTERN = /^\s+✔ Update installed · Restart to apply\s*$/;
 /** What an interrupted turn leaves above the restored box. */
 const CLAUDE_INTERRUPTED_PATTERN = /^ {2}⎿\s+Interrupted · What should Claude do instead\?\s*$/;
 const CLAUDE_MODEL_WARNING_PATTERN = /^⚠ Model "[^"\n]+" isn't recognized · context assumed to be /;
@@ -84,7 +86,7 @@ function composerTailIndex(rowText: ScreenRows, top: number): number {
       continue;
     }
     if (!line.trim() || CLAUDE_TMUX_NOTICE_PATTERN.test(line) || CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_KEY_HINT_PATTERN.test(line)
-      || CLAUDE_TIP_LINE_PATTERN.test(line)) {
+      || CLAUDE_UPDATE_NOTICE_PATTERN.test(line) || CLAUDE_TIP_LINE_PATTERN.test(line)) {
       end -= 1;
       continue;
     }
@@ -252,7 +254,7 @@ function locateClippedComposer(grid: CellGrid): SurfaceComposer | undefined {
     || endContentColumn(grid, bottom) !== grid.cols || firstContentColumn(grid, bottom) !== 0) return;
   const hint = grid.rowText(footer) ?? '';
   if (!/\(shift\+tab to cycle\)|\? for shortcuts/.test(hint) && !CLAUDE_EFFORT_BADGE_PATTERN.test(hint)) return;
-  const topPrompt = /^[❯>][^\S\n]/.test(grid.rowText(0) ?? '');
+  const topPrompt = /^[❯>!][^\S\n]/.test(grid.rowText(0) ?? '');
   const start = topPrompt ? 1 : 0;
   let nonBlank = 0;
   for (let y = start; y < bottom; y++) {
@@ -260,7 +262,8 @@ function locateClippedComposer(grid: CellGrid): SurfaceComposer | undefined {
     if (first < 2) return;
     const line = grid.rowText(y) ?? '';
     if (CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_KEY_HINT_PATTERN.test(line)
-      || CLAUDE_TIP_LINE_PATTERN.test(line) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(line)
+      || CLAUDE_UPDATE_NOTICE_PATTERN.test(line) || CLAUDE_TIP_LINE_PATTERN.test(line)
+      || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(line)
       || CLAUDE_INTERRUPTED_PATTERN.test(line) || CLAUDE_TMUX_NOTICE_PATTERN.test(line)) return;
     if (first < grid.cols) nonBlank += 1;
   }
@@ -356,13 +359,16 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
     && (SUGGESTION_PLACEHOLDER.test(text)
       || (text === RECOVERY_PLACEHOLDER && /^⏺ API Error:/.test(statusRow(grid, zones.status?.top ?? -1, zones.status?.right))))),
   isOpaqueDraft: text => CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN.test(text) || CLAUDE_CODE_IMAGE_PLACEHOLDER_PATTERN.test(text),
-  keyboard(grid, { composer, footer }) {
+  keyboard(grid, { composer, footer }, context) {
     if (!composer) return undefined;
     const controls = claudeComposerControls(grid, composer.input.top, footer);
     const prompt = grid.rowText(composer.input.top) ?? '';
     if (controls.footerFocused) return 'footer';
     if (controls.subagent) return 'subagent_composer';
-    if (!claudeComposerClipped(composer) && !claudeComposerHiddenRows(grid.rowText(composer.top) ?? '') && /^\s*!/.test(prompt)) return 'terminal_blocker';
+    const clipped = claudeComposerClipped(composer);
+    const hidden = claudeComposerHiddenRows(grid.rowText(composer.top) ?? '');
+    const bashPrompt = !hidden && (!clipped ? /^\s*!/.test(prompt) : /^![^\S\n]/.test(prompt));
+    if (bashPrompt && !context?.expectedOwnedText?.startsWith('!')) return 'terminal_blocker';
     return undefined;
   },
   foreground(grid, { composer, status, footer }) {
