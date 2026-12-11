@@ -1,6 +1,9 @@
 import { AppError, type SurfaceTracker } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
-import { cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerWriteBroken, splitCursorPasteChunks } from '../cli-adapter.js';
+import {
+  cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerHoldsSubmittedDraft,
+  cursorComposerWriteBroken, splitCursorPasteChunks,
+} from '../cli-adapter.js';
 import type { CursorPort } from '../host-port.js';
 import { captureCursorPane, cursorComposerEmpty, inspectCursorSurface, type CursorSurface } from './screen.js';
 import type { Watch } from './watch.js';
@@ -17,15 +20,17 @@ const CURSOR_CLEAR_SETTLE_MS = 300;
 /** Poll spacing while waiting for the written prompt to appear in the bar. */
 const CURSOR_SUBMIT_POLL_MS = 60;
 /**
- * How long after an Enter the bar is read again. A taken prompt restores the placeholder within
- * 50 ms, so this leaves room for a slow frame without stalling a send that worked.
+ * How often the bar is read after an Enter. A taken prompt restores the placeholder within
+ * 50 ms, so fast polling notices success without stalling a send that worked.
  */
 const CURSOR_SUBMIT_RECHECK_MS = 200;
 /**
- * After the first recheck the bar is read this often, for at most `CURSOR_SUBMIT_RECEIPT_MS`, while it holds the prompt.
- * Ends when the bar lets go of it (the CLI took it; the transcript echo is the dispatcher's receipt) or the window does.
+ * Minimum wait after an Enter before sending another one, up to `CURSOR_SUBMIT_RECEIPT_MS`.
+ * A cold-resumed cursor-agent can block its event loop for ~1–1.5 s; resending Enter after only
+ * 200 ms lets two `\r` bytes coalesce into `"\r\r"` in the PTY buffer, which cursor-agent parses
+ * as multi-char input (`"\n\n"`) and appends as newlines instead of submitting.
  */
-const CURSOR_SUBMIT_RECEIPT_RECHECK_MS = 2_000;
+const CURSOR_SUBMIT_RESEND_AFTER_MS = 2_000;
 const CURSOR_SUBMIT_RECEIPT_MS = 12_000;
 /** How many extra Enters one written prompt may cost while the bar keeps holding it. */
 const CURSOR_SUBMIT_RESEND_LIMIT = 3;
@@ -42,6 +47,13 @@ type ReadControlSurface = () => Promise<CursorSurface | undefined>;
 
 function canSubmitDraft(surface: CursorSurface | undefined, text: string): boolean {
   return canSubmitChunks(surface, text, splitCursorPasteChunks(text), true);
+}
+
+function canResendSubmittedDraft(surface: CursorSurface | undefined, text: string): boolean {
+  if (!surface?.barLines || surface.state.phase !== 'idle' || surface.controls.followUps) return false;
+  if (!text) return true;
+  if (text === '/summarize' || text === '/clear') return canSubmitDraft(surface, text);
+  return cursorComposerHoldsSubmittedDraft(surface.barLines, text);
 }
 
 function canSubmitChunks(surface: CursorSurface | undefined, text: string, chunks: readonly string[], finalChunk: boolean): boolean {
@@ -144,25 +156,34 @@ async function discardComposerDraft(control: AgentTerminalControl, read: ReadCon
  * never took stays there. `CURSOR_SUBMIT_RESEND_LIMIT` bounds the presses; past that the CLI is
  * left alone and the dispatcher's own confirmation decides the run.
  */
+function isUnreadableTransientFrame(surface: CursorSurface): boolean {
+  return surface.state.phase === 'attention' && !surface.state.footer
+    && !surface.login && !surface.feedback && !surface.state.subview && !surface.reading.zones.overlay;
+}
+
 async function submitPaste(control: AgentTerminalControl, read: ReadControlSurface, text: string): Promise<void> {
+  let lastEnterAt = Date.now();
   await control.keys(['Enter']);
   if (!text) return;
-  // Retry only while a fresh frame still shows the same draft.
-  const deadline = Date.now() + CURSOR_SUBMIT_RECEIPT_MS;
-  let presses = 0, wait = CURSOR_SUBMIT_RECHECK_MS;
+  // Poll frequently for a taken prompt, but only resend Enter after `CURSOR_SUBMIT_RESEND_AFTER_MS`
+  // while the idle composer still holds our draft (exact or scrolled by trailing newlines).
+  const deadline = lastEnterAt + CURSOR_SUBMIT_RECEIPT_MS;
+  let presses = 0;
   for (;;) {
-    await new Promise(resolve => setTimeout(resolve, wait));
-    wait = CURSOR_SUBMIT_RECEIPT_RECHECK_MS;
+    await new Promise(resolve => setTimeout(resolve, CURSOR_SUBMIT_RECHECK_MS));
     // A read that starts at or after the deadline is the final probe, however late the loop got here.
     const final = Date.now() >= deadline;
     const surface = await read().catch(() => undefined);
-    if (surface !== undefined) {
-      if (canSubmitDraft(surface, text)) {
+    if (surface !== undefined && !isUnreadableTransientFrame(surface)) {
+      if (surface.state.phase !== 'idle' || surface.controls.followUps || cursorComposerEmpty(surface)) return;
+      if (!canResendSubmittedDraft(surface, text)) return;
+      if (Date.now() - lastEnterAt >= CURSOR_SUBMIT_RESEND_AFTER_MS) {
         // Past the last press the CLI is left alone, and the terminal with it; the dispatcher's confirmation decides.
         if (presses >= CURSOR_SUBMIT_RESEND_LIMIT) return;
         presses += 1;
+        lastEnterAt = Date.now();
         await control.keys(['Enter']);
-      } else return;
+      }
     }
     if (final) return;
   }

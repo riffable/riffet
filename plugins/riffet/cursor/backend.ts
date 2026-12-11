@@ -476,7 +476,12 @@ export class CursorBackend implements AgentBackend {
       for (const listener of this.transcriptSignals.get(sessionId) ?? []) listener.changed();
     };
     runtime.useLaunchPlugin(async (session, own) => { await frontFor(session, own); return steering.launchArgs(session); });
-    this.built = { profile: launch, port, native, runtime, steering, titles: new ResumeTitleWatcher({ port }), live, receipts: new CursorLiveReceipts(live, sessionId => native.notePromptReceived(sessionId)), usage };
+    const receipts = new CursorLiveReceipts(live, sessionId => native.notePromptReceived(sessionId));
+    receipts.watch(chatId => {
+      const session = native.sessionForChat(chatId);
+      return session ? { host, sessionId: session.id } : undefined;
+    });
+    this.built = { profile: launch, port, native, runtime, steering, titles: new ResumeTitleWatcher({ port }), live, receipts, usage };
     this.ensureLiveUsageWatch();
     return this.built;
   }
@@ -653,36 +658,15 @@ export class CursorBackend implements AgentBackend {
       this.rememberSeededStandingChat(current.nativeSessionId);
       this.reseedStandingSessions.delete(session.id);
     }
-    // The store echoes a first prompt only when the CLI has written its step; the live tap sees it go out.
-    if (prompt && fencedAt !== undefined) await this.expectFirstReceipt(host, receipts, port, session.id, prompt, fencedAt);
-    else await this.expectExitedReceipts(host, receipts, port, session.id);
+    // The store echoes a prompt only at its step checkpoint; the live tap sees it go out immediately.
+    await this.reconcileLiveReceipts(host, receipts, port, session.id);
     if (session.resumePicker && !session.nativeSessionId) titles.watch({ sessionId: session.id, terminalId: terminal.id, projectId: session.projectId });
     return { terminalId: terminal.id, ...(current.nativeSessionId ? { nativeSessionId: current.nativeSessionId } : {}), status: native.status(session.id) };
   }
 
-  private async expectFirstReceipt(host: AgentHost, receipts: CursorLiveReceipts, port: CursorPort, sessionId: string, text: string, sentAt: number): Promise<void> {
+  private async reconcileLiveReceipts(host: AgentHost, receipts: CursorLiveReceipts, port: CursorPort, sessionId: string): Promise<void> {
     const chatId = port.getSession(sessionId).nativeSessionId;
-    if (!chatId) return;
-    const runs = await host.runs.find(sessionId, { unfinished: true }).catch(() => []);
-    const run = runs.find(item => item.delivery === 'dispatching' && item.intent !== 'steer');
-    if (run) await receipts.expect({ host, sessionId, chatId, runId: run.id, commandId: run.commandId, text, sentAt });
-  }
-
-  /**
-   * A first prompt whose CLI exited at launch (a model it refused) was left unconfirmed, and nothing can
-   * release it: its terminal is gone. The relaunched CLI runs that prompt when it resumes the chat, long
-   * after the first wait ran out, so each launch, and each start of observing the conversation, looks for it
-   * again; the live tap's last step is kept on disk, so a prompt run before this look is still seen.
-   */
-  private async expectExitedReceipts(host: AgentHost, receipts: CursorLiveReceipts, port: CursorPort, sessionId: string): Promise<void> {
-    const chatId = port.getSession(sessionId).nativeSessionId;
-    if (!chatId) return;
-    const runs = await host.runs.find(sessionId, { unfinished: true }).catch(() => []);
-    for (const run of runs) {
-      if (run.delivery !== 'uncertain' || run.stage !== 'runtime_exit' || run.nativeMessageId || run.queueReleasedAt || run.intent === 'steer'
-        || run.nativeSessionId !== chatId || !run.renderedText || run.inputSentAt === undefined) continue;
-      await receipts.expect({ host, sessionId, chatId, runId: run.id, commandId: run.commandId, text: run.renderedText, sentAt: run.inputSentAt, waitFrom: Date.now() });
-    }
+    if (chatId) await receipts.reconcile(host, sessionId, chatId);
   }
 
   async send(host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery | void> {
@@ -728,7 +712,7 @@ export class CursorBackend implements AgentBackend {
       this.rememberSeededStandingChat(chatId);
       this.reseedStandingSessions.delete(session.id);
     }
-    if (chatId) await receipts.expect({ host, sessionId: session.id, chatId, runId: request.runId, commandId: request.commandId, text, sentAt });
+    if (chatId) await receipts.reconcile(host, session.id, chatId);
   }
 
   /**
@@ -1014,8 +998,9 @@ export class CursorBackend implements AgentBackend {
 
   private async checkInputRelease(host: AgentHost, context: AgentContext, run: AgentRunRef, requireLaterTurn: boolean): Promise<boolean> {
     try {
-      const { native, steering, port, live } = this.parts(host, context.profile);
+      const { native, steering, port, live, receipts } = this.parts(host, context.profile);
       const sessionId = context.session.id;
+      await this.reconcileLiveReceipts(host, receipts, port, sessionId).catch(() => undefined);
       await native.refreshStatus(sessionId);
       await host.transcript.drain(sessionId);
       const session = port.getSession(sessionId);
@@ -1117,8 +1102,8 @@ export class CursorBackend implements AgentBackend {
     const sessionId = context.session.id;
     steering.bind(sessionId);
     void steering.hydrate(context.session).catch(() => undefined);
-    // A CLI taken over after a restart may have run such a prompt while nothing here was looking.
-    void this.expectExitedReceipts(host, receipts, port, sessionId).catch(() => undefined);
+    // A CLI taken over after a restart or resumed in the terminal may already be streaming an unconfirmed prompt.
+    void this.reconcileLiveReceipts(host, receipts, port, sessionId).catch(() => undefined);
     void steering.launchArgs().catch(() => undefined);
     const { tracker, listeners } = this.activityEntry(host, sessionId, native);
     listeners.add(report);
@@ -1141,13 +1126,14 @@ export class CursorBackend implements AgentBackend {
    * check of the store (the frames it emits) and the CLI's hooks.
    */
   transcriptSource(host: AgentHost, context: AgentContext): AgentTranscriptSource {
-    const { native, profile: base, port, live, steering } = this.parts(host, context.profile);
+    const { native, profile: base, port, live, steering, receipts } = this.parts(host, context.profile);
     const sessionId = context.session.id;
     this.launchFor(context.profile);
     const launchNow = () => this.sessionLaunch(port.getSession(sessionId), base);
     return new CursorTranscriptSource({
       sessionId,
       live,
+      onLiveRead: chatId => receipts.reconcile(host, sessionId, chatId),
       chatsDir: () => {
         const session = port.getSession(sessionId);
         const project = port.getProject(session.projectId);

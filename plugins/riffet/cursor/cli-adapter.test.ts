@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, splitCursorPasteChunks } from './cli-adapter.js';
+import { cursorAgentAdapter, cursorAgentProjectSlug, cursorAgentTranscriptPath, cursorComposerHoldsChunks, cursorComposerHoldsPrompt, cursorComposerHoldsSubmittedDraft, cursorComposerWriteBroken, cursorPromptBar, cursorPromptBarEmpty, CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, splitCursorPasteChunks } from './cli-adapter.js';
 
 describe('cursor-agent adapter', () => {
   it('slugs the project directory the way the CLI does', () => {
@@ -166,5 +166,32 @@ describe('reading whether the cursor prompt bar still holds a written prompt', (
     const mixed = `${part1}[201~ short tail`;
     expect(cursorComposerHoldsPrompt(pane('  → [Pasted text #1 +64 lines]201~ short tail'), mixed)).toBe(true);
     expect(cursorComposerWriteBroken(pane('  → [Pasted text #1 +64 lines]'), mixed)).toBe(true);
+  });
+
+  it('recognizes a six-row draft scrolled by trailing newlines only after submission, not before the first Enter', () => {
+    const sixLines = [
+      'First paragraph summarizing the two main technical themes in full.',
+      '1.1 Infrastructure improvements across search, diagnostics, and rendering.',
+      '1.2 End-to-end architecture loop covering monitoring and recommendations.',
+      '1.3 Self-evolution roadmap looks good,',
+      '',
+      'Overall agreed — please draft a clean version based on the earlier plan.',
+    ].join('\n');
+    // When two Enters coalesce into `\r\r`, cursor-agent appends `\n\n`, scrolling rows 1–2 off its
+    // 6-row viewport while `tailRows` trims the two trailing blank lines down to 4 visible bar rows.
+    const scrolled = [
+      '  → 1.2 End-to-end architecture loop covering monitoring and recommendations.',
+      '    1.3 Self-evolution roadmap looks good,',
+      '',
+      '    Overall agreed — please draft a clean version based on the earlier plan.',
+    ];
+    expect(cursorComposerHoldsPrompt(scrolled, sixLines)).toBe(false);
+    expect(cursorComposerHoldsSubmittedDraft(scrolled, sixLines)).toBe(true);
+    expect(cursorComposerHoldsSubmittedDraft(
+      [...scrolled.slice(0, 3), `${scrolled[3]} [Image #1]`],
+      `${sixLines}\n\n/tmp/riffet-attachments/a/image.png`,
+    )).toBe(true);
+    expect(cursorComposerHoldsSubmittedDraft(['  → unrelated draft'], sixLines)).toBe(false);
+    expect(cursorComposerHoldsSubmittedDraft(['  → 1.2 End-to-end architecture loop'], sixLines)).toBe(false);
   });
 });

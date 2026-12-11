@@ -3319,8 +3319,10 @@ describe('message recovery and targeted stop', () => {
     const uncertain = accept(session.id, 'timed-out-input', 'did it land');
     seedDeliveredRun(store, session, uncertain.id, 'input_sent');
     seedNativeRun(store, uncertain.id, ['input_sent'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted', error: 'receipt timeout' });
+    let hold: 'attention' | 'turn_running' | null = null;
     const native = Object.assign(new FakeNative(store), {
       terminateRuntime: async () => undefined,
+      dispatchHold: () => hold,
     });
     native.setStatus(session.id, { phase: 'busy' });
     const send = dispatcher(store, native, makeRuntime(), workspace);
@@ -3340,15 +3342,30 @@ describe('message recovery and targeted stop', () => {
         target: { runId: uncertain.id },
         actions: [{ kind: 'check-status' }],
       });
-      // When a partial paste left an unverified draft in the terminal, offer end-runtime and open-terminal even while idle.
-      seedNativeRun(store, uncertain.id, ['uncertain'], {
-        diagnostic: { code: 'NATIVE_INPUT_PARTIAL', message: 'Cursor still holds an unverified draft', at: new Date().toISOString() },
-      });
+      // When any uncertain send leaves a draft in an idle live terminal (dispatchHold === 'attention'),
+      // surface composer_draft + open-terminal regardless of diagnostic code.
       const liveTerminal = store.getTerminal(session.terminalId!);
+      hold = 'attention';
       expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
         operation: 'release_input',
         reason: 'input_unconfirmed',
         target: { runId: uncertain.id },
+        context: { cause: 'composer_draft' },
+        actions: [
+          { kind: 'end-runtime' },
+          { kind: 'open-terminal', token: `${liveTerminal.id}:${liveTerminal.epoch}` },
+        ],
+      });
+      hold = null;
+      // When a partial paste left an unverified draft in the terminal, offer end-runtime and open-terminal even while idle.
+      seedNativeRun(store, uncertain.id, ['uncertain'], {
+        diagnostic: { code: 'NATIVE_INPUT_PARTIAL', message: 'Cursor still holds an unverified draft', at: new Date().toISOString() },
+      });
+      expect(send.blockage(store.getSession(session.id), native.status(session.id))).toMatchObject({
+        operation: 'release_input',
+        reason: 'input_unconfirmed',
+        target: { runId: uncertain.id },
+        context: { cause: 'composer_draft' },
         actions: [
           { kind: 'end-runtime' },
           { kind: 'open-terminal', token: `${liveTerminal.id}:${liveTerminal.epoch}` },

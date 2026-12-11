@@ -613,6 +613,11 @@ msgstr "终端未在运行"
 msgid "终端正在重连，请稍后再试。"
 msgstr "终端正在重连，请稍后再试。"
 
+#: src/app/terminal/BlockageNotice.tsx
+#: src/app/terminal/NativeSession.tsx
+msgid "终端输入框仍有未发送内容"
+msgstr "终端输入框仍有未发送内容"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "终端运行在服务器，关闭浏览器后仍会保留。"
 msgstr "终端运行在服务器，关闭浏览器后仍会保留。"
