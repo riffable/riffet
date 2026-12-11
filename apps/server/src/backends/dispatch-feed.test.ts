@@ -3,6 +3,7 @@ import type { NativeStatus, NativeWorkbenchEvent, Session } from '../../../../pa
 import { JournalFeed } from '../journal/feed.js';
 import { JournalLaneWriter, type TranscriptSource } from '../journal/ingest.js';
 import { NativeDispatcher } from '../native/dispatch.js';
+import { saveStopReceipt } from '../native/stop-receipt.js';
 import { Store } from '../store.js';
 import { TranscriptIngest } from '../sync/ingest.js';
 import { CLAUDE_TRAITS } from './claude/index.js';
@@ -357,8 +358,8 @@ describe('dispatcher fed by the journal', () => {
       env.writer.turnStarted(turnId, at(0), run.id);
       env.writer.turnEnded(turnId, 'failed', at(1), 'failed');
       if (index === 1) {
-        env.store.setSetting(`native-stops:${env.session.id}`, { stop: { request: { requestId: 'stop', nativeSessionId: 'chat-1', turnId },
-          operation: 'stop', state: 'completed', createdAt: at(2) } });
+        saveStopReceipt(env.store, env.session.id, { request: { requestId: 'stop', nativeSessionId: 'chat-1', turnId },
+          operation: 'stop', state: 'completed', createdAt: at(2) });
         env.writer.turnReopened(turnId, at(2));
       }
       env.writer.turnEnded(turnId, 'completed', at(3));

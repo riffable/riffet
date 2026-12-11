@@ -19,6 +19,7 @@ import { JournalFeed } from '../journal/feed.js';
 import { buildSessionControlSnapshot } from '../native/control.js';
 import { NativeDispatcher } from '../native/dispatch.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
+import { readStopReceipt } from '../native/stop-receipt.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { RiffetMcpService } from '../riffet-mcp/service.js';
 import { restartObservation } from '../session-identity.js';
@@ -501,7 +502,7 @@ describe('backend conformance suite', () => {
     ).rejects.toMatchObject({ code: 'TARGETED_STOP_UNSUPPORTED' });
 
     expect(classA.interruptCalls).toHaveLength(0);
-    expect(store.getSetting<Record<string, unknown>>(`native-stops:${caseA2.session.id}`, {})).toEqual({});
+    expect(readStopReceipt(store, caseA2.session.id, targetedStop)).toBeUndefined();
     expect(store.findRunByCommand(caseA2.session.id, 'replacement-cmd')).toBeUndefined();
 
     const settledAfterRejection = await dispatcher.interrupt(caseA2.session.id, targetedStop);

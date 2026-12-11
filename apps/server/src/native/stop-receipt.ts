@@ -28,65 +28,65 @@ export interface StopReceipt {
 }
 
 export function readStopReceipt(store: Store, sessionId: string, stop: Pick<NativeStopRequest, 'requestId'>): StopReceipt | undefined {
-  return stopReceipts(store, sessionId)[JSON.stringify(stop.requestId)];
+  const row = store.db.prepare('SELECT json FROM stop_receipts WHERE session_id=? AND request_id=?')
+    .get(sessionId, stop.requestId) as { json: string } | undefined;
+  return row ? JSON.parse(row.json) as StopReceipt : undefined;
 }
 
-const stopReceipts = (store: Store, sessionId: string) =>
-  store.getSetting<Record<string, StopReceipt>>(`native-stops:${sessionId}`, {});
+export function listStopReceipts(store: Store, sessionId: string): StopReceipt[] {
+  const rows = store.db.prepare('SELECT json FROM stop_receipts WHERE session_id=? ORDER BY updated_at ASC')
+    .all(sessionId) as Array<{ json: string }>;
+  return rows.map(row => JSON.parse(row.json) as StopReceipt);
+}
 
 export function saveStopReceipt(store: Store, sessionId: string, receipt: StopReceipt): void {
-  const key = `native-stops:${sessionId}`;
   // Keep the request tombstone: eviction would turn an old retry into another Stop.
-  const receipts = stopReceipts(store, sessionId);
-  const requestKey = JSON.stringify(receipt.request.requestId);
-  // The bounded stream projection uses the newest writes, including deliberate replays.
-  delete receipts[requestKey];
-  receipts[requestKey] = receipt;
-  store.setSetting(key, receipts);
-  stopProjections.get(store)?.delete(sessionId);
+  // Bumping updated_at monotonically preserves the bounded stream projection's newest-writes order, including replays.
+  store.db.prepare(`INSERT INTO stop_receipts(session_id,request_id,state,streamed,result,updated_at,json)
+    VALUES(?1,?2,?3,?4,?5,MAX(?6,COALESCE((SELECT MAX(updated_at)+1 FROM stop_receipts WHERE session_id=?1),0)),?7)
+    ON CONFLICT(session_id,request_id) DO UPDATE SET
+      state=excluded.state,
+      streamed=excluded.streamed,
+      result=excluded.result,
+      updated_at=excluded.updated_at,
+      json=excluded.json`)
+    .run(
+      sessionId,
+      receipt.request.requestId,
+      receipt.state,
+      receipt.streamed ? 1 : 0,
+      receipt.result ?? null,
+      Date.now(),
+      JSON.stringify(receipt),
+    );
 }
 
-interface StopProjection {
-  visible: NativeStopState[];
-  holdsDispatch: StopReceipt[];
+export function deleteStopReceipt(store: Store, sessionId: string, stop: Pick<NativeStopRequest, 'requestId'>): void {
+  store.db.prepare('DELETE FROM stop_receipts WHERE session_id=? AND request_id=?').run(sessionId, stop.requestId);
 }
 
-// Control streams can keep reading after their actor has gone idle. Cache just the projection,
-// using the same per-connection receipt and connection caps as the other workbench receipts.
-const stopProjections = new WeakMap<Store, Map<string, StopProjection>>();
-
-function stopProjection(store: Store, sessionId: string): StopProjection {
-  let cache = stopProjections.get(store);
-  if (!cache) stopProjections.set(store, cache = new Map());
-  const cached = cache.get(sessionId);
-  if (cached) {
-    cache.delete(sessionId);
-    cache.set(sessionId, cached);
-    return cached;
-  }
-  const receipts = Object.values(stopReceipts(store, sessionId));
-  const streamed = receipts.filter(receipt => receipt.streamed);
-  const pending = streamed.filter(receipt => receipt.result === undefined || receipt.result === 'pending');
-  const recent = streamed.filter(receipt => receipt.result && receipt.result !== 'pending')
-    .slice(-WORKBENCH_APPEARANCE_BUDGET.receiptsPerConnection);
-  const visible = [...pending, ...recent].map((receipt): NativeStopState => {
-    const runId = receipt.targetRunId ?? (!receipt.replacementRunId ? receipt.runId : undefined);
-    const turnId = receipt.request.turnId;
-    return { requestId: receipt.request.requestId, state: receipt.result ?? 'pending',
-      ...(receipt.runCommandId ? { commandId: receipt.runCommandId } : {}),
-      ...(runId ? { runId } : {}), ...(turnId ? { turnId } : {}),
-      ...(receipt.replacementRunId ? { replacementRunId: receipt.replacementRunId } : {}),
-    };
-  });
-  const projection = { visible, holdsDispatch: receipts.filter(receipt => receipt.state === 'pending'
-    && (needsStopJournal(receipt.outcome) || receipt.streamed && receipt.replacementRunId && receipt.result === undefined)) };
-  cache.set(sessionId, projection);
-  if (cache.size > WORKBENCH_APPEARANCE_BUDGET.connections) cache.delete(cache.keys().next().value!);
-  return projection;
+function toNativeStopState(receipt: StopReceipt): NativeStopState {
+  const runId = receipt.targetRunId ?? (!receipt.replacementRunId ? receipt.runId : undefined);
+  const turnId = receipt.request.turnId;
+  return { requestId: receipt.request.requestId, state: receipt.result ?? 'pending',
+    ...(receipt.runCommandId ? { commandId: receipt.runCommandId } : {}),
+    ...(runId ? { runId } : {}), ...(turnId ? { turnId } : {}),
+    ...(receipt.replacementRunId ? { replacementRunId: receipt.replacementRunId } : {}),
+  };
 }
 
 export function streamedStops(store: Store, sessionId: string): NativeStopState[] {
-  return stopProjection(store, sessionId).visible;
+  const pending = store.db.prepare(`SELECT json FROM stop_receipts
+    WHERE session_id=? AND streamed=1 AND (result IS NULL OR result='pending')
+    ORDER BY updated_at ASC`)
+    .all(sessionId) as Array<{ json: string }>;
+  const recent = store.db.prepare(`SELECT json FROM (
+    SELECT json, updated_at FROM stop_receipts
+    WHERE session_id=? AND streamed=1 AND result IS NOT NULL AND result<>'pending'
+    ORDER BY updated_at DESC LIMIT ?
+  ) ORDER BY updated_at ASC`)
+    .all(sessionId, WORKBENCH_APPEARANCE_BUDGET.receiptsPerConnection) as Array<{ json: string }>;
+  return [...pending, ...recent].map(row => toNativeStopState(JSON.parse(row.json) as StopReceipt));
 }
 
 export function stopFingerprint(stop: NativeStopRequest, operation: string, replacementFingerprint?: string): string {
@@ -117,7 +117,10 @@ export function needsStopJournal(outcome: NativeInterruptOutcome | undefined): b
 /** A confirmed stop holds dispatch until its durable end can be reconciled. */
 export function pendingStopWrite(store: Store, sessionId: string, exceptRequestId?: string): boolean {
   const session = store.getSession(sessionId);
-  return stopProjection(store, sessionId).holdsDispatch.some(receipt => {
+  const rows = store.db.prepare("SELECT json FROM stop_receipts WHERE session_id=? AND state='pending'")
+    .all(sessionId) as Array<{ json: string }>;
+  return rows.some(({ json }) => {
+    const receipt = JSON.parse(json) as StopReceipt;
     const outcome = receipt.outcome;
     const turnId = outcome && 'turnId' in outcome ? outcome.turnId ?? receipt.request.turnId : receipt.request.turnId;
     if (receipt.state !== 'pending' || !turnId || !needsStopJournal(outcome)
@@ -131,23 +134,31 @@ export function pendingStopWrite(store: Store, sessionId: string, exceptRequestI
 
 /** A replacement acquired on acceptance cannot enter the queue independently of its stop. */
 export function pendingStopReplacement(store: Store, sessionId: string): boolean {
-  return stopProjection(store, sessionId).holdsDispatch.some(receipt =>
-    receipt.streamed && receipt.replacementRunId && receipt.state === 'pending'
-    && (receipt.result === undefined || receipt.result === 'unconfirmed' && needsStopJournal(receipt.outcome)));
+  const rows = store.db.prepare("SELECT json FROM stop_receipts WHERE session_id=? AND streamed=1 AND state='pending' AND (result IS NULL OR result='unconfirmed')")
+    .all(sessionId) as Array<{ json: string }>;
+  return rows.some(({ json }) => {
+    const receipt = JSON.parse(json) as StopReceipt;
+    return Boolean(receipt.streamed && receipt.replacementRunId && receipt.state === 'pending'
+      && (receipt.result === undefined || receipt.result === 'unconfirmed' && needsStopJournal(receipt.outcome)));
+  });
 }
 
 export function recoverableStreamedStops(store: Store, sessionId: string): StopReceipt[] {
-  return Object.values(stopReceipts(store, sessionId)).filter(receipt =>
-    receipt.streamed && receipt.state === 'pending'
-    && (!receipt.result || receipt.result === 'unconfirmed' && (receipt.attempted || needsStopJournal(receipt.outcome))));
+  const rows = store.db.prepare("SELECT json FROM stop_receipts WHERE session_id=? AND streamed=1 AND state='pending' AND (result IS NULL OR result='unconfirmed') ORDER BY updated_at ASC")
+    .all(sessionId) as Array<{ json: string }>;
+  const results: StopReceipt[] = [];
+  for (const row of rows) {
+    const receipt = JSON.parse(row.json) as StopReceipt;
+    if (!receipt.result || receipt.result === 'unconfirmed' && (receipt.attempted || needsStopJournal(receipt.outcome))) {
+      results.push(receipt);
+    }
+  }
+  return results;
 }
 
 /** Startup only. Receipts for sessions with no unfinished Run can also need reconciliation. */
 export function sessionsWithStreamedStops(store: Store): string[] {
-  const prefix = 'native-stops:';
-  const rows = store.db.prepare(`SELECT key FROM settings WHERE key GLOB ?
-    AND EXISTS (SELECT 1 FROM json_each(settings.json) AS receipt
-      WHERE json_extract(receipt.value, '$.streamed') = 1 AND json_extract(receipt.value, '$.state') = 'pending'
-        AND json_extract(receipt.value, '$.result') IS NULL)`).all(`${prefix}*`) as { key: string }[];
-  return rows.map(({ key }) => key.slice(prefix.length));
+  const rows = store.db.prepare("SELECT DISTINCT session_id FROM stop_receipts WHERE streamed=1 AND state='pending' AND result IS NULL")
+    .all() as Array<{ session_id: string }>;
+  return rows.map(row => row.session_id);
 }

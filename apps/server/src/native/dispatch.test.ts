@@ -919,7 +919,7 @@ describe('NativeDispatcher durable delivery', () => {
 
     const stopped = store.acceptNativeRun(session.id, 'stopped', input('stopped work'), config, 0);
     seedNativeRun(store, stopped.id, ['queued'], { delivery, stage, nativeSessionId: target.nativeSessionId, nativeTurnId: 'stopped-turn', nativeMessageId: 'stopped-receipt' }, { state });
-    store.setSetting(`native-stops:${session.id}`, { '"stop-1"': { request: { requestId: 'stop-1', nativeSessionId: target.nativeSessionId, turnId: 'stopped-turn' }, operation: 'stop', state: 'completed', createdAt: '', runId: stopped.id } });
+    saveStopReceipt(store, session.id, { request: { requestId: 'stop-1', nativeSessionId: target.nativeSessionId, turnId: 'stopped-turn' }, operation: 'stop', state: 'completed', createdAt: '', runId: stopped.id });
     const beforeStop = store.getRun(stopped.id);
     backend.emit(session.id, { type: 'events', events: [outcome('native_turn_reopened', 2, 'stopped-turn')] });
     expect(store.getRun(stopped.id)).toEqual(beforeStop);
@@ -3266,7 +3266,7 @@ describe('message recovery and targeted stop', () => {
     try {
       await expect(send.interruptAndSend(session.id, 'replacement', () => accept(session.id, 'replacement', 'next'), stop, 'fp-1')).rejects.toMatchObject({ code: 'TARGETED_STOP_UNSUPPORTED' });
       expect(native.interruptCalls).toBe(0);
-      expect(store.getSetting<Record<string, unknown>>(`native-stops:${session.id}`, {})).toEqual({});
+      expect(readStopReceipt(store, session.id, stop)).toBeUndefined();
       expect(store.findRunByCommand(session.id, 'replacement')).toBeUndefined();
       // A subsequent plain stop (even reusing the same requestId) is not blocked by a stale pending receipt.
       await send.interrupt(session.id, stop);

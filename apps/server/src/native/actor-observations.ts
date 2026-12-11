@@ -4,7 +4,7 @@ import type { NativeBackendTraits } from '../backends/types.js';
 import { steerTurnEnded } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
-import type { StopReceipt } from './stop-receipt.js';
+import { listStopReceipts } from './stop-receipt.js';
 import { wallClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { LIFECYCLE_MODEL_SINCE, observedRun } from '../store/runs.js';
 import { agree, lifecycleOf, lifecycleViolations, shapeOf } from '../store/run-lifecycle.js';
@@ -102,7 +102,7 @@ function durableView(deps: ActorObservationDeps, sessionId: string): DurableView
     listRecentNativeRuns: (session, limit) => store.listRecentNativeRuns(session, limit),
     runOrder: session => store.listRuns(session).map(run => run.id),
     terminal: id => store.findTerminal(id),
-    stopReceipts: session => Object.values(store.getSetting<Record<string, StopReceipt>>(`native-stops:${session}`, {})),
+    stopReceipts: session => listStopReceipts(store, session),
     lifecycleModelSince: () => store.getSetting<string | undefined>(LIFECYCLE_MODEL_SINCE, undefined),
     traits: backendId => deps.traits(backendId),
   };
