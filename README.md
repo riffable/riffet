@@ -91,6 +91,8 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 ```
 
+`pnpm build` also prepares the native `riffet-mux` terminal host automatically (reusing an up-to-date binary, downloading a verified release binary, or building `crates/riffet-mux/` locally when Rust/Cargo is installed; falls back to `tmux` with a clear notice otherwise). Run `pnpm build:mux` to manage it directly (`--source`, `--download`, `--check`), or set `RIFFET_MUX_BUILD=skip` to skip it during `pnpm build`.
+
 </details>
 
 <details>

@@ -11,7 +11,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 ## 入口
 
 - `service.ts#TerminalService`：所有终端操作；按 `TerminalInfo.host ?? 'tmux'` 路由至 `MuxHost` 或 tmux 路径，Agent CLI、shell 与预热终端共用。
-- `mux-bin.ts#muxExecutable` / `preferredTerminalHost`：`riffet-mux` 二进制解析（经 `apps/server/src/exec.ts` worker 探测版本）与默认宿主选择。
+- `mux-bin.ts#muxExecutable` / `preferredTerminalHost` / `probeTerminalHostSummary`：`riffet-mux` 二进制解析（经 `apps/server/src/exec.ts` worker 探测版本、源码仓过期检测）、默认宿主选择与启动/诊断摘要。
 - `mux-client.ts#MuxSessionClient` / `mux-host.ts#MuxHost`：每终端单连接二进制帧 RPC 客户端、原生零二次解析 `MuxCellGrid` 与宿主操作实现。
 - `query-stripper.ts#QueryStripper`：仅对未升至 `protocol=5` 的旧客户端在 `stream.ts` 出口剥离白名单终端查询序列，防止与宿主 `OPT_WRITE_PTY` 形成双重应答。
 - `key-names.ts#parseTerminalKey`：强类型终端键名枚举（覆盖 `Enter`/`BTab`/`S-Tab`/`C-*`/`M-*` 等），同时兼容外部 `string[]` 接口。

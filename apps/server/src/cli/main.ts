@@ -213,7 +213,7 @@ export function buildProgram(relaunchArgs?: string[]): Command {
 
   // ---- Maintenance
   program.commandsGroup('Maintenance:');
-  program.command('doctor').description('check Node, tmux, every agent CLI, the port and the state directory')
+  program.command('doctor').description('check Node, riffet-mux/tmux, every agent CLI, the port and the state directory')
     .option('--json', 'the full environment and capability report')
     .option('--compact', 'compact databases and deduplicate checkpoints; Riffet must be stopped')
     .action(async (_opts, command: Command) => { const launch = savedOrDefaults(command); await doctor({ ...options<{ json?: boolean; compact?: boolean }>(command), host: launch.host, port: launch.port, cli: launch.cli }); });

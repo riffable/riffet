@@ -58,8 +58,14 @@ jobs:
       os: ubuntu-latest
       ref: ${{ inputs.tag || github.ref_name }}
 
-  npm-package:
+  mux:
     needs: [meta, verify]
+    uses: ./.github/workflows/build-mux.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+
+  npm-package:
+    needs: [meta, verify, mux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -72,12 +78,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: riffet-mux-dist
+          path: crates/riffet-mux/dist
+      - run: chmod 755 crates/riffet-mux/dist/riffet-mux-*
       - run: pnpm install --frozen-lockfile
       - name: Build without this machine's paths
         run: pnpm build
         env:
           RIFFET_PUBLIC_BUILD: '1'
+          RIFFET_MUX_BUILD: 'skip'
       - run: pnpm pack:npm
+        env:
+          RIFFET_REQUIRE_MUX_BINS: '1'
       - name: Build distributable plugin SDK archives
         run: pnpm build:plugin-sdk --out build/plugin-sdk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -139,7 +153,7 @@ jobs:
     # Off until the Developer ID certificate, the notary key and the Sparkle key are configured
     # (docs/RELEASE.md §5): set the repository variable RIFFET_MACOS_RELEASE to `true` then.
     if: ${{ vars.RIFFET_MACOS_RELEASE == 'true' }}
-    needs: [meta, verify]
+    needs: [meta, verify, mux]
     runs-on: macos-26
     environment: ${{ !github.event.repository.private && 'signing' || '' }}
     env:
@@ -148,6 +162,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: riffet-mux-darwin-arm64
+          path: crates/riffet-mux/dist
+      - run: chmod 755 crates/riffet-mux/dist/riffet-mux-darwin-arm64
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
@@ -189,6 +208,8 @@ jobs:
       - name: Signed, notarized DMG and Sparkle update
         env:
           RIFFET_PUBLIC_BUILD: '1'
+          RIFFET_BUNDLE_MUX: '1'
+          RIFFET_MUX_BUILD: 'skip'
           RIFFET_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
           RIFFET_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           RIFFET_NOTARY_KEY: ${{ runner.temp }}/notary.p8
@@ -220,8 +241,8 @@ jobs:
 
   draft:
     # A skipped Mac job (not configured yet) does not hold the release back; a failed one does.
-    if: ${{ !cancelled() && needs.npm-package.result == 'success' && needs.android.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos.result) }}
-    needs: [meta, npm-package, android, macos]
+    if: ${{ !cancelled() && needs.mux.result == 'success' && needs.npm-package.result == 'success' && needs.android.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos.result) }}
+    needs: [meta, mux, npm-package, android, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -236,7 +257,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: assets
-          pattern: '{npm,plugin-sdk,android,macos}'
+          pattern: '{npm,plugin-sdk,android,macos,riffet-mux-dist}'
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -244,7 +265,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Checksums
         working-directory: assets
-        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+        run: rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       # Attestations and npm provenance need a public source repository on this plan.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         if: ${{ !github.event.repository.private }}

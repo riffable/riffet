@@ -1,15 +1,20 @@
-import { accessSync, constants, existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TerminalHostKind } from '../../../../packages/contracts/src/index.js';
 import { exec } from '../exec.js';
 import * as versionModule from '../version.js';
 
+export type MuxBinaryOrigin = 'env' | 'bundled' | 'prebuilt' | 'source' | 'local-build';
+
 export interface MachineMuxInfo {
   status: 'ok' | 'missing' | 'unsupported';
   version?: string;
   bundled?: boolean;
+  origin?: MuxBinaryOrigin;
   path?: string;
+  stale?: boolean;
   reason?: string;
 }
 
@@ -50,6 +55,78 @@ function packageRoots(): string[] {
   return roots;
 }
 
+/** Returns the repository root when running from a source checkout carrying `crates/riffet-mux/`. */
+export function muxSourceCheckoutRoot(): string | undefined {
+  for (const root of packageRoots()) {
+    if (existsSync(join(root, 'crates', 'riffet-mux', 'Cargo.toml'))) return root;
+  }
+  return undefined;
+}
+
+export function isMuxSourceCheckout(): boolean {
+  return muxSourceCheckoutRoot() !== undefined;
+}
+
+function collectCrateFiles(dir: string, crateDir: string, out: string[]): void {
+  if (!existsSync(dir)) return;
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectCrateFiles(full, crateDir, out);
+    else if (entry.isFile()) out.push(relative(crateDir, full).replaceAll('\\', '/'));
+  }
+}
+
+function crateInputFiles(crateDir: string): string[] {
+  const files: string[] = [];
+  for (const fixed of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'scripts/build-libghostty-vt.sh']) {
+    if (existsSync(join(crateDir, fixed))) files.push(fixed);
+  }
+  collectCrateFiles(join(crateDir, 'src'), crateDir, files);
+  collectCrateFiles(join(crateDir, 'patches'), crateDir, files);
+  files.sort();
+  return files;
+}
+
+function computeCrateSourceHash(crateDir: string): string {
+  const hash = createHash('sha256');
+  for (const rel of crateInputFiles(crateDir)) {
+    hash.update(rel);
+    hash.update('\0');
+    hash.update(readFileSync(join(crateDir, rel)));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function readStagedMeta(binPath: string): { origin?: string; sourceHash?: string } | undefined {
+  try {
+    return JSON.parse(readFileSync(`${binPath}.meta.json`, 'utf8')) as { origin?: string; sourceHash?: string };
+  } catch {
+    return undefined;
+  }
+}
+
+function isBinaryStale(binPath: string, origin: MuxBinaryOrigin): boolean {
+  if (origin === 'env') return false;
+  const checkout = muxSourceCheckoutRoot();
+  if (!checkout) return false;
+  const crateDir = join(checkout, 'crates', 'riffet-mux');
+  try {
+    const meta = readStagedMeta(binPath);
+    if (meta?.sourceHash) {
+      return meta.sourceHash !== computeCrateSourceHash(crateDir);
+    }
+    if (origin === 'local-build') {
+      const binMtime = statSync(binPath).mtimeMs;
+      return crateInputFiles(crateDir).some(rel => statSync(join(crateDir, rel)).mtimeMs > binMtime);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function packagedMuxBinaries(): string[] {
   const platformName = `riffet-mux-${process.platform}-${process.arch}`;
   const out: string[] = [];
@@ -61,12 +138,31 @@ function packagedMuxBinaries(): string[] {
   return out;
 }
 
-function packagedMuxCandidates(): string[] {
-  const out = packagedMuxBinaries();
-  for (const root of packageRoots()) {
-    out.push(join(root, 'crates', 'riffet-mux', 'target', 'release', 'riffet-mux'));
+function localReleaseCandidates(): string[] {
+  return packageRoots().map(root => join(root, 'crates', 'riffet-mux', 'target', 'release', 'riffet-mux'));
+}
+
+function resolveMuxBinary(env: NodeJS.ProcessEnv = process.env): { path: string; origin: MuxBinaryOrigin; bundled: boolean } | undefined {
+  const override = env.RIFFET_MUX?.trim();
+  if (override) return isExecutableFile(override) ? { path: override, origin: 'env', bundled: false } : undefined;
+
+  const bundled = bundledMuxCandidate(env);
+  if (isExecutableFile(bundled)) return { path: bundled, origin: 'bundled', bundled: true };
+
+  for (const candidate of packagedMuxBinaries()) {
+    if (isExecutableFile(candidate)) {
+      const meta = readStagedMeta(candidate);
+      const origin: MuxBinaryOrigin = meta?.origin === 'prebuilt' ? 'prebuilt'
+        : meta?.origin === 'source' ? 'source'
+        : 'bundled';
+      return { path: candidate, origin, bundled: true };
+    }
   }
-  return out;
+
+  for (const candidate of localReleaseCandidates()) {
+    if (isExecutableFile(candidate)) return { path: candidate, origin: 'local-build', bundled: false };
+  }
+  return undefined;
 }
 
 /**
@@ -78,24 +174,12 @@ function packagedMuxCandidates(): string[] {
  *   4. Local release build `crates/riffet-mux/target/release/riffet-mux`
  */
 export function muxExecutable(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const override = env.RIFFET_MUX?.trim();
-  if (override) return isExecutableFile(override) ? override : undefined;
-
-  const bundled = bundledMuxCandidate(env);
-  if (isExecutableFile(bundled)) return bundled;
-
-  for (const candidate of packagedMuxCandidates()) {
-    if (isExecutableFile(candidate)) return candidate;
-  }
-  return undefined;
+  return resolveMuxBinary(env)?.path;
 }
 
 /** True when the resolved `riffet-mux` executable is the bundled binary (not overridden by `RIFFET_MUX`). */
 export function isBundledMuxActive(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.RIFFET_MUX?.trim()) return false;
-  const bundled = bundledMuxCandidate(env);
-  if (isExecutableFile(bundled)) return true;
-  return packagedMuxBinaries().some(isExecutableFile);
+  return resolveMuxBinary(env)?.bundled ?? false;
 }
 
 /** Clear the cached `probeMux` result. */
@@ -112,8 +196,10 @@ function parseMuxVersion(output: string): string | undefined {
 
 /** Probe the local `riffet-mux` binary by executing `<bin> version`, cached for 10 seconds. */
 export async function probeMux(options?: { fresh?: boolean; cwd?: string }): Promise<MachineMuxInfo> {
-  const bin = muxExecutable();
-  const bundled = isBundledMuxActive();
+  const resolved = resolveMuxBinary();
+  const bin = resolved?.path;
+  const bundled = resolved?.bundled ?? false;
+  const origin = resolved?.origin;
   const now = Date.now();
   if (!options?.fresh && cachedProbe && cachedProbe.bin === bin && now - cachedProbe.at < PROBE_TTL_MS) {
     return cachedProbe.info;
@@ -134,10 +220,13 @@ export async function probeMux(options?: { fresh?: boolean; cwd?: string }): Pro
       maxBuffer: 16 * 1024,
     });
     const version = parseMuxVersion(stdout || stderr);
+    const stale = origin ? isBinaryStale(bin, origin) : false;
     const info: MachineMuxInfo = {
       status: 'ok',
       ...(version ? { version } : {}),
       bundled,
+      ...(origin ? { origin } : {}),
+      ...(stale ? { stale: true } : {}),
       path: bin,
     };
     cachedProbe = { at: now, bin, info };
@@ -147,11 +236,24 @@ export async function probeMux(options?: { fresh?: boolean; cwd?: string }): Pro
     const info: MachineMuxInfo = {
       status: 'unsupported',
       bundled,
+      ...(origin ? { origin } : {}),
       path: bin,
       reason: message,
     };
     cachedProbe = { at: now, bin, info };
     return info;
+  }
+}
+
+export function muxOriginLabel(info: Pick<MachineMuxInfo, 'origin' | 'bundled'> | undefined): string | undefined {
+  if (!info) return undefined;
+  switch (info.origin) {
+    case 'env': return 'RIFFET_MUX';
+    case 'prebuilt': return 'prebuilt';
+    case 'source': return 'built from source';
+    case 'local-build': return 'local build';
+    case 'bundled': return 'bundled';
+    default: return info.bundled ? 'bundled' : undefined;
   }
 }
 
@@ -165,4 +267,32 @@ export function preferredTerminalHost(env: NodeJS.ProcessEnv = process.env): Ter
   if (configured === 'tmux') return 'tmux';
   if (configured === 'mux') return 'mux';
   return muxExecutable(env) ? 'mux' : 'tmux';
+}
+
+export interface TerminalHostSummary {
+  host: TerminalHostKind;
+  forced?: TerminalHostKind;
+  mux: MachineMuxInfo;
+  fallback: boolean;
+  stale: boolean;
+  sourceCheckout: boolean;
+  fixHint?: string;
+}
+
+/** Concise runtime summary for startup logs and `riffet status`. */
+export async function probeTerminalHostSummary(env: NodeJS.ProcessEnv = process.env): Promise<TerminalHostSummary> {
+  const configured = env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase();
+  const forced: TerminalHostKind | undefined = configured === 'tmux' || configured === 'mux' ? configured : undefined;
+  const host = preferredTerminalHost(env);
+  const mux = await probeMux();
+  const sourceCheckout = isMuxSourceCheckout();
+  const fallback = host === 'tmux' && forced !== 'tmux';
+  const stale = host === 'mux' && mux.status === 'ok' && Boolean(mux.stale);
+  let fixHint: string | undefined;
+  if (stale) {
+    fixHint = 'pnpm build:mux';
+  } else if (fallback || (forced === 'mux' && mux.status !== 'ok')) {
+    fixHint = sourceCheckout ? 'pnpm build:mux' : 'reinstall riffet or set RIFFET_MUX';
+  }
+  return { host, ...(forced ? { forced } : {}), mux, fallback, stale, sourceCheckout, ...(fixHint ? { fixHint } : {}) };
 }

@@ -169,15 +169,38 @@ describe('doctor', () => {
         tmux: true,
       },
       preferredHost: 'mux',
+      sourceCheckout: true,
     });
-    expect(fallbackToTmux.find(check => check.id === 'mux')?.status).toBe('warn');
+    expect(fallbackToTmux.find(check => check.id === 'mux')).toMatchObject({
+      status: 'warn',
+      fix: 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.',
+    });
     expect(fallbackToTmux.find(check => check.id === 'tmux')?.status).toBe('ok');
+
+    const staleMux = runtimeTerminalChecks({
+      machine: {
+        ...base,
+        mux: true,
+        muxInfo: { status: 'ok', version: '0.1.0', origin: 'source', stale: true },
+        tmux: true,
+      },
+      preferredHost: 'mux',
+      sourceCheckout: true,
+    });
+    expect(staleMux.find(check => check.id === 'mux')).toMatchObject({
+      status: 'warn',
+      fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
+    });
 
     const bothMissing = runtimeTerminalChecks({
       machine: { ...base, mux: false, muxInfo: { status: 'missing', reason: 'riffet-mux binary not found' } },
       preferredHost: 'mux',
+      sourceCheckout: false,
     });
-    expect(bothMissing.find(check => check.id === 'mux')?.status).toBe('fail');
+    expect(bothMissing.find(check => check.id === 'mux')).toMatchObject({
+      status: 'fail',
+      fix: 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.',
+    });
     expect(bothMissing.find(check => check.id === 'tmux')?.status).toBe('fail');
   });
 });

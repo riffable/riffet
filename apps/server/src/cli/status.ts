@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Session } from '../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { formatCrashSummary, latestCrash, readCrashGuard, type CrashGuardRecord, type ServerCrashReport } from '../crash-diagnostics.js';
+import { muxOriginLabel, probeTerminalHostSummary, type TerminalHostSummary } from '../terminal/mux-bin.js';
 import { Api } from './api.js';
 import { accessToken, active, health, isLoopback, isWildcard, managerLabel, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
 import { currentStartupPhase, phaseLabel, startingServer } from './startup.js';
@@ -70,12 +71,29 @@ function describeCrashGuard(guard: CrashGuardRecord): string {
   return `${out.warn(summary)} ${out.dim(`· ${ago} ago`)}`;
 }
 
+function describeTerminalHost(summary: TerminalHostSummary): string {
+  if (summary.host === 'mux') {
+    const version = summary.mux.version ? ` ${summary.mux.version}` : '';
+    const origin = muxOriginLabel(summary.mux);
+    const meta = origin ? out.dim(` · ${origin}`) : '';
+    if (summary.stale) {
+      return `${out.warn(`riffet-mux${version} (stale)`)}${meta}  ${out.dim(MARK.arrow)} ${out.cmd(summary.fixHint ?? 'pnpm build:mux')}`;
+    }
+    return `riffet-mux${version}${meta}`;
+  }
+  if (summary.fallback) {
+    const fix = summary.fixHint ? `  ${out.dim(MARK.arrow)} ${out.cmd(summary.fixHint)}` : '';
+    return `${out.warn('tmux')} ${out.dim('(fallback · riffet-mux not installed)')}${fix}`;
+  }
+  return `tmux ${out.dim('(forced via RIFFET_TERMINAL_BACKEND=tmux)')}`;
+}
+
 /**
  * The block `start`, `serve`, `open` and `status` print about a running server. `readyMs` titles it as
  * a fresh start, `already` as a start that found one running; `detail` adds what only `status` shows.
  */
 export async function serverSummary(record: DaemonRecord, dir: string, options: { readyMs?: number; already?: boolean; detail?: boolean } = {}): Promise<string[]> {
-  const state = await health(record);
+  const [state, terminalHost] = await Promise.all([health(record), probeTerminalHostSummary()]);
   const uptime = duration(Date.now() - Date.parse(record.startedAt));
   const title = `${out.ok(MARK.running)} ${out.bold(out.accent('Riffet'))} ${out.bold(versionLabel(state))}`;
   const heading = options.readyMs !== undefined ? `${title} ${out.dim('ready in')} ${out.bold(`${options.readyMs} ms`)}`
@@ -93,6 +111,9 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
       : [['Network', `${out.dim('off')}  ${out.dim(MARK.arrow)} ${out.cmd('riffet restart --host 0.0.0.0')}`] as [string, string]]),
     ['Access', authenticated(record) ? `token required${out.dim(' · riffet url --login')}` : `this computer only${out.dim(' · no token')}`],
   ];
+  if (options.detail || terminalHost.fallback || terminalHost.stale) {
+    rows.push(['Terminal', describeTerminalHost(terminalHost)]);
+  }
   if (options.detail) {
     const counts = await sessionCounts(record, dir);
     if (counts) rows.push(['Sessions', describeSessions(counts)]);
@@ -117,12 +138,11 @@ export async function status(options: { stateDir: string; json?: boolean }): Pro
   const recentGuard = guard && Date.now() - Date.parse(guard.at) <= SERVER_BUDGET.recentCrashWindowMs ? guard : undefined;
   if (options.json) {
     if (!record) { printJson({ running: false, stateDir: dir, ...(starting ? { starting: { pid: starting.pid, since: new Date(starting.since).toISOString(), phase: phase ?? null } } : {}), ...(crash ? { lastCrash: crash } : {}), ...(recentGuard ? { crashGuard: recentGuard } : {}) }); return; }
-    const state = await health(record);
-    const counts = await sessionCounts(record, dir);
+    const [state, counts, terminalHost] = await Promise.all([health(record), sessionCounts(record, dir), probeTerminalHostSummary()]);
     printJson({
       running: true, pid: record.pid, version: state?.version ?? null, build: state?.build ?? null, startedAt: record.startedAt,
       url: serverUrl(record), host: record.host, port: record.port, network: networkUrls(record), auth: authenticated(record),
-      managedBy: state?.managedBy ?? null, stateDir: dir, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
+      managedBy: state?.managedBy ?? null, stateDir: dir, terminalHost: { host: terminalHost.host, fallback: terminalHost.fallback, stale: terminalHost.stale, mux: terminalHost.mux }, sessions: counts ?? null, update: availableUpdate(dir, state?.build) ?? null,
       ...(crash ? { lastCrash: crash } : {}),
       ...(recentGuard ? { crashGuard: recentGuard } : {}),
     });

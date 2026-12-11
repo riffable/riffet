@@ -72,6 +72,8 @@ jobs:
         run: brew install xcodegen
       - name: Build and test the app
         working-directory: apps/macos
+        env:
+          RIFFET_MUX_BUILD: 'skip'
         run: ./scripts/build.sh test
       - name: Acknowledgements cover the resolved Swift packages
         working-directory: apps/macos

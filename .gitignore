@@ -67,4 +67,6 @@ apps/macos/.swiftpm/
 # Native headless terminal host build cache and artifacts
 crates/riffet-mux/.cache/
 crates/riffet-mux/target/
+crates/riffet-mux/dist/
+/bin/mux/
 

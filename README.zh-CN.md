@@ -91,6 +91,8 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 ```
 
+`pnpm build` 会自动准备内置终端宿主 `riffet-mux`（优先复用最新产物，其次按校验和拉取对应平台的预编译 Release 二进制，本机安装了 Rust/Cargo 时自动编译 `crates/riffet-mux/`；均不可用时会明确提示并回退到 `tmux`）。可单独运行 `pnpm build:mux`（支持 `--source`、`--download`、`--check`），或设置 `RIFFET_MUX_BUILD=skip` 跳过。
+
 </details>
 
 <details>
