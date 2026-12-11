@@ -64,7 +64,7 @@ export interface TuiSurfaceProfile {
   locateComposer(grid: CellGrid): SurfaceComposer | undefined;
   locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
   locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
-  keyboard?(grid: CellGrid, zones: SurfaceZones): Exclude<KeyboardOwner, 'main_composer'> | undefined;
+  keyboard?(grid: CellGrid, zones: SurfaceZones, context?: SurfaceObservationContext): Exclude<KeyboardOwner, 'main_composer'> | undefined;
   foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
   background?(grid: CellGrid, zones: SurfaceZones): Background;
   readonly allowSoftwareCursor?: boolean;
@@ -264,7 +264,7 @@ export function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProf
   const zones = findZones(grid, profile, composer);
   if ((zones.status && (!composer || !knownGeometry(grid, zones.status) || zones.status.bottom > composer.top))
       || (zones.overlay && !knownGeometry(grid, zones.overlay))) return unresolved('geometry_unknown');
-  const namedKeyboard = zones.overlay ? 'dialog' : profile.keyboard?.(grid, zones);
+  const namedKeyboard = zones.overlay ? 'dialog' : profile.keyboard?.(grid, zones, context);
   if (namedKeyboard === 'dialog' || namedKeyboard === 'terminal_blocker') return unresolved(namedKeyboard, namedKeyboard, zones);
 
   const background = profile.background?.(grid, zones) ?? 'unknown';

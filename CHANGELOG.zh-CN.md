@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 修复 Antigravity、Claude Code 与 Web 的多处终端提示与状态边界问题：Antigravity `1.5.25` 输入框下方出现运行中的 subagent/swarm 栏时不再误报「等待终端操作」；Claude Code 现可正常提交 `!` 开头的本地 bash 命令、忽略输入框上方「Update installed · Restart to apply」更新横幅，并在 `.meta.json` 缺少终态标记时随父车道活动收口子 Agent 车道；单行转录溢出与中性卦符不再导致整屏读屏失效；Web 端「等待终端操作」提示条在点击「打开终端」或非整数缩放下不再残留卡死。
 - 改进 Cursor、Grok 和 Antigravity 的终端读屏与草稿保护：Grok 不再因对话正文出现关键词误判为忙碌，Antigravity 首轮停止不再误清你在终端手打的无关草稿，Cursor 轮询不再对同一终端画面重复解析多次。
 - 核对终端里归属 CLI 进程时改为单次进程快照加 macOS 批量工作目录查询，减少高负载下发消息时因进程扫描超时引发的卡顿。
 - 当 `$HOME` 或数据目录位于软链路径下时，Antigravity 会话不再在首条消息立即报 `AGY_NOT_RUNNING` 发送失败；已验证版本的 Antigravity（含团队成员）与 Claude Code API Key 配置现会自动跳过首次配色/引导向导，无法跳过的引导页则稳定挂起队列等待终端完成。

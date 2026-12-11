@@ -279,7 +279,7 @@ describe('Claude transcript source', () => {
     writeFileSync(metaPath, JSON.stringify({ agentType: 'general-purpose', description: '/code-review high', finished: true }));
     writer = await importAll(source(), journal);
     expect(activityOfEvent(journal.entity('wb', 'claude:review')?.payload)?.status).toBe(outcome === 'stopped' ? 'stopped' : 'completed');
-    expect(rowsOf(journal, laneKey('wb', 'sub:skill')).find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ status: 'completed' });
+    expect(rowsOf(journal, laneKey('wb', 'sub:skill')).find(row => row.kind === 'meta.turn_ended')?.payload).toMatchObject({ status: outcome === 'stopped' ? 'cancelled' : 'completed' });
     expect(writer.activities.live()).toEqual([]);
     const settled = snapshot(journal, 'wb');
     await importAll(source(), journal);
@@ -1186,5 +1186,56 @@ describe('Claude transcript source', () => {
     const mainRows = rowsOf(journal, 'wb');
     expect(mainRows.filter(row => JSON.stringify(row.payload).includes('No response requested.'))).toEqual([]);
     expect(mainRows.filter(row => row.kind === 'meta.turn_started').map(row => row.turnId)).toEqual(['p-interrupted', 'p-next']);
+  });
+
+  it('closes an open subagent lane from owner terminal activity without closing a re-woken round', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-sub-close-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555');
+    const source = new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const root = join(dir, file.id, 'subagents');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'agent-bg2.meta.json'), JSON.stringify({
+      toolUseId: 'agent2', agentType: 'Explore', description: 'Check', requestShape: 'background', model: 'sonnet',
+    }));
+    const childFile = join(root, 'agent-bg2.jsonl');
+    writeFileSync(childFile, `${JSON.stringify({
+      type: 'user', uuid: 'bg2-u1', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Check' },
+    })}\n`);
+    file.prompt('t1')
+      .call('agent2', 'Agent', { description: 'Check', prompt: 'Check', subagent_type: 'Explore', run_in_background: true })
+      .result('agent2', 'Async agent launched', { isAsync: true, status: 'async_launched', agentId: 'bg2', description: 'Check' })
+      .answer('t1').duration('t1');
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    await importAll(source, journal);
+    const childKey = laneKey('wb', 'sub:agent2');
+    const childEnds = () => rowsOf(journal, childKey).filter(row => row.kind === 'meta.turn_ended');
+    expect(childEnds()).toEqual([]);
+
+    // Owner receives terminal notification while the subagent file and `.meta.json` do not change.
+    file.write({
+      type: 'user', uuid: 'n-bg2', promptId: 'p-n2', origin: { kind: 'task-notification' },
+      timestamp: '2026-10-20T00:00:10.000Z',
+      message: { role: 'user', content: notice('<task-id>bg2</task-id>\n<tool-use-id>agent2</tool-use-id>\n<status>failed</status>\n<summary>Agent "Check" failed</summary>') },
+    }).answer('n2').duration('n2');
+    await importAll(source, journal);
+    expect(childEnds().map(row => row.payload)).toEqual([
+      expect.objectContaining({ turnId: 'claude-turn:bg2-u1', status: 'failed' }),
+    ]);
+
+    // A second execution wakes the same subagent (new round opens AFTER owner's prior endedAt).
+    // Even before the owner ingests the SendMessage resume, the new open round must NOT be falsely closed.
+    writeFileSync(childFile, `${JSON.stringify({
+      type: 'user', uuid: 'bg2-u1', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:01.000Z', message: { role: 'user', content: 'Check' },
+    })}\n${JSON.stringify({
+      type: 'user', uuid: 'bg2-u2', isSidechain: true, agentId: 'bg2',
+      timestamp: '2026-10-20T00:00:20.000Z', message: { role: 'user', content: 'Check again' },
+    })}\n`);
+    await importAll(source, journal);
+    expect(childEnds().map(row => (row.payload as { turnId: string }).turnId)).toEqual(['claude-turn:bg2-u1']);
+    expect(journal.head(childKey)).toBeDefined();
   });
 });

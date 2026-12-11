@@ -186,8 +186,6 @@ function applySgr(pen: CellStyle, parameters: string): CellStyle {
 function isEastAsianWide(code: number): boolean {
   return (code >= 0x1100 && code <= 0x115f) ||
     code === 0x2329 || code === 0x232a ||
-    (code >= 0x2630 && code <= 0x2637) ||
-    (code >= 0x268a && code <= 0x268f) ||
     (code >= 0x2e80 && code <= 0x3247 && code !== 0x303f) ||
     (code >= 0x3250 && code <= 0xa4cf) ||
     (code >= 0xa960 && code <= 0xa97c) ||
@@ -408,8 +406,9 @@ export function decodeSurfaceGrid(rawLines: readonly string[], { cols, rows, sty
       x += width;
     }
     // Only full input rows can claim implicit blank cells to their right.
-    const rowTruncated = overflow || limit < raw.length || exhaustedStyles || stringControl !== undefined;
-    const representedColumns = rowTruncated ? x : columns;
+    const budgetTruncated = limit < raw.length || exhaustedStyles || stringControl !== undefined;
+    const rowIncomplete = overflow || budgetTruncated;
+    const representedColumns = rowIncomplete ? x : columns;
     if (styled) {
       if (runStyle === DEFAULT_STYLE) appendRun(runs, runStart, representedColumns, runStyle);
       else {
@@ -418,11 +417,11 @@ export function decodeSurfaceGrid(rawLines: readonly string[], { cols, rows, sty
       }
     }
     if (offsets) offsets[x] = text.length;
-    truncated ||= rowTruncated || columns < cols;
+    truncated ||= budgetTruncated || columns < cols;
     decodedRows.push({
       text, columns: representedColumns, textColumns: x, offsets,
       runs: runs.length > 0 ? Object.freeze(runs) : NO_RUNS,
-      ...(geometryUnknown || rowTruncated ? { geometryUnknown: true } : {}),
+      ...(geometryUnknown || rowIncomplete ? { geometryUnknown: true } : {}),
     });
     cellsLeft -= columns;
     inputLeft -= limit;

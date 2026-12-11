@@ -116,4 +116,15 @@ describe('decodeSurfaceGrid', () => {
     expect(missing.truncated).toBe(true);
     expect(missing.row(1)).toBeUndefined();
   });
+
+  it('treats Neutral trigram/digram glyphs as width 1 and marks single-row overflow without truncating the whole grid', () => {
+    const grid = decodeSurfaceGrid(['☰⚊A', 'abcdef', 'ok'], { cols: 4, rows: 3, styled: false });
+    expect(grid.truncated).toBe(false);
+    expect(grid.row(0)).toEqual({ text: '☰⚊A' });
+    expect(grid.cell(0, 0)).toMatchObject({ char: '☰', width: 1 });
+    expect(grid.cell(1, 0)).toMatchObject({ char: '⚊', width: 1 });
+    expect(grid.cell(2, 0)).toMatchObject({ char: 'A', width: 1 });
+    expect(grid.row(1)).toEqual({ text: 'abcd', geometryUnknown: true });
+    expect(grid.row(2)).toEqual({ text: 'ok' });
+  });
 });

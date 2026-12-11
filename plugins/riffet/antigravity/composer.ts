@@ -16,6 +16,7 @@ const MODE_HINT = /^[A-Z][A-Za-z-]* mode: .* \(shift\+tab to cycle\)$/;
 const CHOICE = /^\s*>\s*(?:\[[ xX]\]|\d+\.\s+\S)/;
 const SURVEY = /^\s*How's the CLI experience so far\?/i;
 const MENU_KEYS = /↑\/↓|\benter Confirm\b|\benter Toggle\b/i;
+const TASK_ROW = /^ +(?:● \[\d{2}:\d{2}:\d{2}\]|(?:●|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒○✓✗]) (?:Agent|Swarm)\([^)\n]+\))/;
 
 function rules(grid: CellGrid): number[] {
   const rows: number[] = [];
@@ -28,8 +29,8 @@ function taskBlock(grid: CellGrid, top: number, bottom: number): boolean {
   for (let y = top; y < bottom; y++) {
     const line = grid.rowText(y) ?? '';
     if (!line.trim()) continue;
-    if (!/^ /.test(line)) return false;
-    if (/^ +● \[\d{2}:\d{2}:\d{2}\]/.test(line)) task = true;
+    if (!/^ /.test(line) || CHOICE.test(line) || SURVEY.test(line) || MENU_KEYS.test(line)) return false;
+    if (TASK_ROW.test(line)) task = true;
   }
   return task;
 }

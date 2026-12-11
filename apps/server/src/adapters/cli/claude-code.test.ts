@@ -45,6 +45,8 @@ describe('claude code screen markers', () => {
     expect(claudeSurface(withSpinner(['✶ Recombobulating…'])).foreground).toBe('busy');
     expect(claudeSurface(withSpinner(['⏺ Static answer line'])).foreground).toBe('unknown');
     expect(claudeSurface(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM'])).foreground).toBe('ready');
+    expect(claudeSurface(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM', '                                            ✔ Update installed · Restart to apply'])).foreground).toBe('ready');
+    expect(claudeSurface(withSpinner(['✽ Noodling… (6m 22s · ↓ 21.2k tokens)', '                                            ✔ Update installed · Restart to apply'])).foreground).toBe('busy');
     expect(claudeSurface(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?'])).foreground).toBe('ready');
   });
 
@@ -60,6 +62,17 @@ describe('claude code screen markers', () => {
     expect(read([rule, `❯ ${'x'.repeat(rule.length)}`, rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
     expect(read([rule, '❯', 'x', rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
     expect(read([rule, '! ', rule, footer])).toMatchObject({ keyboard: 'terminal_blocker' });
+    // Expected `!` bash command sends unblock the `!` prompt only when `expectedOwnedText` starts with `!`.
+    expect(readSurface(
+      claudeStringFrame([rule, '! ls', rule, footer].join('\n'), { cursorVisible: true, cursorX: 4, cursorY: 1 }),
+      CLAUDE_SURFACE_PROFILE,
+      { nativeTurnOpen: false, expectedOwnedText: '!ls' },
+    )).toMatchObject({ keyboard: 'main_composer', draftText: 'ls' });
+    expect(readSurface(
+      claudeStringFrame([rule, '! ls', rule, footer].join('\n'), { cursorVisible: true, cursorX: 4, cursorY: 1 }),
+      CLAUDE_SURFACE_PROFILE,
+      { nativeTurnOpen: false, expectedOwnedText: 'ls' },
+    )).toMatchObject({ keyboard: 'terminal_blocker' });
   });
 
   it('locates a clipped multi-line draft with short and blank lines without matching transcript output', () => {

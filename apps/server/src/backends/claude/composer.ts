@@ -2,7 +2,9 @@ import { AppError } from '../../errors.js';
 import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer,
   type SurfaceNavigationOptions, type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame } from '../../adapters/cli/claude-code.js';
+import {
+  CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, CLAUDE_SURFACE_PROFILE, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame,
+} from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
@@ -50,6 +52,18 @@ const IMAGE_CHIP = /\[Image #\d+\]/g;
 const ATTACHMENT_LINE = /^\s*\/[^\s/]+\/\S+\s*$/;
 
 const claudePasteText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
+
+/** Normalize a sent prompt to what Claude renders inside the composer (tabs expanded, trailing newlines stripped, leading `!` consumed by bash mode). */
+export function claudeExpectedDraft(text: string, frame?: TerminalSurfaceFrame, composer?: SurfaceComposer): string {
+  const normalized = claudePasteText(text);
+  if (!normalized.startsWith('!') || !frame) return normalized;
+  const box = composer ?? CLAUDE_SURFACE_PROFILE.locateComposer(frame.grid);
+  if (!box) return normalized;
+  const topLine = frame.grid.rowText(box.input.top) ?? '';
+  const scrolled = claudeComposerClipped(box) || claudeComposerHiddenRows(frame.grid.rowText(box.top) ?? '') > 0;
+  const bashMode = /^\s*!/.test(topLine) || (scrolled && !/^\s*[❯>]/.test(topLine));
+  return bashMode ? normalized.slice(1) : normalized;
+}
 
 export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
   | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
@@ -210,7 +224,7 @@ export class ComposerDriver {
     if (!shown) return 'draft_empty';
     if (shown === before) return 'draft_unchanged';
     if (reading.draft !== 'foreignDraft') return 'draft_unreadable';
-    const expected = claudePasteText(text);
+    const expected = claudeExpectedDraft(text, frame, composer);
     if (PASTE_CHIP.test(shown)) {
       const breaks = expected.split('\n').length - 1;
       const chipLines = / \+(\d+) lines?/.exec(shown);
@@ -241,18 +255,18 @@ export class ComposerDriver {
   }
 
   ownsDraft(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): boolean {
-    const expected = claudePasteText(text);
-    return this.draftPrefix(frame, terminal, expected) === expected;
+    const expected = claudeExpectedDraft(text, frame);
+    return this.draftPrefix(frame, terminal, text, expected) === expected;
   }
 
-  private draftPrefix(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, text: string): string | undefined {
-    const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, text);
+  private draftPrefix(frame: TerminalSurfaceFrame, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, rawText: string, expected = rawText): string | undefined {
+    const { reading } = this.deps.surfaceReader.resolve(frame, terminal, false, rawText);
     const { draft, draftText, keyboard, zones: { composer } } = reading;
     if (keyboard !== 'main_composer') return undefined;
     if (composer && (claudeComposerClipped(composer) || claudeComposerHiddenRows(frame.grid.rowText(composer.top) ?? ''))) return undefined;
-    if (draft === 'ownedDraft') return text;
+    if (draft === 'ownedDraft') return expected;
     if (draft === 'foreignDraft' && draftText && composer && !PASTE_CHIP.test(draftText) && draftText.search(IMAGE_CHIP) === -1) {
-      return wrappedDraftPrefix(frame.grid, composer, draftText, text);
+      return wrappedDraftPrefix(frame.grid, composer, draftText, expected);
     }
     return undefined;
   }
@@ -316,8 +330,9 @@ export class ComposerDriver {
     beforeWrite?: () => Promise<void>): Promise<TerminalSurfaceFrame | undefined> {
     const read = () => this.deps.surfaceReader.capture(terminal, { fresh: true }, control);
     let frame = await read();
-    let owned = claudePasteText(text);
-    if (!frame || this.draftPrefix(frame, terminal, owned) !== owned) return frame;
+    const bash = text.startsWith('!');
+    let owned = claudeExpectedDraft(text, frame);
+    if (!frame || this.draftPrefix(frame, terminal, text, owned) !== owned) return frame;
     for (let round = 0; round < MAX_WIPE_ROUNDS && frame; round += 1) {
       for (const [key, wait] of [['C-u', 50], ['C-k', 50], ['BSpace', 80]] as const) {
         await beforeWrite?.();
@@ -326,7 +341,7 @@ export class ComposerDriver {
         frame = await read();
         // Claude clears a wrapped draft one screen line at a time. Continue only while the fresh
         // frame shows an exact, possibly reflowed prefix of what this same lease just edited.
-        const remaining = frame && this.draftPrefix(frame, terminal, owned);
+        const remaining = frame && this.draftPrefix(frame, terminal, bash ? `!${owned}` : owned, owned);
         if (!remaining) return frame;
         owned = remaining;
       }

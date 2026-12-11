@@ -57,6 +57,8 @@ export const EMPTY = Buffer.alloc(0);
 /** The journal turn rows go to. `c`: opened by `/compact`; `s`: by another slash command; `p`: the CLI's prompt id. */
 export interface Turn {
   k: string; open: boolean; p?: string; c?: 1; s?: 1; a?: 1; b?: 1; output?: 1;
+  /** Event timestamp when this turn opened, used to avoid closing a re-woken child round against a stale end. */
+  at?: string;
   /** Where this turn opened, for distinguishing history from the generation of CLI now in the terminal. */
   file?: number; offset?: number;
 }
@@ -336,6 +338,9 @@ export class LaneRead {
     this.flush();
     return { done, read };
   }
+
+  openTurnId(): string | undefined { return this.turn?.open ? this.turn.k : undefined; }
+  openTurnAt(): string | undefined { return this.turn?.open ? this.turn.at : undefined; }
 
   /** The round still open ends: the subagent's metadata says it is over, or the CLI is gone. */
   finish(status: TurnEndStatus, at: string, error?: string): void {
@@ -661,7 +666,11 @@ export class LaneRead {
       // reopenable and leaves its Run unconfirmed. Child lanes have no Run and keep the round's ordinary close.
       this.end(prior?.status ?? (this.main ? 'interrupted' : 'completed'), prior?.at ?? at, prior?.error);
     }
-    this.turn = { k: unique, open: true, ...flags, ...(this.main ? { file: this.f, offset: start } : {}) };
+    this.turn = {
+      k: unique, open: true, ...flags,
+      ...(at && at !== NO_TIME ? { at } : {}),
+      ...(this.main ? { file: this.f, offset: start } : {}),
+    };
     this.recent = [...this.recent, unique].slice(-RECENT_TURNS);
     if (this.main) this.source.live?.opened(unique);
   }

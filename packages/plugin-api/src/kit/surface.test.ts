@@ -110,6 +110,19 @@ describe('TUI surface', () => {
     expect(readSurface(frame('', '\tunsafe'), profile)).toMatchObject({ keyboard: 'unknown', reason: 'geometry_unknown' });
     expect(readSurface(frame('\tunsafe'), profile)).toMatchObject({ keyboard: 'unknown', reason: 'geometry_unknown' });
     expect(readSurface(frame('', '', { rows: 11 }), profile).reason).toBe('geometry_unknown');
+    // An overflowing row in the transcript does not invalidate the composer, while overflow in composer/status/overlay still fails closed.
+    const transcriptOverflow = surfaceFrameFromString(
+      ['x'.repeat(80), '', 'Status', rule, '❯ ', rule, 'Background tasks', '', '', ''].join('\n'),
+      { cols: 72, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4 },
+    );
+    expect(readSurface(transcriptOverflow, profile)).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'empty' });
+    expect(readSurface(frame('x'.repeat(80)), profile)).toMatchObject({ keyboard: 'unknown', reason: 'geometry_unknown' });
+    expect(readSurface(frame('', 'x'.repeat(80)), profile)).toMatchObject({ keyboard: 'unknown', reason: 'geometry_unknown' });
+    const overlayOverflow = surfaceFrameFromString(
+      ['Transcript', '', 'Status', rule, '❯ ', rule, `Dialog: ${'x'.repeat(80)}`, '', '', ''].join('\n'),
+      { cols: 72, styleAvailable: true, cursorVisible: true, cursorX: 2, cursorY: 4 },
+    );
+    expect(readSurface(overlayOverflow, profile)).toMatchObject({ keyboard: 'unknown', reason: 'geometry_unknown' });
   });
 
   it('reserves placeholders for complete styles in the hint slot and preserves actual drafts', () => {

@@ -354,4 +354,63 @@ describe('Glasspane Phase 2', () => {
     expect(matches('sendme', 'send me')).toBe(false);
     expect(matches('send\n  me', 'send me')).toBe(false);
   });
+
+  it('submits `!` bash commands after Claude enters bash mode while still blocking pre-existing `!` mode', async () => {
+    vi.useFakeTimers();
+    const lock = new SessionLock();
+    const session = { id: 'work', nativeSessionId: nativeId, terminalId: 'tty' } as Session;
+    const terminal = { id: 'tty', epoch: 1, state: 'running' } as TerminalInfo;
+    let prompt = '❯ ';
+    const keys = vi.fn(async () => undefined);
+    const paste = vi.fn(async (text: string) => {
+      prompt = text.startsWith('!') ? `! ${text.slice(1)}` : `❯ ${text}`;
+    });
+    const screen = () => ['─'.repeat(60), prompt, '─'.repeat(60), '  normal mode'].join('\n');
+    const port = {
+      get: async () => terminal,
+      screen: async () => screen(),
+      withInteraction: async <T>(_id: string, task: (control: TerminalInteractionControl) => Promise<T>) =>
+        task({ screen: port.screen, keys, paste }),
+    };
+    const host = {
+      terminal: port, getSession: () => session,
+      withSessionLock: <T>(id: string, task: () => T | Promise<T>) => lock.withSession(id, async () => task()),
+    } as unknown as NativeBackendHost;
+    const surfaceReader = new ClaudeSurfaceReader(host.terminal, () => false);
+    const composer = new ComposerDriver({ terminal: host.terminal, surfaceReader, sessionId: () => session.id, assertExpectedStop: async () => undefined });
+    const sends = new ClaudeSends({
+      composer, host, nativeSessionId: nativeId, transcript: {} as never, disposed: () => false, session: () => session, started: () => true,
+      state: () => ({ process: 'alive', mainTurn: { kind: 'idle' } }) as never, status: () => ({ phase: 'idle' }),
+      terminalId: () => terminal.id, surfaceReader, blocksSend: () => false,
+      inspect: (frame, info, options) => {
+        const current = surfaceReader.resolve(frame, info, false, options?.expectedOwnedText);
+        return inspectClaudeScreen(current.frame, info, () => false, false, current.reading);
+      },
+      observeSurface: () => undefined, logSurface: () => undefined, logSubmitBlock: () => undefined, recordReceiptOrphan: () => undefined,
+      refreshTranscript: async () => undefined, locateTranscript: async () => undefined,
+      schedulePolling: () => undefined, noteActivity: () => undefined, ownPublishedTurn: () => undefined, assertExpectedStop: async () => undefined,
+      stopLateTurn: async () => undefined, untestedVersion: async () => 'unverified version', waitUntil: async () => false,
+    });
+    const sendText = (text: string) => sends.send({
+      session, project: {} as NativeBackendSendRequest['project'],
+      profile: { id: 'local', name: 'Claude', backendId: 'claude', config: {} },
+      input: input(text), commandId: `cmd-${text}`, runId: `run-${text}`, config: { mode: 'agent' },
+      commitDispatchFence: () => ({} as Run),
+    });
+
+    // `!ls` and `! ls` (preserving the space after `!`) both pass pasteBlock and enterBlock.
+    for (const cmd of ['!ls', '! ls']) {
+      prompt = '❯ ';
+      const p = sendText(cmd);
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(p).resolves.toBeUndefined();
+    }
+    expect(keys).toHaveBeenCalledTimes(2);
+
+    // A user-initiated `!` prompt present before sending is still blocked at the pre-paste gate.
+    prompt = '! ';
+    await expect(sendText('hello')).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    await expect(sendText('!ls')).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(keys).toHaveBeenCalledTimes(2);
+  });
 });

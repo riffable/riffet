@@ -551,8 +551,9 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       const info = await stat(meta.file).catch(() => undefined);
       if (signal?.aborted) return false;
       if (!info) continue;
+      const ownerEnd = this.ownerTerminal(lane.owner, meta.agentId);
       // A child that has not changed since it was read is not opened again.
-      const seen = `${fileStamp(info)}:${meta.finished}:${meta.stopped}:${exited ?? ''}`;
+      const seen = `${fileStamp(info)}:${meta.finished}:${meta.stopped}:${exited ?? ''}:${ownerEnd ? `${ownerEnd.status}@${ownerEnd.endedAt}` : ''}`;
       if (lane.read === `${seen}:${child.cursor}`) {
         this.subagentActivity(lane.owner, child, meta, exited);
         continue;
@@ -581,6 +582,7 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       if (!done) { caughtUp = false; continue; }
       // A child stopped or done for good writes no end of its own when it was cut off mid-round, nor one the CLI took with it.
       if (meta.finished || meta.stopped) reader.finish(meta.stopped ? 'cancelled' : 'completed', new Date(info.mtimeMs).toISOString());
+      else if (ownerEnd && this.belongsToEndedActivity(reader, child, info.mtimeMs, ownerEnd.endedAt)) reader.finish(ownerEnd.status, ownerEnd.endedAt);
       else if (exited) reader.finish('interrupted', exited);
       this.subagentActivity(lane.owner, child, meta, exited);
       if (repairLegacy || decode(child.cursor)?.lifecycle) {
@@ -591,6 +593,43 @@ export class ClaudeTranscriptSource implements TranscriptSource {
       }
     }
     return caughtUp;
+  }
+
+  private ownerTerminal(owner: LaneWriter, agentId: string): { status: TurnEndStatus; endedAt: string } | undefined {
+    const id = activityId('claude', agentId);
+    for (const lane of [owner.scratch, owner]) {
+      if (!lane) continue;
+      const activity = lane.activities.get(id) ?? activityOfEvent(lane.event(id));
+      if (!activity) continue;
+      if (activity.status === 'running' || activity.status === 'stopping') return undefined;
+      if (!activity.endedAt) return undefined;
+      if (activity.status === 'failed') return { status: 'failed', endedAt: activity.endedAt };
+      if (activity.status === 'stopped') return { status: 'cancelled', endedAt: activity.endedAt };
+      if (activity.status === 'completed') {
+        // A `completed` report first hits main via `queue-operation` enqueue before the child JSONL flushes
+        // its own final `end_turn` row (`fixtures/transcript-hooks/2.1.322/subagent.jsonl`). Wait until the
+        // queued report has been consumed before closing an open child turn from owner activity alone.
+        if ((decode(lane.cursor)?.s.m.x?.queued?.length ?? 0) > 0) return undefined;
+        return { status: 'completed', endedAt: activity.endedAt };
+      }
+      return undefined;
+    }
+    return undefined;
+  }
+
+  private belongsToEndedActivity(reader: LaneRead, child: LaneWriter, mtimeMs: number, endedAt: string): boolean {
+    const endedMs = Date.parse(endedAt);
+    if (!Number.isFinite(endedMs)) return false;
+    const turnId = reader.openTurnId();
+    const openAt = reader.openTurnAt()
+      ?? (turnId?.startsWith('claude-turn:')
+        ? child.event(`claude:${this.options.nativeSessionId() ?? this.sessionId}:${turnId.slice('claude-turn:'.length)}:0`)?.createdAt
+        : undefined);
+    if (openAt) {
+      const openMs = Date.parse(openAt);
+      if (Number.isFinite(openMs)) return openMs <= endedMs;
+    }
+    return mtimeMs <= endedMs + 2_000;
   }
 
   private subagentActivity(owner: LaneWriter, child: LaneWriter, meta: SubagentMeta, exited?: string): void {

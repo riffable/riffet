@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
+import { DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice';
@@ -262,8 +262,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const backendLabel = labelOf(backendId);
   const interaction = native.status.interaction;
   const recognizedInteraction = Boolean(interaction && interaction.actions.length > 0);
+  const blockageOwnsTerminal = Boolean(blockage && (
+    blockage.reason === SESSION_BLOCKAGE_REASON.sendWaitingForTerminal
+    || blockage.actions.some((action) => action.kind === 'open-terminal')
+  ));
   const requiredAction = !session.archivedAt && !recognizedInteraction
-    && !(blockage && native.status.requiredAction?.reason === 'terminal') ? native.status.requiredAction : undefined;
+    && !(blockageOwnsTerminal && native.status.requiredAction?.reason === 'terminal') ? native.status.requiredAction : undefined;
   const requiredActionLabel = requiredAction?.reason === 'setup' ? t`需要完成 ${backendLabel} 首次设置`
     : requiredAction?.reason === 'login' ? t`需要登录 ${backendLabel}`
     : requiredAction?.reason === 'trust' ? t`需要确认工作区信任`
