@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process';
 import { open, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { isDescendantOf, listProcesses, tokenizeArgs, type ProcessEntry } from '@riffet/plugin-api/kit';
 import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { isPlaceholderTitle } from '../../session-title.js';
@@ -17,10 +16,9 @@ import { findPiTranscript, piAgentDir } from './history.js';
 import { piEnvironment, piLaunchCommand, piProfileAgentDir } from './models.js';
 import { piCustomEndpoint, piProviderExtension } from './provider.js';
 
-const execFileAsync = promisify(execFile);
+export { parsePsOutput, type ProcessEntry } from '@riffet/plugin-api/kit';
 
 const HEAD_TAIL_BYTES = 64 * 1024;
-const PS_TIMEOUT_MS = 2_000;
 const FOLLOW_INTERVAL_MS = 1_000;
 const MAX_ENTRY_CACHE = 512;
 const YIELD_EVERY = 16;
@@ -38,12 +36,6 @@ interface CachedPiSession {
   readonly size: number;
   readonly mtimeMs: number;
   readonly value: ParsedPiSession | null;
-}
-
-export interface ProcessEntry {
-  readonly pid: number;
-  readonly ppid: number;
-  readonly args: string;
 }
 
 const yieldTurn = (): Promise<void> => new Promise(resolveYield => { setImmediate(resolveYield); });
@@ -167,26 +159,6 @@ async function parsePiSessionFile(path: string, size: number): Promise<ParsedPiS
   };
 }
 
-function tokenizeArgs(args: string): string[] {
-  const tokens: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | undefined;
-  for (let i = 0; i < args.length; i += 1) {
-    const ch = args[i]!;
-    if (quote) {
-      if (ch === quote) quote = undefined;
-      else current += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (/\s/.test(ch)) {
-      if (current) { tokens.push(current); current = ''; }
-    } else current += ch;
-  }
-  if (current) tokens.push(current);
-  return tokens;
-}
-
 function isPiProcess(tokens: string[], executableNames: Set<string>): boolean {
   for (let i = 0; i < Math.min(tokens.length, 3); i += 1) {
     const token = tokens[i]!;
@@ -223,30 +195,6 @@ function sessionIdFromRef(ref: string): string {
   return ref;
 }
 
-function isDescendantOf(pid: number, ancestors: ReadonlySet<number>, parentByPid: ReadonlyMap<number, number>): boolean {
-  let current: number | undefined = pid;
-  for (let depth = 0; depth < 32 && current !== undefined && current > 1; depth += 1) {
-    if (ancestors.has(current)) return true;
-    const parent = parentByPid.get(current);
-    if (parent === undefined || parent === current) break;
-    current = parent;
-  }
-  return false;
-}
-
-export function parsePsOutput(stdout: string): ProcessEntry[] {
-  const entries: ProcessEntry[] = [];
-  for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
-    entries.push({ pid, ppid, args: match[3]!.trim() });
-  }
-  return entries;
-}
-
 export function piHoldersFromProcesses(
   processes: readonly ProcessEntry[],
   ownPids: ReadonlySet<number>,
@@ -275,19 +223,6 @@ export function piHoldersFromProcesses(
     }
   }
   return holders;
-}
-
-async function listProcesses(): Promise<ProcessEntry[]> {
-  if (process.platform === 'win32') return [];
-  try {
-    const { stdout } = await execFileAsync('ps', ['-axwwo', 'pid=,ppid=,args='], {
-      timeout: PS_TIMEOUT_MS,
-      encoding: 'utf8',
-    });
-    return parsePsOutput(stdout);
-  } catch {
-    return [];
-  }
 }
 
 async function collectSessionFiles(sessionsRoot: string): Promise<string[]> {

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { samePromptText } from '@contracts';
 import type { AgentTerminalControl, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
 import {
-  SurfaceTracker, lastRowMatching, promptInputLeft, rowBand, surfaceFrameFromString,
+  SurfaceTracker, lastRowMatching, matchScrolledTailOffset, matchWrappedRows, promptInputLeft, rowBand,
+  surfaceFrameFromString, wipeOwnedComposer,
   type CellGrid, type SurfaceComposer, type SurfaceReading, type SurfaceZone, type TerminalSurfaceFrame, type TuiSurfaceProfile,
 } from '@riffet/plugin-api/kit';
 
@@ -164,7 +165,6 @@ export class AgySurfaceReader {
 }
 
 type WipeControl = Pick<AgentTerminalControl, 'keys'>;
-const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const MAX_WIPE_ROUNDS = 20;
 const WIPE_KEY_PAUSE_MS = 40;
 
@@ -175,23 +175,15 @@ export async function wipeComposer(
   abortCheck?: () => Promise<boolean> | boolean,
   mayErase: (reading: SurfaceReading) => boolean = editableComposer,
 ): Promise<{ cleared: boolean; aborted: boolean }> {
-  let reading = await read();
-  let stalled = 0;
-  for (let round = 0; round < MAX_WIPE_ROUNDS; round++) {
-    const before = reading.draftText;
-    for (const key of ['C-u', 'C-k', 'BSpace']) {
-      if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true };
-      if (emptyComposer(reading)) return { cleared: true, aborted: false };
-      if (!mayErase(reading)) return { cleared: false, aborted: false };
-      await control.keys([key]);
-      await pause(WIPE_KEY_PAUSE_MS);
-      reading = await read();
-    }
-    if (reading.draftText !== before) stalled = 0;
-    else if (++stalled >= 2) break;
-  }
-  if (abortCheck && (await abortCheck())) return { cleared: false, aborted: true };
-  return { cleared: emptyComposer(reading), aborted: false };
+  return wipeOwnedComposer({
+    control,
+    read,
+    isEmpty: emptyComposer,
+    mayErase,
+    abortCheck,
+    maxRounds: MAX_WIPE_ROUNDS,
+    keyPauseMs: WIPE_KEY_PAUSE_MS,
+  });
 }
 
 /** agy 1.5.18 shows these before starting its local protocol. The footer can be below a short viewport. */
@@ -226,45 +218,6 @@ export function eraseOwnedPaste(attempted: string, imagePath: boolean): (reading
   };
 }
 
-/** Each captured row omits blank cells at its right edge, including a word-wrap separator. */
-function matchesVisibleRows(rows: readonly string[], text: string): boolean {
-  let offset = 0;
-  for (const [index, line] of rows.entries()) {
-    if (!text.startsWith(line, offset)) return false;
-    offset += line.length;
-    if (index === rows.length - 1) return offset === text.length;
-    let afterSpaces = offset;
-    while (text[afterSpaces] === ' ') afterSpaces++;
-    if (text[afterSpaces] === '\n') offset = afterSpaces + 1;
-    else if (!text.startsWith(rows[index + 1]!, offset)) offset = afterSpaces;
-  }
-  return false;
-}
-
-/**
- * Match the visible scrolled tail backward from the end of `text` and return the start offset of `rows[0]`.
- * Each captured row omits trailing spaces (before `\n` or at a word-wrap break).
- */
-function scrolledTailOffset(rows: readonly string[], text: string): number | undefined {
-  let end = text.length;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const line = rows[i]!;
-    const start = end - line.length;
-    if (start < 0 || text.slice(start, end) !== line) return undefined;
-    if (i === 0) return !line && text[start - 1] !== '\n' ? undefined : start;
-    if (start === 0) return undefined;
-    if (text[start - 1] === '\n') {
-      end = start - 1;
-      while (end > 0 && text[end - 1] === ' ') end--;
-    } else {
-      if (!line) return undefined;
-      end = start;
-      while (end > 0 && text[end - 1] === ' ') end--;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Whether the composer holds `text`. agy collapses a multi-line or long paste into one
  * `[Pasted text #N +L lines]` / `[Pasted text #N C chars]` chip (1.5.7); its USER_INPUT record
@@ -281,7 +234,7 @@ export const composerHolds = (composer: string, text: string, hasImages = false,
   const expected = text.replace(/\r\n/g, '\n').replace(/\n+$/, '').replace(/\t/g, '    ');
   const trimmed = expected.trimEnd();
   const visible = rendered.split('\n');
-  if (matchesVisibleRows(visible, trimmed)) return true;
+  if (matchWrappedRows(visible, trimmed)) return true;
   const hidden = HIDDEN_ROWS.exec(visible[0] ?? '');
   if (hidden && binding) {
     const { frame, reading: { zones: { composer: zone } } } = binding;
@@ -294,7 +247,7 @@ export const composerHolds = (composer: string, text: string, hasImages = false,
     const tail = visible.slice(1);
     const skipped = Number(hidden[1]);
     if (tail.length !== Math.floor(frame.rows / 2) || tail.join('').trim().length < 16) return false;
-    const offset = scrolledTailOffset(tail, trimmed);
+    const offset = matchScrolledTailOffset(tail, trimmed);
     if (offset !== undefined && offset >= skipped) return true;
   }
   return false;

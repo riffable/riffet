@@ -2,7 +2,7 @@ import { readLegacyCursorSurface } from './native/screen.js';
 import { homedir } from 'os';
 import { join } from 'path';
 import type { ApprovalMode } from '@contracts';
-import { stripTerminalSequences, type CliVersionRange } from '@riffet/plugin-api/kit';
+import { matchWrappedRows, stripTerminalSequences, type CliVersionRange } from '@riffet/plugin-api/kit';
 import { approvalArgs } from './cli-driver.js';
 
 /** Verified with the native login, a gateway, shell approval, same-turn steering and history recovery. */
@@ -141,20 +141,6 @@ function cursorDraftRows(bar: readonly string[]): string[] {
   return [bar[0]!.replace(/^ *→ ?/, ''), ...bar.slice(1).map(line => line.replace(/^ {0,4}/, ''))];
 }
 
-function matchesCursorRows(rows: readonly string[], text: string): boolean {
-  let offset = 0;
-  for (const [index, line] of rows.entries()) {
-    if (!text.startsWith(line, offset)) return false;
-    offset += line.length;
-    if (index === rows.length - 1) return offset === text.length;
-    let afterSpaces = offset;
-    while (text[afterSpaces] === ' ') afterSpaces++;
-    if (text[afterSpaces] === '\n') offset = afterSpaces + 1;
-    else if (!text.startsWith(rows[index + 1]!, offset)) offset = afterSpaces;
-  }
-  return false;
-}
-
 function canPrecedingWhitespaceMakeBlankRows(expected: string, offset: number, count: number): boolean {
   let pos = offset - 1;
   let newlines = 0;
@@ -178,7 +164,7 @@ function matchesScrolledTail(bar: readonly string[], visible: readonly string[],
   if (tail[0] && tail.join('').length >= PROMPT_BAR_PROMPT_CHARS) {
     for (let offset = expected.indexOf(tail[0], 1); offset >= 0; offset = expected.indexOf(tail[0], offset + 1)) {
       if (leadingEmpty > 0 && !canPrecedingWhitespaceMakeBlankRows(expected, offset, leadingEmpty)) continue;
-      if (matchesCursorRows(tail, expected.slice(offset).trimEnd())) return true;
+      if (matchWrappedRows(tail, expected.slice(offset).trimEnd())) return true;
     }
   }
   return false;
@@ -191,7 +177,7 @@ function singleChunkMatchesBar(bar: readonly string[], text: string): boolean {
   const lines = [...visible];
   while (lines.length > 1 && !lines[0]) lines.shift(); // Cursor can retain unused viewport rows above a short paste.
   if (lines.join('\n') === normalized.join('\n')) return true;
-  if (matchesCursorRows(lines, expected.trimEnd())) return true;
+  if (matchWrappedRows(lines, expected.trimEnd())) return true;
   if (matchesScrolledTail(bar, visible, expected)) return true;
   const chip = /^\[Pasted text #\d+ \+(\d+) lines?\]$/i.exec(lines.join('\n'));
   if (chip && (normalized.length > 1 || expected.length > CURSOR_PASTE_FOLD_CHARS)) {

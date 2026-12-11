@@ -20,6 +20,7 @@ export * from './gateway.js';
 export * from './hook-server.js';
 export * from './machine.js';
 export * from './model-selection.js';
+export * from './process-table.js';
 export * from './query-directory.js';
 // The title policy is the core's; a plugin reads a provider's title through these rules and no more.
 export { PLACEHOLDER_TITLES, agentTitlePatch, firstHumanMessage, firstMessageTitlePatch, isPlaceholderTitle, nativeTitlePatch, providerTitlePatch } from './session-title.js';
@@ -27,6 +28,7 @@ export * from './share-read.js';
 export * from './skill-files.js';
 export * from './slash-tokens.js';
 export * from './stats.js';
+export * from './surface-draft.js';
 export * from './surface-drift.js';
 export * from './surface-grid.js';
 export * from './surface-navigation.js';
