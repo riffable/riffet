@@ -362,32 +362,12 @@
         }
       }
     },
-    "%lld 次": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld runs"
-          }
-        }
-      }
-    },
     "委托": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Delegations"
-          }
-        }
-      }
-    },
-    "后台运行": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Background runs"
           }
         }
       }
