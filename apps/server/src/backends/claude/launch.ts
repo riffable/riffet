@@ -346,11 +346,11 @@ export function inspectClaudeScreen(
   }
 
   const screen = frame.grid.plainText();
-  const route = inspectClaudeRoute(screen, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer));
+  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer));
   if (route.kind === 'composer') {
     return { ...state, kind: keyboard === 'unknown' || keyboard === 'dialog' ? 'unknown' : 'composer' };
   }
-  const backgroundPanel = claudeBackgroundScreen(screen);
+  const backgroundPanel = claudeBackgroundScreen(frame.grid);
   return {
     ...identity, ...route, draft: false, draftKind: 'unknown', foreground: 'unknown',
     keyboard: route.kind === 'terminal' ? 'terminal_blocker'
@@ -359,7 +359,7 @@ export function inspectClaudeScreen(
   };
 }
 
-function inspectClaudeRoute(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue: boolean, composer: boolean): ClaudeScreenRoute {
+function inspectClaudeRoute(screen: string, grid: TerminalSurfaceFrame['grid'], terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue: boolean, composer: boolean): ClaudeScreenRoute {
   if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
     && /^\s*To change this later, run \/theme\s*$/m.test(screen)
     && /^\s*(?:❯\s*)?(?:✔\s*)?Auto \(match terminal\)\s*$/m.test(screen)
@@ -376,7 +376,7 @@ function inspectClaudeRoute(screen: string, terminal: Pick<TerminalInfo, 'id' | 
   const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
   if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
   if (!dialog) {
-    const blocker = claudeTerminalBlocker(screen);
+    const blocker = claudeTerminalBlocker(screen, grid);
     if (blocker && !(blocker === 'question' && questionHookDue)) {
       return { kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
     }

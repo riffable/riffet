@@ -2,7 +2,7 @@ import { AppError } from '../../errors.js';
 import { navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer, type SurfaceNavigationOptions,
   type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
-import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, cellWidth, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
 import { waitFor } from '../shared/wait-for.js';
 import type { NativeBackendHost } from '../types.js';
@@ -78,6 +78,17 @@ function scrolledTailOffset(rows: readonly string[], text: string): number | und
   return undefined;
 }
 
+function inputEndColumn(grid: CellGrid, composer: SurfaceComposer, y: number): number {
+  const left = y === composer.input.top ? composer.input.left : (composer.continuationLeft ?? composer.input.left);
+  let end = composer.input.right;
+  while (end > left) {
+    const cell = grid.cell(end - 1, y);
+    if (cell?.continuation || cell?.char.trim()) break;
+    end--;
+  }
+  return end;
+}
+
 function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: string, expected: string): string | undefined {
   const lines = shown.split('\n');
   const { input, continuationLeft = input.left } = composer;
@@ -94,12 +105,7 @@ function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: st
     }
     const y = input.top + index;
     const left = index === 0 ? input.left : continuationLeft;
-    let end = input.right;
-    while (end > left) {
-      const cell = grid.cell(end - 1, y);
-      if (cell?.continuation || cell?.char.trim()) break;
-      end--;
-    }
+    const end = inputEndColumn(grid, composer, y);
     // Ink leaves two columns beside editable text on 2.1.332. Retain the full-width
     // layout when the row actually extends into that margin.
     const wrapRight = end <= input.right - 2 ? input.right - 2 : input.right;
@@ -240,9 +246,10 @@ export class ComposerDriver {
       // Match the visible suffix backward from the end of `expected` at the end caret,
       // with enough preceding text to account for the hidden rows.
       const endY = composer.input.bottom - 1;
-      const endX = composer.input.left + cellWidth(lines.at(-1)!);
-      const endCursor = frame.cursorVisible ? frame.cursorY === endY && frame.cursorX === endX
-        : frame.grid.cell(endX, endY)?.style.inverse;
+      const endX = inputEndColumn(frame.grid, composer, endY);
+      const endCursor = frame.cursorVisible
+        ? frame.cursorY === endY && frame.cursorX >= endX
+        : Boolean(frame.grid.cell(endX, endY)?.style.inverse);
       if (endCursor && lines.join('').trim().length >= 16) {
         const offset = scrolledTailOffset(lines, expected);
         if (offset !== undefined && offset >= Math.max(1, hidden)) {

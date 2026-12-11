@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSurface } from '@riffet/plugin-api/kit';
-import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeScreenBusy, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
+import { CLAUDE_CODE_BUSY_PATTERN, CLAUDE_CODE_READY_PATTERN, CLAUDE_SURFACE_PROFILE, claudeStringFrame, claudeComposer, claudeComposerHoldsPrompt, claudeFooterFocused, claudeSurface, claudeTasksEntryFocused, claudeViewsSubagent } from './claude-code.js';
 
 const rule = '─'.repeat(100);
 
@@ -38,14 +38,14 @@ describe('claude code screen markers', () => {
   it('reads a composer as busy while a turn runs', () => {
     // The box stays drawn during a turn; older CLIs show an interrupt hint in the footer.
     expect(idle(pane('❯ ', 'esc to interrupt'))).toBe(false);
-    expect(claudeScreenBusy(pane('❯ ', 'esc to interrupt'))).toBe(true);
+    expect(claudeSurface(pane('❯ ', 'esc to interrupt')).foreground).toBe('busy');
     // Since 2.1.302 the footer no longer prints `esc to interrupt`; busy turns draw a spinner above the box.
     const withSpinner = (above: string[]) => [...above, '', rule, '❯ ', rule, '  ⏵⏵ auto mode on'].join('\n');
-    expect(claudeScreenBusy(withSpinner(['✽ Noodling… (6m 22s · ↓ 21.2k tokens)', '  ⎿ \u00a0Tip: Use /btw']))).toBe(true);
-    expect(claudeScreenBusy(withSpinner(['✶ Recombobulating…']))).toBe(true);
-    expect(claudeScreenBusy(withSpinner(['⏺ Static answer line']))).toBe(false);
-    expect(claudeScreenBusy(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM']))).toBe(false);
-    expect(claudeScreenBusy(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?']))).toBe(false);
+    expect(claudeSurface(withSpinner(['✽ Noodling… (6m 22s · ↓ 21.2k tokens)', '  ⎿ \u00a0Tip: Use /btw'])).foreground).toBe('busy');
+    expect(claudeSurface(withSpinner(['✶ Recombobulating…'])).foreground).toBe('busy');
+    expect(claudeSurface(withSpinner(['⏺ Static answer line'])).foreground).toBe('unknown');
+    expect(claudeSurface(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM'])).foreground).toBe('ready');
+    expect(claudeSurface(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?'])).foreground).toBe('ready');
   });
 
   it('uses physical composer boundaries before trusting a cursor or draft', () => {
@@ -60,6 +60,32 @@ describe('claude code screen markers', () => {
     expect(read([rule, `❯ ${'x'.repeat(rule.length)}`, rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
     expect(read([rule, '❯', 'x', rule, footer])).toMatchObject({ keyboard: 'unknown', draft: 'unknown' });
     expect(read([rule, '! ', rule, footer])).toMatchObject({ keyboard: 'terminal_blocker' });
+  });
+
+  it('locates a clipped multi-line draft with short and blank lines without matching transcript output', () => {
+    const narrowRule = '─'.repeat(40);
+    const footer = '  ⏵⏵ auto mode on (shift+tab to cycle)';
+    const read = (rows: string[], cursorX = 12, cursorY = 4) => readSurface(
+      claudeStringFrame(rows.join('\n'), { cols: 40, rows: rows.length, cursorVisible: true, cursorX, cursorY }),
+      CLAUDE_SURFACE_PROFILE,
+    );
+    expect(read(['  first visible line', '  short', '', '    indented', '  last line', narrowRule, footer])).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft',
+      draftText: 'first visible line\nshort\n\n  indented\nlast line',
+    });
+    expect(read(['❯ first line', '  short', '', '  last line', narrowRule, footer], 11, 3)).toMatchObject({
+      keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft',
+    });
+    // Ordinary transcript markers, above-composer chrome, or blank padding above a missing top rule must not match.
+    expect(read(['⏺ assistant reply', '  short', '', '  more', '  end', narrowRule, footer])).toMatchObject({
+      keyboard: 'unknown', reason: 'missing_composer',
+    });
+    expect(read(['  first line', '  second', '  third', '  ⎿  Tip: Use /btw', '  last', narrowRule, footer])).toMatchObject({
+      keyboard: 'unknown', reason: 'missing_composer',
+    });
+    expect(read(['❯ prompt', '', '', '', '', narrowRule, footer], 2, 0)).toMatchObject({
+      keyboard: 'unknown', reason: 'missing_composer',
+    });
   });
 
   it('detects inverse tasks-entry focus across style changes and holds when the hardware cursor disagrees', () => {
