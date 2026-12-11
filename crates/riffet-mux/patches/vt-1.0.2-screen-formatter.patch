@@ -419,3 +419,16 @@
  }
  
  test "terminal_new/free" {
+diff --git a/pkg/wuffs/src/main.zig b/pkg/wuffs/src/main.zig
+--- a/pkg/wuffs/src/main.zig
++++ b/pkg/wuffs/src/main.zig
+@@ -25,7 +25,7 @@
+ // definition wins. Hidden keeps them out of the export table where the
+ // format honors it (e.g. wasm).
+ comptime {
+-    if (!builtin.link_libc) {
++    if (!builtin.link_libc and builtin.target.cpu.arch.isWasm()) {
+         @export(&callocStub, .{
+             .name = "calloc",
+             .linkage = .weak,
+

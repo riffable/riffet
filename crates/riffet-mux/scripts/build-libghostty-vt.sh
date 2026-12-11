@@ -121,8 +121,10 @@ ensure_zig() {
     fi
   fi
   if [[ ! -f "${zig_tar}" ]]; then
-    local zig_url="https://ziglang.org/download/${ZIG_VERSION}/${zig_name}.tar.xz"
-    echo "Downloading Zig ${ZIG_VERSION} (${HOST_TRIPLE})..." >&2
+    local zig_base="${RIFFET_ZIG_MIRROR:-https://ziglang.org/download/${ZIG_VERSION}}"
+    zig_base="${zig_base%/}"
+    local zig_url="${zig_base}/${zig_name}.tar.xz"
+    echo "Downloading Zig ${ZIG_VERSION} (${HOST_TRIPLE}) from ${zig_base}..." >&2
     curl -fsSL --retry 3 -o "${zig_tar}.tmp" "${zig_url}"
     if ! verify_sha256 "${zig_tar}.tmp" "${expected_zig_sha}"; then
       rm -f "${zig_tar}.tmp"
@@ -221,6 +223,10 @@ if [[ -z "${RIFFET_VT_ZIG_TARGET:-}" || "${RIFFET_VT_ZIG_TARGET}" == "${HOST_TRI
   NM_OUT="$(nm -g "${STAGE_DIR}/lib/libghostty-vt.a" 2>/dev/null || true)"
   if ! grep -q "riffet_ghostty_format_screen" <<< "${NM_OUT}"; then
     echo "ERROR: patched symbol riffet_ghostty_format_screen missing from libghostty-vt.a" >&2
+    exit 1
+  fi
+  if grep -Eq ' [TW] (calloc|free)$' <<< "${NM_OUT}"; then
+    echo "ERROR: libghostty-vt.a exports libc allocator stub (calloc/free), which hijacks glibc dynamic links" >&2
     exit 1
   fi
 else
