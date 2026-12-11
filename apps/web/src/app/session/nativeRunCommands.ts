@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { msg } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
 import type { Attachment, NativeBackendCapabilities, NativeStatus, NativeTurnTarget, NativeStopRequest, NativeRunStopRequest, NativeRunRecovery, Run, Session, SessionControlSnapshot } from '@contracts';
@@ -78,7 +78,20 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
   }, [session.id, store]);
   const localStop = useRef<{ sessionId: string; requestId: string; key?: string; runId?: string; onWithdrawn?: (withdrawn: boolean) => void } | undefined>(undefined);
   const replayedStops = useRef(new Set<string>());
-  const stopReceiptStates = JSON.stringify(control.current?.stops?.map(({ requestId, state }) => [requestId, state]));
+  /** Tracks whether `localStorage` may hold `riffet.stop.<sessionId>*` keys, avoiding repeated full-storage scans when clean. */
+  const maybeHasLocalStops = useRef<{ sessionId: string; dirty: boolean }>({ sessionId: session.id, dirty: true });
+  const markLocalStopsDirty = () => {
+    maybeHasLocalStops.current = { sessionId: session.id, dirty: true };
+  };
+  const hasPotentialLocalStops = () => maybeHasLocalStops.current.sessionId !== session.id || maybeHasLocalStops.current.dirty;
+  const stops = control.current?.stops;
+  const stopReceiptKey = useMemo(() => {
+    if (!stops) return undefined;
+    if (!stops.length) return '';
+    let key = '';
+    for (const { requestId, state } of stops) key += `${requestId}:${state};`;
+    return key;
+  }, [stops]);
   const locallyStopping = store.get().interrupting;
   const clearLocalStop = (requestId: string, forget: boolean, withdrawn = false) => {
     const pending = localStop.current;
@@ -96,6 +109,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     const saved = JSON.stringify(body);
     localStorage.setItem(key, saved);
     if (localStorage.getItem(key) !== saved) throw new Error(i18n._(msg`无法保存待发送消息，请检查浏览器存储空间`));
+    markLocalStopsDirty();
     localStop.current = { sessionId: session.id, requestId: body.requestId, key, runId, onWithdrawn };
     store.set({ interrupting: true });
     if (runId) setRunActionPending(store, runId, true);
@@ -103,10 +117,14 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     if (recorded && recorded.state !== 'pending') clearLocalStop(body.requestId, true, recorded.state === 'input_retracted');
   };
   useEffect(() => {
-    for (const receipt of control.current?.stops ?? []) {
+    const receipts = control.current?.stops;
+    if (!receipts?.length) return;
+    const canCleanStorage = hasPotentialLocalStops();
+    const sessionKey = `riffet.stop.${session.id}`;
+    for (const receipt of receipts) {
       if (receipt.state === 'pending') continue;
       clearLocalStop(receipt.requestId, true, receipt.state === 'input_retracted');
-      const sessionKey = `riffet.stop.${session.id}`;
+      if (!canCleanStorage) continue;
       const keys = [sessionKey, ...(receipt.runId ? [`${sessionKey}.cancel.${receipt.runId}`] : []),
         ...(receipt.replacementRunId ? [`${sessionKey}.${receipt.replacementRunId}`] : [])];
       for (const key of keys) {
@@ -116,7 +134,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         } catch { /* Storage failures do not affect the published result. */ }
       }
     }
-  }, [session.id, stopReceiptStates]);
+  }, [session.id, stopReceiptKey]);
   useEffect(() => () => {
     if (localStop.current?.sessionId !== session.id) return;
     localStop.current.onWithdrawn?.(false);
@@ -127,12 +145,14 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
   }, [session.id, connected]);
   useEffect(() => {
     const receipts = control.current?.stops;
-    if (!connected || !receipts || store.get().interrupting || receipts.some(receipt => receipt.state === 'pending')) return;
+    if (!connected || !receipts || !hasPotentialLocalStops() || store.get().interrupting || receipts.some(receipt => receipt.state === 'pending')) return;
     const prefix = `riffet.stop.${session.id}`;
+    let found = false;
     try {
       for (let index = 0; index < localStorage.length; index++) {
         const key = localStorage.key(index);
         if (!key || key !== prefix && !key.startsWith(`${prefix}.`)) continue;
+        found = true;
         const saved = localStorage.getItem(key);
         if (!saved) continue;
         const stop = JSON.parse(saved) as NativeStopRequest | NativeRunStopRequest;
@@ -152,8 +172,9 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         });
         break;
       }
+      if (!found) maybeHasLocalStops.current = { sessionId: session.id, dirty: false };
     } catch { /* The original saved request remains available to retry. */ }
-  }, [session.id, connected, stopReceiptStates, locallyStopping]);
+  }, [session.id, connected, stopReceiptKey, locallyStopping]);
   const stopInProgress = () => store.get().interrupting || control.current?.stops?.some(item => item.state === 'pending');
   const stopTarget = (requireTargeted = true): NativeStopRequest => {
     const supported = requireTargeted ? capabilities?.supportsTargetedStop : capabilities?.supportsInterrupt;
@@ -270,6 +291,10 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       }).catch(() => {});
     }
     const changed = (event: StorageEvent) => {
+      const stopPrefix = `riffet.stop.${session.id}`;
+      if (event.key === null || event.key === stopPrefix || event.key.startsWith(`${stopPrefix}.`)) {
+        markLocalStopsDirty();
+      }
       if (!event.key?.startsWith('riffet.outbox.v1.')) return;
       for (const entry of listNativeSendRequests(session.id)) updateRuns(store, tracking, current => mergeRun(current, optimisticRun(session, entry.body, entry.createdAt, true, entry)));
     };

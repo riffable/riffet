@@ -4,7 +4,7 @@ import { nativeEventIds, type TimelineItem } from './model';
 import { isUnreceivedSteer, withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
 import { isSteerRun, runOpen, runOutcomeUnknown, runStopped } from '../../../../../packages/timeline/src/standing';
 import { isArtifactToolData, isInteractionToolData } from '../../../../../packages/timeline/src/toolTitle';
-import { analyzeTimelineTurns, runIdFromTurnKey } from './timelineTurns';
+import { analyzeTimelineTurns, runIdFromTurnKey, type TimelineTurnAnalysis } from './timelineTurns';
 import { laneTurnOf } from '@/sync/rows';
 import { activeToolStates, currentToolActivity } from './toolView';
 
@@ -163,6 +163,51 @@ interface Plan {
 }
 const plans = new WeakMap<readonly TranscriptTurn[], Plan>();
 
+interface CachedTurnAnalysis {
+  running: boolean;
+  activeTurnId: string | undefined;
+  length: number;
+  first: TimelineItem | undefined;
+  last: TimelineItem | undefined;
+  items: TimelineItem[];
+  analysis: TimelineTurnAnalysis;
+}
+const turnAnalysisCache = new WeakMap<readonly TimelineItem[], CachedTurnAnalysis>();
+
+/**
+ * Strips linked activities and runs `analyzeTimelineTurns`, cached weakly per `timeline` array
+ * reference so `useSessionTranscript` and `transcriptTurns` share one pass within the same render.
+ */
+export function analyzeTranscriptTimeline(
+  timeline: TimelineItem[],
+  running: boolean,
+  activeTurnId?: string,
+): { items: TimelineItem[]; analysis: TimelineTurnAnalysis } {
+  const cached = turnAnalysisCache.get(timeline);
+  if (
+    cached
+    && cached.running === running
+    && cached.activeTurnId === activeTurnId
+    && cached.length === timeline.length
+    && cached.first === timeline[0]
+    && cached.last === timeline[timeline.length - 1]
+  ) {
+    return { items: cached.items, analysis: cached.analysis };
+  }
+  const items = withoutLinkedActivities(timeline);
+  const analysis = analyzeTimelineTurns(items, running, activeTurnId);
+  turnAnalysisCache.set(timeline, {
+    running,
+    activeTurnId,
+    length: timeline.length,
+    first: timeline[0],
+    last: timeline[timeline.length - 1],
+    items,
+    analysis,
+  });
+  return { items, analysis };
+}
+
 /** Fieldwise equality. `turnStatus`, `hasIncompleteTools` and `canAutoFold` are fields, so a change replans the row. */
 function sameRow(left: TranscriptRow | undefined, right: TranscriptRow): left is TranscriptRow {
   if (!left || left.type !== right.type || left.key !== right.key) return false;
@@ -199,8 +244,9 @@ export function openingNativeMetrics(item: TimelineItem, metricsByRun: ReadonlyM
  * transports without a phase retain the positional rule within each user-input segment.
  */
 export function transcriptTurns(timeline: TimelineItem[], running: boolean, metricsByRun: Map<string, RunMetrics> | undefined, previous?: readonly TranscriptTurn[], activeTurnId?: string, turnStatusByTurn?: ReadonlyMap<string, TurnOutlineV3['status']>): TranscriptTurn[] {
-  timeline = withoutLinkedActivities(timeline);
-  const { turnKeys, activeTurns, lastIndexByTurn } = analyzeTimelineTurns(timeline, running, activeTurnId);
+  const { items: filteredTimeline, analysis } = analyzeTranscriptTimeline(timeline, running, activeTurnId);
+  timeline = filteredTimeline;
+  const { turnKeys, activeTurns, lastIndexByTurn } = analysis;
   const finalAnswerIndexByTurn = new Map<string, number>();
   const failureIndexesByTurn = new Map<string, number[]>();
   const interruptedTurns = new Set<string>();

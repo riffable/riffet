@@ -9,9 +9,8 @@ import { sameMap, sameSet, useStable } from './stable';
 import type { SubagentBrief } from './SessionWorkActions';
 import { toolView } from './toolView';
 import { isRecord, str } from '@/lib/utils';
-import { withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
-import { activeTurnEnd, activeTurnState, analyzeTimelineTurns, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
-import { openingNativeMetrics } from './transcriptRows';
+import { activeTurnEnd, activeTurnState, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
+import { analyzeTranscriptTimeline, openingNativeMetrics } from './transcriptRows';
 import type { useSessionSync } from './useSessionSync';
 
 const noKeys: ReadonlySet<string> = new Set();
@@ -186,8 +185,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const activeTurnId = native.status.activeTurnId;
   const active = useMemo<{ state: ActiveTurnState; key?: string; openings: readonly TimelineItem[] }>(() => {
     if (!showWorking || sendingTurn) return { state: { inTimeline: false, startedAt: undefined }, openings: noItems };
-    const items = withoutLinkedActivities(visibleTimeline);
-    const analysis = analyzeTimelineTurns(items, working, activeTurnId);
+    const { items, analysis } = analyzeTranscriptTimeline(visibleTimeline, working, activeTurnId);
     const { key } = activeTurnEnd(items, analysis);
     const openings = key ? items.filter((item, index) => analysis.turnKeys[index] === key && (item.kind === 'user' || item.kind === 'task_notification')) : noItems;
     return { state: activeTurnState(items, analysis, activeSince), ...(key ? { key } : {}), openings };
