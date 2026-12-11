@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Improved TUI status detection and draft safety across Cursor, Grok, and Antigravity: Grok no longer mistakes transcript text for a busy status bar, Antigravity no longer clears an unrelated draft you typed in the terminal during a first-turn stop, and Cursor stops re-parsing the same terminal frame multiple times per poll.
 - Checking which CLI process owns a terminal pane now takes a single process snapshot and one batched working-directory lookup on macOS, cutting send-time inspection stalls under load.
 - Antigravity conversations on machines with a symlinked `$HOME` or state directory no longer fail their first message immediately with `AGY_NOT_RUNNING`, and verified API-key profiles for Antigravity (including team members) and Claude Code now skip the first-run theme/onboarding wizard automatically while unskippable setup screens consistently hold the queue.
 - Cursor conversations whose project or team-member directory sits under a symlinked path (such as a symlinked `$HOME`) now load and stream their conversation timeline instead of staying blank while the terminal runs.

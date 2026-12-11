@@ -66,7 +66,9 @@ async function wipeOwnedPaste(
   let surface = await read();
   if (grokComposerEmpty(surface)) return true;
   if (!grokDraftOwnedPrefix(surface, expectedText)) return false;
+  let stalled = 0;
   for (let round = 0; round < MAX_WIPE_ROUNDS; round++) {
+    const before = surface.reading.draftText;
     for (const key of ['C-u', 'C-k', 'BSpace']) {
       if (grokComposerEmpty(surface)) return true;
       if (!grokDraftOwnedPrefix(surface, expectedText)) return false;
@@ -74,6 +76,8 @@ async function wipeOwnedPaste(
       await new Promise<void>(resolve => setTimeout(resolve, 40));
       surface = await read();
     }
+    if (surface.reading.draftText !== before) stalled = 0;
+    else if (++stalled >= 2) break;
   }
   return grokComposerEmpty(surface);
 }

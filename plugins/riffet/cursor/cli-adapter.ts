@@ -252,8 +252,12 @@ export function cursorComposerHoldsChunks(screen: string | readonly string[], ch
 /** Verify the full visible paste or every physical row of a six-row composer scrolled to its end. */
 export function cursorComposerHoldsPrompt(screen: string | readonly string[], text: string): boolean {
   const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
-  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!) || composerWriteBroken(bar, text)) return false;
-  return composerMatchesChunks(bar, splitCursorPasteChunks(text));
+  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!)) return false;
+  const chunks = splitCursorPasteChunks(text);
+  // For multi-chunk pastes, composerWriteBroken returns false whenever composerMatchesChunks matches;
+  // only single-chunk pastes have additional broken-write checks beyond composerMatchesChunks.
+  if (chunks.length === 1 && composerWriteBroken(bar, text, chunks)) return false;
+  return composerMatchesChunks(bar, chunks);
 }
 
 /**
@@ -274,10 +278,9 @@ export function cursorComposerWriteBroken(screen: string | readonly string[], te
 /** cursor-agent's fold threshold, after it widens tabs to two spaces. */
 const CURSOR_PASTE_FOLD_CHARS = 800;
 
-function composerWriteBroken(barLines: readonly string[], text: string): boolean {
+function composerWriteBroken(barLines: readonly string[], text: string, chunks = splitCursorPasteChunks(text)): boolean {
   const bar = barLines.join('\n');
   if (CURSOR_PROMPT_EMPTY_LINE.test(barLines[0]!)) return false;
-  const chunks = splitCursorPasteChunks(text);
   if (chunks.length > 1) {
     if (composerMatchesChunks(barLines, chunks)) return false;
     if ([...bar.matchAll(CURSOR_PASTED_TEXT_CHIP_GLOBAL)].length > 0) return true;

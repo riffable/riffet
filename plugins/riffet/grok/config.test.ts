@@ -100,6 +100,24 @@ describe('grok screen', () => {
     const retrying = inspectGrokSurface(surfaceFrameFromString(`  Connection failed | Retrying (attempt 3)\n${idle}`, { styleAvailable: false }));
     expect(retrying.retrying).toBe(true);
     expect(retrying.state.busy).toBe(true);
+    // Transcript prose above the status band must not falsely mark an idle screen busy, queued, or retrying.
+    const prose = [
+      '  Assistant mentioned Ctrl+c:cancel and spinner [stop]',
+      '  Connection failed | Retrying (attempt 1)',
+      '  ▾ Queued 1',
+      '  spacer 1',
+      '  spacer 2',
+      '  spacer 3',
+      '  spacer 4',
+      idle,
+    ].join('\n');
+    expect(inspectGrokSurface(surfaceFrameFromString(prose, { styleAvailable: false }))).toMatchObject({
+      retrying: false,
+      state: { ready: true, busy: false, queued: false },
+    });
+    // Without a composer (booting/retrying), tail status/retry banners still report busy.
+    const bootingRetry = inspectGrokSurface(surfaceFrameFromString('  Connection failed | Retrying (attempt 2)', { styleAvailable: false }));
+    expect(bootingRetry).toMatchObject({ retrying: true, state: { ready: false, busy: true } });
     const kbChip = await readFile(new URL('./fixtures/screens/2.0.15/pasted-32kb.txt', import.meta.url), 'utf8');
     const kbSurface = inspectGrokSurface(surfaceFrameFromString(kbChip, { styleAvailable: false }));
     expect(grokPasteMatches(kbSurface, 'x'.repeat(32_399))).toBe(true);

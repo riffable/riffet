@@ -44,11 +44,21 @@ async function startPluginServers(runtime: Runtime, control: Control): Promise<v
   const read = async () => (await capture()).reading;
   const composerSlash = async () => {
     const { frame: current, reading } = await capture();
-    if (!current || current.paneInMode || current.paneDead || current.truncated || !reading.zones.composer) return false;
-    const { input } = reading.zones.composer;
+    if (!current || current.paneInMode || current.paneDead || current.truncated || current.grid.truncated || !reading.zones.composer) return false;
+    if (reading.draftText !== undefined) return reading.draftText.trim() === '/mcp';
+    // When agy renders its slash-command dropdown below the composer, locateOverlay masks draftText
+    // while keeping zones.composer; read the composer cells by column instead of UTF-16 slicing.
+    const { input, continuationLeft } = reading.zones.composer;
     const lines: string[] = [];
     for (let y = input.top; y < input.bottom; y++) {
-      lines.push((current.grid.rowText(y) ?? '').slice(y === input.top ? input.left : reading.zones.composer.continuationLeft ?? input.left, input.right));
+      let line = '';
+      const left = y === input.top ? input.left : continuationLeft ?? input.left;
+      for (let x = left; x < input.right; x++) {
+        const cell = current.grid.cell(x, y);
+        if (!cell || (x === left && cell.continuation) || (x === input.right - 1 && cell.width === 2)) return false;
+        if (!cell.continuation) line += cell.char;
+      }
+      lines.push(line.trimEnd());
     }
     return lines.join('\n').trim() === '/mcp';
   };

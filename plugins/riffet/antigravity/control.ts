@@ -1,8 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { SERVER_BUDGET } from '@riffet/contracts';
-import { waitFor } from '@riffet/plugin-api/kit';
+import { waitFor, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { AgentContext, AgentHost, AgentInterruptOutcome, AgentStopOptions } from '@riffet/plugin-api/experimental/agent';
-import { editableComposer, escapeClosesOverlay, readyComposer, wipeComposer } from './composer.js';
+import { composerHolds, editableComposer, escapeClosesOverlay, imageOnlyDraft, readyComposer, wipeComposer } from './composer.js';
 import { required } from './lifecycle.js';
 import { changed, foregroundIdle, latestTurn, loadContext, nativeStatus, verifyOwnership, type Hub, type Runtime } from './runtime.js';
 import { refresh } from './poll.js';
@@ -25,6 +25,49 @@ export async function runtimeAction(
     }
     await interrupt(hub, host, context);
   });
+}
+
+const compact = (value: string) => value.replace(/\s/g, '');
+
+function boundaryMatchesLaunch(boundary: string | undefined, launchNonce: string): boolean {
+  if (!boundary) return false;
+  try {
+    const parsed = JSON.parse(boundary) as { version?: unknown; nonce?: unknown };
+    return parsed?.version === 1 && (typeof parsed.nonce !== 'string' || parsed.nonce === launchNonce);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Only erase a residual draft that belongs to an unbound first-turn run of this launch
+ * (full prompt, paste chip, scrolled tail, partial paste prefix, or shortened wipe remainder).
+ */
+function eraseOwnedFirstTurnDraft(
+  ownedTexts: readonly string[],
+  allowImageOnly: boolean,
+  getFrame: () => TerminalSurfaceFrame | undefined,
+): (reading: SurfaceReading) => boolean {
+  const compactOwned = ownedTexts.map(compact).filter(Boolean);
+  let previous: string | undefined;
+  return reading => {
+    if (!editableComposer(reading) || !reading.draftText) return false;
+    const draft = reading.draftText;
+    const current = compact(draft);
+    if (!current) return false;
+    const frame = getFrame();
+    const matchesOwned = () =>
+      (allowImageOnly && imageOnlyDraft(reading))
+      || ownedTexts.some(expected => composerHolds(draft, expected, false, { frame, reading }))
+      || compactOwned.some(expected => expected.startsWith(current));
+    if (previous === undefined) {
+      if (!matchesOwned()) return false;
+    } else if (!previous.includes(current) && !matchesOwned()) {
+      return false;
+    }
+    previous = current;
+    return true;
+  };
 }
 
 function alreadyEnded(nativeSessionId?: string, turn?: ReturnType<typeof latestTurn>): AgentInterruptOutcome {
@@ -91,7 +134,8 @@ export async function interrupt(
   let id = host.view.session(sessionId)?.nativeSessionId;
   if (!id) {
     const pending = await host.runs.find(sessionId, { unfinished: true });
-    if (!pending.some(run => run.nativeInputBoundary && !run.queueReleasedAt)) return confirm(alreadyEnded());
+    const unboundRuns = pending.filter(run => run.nativeInputBoundary && !run.queueReleasedAt);
+    if (!unboundRuns.length) return confirm(alreadyEnded());
     id = await waitFor(async () => {
       await refresh(hub, runtime);
       return host.view.session(sessionId)?.nativeSessionId;
@@ -107,7 +151,17 @@ export async function interrupt(
         if (frame && !status?.conversation_id && foregroundIdle(runtime, status) && !runtime.snapshot) {
           if (readyComposer(reading)) return confirm(alreadyEnded());
           if (editableComposer(reading)) {
-            const read = async () => (await runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame })).reading;
+            const ownedRuns = unboundRuns.filter(run => boundaryMatchesLaunch(run.nativeInputBoundary, runtime.launch.nonce));
+            const ownedTexts = ownedRuns
+              .map(run => run.renderedText ?? run.inputText)
+              .filter((text): text is string => Boolean(text?.trim()));
+            const allowImageOnly = ownedRuns.some(run => run.renderedText === '');
+            let latestFrame: TerminalSurfaceFrame | undefined = frame;
+            const read = async () => {
+              const current = await runtime.surface.read({ control, expectedEpoch: frame.epoch, expectedPane: frame });
+              latestFrame = current.frame;
+              return current.reading;
+            };
             const wiped = await wipeComposer(control, read, async () => {
               const current = await nativeStatus(runtime).catch(() => undefined);
               return Boolean(
@@ -117,7 +171,7 @@ export async function interrupt(
                 !foregroundIdle(runtime, current) ||
                 runtime.snapshot,
               );
-            });
+            }, eraseOwnedFirstTurnDraft(ownedTexts, allowImageOnly, () => latestFrame));
             if (wiped.cleared) return confirm({ kind: 'input_retracted' });
           }
         }

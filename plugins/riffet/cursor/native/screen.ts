@@ -187,7 +187,22 @@ function commandMenu(tail: readonly string[]): number {
   return draft && item && `/${item[1]}`.startsWith(draft[1]!) ? selected : -1;
 }
 
-function layout(grid: CellGrid) {
+interface CursorLayout {
+  readonly tail: readonly PaneRow[];
+  readonly lines: readonly string[];
+  readonly status: number;
+  readonly afterComposer: number;
+  readonly prompt: PaneRow | undefined;
+  readonly exitArmed: boolean;
+  readonly subview: ScreenState['subview'];
+  readonly selectedCommand: string | undefined;
+}
+
+const layoutCache = new WeakMap<CellGrid, CursorLayout>();
+
+function layout(grid: CellGrid): CursorLayout {
+  const cached = layoutCache.get(grid);
+  if (cached) return cached;
   const tail = tailRows(grid);
   const lines = tail.map(row => row.text);
   const status = statusLine(lines);
@@ -199,7 +214,9 @@ function layout(grid: CellGrid) {
   const prompt = bar < 0 ? undefined : tail[floor + bar];
   const subview = status < 0 && !exitArmed ? parseSubview(lines) : undefined;
   const selectedCommand = menu >= 0 ? SELECTED_COMMAND_ROW.exec(lines[menu]!)?.[1] : undefined;
-  return { tail, lines, status, afterComposer, prompt, exitArmed, subview, selectedCommand };
+  const result: CursorLayout = { tail, lines, status, afterComposer, prompt, exitArmed, subview, selectedCommand };
+  layoutCache.set(grid, result);
+  return result;
 }
 
 function hintOffset(text: string): number | undefined {
@@ -329,7 +346,7 @@ let legacyFrameId = 0;
 
 function legacyFrame(text: string, binding?: Binding): TerminalSurfaceFrame {
   return surfaceFrameFromString(text, {
-    styleAvailable: text.includes('\x1b['),
+    styleAvailable: /\x1b\[[0-9;:]*m/.test(text),
     terminalId: binding?.id, epoch: binding?.epoch, capturedAt: Date.now(), frameId: ++legacyFrameId,
   });
 }
