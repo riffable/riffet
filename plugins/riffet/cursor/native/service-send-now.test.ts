@@ -424,7 +424,7 @@ describe('NativeService.interrupt', () => {
     const outcome = await service.interrupt(session, { clearPrompt: true, onConfirmed });
     expect(outcome).toEqual({ kind: 'input_retracted', nativeSessionId: 'chat-1' });
     expect(onConfirmed).toHaveBeenCalledExactlyOnceWith(outcome);
-    expect(cli.keys).toEqual(['C-u', 'C-k']);
+    expect(cli.keys).toEqual(['C-u']);
   });
 
   it('reports a confirmed interrupt before a prompt cleanup failure', async () => {
@@ -467,6 +467,15 @@ describe('NativeService.interrupt', () => {
   it('does not erase a successor draft when the target changes between cleanup keys', async () => {
     const cli = new FakeCursorCli();
     cli.bar = 'old pending input';
+    const origPress = cli.press.bind(cli);
+    cli.press = (key: string) => {
+      if (key === 'C-u') {
+        cli.keys.push(key);
+        cli.bar = 'pending input';
+        return;
+      }
+      origPress(key);
+    };
     const { service, session } = harness(cli);
     await expect(service.interrupt(session, { clearPrompt: true, beforeWrite: () => {
       if (cli.keys.includes('C-u')) {

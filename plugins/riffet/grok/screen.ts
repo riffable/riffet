@@ -136,6 +136,37 @@ function locateStatus(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | 
   return undefined;
 }
 
+function rowLines(grid: CellGrid, top: number, bottom: number): string[] {
+  const lines: string[] = [];
+  for (let y = Math.max(0, top); y < Math.min(grid.rows, bottom); y++) {
+    lines.push(grid.rowText(y) ?? '');
+  }
+  return lines;
+}
+
+function tailNonEmptyLines(grid: CellGrid, count = 6): string[] {
+  const lines: string[] = [];
+  for (let y = grid.rows - 1; y >= 0 && lines.length < count; y--) {
+    const text = grid.rowText(y) ?? '';
+    if (text.trim()) lines.push(text);
+  }
+  return lines;
+}
+
+function zoneBusySignals(grid: CellGrid, zones: Pick<SurfaceReading['zones'], 'composer' | 'footer'>) {
+  const { composer, footer } = zones;
+  const statusLines = composer ? rowLines(grid, composer.top - 4, composer.top) : tailNonEmptyLines(grid);
+  const footerLines = composer
+    ? (footer ? rowLines(grid, footer.top, footer.bottom) : [])
+    : statusLines;
+  return {
+    busyFooter: footerLines.some(line => BUSY_FOOTER.test(line)),
+    busyStatus: statusLines.some(line => BUSY_STATUS.test(line)),
+    queued: statusLines.some(line => QUEUED.test(line)),
+    retrying: statusLines.some(line => RETRYING.test(line)),
+  };
+}
+
 export const GROK_SURFACE_PROFILE: TuiSurfaceProfile = {
   supportedBuffers: ['normal', 'alternate'],
   locateComposer,
@@ -143,17 +174,8 @@ export const GROK_SURFACE_PROFILE: TuiSurfaceProfile = {
   locateOverlay,
   foreground(grid, { composer, footer }) {
     if (!composer) return 'unknown';
-    if (footer) {
-      for (let y = footer.top; y < footer.bottom; y++) {
-        if (BUSY_FOOTER.test(grid.rowText(y) ?? '')) return 'busy';
-      }
-    }
-    const start = Math.max(0, composer.top - 4);
-    for (let y = start; y < composer.top; y++) {
-      const line = grid.rowText(y) ?? '';
-      if (BUSY_STATUS.test(line) || QUEUED.test(line) || RETRYING.test(line)) return 'busy';
-    }
-    return 'ready';
+    const { busyFooter, busyStatus, queued, retrying } = zoneBusySignals(grid, { composer, footer });
+    return busyFooter || busyStatus || queued || retrying ? 'busy' : 'ready';
   },
   background: (_grid, { composer }) => (composer ? 'none' : 'unknown'),
   allowSoftwareCursor: true,
@@ -242,9 +264,12 @@ export function inspectGrokSurface(
   const lines = plain.split('\n');
   const approval = lines.some(line => APPROVAL.test(line));
   const trust = lines.some(line => line.includes(TRUST));
-  const queued = lines.some(line => QUEUED.test(line));
-  const retrying = lines.some(line => RETRYING.test(line));
-  const busy = reading.foreground === 'busy' || lines.some(line => BUSY_FOOTER.test(line) || BUSY_STATUS.test(line) || RETRYING.test(line));
+  const unusable = frame.paneDead || frame.paneInMode || frame.truncated || frame.grid.truncated;
+  const signals = unusable
+    ? { busyFooter: false, busyStatus: false, queued: false, retrying: false }
+    : zoneBusySignals(frame.grid, reading.zones);
+  const { queued, retrying } = signals;
+  const busy = reading.foreground === 'busy' || signals.busyFooter || signals.busyStatus || signals.retrying;
   const hasComposer = reading.zones.composer !== undefined;
   const ready = hasComposer && reading.keyboard === 'main_composer';
   const draft = hasComposer

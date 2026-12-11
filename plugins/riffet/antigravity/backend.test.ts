@@ -1214,9 +1214,10 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
     commandId: 'cmd-turn1',
     state: 'interrupted',
     delivery: 'uncertain',
+    renderedText: 'leftover draft',
     nativeInputBoundary: JSON.stringify({ version: 1, root: f.geminiDir, nonce: f.runtime.launch.nonce, users: [] }),
   });
-  let screen = '────────\n> leftover draft\n────────';
+  let screen = '────────\n> unrelated human draft\n────────';
   const pressedKeys: string[][] = [];
   vi.mocked(f.host.terminals.interact).mockImplementation(async (_id, body) =>
     body({
@@ -1229,7 +1230,14 @@ it('settles Turn-1 interrupt cleanly when exited or when no conversation bound w
     } as any),
   );
 
+  // Unrelated human draft must never be wiped.
   onConfirmed.mockClear();
+  await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).rejects.toMatchObject({ code: 'NATIVE_INTERRUPT_UNCONFIRMED' });
+  expect(onConfirmed).not.toHaveBeenCalled();
+  expect(pressedKeys).toEqual([]);
+
+  // Residual draft owned by the unbound first-turn run is wiped cleanly without Ctrl-C.
+  screen = '────────\n> leftover draft\n────────';
   await expect(runFake(f.backend.interrupt(f.host, f.context, { onConfirmed }))).resolves.toEqual({ kind: 'input_retracted' });
   expect(onConfirmed).toHaveBeenCalledExactlyOnceWith({ kind: 'input_retracted' });
   expect(pressedKeys.flat()).not.toContain('C-c');

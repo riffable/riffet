@@ -99,15 +99,15 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   // A request can paint its error and restore the prompt before the store publishes the new root.
   // The exact restored input identifies the error even if its text is the same as on the last turn.
   const submitted = turnRun?.renderedText;
-  const restored = cliError && frame && submitted && watch.chat === chat ? inspectCursorSurface(frame) : undefined;
   const leasedInput = watch.submittedInput;
   const ownsLease = !!leasedInput && leasedInput.runId === turnRun?.id && leasedInput.terminalId === info.id
     && leasedInput.epoch === info.epoch && leasedInput.nativeSessionId === nativeSessionId && !info.ownerId && !session.terminalHold;
-  const restoredInput = frame && watch.chat === chat ? inspectCursorSurface(frame) : undefined;
-  const brokenRestored = context.turns.restoredBeforeOutput(watch, session, info, restoredInput, liveStep);
+  const sameChatSurface = watch.chat === chat ? surface : undefined;
+  const brokenRestored = context.turns.restoredBeforeOutput(watch, session, info, sameChatSurface, liveStep);
   const failure = brokenRestored ? 'Cursor sent the request, but its stream disconnected before producing any output; the message was not executed.'
     + (cliError ? ' ' + cliError : '') : undefined;
-  const ownedError = failure ?? (restored && submitted && restoredDraftMatches(restored, ownsLease ? leasedInput!.text : submitted, ownsLease) ? cliError : undefined);
+  const ownedError = failure ?? (cliError && sameChatSurface && submitted
+    && restoredDraftMatches(sameChatSurface, ownsLease ? leasedInput!.text : submitted, ownsLease) ? cliError : undefined);
   const effectiveParsedPhase = ownedError ? 'idle'
     : configBoot && booting && parsed.phase === 'busy' ? 'attention' : parsed.phase;
   if (effectiveParsedPhase === 'busy' || subview?.working) watch.paneBusyAt = Date.now();

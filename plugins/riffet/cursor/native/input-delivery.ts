@@ -267,10 +267,10 @@ export async function clearComposerInput(control: AgentTerminalControl, read: Re
   await control.keys(['C-u']);
   const afterCu = await waitForClearStep(read, initial, CURSOR_CLEAR_WAIT_MS);
   if (afterCu?.state.phase !== 'idle' || afterCu.controls.followUps) throw notIdle();
+  if (cursorComposerEmpty(afterCu)) return true;
   await beforeWrite?.();
   await control.keys(['C-k']);
-  const ckTimeout = cursorComposerEmpty(afterCu) ? CURSOR_SUBMIT_POLL_MS
-    : afterCu.reading.draftText !== initial.reading.draftText ? CURSOR_CLEAR_WAIT_MS : CURSOR_CLEAR_SETTLE_MS;
+  const ckTimeout = afterCu.reading.draftText !== initial.reading.draftText ? CURSOR_CLEAR_WAIT_MS : CURSOR_CLEAR_SETTLE_MS;
   const after = await waitForClearStep(read, afterCu, ckTimeout);
   if (after?.state.phase !== 'idle' || after.controls.followUps) throw notIdle();
   return cursorComposerEmpty(after);
