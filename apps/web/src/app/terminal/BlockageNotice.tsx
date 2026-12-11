@@ -104,6 +104,7 @@ function useBlockageLabel(blockage: SessionBlockage): string {
     case 'release_input':
       if (blockage.reason === SESSION_BLOCKAGE_REASON.stopHeldByTerminal) return t`退出终端任务后可继续`;
       if (blockage.reason === SESSION_BLOCKAGE_REASON.stopReleaseUnconfirmed) return t`无法确认上条消息已停止`;
+      if (blockage.context?.cause === 'composer_draft') return t`终端输入框仍有未发送内容`;
       return t`等待上条消息结束`;
     case 'send':
     case 'reconfigure':

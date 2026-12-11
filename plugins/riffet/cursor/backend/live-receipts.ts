@@ -1,72 +1,98 @@
 import { samePromptText } from '@contracts';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
-import { cursorPromptAlias, type CursorLive, type CursorLiveStep } from '../native/live.js';
+import { cursorPromptAlias, type CursorLive } from '../native/live.js';
 import { withoutStandingMemberContext } from './standing.js';
 
-/** How long a sent prompt waits for its CLI to take it; a CLI without the live tap never reports one. */
-const WAIT_MS = 10 * 60_000;
-/** Recovered sends whose exact pre-write timestamp was lost tolerate slight clock skew. */
+/** Legacy recovered sends lacking `dispatchAt` tolerate slight clock skew against `inputSentAt`. */
 const RECOVERED_SKEW_MS = 2000;
 const LIMIT = 64;
-
-/** `waitFrom`: when the wait began, if later than the send (a run looked for again at a relaunch or a takeover). */
-interface Expected { host: AgentHost; sessionId: string; chatId: string; runId: string; commandId: string; text: string; sentAt: number; waitFrom?: number }
 
 /**
  * A Cursor run is received once its CLI sends the prompt to the agent server, which the live tap sees
  * long before the store records it (a text-only answer: at its end). That is the run's receipt, under
  * the request id the turn is filed under and the alias its prompt row carries (`cursorPromptAlias`).
+ *
+ * Matching is stateless and durable-store-driven: every live-tap update, transcript read, and
+ * recovery check reconciles the current live step against all unfinished, unbound non-steer runs of
+ * the conversation, with no in-memory registration list, stage whitelist, or expiry window.
  */
 export class CursorLiveReceipts {
-  private readonly expected = new Map<string, Expected>();
-  /** Request ids already given to a run: one CLI run answers one send. */
+  /** Request ids already given to a run in this process: one CLI run answers one send. */
   private readonly taken = new Set<string>();
+  /** Per-chat serialization so concurrent watch/reconcile calls never double-claim one live turn. */
+  private readonly pending = new Map<string, Promise<void>>();
   private stop: (() => void) | undefined;
 
   constructor(private readonly live: Pick<CursorLive, 'read' | 'watch'>, private readonly onReceipt?: (sessionId: string) => void) {}
 
-  expect(entry: Expected): Promise<void> {
-    this.expected.delete(entry.runId);
-    this.expected.set(entry.runId, entry);
-    while (this.expected.size > LIMIT) this.expected.delete(this.expected.keys().next().value!);
-    this.stop ??= this.live.watch(chatId => { void this.check(chatId).catch(() => undefined); });
-    return this.check(entry.chatId);
+  /** Watches live-tap writes for every active Cursor conversation resolved by `chatId`. */
+  watch(resolve: (chatId: string) => { host: AgentHost; sessionId: string } | undefined): void {
+    if (this.stop) return;
+    this.stop = this.live.watch(chatId => {
+      const target = resolve(chatId);
+      if (target) void this.reconcile(target.host, target.sessionId, chatId).catch(() => undefined);
+    });
   }
 
-  private async check(chatId: string): Promise<void> {
-    const now = Date.now();
-    let step: CursorLiveStep | null | undefined;
-    for (const [runId, entry] of [...this.expected]) {
-      if (now - (entry.waitFrom ?? entry.sentAt) > WAIT_MS) { this.expected.delete(runId); continue; }
-      if (entry.chatId !== chatId) continue;
-      step ??= this.live.read(chatId) ?? null;
-      const started = step ? Date.parse(step.at) : Number.NaN;
-      const earliest = entry.waitFrom === undefined ? entry.sentAt : entry.sentAt - RECOVERED_SKEW_MS;
-      if (!step?.prompt || this.taken.has(step.turn) || !Number.isFinite(started) || started < earliest
-        || !samePromptText(withoutStandingMemberContext(entry.text), withoutStandingMemberContext(step.prompt))) continue;
-      const [run] = await entry.host.runs?.find?.(entry.sessionId, { commandId: entry.commandId }).catch(() => []) ?? [];
-      if (this.expected.get(runId) !== entry || this.taken.has(step.turn)) continue;
-      if (run && run.id === runId && run.queueReleasedAt !== undefined) {
-        const releasedAt = Date.parse(run.queueReleasedAt);
-        if (!(started < releasedAt)) {
-          this.expected.delete(runId);
-          continue;
-        }
-      }
-      this.expected.delete(runId);
-      this.taken.add(step.turn);
-      while (this.taken.size > LIMIT) this.taken.delete(this.taken.values().next().value!);
-      entry.host.emitEvent(entry.sessionId, {
-        type: 'native_input_receipt', nativeId: cursorPromptAlias(step.turn), runId, nativeTurnId: step.turn, createdAt: step.at,
-        data: { commandId: entry.commandId, content: { type: 'text', text: entry.text } },
-      });
-      this.onReceipt?.(entry.sessionId);
+  /** Reconciles the current live step of `chatId` against `sessionId`'s unfinished runs. */
+  reconcile(host: AgentHost, sessionId: string, chatId: string): Promise<void> {
+    const previous = this.pending.get(chatId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined)
+      .then(() => this.match(host, sessionId, chatId))
+      .finally(() => { if (this.pending.get(chatId) === next) this.pending.delete(chatId); });
+    this.pending.set(chatId, next);
+    return next;
+  }
+
+  private async match(host: AgentHost, sessionId: string, chatId: string): Promise<void> {
+    const step = this.live.read(chatId);
+    if (!step?.prompt || this.taken.has(step.turn)) return;
+    const started = Date.parse(step.at);
+    if (!Number.isFinite(started)) return;
+    const runs = await host.runs?.find?.(sessionId, { unfinished: true }).catch(() => []) ?? [];
+    if (this.taken.has(step.turn)) return;
+    const alias = cursorPromptAlias(step.turn);
+    if (runs.some(run => run.nativeTurnId === step.turn || run.nativeMessageId === alias || run.previousTurnIds?.includes(step.turn))) {
+      this.rememberTaken(step.turn);
+      return;
     }
-    if (!this.expected.size) this.close();
+    const livePrompt = withoutStandingMemberContext(step.prompt);
+    const eligible = runs.filter(run => {
+      if (run.intent === 'steer' || run.nativeMessageId) return false;
+      if (run.delivery !== 'dispatching' && run.delivery !== 'input_sent' && run.delivery !== 'uncertain') return false;
+      if (run.nativeSessionId && run.nativeSessionId !== chatId) return false;
+      const earliest = run.dispatchAt !== undefined
+        ? run.dispatchAt
+        : run.inputSentAt !== undefined ? run.inputSentAt - RECOVERED_SKEW_MS : undefined;
+      if (earliest === undefined || started < earliest) return false;
+      if (run.queueReleasedAt !== undefined) {
+        const releasedAt = Date.parse(run.queueReleasedAt);
+        if (!(started < releasedAt)) return false;
+      }
+      const text = run.renderedText ?? run.inputText;
+      return Boolean(text && samePromptText(withoutStandingMemberContext(text), livePrompt));
+    });
+    if (!eligible.length) return;
+    // Prefer an active (unreleased) run over a released historical one so a new send is never stolen.
+    const chosen = eligible.find(run => run.queueReleasedAt === undefined) ?? eligible[0]!;
+    const text = chosen.renderedText ?? chosen.inputText ?? step.prompt;
+    this.rememberTaken(step.turn);
+    host.emitEvent(sessionId, {
+      type: 'native_input_receipt', nativeId: alias, runId: chosen.id, nativeTurnId: step.turn, createdAt: step.at,
+      data: { commandId: chosen.commandId, content: { type: 'text', text } },
+    });
+    this.onReceipt?.(sessionId);
+  }
+
+  private rememberTaken(turn: string): void {
+    this.taken.delete(turn);
+    this.taken.add(turn);
+    while (this.taken.size > LIMIT) this.taken.delete(this.taken.values().next().value!);
   }
 
   close(): void {
-    this.expected.clear();
+    this.taken.clear();
+    this.pending.clear();
     this.stop?.();
     this.stop = undefined;
   }

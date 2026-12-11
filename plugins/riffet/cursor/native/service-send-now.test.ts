@@ -339,6 +339,71 @@ describe('NativeService.deliver', () => {
     await expect(open.service.deliver(open.session, 'next msg', () => {})).rejects.toMatchObject({ code: 'CLI_BUSY' });
     expect(openCli.sent).toEqual([]);
   });
+
+  it('does not resend Enter during a cold-resume stall and recovers if an Enter scrolls the draft with trailing newlines', async () => {
+    // 1. Slow CLI consumes Enter after 500 ms (past the 200 ms poll, below the 2 s resend cooldown):
+    // must send only one Enter so two `\r` bytes cannot coalesce into `\r\r` in the PTY buffer.
+    const slowCli = new FakeCursorCli();
+    const slow = harness(slowCli);
+    const origSlowPress = slowCli.press.bind(slowCli);
+    slowCli.press = (key: string) => {
+      if (key === 'Enter') {
+        slowCli.keys.push(key);
+        setTimeout(() => {
+          const text = slowCli.bar;
+          slowCli.bar = '';
+          slowCli.submit(text);
+        }, 500);
+        return;
+      }
+      origSlowPress(key);
+    };
+    await slow.service.deliver(slow.session, 'cold resumed prompt', () => {});
+    expect(slowCli.keys).toEqual(['Enter']);
+    expect(slowCli.sent).toEqual(['cold resumed prompt']);
+
+    // 2. If an earlier Enter appends `\n\n` to a 6-line prompt (scrolling lines 1–2 out of the 6-row
+    // viewport and leaving 4 visible bar rows), submitPaste must keep waiting and resend Enter after
+    // the cooldown instead of misreading the shrunk bar as accepted.
+    const sixLines = ['line 1', 'line 2', 'line 3', 'line 4', '', 'line 6 ending'].join('\n');
+    const scrolledCli = new FakeCursorCli();
+    const scrolled = harness(scrolledCli);
+    let scrolledDraft = false;
+    let transientRedraws = 0;
+    scrolled.host.screen = () => {
+      if (!scrolledDraft) return scrolledCli.screen();
+      if (transientRedraws > 0) { transientRedraws -= 1; return '  redrawing'; }
+      return [
+        '  earlier transcript',
+        '  → line 3',
+        '    line 4',
+        '',
+        '    line 6 ending',
+        '',
+        '',
+        '  Claude Opus 5.5 300K High · 7.4%       Run Everything',
+        '  /srv/home/alice/project · main',
+      ].join('\n');
+    };
+    const origScrolledPress = scrolledCli.press.bind(scrolledCli);
+    scrolledCli.press = (key: string) => {
+      if (key === 'Enter' && !scrolledDraft) {
+        scrolledCli.keys.push(key);
+        scrolledDraft = true;
+        transientRedraws = 1;
+        return;
+      }
+      if (key === 'Enter' && scrolledDraft) {
+        scrolledDraft = false;
+        origScrolledPress(key);
+        return;
+      }
+      origScrolledPress(key);
+    };
+    await scrolled.service.deliver(scrolled.session, sixLines, () => {});
+    expect(scrolledCli.keys).toEqual(['Enter', 'Enter']);
+    expect(scrolledCli.sent).toEqual([sixLines]);
+  }, 15_000);
 });
 
 describe('CursorBackend.dispatchHold', () => {

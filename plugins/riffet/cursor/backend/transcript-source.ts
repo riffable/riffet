@@ -73,6 +73,8 @@ export interface CursorTranscriptOptions {
   terminalSteers?(): Promise<AgentRunRef[]>;
   /** The step each chat's CLI is streaming, ahead of its checkpoint in the store. */
   live?: Pick<CursorLive, 'read' | 'watch'>;
+  /** Reconciles any unbound run against the live step before the serving lane drafts it onto the timeline. */
+  onLiveRead?(chatId: string): Promise<void>;
   limits?: Partial<CursorTranscriptLimits>;
 }
 
@@ -682,6 +684,9 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
 
   /** Reads `view` into `w` from its cursor on, then the subagents it follows; true once nothing readable is left. */
   private async read(w: AgentLaneWriter, view: ChatView, options: ReadOptions, end?: TurnEnd): Promise<boolean> {
+    if (options.depth === 0 && options.serving) {
+      await this.options.onLiveRead?.(view.chatId);
+    }
     if (!view.meta()) return !end;
     const saved = w.cursor === null ? undefined : parseState(w.cursor);
     if (w.cursor !== null && !saved) {

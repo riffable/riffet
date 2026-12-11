@@ -154,9 +154,11 @@ function canPrecedingWhitespaceMakeBlankRows(expected: string, offset: number, c
   return blankNewlines + (hasSpace ? 1 : 0) >= count;
 }
 
-function matchesScrolledTail(bar: readonly string[], visible: readonly string[], expected: string): boolean {
-  if (bar.length !== 6) return false;
+function matchesScrolledTail(bar: readonly string[], visible: readonly string[], expected: string, allowShort = false): boolean {
+  if (!allowShort ? bar.length !== 6 : bar.length < 1 || bar.length >= 6) return false;
+  if (allowShort && !visible.some(line => line.length > 0)) return false;
   const normalized = expected.split('\n').map(line => line.trimEnd());
+  if (allowShort) while (normalized.length > 0 && !normalized.at(-1)) normalized.pop();
   if (normalized.length > bar.length && normalized.slice(-bar.length).join('\n') === visible.join('\n')) return true;
   const leadingEmpty = visible.findIndex(line => line.length > 0);
   if (leadingEmpty < 0) return false;
@@ -244,6 +246,36 @@ export function cursorComposerHoldsPrompt(screen: string | readonly string[], te
   // only single-chunk pastes have additional broken-write checks beyond composerMatchesChunks.
   if (chunks.length === 1 && composerWriteBroken(bar, text, chunks)) return false;
   return composerMatchesChunks(bar, chunks);
+}
+
+function matchesSubmittedScroll(bar: readonly string[], visible: readonly string[], expected: string): boolean {
+  if (matchesScrolledTail(bar, visible, expected, true)) return true;
+  if (!CURSOR_IMAGE_PLACEHOLDER_PATTERN.test(visible.join('\n'))) return false;
+  const lines = expected.split('\n');
+  if (!lines.some(line => ATTACHMENT_PATH_LINE.test(line))) return false;
+  const textOnly = lines.filter(line => !ATTACHMENT_PATH_LINE.test(line)).join('\n');
+  const stripped = visible.map(line => line.replace(/\[Image #\d+\]/g, '').trimEnd());
+  while (stripped.length > 0 && !stripped.at(-1)) stripped.pop();
+  return stripped.length > 0 && matchesScrolledTail(bar.slice(0, stripped.length), stripped, textOnly, true);
+}
+
+/**
+ * After `cursorComposerHoldsPrompt` already verified a paste and Enter was pressed under the
+ * terminal lock, also recognize the same prompt scrolled by trailing newlines (when `cursor-agent`
+ * turns a coalesced or rapid Enter into `\n`, its trailing blank rows are omitted from `barLines`,
+ * shrinking the visible suffix below six rows).
+ */
+export function cursorComposerHoldsSubmittedDraft(screen: string | readonly string[], text: string): boolean {
+  const bar = typeof screen === 'string' ? readLegacyCursorSurface(screen).barLines : screen;
+  if (!bar?.length || !text.trim() || CURSOR_PROMPT_EMPTY_LINE.test(bar[0]!)) return false;
+  if (cursorComposerHoldsPrompt(bar, text)) return true;
+  const chunks = splitCursorPasteChunks(text);
+  const visible = cursorDraftRows(bar);
+  if (!chunks.some(chunk => cursorPasteText(chunk).length > CURSOR_PASTE_FOLD_CHARS)) {
+    return matchesSubmittedScroll(bar, visible, cursorPasteText(chunks.join('')));
+  }
+  const tail = cursorPasteText(chunks.at(-1)!);
+  return tail.length > 0 && tail.length <= CURSOR_PASTE_FOLD_CHARS && matchesSubmittedScroll(bar, visible, tail);
 }
 
 /**

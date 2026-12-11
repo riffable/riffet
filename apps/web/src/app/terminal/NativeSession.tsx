@@ -408,14 +408,18 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     const label = count ? t`继续发送 ${count} 条消息` : t`继续对话`;
     if (await confirmDialog({ title: label, description: t`上一条消息是否已执行仍无法确认`, confirmLabel: label })) await native.continueNativeRun(run);
   }, [native.recoveries, native.continueNativeRun, t]);
-  const checkBlockedRun = useCallback(async (runId: string) => {
-    const run = native.runs.find(candidate => candidate.id === runId);
-    if (!run) return;
+  const checkRunWithFeedback = useCallback(async (run: Run) => {
     const result = await native.checkNativeRun(run);
     if (result && !result.canContinue && holdsUnconfirmed(result.run)) {
-      toast.info(working ? t`上一条消息仍在运行` : t`暂时无法继续，可查看终端或强制结束`);
+      const draftBlocked = blockage?.operation === 'release_input' && blockage.context?.cause === 'composer_draft';
+      toast.info(draftBlocked ? t`终端输入框仍有未发送内容` : working ? t`上一条消息仍在运行` : t`暂时无法继续，可查看终端或强制结束`);
     }
-  }, [native.runs, native.checkNativeRun, working, t]);
+    return result;
+  }, [native.checkNativeRun, blockage, working, t]);
+  const checkBlockedRun = useCallback(async (runId: string) => {
+    const run = native.runs.find(candidate => candidate.id === runId);
+    if (run) await checkRunWithFeedback(run);
+  }, [native.runs, checkRunWithFeedback]);
   const continueBlockedRun = useCallback((runId: string) => {
     const run = native.runs.find(candidate => candidate.id === runId);
     if (run) void confirmContinueNativeRun(run);
@@ -753,7 +757,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           onExpandRow={native.expandRow}
           onOpenTerminal={!blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
           onRetryNativeRun={run => native.retryNativeRun(run, assistantMain ? workbenchAppearanceConnection : undefined)}
-          onCheckNativeRun={backendCapabilities?.supportsRecovery ? native.checkNativeRun : undefined}
+          onCheckNativeRun={backendCapabilities?.supportsRecovery ? checkRunWithFeedback : undefined}
           nativeRecoveries={native.recoveries}
           onContinueNativeRun={confirmContinueNativeRun}
           onCancelNativeRun={native.cancelNativeRun}
