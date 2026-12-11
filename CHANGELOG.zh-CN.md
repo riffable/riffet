@@ -4,6 +4,8 @@
 
 ## 未发布
 
+## 0.14.0 - 2026-12-11
+
 ### 工作台
 
 - 修复 Antigravity、Claude Code 与 Web 的多处终端提示与状态边界问题：Antigravity `1.5.25` 输入框下方出现运行中的 subagent/swarm 栏时不再误报「等待终端操作」；Claude Code 现可正常提交 `!` 开头的本地 bash 命令、忽略输入框上方「Update installed · Restart to apply」更新横幅，并在 `.meta.json` 缺少终态标记时随父车道活动收口子 Agent 车道；单行转录溢出与中性卦符不再导致整屏读屏失效；Web 端「等待终端操作」提示条在点击「打开终端」或非整数缩放下不再残留卡死。

@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-11
+
 ### Workbench
 
 - Fixed terminal attention prompts and subagent/bash edge cases across Antigravity, Claude Code, and Web: Antigravity no longer misreads the `1.5.25` running subagent/swarm tray below the composer as a missing composer and shows "Waiting for terminal action"; Claude Code now submits `!` bash commands, ignores the `Update installed · Restart to apply` banner above the composer, and closes finished/stopped subagent lanes when their `.meta.json` lacks a terminal flag; single-row transcript overflow and neutral trigram/digram glyphs no longer invalidate the entire TUI screen; and Web terminal-action notices no longer stay stuck on screen after clicking "Open terminal" or under fractional display scaling.
