@@ -17,17 +17,16 @@ import type { MuxHost, MuxStatus } from './mux-host.js';
 import { OuterTerminalState } from './protocol-state.js';
 import { QueryStripper } from './query-stripper.js';
 import { assembleSeed, seedCommands, seedLine, SEED_BLOCKS, type Seed } from './seed.js';
+import type { TerminalHost } from './terminal-host.js';
 import {
   appearanceCommands, ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
   closeRuntimeTransport, HISTORY_CAPTURE_BYTES, hostOf, IDLE_DETACH_DEFAULT_MS, isAgentTerminal,
-  isWarmupTerminal, MAX_UNACKED_CHARS, observationFor, OutputTail, parsePaneExitCode,
+  isWarmupTerminal, MAX_UNACKED_CHARS, observationFor, OutputTail, PANE_EXIT_FORMAT, parsePaneExitCode,
   REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS, SEED_RETRY_MAX_MS, SEED_RETRY_MS,
   setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS, STARTUP_SCAN_LINES, terminalName, warmupOf,
   type TerminalBehaviour, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
   type TerminalSubscription, type Viewer,
 } from './shared.js';
-
-const PANE_EXIT_FORMAT = '#{pane_dead};#{pane_dead_status};#{pane_dead_signal}';
 
 function settledPaneTitle(title: string | undefined): string | undefined {
   return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
@@ -65,7 +64,7 @@ export interface TerminalStreamDeps {
   tmux(args: string[]): Promise<string>;
   runTmux(args: string[], timeout?: number, extraEnv?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<string>;
   tmuxProcessEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
-  killSession(id: string): Promise<void>;
+  hostFor(id: string): TerminalHost;
   resizeWindow(id: string, cols: number, rows: number): Promise<void>;
   behaviourFor(kind: TerminalInfo['kind'], sessionId: string | undefined, backendId: NativeBackendId | undefined): TerminalBehaviour | undefined;
   notifySessionInputAvailable(terminal: TerminalInfo): void;
@@ -617,7 +616,7 @@ export class TerminalStream {
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     if (dead !== undefined) { await this.finishExit(id, dead, runtime); return; }
     if (this.deps.runtime.get(id) === runtime) this.deps.runtime.delete(id);
-    const alive = await this.hasSession(id).catch(() => true);
+    const alive = await this.deps.hostFor(id).hasSession(id).catch(() => false);
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     if (alive) {
       const info = this.deps.store.findTerminal(id);
@@ -639,13 +638,8 @@ export class TerminalStream {
   }
 
   /** A retained dead pane is the authority; the outer client's exit status is unrelated. */
-  async paneExitCode(id: string): Promise<number | null | undefined> {
-    const info = this.deps.store.findTerminal(id);
-    if (hostOf(info) === 'mux') {
-      return await this.deps.muxHost?.paneExitCode(id);
-    }
-    const result = await this.deps.tmux(['display-message', '-p', '-t', terminalName(id), PANE_EXIT_FORMAT]);
-    return parsePaneExitCode(result);
+  paneExitCode(id: string): Promise<number | null | undefined> {
+    return this.deps.hostFor(id).paneExitCode(id);
   }
 
   finishExit(id: string, exitCode: number | null | undefined, runtime?: TerminalRuntime): Promise<void> {
@@ -688,7 +682,7 @@ export class TerminalStream {
     const behaviour = source?.behaviour ?? this.deps.behaviourFor(info.kind, info.sessionId, isWarmupTerminal(info) ? warmupOf(info).backendId : undefined);
     let startupError: string | undefined;
     if (behaviour?.startupError && !source?.agentReady) {
-      startupError = await this.detectStartupError(id, behaviour, source, isMux);
+      startupError = await this.detectStartupError(id, behaviour, source);
       if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     }
     const updated = this.deps.store.updateTerminal(id, { state: 'exited', exitCode: exitCode ?? undefined, ownerId: undefined, epoch: info.epoch + 1 });
@@ -703,19 +697,13 @@ export class TerminalStream {
     this.emit(id, { type: 'state', terminal: updated });
     this.emit(id, { type: 'exit', exitCode: exitCode ?? undefined });
     this.clearObservers(id);
-    if (isMux) {
-      await this.deps.muxHost?.ackDestroy(id).catch(() => undefined);
-    } else {
-      await this.deps.killSession(id).catch(() => undefined);
-    }
+    await this.deps.hostFor(id).finalizeDead(id).catch(() => undefined);
   }
 
-  private async detectStartupError(id: string, behaviour: TerminalBehaviour, source?: TerminalRuntime, isMux = false): Promise<string | undefined> {
+  private async detectStartupError(id: string, behaviour: TerminalBehaviour, source?: TerminalRuntime): Promise<string | undefined> {
     // The control stream only carries output emitted after attaching, so check the retained pane
     // for readiness before interpreting stream text as a startup failure.
-    const captured = isMux
-      ? await this.deps.muxHost?.readText(id, 'joined', STARTUP_SCAN_LINES).catch(() => undefined)
-      : await this.deps.tmux(['capture-pane', '-p', '-J', '-S', `-${STARTUP_SCAN_LINES}`, '-t', terminalName(id)]).catch(() => undefined);
+    const captured = await this.deps.hostFor(id).captureText(id, 'joined', { scrollback: STARTUP_SCAN_LINES }).catch(() => undefined);
     const paneText = captured?.trim() ? redactSensitiveText(stripTerminalSequences(captured)) : undefined;
     if (paneText && behaviour.ready?.(paneText)) return undefined;
     const streamText = source?.output.length ? redactSensitiveText(stripTerminalSequences(source.output.text())) : undefined;
@@ -889,16 +877,5 @@ export class TerminalStream {
   private behaviourOf(info: TerminalInfo): { behaviour?: TerminalBehaviour } {
     const behaviour = this.deps.behaviourFor(info.kind, info.sessionId, isWarmupTerminal(info) ? warmupOf(info).backendId : undefined);
     return behaviour ? { behaviour } : {};
-  }
-
-  private async hasSession(id: string): Promise<boolean> {
-    const info = this.deps.store.findTerminal(id);
-    if (hostOf(info) === 'mux') {
-      return Boolean(await this.deps.muxHost?.hasSession(id).catch(() => false));
-    }
-    try {
-      await this.deps.tmux(['has-session', '-t', terminalName(id)]);
-      return true;
-    } catch { return false; }
   }
 }

@@ -368,6 +368,8 @@ export function appearanceCommands(id: string, appearance: TerminalAppearance | 
   return [';', 'set-option', '-p', '-t', `${name}:0.0`, 'window-style', style, ';', 'set-option', '-p', '-t', `${name}:0.0`, 'window-active-style', style, ...envCommand];
 }
 
+export const PANE_EXIT_FORMAT = '#{pane_dead};#{pane_dead_status};#{pane_dead_signal}';
+
 export function parsePaneExitCode(result: string): number | null | undefined {
   const [dead, status, signal] = result.trim().split(';');
   if (dead !== '1') return undefined;

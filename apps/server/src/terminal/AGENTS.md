@@ -10,7 +10,9 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 
 ## 入口
 
-- `service.ts#TerminalService`：所有终端操作；按 `TerminalInfo.host ?? 'tmux'` 路由至 `MuxHost` 或 tmux 路径，Agent CLI、shell 与预热终端共用。
+- `service.ts#TerminalService`：所有终端操作；经 `TerminalHost` 适配器分发至 `MuxTerminalHost` 或 `TmuxTerminalHost`，并经 `TerminalLock` 统一并发互斥与画面代次，Agent CLI、shell 与预热终端共用。
+- `terminal-host.ts#TerminalHost`：`tmux` 与 `riffet-mux` 的统一宿主边界（`TmuxTerminalHost` / `MuxTerminalHost`），封装创建、尺寸、键鼠/粘贴写入、文本捕获、诊断、历史与进程元数据操作。
+- `terminal-lock.ts#TerminalLock`：单终端并发锁与画面写代次管理器，收拢 `interaction` / `external` 互斥锁、等待队列及 `surfaceMutations` 计数，变更完成时自动推进 `surfaceGeneration`。
 - `mux-bin.ts#muxExecutable` / `preferredTerminalHost` / `probeTerminalHostSummary`：`riffet-mux` 二进制解析（经 `apps/server/src/exec.ts` worker 探测版本、源码仓过期检测）、默认宿主选择与启动/诊断摘要。
 - `mux-client.ts#MuxSessionClient` / `mux-host.ts#MuxHost`：每终端单连接二进制帧 RPC 客户端、原生零二次解析 `MuxCellGrid` 与宿主操作实现。
 - `query-stripper.ts#QueryStripper`：仅对未升至 `protocol=5` 的旧客户端在 `stream.ts` 出口剥离白名单终端查询序列，防止与宿主 `OPT_WRITE_PTY` 形成双重应答。
@@ -57,7 +59,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
   退出校验先取 OS 的 PID 不存在证据，再用有界 ps 识别仍存在的僵尸进程。EPERM 保留为存在，查询超时保留为未确认。
 
 - 终端没有出现在工作台列表时，先查 `GET /api/terminals/:id` 的状态。列表只取运行和分离的终端，已退出记录仍可按 id 读取。
-- 终端创建报 `TMUX_COMMAND_FAILED` 或 `TMUX_TOO_OLD`：先看 `service.ts#assertTmuxVersion` 的版本，缺任务目录会先报目录不存在，再看 tmux。
+- 终端创建报 `TMUX_COMMAND_FAILED` 或 `TMUX_TOO_OLD`：先看 `terminal-host.ts#TmuxTerminalHost`（`assertVersion`）的版本校验，缺任务目录会先报目录不存在，再看 tmux。
 - 重连后历史重复或错位：检查 `stream.ts#sendSnapshot` 的 `sequence`、`streamId` 与客户端 ack，再看是否触发了 `MAX_UNACKED_CHARS` 重新种状态。
 - 孤儿 tmux 服务器或残留终端：`orphans.ts#listRiffetTmuxServers`，回收日志 `reaped stray terminal sessions`、`ended unreachable tmux servers`（无 scope，按文本过滤 `riffet logs`）。
 - Codex 终端被报连接冲突：端点验证先看启动记录与 `service.ts#inspectPane` 的共享 `list-panes -a`，进程扫描只是回退；未验证只读为重连，只有证明用了别的 app-server 才是冲突。
