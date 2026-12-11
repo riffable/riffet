@@ -2,7 +2,7 @@
 
 状态：已全部完成（Phase 1–3）。Phase 1 为 `6bc82e9`，Phase 2 为 `f56741c`。本文是 [TURN-LIFECYCLE.md](TURN-LIFECYCLE.md)（T1–T10）与 [DELIVERY.md](DELIVERY.md)（S1–S3）在 Claude Code TUI 驱动上的正式落地规格。
 
-在 Claude Code 的结构化协议（[CLAUDE-STRUCTURED-DRIVER.md](CLAUDE-STRUCTURED-DRIVER.md)）尚不具备完整替代能力前，Riffet 坚持把 TUI 路线做到极致：**拆掉在 CLI 外部靠历史事件累加出来的“影子状态机”，改成按键看当下终端、历史归属查 Journal、Run 结算走具名回执。**
+在 Claude Code 的结构化协议尚不具备完整替代能力前，Riffet 坚持把 TUI 路线做到极致：**拆掉在 CLI 外部靠历史事件累加出来的“影子状态机”，改成按键看当下终端、历史归属查 Journal、Run 结算走具名回执。**
 
 ## 1. 为什么必须重构（2026-12-07 两次线上故障）
 

@@ -13,7 +13,7 @@
 | 进程模型 | **每终端一个独立宿主进程**（`setsid` 脱离，1 terminal = 1 `riffet-mux` + 1 Unix socket） | VT 解析面对不可信的程序输出，单终端隔离保证单次崩溃不连坐同机全部 CLI 与活跃回合；升级零协调（新终端用新二进制，旧终端自然跑到结束）；OS 内核隔离刷屏公平性；内存精确归属每个会话。**P0 门禁**：空宿主私有内存（不含 VT 页）≤ 3 MiB 则拍板，> 8 MiB 则退回每 `stateDir` 多代共存单 daemon；3–8 MiB 看变异语料 fuzz 稳定性。 |
 | 外层实现 | **Rust（单线程 `poll` 循环，不引 `tokio`）+ 静态链接 `libghostty-vt 1.0.x` 稳定 C ABI** | 单终端宿主无共享锁竞争，去掉 `tokio` 可压低固定 RSS、二进制体积和依赖树；`vt-1.0.2` 稳定 C ABI 已覆盖核心能力，仅需 1 个极薄的只读屏幕导出补丁（同步提上游 PR）；进程管理、IPC 与未来 Windows ConPTY 独立于 Ghostty 内部表示。 |
 | VT 内核 | **锁定官方验签 `libghostty-vt` `vt-1.0.2` 离线源码包与依赖包**（MIT，依赖 `uucode` 含 `Unicode-3.0`，Grapheme 18.0.0） | 1.0 起 ABI 稳定；构建启用安全检查（越界时中止当前单宿主而非写坏内存）；显式设置字节+行数双回看上限（规避默认 10,000 字节上限）；从首字节启用 `CONTINUATION_MAX_BYTES`。 |
-| V1 范围 | **仅实现 PTY 宿主；`pipe` 模式不进本 RFC**（协议预留扩展字段） | [CLAUDE-STRUCTURED-DRIVER.md](CLAUDE-STRUCTURED-DRIVER.md) 仍为草案；`pipe` 要求持久有序日志与阻塞背压（不可丢权限请求），与 PTY 慢查看者丢输出后 reseed 语义相反，另立 RFC；Windows ConPTY 排在 P4 之后。 |
+| V1 范围 | **仅实现 PTY 宿主；`pipe` 模式不进本 RFC**（协议预留扩展字段） | Claude Code 结构化驱动仍未定案；`pipe` 要求持久有序日志与阻塞背压（不可丢权限请求），与 PTY 慢查看者丢输出后 reseed 语义相反，另立 RFC；Windows ConPTY 排在 P4 之后。 |
 
 ## 1. 目标、标准化边界与对 Glasspane 的演进空间
 
