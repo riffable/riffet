@@ -99,21 +99,40 @@ function fakeExecFile(): void {
         if (state.marker) stdout = `${state.marker}\n`;
         else error = failure();
       } else error = failure();
-    } else if (command === 'pgrep') {
-      const parent = args[args.indexOf('-P') + 1]!;
-      const children = state.processChildren[parent] ?? [];
-      if (state.processErrors[parent] !== undefined) error = Object.assign(new Error('pgrep failed'), { code: state.processErrors[parent] });
-      else if (children.length) stdout = `${children.join('\n')}\n`;
-      else error = Object.assign(new Error('No child processes'), { code: 1 });
+    } else if (command === 'ps' && args.includes('pid=,ppid=,command=')) {
+      const firstError = Object.values(state.processErrors).find(value => value !== undefined);
+      if (firstError !== undefined) {
+        error = Object.assign(new Error('ps failed'), { code: firstError });
+      } else {
+        const parents = new Map<number, number>();
+        for (const [parent, children] of Object.entries(state.processChildren)) {
+          const parentPid = Number(parent);
+          if (!parents.has(parentPid)) parents.set(parentPid, 1);
+          for (const child of children) parents.set(child, parentPid);
+        }
+        for (const pid of Object.keys(state.processArgv)) {
+          const num = Number(pid);
+          if (!parents.has(num)) parents.set(num, 1);
+        }
+        stdout = [...parents.entries()]
+          .map(([pid, ppid]) => {
+            const argv = state.processArgv[String(pid)] ?? ['/bin/zsh', '-i'];
+            return `${pid} ${ppid} ${argv.map(psQuote).join(' ')}`;
+          })
+          .join('\n') + '\n';
+      }
     } else if (command === 'ps') {
       const pid = args[args.indexOf('-p') + 1]!;
       const argv = state.processArgv[pid];
       if (argv) stdout = `${argv.map(psQuote).join(' ')}\n`;
       else error = failure();
     } else if (command === 'lsof') {
-      const pid = args[args.indexOf('-p') + 1]!;
-      const cwd = state.processCwd[pid];
-      if (cwd) stdout = `p${pid}\nfcwd\nn${cwd}\n`;
+      const pids = (args[args.indexOf('-p') + 1] ?? '').split(',').filter(Boolean);
+      const chunks = pids.flatMap(pid => {
+        const cwd = state.processCwd[pid];
+        return cwd ? [`p${pid}\nfcwd\nn${cwd}\n`] : [];
+      });
+      if (chunks.length) stdout = chunks.join('');
       else error = failure();
     } else error = failure();
     queueMicrotask(() => callback(error, stdout, ''));
@@ -234,7 +253,7 @@ describe('codexTerminalEndpoint', () => {
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
 
-  it.each(['ENOENT', 2])('rejects an incomplete process tree when pgrep fails with %s', async code => {
+  it.each(['ENOENT', 2])('rejects an incomplete process tree when ps fails with %s', async code => {
     state.processChildren[String(panePid)] = [candidatePid, secondCandidatePid];
     addCandidate(candidatePid, 'unix:///first-owner.sock', cwd);
     state.processErrors[String(secondCandidatePid)] = code;
