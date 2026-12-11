@@ -1182,12 +1182,22 @@ it('releases or auto-releases an unidentified Turn-1 uncertain input even after 
   expect(await f.backend.canReleaseAfterLaterTurn(f.host, f.context, turn1Run)).toBe(true);
 });
 
+const realSetTimeout = globalThis.setTimeout;
+
 async function runFake<T>(task: Promise<T>, maxMs = 20_000): Promise<T> {
   let settled = false;
   void task.then(() => { settled = true; }, () => { settled = true; });
-  for (let elapsed = 0; !settled && elapsed < maxMs; elapsed += 40) {
+  let elapsed = 0;
+  const wallDeadline = performance.now() + 10_000;
+  while (!settled && performance.now() < wallDeadline) {
     await new Promise<void>(resolve => setImmediate(resolve));
-    await vi.advanceTimersByTimeAsync(40);
+    if (settled) break;
+    if (vi.getTimerCount() > 0 && elapsed < maxMs) {
+      await vi.advanceTimersByTimeAsync(40);
+      elapsed += 40;
+    } else {
+      await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+    }
   }
   return await task;
 }
