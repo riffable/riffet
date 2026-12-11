@@ -1,7 +1,7 @@
 import type { AgentLaneWriter, AgentSubagentInfo, AgentTranscriptSource, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import { SERVER_BUDGET } from '@contracts';
 import {
-  activityId, AppError, captureTranscriptFile, transcriptBatch, transcriptLines, type TranscriptLine,
+  activityId, AppError, captureTranscriptFile, findJsonlTailStart, transcriptBatch, transcriptLines, type TranscriptLine,
 } from '@riffet/plugin-api/kit';
 import { dirname, join } from 'node:path';
 import type { NativeActivity, NativeWorkbenchEvent } from '@contracts';
@@ -133,20 +133,17 @@ async function sizeOf(path: string): Promise<number | undefined> {
 }
 
 /** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; 0 when none is later than the start. */
-async function tailStart(path: string, size: number, signal: AbortSignal): Promise<number> {
-  const stamp = await captureTranscriptFile(path);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs)]);
-  for (let span = TAIL_BYTES; span <= SERVER_BUDGET.backgroundReadBytes; span *= 2) {
-    const from = Math.max(0, size - span);
-    for await (const line of transcriptLines(path, { stamp, start: from, signal: deadline, allowAppend: true })) {
-      // A window that starts mid-line has a fragment for its first line.
-      if (line.text === undefined || (from > 0 && line.start === from)) continue;
-      const message = messageFromJsonl(entryOf(line.text));
-      if (message && isDroidPrompt(message)) return line.start;
-    }
-    if (from === 0) break;
-  }
-  return 0;
+async function tailStart(path: string, signal: AbortSignal): Promise<number> {
+  return await findJsonlTailStart(path, {
+    targetBytes: TAIL_BYTES,
+    maxWindowBytes: SERVER_BUDGET.backgroundReadBytes,
+    stopOn: 'span',
+    signal,
+    classify(line) {
+      const message = messageFromJsonl(entryOf(line.toString('utf8')));
+      return Boolean(message && isDroidPrompt(message));
+    },
+  });
 }
 
 /** Droid's session file of one conversation, read into its lanes. */
@@ -166,14 +163,14 @@ export class DroidTranscriptSource implements AgentTranscriptSource {
     if (Math.max(decode(w.cursor)?.o ?? 0, decode(w.scratch?.cursor ?? null)?.o ?? 0) > size) w.rebuild('identity-changed');
     let window: number | undefined;
     if (w.cursor === null && !w.scratch && size > PULL_BYTES) {
-      window = await tailStart(path, size, signal);
+      window = await tailStart(path, signal);
       if (window > 0) w.openScratch();
     }
     const scratch = w.scratch;
     if (scratch) {
       let state = decode(scratch.cursor);
       if (!state) {
-        const start = window ?? await tailStart(path, size, signal);
+        const start = window ?? await tailStart(path, signal);
         state = { o: start, start };
       }
       if (!await this.read(scratch, path, state, Infinity, signal, true, true)) return { caughtUp: false };

@@ -1,6 +1,6 @@
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
-import { captureTranscriptFile, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
+import { captureTranscriptFile, findJsonlTailStart, transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../../journal/ingest.js';
 import { AppError } from '../../errors.js';
@@ -211,21 +211,19 @@ async function sizeOf(path: string): Promise<number | undefined> {
   try { return (await captureTranscriptFile(path)).size; } catch { return undefined; }
 }
 
-/** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; 0 when none is later than the start. */
-async function tailStart(path: string, size: number, signal: AbortSignal): Promise<number> {
-  const stamp = await captureTranscriptFile(path);
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SERVER_BUDGET.transcriptReadMs)]);
-  for (let span = TAIL_BYTES; span <= SERVER_BUDGET.backgroundReadBytes; span *= 2) {
-    const from = Math.max(0, size - span);
-    for await (const line of transcriptLines(path, { stamp, start: from, signal: deadline, allowAppend: true })) {
-      // A window that starts mid-line has a fragment for its first line.
-      if (line.text === undefined || (from > 0 && line.start === from)) continue;
-      const entry = parseLine(line.text);
-      if (entry && isPiPrompt(entry)) return line.start;
-    }
-    if (from === 0) break;
-  }
-  return 0;
+/** Where a tail window of about {@link TAIL_BYTES} starts: at a prompt, so every turn in it is whole; `floor` when none is later than it. */
+async function tailStart(path: string, floor: number, signal: AbortSignal): Promise<number> {
+  return await findJsonlTailStart(path, {
+    floor,
+    targetBytes: TAIL_BYTES,
+    maxWindowBytes: SERVER_BUDGET.backgroundReadBytes,
+    stopOn: 'span',
+    signal,
+    classify(line) {
+      const entry = parseLine(line.toString('utf8'));
+      return Boolean(entry && isPiPrompt(entry));
+    },
+  });
 }
 
 /** The root-to-leaf chain of a file, from its last appended entry. */
@@ -323,11 +321,11 @@ export class PiTranscriptSource implements TranscriptSource {
     }
     let window: number | undefined;
     if (w.cursor === null && !w.scratch && size - start > PULL_BYTES) {
-      window = Math.max(start, await tailStart(path, size, signal));
+      window = await tailStart(path, start, signal);
       if (window > start) w.openScratch();
     }
     const scratch = w.scratch;
-    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? Math.max(start, await tailStart(path, size, signal)) }, Infinity, signal, true, true)) return { caughtUp: false };
+    if (scratch && !await this.read(scratch, path, decode(scratch.cursor) ?? { o: window ?? await tailStart(path, start, signal) }, Infinity, signal, true, true)) return { caughtUp: false };
     const caughtUp = await this.read(w, path, decode(w.cursor) ?? { o: start }, PULL_BYTES, signal, !scratch, false);
     return { caughtUp: caughtUp && !signal.aborted };
   }

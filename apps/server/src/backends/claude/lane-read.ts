@@ -8,7 +8,7 @@ import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { SYNC_BUDGET } from '../../../../../packages/contracts/src/sync.js';
 import { transcriptBatch } from '../shared/transcript-batch.js';
-import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
+import { captureTranscriptFile, findJsonlTailStart, transcriptChunks, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
 import { projectOversizedClaudeRow } from './context-transcript.js';
 import type { NativeActivity, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { activityId, activityOfEvent, isLiveActivity } from '../../journal/activity.js';
@@ -732,38 +732,24 @@ export class LaneRead {
  * inherited-history floor when the whole current file suffix fits in the window.
  */
 export async function tailStart(path: string, floor: number, signal?: AbortSignal): Promise<number> {
-  if (signal?.aborted) return floor;
-  const handle = await openFile(path);
-  if (!handle) return floor;
-  try {
-    const { size } = await handle.stat();
-    if (size - floor <= PULL_BYTES) return floor;
-    const from = Math.max(floor, size - PULL_BYTES);
-    const window = await readRange(handle, from, size);
-    if (signal?.aborted) return floor;
-    let rows = 0, bytes = 0, earliest: number | undefined;
-    let since = performance.now();
-    for (let end = window.lastIndexOf(0x0a); end > 0;) {
-      if (performance.now() - since > STEP_MS) { await giveWay(); since = performance.now(); }
-      if (signal?.aborted) return floor;
-      const begin = window.lastIndexOf(0x0a, end - 1) + 1;
-      if (begin === 0) break; // from can point into the middle of a record.
-      const line = window.subarray(begin, end + 1);
-      end = begin - 1;
+  return await findJsonlTailStart(path, {
+    floor,
+    minSeekBytes: PULL_BYTES,
+    targetBytes: TAIL_BYTES,
+    targetRows: TAIL_ROWS,
+    maxWindowBytes: PULL_BYTES,
+    fallback: 'next-line',
+    stepMs: STEP_MS,
+    signal,
+    softAbort: true,
+    classify(line) {
       // Large request bodies do not help find a turn boundary.
       const type = leadingRowType(line.subarray(0, 1024).toString('utf8'));
-      if (type === 'assistant') { rows += 1; bytes += line.length; continue; }
-      if (type && type !== 'user') continue;
+      if (type === 'assistant') return 'count';
+      if (type && type !== 'user') return 'skip';
       const row = parseLine(line);
-      if (!row || row.isSidechain === true || row.agentId !== undefined || row.type !== 'user') continue;
-      rows += 1;
-      bytes += line.length;
-      if (!claudeRowSignals(row).some(signal => signal.type === 'prompt')) continue;
-      earliest = from + begin;
-      if (rows >= TAIL_ROWS || bytes >= TAIL_BYTES) break;
-    }
-    // A single large turn may begin outside this window. Start at a complete record and let the
-    // background import recover its earlier context before promoting the canonical history.
-    return earliest ?? from + (window.indexOf(0x0a) < 0 ? window.length : window.indexOf(0x0a) + 1);
-  } finally { await handle.close(); }
+      if (!row || row.isSidechain === true || row.agentId !== undefined || row.type !== 'user') return 'skip';
+      return claudeRowSignals(row).some(item => item.type === 'prompt') ? 'prompt' : 'count';
+    },
+  });
 }
