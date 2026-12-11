@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { toast } from '@/lib/toast';
-import { animationsOf } from '@/lib/motion';
+import { animationsOf, settled } from '@/lib/motion';
 import { rowKeyForMessage, type MessageFocus } from './focus-message';
 import type { TimelineItem } from './model';
 import { findRow } from './readingAnchor';
@@ -15,6 +15,83 @@ const SEEK_PAGES = 30;
 /** Where a target taller than most of the viewport starts, from the top. */
 const SETTLE_TOP = 56;
 const wait = (ms: number) => new Promise<void>((resolve) => { window.setTimeout(resolve, ms); });
+
+/** Running CSS transitions on disclosures containing [item] (or anywhere in [row] before [item] mounts). */
+function openingTransitions(row: HTMLElement, item?: HTMLElement): Animation[] {
+  if (item) {
+    const running: Animation[] = [];
+    for (let container = item.parentElement; container && container !== row; container = container.parentElement) {
+      for (const animation of animationsOf(container)) {
+        if ('transitionProperty' in animation && animation.playState === 'running') running.push(animation);
+      }
+    }
+    return running;
+  }
+  return animationsOf(row, { subtree: true }).filter(animation => 'transitionProperty' in animation && animation.playState === 'running');
+}
+
+/**
+ * Waits one frame for revealed disclosures to mount, then awaits any running CSS transitions via
+ * `settled(...)` (with bounded fallback timers) instead of polling React state every frame.
+ */
+export function scheduleRevealLanding({
+  findTransitions,
+  onRetry,
+  fallbackMs = 250,
+  deadlineMs = 1500,
+  maxRounds = 4,
+}: {
+  findTransitions: () => readonly Animation[];
+  onRetry: () => void;
+  fallbackMs?: number;
+  deadlineMs?: number;
+  maxRounds?: number;
+}): () => void {
+  let active = true;
+  let waiting = false;
+  let frame = 0;
+  let fallbackTimer = 0;
+  let deadlineTimer = 0;
+  let rounds = 0;
+
+  const bump = () => {
+    if (!active) return;
+    onRetry();
+  };
+
+  const probe = () => {
+    frame = 0;
+    if (!active || waiting) return;
+    const transitions = findTransitions();
+    if (transitions.length > 0 && rounds < maxRounds) {
+      rounds += 1;
+      waiting = true;
+      void settled(transitions).then(() => {
+        waiting = false;
+        if (!active) return;
+        bump();
+        if (active) frame = requestAnimationFrame(probe);
+      });
+      return;
+    }
+    bump();
+  };
+
+  frame = requestAnimationFrame(probe);
+  fallbackTimer = window.setTimeout(() => {
+    if (!active || waiting) return;
+    cancelAnimationFrame(frame);
+    probe();
+  }, fallbackMs);
+  deadlineTimer = window.setTimeout(bump, deadlineMs);
+
+  return () => {
+    active = false;
+    cancelAnimationFrame(frame);
+    window.clearTimeout(fallbackTimer);
+    window.clearTimeout(deadlineTimer);
+  };
+}
 
 export function useTranscriptFocus({
   sessionId,
@@ -111,12 +188,9 @@ export function useTranscriptFocus({
         if (row) {
           item = row.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(key)}"]`) ?? undefined;
           const folded = row.querySelector('[data-process-open="false"]') || item?.closest('[data-tool-run-open="false"]');
-          let opening = false;
           // Only containing disclosures affect the target's placement. A transition elsewhere
           // in the row (such as a hovered tool button) must not block search navigation.
-          for (let container = item?.parentElement; container && container !== row; container = container.parentElement) {
-            opening ||= animationsOf(container).some(animation => 'transitionProperty' in animation && animation.playState === 'running');
-          }
+          const opening = item ? openingTransitions(row, item).length > 0 : false;
           if (parent.type === 'process' && (!item || folded || item.closest('[hidden]') || opening)) {
             if (reveal?.row !== target || reveal.item !== key) {
               setReveal({ row: target, item: key, version: (reveal?.version ?? 0) + 1 });
@@ -171,18 +245,20 @@ export function useTranscriptFocus({
    */
   const focusHandled = useRef<MessageFocus | undefined>(undefined);
   const focusRequest = useRef<{ value: MessageFocus; scope: string; version: number }>(undefined);
-  // Opening two nested regions can commit after the request effect, even with no new timeline
-  // data. Retry while their DOM settles; reader navigation still cancels through the same gate.
+  // Opening nested disclosures can commit after the request effect, even with no new timeline
+  // data. Retry once their DOM mounts and CSS transitions settle; reader navigation cancels via the same gate.
   useEffect(() => {
     if (!reveal) return;
-    const started = performance.now();
-    let frame = 0;
-    const tick = () => {
-      setLandingTick(value => value + 1);
-      if (performance.now() - started < 1500) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return scheduleRevealLanding({
+      findTransitions: () => {
+        const scroller = scrollRef.current;
+        const row = scroller ? findRow(scroller, reveal.row) : undefined;
+        if (!row) return [];
+        const item = row.querySelector<HTMLElement>(`[data-item-key="${CSS.escape(reveal.item)}"]`) ?? undefined;
+        return openingTransitions(row, item);
+      },
+      onRetry: () => setLandingTick(value => value + 1),
+    });
   }, [reveal, scrollScope]);
   useEffect(() => {
     if (!focus || !loaded || loadingEarlier) return;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rowKeyForMessage } from './focus-message';
 import type { TimelineItem } from './model';
 import { standingAt } from './standingSamples';
-import { heldFooterRow, transcriptTurns, type TranscriptRow } from './transcriptRows';
+import { analyzeTranscriptTimeline, heldFooterRow, transcriptTurns, type TranscriptRow } from './transcriptRows';
 
 const TURN = 'run:turn-1';
 const AT = '2026-11-22T05:39:00.000Z';
@@ -259,5 +259,23 @@ describe('transcriptTurns interaction tool boundaries', () => {
     const [imageOnlyTurn] = transcriptTurns([user(1, 'Draw'), assistant(2, 'Planning...', 'commentary'), imageTool(3, 'completed', true)], false, undefined);
     expect(imageOnlyTurn!.rows.map(describeRow)).toEqual(['user:user:1:none', 'process(asst:2)', 'tool:tool:3:shown']);
     expect(imageOnlyTurn!.rows[1]!.type === 'process' && imageOnlyTurn!.rows[1]!.canAutoFold).toBe(true);
+  });
+
+  it('reuses cached turn analysis for identical timeline inputs and invalidates on changes', () => {
+    const timeline: TimelineItem[] = [user(1, 'Check status'), tool(2, 'read', 'Read'), assistant(3, 'Done.')];
+    const first = analyzeTranscriptTimeline(timeline, true, 'turn-1');
+    const second = analyzeTranscriptTimeline(timeline, true, 'turn-1');
+    expect(second.items).toBe(first.items);
+    expect(second.analysis).toBe(first.analysis);
+
+    const idle = analyzeTranscriptTimeline(timeline, false, 'turn-1');
+    expect(idle.analysis).not.toBe(first.analysis);
+
+    const otherTurn = analyzeTranscriptTimeline(timeline, true, 'turn-2');
+    expect(otherTurn.analysis).not.toBe(first.analysis);
+
+    const copied = [...timeline];
+    const copiedResult = analyzeTranscriptTimeline(copied, true, 'turn-1');
+    expect(copiedResult.analysis).not.toBe(first.analysis);
   });
 });
