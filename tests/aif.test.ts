@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateFileSizes, isGeneratedSource } from '../scripts/aif.js';
+import {
+  evaluateFileSizes,
+  findAsyncWaitHotspots,
+  findPatchOnlyGrowthHotspots,
+  findSiblingDuplicateHelpers,
+  isGeneratedSource,
+  scanScaffoldingInventory,
+  SIMPLIFICATION_REMINDER,
+  simplificationReminderFor,
+} from '../scripts/aif.js';
 
 describe('aif size ratchet & generated source filter', () => {
   it('flags new files over limit as errors, baseline growth as warnings, and exempt overrun as errors', () => {
@@ -45,5 +54,156 @@ describe('aif size ratchet & generated source filter', () => {
         '// Compose face of generated design tokens. Nothing in this file builds a RiffetColors.\npackage riffet.ui.theme\n',
       ),
     ).toBe(false);
+  });
+});
+
+describe('aif 2.1 complexity & duplication signals', () => {
+  it('finds cross-sibling duplicate helpers across backends and plugins while filtering noise', () => {
+    const sources = [
+      {
+        file: 'apps/server/src/backends/claude/composer.ts',
+        text: [
+          'function scrolledTailOffset(rows: string[], text: string) {',
+          '  const needle = text.trim();',
+          '  return rows.indexOf(needle);',
+          '}',
+          'class ClaudeComposer {',
+          '  async wipeComposer(text: string) {',
+          '    return text.length;',
+          '  }',
+          '  async listModels() { return []; }',
+          '}',
+          'function send() {}',
+          'function helper() {}',
+        ].join('\n'),
+      },
+      {
+        file: 'plugins/riffet/antigravity/composer.ts',
+        text: [
+          'function scrolledTailOffset(rows: string[], text: string) {',
+          '  return rows.indexOf(text);',
+          '}',
+          'export async function wipeComposer(text: string) {',
+          '  const trimmed = text.trim();',
+          '  return trimmed.length;',
+          '}',
+          'export const tokenizeArgs = (cmd: string) => {',
+          '  return cmd.split(" ");',
+          '};',
+          'function listModels() { return []; }',
+          'function send() {}',
+          'function helper() {}',
+        ].join('\n'),
+      },
+      {
+        file: 'apps/server/src/backends/pi/external.ts',
+        text: 'export function tokenizeArgs(cmd: string) {\n  return cmd.split(" ");\n}\n',
+      },
+      {
+        file: 'plugins/riffet/droid/external.ts',
+        text: 'export function tokenizeArgs(cmd: string) {\n  return cmd.split(" ");\n}\n',
+      },
+      {
+        // Shared layer and test files must not trigger cross-sibling duplication.
+        file: 'apps/server/src/backends/shared/common.ts',
+        text: 'export function onlySharedHelper() { return 1; }\n',
+      },
+      {
+        file: 'plugins/riffet/antigravity/composer.test.ts',
+        text: 'function onlySharedHelper() { return 1; }\n',
+      },
+    ];
+
+    const dups = findSiblingDuplicateHelpers(sources, { ignoredNames: new Set(['listModels']) });
+
+    expect(dups.map((d) => d.name)).toEqual(['tokenizeArgs', 'scrolledTailOffset', 'wipeComposer']);
+    expect(dups[0]!.siblings).toHaveLength(3);
+    expect(dups[2]!.files).toEqual([
+      'apps/server/src/backends/claude/composer.ts',
+      'plugins/riffet/antigravity/composer.ts',
+    ]);
+  });
+
+  it('flags TS files with high async wait / timer / observer density and ignores comments & tests', () => {
+    const noisyFile = [
+      'setTimeout(a, 10);',
+      'setTimeout(b, 20);',
+      'setInterval(c, 30);',
+      'await waitFor(() => ok);',
+      'requestAnimationFrame(draw);',
+      'new MutationObserver(cb);',
+    ].join('\n');
+    const commentedFile = [
+      '// setTimeout setTimeout setTimeout setTimeout setTimeout setTimeout',
+      'setTimeout(a, 10);',
+    ].join('\n');
+
+    const hotspots = findAsyncWaitHotspots([
+      { file: 'apps/web/src/app/terminal/TerminalView.tsx', text: noisyFile },
+      { file: 'apps/web/src/app/terminal/TerminalView.test.tsx', text: noisyFile },
+      { file: 'apps/server/src/native/commented.ts', text: commentedFile },
+    ]);
+
+    expect(hotspots).toEqual([
+      {
+        file: 'apps/web/src/app/terminal/TerminalView.tsx',
+        count: 6,
+        breakdown: { setTimeout: 2, setInterval: 1, waitFor: 1, rAF: 1, MutationObserver: 1 },
+      },
+    ]);
+  });
+
+  it('detects patch-only fix growth hotspots while excluding feat commits and balanced refactors', () => {
+    const commits = [
+      { subject: 'fix(native): add guard', files: [{ file: 'apps/server/src/native/actor.ts', added: 35, removed: 5 }] },
+      { subject: 'fix(native): handle edge', files: [{ file: 'apps/server/src/native/actor.ts', added: 30, removed: 10 }] },
+      { subject: 'fix(native): retry path', files: [{ file: 'apps/server/src/native/actor.ts', added: 25, removed: 5 }] },
+      // Balanced refactor fixes: added < 2 * removed
+      { subject: 'fix(web): simplify 1', files: [{ file: 'apps/web/src/app/session/Timeline.tsx', added: 40, removed: 35 }] },
+      { subject: 'fix(web): simplify 2', files: [{ file: 'apps/web/src/app/session/Timeline.tsx', added: 40, removed: 30 }] },
+      { subject: 'fix(web): simplify 3', files: [{ file: 'apps/web/src/app/session/Timeline.tsx', added: 40, removed: 30 }] },
+      // Feat commits do not count
+      { subject: 'feat(web): new panel', files: [{ file: 'apps/web/src/app/session/New.tsx', added: 300, removed: 0 }] },
+    ];
+
+    const hotspots = findPatchOnlyGrowthHotspots(commits, {
+      existingFiles: new Set(['apps/server/src/native/actor.ts', 'apps/web/src/app/session/Timeline.tsx']),
+    });
+
+    expect(hotspots).toEqual([
+      { file: 'apps/server/src/native/actor.ts', fixes: 3, added: 90, removed: 20 },
+    ]);
+  });
+
+  it('counts transitional scaffolding across non-test source files and excludes .d.ts snapshots', () => {
+    const items = scanScaffoldingInventory([
+      {
+        file: 'apps/server/src/native/session-machine.ts',
+        text: 'agree("a", x, y);\nagree("b", x, y);\n// legacy fallback\n// TODO: remove after migration\n',
+      },
+      {
+        file: 'packages/contracts/src/channels.ts',
+        text: '/** @deprecated use v2 */\nexport const oldField = 1;\n',
+      },
+      {
+        file: 'packages/plugin-api/released/1.0.0/agent.d.ts',
+        text: '/** @deprecated frozen snapshot */\nexport type Old = string;\n',
+      },
+    ]);
+
+    const byLabel = Object.fromEntries(items.map((item) => [item.label, item]));
+    expect(byLabel['`agree(`']?.total).toBe(2);
+    expect(byLabel['`@deprecated`']?.total).toBe(1);
+    expect(byLabel['`// legacy`']?.total).toBe(1);
+    expect(byLabel['`TODO / FIXME`']?.total).toBe(1);
+  });
+
+  it('emits the simplification reminder only for non-test source files in high-complexity zones', () => {
+    expect(simplificationReminderFor(['apps/server/src/backends/claude/composer.ts'])).toBe(SIMPLIFICATION_REMINDER);
+    expect(simplificationReminderFor(['plugins/riffet/antigravity/send.ts'])).toBe(SIMPLIFICATION_REMINDER);
+    expect(simplificationReminderFor(['apps/web/src/app/session/Timeline.tsx'])).toBe(SIMPLIFICATION_REMINDER);
+    expect(simplificationReminderFor(['apps/server/src/backends/claude/composer.test.ts'])).toBeNull();
+    expect(simplificationReminderFor(['docs/guide/aif.md'])).toBeNull();
+    expect(simplificationReminderFor(['apps/server/src/routes/health.ts'])).toBeNull();
   });
 });
