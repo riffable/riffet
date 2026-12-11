@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countEffectiveLines,
   evaluateFileSizes,
   findAsyncWaitHotspots,
   findPatchOnlyGrowthHotspots,
@@ -196,6 +197,34 @@ describe('aif 2.1 complexity & duplication signals', () => {
     expect(byLabel['`@deprecated`']?.total).toBe(1);
     expect(byLabel['`// legacy`']?.total).toBe(1);
     expect(byLabel['`TODO / FIXME`']?.total).toBe(1);
+  });
+
+  it('counts effective code lines excluding blanks, comments, and imports while preserving real code', () => {
+    const sample = [
+      '/**',
+      ' * Multi-line JSDoc header',
+      ' */',
+      '',
+      "import { foo } from './foo.js';",
+      'import {',
+      '  bar,',
+      '  baz,',
+      "} from './bar.js';",
+      "import './side-effect.js';",
+      'package riffet.example',
+      'import Foundation',
+      '',
+      '// single-line comment',
+      'export function demo(x: number) {',
+      '  const url = "https://example.com//not-a-comment"; // trailing comment',
+      '  /* inline block */ const y = x + 1;',
+      '  /* block-only line */',
+      '  const loader = () => import("./lazy.js");',
+      '  return { url, y, loader };',
+      '}',
+      '',
+    ].join('\n');
+    expect(countEffectiveLines(sample)).toBe(6);
   });
 
   it('emits the simplification reminder only for non-test source files in high-complexity zones', () => {
