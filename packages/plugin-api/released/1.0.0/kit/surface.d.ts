@@ -1,3 +1,4 @@
+import { type AwakeClock } from './awake-clock.js';
 import { type CellGrid, type TerminalSurfaceFrame } from './surface-grid.js';
 export type KeyboardOwner = 'main_composer' | 'subagent_composer' | 'footer' | 'dialog' | 'terminal_blocker' | 'unknown';
 export type DraftKind = 'empty' | 'placeholder' | 'ownedDraft' | 'foreignDraft' | 'unknown';
@@ -66,16 +67,32 @@ export interface TuiSurfaceProfile {
     isOpaqueDraft?(text: string): boolean;
 }
 export declare const UNKNOWN_ESCALATION_MS = 8000;
+/** A full-width zone over rows `[top, bottom)`; undefined when the range is empty. */
+export declare function rowBand(grid: CellGrid, top: number, bottom: number): SurfaceZone | undefined;
+/**
+ * The column where input text starts after a prompt glyph at `glyphX`. TUIs reserve one column
+ * between the glyph and the text, also when a capture trims the trailing blank. Undefined when
+ * that column is not left of `right` (the grid edge unless the composer ends earlier).
+ */
+export declare function promptInputLeft(grid: CellGrid, row: number, glyphX: number, right?: number): number | undefined;
+/** The last row below `before` (default: the whole grid) whose text matches; -1 when none does. */
+export declare function lastRowMatching(grid: CellGrid, pattern: RegExp, before?: number): number;
+/** The first `leftChar` and the last `rightChar` on a box border row; undefined unless they enclose at least one cell. */
+export declare function borderColumns(grid: CellGrid, y: number, leftChar: string, rightChar: string): {
+    left: number;
+    right: number;
+} | undefined;
 /** Read one capture without drawing conclusions that require a second observation. */
 export declare function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context?: SurfaceObservationContext): SurfaceReading;
 /** One per binding. Retains two capture samples and the start timestamps of the current holds. */
 export declare class SurfaceTracker {
     private readonly profile;
     private readonly unknownEscalationMs;
+    private readonly clock;
     private last?;
     private baseline?;
     private unknown?;
-    constructor(profile: TuiSurfaceProfile, unknownEscalationMs?: number);
+    constructor(profile: TuiSurfaceProfile, unknownEscalationMs?: number, clock?: Pick<AwakeClock, 'elapsedSince'>);
     reset(): void;
     /** A failed capture interrupts comparison without discarding a waiting terminal's deadline. */
     observeMissing(terminalId: string, epoch: number, capturedAt: number): SurfaceReading;

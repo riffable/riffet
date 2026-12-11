@@ -810,6 +810,8 @@ export interface DoctorCheck {
     fix?: string;
     /** An Agent's check sets it when its CLI is on this machine; `riffet doctor` reports "no agent CLI" only when no check did. */
     installed?: boolean;
+    /** Set to false for an Agent whose CLI does not need tmux. */
+    requiresTmux?: false;
 }
 /**
  * One project as a task provider sees it: read-only, confined to the project root by the host's

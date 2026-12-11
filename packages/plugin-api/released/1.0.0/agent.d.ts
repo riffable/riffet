@@ -230,6 +230,19 @@ export type AgentInterruptOutcome = {
     nativeSessionId?: string;
 };
 export type AgentDispatchHold = 'attention' | 'turn_running' | null | undefined;
+/** Live evidence for the core to describe a pending configuration wait. The driver validates the apply token. */
+export interface AgentConfigWait {
+    cause: string;
+    apply?: {
+        token: string;
+        backgroundTasks: number;
+        taskNames: string;
+    };
+    restart?: {
+        token: string;
+    };
+    needsTerminal: boolean;
+}
 export interface AgentStopOptions {
     /** Also drop a message the Agent holds in its input. */
     clearPrompt?: boolean;
@@ -372,6 +385,8 @@ export interface AgentLaneWriter {
     readonly cursor: string | null;
     /** Whether an upgrade still refers to the same live message occurrence rather than a retired or replaced entity. */
     canReproject(event: NativeWorkbenchEvent): boolean;
+    /** Whether an event is committed and still visible in this lane. */
+    event?(nativeId: string): NativeWorkbenchEvent | undefined;
     commit(batch: AgentLaneBatch): void;
     /** Every turn, also one typed into the CLI directly. Writing it again writes nothing. */
     turnStarted(turnId: string, at: string, runId?: string): void;
@@ -438,6 +453,11 @@ export interface AgentTranscriptSource {
         at: string;
         error?: string;
     }): Promise<boolean>;
+}
+export interface AgentContextHistoryOptions {
+    /** Limit for projected message fields. Read the raw transcript incrementally within signal. */
+    maxBytes: number;
+    signal: AbortSignal;
 }
 export interface AgentHistoryOptions {
     selection?: ShareSelection;
@@ -549,6 +569,8 @@ export interface AgentBackend {
     send(host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery | void>;
     /** Answers a side chat through this profile's own provider, without workspace or tool access. */
     streamDiscussion?(host: AgentHost, profile: AgentProfile, request: AgentDiscussionRequest): Promise<void>;
+    /** Resolves a side-chat picker value against the previously confirmed native selection. */
+    resolveDiscussionModel?(profile: AgentProfile, selection: string, confirmed?: string): string | undefined | Promise<string | undefined>;
     /** Different keys identify separately credentialed providers inside the same native profile. */
     discussionModelScope?(profile: AgentProfile, model: string): string;
     /**
@@ -585,6 +607,8 @@ export interface AgentBackend {
     /** Declares that `readHistory` and `transcript` only read the Agent's own stored files, so the search index may read them speculatively. */
     readonly readOnlyHistory?: boolean;
     readHistory?(host: AgentHost, context: AgentContext, options?: AgentHistoryOptions): Promise<AgentHistory>;
+    /** Reads bounded text and message aliases from stored history for explicit session references. Never starts the Agent. */
+    readContextHistory?(host: AgentHost, context: AgentContext, options: AgentContextHistoryOptions): Promise<AgentEvent[]>;
     /** A catalog that cannot be read throws `MODEL_CATALOG_UNAVAILABLE` (503), whose message reaches the client; `details.reason` is set when the Agent can say why. */
     listModels?(host: AgentHost, query: AgentModelQuery): Promise<AgentModel[]>;
     slashItems?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, session?: AgentSessionView): Promise<NativeSlashItem[]>;
@@ -616,6 +640,8 @@ export interface AgentBackend {
     detach?(host: AgentHost, sessionId: string): void | Promise<void>;
     /** The session is closed for good (archived, deleted, closed by the user): end its native process. */
     stop?(host: AgentHost, sessionId: string): void | Promise<void>;
+    /** Forces the current session's owned runtime to exit when a normal interrupt cannot be confirmed. */
+    terminateRuntime?(host: AgentHost, sessionId: string): Promise<void>;
     /** The server is shutting down, after `detach` of each session; `stop` is never called for shutdown. Provider-wide resources only; a native process that outlives Riffet stays. */
     close?(host: AgentHost): void | Promise<void>;
     /**
@@ -643,6 +669,8 @@ export interface AgentBackend {
     status?(host: AgentHost, context: AgentContext): AgentStatus;
     /** Read current admission evidence synchronously. `null` allows a pending relaunch; `undefined` uses status defaults. */
     dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
+    /** Read current deferred configuration wait evidence synchronously for the unified session blockage view. */
+    configWait?(host: AgentHost, context: AgentContext): AgentConfigWait | undefined;
     /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
     canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
     /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */
@@ -976,6 +1004,8 @@ export interface AgentView {
     firstUserMessage(sessionId: string): string | undefined;
     /** The session's runs bound to one native turn, oldest first: `host.runs.find` for code that cannot await (a hook's receipt check, a status poll). */
     runsOfTurn(sessionId: string, nativeSessionId: string, nativeTurnId: string): AgentRunRef[];
+    /** The most recent run bound to this exact native message, including after a restart. */
+    runIdOfMessage?(sessionId: string, nativeMessageId: string): string | undefined;
 }
 export interface AgentRunRef {
     id: string;
@@ -1145,6 +1175,8 @@ export interface AgentHost {
     isRunCancelled(runId: string): Promise<boolean>;
     runs: {
         find(sessionId: string, query: AgentRunQuery): Promise<AgentRunRef[]>;
+        /** A later non-steer run completed on the same native conversation after this run's dispatch fence. */
+        hasCompletedLater?(sessionId: string, runId: string): Promise<boolean>;
     };
     /**
      * The model source a profile of this Agent names, as a wire address. A source's own secrets (a token another
