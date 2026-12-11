@@ -1022,7 +1022,7 @@ object RiffetProse {
     val headingBottom = 8.dp
     val quoteInset = 14.dp
     val ruleGap = 20.dp
-    val tableGap = 14.dp
+    val tableGap = 0.dp
     val tableCellVertical = 8.dp
     val tableCellHorizontal = 12.dp
 }

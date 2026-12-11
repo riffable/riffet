@@ -1,5 +1,7 @@
 package riffet.ui.state
 
+import riffet.i18n.L10n
+
 /** One difference between a standing reader and its frozen older-field copy: `row | helper | legacy | now`, and why. */
 internal class StandingException(val row: String, val helper: String, val legacy: String, val now: String, val why: String) {
     val key get() = listOf(row, helper, legacy, now).joinToString(" | ")
@@ -18,16 +20,16 @@ private const val NO_STAGE_CLAUSE = "dropped: messagePlace without a queue answe
 
 internal val STANDING_EXCEPTIONS: List<StandingException> = listOf(
     // Accepted behaviour changes.
-    StandingException("slash command rejected", "deliveryLabel (stopShown=false, hasTurnOutput=false)", "任务失败", "发送失败", "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
-    StandingException("slash command rejected", "deliveryLabel (stopShown=false, hasTurnOutput=true)", "任务失败", "发送失败", "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
-    StandingException("slash command rejected", "deliveryLabel (stopShown=true, hasTurnOutput=false)", "任务失败", "发送失败", "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
-    StandingException("slash command rejected", "deliveryLabel (stopShown=true, hasTurnOutput=true)", "任务失败", "发送失败", "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
+    StandingException("slash command rejected", "deliveryLabel (stopShown=false, hasTurnOutput=false)", L10n.uiText("delivery.sentTurnFailed"), L10n.uiText("delivery.sendFailed"), "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
+    StandingException("slash command rejected", "deliveryLabel (stopShown=false, hasTurnOutput=true)", L10n.uiText("delivery.sentTurnFailed"), L10n.uiText("delivery.sendFailed"), "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
+    StandingException("slash command rejected", "deliveryLabel (stopShown=true, hasTurnOutput=false)", L10n.uiText("delivery.sentTurnFailed"), L10n.uiText("delivery.sendFailed"), "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
+    StandingException("slash command rejected", "deliveryLabel (stopShown=true, hasTurnOutput=true)", L10n.uiText("delivery.sentTurnFailed"), L10n.uiText("delivery.sendFailed"), "$ACCEPTED_FAILED: the CLI refused it, nothing ran"),
     StandingException("stop unconfirmed, runtime kept", "messageRecovery.needsCheck", "false", "true", ACCEPTED_CHECK),
     StandingException("stop unconfirmed, runtime kept", "messageRecovery.taskOutcomeUnknown", "false", "true", "$ACCEPTED_CHECK: and its outcome is unknown"),
-    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=false, hasTurnOutput=false)", "null", "暂时无法获取任务状态", ACCEPTED_CHECK),
-    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=false, hasTurnOutput=true)", "null", "暂时无法获取任务状态", ACCEPTED_CHECK),
-    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=true, hasTurnOutput=false)", "null", "暂时无法获取任务状态", ACCEPTED_CHECK),
-    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=true, hasTurnOutput=true)", "null", "暂时无法获取任务状态", ACCEPTED_CHECK),
+    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=false, hasTurnOutput=false)", "null", L10n.uiText("delivery.resultUnknown"), ACCEPTED_CHECK),
+    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=false, hasTurnOutput=true)", "null", L10n.uiText("delivery.resultUnknown"), ACCEPTED_CHECK),
+    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=true, hasTurnOutput=false)", "null", L10n.uiText("delivery.resultUnknown"), ACCEPTED_CHECK),
+    StandingException("stop unconfirmed, runtime kept", "deliveryLabel (stopShown=true, hasTurnOutput=true)", "null", L10n.uiText("delivery.resultUnknown"), ACCEPTED_CHECK),
     StandingException("never sent", "canRestoreUnsentMessage", "false", "true", ACCEPTED_RESTORE),
 
     // Colouring by the uncertain group (unconfirmed, outcome_unknown) is wider than the older `delivery == UNCERTAIN`.

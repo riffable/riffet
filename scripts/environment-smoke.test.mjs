@@ -97,7 +97,9 @@ test('the daemon resolves its own environment and reports truthful backend avail
     assert.ok(environment.path.added.length > 0, 'the resolved PATH must record the directories it merged in');
 
     const backends = new Map(doctor.backends.map(entry => [entry.backendId, entry]));
-    for (const id of ['cursor', 'codex', 'claude', 'dsh']) {
+    // Core built-in backends always register; plugin backends with `defaultEnabled: 'auto'` (such as
+    // cursor) only activate when their CLI is detected or configured.
+    for (const id of ['codex', 'claude', 'dsh']) {
       assert.ok(backends.has(id), `the backend list must include ${id}`);
     }
     for (const [id, entry] of backends) {

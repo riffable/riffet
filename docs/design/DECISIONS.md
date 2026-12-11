@@ -1541,7 +1541,7 @@
 - **底座（2026-12-07）**：新会话页的输入框（首次使用时是设置卡片）也和底栏合成一块底座，写法与团队页相同，三种风格一样；画面的 Agent 转盘在底座上方。任务列表仍是输入框与底栏分开。原因：两个以输入框为主的标签根页保持同一个底座；在风景色场上只压一块浮层，更干净。
 - **改过一次**：第一版按天色明暗选文字墨色，夜里天是深色，浅色主题下新会话页就单独变深，一度还让输入框、底栏和系统栏跟着变深。用户在真机上看过：夜里这一页单独变深，和 App 其他页面对不上。改成深浅只跟模式，浅色模式的夜画成淡靛灰的月夜。
 - **范围**：Android 的新会话标签。团队标签、个人助理和成员页复用同一个输入框组件，外观和行为不变。iPhone 没有跟进（[移动端页面](system/mobile.md) §7.3）。
-- **规则**：[移动端页面](system/mobile.md) §9.13。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/`（`NewSessionPage.kt`、`MistScenery.kt`、`SkyScenery.kt`、`PlaceScenery.kt`、`PlaceDeck.kt`、`PlaceOverview.kt`、`AgentDial.kt`、`HomePlusSheet.kt`、`ProjectHome.kt`）、`ui/theme/AccentGlow.kt`、`ui/theme/SkyPalette.kt`、`ui/theme/PlaceField.kt`，取值在 `packages/contracts/src/mobile-styles.ts` 的 `MOBILE_NEW_SESSION`、`MOBILE_MIST_GLOW`、`MOBILE_SKY`、`MOBILE_SKY_LAYOUT`、`MOBILE_PLACE`、`MOBILE_PLACE_LAYOUT`。
+- **规则**：[移动端页面](system/mobile.md) §9.13。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/`（`NewSessionPage.kt`、`MistScenery.kt`、`SkyScenery.kt`、`PlaceScenery.kt`、`PlaceDeck.kt`、`PlaceOverview.kt`、`AgentDial.kt`、`HomePlusSheet.kt`、`ProjectHome.kt`）、`ui/theme/AccentGlow.kt`、<!-- doc-paths:off -->`ui/theme/SkyPalette.kt`、`ui/theme/PlaceField.kt`<!-- doc-paths:on -->，取值在 `packages/contracts/src/mobile-styles.ts` 的 `MOBILE_NEW_SESSION`、`MOBILE_MIST_GLOW`、`MOBILE_SKY`、`MOBILE_SKY_LAYOUT`、`MOBILE_PLACE`、`MOBILE_PLACE_LAYOUT`。
 
 ## 2026-12-06 · Web 圆角按语义档位统一并默认收紧为「紧凑」，在「排版」支持切换 5 档风格
 
