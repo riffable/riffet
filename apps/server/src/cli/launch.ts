@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { AGENT_PROCESS_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { isTempStateDir } from '../terminal/orphans.js';
+import { muxOriginLabel, probeTerminalHostSummary } from '../terminal/mux-bin.js';
 import { createApp } from '../app.js';
 import { isServerProfileInput, parseIdleExitMs, resolveServerProfile, serverProfileBudget, type ServerProfileInput } from '../memory/profile.js';
 import { claimStateDirectory, StateDirectoryBusy } from '../compat.js';
@@ -231,6 +232,17 @@ export async function serve(options: LaunchOptions): Promise<void> {
     // What a slow start spent its time on: the phases that took a measurable part of it.
     const spent = phases.map(([phase, at], index) => [phase, (phases[index + 1]?.[1] ?? Date.now()) - at] as const).filter(([, ms]) => ms >= 100);
     console.log(`[riffet] ready in ${seconds(Date.now() - began)}${spent.length ? ` (${spent.map(([phase, ms]) => `${phase} ${seconds(ms)}`).join(', ')})` : ''}`);
+    const terminalHost = await probeTerminalHostSummary();
+    if (terminalHost.host === 'mux') {
+      const origin = muxOriginLabel(terminalHost.mux);
+      const tags = [origin, terminalHost.stale ? `stale; run \`${terminalHost.fixHint}\` to rebuild` : undefined].filter(Boolean).join(', ');
+      console.log(`[riffet] terminal host: riffet-mux${terminalHost.mux.version ? ` ${terminalHost.mux.version}` : ''}${tags ? ` (${tags})` : ''}`);
+    } else if (terminalHost.fallback) {
+      const reason = terminalHost.mux.reason ?? 'riffet-mux binary is not installed';
+      console.log(`[riffet] terminal host: tmux (fallback: ${reason}${terminalHost.fixHint ? `; run \`${terminalHost.fixHint}\` to enable riffet-mux` : ''})`);
+    } else {
+      console.log('[riffet] terminal host: tmux (forced via RIFFET_TERMINAL_BACKEND=tmux)');
+    }
   }
   if (options.dev && process.env.RIFFET_PLUGIN_INDEX) console.log(`[riffet] plugin index: ${process.env.RIFFET_PLUGIN_INDEX}`);
   let shuttingDown = false;

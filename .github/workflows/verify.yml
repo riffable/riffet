@@ -131,6 +131,8 @@ jobs:
         run: pnpm test
       - name: Production build
         run: pnpm build
+        env:
+          RIFFET_MUX_BUILD: 'skip'
       - name: The daemon starts with a bare PATH
         # The regression this repository learned the hard way: a service restarted without a login
         # shell has almost no PATH, and every backend CLI still has to resolve.
@@ -179,6 +181,8 @@ jobs:
         run: npx vitest run apps/server/src/store.test.ts apps/server/src/journal/journal.test.ts apps/server/src/storage/ apps/server/src/plugins-host/install.test.ts apps/server/src/links/links.test.ts apps/server/src/doctor.test.ts apps/server/src/previews/ apps/server/src/timeline/
       - name: Production build on Node 22.21
         run: pnpm build
+        env:
+          RIFFET_MUX_BUILD: 'skip'
       - name: The daemon starts with a bare PATH on Node 22.21
         run: node --test scripts/environment-smoke.test.mjs
         env:

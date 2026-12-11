@@ -12,10 +12,17 @@ on:
       - '.github/workflows/build-mux.yml'
   pull_request:
     paths: *mux-paths
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to build; triggering ref when empty
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
 
 concurrency:
-  group: build-mux-${{ github.ref }}
+  group: build-mux-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -62,6 +69,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install build prerequisites (macOS)
         if: startsWith(matrix.platform, 'darwin-')

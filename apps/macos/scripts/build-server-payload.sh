@@ -27,6 +27,7 @@ resolve_mux_bin() {
   local candidate
   for candidate in \
     "${RIFFET_MUX_BIN:-}" \
+    "$REPO/bin/mux/riffet-mux-darwin-arm64" \
     "$REPO/crates/riffet-mux/target/release/riffet-mux" \
     "$REPO/crates/riffet-mux/dist/riffet-mux-darwin-arm64"; do
     if [[ -n "$candidate" && -x "$candidate" ]]; then
@@ -43,7 +44,7 @@ if [[ "$BUNDLE_MUX" != "0" ]]; then
   MUX_BIN="$(resolve_mux_bin || true)"
   if [[ -z "$MUX_BIN" ]]; then
     if [[ "$BUNDLE_MUX" == "1" ]]; then
-      echo "error: arm64 riffet-mux binary is required (set RIFFET_MUX_BIN or build crates/riffet-mux/target/release/riffet-mux / crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
+      echo "error: arm64 riffet-mux binary is required (run \`pnpm build:mux\`, set RIFFET_MUX_BIN, or place crates/riffet-mux/dist/riffet-mux-darwin-arm64)" >&2
       exit 1
     fi
     echo "note: riffet-mux binary not found; building payload without bundled riffet-mux (set RIFFET_BUNDLE_MUX=1 to require it)" >&2

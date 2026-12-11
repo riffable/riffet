@@ -18,7 +18,7 @@ import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/s
 import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
-import { preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { isMuxSourceCheckout, muxOriginLabel, preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
 import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
@@ -273,27 +273,49 @@ export function runtimeTerminalChecks(input: {
   machine: DoctorMachineReport;
   hasLegacyTmuxSocket?: boolean;
   preferredHost?: 'tmux' | 'mux';
+  sourceCheckout?: boolean;
 }): DoctorCheck[] {
   const muxInfo = input.machine.muxInfo;
   const muxOk = muxInfo ? muxInfo.status === 'ok' : Boolean(input.machine.mux);
   const tmuxOk = input.machine.tmux;
   const preferredHost = input.preferredHost ?? preferredTerminalHost();
+  const sourceCheckout = input.sourceCheckout ?? isMuxSourceCheckout();
+  const forcedTmux = process.env.RIFFET_TERMINAL_BACKEND?.trim().toLowerCase() === 'tmux';
+  const missingMuxFix = sourceCheckout
+    ? 'Run `pnpm build:mux` to build or download riffet-mux, or set RIFFET_MUX.'
+    : 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.';
   const checks: DoctorCheck[] = [];
 
   if (muxInfo || input.machine.mux !== undefined) {
     if (muxOk) {
-      const muxDetail = [muxInfo?.version ?? 'available', muxInfo?.bundled ? 'bundled' : undefined].filter(Boolean).join(' · ');
-      checks.push({ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail });
+      const origin = muxOriginLabel(muxInfo);
+      const muxDetail = [muxInfo?.version ?? 'available', origin].filter(Boolean).join(' · ');
+      if (muxInfo?.stale) {
+        checks.push({
+          id: 'mux',
+          label: 'riffet-mux',
+          status: 'warn',
+          detail: `${muxDetail} (stale: crates/riffet-mux/ changed since this binary was built)`,
+          fix: 'Run `pnpm build:mux` to rebuild riffet-mux from the updated source.',
+        });
+      } else {
+        checks.push({ id: 'mux', label: 'riffet-mux', status: 'ok', detail: muxDetail });
+      }
     } else {
       const reason = muxInfo?.reason ?? (muxInfo?.status === 'unsupported' ? 'not supported on this platform' : 'not found');
       checks.push(tmuxOk
-        ? { id: 'mux', label: 'riffet-mux', status: 'warn', detail: `${reason}; falling back to tmux` }
-        : { id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: 'Reinstall Riffet with bundled riffet-mux binaries, or set RIFFET_MUX.' });
+        ? { id: 'mux', label: 'riffet-mux', status: 'warn', detail: `${reason}; falling back to tmux`, fix: missingMuxFix }
+        : { id: 'mux', label: 'riffet-mux', status: 'fail', detail: reason, fix: missingMuxFix });
     }
   }
 
   if (tmuxOk) {
-    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: muxOk && preferredHost === 'mux' ? 'available (legacy fallback)' : 'available' });
+    const tmuxDetail = forcedTmux
+      ? 'available (forced via RIFFET_TERMINAL_BACKEND=tmux)'
+      : muxOk && preferredHost === 'mux'
+        ? 'available (legacy fallback)'
+        : 'available';
+    checks.push({ id: 'tmux', label: 'tmux', status: 'ok', detail: tmuxDetail });
   } else if (muxOk && preferredHost === 'mux') {
     if (input.hasLegacyTmuxSocket) {
       checks.push({

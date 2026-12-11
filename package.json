@@ -17,6 +17,7 @@
     "dev": "tsx apps/server/src/cli.ts serve --dev --port 4317",
     "dev:web": "vite --config apps/web/vite.config.ts",
     "build": "node scripts/build-info.mjs --build",
+    "build:mux": "node scripts/build-mux.mjs",
     "start": "node dist/cli.js serve",
     "pack:npm": "node scripts/pack-npm.mjs",
     "typecheck": "tsc --noEmit",
