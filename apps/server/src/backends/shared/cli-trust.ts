@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, fsyncSync, openSync, readFileSync, realpathSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -21,6 +21,8 @@ export interface CliTrustResult {
   path: string;
   /** False when the provider had already recorded this answer, so nothing was written. */
   changed: boolean;
+  /** True when workspace trust itself was newly written (as opposed to only onboarding completion). */
+  trustChanged?: boolean;
   /** Set when the state could not be recorded; the caller keeps going and reports it instead. */
   error?: string;
 }
@@ -90,6 +92,7 @@ function modeOf(target: string): number {
 
 /** Replace a whole file at once, so a provider watching it never reads a half-written config. */
 function replaceFile(target: string, contents: string, mode: number): void {
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const temporary = join(dirname(target), `.${randomUUID()}.tmp`);
   const handle = openSync(temporary, 'w', mode);
   try {
@@ -104,10 +107,13 @@ function replaceFile(target: string, contents: string, mode: number): void {
 
 /**
  * Record that a human trusts `cwd` for Claude Code, the way accepting the startup dialog does.
+ * When `completeOnboarding` is true (verified CLI version authenticating via an explicit API key /
+ * helper rather than interactive login), also marks `hasCompletedOnboarding: true` if unset so a
+ * brand-new config directory skips the first-run theme wizard.
  * Returns undefined when the reader disabled the write; otherwise always returns, with `error` set
  * when the provider state could not be read or replaced.
  */
-export function ensureClaudeWorkspaceTrust(input: { configHome?: string; cwd: string }): CliTrustResult | undefined {
+export function ensureClaudeWorkspaceTrust(input: { configHome?: string; cwd: string; completeOnboarding?: boolean }): CliTrustResult | undefined {
   if (!cliTrustEnabled()) return undefined;
   const path = claudeGlobalConfigPath(claudeConfigHome(input.configHome));
   const key = canonicalCwd(input.cwd);
@@ -131,9 +137,16 @@ export function ensureClaudeWorkspaceTrust(input: { configHome?: string; cwd: st
   }
   const projects = isRecord(config.projects) ? config.projects : {};
   const record = isRecord(projects[key]) ? projects[key] : {};
-  if (record.hasTrustDialogAccepted === true) return { path, changed: false };
-  projects[key] = { ...record, hasTrustDialogAccepted: true };
-  config.projects = projects;
+  const needsTrust = record.hasTrustDialogAccepted !== true;
+  const needsOnboarding = input.completeOnboarding === true && config.hasCompletedOnboarding === undefined;
+  if (!needsTrust && !needsOnboarding) return { path, changed: false };
+  if (needsTrust) {
+    projects[key] = { ...record, hasTrustDialogAccepted: true };
+    config.projects = projects;
+  }
+  if (needsOnboarding) {
+    config.hasCompletedOnboarding = true;
+  }
   /**
    * The read above is a snapshot, and a live Claude Code (or a second workbench launch) may have
    * rewritten the same file since. Re-read and give up when the bytes moved: the reader then answers
@@ -152,7 +165,7 @@ export function ensureClaudeWorkspaceTrust(input: { configHome?: string; cwd: st
   } catch (error) {
     return { path, changed: false, error: messageOf(error) };
   }
-  return { path, changed: true };
+  return { path, changed: true, trustChanged: needsTrust };
 }
 
 function tomlString(value: string): string {

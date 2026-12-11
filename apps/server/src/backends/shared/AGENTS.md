@@ -28,7 +28,7 @@ verify:
 - `workspace-observer.ts#WorkspaceObserver` 的差异是整个工作树的，可能含其他进程的写入；并行命令按区间归属：只有一个窗口覆盖就归它（失败命令除外，失败命令要求命令行匹配目标路径/文件名/父目录），否则归命令行里点名该文件的窗口，只读命令不开窗口（`readsOnly`）；编辑工具通过 `beginEdit`/`endEdit` 维护进行中区间（加 500ms 完成余量），防止并发 Shell 抢走编辑工具正在写入的文件。
 - `app-server-daemons.ts` 只认本工作台自己起的 App Server（`cw-cx-*` 临时目录里的 Unix socket，或凭据目录里有 token 文件的回环监听），用户自己运行的永远不匹配。
 - 判断两个进程是否同一个，不能只比 pid：用 `process-identity.ts#sameStart` 比启动时间；`ps` 不可用时返回 `undefined`，调用方按「进程仍在」处理。
-- `cli-trust.ts#ensureClaudeWorkspaceTrust` 写的是 CLI 自己的配置，键用内核解析过的 cwd（`canonicalCwd`）；`RIFFET_CLI_TRUST=0` 关闭。hook 信任始终由 CLI 自己决定。
+- `cli-trust.ts#ensureClaudeWorkspaceTrust` 写的是 CLI 自己的配置，键用内核解析过的 cwd（`canonicalCwd`），对已验证版本且经 `apiKeyHelper` 鉴权的全新 `configDir` 同时补写 `hasCompletedOnboarding: true`；`RIFFET_CLI_TRUST=0` 关闭。hook 信任始终由 CLI 自己决定。
 - `command-actions.ts#commandActions` 要么整条命令都认得，要么返回 undefined：有一段不是读取、搜索或列目录（写文件、未知程序、替换、heredoc），整条按原样显示，不把写操作标成「读取」。
 - `installed-env.ts` 拒绝能改变 shell 启动方式的环境变量（`SHELLOPTS`、`BASHOPTS`、`PS4`），它们会在命令之前执行代码。
 - `terminal-dialogs.ts` 只在没有协议层交互时补位，且只在有浏览器订阅时轮询；协议交互优先。

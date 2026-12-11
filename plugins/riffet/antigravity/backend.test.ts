@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -72,9 +72,16 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
   expect(f.host.commitDispatchFence).not.toHaveBeenCalled();
   expect(f.host.terminals.interact).not.toHaveBeenCalled();
 
+  // Even if the local RPC and an idle status line arrive while the onboarding wizard is still open, keep setup attention.
+  screen.mockResolvedValue(await readScreen('theme'));
+  f.runtime.rpc = readyRpc;
+  await f.status({ conversation_id: conversationId, agent_state: 'idle' });
+  await poll(h, f.runtime);
+  expect(f.runtime.status).toMatchObject(setup);
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
+
   // Once the composer and the protocol are up, the already queued message can be admitted.
   screen.mockResolvedValue('─────────────\n>\n─────────────');
-  f.runtime.rpc = readyRpc;
   await f.status({ conversation_id: conversationId, agent_state: 'initializing' });
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('starting');
@@ -86,6 +93,72 @@ it('blocks dispatch throughout the recorded Antigravity setup flow before the lo
   expect(f.runtime.status.phase).toBe('idle');
   expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(f.runtime.status.requiredAction).toBeUndefined();
+});
+
+it('attaches saved launches when stateDir sits under a symlinked host ancestor', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'riffet-agy-symlink-state-'));
+  directories.push(base);
+  const realHome = join(base, 'data00-home');
+  const linkedHome = join(base, 'home-link');
+  const realState = join(realHome, 'plugin-data');
+  const linkedState = join(linkedHome, 'plugin-data');
+  const project = join(base, 'project');
+  const geminiDir = join(realState, 'standing', 'member-1');
+  await mkdir(geminiDir, { recursive: true });
+  await mkdir(project, { recursive: true });
+  await symlink(realHome, linkedHome);
+
+  const sessionId = 'symlink-session';
+  const sessionDir = join(await realpath(realState), 'sessions', sessionId);
+  const bridgeDir = join(sessionDir, 'workspace');
+  await mkdir(bridgeDir, { recursive: true });
+  await writeJson(join(sessionDir, 'initialized.json'), {
+    version: 2,
+    projectCwd: await realpath(project),
+    sourceDir: join(realHome, '.gemini'),
+    geminiDir: await realpath(geminiDir),
+  });
+  const nonce = 'a'.repeat(48);
+  const marker = 'b'.repeat(64);
+  const token = 'csrf-token';
+  await writeJson(join(sessionDir, 'launch.json'), {
+    root: sessionDir,
+    geminiDir: await realpath(geminiDir),
+    bridgeDir,
+    settingsPath: join(sessionDir, 'launches', 'l1', 'settings.json'),
+    logPath: join(sessionDir, 'launches', 'l1', 'agy.log'),
+    command: 'agy',
+    args: [`--gemini_dir=${await realpath(geminiDir)}`, `--csrf_token=${token}`],
+    nonce,
+    token,
+    marker,
+    terminalId: 'terminal',
+    epoch: 1,
+    startedAt: 1,
+  });
+
+  const backend = new AntigravityBackend({ stateDir: linkedState });
+  const { attach } = await vi.importActual<typeof import('./lifecycle.js')>('./lifecycle.js');
+  const session = { id: sessionId, projectId: 'project', backendId: 'antigravity', terminalId: 'terminal', configPending: false };
+  const context = { session, project: { id: 'project', cwd: project }, profile: { id: 'default', config: {} } } as unknown as AgentContext;
+  const host = {
+    error: (code: string, message: string) => Object.assign(new Error(message), { code }),
+    view: { session: () => session, sessions: () => [session], terminal: () => ({ id: 'terminal', state: 'running', epoch: 1 }) },
+    terminals: {
+      inspect: vi.fn(async () => undefined),
+      get: vi.fn(async () => ({ id: 'terminal', state: 'running', epoch: 1 })),
+      screen: vi.fn(async () => ''),
+    },
+    transcript: { wake: vi.fn() },
+    emit: vi.fn(),
+    bindRiffetMcp: vi.fn(() => () => {}),
+    dialogs: { owns: () => false },
+  } as unknown as AgentHost;
+
+  const attached = await attach(hub(backend), host, context);
+  expect(attached).toBeDefined();
+  expect(attached?.launch.terminalId).toBe('terminal');
+  backend.detach(host, sessionId);
 });
 
 it('escalates an unknown startup pane across connection retries and recovers when native status arrives', async () => {

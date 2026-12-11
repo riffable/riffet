@@ -31,7 +31,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 解析 Antigravity CLI 外部转录与检查点格式，经 `AgentLaneWriter` 交付服务端时间线。
 - `backend.ts#dispatchHold` 同步读取当前运行时和配置版本。终端交互占用时返回 `attention`，启动、执行、停止或等待重启时返回 `turn_running`，已连接且确认空闲时返回 `null`。离线或没有运行时时由核心按状态决定是否派发。
 - `control.ts#interrupt` 确认结果后立即调用 `onConfirmed`，再刷新状态。停止前已经结束的回合保留原生结果。首轮未绑定且清空了未提交的草稿时返回 `input_retracted`。
-- 成员用独立的配置目录时，从用户自己的目录复制 agy 缓存里的引导完成记录，免得 agy 停在首次引导页。只在 1.5.18 起、已验证范围内的版本复制（`config.ts#ONBOARDING_CACHE_RANGE`）；原先只认 1.5.18 一个版本，agy 升级后成员会话都停在引导页。
+- 成员用独立的配置目录时，从用户自己的目录复制 agy 缓存里的引导完成记录，免得 agy 停在首次引导页；走 API Key 的 profile（无 Google 账号登录）在宿主无缓存或普通会话首次启动时直接预写完成标记，仅在 1.5.18 起已验证版本范围内生效（`config.ts#ONBOARDING_CACHE_RANGE`），未验证版本退回原生引导页并挂起队列（`poll.ts#awaitingSetup`）。
 - 启动生成的 `--settings` 覆盖层按会话 `terminalAppearance` 明暗检查用户配置里的 `colorScheme`，仅在深浅色冲突时映射到同系列对应方案（不改用户原文件）；深浅色切换经 `relaunchForAppearance` 等空闲重建终端。
 
 ## 排障
@@ -48,4 +48,5 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
 - 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#checkInputRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#withdrawBeforeSubmit`。
 - agy 的原生状态报 `idle` 时，反馈问卷、菜单或草稿仍可能占住终端。`poll.ts` 在这三种情况下提示打开终端。终端结构或焦点持续 8 秒无法判定时，也会发布 `phase: 'attention'` 和 `requiredAction: { reason: 'terminal', target: 'terminal' }`。输入框恢复空闲后，轮询撤回提示并唤醒派发器。
+- Linux 等环境下 `$HOME` 或 `stateDir` 祖先目录为符号链接导致首次发送即报 `AGY_NOT_RUNNING`：`AntigravityBackend` 构造与插件激活时须先将 `stateDir` 规范化为物理路径，否则 `lifecycle.ts#readSavedLaunch` 经 `bridge.ts#safeDirectory` 校验祖先软链时会被拒绝并静默返回 `undefined`。
 - 空输入框无 placeholder 时（如 `accept-edits` 模式），`riffet-mux` 会裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度计算 `input.left`，否则 `SurfaceTracker` 会因 `cursorX !== input.left` 将空输入误判为 `foreignDraft` 并卡在「等待终端操作」。

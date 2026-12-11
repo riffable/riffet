@@ -1,6 +1,7 @@
+import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
 import {
   isCliMissing,
@@ -51,6 +52,23 @@ function agyStartupError(screen: string): string | undefined {
     );
   if (!line) return undefined;
   return `Antigravity failed to start: ${redactSensitiveText(line).slice(0, 500)}`;
+}
+
+function canonicalStateDir(path: string): string {
+  const abs = resolve(path);
+  const tail: string[] = [];
+  let cursor = abs;
+  for (;;) {
+    try {
+      const resolved = realpathSync(cursor);
+      return tail.length ? join(resolved, ...tail.reverse()) : resolved;
+    } catch {
+      const parent = dirname(cursor);
+      if (parent === cursor) return abs;
+      tail.push(basename(cursor));
+      cursor = parent;
+    }
+  }
 }
 
 export class AntigravityBackend implements AgentBackend {
@@ -105,7 +123,7 @@ export class AntigravityBackend implements AgentBackend {
 
   constructor(options: { stateDir: string }) {
     this.hub = {
-      stateDir: options.stateDir,
+      stateDir: canonicalStateDir(options.stateDir),
       closed: false,
       runtimes: new Map(),
       attaching: new Map(),

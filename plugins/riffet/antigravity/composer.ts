@@ -198,7 +198,7 @@ export async function wipeComposer(
 export function onboardingScreen(screen: string | undefined): boolean {
   if (!screen) return false;
   const theme = /^Welcome to Antigravity CLI![ \t\r]*$/m.test(screen) && /^Choose your color scheme:/m.test(screen)
-    && /^[ \t]+(?:>[ \t]+)?terminal[ \t]*(?:│|\r?$)/m.test(screen);
+    && /^[ \t]+(?:>[ \t]+)?terminal[ \t]*(?:[│╭┌]|\r?$)/m.test(screen);
   const terms = /^Terms of Service & Data Use[ \t\r]*$/m.test(screen)
     && /^[ \t]+(?:> )?\[[ x]\] Yes, I agree to help improve Antigravity CLI\b/m.test(screen);
   return theme || terms;
