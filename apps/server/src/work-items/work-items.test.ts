@@ -15,7 +15,7 @@ async function boot() {
   const projectDir = await mkdtemp(join(tmpdir(), 'riffet-work-items-project-'));
   writeFileSync(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' } } }), { mode: 0o600 });
   const { app, store, settings, dispatch, nativeBackends, workItems, riffetMcp, assistant } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent' });
-  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); });
+  cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); await rm(projectDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
   vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
   vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
   const status = await app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });

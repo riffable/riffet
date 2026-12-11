@@ -1872,11 +1872,17 @@ describe('Claude sending into the composer', () => {
     return { sending };
   };
 
-  /** Settle the send's own microtask chain up to the paste, without moving the faked clock. */
+  const realSetTimeout = globalThis.setTimeout;
+
+  /** Settle the send's own microtask and real-I/O chain up to the paste, without moving the faked clock. */
   const settlePaste = async (h: FakeHarness): Promise<void> => {
-    for (let turn = 0; turn < 120 && h.control.pastes.length === 0; turn += 1) {
+    const deadline = performance.now() + 2_000;
+    while (h.control.pastes.length === 0 && performance.now() < deadline) {
       await vi.advanceTimersByTimeAsync(0);
       await new Promise<void>(resolve => setImmediate(resolve));
+      if (h.control.pastes.length === 0) {
+        await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+      }
     }
   };
 

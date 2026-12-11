@@ -150,6 +150,7 @@ describe('Git release protocol', () => {
     const { clone } = await fixture();
     await mkdir(join(clone, 'scripts'));
     await writeFile(join(clone, 'scripts/build-info.mjs'), await readFile(resolve('scripts/build-info.mjs')));
+    await writeFile(join(clone, 'scripts/build-mux.mjs'), '');
     await writeFile(join(clone, '.gitignore'), '.riffet/\nnode_modules/\n');
     git(clone, 'add', '.');
     git(clone, 'commit', '-m', 'build coordinator');
