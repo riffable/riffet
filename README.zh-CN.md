@@ -89,8 +89,9 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 - **多种视图**：同一会话可在结构化对话、实时 TUI 终端、画布与追踪之间切换；画布按产物类型以卡片组织输出，追踪展示每次模型请求的 token 用量与工具调用明细。
 - **侧边聊天**：选中回答中（含流式生成中的正文）的任意片段，即可在主会话旁发起独立讨论；旁路会话自动携带冻结的主上下文快照，不中断运行中的任务，也不写入主会话记录，讨论结论可直接带回主输入框。
 - **运行中引导与终端互通**：Agent 运行期间可追加指令（Steer）或排入下一轮；本机终端中的 Claude Code、Codex 会话可导入 Riffet，也可随时通过 `riffet resume` 交还终端。
-- **文件预览与 Git 检查点**：支持 PDF、Office、Notebook 等多种格式的预览与文本编辑，支持按行暂存与提交；每轮对话自动保存检查点，支持随时回退或从任一轮分叉，亦可在 Diff 上直接批注并发送给 Agent。
-- **代码工作室与内置浏览器**：按 IDE 布局打开项目，支持跳转定义、查找引用、逐行 blame、左右对照审阅改动与内嵌终端；内置浏览器支持人与 Agent 在同一网页上协同操作。
+- **等待处理**：Agent 请求权限或在终端中等待操作时，各端都会显示原因和可选的处理方式。
+- **文件预览与 Git 检查点**：支持 Markdown、PDF、Notebook、表格、SQLite、音视频等格式的预览与文本编辑，文件与 Diff 可在双栏中并排打开，支持按行暂存与提交；每轮对话自动保存检查点，支持随时回退或从任一轮分叉，亦可在 Diff 上直接批注并发送给 Agent。
+- **工作室与内置浏览器**：按 IDE 布局打开项目，支持跳转定义、查找引用、逐行 blame、左右对照审阅改动与内嵌终端；内置浏览器支持人与 Agent 在同一网页上协同操作。
 
 <p align="center">
   <picture>
@@ -106,8 +107,10 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 - **从对话一键创建**：在任意会话中让 Agent 将当前流程整理为一位新成员，一次生成职责说明、经验总结、负责项目、所用 Agent 与权限配置；后续可通过对话继续调整，或在团队页手动新建。
 - **职责、记忆与工作范围**：每位成员拥有独立的 `AGENTS.md` 与记忆文件，每晚自动整理去重；可限定仅处理个人事务、仅访问指定代码库或跨项目协作。
-- **精细权限与后台触发**：代码修改、任务管理、后台运行、调用其他成员、使用浏览器与 MCP 工具均可按成员单独授权；支持按定时计划、网页变更、GitHub 发版或任务状态变更自动触发，并可设定每日运行次数上限。
-- **@ 成员与统一收件箱**：在任意会话中通过 `@成员名` 提问或委派任务，成员在独立会话中处理，结果自动回传至当前对话；需人工确认的操作与重要汇报汇总至收件箱并推送提醒。
+- **精细权限与后台触发**：代码修改、调度、后台运行、使用浏览器与 MCP 工具均可按成员单独授权；支持按定时计划、网页变更、GitHub 发版、任务状态变更或收到 Webhook 时自动触发，并可设定每日运行次数上限。
+- **调度**：开启调度的成员可以在任务看板上拆分任务、派给其他成员或 Agent，并跟进到验收；绑定项目的成员只调度所属项目的工作。
+- **@ 成员与统一收件箱**：在任意会话中通过 `@成员名` 提问或委派任务，成员在独立会话中处理，结果自动回传至当前对话；成员和会话需要你确认的操作、需要你选择的问题以及重要汇报汇总至收件箱并推送提醒。
+- **分享成员**：成员可导出为文件，在另一台服务器上或由其他人导入；密钥不进入文件，记忆逐条选择是否带上，导入前列出其中会执行的内容。
 
 成员可基于 Claude Code、Codex 等原生后端运行。每次执行均对应一条真实的 CLI 会话，可随时查看过程、中途介入或切换至终端接管。详见[团队与成员](docs/TEAM.md)。
 
@@ -122,7 +125,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 ### 03 · 多 Agent 协作
 
 - **并行尝试**：将同一任务同时分配给多个 Agent，各自在独立的 Git worktree 中实现，对比改动与验证结果后择优采纳。
-- **会话内 @ 互调**：在会话中 `@` 其他 Agent 发起只读咨询或委托修改代码，对方在独立会话中运行，全过程可见且可随时介入。
+- **会话内 @ 互调**：在会话中 `@` 其他 Agent 发起只读咨询或委托修改代码，对方在独立会话中运行，可在旁边分栏查看，运行中也可追加指令。
 - **多模型协作**：组织多个模型围绕同一问题开展辩论、圆桌讨论、交叉质询或文档审阅，并汇总结论。
 - **任务看板与自动化**：支持为任务设置先后依赖，前项验收通过后自动启动后续任务，并可指派另一 Agent 核验交付；支持定时与周期自动化，Agent 亦可预约稍后回到当前会话继续执行。
 
@@ -136,10 +139,10 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 ### 04 · 多端原生与多主机互联
 
-- **四端实时同步**：浏览器（PWA）、macOS、iPhone 与 Android 实时同步同一会话；移动端扫码配对，单个客户端可同时连接多台服务器。
-- **IM 机器人**：支持通过飞书与 Telegram 机器人与 Agent 对话及处理权限确认，每个聊天可独立绑定对应项目。
+- **四端实时同步**：浏览器（PWA）、macOS、iPhone 与 Android 实时同步同一会话，iPad、Android 平板和折叠屏按窗口宽度切换为侧栏与分栏布局；移动端扫码配对，单个客户端可同时连接多台服务器。
+- **IM 机器人**：支持通过飞书与 Telegram 机器人与 Agent 或团队成员对话及处理权限确认，每个机器人和群聊可分别指定由哪个 Agent 或成员承接、在哪个项目中工作；飞书机器人的回答会附上其中提到的图片和文件。
 - **多主机对等互联**：通过 `riffet link`（支持直连或 SSH 隧道）将本机、开发机与远端服务器对等互联，在单一 Web 工作台中统一查看和发起各主机上的会话，并按授权在远端执行命令；各机数据留存本地，不经中心节点。
-- **端到端连接安全**：移动端与服务器间全程 TLS 加密，设备凭证存储于硬件安全芯片，导出至其他设备后不可用；服务器互联时两端核对同一校验码，新设备接入时向已有设备推送通知。
+- **端到端连接安全**：移动端与服务器间全程 TLS 加密，设备凭证存储于硬件安全芯片，导出至其他设备后不可用；服务器互联时两端核对同一校验码，新设备接入时向已有设备推送通知；分享页和机器人消息中的凭据会自动遮盖。
 
 <p align="center">
   <picture>
@@ -155,7 +158,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 - **外观与交互自定义**：支持多种界面风格与 6 套明暗独立的内置主题，并提供自定义主题编辑器（53 个语义颜色槽与 16 个终端 ANSI 色槽，保存后自动同步至所有设备）；字体、壁纸、图标包、Logo、头像、侧栏常驻项、会话界面组件显示、快捷键以及运行中回车行为（排队或引导）均可自定义。
 - **自定义 Provider、辅助模型与规则**：支持为 Agent 配置多套自定义 LLM Provider / 网关与动态模型源（如 LiteLLM）；可将**会话标题生成**、**跨 Agent 交接摘要**、翻译等旁路任务单独指定给低成本或低延迟的**辅助模型**（复用已有网关凭据）；支持自定义标题规则、跨 Agent 按条件注入并在上下文压缩后重注的**对话规则**、终端 Profile 以及空闲进程内存预算。
-- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中。开发指南见[插件开发指南](docs/PLUGINS.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
+- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中；插件在 Web、macOS、iPhone 和 Android 上按各端能显示的内容呈现。开发指南见[插件开发指南](docs/PLUGINS.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -165,14 +168,17 @@ riffet plugin install my-plugin.tgz
 
 | 扩展点 | 内置 | [官方插件](https://github.com/riffable/riffet-plugins)与示例 |
 | :--- | :--- | :--- |
-| Agent 后端 *（实验性）* | `cursor`、`antigravity`、`droid`、`grok` | `example.echo` |
+| Agent 后端 *（实验性）* | `cursor`、`antigravity`、`grok`、`droid`¹ | `example.echo` |
 | 模型源 | — | `riffet.litellm`、`example.gateway-models` |
-| 会话视图 | `canvas`、`trace` | — |
-| 侧边面板 | `browser` | `riffet.android`、`example.session-stats` |
+| 会话视图 | `canvas`¹、`trace`¹ | — |
+| 侧边面板 | `browser`¹ | `riffet.android`、`example.session-stats` |
 | 页面 | `code-studio` | `example.workbench-sample` |
 | 命令 | `translate` | — |
-| 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`example.tux-theme`、`example.graphite-theme`、`example.mono-icons` |
+| 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`riffet.icon-packs`、`example.tux-theme`、`example.graphite-theme`、`example.mono-icons` |
+| 图表 | — | `riffet.diagrams`（D2、PlantUML、Graphviz、Vega） |
 | IM 通道、分享、语音 | `channel-feishu` | `riffet.channel-telegram`、`riffet.share-s3`、`riffet.speech-local` |
+
+¹ 默认关闭，可在插件中心开启。
 
 <p align="center">
   <picture>
@@ -220,7 +226,7 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 
 ## 各端完成度与分工
 
-Web 端是完整功能主工作台，可安装为 PWA；团队成员已在 Web、iPhone 与 Android 端提供；服务器互联、Agent 互调、多模型协作、任务看板、追踪与代码工作室目前集中在 Web 端提供。
+Web 端是完整功能主工作台，可安装为 PWA；团队成员已在 Web、iPhone 与 Android 端提供；服务器互联、Agent 互调、多模型协作、任务看板、追踪与工作室目前集中在 Web 端提供。
 
 - **macOS**：SwiftUI + AppKit 原生应用，内置服务端运行时，侧重系统级能力与日常会话工作流（菜单栏权限确认、全局快速提问、快捷指令、小组件与聚焦搜索；经授权后 Agent 可截取窗口、读写剪贴板与发送通知）；服务端批量配置与统计页直接跳转 Web 处理，不在原生端重复实现（分工见 [Mac 范围规范](docs/guide/mac-scope.md)）。
 - **iPhone**：SwiftUI 原生应用，共用 Kotlin Multiplatform 客户端核心，支持在推送通知中直接审批或回复（自备 APNs 密钥）、小组件与终端；现阶段需自行签名构建。
@@ -372,8 +378,8 @@ cd apps/macos
 ## 文档索引
 
 - **使用指南**：[对话、模型与会话](docs/guide/conversation.md) · [Cursor 原生会话与自定义网关](docs/guide/cursor.md) · [工作区、多格式预览与 Git](docs/guide/workspace.md) · [远程访问](docs/guide/remote-access.md) · [运行、部署与维护](docs/guide/operations.md) · [代码结构与前端约定](docs/guide/architecture.md) · [CLI 兼容测试](docs/guide/cli-compat.md) · [版本、发布与分发](docs/RELEASE.md)
-- **核心工作流**：[团队与成员](docs/TEAM.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [侧边聊天](docs/DISCUSSIONS.md) · [快速对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
-- **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [Code Studio](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.md) · [主题系统](docs/THEMES.md)
+- **核心工作流**：[团队与成员](docs/TEAM.md) · [成员包](docs/MEMBER-PACKAGES.md) · [Webhook](docs/WEBHOOKS.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [终端会话导入与交还](docs/TERMINAL-SESSIONS.md) · [侧边聊天](docs/DISCUSSIONS.md) · [快速对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
+- **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [工作室](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.md) · [主题系统](docs/THEMES.md)
 - **扩展与运维**：[扩展管理](docs/EXTENSIONS.md) · [插件开发指南](docs/PLUGINS.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux 终端宿主](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi 终端](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
 
 ## 致谢与许可证

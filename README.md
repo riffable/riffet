@@ -89,8 +89,9 @@ Built around a single native CLI session to add multi-view reading, side discuss
 - **Multiple views**: Switch one session between structured conversation, live TUI terminal, canvas, and trace. Canvas lays out outputs as cards by artifact type; trace lists every model request with token usage and tool calls.
 - **Side chats**: Select any span from an answer (including while it is still streaming) to open an independent side discussion next to the main session. It carries a frozen snapshot of the main context without interrupting running turns or cluttering the main transcript, and conclusions can be sent back into the main composer draft.
 - **Mid-turn steering and terminal round-trip**: Send follow-up instructions mid-turn (steer) or queue them for the next turn; import local Claude Code and Codex terminal sessions into Riffet and hand them back with `riffet resume`.
-- **File previews and Git checkpoints**: Preview PDF, Office, notebooks, and many other formats, edit files, and stage or commit line by line. Every turn saves a checkpoint for rollback or forking, and diffs can be annotated and sent back to the agent.
-- **Code Studio and built-in browser**: Open a project in an IDE layout with go to definition, find references, line-by-line blame, side-by-side Git diff review, and embedded terminals; the built-in browser lets people and agents work on the same web page together.
+- **Waiting on you**: When an agent asks for permission or waits on something in its terminal, every client shows why and the ways out.
+- **File previews and Git checkpoints**: Preview Markdown, PDF, notebooks, tables, SQLite, audio, video, and more, edit files, compare files and diffs side by side in two panes, and stage or commit line by line. Every turn saves a checkpoint for rollback or forking, and diffs can be annotated and sent back to the agent.
+- **Studio and built-in browser**: Open a project in an IDE layout with go to definition, find references, line-by-line blame, side-by-side Git diff review, and embedded terminals; the built-in browser lets people and agents work on the same web page together.
 
 <p align="center">
   <picture>
@@ -106,8 +107,10 @@ Turn recurring work — such as project QA verification, release packaging, or p
 
 - **Create from a conversation**: Ask the agent in any session to distill the current workflow into a new member — generating its role, learned lessons, owned projects, agent choice, and permissions in one step, then refine it through chat or the team page.
 - **Role, memory, and scope**: Each member maintains its own `AGENTS.md` and memory files, consolidated and deduplicated nightly; scope can be restricted to personal matters, specific repositories, or cross-project work.
-- **Fine-grained permissions and background triggers**: Enable code edits, task management, background runs, calling other members, browser access, and MCP tools per member; trigger runs on schedules, web page changes, GitHub releases, or task status changes with a daily run cap.
-- **@ mentions and unified inbox**: Mention `@member` in any session to ask a question or delegate work, with results returned to the current thread; actions awaiting approval and key updates gather in the inbox with notifications.
+- **Fine-grained permissions and background triggers**: Enable code edits, dispatching, background runs, browser access, and MCP tools per member; trigger runs on schedules, web page changes, GitHub releases, task status changes, or incoming webhooks with a daily run cap.
+- **Dispatching**: A member allowed to dispatch breaks work into tasks on the board, hands them to other members or agents, and follows them through to acceptance; a member bound to a project dispatches only that project's work.
+- **@ mentions and unified inbox**: Mention `@member` in any session to ask a question or delegate work, with results returned to the current thread; actions awaiting approval, questions awaiting your answer, and key updates from members and sessions gather in the inbox with notifications.
+- **Sharing members**: Export a member to a file and import it on another server or share it with someone else; secrets stay out of the file, memories are picked one by one, and the import lists everything in it that will run.
 
 Members run on native backends such as Claude Code and Codex. Every job a member performs is a real CLI session that you can inspect, interject in, or take over in the terminal at any time. See [Team and members](docs/TEAM.md).
 
@@ -122,7 +125,7 @@ Members run on native backends such as Claude Code and Codex. Every job a member
 ### 03 · Multi-agent collaboration
 
 - **Parallel attempts**: Assign the same task to multiple agents simultaneously, each working in its own Git worktree, then compare diffs and verification results before adopting the best one.
-- **In-session @ calls**: Mention another agent inside a session for read-only consultation or code edits; it runs in its own visible session that you can watch and join at any point.
+- **In-session @ calls**: Mention another agent inside a session for read-only consultation or code edits; it runs in its own session, which opens in a split pane beside yours and takes new instructions while it runs.
 - **Multi-model collaboration**: Run structured debates, roundtables, cross-examinations, or document reviews across several models and synthesize a verdict.
 - **Task board and automations**: Link tasks with dependencies so accepting one automatically starts the next, and assign another agent to verify deliverables; configure scheduled or recurring runs, and let agents schedule wake-ups to return to the current session later.
 
@@ -136,10 +139,10 @@ Members run on native backends such as Claude Code and Codex. Every job a member
 
 ### 04 · Native clients and linked servers
 
-- **Live sync across four platforms**: Browser (PWA), macOS, iPhone, and Android stay synchronized on the same session; pair mobile apps by QR code, and connect one client to multiple servers simultaneously.
-- **IM bots**: Chat with agents and answer permission prompts through Feishu and Telegram bots, binding each chat to a project.
+- **Live sync across four platforms**: Browser (PWA), macOS, iPhone, and Android stay synchronized on the same session, and on iPad, Android tablets, and foldables the layout switches to a sidebar and split panes by window width; pair mobile apps by QR code, and connect one client to multiple servers simultaneously.
+- **IM bots**: Chat with agents or team members and answer permission prompts through Feishu and Telegram bots; each bot and group chat can be assigned the agent or member that answers it and the project it works in, and Feishu answers carry the images and files they mention.
 - **Peer-to-peer linked servers**: Link your local machine, devboxes, and remote hosts directly or over SSH with `riffet link`, managing sessions across all of them from one web workbench and authorizing cross-host commands while each host keeps its own data locally.
-- **End-to-end transport and identity security**: Mobile clients connect over TLS with device credentials bound to secure hardware; linked servers display matching verification codes on both ends, and existing devices are notified when a new device pairs.
+- **End-to-end transport and identity security**: Mobile clients connect over TLS with device credentials bound to secure hardware; linked servers display matching verification codes on both ends, and existing devices are notified when a new device pairs. Credentials are masked in share pages and bot messages.
 
 <p align="center">
   <picture>
@@ -155,7 +158,7 @@ From visual styling and model routing to workbench capabilities, Riffet can be c
 
 - **Appearance and interaction customization**: Choose from multiple interface styles and 6 light/dark-independent built-in themes, or build custom themes with the built-in editor (53 semantic color roles and 16 terminal ANSI slots, synced across devices). Fonts, wallpapers, icon packs, logos, avatars, pinned sidebar items, session UI controls, keyboard shortcuts, and mid-turn Enter behavior (queue or steer) are all customizable.
 - **Custom LLM providers, auxiliary models, and rules**: Configure multiple custom LLM providers/gateways and dynamic model sources (such as LiteLLM) per agent; route side tasks like **session title generation**, **cross-agent handoff summaries**, and translation to cheaper or faster **auxiliary models** reusing existing gateway credentials; define custom title rules, cross-agent **conversation rules** (injected by condition and re-injected after compaction), terminal profiles, and idle-process memory budgets.
-- **Full-stack sandboxed plugin system**: One SDK (`@riffet/plugin-api` and `@riffet/plugin-web`) exposes extension points for agent backends, model sources, session views, side panels, full pages, message/selection commands, project tasks, MCP tools, IM channels, share publishers, speech recognizers, and appearance packs. Built-in capabilities and third-party plugins use the same interfaces; installed third-party packages run in OS-sandboxed isolated processes and isolated web views by default. See the [plugin guide](docs/PLUGINS.md), browse optional official plugins in [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins), or explore the [plugin marketplace](https://riffable.github.io/riffet/plugins/).
+- **Full-stack sandboxed plugin system**: One SDK (`@riffet/plugin-api` and `@riffet/plugin-web`) exposes extension points for agent backends, model sources, session views, side panels, full pages, message/selection commands, project tasks, MCP tools, IM channels, share publishers, speech recognizers, and appearance packs. Built-in capabilities and third-party plugins use the same interfaces; installed third-party packages run in OS-sandboxed isolated processes and isolated web views by default. Plugins show on the web, macOS, iPhone, and Android according to what each client can draw. See the [plugin guide](docs/PLUGINS.md), browse optional official plugins in [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins), or explore the [plugin marketplace](https://riffable.github.io/riffet/plugins/).
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -165,14 +168,17 @@ riffet plugin install my-plugin.tgz
 
 | Extension point | Built in | [Official](https://github.com/riffable/riffet-plugins) and examples |
 | :--- | :--- | :--- |
-| Agent backend *(experimental)* | `cursor`, `antigravity`, `droid`, `grok` | `example.echo` |
+| Agent backend *(experimental)* | `cursor`, `antigravity`, `grok`, `droid`¹ | `example.echo` |
 | Model source | — | `riffet.litellm`, `example.gateway-models` |
-| Session view | `canvas`, `trace` | — |
-| Side panel | `browser` | `riffet.android`, `example.session-stats` |
+| Session view | `canvas`¹, `trace`¹ | — |
+| Side panel | `browser`¹ | `riffet.android`, `example.session-stats` |
 | Page | `code-studio` | `example.workbench-sample` |
 | Command | `translate` | — |
-| Appearance | `avatars` | `riffet.appearance-paper`, `riffet.avatars-dicebear`, `example.tux-theme`, `example.graphite-theme`, `example.mono-icons` |
+| Appearance | `avatars` | `riffet.appearance-paper`, `riffet.avatars-dicebear`, `riffet.icon-packs`, `example.tux-theme`, `example.graphite-theme`, `example.mono-icons` |
+| Diagrams | — | `riffet.diagrams` (D2, PlantUML, Graphviz, Vega) |
 | IM channel, sharing, speech | `channel-feishu` | `riffet.channel-telegram`, `riffet.share-s3`, `riffet.speech-local` |
+
+¹ Off by default; turn it on under Plugins.
 
 <p align="center">
   <picture>
@@ -220,7 +226,7 @@ Scope and known trade-offs:
 
 ## Client scope and differences
 
-The web client carries the full feature set and installs as a PWA; standing team members are available on web, iPhone, and Android; linked servers, agent calls, multi-model collaboration, the task board, trace, and Code Studio are currently web-only.
+The web client carries the full feature set and installs as a PWA; standing team members are available on web, iPhone, and Android; linked servers, agent calls, multi-model collaboration, the task board, trace, and Studio are currently web-only.
 
 - **macOS**: Native SwiftUI + AppKit app with a bundled server runtime, focused on system capabilities and daily session workflows (menu bar approvals, global quick prompt, Shortcuts, widgets, Spotlight, and authorized window capture, clipboard, and notifications); bulk server settings and analytics hand off directly to web instead of duplicating screens ([macOS scope](docs/guide/mac-scope.md)).
 - **iPhone**: Native SwiftUI app sharing the Kotlin Multiplatform client core, supporting permission approvals and replies from push notifications (bring your own APNs key), widgets, and a terminal; currently requires building with your own signing team.
@@ -374,8 +380,8 @@ The checks to run before opening a pull request, and the npm packaging steps, ar
 Design and operations documents under `docs/` are written mainly in Chinese:
 
 - **Guides**: [Conversations, Models & Sessions](docs/guide/conversation.md) · [Cursor CLI & Custom Gateways](docs/guide/cursor.md) · [Workspace, Previews & Git](docs/guide/workspace.md) · [Remote Access](docs/guide/remote-access.md) · [Operations & Deployment](docs/guide/operations.md) · [Architecture](docs/guide/architecture.md) · [CLI Compat](docs/guide/cli-compat.md) · [Release & Distribution](docs/RELEASE.md)
-- **Workflows**: [Team & Members](docs/TEAM.md) · [Task Board](docs/TASK-BOARD.md) · [Review & Orchestration](docs/ORCHESTRATION.md) · [Agent Calls](docs/AGENT-CALLS.md) · [Mid-Turn Steering](docs/STEER.md) · [Side Chats](docs/DISCUSSIONS.md) · [Quick Chat](docs/QUICK-CHAT.md) · [Bookmarks & Highlights](docs/MARKS.md) · [Session Sharing & PDF](docs/SHARES.md) · [Usage & Throughput Stats](docs/STATS.md)
-- **Surfaces & Channels**: [Design System](docs/design/system/README.md) · [Web](docs/WEB.md) · [macOS](docs/MACOS.md) · [Android & Mobile](docs/MOBILE.md) · [iPhone](docs/IOS.md) · [Mobile Terminal](docs/MOBILE-TERMINAL.md) · [IM Channels](docs/design/channels.md) · [Riffet Browser](docs/BROWSER.md) · [Code Studio](docs/CODE-STUDIO.md) · [Trace](docs/TRACE.md) · [Voice Input](docs/VOICE.md) · [Devices & Riffet MCP](docs/DEVICES.md) · [Server Links](docs/SERVER-LINKS.md) · [Themes](docs/THEMES.md)
+- **Workflows**: [Team & Members](docs/TEAM.md) · [Member Packages](docs/MEMBER-PACKAGES.md) · [Webhooks](docs/WEBHOOKS.md) · [Task Board](docs/TASK-BOARD.md) · [Review & Orchestration](docs/ORCHESTRATION.md) · [Agent Calls](docs/AGENT-CALLS.md) · [Mid-Turn Steering](docs/STEER.md) · [Terminal Import & Handback](docs/TERMINAL-SESSIONS.md) · [Side Chats](docs/DISCUSSIONS.md) · [Quick Chat](docs/QUICK-CHAT.md) · [Bookmarks & Highlights](docs/MARKS.md) · [Session Sharing & PDF](docs/SHARES.md) · [Usage & Throughput Stats](docs/STATS.md)
+- **Surfaces & Channels**: [Design System](docs/design/system/README.md) · [Web](docs/WEB.md) · [macOS](docs/MACOS.md) · [Android & Mobile](docs/MOBILE.md) · [iPhone](docs/IOS.md) · [Mobile Terminal](docs/MOBILE-TERMINAL.md) · [IM Channels](docs/design/channels.md) · [Riffet Browser](docs/BROWSER.md) · [Studio](docs/CODE-STUDIO.md) · [Trace](docs/TRACE.md) · [Voice Input](docs/VOICE.md) · [Devices & Riffet MCP](docs/DEVICES.md) · [Server Links](docs/SERVER-LINKS.md) · [Themes](docs/THEMES.md)
 - **Extensibility & Ops**: [Extensions](docs/EXTENSIONS.md) · [Plugin Guide](docs/PLUGINS.md) · [Plugin Architecture](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi terminal](docs/PI.md) · [Updates](docs/UPDATE.md) · [Delivery](docs/DELIVERY.md) · [Sync](docs/SYNC-V3.md) · [Security Model](docs/SECURITY.md) · [Transport & Identity Security](docs/TRANSPORT-SECURITY.md)
 
 ## Acknowledgements and license
