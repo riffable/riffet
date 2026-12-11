@@ -1,12 +1,12 @@
 import { readSurface, surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveSteerToolCall } from '../backend/shell-observation.js';
-import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, type ChatMessage, type ChatPart } from './chat-store.js';
+import { ChatReader, cursorSteerContext, decodeRoot, localShellCommand, mapTranscript, parsePromptTimestamp, reasoningChannel, TranscriptMapper, userQuery, workspaceChatsDir, type ChatMessage, type ChatPart } from './chat-store.js';
 import { CURSOR_SURFACE_PROFILE, cursorFeedbackPrompt, inspectCursorSurface, parseScreen, readLegacyCursorSurface, turnControls } from './screen.js';
 import { readCompleteTranscript, Transcript } from './transcript.js';
 
@@ -866,5 +866,19 @@ describe('screen status', () => {
     expect(parseScreen(gone).subview).toEqual({ working: false });
     // A dialog that mentions going back is not the subagent view.
     expect(parseScreen(['  Pick a model', '  → Composer 2.5', '  Enter to select · esc to go back'].join('\n')).subview).toBeUndefined();
+  });
+
+  it('canonicalizes symlinked workspace paths when locating Cursor chat stores', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-cursor-chats-dir-'));
+    try {
+      const realWorkspace = join(dir, 'real-ws');
+      const linkWorkspace = join(dir, 'link-ws');
+      const configDir = join(dir, 'cursor-config');
+      mkdirSync(realWorkspace, { recursive: true });
+      symlinkSync(realWorkspace, linkWorkspace);
+      expect(workspaceChatsDir(configDir, linkWorkspace)).toBe(workspaceChatsDir(configDir, realWorkspace));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

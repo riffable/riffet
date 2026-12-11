@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Cursor conversations whose project or team-member directory sits under a symlinked path (such as a symlinked `$HOME`) now load and stream their conversation timeline instead of staying blank while the terminal runs.
 - Building Riffet from source (`pnpm build`) now prepares `riffet-mux` automatically via `pnpm build:mux` (reusing an up-to-date binary, downloading a verified release asset, or building locally with Rust), and `riffet status`, `riffet doctor`, and server logs report the active terminal host, fallback reason, and stale source builds clearly.
 - A message you let go after a stop nobody could confirm no longer starts running again, and holds the conversation, when the CLI later reports how that turn ended or carries it on under a new id. The reported ending is still shown.
 - A message you sent while a reply was running, which the CLI handed back as the next message just as you stopped that reply, is no longer cancelled by the stop when it then has to wait for the CLI. It goes out as the next message.
