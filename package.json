@@ -125,7 +125,7 @@
     "fflate": "0.8.3",
     "hast-util-to-html": "9.0.7",
     "katex": "0.19.1",
-    "lucide-react": "0.522.0",
+    "lucide-react": "1.80.0",
     "mermaid": "12.3.0",
     "modern-screenshot": "4.7.0",
     "playwright-core": "1.65.1",
