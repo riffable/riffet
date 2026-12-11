@@ -3912,8 +3912,17 @@ describe('Claude prompt claiming and late confirmation', () => {
   })}\n`;
   const taggedRows = (h: FakeHarness) => rows(h).filter(event => event.type === 'user_message_chunk' && event.data.commandId === 'command-1');
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+  const realSetTimeout = globalThis.setTimeout;
   /** Lets the send reach its receipt wait on real I/O before the faked clock is moved. */
-  const untilPasted = async (h: FakeHarness) => { for (let turn = 0; turn < 200 && h.control.pastes.length === 0; turn += 1) await new Promise(resolve => setImmediate(resolve)); };
+  const untilPasted = async (h: FakeHarness) => {
+    const deadline = performance.now() + 2_000;
+    while (h.control.pastes.length === 0 && performance.now() < deadline) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (h.control.pastes.length === 0) {
+        await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+      }
+    }
+  };
 
   it.each(['turn', 'epoch'])('refuses targeted Stop when the %s changes during its last screen read', async changed => {
     const h = await makeHarness();
