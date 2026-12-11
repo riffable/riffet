@@ -50,8 +50,21 @@ export interface ChatMessage {
   providerOptions?: { cursor?: Record<string, unknown> };
 }
 
+function canonicalWorkspaceCwd(cwd: string): string {
+  try { return realpathSync(cwd); } catch { return cwd; }
+}
+
+/**
+ * Resolves the workspace's Cursor chat directory (`<config>/chats/<md5(cwd)>`).
+ * `cursor-agent` hashes `process.cwd()` (kernel realpath), so symlinked workspaces
+ * (e.g. a symlinked `$HOME` or project path) must be canonicalized before hashing.
+ */
 export function workspaceChatsDir(configDir: string, cwd: string): string {
-  return join(configDir, 'chats', createHash('md5').update(cwd).digest('hex'));
+  const canonical = canonicalWorkspaceCwd(cwd);
+  const canonicalDir = join(configDir, 'chats', createHash('md5').update(canonical).digest('hex'));
+  if (canonical === cwd || existsSync(canonicalDir)) return canonicalDir;
+  const rawDir = join(configDir, 'chats', createHash('md5').update(cwd).digest('hex'));
+  return existsSync(rawDir) ? rawDir : canonicalDir;
 }
 
 export function chatStorePath(configDir: string, cwd: string, chatId: string): string {
