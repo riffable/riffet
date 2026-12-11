@@ -59,14 +59,9 @@ export interface ClaudeSurface {
   draft: boolean;
 }
 
-const TERMINAL_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const RECOVERY_PLACEHOLDER = 'Resend your message to try again';
 const SUGGESTION_PLACEHOLDER = /^Try "[^"\n]+"$/;
 const STYLED_CAPTURE = /\u001b\[[0-9:;]*m/;
-
-export function claudePlainScreen(screen: string): string {
-  return screen.replace(TERMINAL_ESCAPE, '');
-}
 
 /** Adapt screen-only callers and captures without inventing tmux focus or style metadata. */
 export function claudeStringFrame(styled: string, options?: Omit<Parameters<typeof surfaceFrameFromString>[1], 'styleAvailable'>) {
@@ -104,11 +99,6 @@ function composerTailIndex(rowText: ScreenRows, top: number): number {
     return end;
   }
   return -1;
-}
-
-/** Tests only live chrome beside the current main composer. */
-export function claudeScreenBusy(screen: string): boolean {
-  return claudeSurface(screen).foreground === 'busy';
 }
 
 export function claudeSurface(styled: string): ClaudeSurface {
@@ -258,16 +248,26 @@ function lastContentRow(grid: CellGrid, end = grid.rows): number {
 function locateClippedComposer(grid: CellGrid): SurfaceComposer | undefined {
   const footer = lastContentRow(grid);
   const bottom = footer - 1;
-  if (bottom < grid.rows - 4 || !COMPOSER_RULE_PATTERN.test(grid.rowText(bottom) ?? '')
+  if (bottom < 2 || bottom < grid.rows - 4 || !COMPOSER_RULE_PATTERN.test(grid.rowText(bottom) ?? '')
     || endContentColumn(grid, bottom) !== grid.cols || firstContentColumn(grid, bottom) !== 0) return;
   const hint = grid.rowText(footer) ?? '';
   if (!/\(shift\+tab to cycle\)|\? for shortcuts/.test(hint) && !CLAUDE_EFFORT_BADGE_PATTERN.test(hint)) return;
   const topPrompt = /^[❯>][^\S\n]/.test(grid.rowText(0) ?? '');
-  for (let y = topPrompt ? 1 : 0; y < bottom - 1; y++) {
-    if (firstContentColumn(grid, y) !== 2 || endContentColumn(grid, y) < grid.cols - 3) return;
+  const start = topPrompt ? 1 : 0;
+  let nonBlank = 0;
+  for (let y = start; y < bottom; y++) {
+    const first = firstContentColumn(grid, y);
+    if (first < 2) return;
+    const line = grid.rowText(y) ?? '';
+    if (CLAUDE_EFFORT_BADGE_PATTERN.test(line) || CLAUDE_KEY_HINT_PATTERN.test(line)
+      || CLAUDE_TIP_LINE_PATTERN.test(line) || CLAUDE_TOOL_BUSY_LINE_PATTERN.test(line)
+      || CLAUDE_INTERRUPTED_PATTERN.test(line) || CLAUDE_TMUX_NOTICE_PATTERN.test(line)) return;
+    if (first < grid.cols) nonBlank += 1;
   }
+  const hasContent = (y: number) => y >= 0 && y < bottom && firstContentColumn(grid, y) < grid.cols;
+  if (nonBlank === 0 || (!topPrompt && !hasContent(0) && !hasContent(1))
+    || (!hasContent(bottom - 1) && !hasContent(bottom - 2))) return;
   if (topPrompt) return composerGeometry(grid, 0, bottom + 1, 0, bottom, 0, grid.cols);
-  if (firstContentColumn(grid, bottom - 1) !== 2) return;
   return { left: 0, right: grid.cols, top: 0, bottom: bottom + 1,
     input: { left: 2, right: grid.cols, top: 0, bottom } };
 }
@@ -482,11 +482,14 @@ const AGENT_ROW_PATTERN = /^(❯)?[^\S\n]*(?:[├└│][^\S\n]*)*([⏺●◯○
 
 export interface ClaudeAgentRow { name: string; focused: boolean; selected: boolean }
 
-function stringComposerControls(screen: string) {
-  const { grid } = claudeStringFrame(screen);
+function gridComposerControls(grid: CellGrid) {
   const bounds = gridBoxedBounds(grid);
   const footer = bounds && { top: bounds.bottom + 1, bottom: grid.rows, left: 0, right: grid.cols };
   return claudeComposerControls(grid, bounds ? bounds.top + 1 : -1, footer);
+}
+
+function stringComposerControls(screen: string) {
+  return gridComposerControls(claudeStringFrame(screen).grid);
 }
 
 /** Read control labels from the same composer and footer zones as the profile. */
@@ -589,8 +592,8 @@ function tasksEntryFocused(grid: CellGrid, footer: SurfaceZone | undefined): boo
  * The footer counts the shells and monitors running in the background (`⏵⏵ … · 1 shell`); that count is the entry
  * Down reaches first from the input box, and Enter opens the "Background" list from (its focus: `claudeTasksEntryFocused`).
  */
-export function claudeTasksEntryShown(screen: string): boolean {
-  return stringComposerControls(screen).tasksShown;
+export function claudeTasksEntryShown(screen: string | CellGrid): boolean {
+  return (typeof screen === 'string' ? stringComposerControls(screen) : gridComposerControls(screen)).tasksShown;
 }
 
 const TASKS_FOOTER_ENTRY = new RegExp(`(?:^|·)\\s*${TASKS_ENTRY.source}`);
@@ -616,17 +619,13 @@ export type ClaudeBackgroundScreen =
   | { kind: 'task'; closable: boolean }
   | { kind: 'empty'; closable: boolean };
 
-/** The screen's last line offers Esc to close what is drawn (`Esc to close`, `Esc/Enter/Space to close`). */
-export function claudeDialogClosable(screen: string | undefined): boolean {
-  return dialogCloseHint(screen?.trimEnd().split(/\r?\n/).at(-1) ?? '');
-}
-
 function dialogCloseHint(footer: string): boolean {
   return /\bEsc(?:\/\w+)* to close\b/.test(footer);
 }
 
-export function claudeBackgroundScreen(screen: string | undefined): ClaudeBackgroundScreen | undefined {
-  return screen === undefined ? undefined : readBackgroundPanel(claudeStringFrame(screen).grid)?.view;
+export function claudeBackgroundScreen(screen: string | CellGrid | undefined): ClaudeBackgroundScreen | undefined {
+  if (screen === undefined) return undefined;
+  return readBackgroundPanel(typeof screen === 'string' ? claudeStringFrame(screen).grid : screen)?.view;
 }
 
 function readBackgroundPanel(grid: CellGrid): { view: ClaudeBackgroundScreen; panel: string[]; footer: string } | undefined {

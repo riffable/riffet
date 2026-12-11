@@ -250,7 +250,7 @@ export class ClaudeSends {
           // A reader can leave the keyboard on a background agent or the footer's tasks entry.
           if (frame && surface.kind === 'composer' && (surface.keyboard === 'subagent_composer' || surface.keyboard === 'footer')) {
             if (untested) {
-              const tasks = surface.keyboard === 'footer' && claudeTasksEntryShown(frame.grid.plainText());
+              const tasks = surface.keyboard === 'footer' && claudeTasksEntryShown(frame.grid);
               throw conservativeHold(untested, tasks
                 ? `Claude Code ${untested} has its background tasks entry focused; give its input box the keyboard`
                 : `Claude Code ${untested} is showing a background agent; switch its terminal back to the main agent`);

@@ -1,11 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { SurfaceTracker } from '@riffet/plugin-api/kit';
+import { stripTerminalSequences, SurfaceTracker } from '@riffet/plugin-api/kit';
 import {
   CLAUDE_SURFACE_PROFILE, claudeStringFrame,
   claudeAgentRows, claudeBackgroundScreen, claudeComposerHoldsPrompt, claudeComposerText, claudeComposerVisible, claudeFooterFocused,
-  claudePlainScreen, claudeScreenBusy, claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
+  claudeSurface, claudeTasksEntryShown, claudeViewsSubagent,
 } from '../../adapters/cli/claude-code.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { localRedactions } from '../../../../../scripts/terminal-fixture-guards.js';
@@ -77,13 +77,13 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
       keyboard: 'main_composer', foreground: 'ready', background: 'present', draft: false, draftKind: 'placeholder',
       terminalId: terminal.id, epoch: terminal.epoch,
     });
-    expect(inspectClaudeScreen(claudePlainScreen(screen), terminal, () => false))
+    expect(inspectClaudeScreen(stripTerminalSequences(screen), terminal, () => false))
       .toMatchObject({ foreground: 'ready', draft: false, draftKind: 'placeholder' });
     // Change the captured 2.1.332 wording while keeping Ink's inverse cursor and dim hint.
     const novelHint = screen.replace(/\x1b\[7mR\x1b\[0;2mesend your message to try again/, '\x1b[7mN\x1b[0;2mew wording in CLI 2.2');
     expect(novelHint).not.toBe(screen);
     expect(inspectClaudeScreen(novelHint, terminal, () => false)).toMatchObject({ foreground: 'ready', draftKind: 'placeholder' });
-    expect(inspectClaudeScreen(claudePlainScreen(novelHint), terminal, () => false)).toMatchObject({ draftKind: 'foreignDraft' });
+    expect(inspectClaudeScreen(stripTerminalSequences(novelHint), terminal, () => false)).toMatchObject({ draftKind: 'foreignDraft' });
     const draft = screen.replace(/^([^\n]*❯)[^\n]*try again[^\n]*$/m, '$1 Resend your message to try again');
     expect(draft).not.toBe(screen);
     expect(inspectClaudeScreen(draft, terminal, () => false)).toMatchObject({ draft: true, draftKind: 'foreignDraft' });
@@ -106,7 +106,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   'composer-paste': screen => {
     atComposer(screen);
-    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(claudeSurface(screen).foreground).not.toBe('busy');
     expect(claudeComposerHoldsPrompt(screen, 'line one\nline two')).toBe(true);
   },
   'agent-list': (screen, version) => {
@@ -144,7 +144,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   'agent-view': screen => {
     atComposer(screen);
-    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(claudeSurface(screen).foreground).not.toBe('busy');
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({ keyboard: 'footer', foreground: 'unknown', background: 'present' });
     expect(claudeViewsSubagent(screen)).toBe(true);
     expect(inspectClaudeScreen(screen.replace(/^.*↑\/↓ to select.*$/m, ''), terminal, () => false))
@@ -212,7 +212,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   // A tool running under the spinner: nothing to draft.
   'live-tool-running': screen => {
-    expect(claudeScreenBusy(screen)).toBe(true);
+    expect(claudeSurface(screen).foreground).toBe('busy');
     const turn = live(screen);
     expect(turn.prompt).toMatch(/^First run the shell command ls -la with the Bash tool\. .* some inline code\.$/);
     expect(turn.kinds).toEqual(['tool', 'other']);
@@ -247,7 +247,7 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
   },
   // A finished answer: the repaint's copy of two code lines is dropped, the box table read back as Markdown.
   'live-seam': screen => {
-    expect(claudeScreenBusy(screen)).toBe(false);
+    expect(claudeSurface(screen).foreground).not.toBe('busy');
     const turn = live(screen);
     expect(turn.kinds).toEqual(['text', 'other']);
     const text = screenMarkdown(turn.blocks[0]!.lines, 98);
