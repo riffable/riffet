@@ -331,6 +331,73 @@ export function isGeneratedSource(file: string, content: string): boolean {
   return GENERATED_HEADER.test(head);
 }
 
+const PACKAGE_LINE = /^package\s+[\w.]+;?$/;
+const IMPORT_START = /^(?:@(?:testable|_exported)\s+)?(?:(?:public|internal|private|fileprivate)\s+)?import\s+(?:type\s+)?(?:[\w*{]|['"])/;
+const SINGLE_MODULE_IMPORT = /^(?:@(?:testable|_exported)\s+)?(?:(?:public|internal|private|fileprivate)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?[\w.*]+(?:\s+as\s+\w+)?\s*;?$/;
+
+/**
+ * Counts effective code lines in TS/JS, Swift, and Kotlin source files, excluding:
+ * - blank / whitespace-only lines
+ * - line comments (`// ...`) and block comments (`/* ... *\/`, including nested blocks)
+ * - `import` declarations (single- and multi-line) and Kotlin `package` headers
+ *
+ * Keeps comments, readable formatting, and clean imports free from penalizing the 1000-line ratchet.
+ */
+export function countEffectiveLines(content: string): number {
+  const lines = content.split('\n');
+  let count = 0;
+  let blockDepth = 0;
+  let inTemplate = false;
+  let inImport = false;
+  for (const raw of lines) {
+    const startedInTemplate = inTemplate;
+    let code = '';
+    let quote: '"' | "'" | null = null;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i]!;
+      const next = raw[i + 1];
+      if (blockDepth > 0) {
+        if (ch === '/' && next === '*') { blockDepth++; i++; }
+        else if (ch === '*' && next === '/') { blockDepth--; i++; }
+        continue;
+      }
+      if (inTemplate) {
+        code += ch;
+        if (ch === '\\' && next !== undefined) { code += next; i++; }
+        else if (ch === '`') inTemplate = false;
+        continue;
+      }
+      if (quote) {
+        code += ch;
+        if (ch === '\\' && next !== undefined) { code += next; i++; }
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '/' && next === '/') break;
+      if (ch === '/' && next === '*') { blockDepth = 1; i++; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; code += ch; continue; }
+      if (ch === '`') { inTemplate = true; code += ch; continue; }
+      code += ch;
+    }
+    const trimmed = code.trim();
+    if (!trimmed) continue;
+    if (!startedInTemplate && !inTemplate) {
+      if (inImport) {
+        if (/\bfrom\s*['"]/.test(trimmed) || trimmed.endsWith(';')) inImport = false;
+        continue;
+      }
+      if (PACKAGE_LINE.test(trimmed)) continue;
+      if (IMPORT_START.test(trimmed)) {
+        const done = /\bfrom\s*['"]/.test(trimmed) || /^import\s+['"]/.test(trimmed) || SINGLE_MODULE_IMPORT.test(trimmed);
+        if (!done) inImport = true;
+        continue;
+      }
+    }
+    count++;
+  }
+  return count;
+}
+
 /** Trees where every source file must belong to a module (docs/guide/aif.md §5.1); more join as they are declared. */
 const COVERED = [
   'apps/server/src/',
@@ -729,7 +796,7 @@ function verify(args: string[]) {
     if (isGeneratedSource(file, text)) continue;
     const recorded = baseline.lines[file];
     if (recorded === undefined) continue;
-    const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    const lines = countEffectiveLines(text);
     if (lines > recorded) {
       const diff = diffLineStats(file);
       const delta = diff ? `（本次 +${diff.added} / -${diff.removed}，净增 ${diff.added - diff.removed >= 0 ? '+' : ''}${diff.added - diff.removed}）` : '';
@@ -833,7 +900,7 @@ function check(args: string[]) {
     if (!SOURCE.test(file) || TEST.test(file) || !moduleOf(modules, file) || !existsSync(join(root, file))) continue;
     const text = readFileSync(join(root, file), 'utf8');
     if (isGeneratedSource(file, text)) continue;
-    sizes.set(file, text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
+    sizes.set(file, countEffectiveLines(text));
   }
   const { errors: over, warnings } = evaluateFileSizes(sizes, baseline, { update, added });
   if (update) {
@@ -1017,7 +1084,7 @@ function churn(days: number) {
   return [...touched].filter(([, entry]) => entry.changes >= 3).flatMap(([file, entry]) => {
     const text = readFileSync(join(root, file), 'utf8');
     if (isGeneratedSource(file, text)) return [];
-    return [{ file, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0), ...entry, language: /\.swift$/.test(file) ? 'Swift' : /\.kt$/.test(file) ? 'Kotlin' : 'TypeScript' }];
+    return [{ file, lines: countEffectiveLines(text), ...entry, language: /\.swift$/.test(file) ? 'Swift' : /\.kt$/.test(file) ? 'Kotlin' : 'TypeScript' }];
   });
 }
 
@@ -1120,7 +1187,7 @@ function report(args: string[]) {
   for (const [file, recorded] of Object.entries(baseline.lines)) {
     if (!existsSync(join(root, file))) continue;
     const text = readFileSync(join(root, file), 'utf8');
-    const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+    const lines = countEffectiveLines(text);
     if (lines > recorded) signals.push(`基线文件增长：${file} ${recorded} → ${lines} 行，核对新增内容的所有者（§5.1.1 所有权五问）。`);
   }
   const hostGrowth = ROLE_HOSTS.flatMap(({ file, client }) => {
