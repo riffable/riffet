@@ -6,6 +6,7 @@
 
 ### 工作台
 
+- 核对终端里归属 CLI 进程时改为单次进程快照加 macOS 批量工作目录查询，减少高负载下发消息时因进程扫描超时引发的卡顿。
 - 当 `$HOME` 或数据目录位于软链路径下时，Antigravity 会话不再在首条消息立即报 `AGY_NOT_RUNNING` 发送失败；已验证版本的 Antigravity（含团队成员）与 Claude Code API Key 配置现会自动跳过首次配色/引导向导，无法跳过的引导页则稳定挂起队列等待终端完成。
 - 当项目或团队成员工作目录位于软链路径下（例如软链的 `$HOME`）时，Cursor 会话现在能正常读取并渲染对话时间线，不再出现终端有输出而会话视图一直空白的问题。
 - 从源码构建 Riffet（`pnpm build`）现会自动经 `pnpm build:mux` 准备 `riffet-mux`（复用最新产物、按校验和拉取预编译 Release，或在安装 Rust 时本机编译），同时 `riffet status`、`riffet doctor` 与服务启动日志会明确显示当前终端宿主、回退原因与源码过期提示。

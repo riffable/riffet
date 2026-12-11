@@ -46,7 +46,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 外部输入是 tmux（至少 3.2）的 control 流与 `capture-pane`、`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 3 帧（`apps/server/src/routes/terminals.ts`）。
 - 录制：移动端 VT 引擎的 tmux 流录制由 `scripts/record-terminal-fixtures.ts` 生成，位于 `apps/mobile/terminal/fixtures/tmux/`，与本模块用同一套 tmux 环境。服务端没有独立的录制回放，`history.test.ts` 对拍 tmux 的网格。
 - `load-buffer` 超时或暂时无法创建进程时，重试一次同名私有缓冲区的写入。写入 pane 前复核交互锁，失败时清理缓冲区。`pasteToTerminal` 在写入前剥离正文里真正的 `\x1b[200~` / `\x1b[201~` 控制序列，防止 `tmux paste-buffer -p` 原样透传截断 bracketed paste。
-- `pane-inspection.ts#inspectPane` 在一次 `list-panes` 中读取 PID、存活状态和启动标记，共用调用方的核对时限。读超时只表示没有核实归属。
+- `pane-inspection.ts#inspectPane` 在一次 `list-panes` 中读取 PID、存活状态和启动标记，进程树与命令行由单次 `ps -ww -eo pid=,ppid=,command=` 快照读取，macOS 的工作目录将命中 PID 合并为单次 `lsof -a -p <pids> -d cwd -Fpn` 查询，共用调用方的核对时限。读超时只表示没有核实归属。
 - 各 Agent 的启动失败文案与就绪判断由驱动给出（`service.ts#TerminalBehaviourSource`），本模块不认识具体 Agent。
 
 ## 排障
