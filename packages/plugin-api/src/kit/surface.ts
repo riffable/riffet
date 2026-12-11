@@ -53,6 +53,7 @@ export interface SurfaceReading {
   readonly background: Background;
   readonly draft: DraftKind;
   readonly draftText?: string;
+  readonly statusDigest?: string;
   readonly reason?: SurfaceReason;
   readonly unknownSince?: number;
   readonly escalationReady: boolean;
@@ -344,12 +345,18 @@ function zoneTail(grid: CellGrid, zone: SurfaceZone | undefined): string[] {
   return lines;
 }
 
+/** SHA-256 hex digest of the trimmed text lines inside `zone`. */
+export function hashSurfaceZone(grid: CellGrid, zone: SurfaceZone): string {
+  const digest = createHash('sha256');
+  for (let y = zone.top; y < zone.bottom; y++) digest.update(zoneText(grid, zone, y)).update('\n');
+  return digest.digest('hex');
+}
+
 function zoneDigests(grid: CellGrid, zone: SurfaceZone): Pick<SurfaceSample, 'statusTextDigest' | 'statusStyleDigest'> {
-  const text = createHash('sha256');
-  const styles = grid.styleAvailable ? createHash('sha256') : undefined;
+  const statusTextDigest = hashSurfaceZone(grid, zone);
+  if (!grid.styleAvailable) return { statusTextDigest };
+  const styles = createHash('sha256');
   for (let y = zone.top; y < zone.bottom; y++) {
-    text.update(zoneText(grid, zone, y)).update('\n');
-    if (!styles) continue;
     for (const { start, end, style } of grid.styledRuns(y)) {
       if (end <= zone.left || start >= zone.right) continue;
       const { fg, bg, dim, bold, inverse, underline } = style;
@@ -357,7 +364,11 @@ function zoneDigests(grid: CellGrid, zone: SurfaceZone): Pick<SurfaceSample, 'st
     }
     styles.update('\n');
   }
-  return { statusTextDigest: text.digest('hex'), statusStyleDigest: styles?.digest('hex') };
+  return { statusTextDigest, statusStyleDigest: styles.digest('hex') };
+}
+
+function withStatusDigest(reading: SurfaceReading, statusDigest: string | undefined): SurfaceReading {
+  return statusDigest === undefined ? reading : { ...reading, statusDigest };
 }
 
 function sameBinding(a: FrameEvidence, b: FrameEvidence): boolean {
@@ -486,7 +497,7 @@ export class SurfaceTracker {
     resolved = this.rememberUnknown(resolved, frame);
     this.baseline = previous;
     this.last = { ...current, reading: sampleReading(resolved), ambiguousSince };
-    return resolved;
+    return withStatusDigest(resolved, current.statusTextDigest);
   }
 
   /** Check a lock-held capture against the last settled observation without changing the observation window. */
@@ -498,21 +509,26 @@ export class SurfaceTracker {
       return this.withUnknown(unresolved('stale_frame'), frame, prior.capturedAt);
     }
     const reading = readSurface(frame, this.profile, context);
-    if (!prior || !comparable(prior, frame)) return this.withUnknown(reading, frame);
+    if (!prior || !comparable(prior, frame)) {
+      const digest = reading.zones.status ? hashSurfaceZone(frame.grid, reading.zones.status) : undefined;
+      return withStatusDigest(this.withUnknown(reading, frame), digest);
+    }
     const current = sample(frame, reading);
     const moving = frame.frameId !== prior.frameId ? motion(prior, current) : undefined;
-    if (moving && reading.foreground !== 'busy') return { ...reading, foreground: 'busy', reason: moving };
+    if (moving && reading.foreground !== 'busy') {
+      return withStatusDigest({ ...reading, foreground: 'busy', reason: moving }, current.statusTextDigest);
+    }
     if (reading.keyboard === 'main_composer' && sameOutput(prior, current)) {
       if (prior.reading.reason === 'status_activity' || prior.reading.reason === 'output_growth') {
-        return { ...reading, foreground: 'busy', reason: prior.reading.reason };
+        return withStatusDigest({ ...reading, foreground: 'busy', reason: prior.reading.reason }, current.statusTextDigest);
       }
       if (reading.reason === 'ambiguous_status' && prior.reading.foreground === 'ready'
           && prior.ambiguousSince !== undefined && this.baseline && sameOutput(this.baseline, prior)
           && !context.nativeTurnOpen && quietEnough(frame) && prior.outputRevision === frame.outputRevision) {
-        return { ...reading, foreground: 'ready', reason: undefined };
+        return withStatusDigest({ ...reading, foreground: 'ready', reason: undefined }, current.statusTextDigest);
       }
     }
-    return this.withUnknown(reading, frame);
+    return withStatusDigest(this.withUnknown(reading, frame), current.statusTextDigest);
   }
 
   private unknownFor(binding: ObservedBinding): UnknownHold | undefined {

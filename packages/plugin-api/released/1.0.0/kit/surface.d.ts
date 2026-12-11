@@ -44,6 +44,7 @@ export interface SurfaceReading {
     readonly background: Background;
     readonly draft: DraftKind;
     readonly draftText?: string;
+    readonly statusDigest?: string;
     readonly reason?: SurfaceReason;
     readonly unknownSince?: number;
     readonly escalationReady: boolean;
@@ -84,6 +85,8 @@ export declare function borderColumns(grid: CellGrid, y: number, leftChar: strin
 } | undefined;
 /** Read one capture without drawing conclusions that require a second observation. */
 export declare function readSurface(frame: TerminalSurfaceFrame, profile: TuiSurfaceProfile, context?: SurfaceObservationContext): SurfaceReading;
+/** SHA-256 hex digest of the trimmed text lines inside `zone`. */
+export declare function hashSurfaceZone(grid: CellGrid, zone: SurfaceZone): string;
 /** One per binding. Retains two capture samples and the start timestamps of the current holds. */
 export declare class SurfaceTracker {
     private readonly profile;

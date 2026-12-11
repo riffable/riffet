@@ -1,6 +1,6 @@
 import { AppError } from '../../errors.js';
-import { navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer, type SurfaceNavigationOptions,
-  type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { matchScrolledTailOffset, navigateSurface, readSurfaceNode, type CellGrid, type SurfaceComposer,
+  type SurfaceNavigationOptions, type SurfaceNavigationResult, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeStopRequest, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { CLAUDE_CODE_PASTE_PLACEHOLDER_PATTERN, claudeComposerClipped, claudeComposerHiddenRows, claudeStringFrame } from '../../adapters/cli/claude-code.js';
 import type { TerminalInteractionControl } from '../../terminal/service.js';
@@ -53,30 +53,6 @@ const claudePasteText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\
 
 export type PasteBlock = 'composer_missing' | 'composer_keyboard' | 'draft_empty' | 'draft_unchanged'
   | 'draft_unreadable' | 'paste_chip_mismatch' | 'wrapped_draft_mismatch' | 'image_draft_mismatch';
-
-/**
- * Match the visible scrolled tail backward from the end of `text` and return the start offset of `rows[0]`.
- * Each captured row omits trailing spaces (before `\n` or at a word-wrap break).
- */
-function scrolledTailOffset(rows: readonly string[], text: string): number | undefined {
-  let end = text.length;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const line = rows[i]!;
-    const start = end - line.length;
-    if (start < 0 || text.slice(start, end) !== line) return undefined;
-    if (i === 0) return !line && text[start - 1] !== '\n' ? undefined : start;
-    if (start === 0) return undefined;
-    if (text[start - 1] === '\n') {
-      end = start - 1;
-      while (end > 0 && text[end - 1] === ' ') end--;
-    } else {
-      if (!line) return undefined;
-      end = start;
-      while (end > 0 && text[end - 1] === ' ') end--;
-    }
-  }
-  return undefined;
-}
 
 function inputEndColumn(grid: CellGrid, composer: SurfaceComposer, y: number): number {
   const left = y === composer.input.top ? composer.input.left : (composer.continuationLeft ?? composer.input.left);
@@ -251,7 +227,7 @@ export class ComposerDriver {
         ? frame.cursorY === endY && frame.cursorX >= endX
         : Boolean(frame.grid.cell(endX, endY)?.style.inverse);
       if (endCursor && lines.join('').trim().length >= 16) {
-        const offset = scrolledTailOffset(lines, expected);
+        const offset = matchScrolledTailOffset(lines, expected);
         if (offset !== undefined && offset >= Math.max(1, hidden)) {
           const remaining = expected.slice(offset);
           if (wrappedDraftPrefix(frame.grid, composer, shown, remaining) === remaining) return;

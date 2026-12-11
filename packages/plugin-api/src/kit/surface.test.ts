@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  borderColumns, lastRowMatching, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS,
-  type SurfaceStringOptions, type TuiSurfaceProfile,
+  borderColumns, hashSurfaceZone, lastRowMatching, promptInputLeft, readSurface, rowBand, surfaceFrameFromString, SurfaceTracker,
+  UNKNOWN_ESCALATION_MS, type SurfaceStringOptions, type TuiSurfaceProfile,
 } from './surface.js';
 import type { TerminalSurfaceFrame } from './surface-grid.js';
 
@@ -321,6 +321,25 @@ describe('SurfaceTracker', () => {
     suspendedMs = 10_000;
     expect(proseTracker.observe(at(11_000, '  Static prose')).foreground).toBe('unknown');
     expect(proseTracker.observe(at(12_000, '  Static prose')).foreground).toBe('ready');
+  });
+
+  it('exposes statusDigest on SurfaceTracker readings matching hashSurfaceZone', () => {
+    const tracker = new SurfaceTracker(profile);
+    const first = at(0, 'Status A');
+    const second = at(200, 'Status A   ');
+    const third = at(400, 'Status B');
+    const r1 = tracker.observe(first);
+    const r2 = tracker.readCurrent(second);
+    const r3 = tracker.observe(third);
+    expect(r1.statusDigest).toBe(hashSurfaceZone(first.grid, r1.zones.status!));
+    expect(r2.statusDigest).toBe(r1.statusDigest);
+    expect(r3.statusDigest).toBe(hashSurfaceZone(third.grid, r3.zones.status!));
+    expect(r3.statusDigest).not.toBe(r1.statusDigest);
+    // Split-pane sub-rect hashes only columns inside the zone.
+    const splitA = surfaceFrameFromString('left text | diff A', { styleAvailable: false, cols: 20, rows: 1 }).grid;
+    const splitB = surfaceFrameFromString('left text | diff B', { styleAvailable: false, cols: 20, rows: 1 }).grid;
+    const leftZone = { left: 0, right: 10, top: 0, bottom: 1 };
+    expect(hashSurfaceZone(splitA, leftZone)).toBe(hashSurfaceZone(splitB, leftZone));
   });
 });
 

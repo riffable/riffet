@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { agree } from '../../store/run-lifecycle.js';
 import { deliveredMessage } from '../input-release.js';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, NativeTurnTarget, Run, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
@@ -6,7 +5,7 @@ import { AppError } from '../../errors.js';
 import { isLiveActivity } from '../../journal/activity.js';
 import { DORMANT_POLL_MS, DormancyClock } from '../shared/dormancy.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
-import { awakeClock, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { awakeClock, hashSurfaceZone, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { claudeSurface } from '../../adapters/cli/claude-code.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
@@ -402,14 +401,7 @@ export class ClaudeScreenWatch {
         if (!zone) return;
         // Compare the status/prose itself. Cursor and footer hints can change while the CLI is idle,
         // and in split layouts the independent diff panel can repaint outside this region.
-        const digest = createHash('sha256');
-        for (let y = zone.top; y < zone.bottom; y++) {
-          let line = '';
-          if (zone.left === 0 && zone.right === current.cols) line = current.grid.rowText(y) ?? '';
-          else for (let x = zone.left; x < zone.right; x++) line += current.grid.cell(x, y)?.char ?? '';
-          digest.update(line).update('\n');
-        }
-        return digest.digest('base64url');
+        return hashSurfaceZone(current.grid, zone);
       }
       if (screen.foreground !== 'ready') return;
       if (screen.draftKind === 'empty' || screen.draftKind === 'placeholder') return 'ready';

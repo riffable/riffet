@@ -1,5 +1,5 @@
 import { GROK_RUNTIME_BUDGET } from '@contracts';
-import { materializeAttachment, waitFor } from '@riffet/plugin-api/kit';
+import { materializeAttachment, waitFor, wipeOwnedComposer } from '@riffet/plugin-api/kit';
 import type { AgentDelivery, AgentHost, AgentSendRequest, AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
 import { attach, changed, drain, watch, type Hub, type Runtime } from './runtime.js';
 import { grokComposerEmpty, grokDraftOwnedPrefix, grokPasteMatches } from './screen.js';
@@ -59,27 +59,18 @@ async function wipeOwnedPaste(
   binding: { id: string; epoch: number },
   expectedText: string,
 ): Promise<boolean> {
-  const read = async () => {
-    const frame = await runtime.surface.capture(host.terminals, binding, { control });
-    return runtime.surface.inspect(frame, binding, { observe: false, expectedOwnedText: expectedText });
-  };
-  let surface = await read();
-  if (grokComposerEmpty(surface)) return true;
-  if (!grokDraftOwnedPrefix(surface, expectedText)) return false;
-  let stalled = 0;
-  for (let round = 0; round < MAX_WIPE_ROUNDS; round++) {
-    const before = surface.reading.draftText;
-    for (const key of ['C-u', 'C-k', 'BSpace']) {
-      if (grokComposerEmpty(surface)) return true;
-      if (!grokDraftOwnedPrefix(surface, expectedText)) return false;
-      await control.keys([key]);
-      await new Promise<void>(resolve => setTimeout(resolve, 40));
-      surface = await read();
-    }
-    if (surface.reading.draftText !== before) stalled = 0;
-    else if (++stalled >= 2) break;
-  }
-  return grokComposerEmpty(surface);
+  const { cleared } = await wipeOwnedComposer({
+    control,
+    read: async () => {
+      const frame = await runtime.surface.capture(host.terminals, binding, { control });
+      return runtime.surface.inspect(frame, binding, { observe: false, expectedOwnedText: expectedText });
+    },
+    isEmpty: grokComposerEmpty,
+    mayErase: surface => grokDraftOwnedPrefix(surface, expectedText),
+    draftText: surface => surface.reading.draftText,
+    maxRounds: MAX_WIPE_ROUNDS,
+  });
+  return cleared;
 }
 
 export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest): Promise<AgentDelivery> {
