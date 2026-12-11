@@ -288,9 +288,14 @@ export async function rememberPermission(geminiDir: string, grant: string): Prom
 }
 
 const ONBOARDING_FIELDS = ['onboardingComplete', 'consumerOnboardingComplete', 'enterpriseOnboardingComplete'] as const;
-// agy records onboarding in this cache from 1.5.18. Copying it is inferred setup state, so it runs only on versions
-// the compatibility suite verified (`cliCapabilityMode`); an untested agy keeps its own onboarding screens.
+// agy records onboarding in this cache from 1.5.18. Copying or seeding it is inferred setup state, so it runs only on
+// versions the compatibility suite verified (`cliCapabilityMode`); an untested agy keeps its own onboarding screens.
 const ONBOARDING_CACHE_RANGE = { minimum: '1.5.18', testedThrough: AGY_TESTED_VERSION };
+const API_KEY_ONBOARDING: Readonly<Record<(typeof ONBOARDING_FIELDS)[number], boolean>> = {
+  onboardingComplete: true,
+  consumerOnboardingComplete: true,
+  enterpriseOnboardingComplete: false,
+};
 
 function knownOnboarding(value: Record<string, unknown> | undefined): value is Record<(typeof ONBOARDING_FIELDS)[number], boolean> {
   return Boolean(value && Object.keys(value).length === ONBOARDING_FIELDS.length
@@ -304,34 +309,53 @@ async function usesLocalKeyring(geminiDir: string): Promise<boolean> {
     && (!agyRecord(config?.userSettings) || config.userSettings.enableAdc !== true);
 }
 
-/** The cache records completion. agy saves the data-sharing choice with the signed-in account. */
-async function inheritOnboarding(profile: AgyProfile, geminiDir: string, cwd: string, canInherit: () => boolean): Promise<void> {
-  const sourceDir = await realpath(profile.sourceDir);
-  if (geminiDir === sourceDir) return;
+/**
+ * The cache records completion. For Google sign-in, standing members inherit only a completed owner cache whose
+ * account uses the local keyring; for API-key profiles (no Google account sign-in), a missing or untouched cache
+ * is seeded directly so agy does not stop on its first-run color-scheme/terms wizard.
+ */
+async function ensureOnboarding(
+  profile: AgyProfile,
+  geminiDir: string,
+  cwd: string,
+  canInherit?: () => boolean,
+): Promise<void> {
+  const sourceDir = await realpath(profile.sourceDir).catch(() => profile.sourceDir);
+  const targetDir = await realpath(geminiDir).catch(() => geminiDir);
   const file = join('antigravity-cli', 'cache', 'onboarding.json');
-  for (const dir of [join(geminiDir, 'antigravity-cli'), join(geminiDir, 'antigravity-cli', 'cache')]) {
+  for (const dir of [join(targetDir, 'antigravity-cli'), join(targetDir, 'antigravity-cli', 'cache')]) {
     const state = await stat(dir);
     if (state && !state.isDirectory()) return;
   }
-  const target = join(geminiDir, file);
+  const target = join(targetDir, file);
   const initial = await json(target);
   if (initial && (!knownOnboarding(initial) || ONBOARDING_FIELDS.some(key => initial[key]))) return;
-  const source = join(sourceDir, file);
-  if (dirname(source) !== await realpath(dirname(source))) return;
-  const owner = await json(source);
-  if (!knownOnboarding(owner) || !owner.onboardingComplete
-    || owner.consumerOnboardingComplete === owner.enterpriseOnboardingComplete) return;
-  // Google sign-in is shared only through the native keyring. A profile key is passed explicitly and has no account session.
-  if (!profile.hasApiKey && (
-    process.env.AGY_ADC_AUTH === 'true' || !await usesLocalKeyring(profile.sourceDir) || !await usesLocalKeyring(geminiDir)
-  )) return;
+  let desired: Readonly<Record<(typeof ONBOARDING_FIELDS)[number], boolean>> | undefined;
+  if (targetDir !== sourceDir) {
+    const source = join(sourceDir, file);
+    const sourceCache = await realpath(dirname(source)).catch(() => undefined);
+    if (sourceCache === dirname(source)) {
+      const owner = await json(source);
+      if (knownOnboarding(owner) && owner.onboardingComplete
+        && owner.consumerOnboardingComplete !== owner.enterpriseOnboardingComplete) {
+        // Google sign-in is shared only through the native keyring. A profile key is passed explicitly and has no account session.
+        if (profile.hasApiKey || (
+          process.env.AGY_ADC_AUTH !== 'true' && await usesLocalKeyring(profile.sourceDir) && await usesLocalKeyring(targetDir)
+        )) {
+          desired = owner;
+        }
+      }
+    }
+  }
+  if (!desired && profile.hasApiKey) desired = API_KEY_ONBOARDING;
+  if (!desired) return;
   const result = await runProcess(profile.executable, ['--version'], { cwd, timeoutMs: 5000, maxOutputBytes: 4096 });
   if (result.code !== 0 || !isVerifiedCliVersion(ONBOARDING_CACHE_RANGE, result.stdout)) return;
   // Another launch or agy itself can have finished setup while the version check was running.
   const current = await json(target);
   if (current && (!knownOnboarding(current) || ONBOARDING_FIELDS.some(key => current[key]))) return;
-  if (!canInherit()) return;
-  await write(target, owner);
+  if (canInherit && !canInherit()) return;
+  await write(target, desired);
 }
 /** The reader's own custom models stay; the launch's model is added under its id unless they already define it. */
 function withCustomModel(value: unknown, id: string): Record<string, unknown> {
@@ -493,7 +517,9 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   if (!legacy && input.geminiDirOverride && input.canInheritMemberOnboarding
     && dirname(geminiDir) === join(stateRoot, 'standing')) {
     // Unavailable or unknown cache data is left to the native setup flow.
-    await inheritOnboarding(input.profile, geminiDir, project, input.canInheritMemberOnboarding).catch(() => undefined);
+    await ensureOnboarding(input.profile, geminiDir, project, input.canInheritMemberOnboarding).catch(() => undefined);
+  } else if (!legacy && !input.geminiDirOverride && input.profile.hasApiKey) {
+    await ensureOnboarding(input.profile, geminiDir, project).catch(() => undefined);
   }
   await privateDirectory(bridgeDir);
   const launchesDir = join(root, 'launches');

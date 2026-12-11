@@ -9,12 +9,13 @@ import type { AgentReservation } from '@riffet/plugin-api/experimental/agent';
 import { claudeComposerVisible } from '../../adapters/cli/claude-code.js';
 import { extensionsOffNames } from '../../extensions/toggles.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
+import { isVerifiedCliVersion } from '../shared/cli-version.js';
 import type { WarmTerminals } from '../shared/warm-terminals.js';
 import { sessionLaunchInput, type LaunchKeyParts } from '../shared/launch-input.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
-import { claudeAvailability, executableOf, permissionArgs, profileEnv, string } from './launch.js';
+import { CLAUDE_CLI_VERSIONS, apiKeyHelper, claudeAvailability, executableOf, permissionArgs, profileEnv, string } from './launch.js';
 import { declaredLongContext, modelArgs, validateModelSelection } from './models.js';
 import { parseClaudeScreenDialog } from './screen-dialog.js';
 
@@ -80,7 +81,11 @@ export async function startClaudeWarm(options: {
   await validateModelSelection(profile, model);
   const availability = await claudeAvailability(profile);
   if (!availability.available) throw new WarmupRefused('cli-unavailable');
-  ensureClaudeWorkspaceTrust({ configHome: string(profile.config.configDir), cwd: project.cwd });
+  ensureClaudeWorkspaceTrust({
+    configHome: string(profile.config.configDir),
+    cwd: project.cwd,
+    completeOnboarding: Boolean(apiKeyHelper(profile)) && isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, availability.version),
+  });
   const nativeSessionId = randomUUID();
   const mcp = host.riffetMcp?.provisional?.(project.id);
   const draft = { id: nativeSessionId, projectId: project.id, kind: 'native', ...(model ? { model } : {}), ...(options.approval ? { approval: options.approval } : {}) } as Session;

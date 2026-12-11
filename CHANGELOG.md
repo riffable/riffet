@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Antigravity conversations on machines with a symlinked `$HOME` or state directory no longer fail their first message immediately with `AGY_NOT_RUNNING`, and verified API-key profiles for Antigravity (including team members) and Claude Code now skip the first-run theme/onboarding wizard automatically while unskippable setup screens consistently hold the queue.
 - Cursor conversations whose project or team-member directory sits under a symlinked path (such as a symlinked `$HOME`) now load and stream their conversation timeline instead of staying blank while the terminal runs.
 - Building Riffet from source (`pnpm build`) now prepares `riffet-mux` automatically via `pnpm build:mux` (reusing an up-to-date binary, downloading a verified release asset, or building locally with Rust), and `riffet status`, `riffet doctor`, and server logs report the active terminal host, fallback reason, and stale source builds clearly.
 - A message you let go after a stop nobody could confirm no longer starts running again, and holds the conversation, when the CLI later reports how that turn ended or carries it on under a new id. The reported ending is still shown.

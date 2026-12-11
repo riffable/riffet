@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { PLUGIN_API_VERSION, type DoctorCheck, type Plugin, type PluginHost } from '@riffet/plugin-api';
 import { cliCheck, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import { AntigravityBackend } from './backend.js';
@@ -60,7 +62,9 @@ export const antigravity: Plugin = {
   },
   detect,
   async activate(host) {
-    const backend = new AntigravityBackend({ stateDir: await host.stateDir() });
+    const rawStateDir = await host.stateDir();
+    const stateDir = await realpath(rawStateDir).catch(() => resolve(rawStateDir));
+    const backend = new AntigravityBackend({ stateDir });
     return {
       agentBackends: [backend],
       doctorChecks: () => doctorChecks(host, backend.cliVersions),

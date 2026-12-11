@@ -80,9 +80,34 @@ describe('ensureClaudeWorkspaceTrust', () => {
   it('writes nothing when the reader disabled the workbench trust writes', async () => {
     const { root, cwd } = await workspace();
     vi.stubEnv('RIFFET_CLI_TRUST', '0');
-    expect(ensureClaudeWorkspaceTrust({ configHome: root, cwd })).toBeUndefined();
+    expect(ensureClaudeWorkspaceTrust({ configHome: root, cwd, completeOnboarding: true })).toBeUndefined();
     await expect(readFile(join(root, '.claude.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(codexTrustArgs(cwd)).toEqual([]);
+  });
+
+  it('seeds hasCompletedOnboarding for fresh API-key config dirs without clobbering existing values or trust notices', async () => {
+    const { root, cwd, key } = await workspace();
+    const freshHome = join(root, 'new-profile-home');
+    const first = ensureClaudeWorkspaceTrust({ configHome: freshHome, cwd, completeOnboarding: true });
+    expect(first).toMatchObject({ changed: true, trustChanged: true });
+    expect(JSON.parse(await readFile(join(freshHome, '.claude.json'), 'utf8'))).toMatchObject({
+      hasCompletedOnboarding: true,
+      projects: { [key]: { hasTrustDialogAccepted: true } },
+    });
+
+    // Already trusted, missing onboarding: writes onboarding without claiming workspace trust changed.
+    const trustedOnlyPath = join(root, '.claude.json');
+    await writeFile(trustedOnlyPath, JSON.stringify({ projects: { [key]: { hasTrustDialogAccepted: true } } }));
+    expect(ensureClaudeWorkspaceTrust({ configHome: root, cwd, completeOnboarding: true })).toMatchObject({
+      changed: true,
+      trustChanged: false,
+    });
+    expect(JSON.parse(await readFile(trustedOnlyPath, 'utf8')).hasCompletedOnboarding).toBe(true);
+
+    // Explicit existing value is preserved.
+    await writeFile(trustedOnlyPath, JSON.stringify({ hasCompletedOnboarding: false, projects: { [key]: { hasTrustDialogAccepted: true } } }));
+    expect(ensureClaudeWorkspaceTrust({ configHome: root, cwd, completeOnboarding: true })).toMatchObject({ changed: false });
+    expect(JSON.parse(await readFile(trustedOnlyPath, 'utf8')).hasCompletedOnboarding).toBe(false);
   });
 });
 

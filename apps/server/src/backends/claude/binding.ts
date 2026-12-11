@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
-import { parseVersion } from '../shared/cli-version.js';
+import { isVerifiedCliVersion, parseVersion } from '../shared/cli-version.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
 import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
@@ -13,7 +13,7 @@ import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_PERMISSIONS, configDirOf, profileEnv, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
+import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -320,7 +320,11 @@ export class ClaudeTerminalBinding {
     // Code persists the answer per project; recording it here is what keeps the launch in the web
     // UI. Only the profile's own `configDir` is passed: `configDirOf` defaults it to `~/.claude`,
     // which would move the global config to `~/.claude/.claude.json` — a path Claude never reads.
-    const trust = ensureClaudeWorkspaceTrust({ configHome: string(this.profile.config.configDir), cwd: this.deps.project.cwd });
+    const trust = ensureClaudeWorkspaceTrust({
+      configHome: string(this.profile.config.configDir),
+      cwd: this.deps.project.cwd,
+      completeOnboarding: Boolean(apiKeyHelper(this.profile)) && isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, availability.version),
+    });
     const oldTranscript = await findClaudeTranscript(configDir, this.deps.nativeSessionId);
     if (this.deps.resumeRequested && !oldTranscript) throw new AppError('CLAUDE_SESSION_NOT_FOUND', 'The saved Claude session could not be found in this profile', 404);
     if (oldTranscript) {
@@ -360,7 +364,7 @@ export class ClaudeTerminalBinding {
     this.deps.dispatchSignal({ type: 'process', process: 'starting' }, {
       transcript: this.deps.transcript.state,
       model: selectedModel(current, this.profile), approval: current.approval,
-      ...(launchNotice || (trust && (trust.changed || trust.error)) ? { notice: [launchNotice, trust && (trust.changed || trust.error) ? trustNotice(trust, this.deps.project.cwd) : undefined].filter(Boolean).join(' '), noticeLevel: trust?.error ? 'error' : launchNotice ? 'warning' : 'info' } : {}),
+      ...(launchNotice || (trust && ((trust.trustChanged ?? trust.changed) || trust.error)) ? { notice: [launchNotice, trust && ((trust.trustChanged ?? trust.changed) || trust.error) ? trustNotice(trust, this.deps.project.cwd) : undefined].filter(Boolean).join(' '), noticeLevel: trust?.error ? 'error' : launchNotice ? 'warning' : 'info' } : {}),
     });
     const terminal = await this.deps.host.launchPty(current, this.deps.project, {
       command: executableOf(this.profile), args, env, cwd: this.deps.project.cwd,

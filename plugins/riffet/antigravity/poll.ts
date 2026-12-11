@@ -465,6 +465,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   if (phase === 'idle') {
     const current = surface ?? await runtime.surface.read({ observe: true });
     if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (awaitingSetup(hub, runtime, current)) return;
     ({ phase, requiredAction } = terminalWait(runtime, current));
   } else {
     resetTerminalSurface(runtime);

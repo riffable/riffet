@@ -317,4 +317,46 @@ describe('Antigravity launch configuration', () => {
     await expect(readFile(join(externalRoot, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(canInheritMemberOnboarding).toHaveBeenCalledTimes(1);
   });
+
+  it('seeds onboarding for verified API-key profiles without an owner cache, and leaves unverified versions to the CLI', async () => {
+    const f = await fixture();
+    const executable = join(f.root, 'agy');
+    const version = vi.spyOn(kit, 'runProcess').mockResolvedValue(versionResult('1.5.22'));
+    const cache = join('antigravity-cli', 'cache', 'onboarding.json');
+    const expected = { onboardingComplete: true, consumerOnboardingComplete: true, enterpriseOnboardingComplete: false };
+    const untouched = { onboardingComplete: false, consumerOnboardingComplete: false, enterpriseOnboardingComplete: false };
+
+    // Standing member with an API key when owner sourceDir does not even exist yet.
+    const missingSource = join(f.root, 'missing-owner-gemini');
+    const memberRoot = join(f.input().stateDir, 'standing', 'api-member');
+    await mkdir(dirname(join(memberRoot, cache)), { recursive: true });
+    await writeFile(join(memberRoot, cache), JSON.stringify(untouched));
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-member',
+      geminiDirOverride: memberRoot,
+      canInheritMemberOnboarding: () => true,
+      profile: parseAgyProfile({ executable, sourceDir: missingSource, apiKey: 'test-key' }),
+    });
+    expect(JSON.parse(await readFile(join(memberRoot, cache), 'utf8'))).toEqual(expected);
+
+    // Regular session with an API key on a fresh sourceDir.
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-regular',
+      profile: parseAgyProfile({ executable, sourceDir: f.source, apiKey: 'test-key' }),
+    });
+    expect(JSON.parse(await readFile(join(f.source, cache), 'utf8'))).toEqual(expected);
+
+    // Untested future CLI version stays conservative and does not seed onboarding.
+    version.mockResolvedValue(versionResult('1.6.0'));
+    const futureSource = join(f.root, 'future-source');
+    await mkdir(futureSource);
+    await prepareAgySession({
+      ...f.input(),
+      sessionId: 'api-future',
+      profile: parseAgyProfile({ executable, sourceDir: futureSource, apiKey: 'test-key' }),
+    });
+    await expect(readFile(join(futureSource, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 });
