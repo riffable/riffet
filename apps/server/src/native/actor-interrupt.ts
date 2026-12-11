@@ -10,7 +10,7 @@ import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle
 import { endedBeforeStop, endedMessageRun, failedDeliveryRun, observedRun, queueReleasedRun, queuedStateRun, releasedFromQueue, runningStateRun, steerRun } from '../store/runs.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter, TurnDeliveryResult } from './execution-adapter.js';
-import { assertStopBinding, readStopReceipt, saveStopReceipt, stopFingerprint, pendingStopWrite, needsStopJournal, type StopReceipt } from './stop-receipt.js';
+import { assertStopBinding, deleteStopReceipt, readStopReceipt, saveStopReceipt, stopFingerprint, pendingStopWrite, needsStopJournal, type StopReceipt } from './stop-receipt.js';
 import {
   assertRunStopTarget, assertStopTarget, assertOrOwnStopTarget, completedResult, now, ownedStopTarget, pendingFencedSteer, performInterrupt, recoverStop,
   runStopChanged, runStopUnconfirmed, stopTargets,
@@ -49,16 +49,6 @@ const STOP_DEFINITE_REJECTIONS = new Set([
   'NATIVE_RUN_NOT_QUEUED',
   'RUN_ALREADY_DISPATCHED',
 ]);
-
-function deleteStopReceipt(store: Store, sessionId: string, stop: NativeStopRequest): void {
-  const key = `native-stops:${sessionId}`;
-  const receipts = store.getSetting<Record<string, StopReceipt>>(key, {});
-  const entryKey = JSON.stringify(stop.requestId);
-  if (!(entryKey in receipts)) return;
-  const { [entryKey]: _removed, ...rest } = receipts;
-  if (Object.keys(rest).length) store.setSetting(key, rest);
-  else store.deleteSetting(key);
-}
 
 export interface ActorControlDeps {
   readonly store: Store;

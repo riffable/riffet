@@ -22,7 +22,7 @@ verify:
 
 - 一条消息写入 CLI 至多一次，超时、重启、收敛都不重写；不确定的投递记为 `uncertain` 并占住队列（`lane.ts#holdsUnconfirmed`），可由用户确认，也可凭后端证据写入 `queueReleasedAt`。放行只解除队列阻塞，历史结果仍可由带标回执更正。契约见 docs/DELIVERY.md §2。
 - CLI 不在提示符、也没有在跑回合时，消息只允许反复被拒 `session-actor.ts#CLI_BUSY_LIMIT_MS`；排在活跃回合后面不计时。只有待处理的设置重启可以暂停这个计时，后台任务不行。
-- `session-machine.ts` 里不写存储、不调 `Date.now()`、不碰 actor 的 Map：读走 `DurableView` 和 `Ledger`，时间走传入的 `clock`，写入只以 `Effect` 返回。同一步里要读到自己前面的写入时经 `Ledger`，它用 `store/run-step.ts` 的同一组函数叠加，不在内核里另写一遍写入规则。存储实际写出的结果与 Effect 的 `expect` 不一致会被报告并让测试失败。
+- `session-machine.ts` 里不写存储、不调 `Date.now()`、不碰 actor 的 Map：读走 `DurableView` 和 `Ledger`，时间走传入的 `clock`，写入只以 `Effect` 返回。同一步里要读到自己前面的写入时经 `Ledger`，它用 `apps/server/src/store/run-step.ts` 的同一组函数叠加，不在内核里另写一遍写入规则。存储实际写出的结果与 Effect 的 `expect` 不一致会被报告并让测试失败。
 - 画面空闲不指明回合，不结算任何 Run：完成、失败、取消只来自带 `commandId` 或回合 ID 的结束事件（docs/TURN-LIFECYCLE.md T4）。只能看画面判断结束的后端，在驱动里判断并指明回合后再报。
 - 证据按回合归属（docs/TURN-LIFECYCLE.md T5）：`busyAt`、`firstOutputAt` 只认写入之后、属于本回合的状态和输出（`session-machine.ts#ownTurn`）；状态点名我们更早一条消息的回合时，它落后于那一回合的结束，不触发「被后续回合取代」（`session-machine.ts#earlierTurn`）。「直接发送」紧跟在停止之后，前一回合的尾部输出和滞后的状态都会出现。
 - 空闲收敛只有一档 `session-machine.ts#IDLE_RECONCILE_MS`（60 s），把丢了结束事件的回合记为「结果未确认」，迟到的真实结局仍可更正。它要盖过 Stop hook 链和转写的批量落盘，缩短会先显示「结果未确认」再自我更正。
@@ -44,7 +44,6 @@ verify:
 ## 外部行为
 
 - Web 停止请求用 `delivery=stream`。会话 actor 先存 `requestId` 回执，再在 `control.stops` 发布进行中的请求和近期结局。重连可重放原请求，超过流窗口的结局仍能从 SQLite 回执取回。提前停止只等该 `commandId` 自己的 Run 和回合绑定，写入栅栏前可撤回，终端 epoch 或目标回合变化就作废。已尝试停止的具名回合可先收到 Journal 的中断结局，驱动随后再确认。受理的替换消息只在停止确认后放行。
-
 - 主会话的无参 `/new` 可以由驱动在启动 CLI 前结算。驱动确认话题为空后先提交发送栅栏，调度器再完成 Run；已有对话的请求继续走原有启动和投递流程。
 - 驱动用 `phase: attention` 和 `requiredAction` 报告已经识别的启动设置、登录或信任提示。队列等到驱动重新报告就绪，期间可编辑或取消原消息。启动设置本身没有可中断的前台回合；完成设置后按原发送记录恢复投递。
 - 输入：各驱动的 `AgentBackend` 回传的事件与状态（`dispatch.ts#DispatchObservation`），以及终端画面。画面录制在 `apps/server/src/backends/claude/fixtures/screens/`，CLI 升级后的重录见 docs/guide/aif.md §5.4；dispatch 本身没有独立录制，用 `dispatch.test.ts` 的场景，以及 `dispatch.property.test.ts`：模拟的 CLI 加随机交错（命令、CLI 事件、迟到或缺失的状态推送、异步步骤的完成与失败、时钟、重启），检查至多一次写入、回合隔离、停止后必结算、静止后无残留。改调度逻辑后用 `RIFFET_PROPERTY_RUNS=5000 RIFFET_PROPERTY_SEED=<n>` 多跑几个种子。
@@ -55,12 +54,9 @@ verify:
 ## 排障
 
 - 软停在 5 秒内收到原生会话和原回合的取消受理 `onAccepted` 后，可等结束至 13 秒；软停与回收共享 23 秒，已有绑定总上限仍为 30 秒。晚到或其他回合的回执不延长等待。写入前暂时无法核对的拒绝在同一窗口重查，已受理的取消不重发。用完时间后，`actor-interrupt-execution.ts#performInterrupt` 在会话锁中复核绑定并释放原运行时。强停的 Run 写入 `NATIVE_STOP_FORCED`，保留原生会话 ID 供后续队列恢复。
-
 - 历史 Codex 会话空闲后还有进程时，查巡检的 `subscribed` 保留条件。控制 watch 释放和转写跟随结束后，以 runtime 报告的最近使用时间计算空闲期。持久 socket 地址可以仍指向上一次写入的进程。
 - 用户停止当前轮时，hook 可以先退回尚未领取的引导。停止结束后保留已经进入 `queued / steer_fallback` 的消息，继续作为下一轮发送。它沿用原 `commandId`，原目标回合的结束事件带着这个 ID 到达时不结算它：未过写入栅栏的输入没有启动任何回合（`session-machine.ts#canApplyTurnOutcome`）。
-
 - Cursor 补充消息要按 `commandId` 查 Run。停在 `steer_waiting_boundary` 时，插件还在等目标回合的模型工具。领取后，`native.nativeInputBoundary` 记录 hook 事件、`tool_name`、`tool_use_id` 和主会话里的 `toolCallId`。用后者核对 Cursor chat store 的工具结果，再看 Run 的 `nativeMessageId`。CLI 日志中的成功 hook 也可能是 `AwaitShell` 的内部读文件。
-
 - 合盖睡眠或网络中断后，消息显示「已停止」或「结果未确认」，CLI 却还在干活：先看服务日志有没有 `event loop blocked`（挂起），再看 dispatch 日志里那条 run 的 `turn` 与 CLI 正在跑的回合 ID 是否不同。不同就是 CLI 换 ID 重发了请求（T7），查驱动有没有写带 `continues` 的 `meta.turn_started`（Cursor 看 live 文件里有没有 `request` 字段）。
 - 一条消息或一个会话经历了什么：`riffet logs --scope dispatch`。`event=run` 是某条消息的投递状态或阶段变了（`from`、`to`、`attempt`、`code`；`turn` 是它绑定的回合，`source` 是当时在处理什么：`status`、`echo`、`turn_end`、`events`、`wake`、`settle`），`event=phase` 是会话阶段变了，`ms` 是在上一个阶段停了多久（`trace.ts#DispatchTrace`）。两条消息之间由在途操作造成的多步变化合并成一行。
 - 消息停在 `queued` 且队列有 `held`：看 `lane.ts#admission` 的返回，再看该会话 `runs` 表里 json 的 `native.delivery` 与 `native.stage`。一次状态写入没有生效、日志里有 `was refused a transition its lifecycle does not allow` 时，是 `Store.applyRunEvent` 拒绝了模型不认识的迁移（docs/TURN-LIFECYCLE.md §12.2），括号里是被拒的边：先分清是调用方写错，还是迁移表漏了一条真实路径。事件在 Run 当前状态不适用时不写入也不记日志；`was refused a data patch` 是 `Store.annotateNativeRun` 收到了会改状态的补丁，该处要改成发事件。

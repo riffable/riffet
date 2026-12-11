@@ -182,7 +182,20 @@ export class Store {
         delivered_revision INTEGER NOT NULL DEFAULT 0, delivered_state TEXT, delivered_run_id TEXT, delivered_at TEXT, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS agent_call_turns_call ON agent_call_turns(call_id, created_at);
       CREATE INDEX IF NOT EXISTS agent_call_turns_caller ON agent_call_turns(caller_session_id, created_at);
-      CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;`);
+      CREATE INDEX IF NOT EXISTS agent_call_turns_pending ON agent_call_turns(background) WHERE delivered_at IS NULL;
+      CREATE TABLE IF NOT EXISTS stop_receipts (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL,
+        state TEXT NOT NULL,
+        streamed INTEGER NOT NULL DEFAULT 0,
+        result TEXT,
+        updated_at INTEGER NOT NULL,
+        json TEXT NOT NULL,
+        PRIMARY KEY (session_id, request_id)
+      );
+      CREATE INDEX IF NOT EXISTS stop_receipts_session_updated ON stop_receipts(session_id, updated_at);
+      CREATE INDEX IF NOT EXISTS stop_receipts_pending_streamed ON stop_receipts(streamed, state, result) WHERE streamed = 1 AND state = 'pending';
+      CREATE INDEX IF NOT EXISTS stop_receipts_session_pending ON stop_receipts(session_id, updated_at) WHERE state = 'pending';`);
     // `lifecycle_bucket` (store/runs.ts): 'active', 'reconcilable', or null for closed runs and non-native ones.
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name='lifecycle_bucket'").get()) this.db.exec('ALTER TABLE runs ADD COLUMN lifecycle_bucket TEXT;');
     this.db.exec(`CREATE INDEX IF NOT EXISTS run_active ON runs(session_id) WHERE lifecycle_bucket='active';
@@ -252,6 +265,43 @@ export class Store {
     };
     try { derivedSearch.ensureMessageSearchIndex(this.port); } catch (error) { console.error('[riffet] message search index unavailable; search falls back to a table scan:', error); }
     maintenance.runStartupMigrations(this.port, schemaVersion);
+    this.migrateLegacyStopReceipts();
+  }
+
+  private migrateLegacyStopReceipts(): void {
+    const prefix = 'native-stops:';
+    const rows = this.sql('SELECT key, json FROM settings WHERE key GLOB ?').all(`${prefix}*`) as Array<{ key: string; json: string }>;
+    if (!rows.length) return;
+    this.transaction(() => {
+      const hasSession = this.sql('SELECT 1 FROM sessions WHERE id=?');
+      const upsert = this.sql(`INSERT INTO stop_receipts(session_id,request_id,state,streamed,result,updated_at,json)
+        VALUES(?1,?2,?3,?4,?5,MAX(?6,COALESCE((SELECT MAX(updated_at)+1 FROM stop_receipts WHERE session_id=?1),0)),?7)
+        ON CONFLICT(session_id,request_id) DO NOTHING`);
+      const remove = this.sql('DELETE FROM settings WHERE key=?');
+      const nowMs = Date.now();
+      for (const row of rows) {
+        const sessionId = row.key.slice(prefix.length);
+        if (sessionId && hasSession.get(sessionId)) {
+          let parsed: unknown;
+          try { parsed = JSON.parse(row.json); } catch { parsed = undefined; }
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const entries = Object.values(parsed as Record<string, unknown>);
+            const base = Math.max(1, nowMs - entries.length);
+            entries.forEach((value, index) => {
+              if (!value || typeof value !== 'object') return;
+              const receipt = value as { request?: { requestId?: unknown }; state?: unknown; streamed?: unknown; result?: unknown };
+              const requestId = receipt.request?.requestId;
+              if (typeof requestId !== 'string' || !requestId) return;
+              const state = receipt.state === 'completed' ? 'completed' : 'pending';
+              const streamed = receipt.streamed ? 1 : 0;
+              const result = typeof receipt.result === 'string' ? receipt.result : null;
+              upsert.run(sessionId, requestId, state, streamed, result, base + index, JSON.stringify(value));
+            });
+          }
+        }
+        remove.run(row.key);
+      }
+    });
   }
 
   private sql(text: string): StatementSync {
@@ -490,6 +540,7 @@ export class Store {
         this.getSession(id);
         this.sql('DELETE FROM events WHERE session_id=?').run(id);
         this.sql('DELETE FROM runs WHERE session_id=?').run(id);
+        this.sql('DELETE FROM stop_receipts WHERE session_id=?').run(id);
         for (const prefix of SESSION_SETTING_PREFIXES) this.sql('DELETE FROM settings WHERE key=?').run(`${prefix}${id}`);
         this.sql('DELETE FROM sessions WHERE id=?').run(id);
         this.sessionSnapshotAppends.delete(id);
