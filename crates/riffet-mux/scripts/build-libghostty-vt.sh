@@ -207,10 +207,15 @@ if [[ -n "${RIFFET_VT_ZIG_TARGET:-}" ]]; then
   ZIG_ARGS+=("-Dtarget=${RIFFET_VT_ZIG_TARGET}")
 fi
 
+# Prevent libghostty-vt's build.zig (GitVersion.detect) from climbing into the parent Riffet repo
+# and panicking on Riffet's release tags (e.g. v0.14.0 != libghostty-vt build.zig version).
+SRC_BASE_DIR_PHYS="$(cd "${SRC_BASE_DIR}" && pwd -P)"
+
 echo "Building libghostty-vt ${VT_VERSION} (${OPTIMIZE_MODE}, simd=${SIMD_MODE}) via ${ZIG_BIN}..." >&2
 (
   cd "${BUILD_SRC_DIR}"
-  ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE}" "${ZIG_BIN}" "${ZIG_ARGS[@]}" >&2
+  unset GIT_DIR GIT_WORK_TREE
+  GIT_CEILING_DIRECTORIES="${SRC_BASE_DIR_PHYS}" ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE}" "${ZIG_BIN}" "${ZIG_ARGS[@]}" >&2
 )
 
 if [[ ! -f "${STAGE_DIR}/lib/libghostty-vt.a" ]]; then
