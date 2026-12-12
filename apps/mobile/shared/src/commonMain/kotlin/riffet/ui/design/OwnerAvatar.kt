@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,10 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImagePainter
-import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
-import coil3.request.ImageRequest
-import coil3.size.Scale
+import riffet.ui.platform.rememberRiffetPainter
 import riffet.contracts.OwnerInfo
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
@@ -33,7 +29,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.rememberRiffetImageLoader
 
 /**
  * The workbench owner's avatar (docs/OWNER.md): the picture when there is one, else the name's
@@ -75,10 +70,6 @@ internal fun OwnerAvatar(
 /** A round avatar's picture at [size], through the shared loader that sends the device credentials. */
 @Composable
 internal fun rememberAvatarPainter(url: String, size: Dp): AsyncImagePainter {
-    val context = LocalPlatformContext.current
-    val pixels = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
-    val request = remember(url, pixels, context) {
-        ImageRequest.Builder(context).data(url).size(pixels, pixels).scale(Scale.FILL).build()
-    }
-    return rememberAsyncImagePainter(model = request, imageLoader = rememberRiffetImageLoader(), contentScale = ContentScale.Crop)
+    val pixels = with(LocalDensity.current) { size.roundToPx() }
+    return rememberRiffetPainter(url, pixels, pixels, crop = true)
 }

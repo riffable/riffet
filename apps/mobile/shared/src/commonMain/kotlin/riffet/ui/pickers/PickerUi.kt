@@ -107,7 +107,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.PageBackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -412,7 +412,7 @@ internal fun PickerSheetFrame(
                         ),
                 )
                 // The content viewport excludes keyboard space; the window scrim stays full-height.
-                riffet.ui.app.AdaptiveModalViewport(Modifier.keyboardPadding(keyboardLeaving = keyboardUp), fullWindowCoordinates = !embedded, alignment = Alignment.BottomCenter) {
+                riffet.ui.design.AdaptiveModalViewport(Modifier.keyboardPadding(keyboardLeaving = keyboardUp), fullWindowCoordinates = !embedded, alignment = Alignment.BottomCenter) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val maxSheet = if (smallWindow) maxHeight else pickerSheetMaxHeight(maxHeight, recipe)
                     Column(

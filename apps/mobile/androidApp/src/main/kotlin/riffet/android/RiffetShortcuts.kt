@@ -21,12 +21,22 @@ internal object RiffetShortcuts {
     /** What a shortcut shows; published only when this changes. */
     data class Entry(val id: String, val title: String)
 
-    fun recent(sessions: List<Session>): List<Entry> = sessions
-        .filter { it.archivedAt == null && it.handedOffTo == null }
-        // ISO-8601 UTC from one server, so the strings sort as the instants do.
-        .sortedByDescending { it.lastActivityAt ?: it.createdAt }
-        .take(LIMIT)
-        .map { Entry(it.id, it.shownTitle.ifBlank { "Riffet" }) }
+    fun recent(sessions: List<Session>): List<Entry> {
+        // Keep only the launcher's three entries. Equal timestamps preserve server order.
+        val recent = ArrayList<Session>(LIMIT)
+        for (session in sessions) {
+            if (session.archivedAt != null || session.handedOffTo != null) continue
+            val time = session.lastActivityAt ?: session.createdAt
+            val index = recent.indexOfFirst { (it.lastActivityAt ?: it.createdAt) < time }
+            if (index < 0) {
+                if (recent.size < LIMIT) recent.add(session)
+            } else {
+                if (recent.size == LIMIT) recent.removeAt(LIMIT - 1)
+                recent.add(index, session)
+            }
+        }
+        return recent.map { Entry(it.id, it.shownTitle.ifBlank { "Riffet" }) }
+    }
 
     /** False when the launcher's rate limit refused the update; the caller tries again later. */
     fun publish(context: Context, entries: List<Entry>, origin: String): Boolean {

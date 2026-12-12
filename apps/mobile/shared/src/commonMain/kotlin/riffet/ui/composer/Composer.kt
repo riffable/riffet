@@ -326,20 +326,33 @@ fun Composer(
         inputFocus.requestFocus()
     }
 
-    LaunchedEffect(restoreRun?.id) {
-        val run = restoreRun ?: return@LaunchedEffect
+    suspend fun restore(run: Run, prepend: Boolean) {
         try {
-            val restored = store.takeBackQueued(run) ?: return@LaunchedEffect
-            if (text.isBlank()) text = restored.text else if (text != restored.text) text += "\n\n${restored.text}"
-            attachments = attachments + restored.attachments.filter { saved -> attachments.none { it.id == saved.id } }
-            references = riffet.shared.mergeRestoredReferences(references, restored.context)
-            inputFocus.requestFocus()
+            val accepted = store.restoreQueued(run) { restored ->
+                text = when {
+                    text.isBlank() || text == restored.text -> restored.text
+                    prepend -> "${restored.text}\n$text"
+                    else -> "$text\n\n${restored.text}"
+                }
+                val files = restored.attachments.filter { saved -> attachments.none { it.id == saved.id } }
+                attachments = if (prepend) files + attachments else attachments + files
+                references = riffet.shared.mergeRestoredReferences(references, restored.context)
+                drafts?.save(session.id, draft)
+                if (drafts?.flush() == false) error(getString(Res.string.composer_restore_failed))
+            }
+            if (accepted) inputFocus.requestFocus()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
             localError = { error.message ?: stringResource(Res.string.composer_restore_failed) }
+        }
+    }
+
+    LaunchedEffect(restoreRun?.id) {
+        val run = restoreRun ?: return@LaunchedEffect
+        try {
+            restore(run, prepend = false)
         } finally {
-            drafts?.save(session.id, draft)
             onRestoreHandled(run)
         }
     }
@@ -453,17 +466,7 @@ fun Composer(
                 }) else null,
                 steerEnabled = if (governed) turnCanSteer && connection is RiffetConnectionState.Live && uncertain.isEmpty()
                     else connection is RiffetConnectionState.Live && status?.phase == riffet.contracts.NativeStatusPhase.BUSY && status?.interaction == null && uncertain.isEmpty(),
-                onEdit = { run ->
-                    scope.launch {
-                        val restored = store.takeBackQueued(run) ?: return@launch
-                        // The web's restoreDraft: the queued text goes first, anything typed meanwhile stays.
-                        text = if (text.isBlank()) restored.text else "${restored.text}\n$text"
-                        attachments = restored.attachments.filter { saved -> attachments.none { it.id == saved.id } } + attachments
-                        references = riffet.shared.mergeRestoredReferences(references, restored.context)
-                        drafts?.save(session.id, draft)
-                        inputFocus.requestFocus()
-                    }
-                },
+                onEdit = { run -> scope.launch { restore(run, prepend = true) } },
                 onCancel = { run -> scope.launch { store.cancelRun(run) } },
             )
         }

@@ -8,8 +8,10 @@
 //       and code; 700-line edits; 6,000-line outputs; screenshots; 1,500 short sessions over 4 git
 //       projects, the size of a real list) under <dir>, then imports them into a server started with
 //       CLAUDE_CONFIG_DIR=<dir>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR --no-auth. Nothing is sent to an agent.
+//   node scripts/android-perf.mjs startup [runs=20] [--json]
+//       Force-stops the selected package before each launch. A warm or missing run invalidates the series.
 //   node scripts/android-perf.mjs frames reset
-//   node scripts/android-perf.mjs frames report [label]
+//   node scripts/android-perf.mjs frames report [label] [--stdin] [--json]
 //       Whole frames since `reset` (vsync to the GPU finishing, so main-thread stalls before the
 //       frame and render-thread time count), with the main thread's share beside it. gfxinfo keeps
 //       the last 120 frames; split longer scenarios.
@@ -18,6 +20,7 @@
 //       frames by inclusive share. The benchmark build keeps real names for exactly this.
 //
 // RIFFET_PACKAGE overrides the package (default io.github.riffable.android.benchmark).
+import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { seed } from './perf-seed.mjs';
 
@@ -25,39 +28,90 @@ const app = process.env.RIFFET_PACKAGE ?? 'io.github.riffable.android.benchmark'
 const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 << 20 });
 const [command, ...rest] = process.argv.slice(2);
 
-if (command === 'frames') frames(rest[0], rest[1]);
+if (command === 'frames') frames(rest[0], rest[1]?.startsWith('--') ? '' : rest[1]);
+else if (command === 'startup') startup();
 else if (command === 'profile') profile(Number(rest[0] ?? 8), rest[1]);
 else if (command === 'seed') {
   const option = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
   await seed(rest[0], option('--server', 'http://127.0.0.1:4399'), { shortSessions: Number(option('--sessions', 1500)) });
 }
 else {
-  console.error('usage: android-perf.mjs seed <dir> | frames reset|report [label] | profile <seconds> [filter]');
+  console.error('usage: android-perf.mjs seed <dir> | startup [runs] [--json] | frames reset|report [label] [--stdin] [--json] | profile <seconds> [filter]');
   process.exit(2);
+}
+
+function startup() {
+  const args = rest.filter(arg => arg !== '--json');
+  const runs = Number(args[0] ?? 20);
+  if (args.length > 1 || !Number.isSafeInteger(runs) || runs < 1 || runs > 100) throw new Error('Expected 1–100 cold starts');
+  if (!/^[a-zA-Z0-9_.]+$/.test(app)) throw new Error('Invalid package');
+  const samples = [];
+  for (let i = 0; i < runs; i++) {
+    const output = adb('shell', `am force-stop ${app} && sleep 0.6 && am start -W -n ${app}/riffet.android.RiffetActivity && sleep 3`);
+    const ms = Number(output.match(/^TotalTime:\s*(\d+)\s*$/m)?.[1]);
+    if (!/^Status:\s*ok\s*$/m.test(output) || !/^LaunchState:\s*COLD\s*$/m.test(output) || !(ms > 0)) {
+      throw new Error(`Run ${i + 1} did not report a successful cold launch with TotalTime`);
+    }
+    samples.push(ms);
+  }
+  const sorted = [...samples].sort((a, b) => a - b);
+  const median = (sorted[Math.floor((runs - 1) / 2)] + sorted[Math.floor(runs / 2)]) / 2;
+  const p95 = sorted[Math.ceil(runs * 0.95) - 1];
+  const max = sorted.at(-1);
+  if (rest.includes('--json')) console.log(JSON.stringify({ package: app, coldStartMs: samples, median, p95, max }));
+  else console.log(`Cold start TotalTime (ms): ${samples.join(' ')} · median ${median} · p95 ${p95} · max ${max}`);
 }
 
 function frames(action, label = '') {
   if (action === 'reset') { adb('shell', 'dumpsys', 'gfxinfo', app, 'reset'); return; }
-  const out = adb('shell', 'dumpsys', 'gfxinfo', app, 'framestats');
+  if (action !== 'report') throw new Error('frames requires reset or report');
+  const out = rest.includes('--stdin') ? readFileSync(0, 'utf8') : adb('shell', 'dumpsys', 'gfxinfo', app, 'framestats');
+  const intervals = [];
+  let incomplete = 0;
   let header = null;
   const frames = [];
   for (const line of out.split('\n')) {
     if (line.startsWith('Flags,')) { header = line.split(','); continue; }
-    if (!header || !/^\d/.test(line)) continue;
+    if (line.startsWith('---PROFILEDATA---')) { header = null; continue; }
+    if (!header || !/^\d+,/.test(line)) continue;
     const row = Object.fromEntries(line.split(',').map((value, index) => [header[index], Number(value)]));
-    if (!row.IntendedVsync || !row.FrameCompleted) continue;
+    const valid = value => Number.isSafeInteger(value) && value > 0;
+    if (!valid(row.IntendedVsync) || !valid(row.FrameCompleted) || row.FrameCompleted <= row.IntendedVsync) {
+      incomplete++;
+      continue;
+    }
+    if (valid(row.SyncQueued) && valid(row.HandleInputStart) && row.SyncQueued >= row.HandleInputStart) {
+      intervals.push((row.SyncQueued - row.HandleInputStart) / 1e6);
+    }
     frames.push({
       total: (row.FrameCompleted - row.IntendedVsync) / 1e6,
-      main: (row.SyncQueued - row.HandleInputStart) / 1e6,
-      late: row.FrameDeadline ? row.FrameCompleted > row.FrameDeadline : false,
+      late: valid(row.FrameDeadline) && row.FrameDeadline > row.IntendedVsync ? row.FrameCompleted > row.FrameDeadline : null,
     });
   }
-  const at = (values, q) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0; };
-  const total = frames.map(frame => frame.total);
-  const main = frames.map(frame => frame.main);
-  const late = frames.filter(frame => frame.late).length;
-  console.log(`${label} | frames ${frames.length} · whole p50 ${at(total, 0.5).toFixed(1)} · p99 ${at(total, 0.99).toFixed(1)} · max ${Math.max(0, ...total).toFixed(1)} ms · past deadline ${late}`);
-  console.log(`${' '.repeat(label.length)} | main thread p50 ${at(main, 0.5).toFixed(1)} · p99 ${at(main, 0.99).toFixed(1)} · max ${Math.max(0, ...main).toFixed(1)} ms`);
+  const stats = values => {
+    if (!values.length) return null;
+    values.sort((a, b) => a - b);
+    const at = q => Number(values[Math.min(values.length - 1, Math.floor(values.length * q))].toFixed(2));
+    return { p50: at(0.5), p95: at(0.95), p99: at(0.99), max: at(1) };
+  };
+  const deadlines = frames.filter(frame => frame.late != null);
+  const late = deadlines.filter(frame => frame.late).length;
+  const summary = {
+    label, frames: frames.length, incomplete, deadlines: deadlines.length,
+    missingDeadlines: frames.length - deadlines.length,
+    late: deadlines.length ? late : null,
+    latePercent: deadlines.length && deadlines.length === frames.length && !incomplete
+      ? Number((100 * late / deadlines.length).toFixed(2)) : null,
+    wholeMs: stats(frames.map(frame => frame.total)), mainMs: stats(intervals),
+  };
+  if (rest.includes('--json')) console.log(JSON.stringify(summary));
+  else {
+    const format = stats => stats ? Object.entries(stats).map(([key, ms]) => key + ' ' + ms).join(' · ') + ' ms' : 'unavailable';
+    console.log(`${label} | frames ${summary.frames} · incomplete ${incomplete} · whole ${format(summary.wholeMs)}`);
+    console.log(`main thread ${format(summary.mainMs)} · past deadline ${summary.late ?? 'unknown'}/${summary.deadlines} · missing ${summary.missingDeadlines} · late ${summary.latePercent == null ? 'unknown' : summary.latePercent + '%'}`);
+  }
+  // Missing deadlines are common on older APIs. Report timings, never claim a zero miss rate.
+  if (!frames.length) process.exitCode = 2;
 }
 
 function profile(seconds, filter = 'riffet\\.') {

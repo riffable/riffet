@@ -16,11 +16,11 @@ import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendDefaults
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendOption
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.pickers.ApprovalPickerSheet
 import riffet.ui.pickers.ModePickerSheet
 import riffet.ui.pickers.optionLabelOf
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 
 internal fun defaultModePatch(settings: AppSettings, backendId: NativeBackendId, mode: String): AppSettingsUpdate {
     val defaults = settings.nativeBackendDefaults.orEmpty()

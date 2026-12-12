@@ -1,5 +1,6 @@
 package riffet.ui.app
 
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.layout.padding
 import riffet_mobile.shared.generated.resources.pickers_close

@@ -1,6 +1,9 @@
 package riffet.shared
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 
 /*
  * The Android side of [AppPreferences].
@@ -25,6 +28,9 @@ private class AndroidAppPreferences(private val context: Context) : AppPreferenc
     override fun setThemeMode(mode: ThemeMode) {
         preferences.edit().putString(THEME_KEY, mode.name).apply()
     }
+
+    // commit waits for earlier apply calls to the same preference file.
+    override suspend fun flush(): Boolean = withContext(Dispatchers.IO) { preferences.edit().commit() }
 
     override fun string(key: String): String? = preferences.getString(key, null)
 

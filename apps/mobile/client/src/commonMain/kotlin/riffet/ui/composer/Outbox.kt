@@ -1,5 +1,8 @@
 package riffet.ui.composer
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -58,6 +61,8 @@ data class OutboxEntry(
     /** Definitive local rejection retained until its content is restored; never replayed. */
     val failure: String? = null,
     val runStop: NativeRunStopRequest? = null,
+    /** Empty is the entry server. Missing on records written before explicit routing. */
+    val targetServerId: String? = null,
 ) {
     /** Replay selects only the original payload; it never reads current session configuration. */
     fun steerInput(): NativeSteerInput {
@@ -74,8 +79,8 @@ data class OutboxEntry(
 /**
  * Where outbox entries live between the POST and its answer.
  *
- * Implementations must be safe for main-thread use; the send path calls them synchronously before
- * it suspends, so an entry can never be lost to a race with the network.
+ * Blocking operations. SessionComposer serializes access off the main thread and waits for
+ * the save to finish before sending the POST.
  */
 interface OutboxStore {
     fun list(sessionId: String): List<OutboxEntry>
@@ -111,11 +116,18 @@ object OutboxJson {
 /** Creates this host's outbox store. See the package comment for why this is a platform seam. */
 expect fun createOutboxStore(serverUrl: String? = null): OutboxStore
 
+// One serial IO view across store replacement and all windows using the same private storage.
+// Blocks submitted here never suspend or include HTTP calls.
+internal val outboxIO = Dispatchers.IO.limitedParallelism(1)
+
 /**
  * The send outbox as the store uses it. It owns no state of its own: every operation goes straight
  * through to [store], so "persisted before the POST" is true of the actual bytes on disk.
  */
 class NativeSendOutbox(private val store: OutboxStore) {
+    internal suspend fun <T> access(block: NativeSendOutbox.() -> T): T =
+        withContext(outboxIO) { block() }
+
 
     /** Oldest first, so a retry order matches the order the user pressed send. */
     fun entries(sessionId: String): List<OutboxEntry> =
@@ -139,19 +151,26 @@ class NativeSendOutbox(private val store: OutboxStore) {
     fun pendingStop(sessionId: String): NativeStopRequest? = pendingInterrupt(sessionId)?.body?.stop
 
     fun persistStop(sessionId: String, stop: NativeStopRequest, streamed: Boolean = false): OutboxEntry =
-        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(),
-            version = if (streamed) 5 else 3).also(store::save)
+        persistStop(sessionId, stop, streamed, null)
 
-    internal fun persistStop(sessionId: String, stop: NativeRunStopRequest): OutboxEntry =
-        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, ""), isoUtcNow(), version = 5, runStop = stop).also(store::save)
+    internal fun persistStop(sessionId: String, stop: NativeStopRequest, streamed: Boolean, target: String?): OutboxEntry =
+        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(),
+            version = if (streamed) 5 else 3, targetServerId = target).also(store::save)
+
+    internal fun persistStop(sessionId: String, stop: NativeRunStopRequest, target: String? = null): OutboxEntry =
+        OutboxEntry(sessionId, NativeMessageInput(stop.requestId, ""), isoUtcNow(), version = 5, runStop = stop, targetServerId = target).also(store::save)
 
     fun removeStop(sessionId: String, stop: NativeStopRequest) = store.remove(sessionId, stop.requestId)
 
-    fun queuedStop(sessionId: String, runId: String): NativeStopRequest? =
-        store.list(sessionId).firstOrNull { isStopOperation(it) && it.version == 4 && it.sourceRunId == runId }?.body?.stop
+    fun queuedStop(sessionId: String, runId: String): NativeStopRequest? = queuedStopEntry(sessionId, runId)?.body?.stop
 
-    fun persistQueuedStop(sessionId: String, runId: String, stop: NativeStopRequest) {
-        store.save(OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(), sourceRunId = runId, version = 4))
+    internal fun queuedStopEntry(sessionId: String, runId: String): OutboxEntry? =
+        store.list(sessionId).firstOrNull { isStopOperation(it) && it.version == 4 && it.sourceRunId == runId }
+
+    fun persistQueuedStop(sessionId: String, runId: String, stop: NativeStopRequest) = persistQueuedStop(sessionId, runId, stop, null)
+
+    internal fun persistQueuedStop(sessionId: String, runId: String, stop: NativeStopRequest, target: String?) {
+        store.save(OutboxEntry(sessionId, NativeMessageInput(stop.requestId, "", stop = stop), isoUtcNow(), sourceRunId = runId, version = 4, targetServerId = target))
     }
 
 
@@ -170,8 +189,12 @@ class NativeSendOutbox(private val store: OutboxStore) {
      * awaiting a receipt. This is the "must never be silently re-sent" half of the guarantee:
      * once the server's run list contains the command, the retry affordance disappears.
      */
-    fun reconcile(sessionId: String, knownCommandIds: Set<String>): List<OutboxEntry> {
+    fun reconcile(sessionId: String, knownCommandIds: Set<String>): List<OutboxEntry> =
+        reconcile(sessionId, knownCommandIds, null)
+
+    internal fun reconcile(sessionId: String, knownCommandIds: Set<String>, target: String?): List<OutboxEntry> {
         val remaining = entries(sessionId).filter { entry ->
+            if (target != null && entry.targetServerId != null && target != entry.targetServerId) return@filter false
             if (entry.version != -1 && entry.body.commandId in knownCommandIds) {
                 store.remove(sessionId, entry.body.commandId)
                 false

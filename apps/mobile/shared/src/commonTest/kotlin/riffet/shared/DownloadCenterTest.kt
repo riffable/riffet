@@ -97,6 +97,31 @@ class DownloadCenterTest {
     }
 
     @Test
+    fun `waiting downloads are bounded and cancellation releases admission`() = runTest {
+        val server = HangingServer()
+        val center = DownloadCenter(null)
+        val active = riffet.contracts.CLIENT_WORK_BUDGET_CONCURRENT_DOWNLOADS
+        val limit = active + riffet.contracts.CLIENT_WORK_BUDGET_QUEUED_DOWNLOADS
+        try {
+            repeat(limit + 1) { center.start(server.api, "p", "$it.txt") }
+            assertEquals(limit, center.items.value.size)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { repeat(active) { server.requests.receive() } }
+            }
+            kotlin.test.assertTrue(server.requests.tryReceive().isFailure)
+            val cancelled = center.items.value.first().id
+            center.cancel(cancelled)
+            withContext(Dispatchers.Default) {
+                withTimeout(5_000) { center.items.first { rows -> rows.any { it.id == cancelled && it.state == DownloadState.CANCELLED } } }
+            }
+            center.start(server.api, "p", "more.txt")
+            assertEquals("more.txt", center.items.value.first().path)
+        } finally {
+            center.cancelFor("http://127.0.0.1:9")
+        }
+    }
+
+    @Test
     fun `a cancelled download is marked cancelled`() = runTest {
         val server = HangingServer()
         val center = DownloadCenter(null)
@@ -155,7 +180,7 @@ class DownloadCenterTest {
     @Test
     fun `a deletion in flight reserves the file and ignores a duplicate delete`() = runTest {
         val server = HangingServer()
-        val saved = item("p\u0000a.txt", DownloadState.SAVED).copy(path = "a.txt")
+        val saved = item("http://127.0.0.1:9\u0000\u0000p\u0000a.txt", DownloadState.SAVED).copy(path = "a.txt", origin = "http://127.0.0.1:9")
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val center = DownloadCenter(stored(saved)) { entered.complete(Unit); release.await(); true }
@@ -176,7 +201,7 @@ class DownloadCenterTest {
     @Test
     fun `a stale delete confirmation cannot delete a restarted download`() = runTest {
         val server = HangingServer()
-        val saved = item("p\u0000a.txt", DownloadState.SAVED).copy(path = "a.txt")
+        val saved = item("http://127.0.0.1:9\u0000\u0000p\u0000a.txt", DownloadState.SAVED).copy(path = "a.txt", origin = "http://127.0.0.1:9")
         val deleted = CompletableDeferred<Unit>()
         val center = DownloadCenter(stored(saved)) { deleted.complete(Unit); true }
         center.start(server.api, "p", "a.txt")
@@ -237,6 +262,8 @@ class DownloadCenterTest {
             withTimeout(5_000) { failure.await() }
             val restored = DownloadCenter(preferences, openSink = { _, _ -> sink })
             assertEquals("archive-id", restored.items.value.single().attachmentId)
+            restored.retry(RiffetApi(client, "http://127.0.0.1:10"), restored.items.value.single())
+            assertEquals(DownloadState.FAILED, restored.items.value.single().state)
             restored.retry(api, restored.items.value.single())
             val row = withTimeout(5_000) { restored.items.first { it.single().state == DownloadState.SAVED }.single() }
             assertEquals("archive.zip", row.name)

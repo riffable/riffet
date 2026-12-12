@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
@@ -114,8 +115,11 @@ fun PairingScreen(
     val clipboard = LocalClipboardManager.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // The page that follows a pairing has no field: the keyboard goes with this one, not after it.
-    val paired: (RiffetApi) -> Unit = { api -> focusManager.clearFocus(force = true); onPaired(api) }
     val composedScope = rememberCoroutineScope()
+    val paired: (RiffetApi) -> Unit = { api ->
+        if (composedScope.isActive) focusManager.clearFocus(force = true)
+        onPaired(api)
+    }
     val scope = operationScope ?: composedScope
     val scannedUnreadable = stringResource(Res.string.settings_extra_pair_scanned_unreadable)
     // Read here, outside the nested host below, which provides its own.
@@ -384,7 +388,7 @@ private fun DiscoverySection(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            riffet.ui.timeline.Spinner(size = 14.dp)
+            riffet.ui.design.Spinner(size = 14.dp)
             Spacer(Modifier.width(8.dp))
             Text(text = stringResource(Res.string.pairing_discovering), style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

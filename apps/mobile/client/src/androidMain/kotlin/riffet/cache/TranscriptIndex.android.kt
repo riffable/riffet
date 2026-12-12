@@ -25,6 +25,7 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, session TEXT NOT NULL, sequence INTEGER NOT NULL, role TEXT NOT NULL, created TEXT NOT NULL, body TEXT NOT NULL)")
             db.execSQL("CREATE INDEX messages_session ON messages(session)")
+            db.execSQL("CREATE TABLE revisions (session TEXT PRIMARY KEY, version TEXT NOT NULL)")
             db.execSQL("CREATE VIRTUAL TABLE messages_fts USING fts4(tokens)")
         }
 
@@ -32,6 +33,7 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             db.execSQL("DROP TABLE IF EXISTS messages_fts")
             db.execSQL("DROP TABLE IF EXISTS messages")
+            db.execSQL("DROP TABLE IF EXISTS revisions")
             onCreate(db)
         }
 
@@ -40,8 +42,13 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
 
     private val db: SQLiteDatabase get() = helper.writableDatabase
 
-    override fun replace(sessionId: String, entries: List<IndexEntry>) = transaction {
+    override fun replace(sessionId: String, entries: List<IndexEntry>) {
+        if (entries.isEmpty()) forget(sessionId) else replaceVersioned(sessionId, entries, "")
+    }
+
+    override fun replaceVersioned(sessionId: String, entries: List<IndexEntry>, version: String) = transaction {
         delete(sessionId)
+        db.execSQL("INSERT INTO revisions (session, version) VALUES (?, ?)", arrayOf(sessionId, version))
         db.compileStatement("INSERT INTO messages (session, sequence, role, created, body) VALUES (?, ?, ?, ?, ?)").use { insert ->
             db.compileStatement("INSERT INTO messages_fts (docid, tokens) VALUES (?, ?)").use { tokens ->
                 for (entry in entries) {
@@ -66,9 +73,15 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
     override fun clear() = transaction {
         db.execSQL("DELETE FROM messages_fts")
         db.execSQL("DELETE FROM messages")
+        db.execSQL("DELETE FROM revisions")
     }
 
     override fun close() = helper.close()
+
+    override fun versions(): Map<String, String> =
+        db.rawQuery("SELECT session, version FROM revisions", null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
+        }
 
     override fun sessions(): Set<String> =
         db.rawQuery("SELECT DISTINCT session FROM messages", null).use { cursor ->
@@ -103,6 +116,7 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
     private fun delete(sessionId: String) {
         db.execSQL("DELETE FROM messages_fts WHERE docid IN (SELECT id FROM messages WHERE session = ?)", arrayOf(sessionId))
         db.delete("messages", "session = ?", arrayOf(sessionId))
+        db.delete("revisions", "session = ?", arrayOf(sessionId))
     }
 
     private fun transaction(block: () -> Unit) {
@@ -117,6 +131,6 @@ private class SqliteTranscriptIndex(context: Context, path: String) : Transcript
     }
 
     private companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
     }
 }

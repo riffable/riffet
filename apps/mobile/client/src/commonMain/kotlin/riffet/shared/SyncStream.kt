@@ -16,16 +16,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import riffet.contracts.AgentIds
 import riffet.contracts.ApiError
 import riffet.contracts.RiffetJson
+import riffet.contracts.STREAM_QUEUE_BYTES
+import riffet.contracts.STREAM_QUEUE_FRAMES
 import riffet.contracts.SyncFrame
 import riffet.contracts.SyncMode
 
@@ -90,7 +96,10 @@ class SyncStream(
     fun flow(): Flow<SyncFrame> = sized().map { it.frame }
 
     /** [flow] with each frame's share of the event text it came in, for a queue bounded in bytes. */
-    fun sized(): Flow<SizedFrame> = flow {
+    fun sized(): Flow<SizedFrame> = sized(null)
+
+    internal fun sized(consumer: SyncQueueBudget?): Flow<SizedFrame> = flow {
+        val budget = consumer ?: SyncQueueBudget()
         var attempt = 0
         while (true) {
             _connection.value = if (attempt == 0) StreamConnection.Connecting else StreamConnection.Reconnecting(attempt)
@@ -111,7 +120,7 @@ class SyncStream(
                         pluginCapabilities(config)
                     },
                 ) {
-                    val events = incoming.produceIn(this)
+                    val events = incoming.buffer(0).produceIn(this)
                     try {
                         gate.connected()
                         while (true) {
@@ -125,13 +134,19 @@ class SyncStream(
                                 AppLog.log(TAG, "closed by server${received.exceptionOrNull()?.let { " (${it::class.simpleName}: ${it.message})" } ?: ""}")
                                 break
                             }
+                            val bytes = event.data?.encodeToByteArray()?.size ?: 0
+                            // Only the producer adds frames. If this fits together with everything parked,
+                            // the final snapshot and its released rows also fit during the handoff.
+                            if (!gate.fits(bytes, budget)) {
+                                if (consumer != null) throw SyncQueueFull()
+                                break
+                            }
                             val frame = decodeSyncFrame(event, AgentIds.PLUGIN_AGENTS_FEATURE in config.features) ?: continue
-                            AppLog.detail(TAG) { "recv ${event.event ?: "message"} ${event.data?.length ?: 0}B -> ${frame::class.simpleName}" }
-                            val verdict = gate.accept(frame)
+                            AppLog.detail(TAG) { "recv ${event.event ?: "message"} ${bytes}B -> ${frame::class.simpleName}" }
+                            val verdict = gate.accept(frame, bytes)
                             if (verdict.live) _connection.value = StreamConnection.Live
                             if (verdict.progressed) progressed = true
-                            val bytes = event.data?.length ?: 0
-                            verdict.frames.forEachIndexed { index, frame -> emit(SizedFrame(frame, if (index == 0) bytes else 0)) }
+                            for (item in verdict.frames) emit(item)
                             verdict.redial?.let { reason ->
                                 AppLog.log(TAG, "$reason, redialling from ${gate.cursor}")
                                 break
@@ -139,6 +154,7 @@ class SyncStream(
                         }
                     } finally {
                         events.cancel()
+                        gate.clearParked()
                     }
                 }
             } catch (cancellation: CancellationException) {
@@ -184,7 +200,7 @@ private val REFUSED = setOf(400, 403, 410, 426)
 
 /** What [SyncGate.accept] made of one frame. */
 internal class SyncVerdict(
-    val frames: List<SyncFrame> = emptyList(),
+    val frames: List<SizedFrame> = emptyList(),
     /** Why the connection must be dropped and dialled again from the gate's cursor. */
     val redial: String? = null,
     /** The frame proves the lane is being served (a hello, or a snapshot or rows that followed one). */
@@ -203,7 +219,16 @@ internal class SyncGate(initial: SyncCursor?) {
 
     /** A snapshot hello or a reset was seen and the snapshot's final part has not arrived. */
     private var awaitingSnapshot = false
-    private val parked = ArrayList<SyncFrame.Rows>()
+    private val parked = ArrayList<SizedFrame>()
+    private var parkedBytes = 0L
+
+    fun fits(bytes: Int, budget: SyncQueueBudget): Boolean =
+        budget.fits(parked.size + 1, parkedBytes + bytes)
+
+    fun clearParked() {
+        parked.clear()
+        parkedBytes = 0L
+    }
 
     val cursor: SyncCursor?
         get() {
@@ -214,35 +239,38 @@ internal class SyncGate(initial: SyncCursor?) {
 
     /** A new connection: nothing parked survives it, and an unfinished snapshot is asked for again. */
     fun connected() {
-        parked.clear()
+        clearParked()
         if (awaitingSnapshot) {
             awaitingSnapshot = false
             held = null
         }
     }
 
-    fun accept(frame: SyncFrame): SyncVerdict = when (frame) {
-        is SyncFrame.Hello -> hello(frame.protocol, frame.generation, frame.mode == SyncMode.DELTA, frame)
-        is SyncFrame.Snapshot -> snapshot(frame)
+    fun accept(frame: SyncFrame, bytes: Int): SyncVerdict = when (frame) {
+        is SyncFrame.Hello -> hello(frame.protocol, frame.generation, frame.mode == SyncMode.DELTA, SizedFrame(frame, bytes))
+        is SyncFrame.Snapshot -> snapshot(frame, bytes)
         is SyncFrame.Rows -> if (awaitingSnapshot) {
-            if (frame.generation == generation) parked += frame
+            if (frame.generation == generation) {
+                parked += SizedFrame(frame, bytes)
+                parkedBytes += bytes
+            }
             SyncVerdict()
-        } else rows(frame, released = false)
+        } else rows(SizedFrame(frame, bytes), released = false)
         is SyncFrame.Reset -> {
             generation = frame.generation
             held = null
             awaitingSnapshot = true
-            parked.clear()
-            SyncVerdict(listOf(frame))
+            clearParked()
+            SyncVerdict(listOf(SizedFrame(frame, bytes)))
         }
         is SyncFrame.Error -> {
             if (!frame.retryable) throw SyncRejectedException(frame.code, frame.message)
             SyncVerdict(redial = "server error ${frame.code}")
         }
         // Control is not a lane seq: pass it on, and do not move the cursor.
-        is SyncFrame.Control -> SyncVerdict(listOf(frame))
+        is SyncFrame.Control -> SyncVerdict(listOf(SizedFrame(frame, bytes)))
         is SyncFrame.Unknown -> when (frame.type) {
-            HEARTBEAT -> SyncVerdict(listOf(frame), progressed = true)
+            HEARTBEAT -> SyncVerdict(listOf(SizedFrame(frame, bytes)), progressed = true)
             // A hello this build cannot read loses its control state; its rows still chain.
             "hello" -> {
                 val raw = frame.raw
@@ -257,10 +285,10 @@ internal class SyncGate(initial: SyncCursor?) {
             }
             else -> SyncVerdict()
         }
-        else -> SyncVerdict(listOf(frame))
+        else -> SyncVerdict(listOf(SizedFrame(frame, bytes)))
     }
 
-    private fun hello(protocol: Long, generation: String, delta: Boolean, frame: SyncFrame.Hello?): SyncVerdict {
+    private fun hello(protocol: Long, generation: String, delta: Boolean, frame: SizedFrame?): SyncVerdict {
         if (protocol < SYNC_PROTOCOL_VERSION) throw SyncServerTooOldException()
         val resumed = this.generation == generation && held != null
         if (delta && !resumed) {
@@ -273,12 +301,12 @@ internal class SyncGate(initial: SyncCursor?) {
         if (!delta) {
             held = null
             awaitingSnapshot = true
-            parked.clear()
+            clearParked()
         }
         return SyncVerdict(listOfNotNull(frame), live = true)
     }
 
-    private fun snapshot(frame: SyncFrame.Snapshot): SyncVerdict {
+    private fun snapshot(frame: SyncFrame.Snapshot, bytes: Int): SyncVerdict {
         if (frame.generation != generation) {
             generation = null
             held = null
@@ -286,27 +314,29 @@ internal class SyncGate(initial: SyncCursor?) {
             return SyncVerdict(redial = "snapshot of generation ${frame.generation}, expected $generation")
         }
         awaitingSnapshot = true
-        if (!frame.final) return SyncVerdict(listOf(frame), live = true)
+        if (!frame.final) return SyncVerdict(listOf(SizedFrame(frame, bytes)), live = true)
         awaitingSnapshot = false
         held = frame.asOfSeq
-        val frames = mutableListOf<SyncFrame>(frame)
-        val waiting = parked.toList()
-        parked.clear()
-        for (rows in waiting) {
-            val verdict = rows(rows, released = true)
+        val frames = mutableListOf(SizedFrame(frame, bytes))
+        var redial: String? = null
+        for (item in parked) {
+            val verdict = rows(item, released = true)
             frames += verdict.frames
-            if (verdict.redial != null) return SyncVerdict(frames, verdict.redial, live = true, progressed = true)
+            redial = verdict.redial
+            if (redial != null) break
         }
-        return SyncVerdict(frames, live = true, progressed = true)
+        clearParked()
+        return SyncVerdict(frames, redial, live = true, progressed = true)
     }
 
-    private fun rows(frame: SyncFrame.Rows, released: Boolean): SyncVerdict {
+    private fun rows(item: SizedFrame, released: Boolean): SyncVerdict {
+        val frame = item.frame as SyncFrame.Rows
         val seq = held
         if (frame.generation != generation || seq == null) return SyncVerdict(redial = "rows of generation ${frame.generation} without its snapshot")
         if (frame.to <= seq) return SyncVerdict()
         if (frame.from != seq + 1) return SyncVerdict(redial = "gap: rows ${frame.from}..${frame.to} after $seq")
         held = frame.to
-        return SyncVerdict(listOf(frame), live = !released, progressed = true)
+        return SyncVerdict(listOf(item), live = !released, progressed = true)
     }
 }
 
@@ -332,5 +362,27 @@ fun decodeSyncFrame(event: ServerSentEvent, pluginAgents: Boolean = false): Sync
     }
 }
 
-/** A frame and the characters of event text it was decoded from. */
+/** Single producer, single consumer. The producer checks both parked and queued work before admitting a frame. */
+@OptIn(ExperimentalAtomicApi::class)
+internal class SyncQueueBudget(val capacity: Int = STREAM_QUEUE_FRAMES, private val maxBytes: Long = STREAM_QUEUE_BYTES) {
+    private val queued = AtomicInt(0)
+    private val bytes = AtomicLong(0)
+
+    fun fits(count: Int, weight: Long): Boolean = count <= capacity - queued.load() && weight <= maxBytes - bytes.load()
+
+    fun enqueue(weight: Int) {
+        if (!fits(1, weight.toLong())) throw SyncQueueFull()
+        queued.addAndFetch(1)
+        bytes.addAndFetch(weight.toLong())
+    }
+
+    fun dequeue(weight: Int) {
+        bytes.addAndFetch(-weight.toLong())
+        queued.addAndFetch(-1)
+    }
+}
+
+internal class SyncQueueFull : CancellationException("stream queue full")
+
+/** A frame and the UTF-8 bytes of the event text it was decoded from. */
 class SizedFrame(val frame: SyncFrame, val bytes: Int)

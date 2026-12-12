@@ -1,5 +1,11 @@
 package riffet.ui.timeline
 
+import riffet.ui.design.Spinner
+import riffet.ui.preview.highlightCode
+import riffet.ui.preview.isHighlightable
+import riffet.ui.preview.languageForPath
+import riffet.ui.theme.motionDuration
+import riffet.ui.theme.rememberReducedMotion
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -25,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.core.TimelineItem
 import riffet.ui.focus.SelectableText
-import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,7 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.delay
 import riffet.ui.theme.RiffetTypography
-import riffet.ui.files.htmlPreviewSupported
+import riffet.ui.preview.htmlPreviewSupported
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
@@ -88,16 +93,6 @@ internal fun RunningMark(running: Boolean, idle: @Composable () -> Unit) {
     Crossfade(targetState = running, animationSpec = motion.short(), label = "running") { active ->
         if (active) Spinner() else idle()
     }
-}
-
-/** The running indicator: Material 3's indeterminate spinner, at transcript scale. */
-@Composable
-internal fun Spinner(size: Dp = 14.dp) {
-    CircularProgressIndicator(
-        modifier = Modifier.size(size),
-        color = TimelineTheme.colors.accent,
-        strokeWidth = 1.5.dp,
-    )
 }
 
 /**

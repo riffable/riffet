@@ -1,8 +1,5 @@
 {
-  "unboundedChannel": {
-    "apps/mobile/client/src/commonMain/kotlin/riffet/shared/AppLog.kt": 1,
-    "apps/mobile/client/src/commonMain/kotlin/riffet/shared/TerminalConnection.kt": 1
-  },
+  "unboundedChannel": {},
   "byteLiteral": {
     "apps/macos/Riffet/Features/Browser/BrowserLive.swift": 1,
     "apps/macos/Riffet/Features/Canvas/Surface/RasterScheduler.swift": 1,

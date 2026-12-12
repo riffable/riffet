@@ -75,7 +75,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import riffet.ui.timeline.FindLanding
 import riffet.ui.timeline.TimelineEntry
-import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -102,8 +101,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import riffet.core.isTurnRunning
-import riffet.shared.restartSession
-import riffet.shared.startSession
 import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
 import androidx.compose.ui.semantics.semantics
@@ -141,7 +138,6 @@ import riffet.ui.state.sessionIsWaiting
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import riffet.ui.timeline.prepareTranscriptMarkdown
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.TimelineFocusTarget
 import riffet.ui.timeline.LocalFileAccess
@@ -276,8 +272,9 @@ fun SessionScreen(
     onOpenAgentSettings: ((launchOnly: Boolean) -> Unit)? = null,
     /** A message to scroll to once, e.g. the search hit this screen was opened for. */
     focus: TimelineFocusTarget? = null,
-    /** The store's transcript presenter; the workbench keeps one so reopening a session draws at once. */
-    presenter: TimelinePresenter? = null,
+    /** The store owns this projection even when Android recreates the Activity. */
+    presenter: TimelinePresenter,
+    onReading: (String) -> (() -> Unit),
     writeScope: CoroutineScope? = null,
     /** Saved replies (收藏); null on a host that has none. */
     marks: SessionMarks? = null,
@@ -324,14 +321,11 @@ fun SessionScreen(
     // below needs `connection.reason` after checking the type.
     val connection = store.connection.collectAsState().value
     val connectionView = store.connectionView.collectAsState().value
-    // The status frame carries the output rate, which changes on almost every frame; only the
-    // working line reads it ([WorkingFooter]). Everything here sees the status without it, so a
-    // rate frame leaves this screen alone.
-    val statusFeed = store.status.collectAsState()
-    val status by remember(statusFeed) {
-        derivedStateOf { statusFeed.value?.let { if (it.outputRate == null) it else it.copy(outputRate = null) } }
-    }
+    // OpenSessionState omits rolling output speed. Only WorkingFooter needs that feed.
     val openSession = store.openSession.collectAsState()
+    val status by remember(openSession, session.id) {
+        derivedStateOf { openSession.value.takeIf { it.sessionId == session.id }?.status }
+    }
     val cachedAt by store.cachedAt.collectAsState()
     val runs by store.runs.collectAsState()
     val sendState by store.sendState.collectAsState()
@@ -346,14 +340,24 @@ fun SessionScreen(
     val current = selected?.takeIf { it.id == session.id } ?: session
     // On screen in the foreground (resumed, the top page, the window focused): what arrives is seen, on every device.
     val shown = visualWorkActive()
-    LaunchedEffect(current.id, current.lastActivityAt, shown) { if (shown) store.markSeen(current.id) }
+    DisposableEffect(store, current.id, shown, onReading) {
+        val stop = if (shown) onReading(current.id) else null
+        onDispose { stop?.invoke() }
+    }
+    LaunchedEffect(store, current.id, current.lastActivityAt, shown) { if (shown) store.markSeen(current.id) }
     // What the reader last picked: a model or parameter change shows at once, before the server answers.
     val detail = controller?.state?.collectAsState()?.value
     val intended = detail?.intended(current) ?: current
     // A quick chat has no permissions, context meter or terminal; its modes are 对话 and the presets.
     val quickChat = current.agent == "chat"
-    // The Agent's names come from the server the conversation lives on.
-    val roster = riffet.ui.agents.rememberAgentRoster(store.list.collectAsState().value.objectServers[session.id].orEmpty())
+    val serverState by remember(store, current.id) {
+        store.list.map { list ->
+            Triple(list.objectServers[current.id], list.servers, list.linkedStatus)
+        }.distinctUntilChanged()
+    }.collectAsState(initial = Triple(store.list.value.objectServers[current.id], store.list.value.servers, store.list.value.linkedStatus))
+    val (ownerId, allServers, linkedStatus) = serverState
+    val remoteSession = ownerId != null
+    val roster = riffet.ui.agents.rememberAgentRoster(ownerId.orEmpty())
 
     var profileRestartTarget by remember(current.id) { mutableStateOf<riffet.contracts.SessionNativeRuntime?>(null) }
     var restartingProfile by remember(current.id) { mutableStateOf(false) }
@@ -362,8 +366,7 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
-    val transcript = presenter ?: remember(store) { TimelinePresenter(store, scope, prepare = ::prepareTranscriptMarkdown) }
-    val presentationFeed = transcript.presentation.collectAsState()
+    val presentationFeed = presenter.content.collectAsState()
     // Rows arriving during the slide stay deferred until it ends. The presenter can still prepare
     // them off the main thread while the page animation has the UI frame budget.
     val entered = riffet.ui.app.LocalPageContentReady.current
@@ -416,7 +419,7 @@ fun SessionScreen(
     // share a snapshot, so the turn rail and footer always describe the rows that are on screen.
     val presentation = rememberScrollSnapshot(
         listState = listState,
-        scopeKey = listOf(transcript, current.id, focus, findLanding?.request, latestJump, sendState.interrupting),
+        scopeKey = listOf(presenter, current.id, focus, findLanding?.request, latestJump, sendState.interrupting),
         latest = { presentationFeed.value?.takeIf { it.sessionId == current.id } },
         publishWhileScrolling = { shown, next ->
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
@@ -515,12 +518,6 @@ fun SessionScreen(
         sessionProviderGroups(current.backendProfileId, catalog, detail?.profiles.orEmpty(), detail?.continuations.orEmpty())
     }
     val capabilities = detail?.capabilities
-    val serverState by remember(store, current.id) {
-        store.list.map { list ->
-            Triple(list.objectServers[current.id] != null, list.servers, list.linkedStatus)
-        }.distinctUntilChanged()
-    }.collectAsState(initial = Triple(store.list.value.objectServers[current.id] != null, store.list.value.servers, store.list.value.linkedStatus))
-    val (remoteSession, allServers, linkedStatus) = serverState
     // Tools the agent may use: phones, plugins and linked servers belong to local conversations only
     // (`docs/SERVER-LINKS.md §3`, preventing remote chaining); a called conversation cannot call further.
     val toolsSupported = !quickChat && current.archivedAt == null && capabilities?.supportsRiffetTools == true
@@ -615,7 +612,7 @@ fun SessionScreen(
                     if (api != null && binding != null && !restartingProfile && !resuming) {
                         restartingProfile = true
                         scope.launch {
-                            try { api.restartSession(current.id, binding.fingerprint, binding.address); store.retry() }
+                            try { store.restartSelected(current.id, binding.fingerprint, binding.address) }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
                             finally { restartingProfile = false }
@@ -647,7 +644,7 @@ fun SessionScreen(
                 resuming = true
                 scope.launch {
                     try {
-                        api.startSession(current.id).session?.let(store::applySession)
+                        store.resumeSelected(current.id)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Throwable) {
@@ -1124,7 +1121,7 @@ fun SessionScreen(
                                 // flashes, or sits still while the page settles. It fades in if the load is still going.
                                 // Counted from when the page is on screen: a tab kept composed behind another would have
                                 // used up the wait and show the spinner on the switch's first frame.
-                                val onScreen = riffet.ui.app.LocalPageActive.current || riffet.ui.app.LocalPageInView.current
+                                val onScreen = riffet.ui.theme.LocalPageActive.current || riffet.ui.theme.LocalPageInView.current
                                 var slow by remember { mutableStateOf(false) }
                                 LaunchedEffect(onScreen) {
                                     slow = false
@@ -1177,7 +1174,7 @@ fun SessionScreen(
                                 // The turn navigator scrolls this same state, so a tap actually moves the transcript.
                                 listState = listState,
                                 footer = if (workingVisible) {
-                                    { WorkingFooter(statusFeed, run = running, live = connection is RiffetConnectionState.Live, stopping = stopping, progressLabel = progressLabel) }
+                                    { WorkingFooter(store, run = running, live = connection is RiffetConnectionState.Live, stopping = stopping, progressLabel = progressLabel) }
                                 } else if (delegatedAgents + delegatedWorkflows > 0) {
                                     { DelegatedWorkIndicator(agents = delegatedAgents, workflows = delegatedWorkflows, onClick = onOpenDetails) }
                                 } else {
@@ -1693,8 +1690,9 @@ private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
 
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
-private fun WorkingFooter(feed: State<NativeStatus?>, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean, progressLabel: String?) {
-    val rate = if (live && !stopping && progressLabel == null) feed.value?.outputRate else null
+private fun WorkingFooter(store: SessionStore, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean, progressLabel: String?) {
+    val feed = store.outputRate.collectAsState()
+    val rate = if (live && !stopping && progressLabel == null) feed.value else null
     WorkingIndicator(run = run, outputRate = rate, stopping = stopping, progressLabel = progressLabel)
 }
 
@@ -1719,7 +1717,7 @@ class SessionHeader internal constructor(
  */
 @Composable
 private fun ComposerStays(scrollAway: riffet.ui.app.ScrollAway, holding: Boolean) {
-    val shown = riffet.ui.app.LocalPageActive.current
+    val shown = riffet.ui.theme.LocalPageActive.current
     val key = remember { Any() }
     DisposableEffect(scrollAway, key, shown && holding) {
         scrollAway.pin(key, shown && holding)

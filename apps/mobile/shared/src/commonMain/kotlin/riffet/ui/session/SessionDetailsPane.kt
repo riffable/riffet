@@ -22,7 +22,7 @@ import riffet.ui.design.SidePaneMark
 import riffet.ui.design.SidePaneSheetMark
 import riffet.ui.design.SidePaneTilesTop
 import riffet.ui.pickers.SheetActionRow
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.activityDuration
 import riffet.ui.timeline.activityElapsedMs
 import androidx.compose.foundation.layout.Column
@@ -64,7 +64,6 @@ import riffet.shared.isAssistant
 import riffet.shared.RiffetApi
 import riffet.shared.SessionLane
 import riffet.shared.SessionUpdate
-import riffet.shared.startSession
 import riffet.ui.app.LocalRiffetSnackbar
 import riffet.ui.state.supportsNativeTerminal
 import riffet.ui.app.PageBackHandler
@@ -208,9 +207,8 @@ internal fun SessionDetailsPane(
                     openingTerminal = true
                     terminalScope.launch {
                         try {
-                            val result = api.startSession(current.id)
+                            val result = store.resumeSelected(current.id)
                             val started = result.session?.takeIf { it.id == current.id }
-                            if (started != null) store.applySession(started)
                             val id = started?.terminalId ?: result.terminal?.takeIf { it.sessionId == current.id }?.id
                             if (id != null && store.selected.value?.id == current.id) onOpenTerminal(id)
                             else if (id == null) snackbar?.show(resumeFailed)

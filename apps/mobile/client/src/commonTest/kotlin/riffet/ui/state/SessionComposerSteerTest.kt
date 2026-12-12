@@ -603,6 +603,35 @@ class SessionComposerSteerTest {
         } finally { client.close() }
     }
 
+    @Test fun `unlink while saving cannot transfer the draft or send to the entry server`() = runTest {
+        var posted = false
+        val client = HttpClient(MockEngine { posted = true; error("unexpected POST") })
+        val api = RiffetApi(client, "http://localhost")
+        api.locator.locateOne("s", "peer")
+        val core = openCore(session(), emptyList())
+        val durable = InMemoryOutboxStore()
+        val outbox = NativeSendOutbox(object : OutboxStore by durable {
+            override fun save(entry: OutboxEntry) {
+                durable.save(entry)
+                api.locator.forgetServer("peer")
+            }
+        })
+        val composer = SessionComposer(api, backgroundScope, outbox, core, MutableStateFlow(SessionListState()),
+            SessionInteractions(api, core), captureTarget = { id ->
+                val owner = api.serverOf(id)
+                val current = { api.serverOf(id) == owner }
+                current
+            })
+        var cleared = false
+        try {
+            assertFalse(composer.send("original", emptyList(), emptyList(), false) { cleared = true })
+            assertFalse(cleared)
+            assertFalse(posted)
+            assertFalse(core.value.send.sending)
+            assertTrue(composer.withLocalOutbox(emptyList()).isEmpty())
+        } finally { client.close() }
+    }
+
     @Test fun `an unknown ordinary message rejected on exact retry keeps all content recoverable`() = runTest {
         var posts = 0
         val attachment = Attachment("file", "note.txt", "text/plain", 1, "/file")
@@ -621,6 +650,10 @@ class SessionComposerSteerTest {
             assertFalse(composer.retryRun(core.value.runs.single()))
             val rejected = core.value.runs.single()
             assertTrue(canRestoreUnsentMessage(rejected))
+            assertFailsWith<IllegalStateException> {
+                composer.takeBackQueued(rejected) { error("draft write failed") }
+            }
+            assertEquals(rejected.commandId, outbox.entries("s").single().body.commandId)
             val draft = assertNotNull(composer.takeBackQueued(rejected))
             assertEquals("keep me", draft.text)
             assertEquals(listOf(attachment), draft.attachments)

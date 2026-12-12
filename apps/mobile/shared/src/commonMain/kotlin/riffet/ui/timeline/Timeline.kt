@@ -1,9 +1,12 @@
 package riffet.ui.timeline
 
+import riffet.ui.theme.motionDuration
+import riffet.ui.theme.rememberReducedMotion
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
 import riffet.ui.design.rememberListSettled
-import riffet.ui.app.LocalPageActive
+import riffet.ui.preview.LocalListSettled
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.plus
 
 import riffet.ui.design.LocalRiffetSurfaces
@@ -154,6 +157,7 @@ internal fun Timeline(
         if (follow.following && focus == null) state.requestScrollToItem(layout.entries.lastIndex, PAST_THE_END)
     }
     val entries by rememberUpdatedState(layout.entries)
+    WarmTranscriptViewport(state) { entries }
     val reachTop by rememberUpdatedState(onReachTop)
     val reachKey by rememberUpdatedState(reachTopKey)
     val toggleProcess by rememberUpdatedState(onToggleProcess)
@@ -339,7 +343,7 @@ internal fun Timeline(
     // A selection holds the list still: following the tail would scroll the selected row away, and a
     // row that leaves the lazy list takes its selection and Copy menu with it. The end of the
     // selection re-runs this and catches up with whatever streamed in meanwhile.
-    val selecting = viewportHeld || LocalFocusCoordinator.current.selecting || !riffet.ui.app.LocalPageActive.current
+    val selecting = viewportHeld || LocalFocusCoordinator.current.selecting || !riffet.ui.theme.LocalPageActive.current
     // Something new arrived while the reader is elsewhere: 回到最新 carries a dot until they return.
     var seenTail by remember { mutableStateOf(tail) }
     LaunchedEffect(tail) {

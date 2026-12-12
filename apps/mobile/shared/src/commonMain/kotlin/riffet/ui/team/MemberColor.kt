@@ -31,19 +31,19 @@ import riffet.contracts.AgentMember
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.timeline.rememberRiffetImageLoader
+import riffet.ui.platform.LocalImageScope
+import riffet.ui.platform.rememberRiffetImageLoader
+import riffet.ui.platform.riffetImageRequest
 
 /*
  * A member's colour (mobile.md §1.1「成员色」): the main hue of its avatar, laid thinly over the 团队 tab's top
- * bar. It is read once per avatar from a small render of it, and kept for the process: switching members reads
- * the cache and never waits on a render.
+ * bar. Only the mounted avatar retains the tint, while Coil owns the decoded image.
  */
 
 /** How many pixels a side the avatar is rendered at to read its colour. */
 private const val SampleSide = 32
 
-/** Avatars already read: the hue, or [NoHue] for one that is too grey or failed. */
-private val hues = HashMap<String, Color>()
+/** No tint for an avatar that is too grey or failed to load. */
 private val NoHue = Color.Unspecified
 
 /** What the avatar's colour is read from: its emoji or its image, else nothing. */
@@ -60,18 +60,19 @@ private fun avatarKey(member: AgentMember, imageUrl: String?): String? {
 @Composable
 internal fun rememberMemberHue(member: AgentMember): Color? {
     val imageUrl = LocalMemberAvatarUrl.current(member)
+    val scope = LocalImageScope.current
     val key = avatarKey(member, imageUrl) ?: return null
-    var hue by remember(key) { mutableStateOf(hues[key]) }
+    var hue by remember(key, scope) { mutableStateOf<Color?>(null) }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val context = LocalPlatformContext.current
     val loader = rememberRiffetImageLoader()
-    LaunchedEffect(key) {
+    LaunchedEffect(key, scope) {
         if (hue != null) return@LaunchedEffect
         val bitmap = ImageBitmap(SampleSide, SampleSide)
         val canvas = Canvas(bitmap)
         val size = Size(SampleSide.toFloat(), SampleSide.toFloat())
         val drawn = if (imageUrl != null) {
-            val request = ImageRequest.Builder(context).data(imageUrl).size(SampleSide, SampleSide).readablePixels().build()
+            val request = riffetImageRequest(context, imageUrl, scope, SampleSide, SampleSide).readablePixels().build()
             val image = (loader.execute(request) as? SuccessResult)?.image
             image?.asPainter(context)?.let { painter -> drawPainter(canvas, size, painter); true } ?: false
         } else {
@@ -84,7 +85,6 @@ internal fun rememberMemberHue(member: AgentMember): Color? {
             true
         }
         val found = if (drawn) dominantHue(bitmap) ?: NoHue else NoHue
-        hues[key] = found
         hue = found
     }
     return hue?.takeIf { it != NoHue }

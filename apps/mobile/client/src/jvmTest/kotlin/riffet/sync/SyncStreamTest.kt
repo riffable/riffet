@@ -16,6 +16,8 @@ import riffet.contracts.NativeStatusPhase
 import riffet.contracts.SyncFrame
 import riffet.contracts.TimelineRow
 import riffet.shared.SyncCursor
+import riffet.shared.SyncQueueBudget
+import riffet.ui.state.collectBounded
 import riffet.shared.SyncServerTooOldException
 import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.syncStream
@@ -34,24 +36,42 @@ class SyncStreamTest {
 
     @Test
     fun coldDialTakesASnapshotThenRowsThatFollowIt(): Unit = runBlocking {
+        val parked = rows("g1", 5, 5, row("b", 2, 5, "汉🦆"))
         val server = serve { request ->
             if (request.query["after"] == null) sseOpen(
                 hello("g1"),
                 // A rows frame that overtakes the final part waits for it, then is checked against asOfSeq.
                 snapshot("g1", 4, row("a", 1, 3), final = false),
-                rows("g1", 5, 5, row("b", 2, 5)),
+                parked,
                 snapshot("g1", 4, row("c", 3, 4), part = 1),
                 rows("g1", 6, 6, row("b", 2, 6, text = "b2")),
             ) else error("unexpected resume")
         }
         val stream = stream(server)
-        val frames = withTimeout(5_000) { stream.flow().take(5).toList() }
+        val sized = withTimeout(5_000) { stream.sized().take(5).toList() }
+        assertEquals(parked.second.encodeToByteArray().size, sized[3].bytes)
+        val frames = sized.map { it.frame }
         assertEquals(listOf("Hello", "Snapshot", "Snapshot", "Rows", "Rows"), frames.map { it::class.simpleName })
         assertEquals(listOf(5L, 6L), frames.filterIsInstance<SyncFrame.Rows>().map { it.to })
         assertEquals(SyncCursor("g1", 6), stream.cursor)
         val dial = server.dials().single()
         assertNull(dial.query["generation"])
         assertEquals("main", dial.query["lane"])
+    }
+
+    @Test
+    fun parkedRowsShareTheConsumersBudgetBeforeSnapshotCompletion(): Unit = runBlocking {
+        val first = rows("g1", 2, 2, row("a", 2, 2, "汉".repeat(400)))
+        val server = serve { sseOpen(hello("g1"), first, rows("g1", 3, 3, row("b", 3, 3)), rows("g1", 4, 4, row("c", 4, 4))) }
+        // The snapshot never completes. Neither parked rows nor pending frames may escape the limits.
+        for (budget in listOf(SyncQueueBudget(2), SyncQueueBudget(8, first.second.encodeToByteArray().size + 1L))) {
+            val stream = stream(server)
+            val overflow = withTimeout(5_000) {
+                stream.sized(budget).collectBounded(budget, weigh = { it.bytes }) { }
+            }
+            assertTrue(overflow)
+            assertNull(stream.cursor)
+        }
     }
 
     @Test

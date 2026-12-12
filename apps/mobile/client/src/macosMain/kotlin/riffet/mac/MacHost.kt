@@ -142,6 +142,7 @@ class MacHost(private val secrets: SecretStore) {
 
     private var storeScope: CoroutineScope? = null
     private var cache: ListCache? = null
+    private var cacheFinalizer: Job? = null
     private var timelines: TimelineCache? = null
     private val windows = mutableListOf<WindowSession>()
     private var poll: Job? = null
@@ -275,9 +276,9 @@ class MacHost(private val secrets: SecretStore) {
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + failures)
         storeScope = child
         // The search index belongs to the conversations' device copy.
-        val lists = ListCache(createLocalFiles(), api.baseUrl)
+        val lists = ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer)
         cache = lists
-        val lanes = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl))
+        val lanes = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
         timelines = lanes
         val created = SessionStore(api = api, scope = child, listCache = lists, timelineCache = lanes)
         presenter = TimelinePresenter(created, child, withOutputs = true)
@@ -350,13 +351,15 @@ class MacHost(private val secrets: SecretStore) {
      */
     private fun writeAfterClose(finalWrites: List<suspend () -> Unit>, closingTimelines: TimelineCache? = null) {
         val finalizer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + failures)
-        finalizer.launch {
+        val previous = cacheFinalizer
+        cacheFinalizer = finalizer.launch {
+            previous?.join()
             try {
                 finalWrites.forEach { it() }
             } finally {
                 closingTimelines?.close()
             }
-        }.invokeOnCompletion { finalizer.cancel() }
+        }.also { it.invokeOnCompletion { finalizer.cancel() } }
     }
 
     /** Asks the poll loop for a read now instead of at the end of its interval. */

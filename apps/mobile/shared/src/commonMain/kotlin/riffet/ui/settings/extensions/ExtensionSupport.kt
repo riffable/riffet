@@ -142,5 +142,5 @@ internal fun CenteredSpinner() {
     androidx.compose.foundation.layout.Box(
         Modifier.fillMaxWidth().padding(vertical = LocalInterfaceStyle.current.metrics.sectionGap * 3),
         contentAlignment = androidx.compose.ui.Alignment.Center,
-    ) { riffet.ui.timeline.Spinner(size = 24.dp) }
+    ) { riffet.ui.design.Spinner(size = 24.dp) }
 }

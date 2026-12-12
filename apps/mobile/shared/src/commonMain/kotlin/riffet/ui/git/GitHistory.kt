@@ -41,7 +41,7 @@ import riffet.contracts.GitCommit
 import riffet.contracts.GitRefKind
 import riffet.contracts.GitRefLabel
 import riffet.contracts.GitStatus
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ChipButton
 import riffet.ui.design.ChipItem
@@ -56,7 +56,7 @@ import riffet.ui.settings.SettingsField
 import riffet.ui.settings.SettingsSegmented
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.formatDateTime
 import riffet.ui.timeline.instantMillis
 import riffet.ui.timeline.platformNowMillis

@@ -58,7 +58,7 @@ import riffet.shared.PluginPageItem
 import riffet.ui.agents.AgentGlyph
 import riffet.ui.agents.LocalAgentRoster
 import riffet.ui.agents.rememberAgentRosterState
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.LocalRiffetSnackbar
 import riffet.ui.app.PageBarAction
 import riffet.ui.app.PageBarProgress
@@ -84,7 +84,7 @@ import riffet.ui.settings.SettingsPage
 import riffet.ui.settings.SettingsSwitchRow
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.StatusDot
 import riffet_mobile.shared.generated.resources.*
 

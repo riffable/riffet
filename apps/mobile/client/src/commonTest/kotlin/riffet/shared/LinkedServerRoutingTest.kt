@@ -9,10 +9,16 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.coroutines.EmptyCoroutineContext
+import riffet.cache.InMemoryLocalFiles
+import riffet.cache.TimelineCache
 import riffet.contracts.LinkedServerStatus
 import riffet.contracts.NativeBackendId
 import riffet.contracts.ServerInfo
@@ -21,6 +27,7 @@ import riffet.contracts.SessionKind
 import riffet.contracts.SessionOrigin
 import riffet.contracts.SessionState
 import riffet.ui.composer.InMemoryOutboxStore
+import riffet.ui.composer.OutboxEntry
 import riffet.ui.home.ServerScopeKind
 import riffet.ui.home.buildHomeServerOptions
 import riffet.ui.home.inServerScope
@@ -74,6 +81,8 @@ class LinkedServerRoutingTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val storeScope = CoroutineScope(dispatcher)
         val paths = mutableListOf<String>()
+        val editing = CompletableDeferred<Unit>()
+        val releaseEdit = CompletableDeferred<Unit>()
         val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
 
         val engine = MockEngine(MockEngineConfig().apply {
@@ -82,6 +91,15 @@ class LinkedServerRoutingTest {
             val path = request.url.encodedPath
             paths += "${request.method.value} $path"
             when ("${request.method.value} $path") {
+                "GET /api/servers" -> respond("""{"servers":[]}""", HttpStatusCode.OK, jsonHeaders)
+                "PATCH /api/servers/peer-1/sessions/s-remote" -> {
+                    editing.complete(Unit)
+                    releaseEdit.await()
+                    respond(
+                        """{"id":"s-remote","projectId":"p-remote","kind":"native","backendId":"claude","title":"Late edit","tags":[],"mode":"agent","state":"idle","createdAt":"2026-11-20T01:00:00Z","updatedAt":"2026-11-20T02:00:00Z"}""",
+                        HttpStatusCode.OK, jsonHeaders,
+                    )
+                }
                 "GET /api/bootstrap" -> respond(
                     """
                     {
@@ -161,7 +179,10 @@ class LinkedServerRoutingTest {
 
         val http = HttpClient(engine) { installRiffetClient() }
         val api = RiffetApi(http = http, baseUrl = "http://mac.local:4337", parseContext = EmptyCoroutineContext)
-        val store = SessionStore(api = api, scope = storeScope, outboxStore = InMemoryOutboxStore(), background = EmptyCoroutineContext)
+        val priorWrite = CompletableDeferred<Unit>()
+        val cache = TimelineCache(InMemoryLocalFiles(), api.baseUrl, io = EmptyCoroutineContext, previousWrites = priorWrite)
+        val outbox = InMemoryOutboxStore()
+        val store = SessionStore(api = api, scope = storeScope, outboxStore = outbox, background = EmptyCoroutineContext, timelineCache = cache)
 
         store.refresh()
         testScheduler.advanceUntilIdle()
@@ -201,6 +222,33 @@ class LinkedServerRoutingTest {
         assertTrue(inServerScope(createdSession, ServerScopeKind.RELEVANT, null, "self-1", objectServers))
         assertFalse(inServerScope(state.sessions.first(), ServerScopeKind.RELEVANT, null, "self-1", objectServers))
         assertTrue(inServerScope(state.sessions.first(), ServerScopeKind.ALL, null, "self-1", objectServers))
+
+        // Block both the open lane and a notification prefetch in the old store's cache handoff.
+        val pending = OutboxEntry("s-remote", NativeMessageInput("unsent", "keep me"), "2026-11-20T03:00:00Z", targetServerId = "peer-1")
+        outbox.save(pending)
+        store.select(state.sessions.single())
+        assertEquals("s-remote", store.selected.value?.id)
+        val unlinked = async(start = CoroutineStart.UNDISPATCHED) { store.unlinkedSession.first() }
+        val reply = async(start = CoroutineStart.UNDISPATCHED) { store.latestReply(createdSession) }
+        assertFalse(reply.isCompleted)
+
+        // An HTTP response from an unlinked peer must never fall back to the entry list.
+        val edit = async { store.updateSession("s-remote", SessionUpdate(title = "Late edit")) }
+        editing.await()
+        store.refreshServers()
+        testScheduler.advanceUntilIdle()
+        assertNull(store.serverOf("s-remote"))
+        assertNull(store.selected.value)
+        assertTrue(unlinked.isCompleted)
+        assertEquals("s-remote", unlinked.await())
+        priorWrite.complete(Unit)
+        assertNull(reply.await())
+        assertTrue(paths.none { "/api/v3/sessions/" in it })
+        assertEquals(listOf(pending), outbox.list("s-remote"))
+        releaseEdit.complete(Unit)
+        edit.join()
+        assertTrue(edit.isCancelled)
+        assertTrue(store.list.value.sessions.none { it.id == "s-remote" })
 
         store.clear()
         http.close()

@@ -61,12 +61,17 @@ class SessionDeltaAnswer(val delta: SessionListDelta, val etag: String)
 
 @Throws(Exception::class)
 suspend fun RiffetApi.createSession(body: NativeSessionCreateInput): NativeSessionCreateResult {
-    requireReferenceProtocol(body.initialMessage?.references?.isNotEmpty() == true)
     val target = targetServerId ?: body.projectId?.let(locator::serverOf)
-    return forServer(target).post("/api/sessions", wireBody(body)).decode<NativeSessionCreateResult>().also { result ->
+    return forServer(target).createSessionReceipt(body).also { result ->
         locator.locateOne(result.session.id, target)
         result.project?.let { locator.locateOne(it.id, target) }
     }
+}
+
+/** SessionLists publishes ownership only after verifying the original peer is still installed. */
+internal suspend fun RiffetApi.createSessionReceipt(body: NativeSessionCreateInput): NativeSessionCreateResult {
+    requireReferenceProtocol(body.initialMessage?.references?.isNotEmpty() == true)
+    return post("/api/sessions", wireBody(body)).decode()
 }
 
 @Throws(Exception::class)

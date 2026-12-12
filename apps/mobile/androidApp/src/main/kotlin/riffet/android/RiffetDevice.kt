@@ -17,6 +17,7 @@ import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +43,8 @@ import riffet.shared.PluginApproval
 import riffet.shared.RiffetAndroid
 import riffet.shared.RiffetApi
 import riffet.shared.createAppPreferences
+import riffet.shared.createDeviceTokenStore
+import riffet.shared.activeDeviceBinding
 import riffet.shared.reportDevice
 import riffet.ui.plugins.PluginApprovalIntentExtras
 import riffet.ui.plugins.PluginHub
@@ -65,13 +68,15 @@ internal object RiffetDevice {
     val appearance = WorkbenchAppearance(::capabilitiesChanged) { api ->
         RiffetAndroid.currentActivity() != null &&
             RiffetHost.connection.apiOrNull() === api &&
-            RiffetHost.store.value?.unauthenticated?.value == false
+            RiffetHost.currentStore?.unauthenticated?.value == false
     }
-    private val executor by lazy { AndroidDeviceExecutor(context, appearance) }
     private val journal by lazy { DeviceCallJournal(createAppPreferences()) }
     val platform by lazy { AndroidDevicePlatform(context) }
 
+    private var installedApi: RiffetApi? = null
+    private var activeBinding: String? = null
     private var channel: DeviceChannel? = null
+    private var channelJob: Job? = null
     private var feed: ListsFeed? = null
 
     /**
@@ -84,6 +89,45 @@ internal object RiffetDevice {
     fun initialize(context: Context) {
         this.context = context.applicationContext
         DeviceControl.platform = platform
+    }
+
+    fun installed(api: RiffetApi) {
+        activeBinding?.let(leases.book::pause)
+        activeBinding = null
+        installedApi = api
+    }
+
+    fun uninstalled() {
+        installedApi = null
+        activeBinding?.let(::forget)
+        activeBinding = null
+    }
+
+    private fun forget(key: String) {
+        leases.book.forget(key)
+        journal.forgetBinding(key)
+    }
+
+    /** Forgetting a non-selected server never calls uninstalled(). Re-pairing can also replace
+     * the selected credential before the new store is ready. Stop the old channel immediately. */
+    fun retainBindings(saved: Set<String>) {
+        if (activeBinding?.let { it !in saved } == true) {
+            activeBinding = null
+            channelJob?.cancel()
+        }
+        try {
+            journal.retainBindings(saved)
+            leases.book.retainBindings(saved)
+        } catch (failure: RuntimeException) {
+            // A platform alarm error cannot roll back a durable credential change. Restore retries cleanup.
+            AppLog.log("device", "pairing cleanup failed ${failure::class.simpleName}")
+        }
+    }
+
+    fun restoreLeases() {
+        if (DeviceControl.allowed.value && RiffetHost.currentStore?.unauthenticated?.value == false) {
+            activeBinding?.let(leases.book::restore)
+        }
     }
 
     /**
@@ -101,33 +145,58 @@ internal object RiffetDevice {
     ): Unit = coroutineScope {
         launch { showNotices(store, api, origin, marks, reading, viewing) }
         RiffetHost.plugins?.let { hub -> launch { showApprovalNotifications(hub, store, origin) } }
-        DeviceControl.allowed.collectLatest { on ->
+        val binding = try {
+            createDeviceTokenStore().activeDeviceBinding(origin)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.log("device", "cannot verify device pairing ${failure::class.simpleName}")
+            null
+        } ?: return@coroutineScope
+        if (!RiffetHost.isCurrentStore(store) || installedApi !== api) return@coroutineScope
+        activeBinding = binding
+        leases.removeLegacy()
+        combine(DeviceControl.allowed, store.unauthenticated) { on, revoked -> on to revoked }.collectLatest { (on, revoked) ->
+            if (!RiffetHost.isCurrentStore(store) || installedApi !== api || activeBinding != binding) return@collectLatest
+            if (revoked) {
+                forget(binding)
+                activeBinding = null
+                return@collectLatest
+            }
+            RiffetSyncService.refreshTypes(context)
             if (on) {
-                // A service already up for an open stream takes on the location type now.
-                RiffetSyncService.refreshTypes(context)
-                // Its own scope, so turning the switch off also stops the calls in progress.
-                coroutineScope { serve(api, this) }
+                leases.book.restore(binding)
+                // Turning the switch off or replacing the store also cancels calls in progress.
+                coroutineScope { serve(api, store, binding, this) }
             } else {
-                leases.clear()
-                // Report with control off too: the server learns the platform and version, folds an
-                // earlier pairing of this installation into this record, and fails its tools early
-                // with DEVICE_NOT_ALLOWED.
+                leases.book.clear()
                 reportOff(api)
             }
         }
     }
 
-    private suspend fun serve(api: RiffetApi, scope: CoroutineScope) {
-        val gate = DeviceGate(api, executor, journal, scope)
+    private suspend fun serve(api: RiffetApi, store: SessionStore, binding: String, scope: CoroutineScope) {
+        // Screen references and pending interaction state belong to this enabled device stream.
+        val executor = AndroidDeviceExecutor(context, appearance)
+        val current = {
+            DeviceControl.allowed.value && !store.unauthenticated.value && RiffetHost.isCurrentStore(store) &&
+                installedApi === api && activeBinding == binding
+        }
+        val gate = DeviceGate(api, executor, journal.forBinding(binding), scope, allowed = current)
         val next = DeviceChannel(
-            api, executor, gate, leases, platform = "android", appVersion = appVersion(),
+            api, executor, gate, leases.book.forBinding(binding, current), platform = "android", appVersion = appVersion(),
+            allowed = current,
             afterReport = { report -> report.installationId?.let(::leaveInstallationId) },
         )
         channel = next
+        channelJob = scope.coroutineContext[Job]
         try {
             next.run()
         } finally {
-            if (channel === next) channel = null
+            if (channel === next) {
+                channel = null
+                channelJob = null
+            }
         }
     }
 
@@ -147,6 +216,7 @@ internal object RiffetDevice {
     private suspend fun reportOff(api: RiffetApi) {
         try {
             val id = DeviceControl.installationId
+            val executor = AndroidDeviceExecutor(context, appearance)
             api.reportDevice(DeviceReport("android", appVersion(), executor.capabilities(), allowControl = false, installationId = id))
             leaveInstallationId(id)
         } catch (cancellation: CancellationException) {
@@ -173,14 +243,20 @@ internal object RiffetDevice {
                 if (notice.id !in shown) {
                     shown.addLast(notice.id)
                     if (shown.size > 50) shown.removeFirst()
-                    if (!viewing(notice.sessionId)) {
+                    if (RiffetHost.isCurrentStore(store) && !viewing(notice.sessionId)) {
                         val title = store.list.value.sessions.firstOrNull { it.id == notice.sessionId }?.shownTitle
                         RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
                     }
                 }
             },
             onPluginEvent = { serverId, event -> RiffetHost.plugins?.onListsEvent(serverId, event) },
-            onPeerRemoved = { serverId -> RiffetHost.plugins?.forget(serverId) },
+            onPeerRemoved = { serverId ->
+                RiffetHost.installed.value?.takeIf { it.store === store }?.let {
+                    it.plugins.forget(serverId)
+                    it.fileCache.forget(serverId)
+                    riffet.shared.DownloadCenter.shared.cancelFor(origin, serverId)
+                }
+            },
         )
         feed = lists
         try {
@@ -308,13 +384,9 @@ internal object RiffetDevice {
         }
     }
 
-    /** A lease's alarm or a reboot: up the keep-alive service (allowed from those) and restore the pairing. */
+    /** Called only after checking the persisted pairing and the local switch. */
     fun wake(context: Context) {
-        try {
-            context.startForegroundService(Intent(context, RiffetSyncService::class.java))
-        } catch (failure: RuntimeException) {
-            AppLog.log("device", "wake: service refused ${failure::class.simpleName}")
-        }
+        if (!RiffetSyncService.requestStart(context)) return
         RiffetHost.start(null)
         kick()
     }

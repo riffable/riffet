@@ -1,5 +1,6 @@
 package riffet.ui.files
 
+import riffet.ui.preview.htmlPreviewDocument
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

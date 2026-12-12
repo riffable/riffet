@@ -2,7 +2,7 @@ package riffet.ui.settings.providers
 
 import androidx.compose.runtime.*
 import riffet.ui.design.GroupRow
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettings

@@ -84,6 +84,7 @@ import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSessionCreateInput
 import riffet.shared.AttachmentRef
 import riffet.ui.composer.newClientId
+import riffet.ui.composer.outboxIO
 import riffet.ui.composer.NativeSessionCreationOutbox
 import riffet.ui.composer.PendingSessionCreation
 import riffet.ui.composer.NativeSendOutbox
@@ -91,6 +92,10 @@ import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.UploadableAttachment
 import riffet.ui.composer.createOutboxStore
 import riffet.ui.timeline.platformNowMillis
+import riffet.shared.StartSessionResult
+import riffet.shared.restartSession
+import riffet.shared.startSession
+import riffet.ui.session.SessionDetailController
 import riffet.shared.sessionBlob
 import riffet.shared.sessionCatalog
 import riffet.shared.agentSlashCatalog
@@ -212,6 +217,7 @@ class SessionStore(
         onRecovered = { scope.launch { wake() } },
     )
 
+    private val _unlinkedSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
     private val lists = SessionLists(
         api = api,
         scope = scope,
@@ -222,6 +228,10 @@ class SessionStore(
         signedOut = ::signedOut,
         syncPrefetch = { sync },
         onRemoved = { removed(it) },
+        onUnlinked = { id ->
+            closeSelected()
+            _unlinkedSession.tryEmit(id)
+        },
         onReached = { reachability.reached() },
         onUnreachable = { reachability.failed("list") },
     )
@@ -232,6 +242,9 @@ class SessionStore(
     val listConnection: StateFlow<ConnectionView> = Derived(reachability.state, lists.list) { reach, state ->
         listView(reach, state, reachability.lastReachedAt)
     }
+
+    /** Close the page only. Unlinking does not delete a conversation or its unsent drafts. */
+    val unlinkedSession: SharedFlow<String> = _unlinkedSession.asSharedFlow()
 
     private val _removedSessions = MutableSharedFlow<List<String>>(extraBufferCapacity = 8)
 
@@ -334,6 +347,7 @@ class SessionStore(
         core = core,
         list = lists.list,
         interactions = interactions,
+        captureTarget = lists::captureTarget,
         defaultSteerTarget = ::defaultSteerTarget,
     )
     val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.composerState() }
@@ -667,6 +681,39 @@ class SessionStore(
     /** Folds a server-returned [Session] into the list and the open session. */
     fun applySession(session: Session) = lists.applySession(session)
 
+    /** A linked server may disappear and be added again while an edit is in flight. */
+    fun sessionDetails(id: String, pageScope: CoroutineScope): SessionDetailController {
+        val current = lists.captureTarget(id)
+        return SessionDetailController(api.forServer(api.serverOf(id)), pageScope, id) { updated ->
+            if (!current()) throw CancellationException("Server selection changed")
+            if (updated.id == id) lists.applySession(updated, localChange = true)
+        }
+    }
+
+    @Throws(Exception::class)
+    suspend fun resumeSelected(id: String): StartSessionResult = startSelected(id) { startSession(id) }
+
+    @Throws(Exception::class)
+    suspend fun restartSelected(id: String, fingerprint: String, address: String) {
+        startSelected(id) { restartSession(id, fingerprint, address) }
+        retry()
+    }
+
+    private suspend fun startSelected(id: String, start: suspend RiffetApi.() -> StartSessionResult): StartSessionResult {
+        val epoch = core.value.epoch
+        val current = lists.captureTarget(id)
+        fun checkSelection() {
+            if (!current() || core.value.epoch != epoch || core.value.selected?.id != id) {
+                throw CancellationException("Session selection changed")
+            }
+        }
+        checkSelection()
+        val result = api.forServer(api.serverOf(id)).start()
+        checkSelection()
+        result.session?.takeIf { it.id == id }?.let { lists.applySession(it, localChange = true) }
+        return result
+    }
+
     /** The conversation is shown in the foreground; call again when its activity moves while it stays shown. */
     fun markSeen(id: String) = lists.markSeen(id)
 
@@ -696,20 +743,25 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun deleteSession(id: String, sessionIds: List<String>): List<String> = lists.deleteSession(id, sessionIds)
 
+    /** Invalidate the stream before the linked object's route can disappear. */
+    private fun closeSelected() {
+        sync.clear()
+        _liveMetrics.value = emptyMap()
+        core.update { state ->
+            StoreState(
+                epoch = state.epoch + 1,
+                dial = state.dial + 1,
+                inFlight = state.inFlight,
+                createdReceipts = state.createdReceipts,
+                deliveries = state.deliveries,
+            ).withoutOpenDeliveries()
+        }
+    }
+
     private fun removed(ids: List<String>) {
         val gone = ids.toSet()
         log("removed ${ids.joinToString(",") { it.take(8) }}")
-        if (core.value.sessionId in gone) {
-            // No write of the open lane follows: its rows are the server's no longer.
-            sync.clear()
-            core.update { state ->
-                state.copy(
-                    epoch = state.epoch + 1, dial = state.dial + 1, sessionId = null, selected = null,
-                    timeline = emptyList(), loaded = false, connection = RiffetConnectionState.Idle,
-                    status = null, interaction = null, control = null, subagents = emptyList(),
-                ).withoutOpenDeliveries()
-            }
-        }
+        if (core.value.sessionId in gone) closeSelected()
         _removedSessions.tryEmit(ids)
         scope.launch(background) {
             for (pending in runCatching { creations.list() }.getOrDefault(emptyList())) if (pending.id in gone) runCatching { creations.remove(pending.id) }
@@ -858,22 +910,75 @@ class SessionStore(
         agentId: String?,
         toolGroups: List<String>?,
         extensionsOff: List<String>?,
+    ): PendingSessionCreation = creations.persist(
+        creationInput(agentMemberId, projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff),
+        targetServerId = projectId?.let(api::serverOf),
+    )
+
+    /** The Android draft owns no second copy of the request. Freeze all fields before the first suspension. */
+    @Throws(Exception::class)
+    suspend fun prepareDraftCreation(
+        draftId: String,
+        serverId: String,
+        agentMemberId: String?,
+        projectId: String,
+        prompt: String,
+        attachments: List<Attachment>,
+        backendId: NativeBackendId?,
+        backendProfileId: String?,
+        model: String?,
+        mode: String?,
+        approval: String?,
+        context: List<PromptContextReference>,
+        agentId: String?,
+        toolGroups: List<String>?,
+        extensionsOff: List<String>?,
     ): PendingSessionCreation {
+        val current = lists.captureTarget(projectId)
+        check(current() && api.serverOf(projectId).orEmpty() == serverId) { L10n.uiText("composer.error.sessionMissing") }
+        val body = creationInput(agentMemberId, projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff)
+        val request = withContext(outboxIO) { creations.persist(body, serverId, draftId) }
+        if (!current()) throw CancellationException("Server selection changed")
+        return request
+    }
+
+    /** A received or explicitly rejected Android creation can retire only its own journal entry. */
+    @Throws(Exception::class)
+    suspend fun finishDraftCreation(request: PendingSessionCreation) = withContext(outboxIO) {
+        creations.requirePending(request)
+        creations.remove(request.id)
+    }
+
+    private fun creationInput(
+        agentMemberId: String?,
+        projectId: String?,
+        prompt: String,
+        attachments: List<Attachment>,
+        backendId: NativeBackendId?,
+        backendProfileId: String?,
+        model: String?,
+        mode: String?,
+        approval: String?,
+        context: List<PromptContextReference>,
+        agentId: String?,
+        toolGroups: List<String>?,
+        extensionsOff: List<String>?,
+    ): NativeSessionCreateInput {
         require(projectId == null || projectId.isNotBlank()) { "请选择项目" }
         require(projectId != null || backendId != NativeBackendId.CHAT) { "快速对话需要专属项目" }
         require(projectId != null || context.fileReferences().isNullOrEmpty()) { "无项目任务不能引用其他项目文件" }
         require(prompt.isNotBlank()) { "请输入任务内容" }
-        return creations.persist(NativeSessionCreateInput(
+        return NativeSessionCreateInput(
             clientSessionId = newClientId(), projectId = projectId, projectless = if (projectId == null) true else null,
             backendId = backendId?.takeIf { agentId == null } ?: agentId?.let(AgentIds::builtin), agentId = agentId?.takeIf { AgentIds.builtin(it) == null },
             backendProfileId = backendProfileId, model = model?.takeIf { it.isNotBlank() },
             mode = mode?.takeIf { it.isNotBlank() }, approval = approval?.takeIf { it.isNotBlank() },
-            toolGroups = toolGroups, extensionsOff = extensionsOff, agentMemberId = agentMemberId,
+            toolGroups = toolGroups?.toList(), extensionsOff = extensionsOff?.toList(), agentMemberId = agentMemberId,
             initialMessage = NativeMessageInput(commandId = newClientId(), text = prompt,
                 attachments = attachments.takeIf { it.isNotEmpty() }?.map { AttachmentRef(it.id) },
                 context = context.fileReferences(),
-                    references = context.sessionReferences()),
-        ), targetServerId = projectId?.let(api::serverOf))
+                references = context.sessionReferences()),
+        )
     }
 
     @Throws(Exception::class)
@@ -888,7 +993,12 @@ class SessionStore(
      */
     @Throws(Exception::class)
     suspend fun createPreparedSession(request: PendingSessionCreation): Session {
-        creations.requirePending(request)
+        val projectId = request.body.projectId
+        val current = projectId?.let(lists::captureTarget)
+        withContext(outboxIO) { creations.requirePending(request) }
+        if (current?.invoke() == false || (projectId != null && api.serverOf(projectId) != request.targetServerId)) {
+            throw CancellationException("Server selection changed")
+        }
         return lists.createPreparedSession(request.body, request.targetServerId)
     }
 
@@ -1263,6 +1373,11 @@ class SessionStore(
      */
     @Throws(Exception::class)
     suspend fun takeBackQueued(run: Run): QueuedDraft? = composer.takeBackQueued(run)
+
+    /** Android persists the merged draft before a locally rejected command is retired. */
+    @Throws(Exception::class)
+    suspend fun restoreQueued(run: Run, save: suspend (QueuedDraft) -> Unit): Boolean =
+        composer.takeBackQueued(run, save) != null
 
     /**
      * Retries an uncertain send with the *original* request. The body comes from the outbox, so the

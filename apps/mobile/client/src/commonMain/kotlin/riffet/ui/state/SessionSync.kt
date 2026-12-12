@@ -22,8 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -42,8 +40,6 @@ import riffet.contracts.NativeHistoryState
 import riffet.contracts.Run
 import riffet.contracts.RunMetrics
 import riffet.contracts.RunState
-import riffet.contracts.STREAM_QUEUE_BYTES
-import riffet.contracts.STREAM_QUEUE_FRAMES
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SyncFrame
@@ -71,6 +67,9 @@ import riffet.shared.AppLog
 import riffet.shared.HEARTBEAT
 import riffet.shared.StreamConnection
 import riffet.shared.SyncCursor
+import riffet.shared.SyncQueueBudget
+import riffet.shared.SyncQueueFull
+import riffet.shared.SyncStream
 import riffet.shared.SyncRejectedException
 import riffet.shared.SyncServerTooOldException
 import riffet.shared.TimelineAnchor
@@ -102,8 +101,8 @@ data class LaneView(
 
 /** What [SessionSync] needs of the store around it. */
 internal class SyncHooks(
-    val pendingEntries: (List<Run>) -> List<OutboxEntry>,
-    val upsertEntries: (Run) -> Unit,
+    val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
+    val upsertEntries: suspend (Run) -> Unit,
     val applySession: (Session) -> Unit,
     val signedOut: () -> Unit,
     val unauthenticated: StateFlow<Boolean>,
@@ -118,14 +117,14 @@ internal class SyncHooks(
     val reached: () -> Unit = {},
     /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
     val failed: () -> Unit = {},
-    val observeStops: (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
+    val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
 )
 
 /** What the list's background prefetch asks of the v3 device copy (see [SessionLists]). */
 internal interface SyncPrefetch {
     suspend fun storedActivity(sessionId: String): String?
-    suspend fun prefetch(session: Session)
-    suspend fun storedReply(session: Session): String?
+    suspend fun prefetch(session: Session, current: () -> Boolean)
+    suspend fun storedReply(session: Session, current: () -> Boolean): String?
 }
 
 /**
@@ -330,7 +329,7 @@ internal class SessionSync(
         if (_serverTooOld.value) return tooOld(token)
         checkHealth()
         try {
-            // A consumer that falls [STREAM_QUEUE_FRAMES] behind drops what is queued and dials again
+            // A consumer that falls `STREAM_QUEUE_FRAMES` behind drops what is queued and dials again
             // from the lane seq it has applied (docs/guide/performance.md §3.2); the server answers with
             // a delta or a snapshot, as after any reconnect.
             var overflowed = false
@@ -363,12 +362,13 @@ internal class SessionSync(
                         }
                     }
                 }
-                overflowed = stream.sized().collectBounded(STREAM_QUEUE_FRAMES, STREAM_QUEUE_BYTES, background, { it.bytes }) { handle(token, lane, it.frame) }
+                overflowed = stream.collectFrames(background) { handle(token, lane, it) }
                 if (overflowed) core.reduceDial(token) { it.withoutLiveStatus() }
             } while (overflowed)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
+            if (core.value.dial != token || main !== lane) return
             log("sync failed ${lane.sessionId} ${error::class.simpleName}: ${error.message}")
             connectionJob?.cancel()
             // Deleted (here or on another device): the page closes rather than offering a retry.
@@ -412,6 +412,7 @@ internal class SessionSync(
                 lane.interactionGeneration = frame.generation
                 hooks.applySession(frame.session)
                 val entries = hooks.pendingEntries(frame.runs)
+                if (core.value.dial != token || main !== lane) return
                 core.reduceDial(token) { state ->
                     state.withServerRuns(frame.runs, entries).copy(
                         interactionObservation = state.interactionObservation + if (generationChanged) 1 else 0,
@@ -423,7 +424,8 @@ internal class SessionSync(
                         context = frame.context?.let { measuredContext(state.selected, state.sessionId, it) } ?: state.context,
                     )
                 }
-                if (core.value.dial == token) hooks.observeStops(lane.sessionId, frame.control, true)
+                hooks.observeStops(lane.sessionId, frame.control, true)
+                if (core.value.dial != token || main !== lane) return
                 pruneMetrics(frame.runs)
                 _liveActivities.value = frame.activities
                 _outline.value = SyncOutlineState(frame.outline.turnCount, frame.outline.turns)
@@ -461,6 +463,7 @@ internal class SessionSync(
             is SyncFrame.Interaction -> core.reduceDial(token) { it.withInteraction(frame.interaction) }
             is SyncFrame.Runs -> {
                 val entries = hooks.pendingEntries(frame.runs)
+                if (core.value.dial != token || main !== lane) return
                 core.reduceDial(token) { it.withServerRuns(frame.runs, entries) }
                 pruneMetrics(frame.runs)
             }
@@ -726,13 +729,17 @@ internal class SessionSync(
      * Brings [session]'s stored lane up to date with `GET .../timeline/changes`: the changes after the
      * stored seq when the server still has them, else its newest rows.
      */
-    override suspend fun prefetch(session: Session) {
+    override suspend fun prefetch(session: Session, current: () -> Boolean) {
         val cache = cache ?: return
         val epoch = core.value.epoch
+        fun stale() = !current() || core.value.epoch != epoch || session.id == core.value.sessionId
+        if (stale()) return
+        val target = api.forServer(api.serverOf(session.id))
         val stored = cache.load(session.id)
+        if (stale()) return
         val cursor = stored?.meta?.let { meta -> meta.lastSeq?.let { SyncCursor(meta.generation, it) } }
-        val changes = api.syncChanges(session.id, MAIN_LANE, cursor, window)
-        if (session.id == core.value.sessionId || core.value.epoch != epoch) return
+        val changes = target.syncChanges(session.id, MAIN_LANE, cursor, window)
+        if (stale()) return
         val stamp = session.activityStamp()
         val snapshot = withContext(background) {
             val target = RowWindow(window)
@@ -753,21 +760,24 @@ internal class SessionSync(
                 else -> null
             }
         } ?: return
-        if (session.id == core.value.sessionId || core.value.epoch != epoch) return
+        if (stale()) return
         cache.save(snapshot)
     }
 
-    override suspend fun storedReply(session: Session): String? {
+    override suspend fun storedReply(session: Session, current: () -> Boolean): String? {
         val cache = cache ?: return null
         try {
-            if (cache.meta(session.id)?.activity != session.activityStamp()) prefetch(session)
+            if (cache.meta(session.id)?.activity != session.activityStamp()) prefetch(session, current)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
             // The stored copy, if any, still says something.
         }
+        if (!current()) return null
         val stored = cache.load(session.id) ?: return null
-        return withContext(background) { latestReply(stored.rows.takeLast(REPLY_ROWS).mapNotNull { timelineItem(it, session.id) }) }
+        return withContext(background) {
+            latestReply(stored.rows.takeLast(REPLY_ROWS).mapNotNull { timelineItem(it, session.id) })
+        }?.takeIf { current() }
     }
 
     /* ---- subagent lanes ---- */
@@ -871,8 +881,7 @@ internal class SessionSync(
                     do {
                         if (overflowed) pacing.after()
                         val cursor = lock.withLock { rows.applied }
-                        overflowed = api.syncStream(sessionId, lane, window, cursor).sized().collectBounded(STREAM_QUEUE_FRAMES, STREAM_QUEUE_BYTES, background, { it.bytes }) { sized ->
-                            val frame = sized.frame
+                        overflowed = api.syncStream(sessionId, lane, window, cursor).collectFrames(background) { frame ->
                             lock.withLock {
                                 withContext(background) {
                                     val changed = when (frame) {
@@ -1117,6 +1126,7 @@ internal class LaneRows(cap: SyncWindow) {
     fun hello(frame: SyncFrame.Hello): Boolean {
         val resumed = frame.mode == SyncMode.DELTA && applied?.generation == frame.generation
         if (!resumed) {
+            applied = null
             parts = mutableListOf()
             caughtUp = false
             head = null
@@ -1364,7 +1374,7 @@ internal class RowWindow(private val cap: SyncWindow) {
 }
 
 /** A row's size as the wire carries it: what the window's byte cap counts. */
-private fun rowBytes(row: TimelineRow): Int = RiffetJson.instance.encodeToString(TimelineRow.serializer(), row).length
+private fun rowBytes(row: TimelineRow): Int = RiffetJson.instance.encodeToString(TimelineRow.serializer(), row).encodeToByteArray().size
 
 
 /** Server positions order the page. A provisional send can only choose a gap between those rows. */
@@ -1436,37 +1446,35 @@ internal fun syncFailureText(error: Throwable): String = when (error) {
     else -> L10n.uiText("sync.serverUnreachable")
 }.ifBlank { L10n.uiText("sync.connectionFailed") }
 
-/** Raised inside [collectBounded]'s producer when its queue is full; never leaves it. */
-private class QueueFull : CancellationException("stream queue full")
+private suspend fun SyncStream.collectFrames(producer: CoroutineContext, action: suspend (SyncFrame) -> Unit): Boolean {
+    val budget = SyncQueueBudget()
+    return sized(budget).collectBounded(budget, producer, { it.bytes }) { action(it.frame) }
+}
 
 /**
- * Collects with at most [capacity] items, or [maxBytes] of their [weigh]t, queued behind [action];
+ * Collects with both frame count and payload weight bounded by [budget], queued behind [action];
  * the upstream runs in [producer]. When the queue is full it is dropped, the flow is cancelled and
  * the result is true: the caller resumes from what it applied rather than from what the flow had
  * passed on. False when the flow ended; its error is thrown after the items before it.
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal suspend fun <T> Flow<T>.collectBounded(
-    capacity: Int,
-    maxBytes: Long = Long.MAX_VALUE,
+    budget: SyncQueueBudget,
     producer: CoroutineContext = EmptyCoroutineContext,
     weigh: (T) -> Int = { 0 },
     action: suspend (T) -> Unit,
 ): Boolean = coroutineScope {
-    val queue = Channel<T>(capacity)
-    val queued = AtomicLong(0)
+    val queue = Channel<T>(budget.capacity)
     val overflow = CompletableDeferred<Unit>()
     val upstream = this@collectBounded
     launch(producer) {
         try {
             upstream.collect { item ->
-                if (queued.addAndFetch(weigh(item).toLong()) > maxBytes || queue.trySend(item).isFailure) {
-                    overflow.complete(Unit)
-                    throw QueueFull()
-                }
+                budget.enqueue(weigh(item))
+                if (queue.trySend(item).isFailure) throw SyncQueueFull()
             }
             queue.close()
-        } catch (_: QueueFull) {
+        } catch (_: SyncQueueFull) {
+            overflow.complete(Unit)
             queue.close()
         } catch (cancellation: CancellationException) {
             queue.close()
@@ -1481,7 +1489,7 @@ internal suspend fun <T> Flow<T>.collectBounded(
         result.exceptionOrNull()?.let { throw it }
         if (result.isClosed) break
         val item = result.getOrThrow()
-        queued.addAndFetch(-weigh(item).toLong())
+        budget.dequeue(weigh(item))
         action(item)
     }
     overflow.isCompleted
@@ -1489,7 +1497,7 @@ internal suspend fun <T> Flow<T>.collectBounded(
 
 /**
  * Consecutive overflows of one lane's queue: a consumer that keeps falling behind waits a little
- * before each redial instead of reconnecting every [STREAM_QUEUE_FRAMES] frames.
+ * before each redial instead of reconnecting every `STREAM_QUEUE_FRAMES` frames.
  */
 private class OverflowPacing {
     private var count = 0

@@ -26,7 +26,7 @@ import riffet.ui.settings.providers.AddProviderPage
 import riffet.ui.settings.providers.ProviderEditorPage
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet_mobile.shared.generated.resources.*
 import kotlin.random.Random
 

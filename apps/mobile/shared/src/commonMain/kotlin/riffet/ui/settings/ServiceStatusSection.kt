@@ -45,7 +45,7 @@ import riffet.contracts.AgentProcessUsage
 import riffet.contracts.ServiceMonitorSnapshot
 import riffet.contracts.ServiceProcess
 import riffet.shared.RiffetApi
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.PageHost
 import riffet.ui.app.PageStack
 import riffet.ui.design.ConfirmDialog
@@ -56,7 +56,7 @@ import riffet.ui.pickers.parseIsoMillis
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.platformNowMillis
 import kotlin.math.round
 import riffet.shared.serviceMonitor

@@ -205,6 +205,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Opening a prefilled link on Android preserves the draft and attachments you had on the home screen. Switching servers or unlinking one now discards late session updates and cancels its pending downloads.
+- Fixed stale offline search results and incorrect conversation resume positions after an interrupted cache write. Android now reports a full download queue or terminal input buffer.
+
 - Android pairing now reads the QR code of a server that lists several addresses (such as a dev machine with several network interfaces) instead of staying on the scan screen.
 - Feishu reply cards no longer repeat the context window after the model name (such as `· 1M`) when the footer already shows context use like `36.7k/1M`.
 - On iPhone, a conversation whose turn has run many tool calls no longer stutters each time the Agent updates it.

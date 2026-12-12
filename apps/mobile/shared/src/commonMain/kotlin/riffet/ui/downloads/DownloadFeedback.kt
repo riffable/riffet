@@ -33,6 +33,10 @@ internal fun DownloadFeedback(
             center.events.collect { event ->
                 pending.entries.removeAll { it.value.isCompleted }
                 val item = event.item
+                if (item.error == riffet.shared.DOWNLOAD_QUEUE_FULL) {
+                    snackbar.show(getString(Res.string.downloads_queue_full))
+                    return@collect
+                }
                 val name = if (item.name.isBlank()) getString(Res.string.downloads_unnamed_file) else item.name
                 pending.remove(item.id)?.cancel()
                 pending[item.id] = when (item.state) {
@@ -56,10 +60,10 @@ internal fun DownloadFeedback(
                     }
                     DownloadState.FAILED -> snackbar.show(
                         getString(Res.string.downloads_failed, name),
-                        actionLabel = if (latestApi != null) getString(Res.string.downloads_retry_short) else getString(Res.string.downloads_view),
+                        actionLabel = if (item.canRetryOn(latestApi)) getString(Res.string.downloads_retry_short) else getString(Res.string.downloads_view),
                         onAction = {
                             val currentApi = latestApi
-                            if (currentApi != null) center.retry(currentApi, item) else latestOpenDownloads()
+                            if (currentApi != null && item.canRetryOn(currentApi)) center.retry(currentApi, item) else latestOpenDownloads()
                         },
                     )
                     DownloadState.CANCELLED -> snackbar.show(getString(Res.string.downloads_cancelled_toast, name))

@@ -1,4 +1,4 @@
-package riffet.ui.files
+package riffet.ui.preview
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier

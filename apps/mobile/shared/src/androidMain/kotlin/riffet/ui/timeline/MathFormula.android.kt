@@ -3,6 +3,7 @@ package riffet.ui.timeline
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.webkit.WebView
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +16,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import riffet.ui.design.RiffetMaterialPlatformView
+import riffet.ui.preview.SettledPreview
+import androidx.compose.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -37,21 +39,27 @@ internal actual fun PlatformMathView(tex: String, url: String, display: Boolean,
     val density = LocalDensity.current
     var height by remember(url) { mutableStateOf(if (display) 40.dp else 24.dp) }
     var web by remember { mutableStateOf<WebView?>(null) }
-    RiffetMaterialPlatformView { AndroidView(
-        modifier = modifier.height(height),
-        factory = { context ->
-            WebView(context).apply {
-                setBackgroundColor(AndroidColor.TRANSPARENT)
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                settings.javaScriptEnabled = true
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.domStorageEnabled = false
-                web = this
-            }
-        },
-    ) }
+    SettledPreview(modifier.fillMaxWidth().height(height), unavailable = { Text(tex, modifier = modifier) }) {
+        AndroidView(
+            modifier = modifier.height(height),
+            factory = { context ->
+                WebView(context).apply {
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    settings.javaScriptEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.domStorageEnabled = false
+                    web = this
+                }
+            },
+            onRelease = { view ->
+                view.stopLoading()
+                view.destroy()
+            },
+        )
+    }
     LaunchedEffect(url, web) {
         val view = web ?: return@LaunchedEffect
         view.loadUrl(url)

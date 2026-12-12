@@ -1,5 +1,9 @@
 package riffet.ui.timeline
 
+import riffet.ui.platform.AttachmentMetadata
+import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.platform.fetchAttachmentMetadata
+
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +14,9 @@ import androidx.compose.foundation.background
 import androidx.compose.material3.Text
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import riffet.ui.files.PlatformPdfPreview
-import riffet.ui.files.htmlPreviewSupported
-import riffet.ui.files.nativePdfSupported
+import riffet.ui.preview.PlatformPdfPreview
+import riffet.ui.preview.htmlPreviewSupported
+import riffet.ui.preview.nativePdfSupported
 import io.ktor.http.encodeURLPathPart
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi

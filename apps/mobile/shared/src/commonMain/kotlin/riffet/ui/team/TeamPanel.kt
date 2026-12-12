@@ -65,7 +65,7 @@ import riffet.shared.callerMember
 import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.app.PageBackHandler
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces

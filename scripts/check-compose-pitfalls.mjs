@@ -8,7 +8,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const sources = ['apps/mobile/shared/src', 'apps/mobile/client/src', 'apps/mobile/terminal/src'].map(path => join(root, path));
+const sources = ['shared', 'client', 'terminal', 'contracts', 'core', 'androidApp'].map(name => join(root, 'apps/mobile', name, 'src'));
 
 // Values that change at most with the theme, the window or the host: invalidating the whole subtree
 // is the intended cost. Anything that flips with navigation, scrolling or motion is
@@ -27,6 +27,32 @@ const staticLocals = new Set([
 ]);
 
 const rules = [
+  {
+    name: 'business screen imported by a foundation component',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?:design|theme)\//,
+    test: line => /^\s*import\s+riffet\.ui\.(?:app|timeline|settings)\./.test(line),
+    hint: 'receive window and playback state from the host, or move the feature into its own package',
+  },
+  // Keep the KMP logic consumable by Swift and the Compose UI behind the client boundary.
+  // See docs/guide/android-architecture.md. Test engines and the existing Coil adapter use Ktor directly.
+  {
+    name: 'Compose in a UI-independent module',
+    files: /\/apps\/mobile\/(?:client|contracts|core|terminal)\/src\/\w+Main\//,
+    test: line => /^\s*import\s+(?:androidx|org\.jetbrains)\.compose\./.test(line),
+    hint: 'move Compose code to :shared and expose plain Kotlin state',
+  },
+  {
+    name: 'HTTP client in the Android UI or host',
+    files: /\/apps\/mobile\/(?:shared|androidApp)\/src\/(?:main|\w+Main)\/(?!kotlin\/riffet\/ui\/platform\/RiffetImages\.kt$)/,
+    test: line => /^\s*import\s+io\.ktor\.client\./.test(line),
+    hint: 'put transport in :client and pass state and actions to the UI',
+  },
+  {
+    name: 'session or API dependency in a design component',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/design\//,
+    test: line => /^\s*import\s+riffet\.(?:shared\.RiffetApi|ui\.state\.SessionStore)\b/.test(line),
+    hint: 'pass values and callbacks to the design component',
+  },
   {
     // ColorOS draws a requested 600 in the system sans as 400: section titles and emphasised actions
     // came out as body text on a real phone (docs/design/DECISIONS.md 2026-12-05).
@@ -134,6 +160,7 @@ function* kotlinFiles(directory) {
 const problems = [];
 for (const source of sources) {
   for (const file of kotlinFiles(source)) {
+    const sourcePath = file.replaceAll('\\', '/');
     const lines = readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, index) => {
       const code = line.replace(/\/\/.*$/, '');
@@ -141,7 +168,7 @@ for (const source of sources) {
       // A declaration split after `=` keeps its initializer on the next line.
       const joined = /=\s*$/.test(code) ? code + (lines[index + 1] ?? '') : code;
       for (const rule of rules) {
-        if (rule.files && !rule.files.test(file)) continue;
+        if (rule.files && !rule.files.test(sourcePath)) continue;
         if (rule.test(joined, lines, index)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
       }
     });

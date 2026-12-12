@@ -38,7 +38,7 @@ import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.CopyTextButton
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 import riffet.ui.timeline.platformNowMillis
 import riffet_mobile.shared.generated.resources.*
 

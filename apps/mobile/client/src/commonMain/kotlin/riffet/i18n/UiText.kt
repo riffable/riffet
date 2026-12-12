@@ -283,6 +283,9 @@ internal object UiText {
         "terminal.paste.invalidCount" to "一次最多粘贴 20 个附件",
         "terminal.paste.tooLarge" to "附件超过 24 MiB",
         "terminal.paste.disconnected" to "终端未连接",
+        "terminal.input.full" to "终端输入队列已满，本次操作未发送",
+        "terminal.input.tooLarge" to "输入过长，请分段粘贴",
+        "terminal.input.interrupted" to "终端输入中断，请先核对已输入的内容",
         "terminal.paste.controlChanged" to "终端控制权已变化，请重新粘贴",
         "terminal.paste.inputChanged" to "输入已变化，请重新粘贴",
         // Dictation
@@ -691,6 +694,9 @@ internal object UiText {
         "terminal.paste.invalidCount" to "Paste up to 20 attachments at once",
         "terminal.paste.tooLarge" to "Attachment exceeds 24 MiB",
         "terminal.paste.disconnected" to "Terminal is disconnected",
+        "terminal.input.full" to "Terminal input queue full. This action was not sent.",
+        "terminal.input.tooLarge" to "Input too long. Paste in smaller parts.",
+        "terminal.input.interrupted" to "Terminal input interrupted. Check what reached the terminal before continuing.",
         "terminal.paste.controlChanged" to "Terminal control changed; paste again",
         "terminal.paste.inputChanged" to "Input changed; paste again",
         // Dictation

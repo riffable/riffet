@@ -37,7 +37,7 @@ import androidx.compose.ui.graphics.vector.toPath
 import kotlin.math.floor
 import kotlin.random.Random
 import kotlinx.coroutines.launch
-import riffet.ui.timeline.rememberReducedMotion
+import riffet.ui.theme.rememberReducedMotion
 
 /*
  * The living Riffet mark, ported from `LiveBrandMark` in `apps/web/src/components/BrandMark.tsx` and

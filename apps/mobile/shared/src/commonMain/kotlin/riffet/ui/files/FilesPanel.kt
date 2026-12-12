@@ -1,5 +1,8 @@
 package riffet.ui.files
 
+import riffet.ui.preview.PlatformPdfPreview
+import riffet.ui.preview.htmlPreviewSupported
+import riffet.ui.preview.nativePdfSupported
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.app.RiffetPageScaffold
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
@@ -48,6 +50,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,9 +86,9 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.FlexibleImage
 import riffet.ui.timeline.ImageSource
-import riffet.ui.timeline.Spinner
-import riffet.ui.timeline.highlightCode
-import riffet.ui.timeline.languageForPath
+import riffet.ui.design.Spinner
+import riffet.ui.preview.highlightCode
+import riffet.ui.preview.languageForPath
 import riffet.ui.timeline.platformNowMillis
 import riffet.shared.DownloadCenter
 import riffet.shared.downloadsSupported
@@ -98,10 +102,6 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
-import riffet.shared.files
-import riffet.shared.find
-import riffet.shared.preview
-import riffet.shared.search
 
 /*
  * The project file browser, ported from `apps/web/src/app/panels/ContextPanel.tsx` (the `files`
@@ -124,7 +124,6 @@ import riffet.shared.search
  *   file chip or the git panel's diff header. Absolute paths are the outside-project route.
  */
 
-private const val PAGE = 100
 private val LINE_NUMBER_WIDTH = 46.dp
 
 private enum class SearchMode(val id: String) {
@@ -148,11 +147,23 @@ fun FilesPanel(
     initialPreviewPath: String? = null,
     initialPreviewLine: Int? = null,
     initialVisualization: Boolean = false,
+    cache: FileCache,
 ) {
-    val pages = remember(projectId) {
+    val project = remember(cache, api, projectId) { cache.project(api, projectId) }
+    key(project) {
+        FilesBrowser(project, projectName, onBack, modifier, initialPreviewPath, initialPreviewLine, initialVisualization)
+    }
+}
+
+@Composable
+private fun FilesBrowser(
+    project: FileCache.Project, projectName: String, onBack: () -> Unit, modifier: Modifier,
+    initialPreviewPath: String?, initialPreviewLine: Int?, initialVisualization: Boolean,
+) {
+    val pages = remember {
         riffet.ui.app.PageStack<FilesPage>(FilesPage.Directory("")).apply {
             var path = ""
-            FileCache.directory(projectId).split('/').filter { it.isNotEmpty() }.forEach { part ->
+            project.directory().split('/').filter { it.isNotEmpty() }.forEach { part ->
                 path = if (path.isEmpty()) part else "$path/$part"
                 push(FilesPage.Directory(path))
             }
@@ -162,21 +173,20 @@ fun FilesPanel(
     val focus = LocalFocusManager.current
     val close: () -> Unit = { focus.clearFocus(); onBack() }
     // One list for every page of the stack, so a star set two folders down shows on the way back.
-    val favorites = rememberFolderFavorites(api, projectId)
-    val writes = remember(api) { FileWriteSupport(api) }
+    val favorites = rememberFolderFavorites(project.api, project.id)
     // The file as last saved or reloaded by an editing page, for the preview beneath it.
     var edited by remember { mutableStateOf<FilePreview?>(null) }
     riffet.ui.app.PageHost(pages, modifier) { page, back ->
         val goBack = if (!pages.canPop) close else back
         when (page) {
-            is FilesPage.Directory -> DirectoryPage(api, projectId, projectName, page.path, favorites, goBack, close,
+            is FilesPage.Directory -> DirectoryPage(project, projectName, page.path, favorites, goBack, close,
                 onDirectory = { path ->
                     if (path != page.path && !pages.popTo { (it as? FilesPage.Directory)?.path == path }) pages.push(FilesPage.Directory(path))
                 },
                 onFile = { path, line -> pages.push(FilesPage.Preview(path, line)) },
             )
-            is FilesPage.Preview -> FilePreviewPage(api, projectId, page, back, close, writes, edited) { pages.push(FilesPage.Edit(it)) }
-            is FilesPage.Edit -> FileEditPage(api, projectId, page.preview, back) { edited = it }
+            is FilesPage.Preview -> FilePreviewPage(project, page, back, close, edited) { pages.push(FilesPage.Edit(it)) }
+            is FilesPage.Edit -> FileEditPage(project, page.preview, back) { edited = it }
         }
     }
 }
@@ -223,7 +233,7 @@ private fun FilesSearchBar(query: String, onQueryChange: (String) -> Unit, place
 
 @Composable
 private fun DirectoryPage(
-    api: RiffetApi, projectId: String, projectName: String, path: String, favorites: FolderFavoritesState,
+    project: FileCache.Project, projectName: String, path: String, favorites: FolderFavoritesState,
     onBack: () -> Unit, onClose: () -> Unit,
     onDirectory: (String) -> Unit, onFile: (String, Int?) -> Unit,
 ) {
@@ -231,58 +241,17 @@ private fun DirectoryPage(
     val metrics = LocalInterfaceStyle.current.metrics
     val addFavoriteFailed = stringResource(Res.string.favorites_error_add)
     val removeFavoriteFailed = stringResource(Res.string.favorites_error_remove)
-    val cached = remember { FileCache.listing(projectId, path) }
-    var entries by remember { mutableStateOf(cached?.entries.orEmpty()) }
-    var hasMore by remember { mutableStateOf(cached?.hasMore ?: false) }
-    var loading by remember { mutableStateOf(cached == null) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var loadMoreFailed by remember { mutableStateOf(false) }
-    var loaded by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val controller = remember(project, path) { DirectoryController(project, path) }
+    val directory by controller.state.collectAsState()
+    val results by controller.searchState.collectAsState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf(SearchMode.NAME.id) }
     val searchMode = SearchMode.entries.first { it.id == mode }
-    var found by remember { mutableStateOf<List<FileEntry>?>(null) }
-    var hits by remember { mutableStateOf<List<SearchHit>?>(null) }
-    var searchBusy by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
-    val active = riffet.ui.app.LocalPageActive.current
-    suspend fun load(force: Boolean = false) {
-        if (force) loading = true
-        error = null
-        loadMoreFailed = false
-        try {
-            val first = api.files(projectId, path, PAGE, 0)
-            val known = first.map { it.path }.toSet()
-            val rest = entries.drop(PAGE).filter { it.path !in known }
-            entries = first + rest
-            hasMore = if (rest.isNotEmpty()) hasMore else first.size == PAGE
-            FileCache.putListing(projectId, path, FileCache.Listing(entries, hasMore))
-            loaded = true
-        } catch (cancellation: CancellationException) { throw cancellation }
-        catch (failure: Throwable) { error = panelError(failure, getString(Res.string.files_error_read_dir)) }
-        finally { loading = false }
-    }
-    LaunchedEffect(active) {
-        if (active) {
-            FileCache.putDirectory(projectId, path)
-            if (!loaded) load()
-        }
-    }
-    // Results follow the query: a pause in typing, then one request; a newer query cancels the older one.
-    LaunchedEffect(query, mode, searching) {
-        val value = query.trim()
-        if (!searching || value.isEmpty()) { found = null; hits = null; searchBusy = false; searchError = null; return@LaunchedEffect }
-        delay(300)
-        searchBusy = true
-        searchError = null
-        try {
-            if (searchMode == SearchMode.NAME) { found = api.find(projectId, value); hits = null }
-            else { hits = api.search(projectId, value); found = null }
-        } catch (cancellation: CancellationException) { throw cancellation }
-        catch (failure: Throwable) { searchError = panelError(failure, getString(Res.string.files_error_search)) }
-        finally { searchBusy = false }
+    val active = riffet.ui.theme.LocalPageActive.current
+    LaunchedEffect(controller, active) { if (active) controller.show() }
+    LaunchedEffect(controller, query, mode, searching) {
+        controller.search(if (searching) query else "", searchMode == SearchMode.CONTENT)
     }
     val closeSearch: () -> Unit = { searching = false; query = "" }
     PageBackHandler(enabled = searching) { closeSearch() }
@@ -300,7 +269,7 @@ private fun DirectoryPage(
             )
         }
         PageMoreAction { close ->
-            RiffetMenuItem(stringResource(Res.string.files_refresh), { close(); scope.launch { load(true) } }, icon = RiffetIcons.Refresh, enabled = !loading)
+            RiffetMenuItem(stringResource(Res.string.files_refresh), { close(); scope.launch { controller.refresh() } }, icon = RiffetIcons.Refresh, enabled = !directory.loading)
             RiffetMenuItem(stringResource(Res.string.files_close), { close(); onClose() }, icon = RiffetIcons.Close)
         }
     }, closeInBar = false, searchBar = if (searching) ({
@@ -310,40 +279,41 @@ private fun DirectoryPage(
             Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = 8.dp)) {
                 SettingsSegmented(
                     options = SearchMode.entries.map { it.id to stringResource(if (it == SearchMode.NAME) Res.string.files_mode_name else Res.string.files_mode_content) },
-                    value = mode, onSelect = { mode = it; found = null; hits = null },
+                    value = mode, onSelect = { mode = it },
                 )
             }
-            searchError?.let { BannerBox(it, SettingsNoticeKind.ERROR) }
+            results.error?.let {
+                BannerBox(directoryError(it, stringResource(Res.string.files_error_search)), SettingsNoticeKind.ERROR)
+            }
         } else {
-            error?.let { message -> BannerBox(message, SettingsNoticeKind.ERROR, stringResource(Res.string.files_retry)) { scope.launch { load(true) } } }
+            directory.error?.let { detail ->
+                val fallback = stringResource(if (directory.loadMoreFailed) Res.string.files_error_load_more else Res.string.files_error_read_dir)
+                BannerBox(directoryError(detail, fallback), SettingsNoticeKind.ERROR, stringResource(Res.string.files_retry)) {
+                    scope.launch { controller.refresh() }
+                }
+            }
             favorites.error?.let { BannerBox(it, SettingsNoticeKind.ERROR) }
             DirectoryHeader(projectName, path, favorites, onDirectory)
         }
     }) { insets ->
         Box(Modifier.fillMaxSize()) {
-            if (showResults) SearchBody(searchMode, searchBusy, found, hits, insets,
+            if (showResults) SearchBody(searchMode, results.busy, results.found, results.hits, insets,
                 onOpenEntry = { if (it.kind == FileEntryKind.DIRECTORY) onDirectory(it.path) else onFile(it.path, null) },
                 onOpenHit = { onFile(it.path, it.line.toInt()) },
-            ) else BrowseBody(entries, loading, hasMore && !loadMoreFailed, favorites, insets, listState,
+            ) else BrowseBody(
+                directory.listing?.entries.orEmpty(), directory.loading,
+                directory.nextOffset.takeIf { active },
+                favorites, insets, listState,
                 onOpenDirectory = onDirectory, onOpenFile = { onFile(it, null) },
-                onLoadMore = {
-                    if (!loadingMore) scope.launch {
-                        loadingMore = true
-                        try {
-                            val next = api.files(projectId, path, PAGE, entries.size)
-                            val known = entries.map { it.path }.toSet()
-                            entries = entries + next.filter { it.path !in known }
-                            hasMore = next.size == PAGE
-                            FileCache.putListing(projectId, path, FileCache.Listing(entries, hasMore))
-                        } catch (cancellation: CancellationException) { throw cancellation }
-                        catch (failure: Throwable) { loadMoreFailed = true; error = panelError(failure, getString(Res.string.files_error_load_more)) }
-                        finally { loadingMore = false }
-                    }
-                },
+                onLoadMore = { scope.launch { controller.loadMore() } },
             )
         }
     }
 }
+
+@Composable
+private fun directoryError(detail: String, fallback: String): String =
+    if (detail.isBlank() || detail == fallback) fallback else stringResource(Res.string.files_error_detail, fallback, detail)
 
 @Composable
 internal fun BannerBox(message: String, kind: SettingsNoticeKind, action: String? = null, onAction: (() -> Unit)? = null) {
@@ -354,22 +324,24 @@ internal fun BannerBox(message: String, kind: SettingsNoticeKind, action: String
 
 @Composable
 private fun FilePreviewPage(
-    api: RiffetApi, projectId: String, page: FilesPage.Preview, onBack: () -> Unit, onClose: () -> Unit,
-    writes: FileWriteSupport, edited: FilePreview?, onEdit: (FilePreview) -> Unit,
+    project: FileCache.Project, page: FilesPage.Preview, onBack: () -> Unit, onClose: () -> Unit,
+    edited: FilePreview?, onEdit: (FilePreview) -> Unit,
 ) {
-    var preview by remember { mutableStateOf(FileCache.preview(projectId, page.path)) }
+    val api = project.api
+    val projectId = project.id
+    var preview by remember { mutableStateOf(project.cachedPreview(page.path)) }
     var loading by remember { mutableStateOf(preview == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     LaunchedEffect(edited) { if (edited != null && edited.path == page.path) preview = edited }
-    LaunchedEffect(preview?.editable) { if (preview?.editable == true) writes.ensure() }
+    val writeSupported by produceState(false, project, preview?.editable) {
+        value = preview?.editable == true && project.supportsWrite()
+    }
     LaunchedEffect(refresh) {
         loading = preview == null
         error = null
         try {
-            val result = api.preview(projectId, page.path)
-            FileCache.putPreview(projectId, page.path, result)
-            preview = result
+            preview = project.preview(page.path)
         } catch (cancellation: CancellationException) { throw cancellation }
         catch (failure: Throwable) {
             val code = (failure as? RiffetHttpException)?.code
@@ -387,7 +359,6 @@ private fun FilePreviewPage(
     // Downloading reads the file as it is, so it does not wait on, or depend on, a preview that may fail.
     val download = if (downloadsSupported) ({ DownloadCenter.shared.start(api, projectId, path) }) else null
     val textPreview = value != null && !(html && renderHtml) && value.image == null && !value.binary
-    val writeSupported = writes.supported
     val canEdit = value != null && value.editable && writeSupported && textPreview
     val footer: (@Composable () -> Unit)? = if (value != null && textPreview) ({ TextPreviewFooter(value) }) else null
     // The name is what the reader looks for; the directory is the line under it.
@@ -416,29 +387,6 @@ private fun FilePreviewPage(
         }
     }
 }
-
-/**
- * Whether the server saves files (`file-write-v1`), asked of the bootstrap when a file
- * that could be edited is opened; it is asked again until a read succeeds.
- */
-internal class FileWriteSupport(private val api: RiffetApi) {
-    var supported by mutableStateOf(false)
-        private set
-    private var asked = false
-
-    suspend fun ensure() {
-        if (asked) return
-        asked = true
-        try { supported = api.bootstrap().protocol?.features?.contains("file-write-v1") == true }
-        // A failed read is not an answer: the next editable file asks again.
-        catch (cancellation: CancellationException) { asked = false; throw cancellation }
-        catch (_: Throwable) { asked = false; supported = false }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Browse                                                                                         */
-/* --------------------------------------------------------------------------------------------- */
 
 @Composable
 private fun DirectoryHeader(projectName: String, path: String, favorites: FolderFavoritesState, onNavigate: (String) -> Unit) {
@@ -483,7 +431,7 @@ private fun FileTypeIcon(directory: Boolean) {
 private fun BrowseBody(
     entries: List<FileEntry>,
     loading: Boolean,
-    hasMore: Boolean,
+    nextOffset: Int?,
     favorites: FolderFavoritesState,
     insets: PaddingValues,
     listState: LazyListState,
@@ -497,12 +445,11 @@ private fun BrowseBody(
     val typography = LocalRiffetTypography.current
     val addFavoriteFailed = stringResource(Res.string.favorites_error_add)
     val removeFavoriteFailed = stringResource(Res.string.favorites_error_remove)
-    val sortedEntries = remember(entries) { entries.sortedBy { it.kind != FileEntryKind.DIRECTORY } }
 
     // The next page loads when the end of the list comes into view.
     val currentLoadMore by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(listState, hasMore, entries.size) {
-        if (!hasMore) return@LaunchedEffect
+    LaunchedEffect(listState, nextOffset) {
+        if (nextOffset == null) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.let { (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 6 } }
             .filter { it }
             .collect { currentLoadMore() }
@@ -515,49 +462,48 @@ private fun BrowseBody(
                 Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
             }
         } else {
-            sortedEntries.forEach { entry ->
-                item(key = entry.path) {
-                    val directory = entry.kind == FileEntryKind.DIRECTORY
-                    val starred = directory && favorites.favoriteAt(entry.path) != null
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .animateItem(fadeInSpec = motion.effects(), placementSpec = motion.spatial(), fadeOutSpec = motion.effects())
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                // A long press on a folder opens its actions.
-                                .combinedClickable(
-                                    onClick = { if (directory) onOpenDirectory(entry.path) else onOpenFile(entry.path) },
-                                    onLongClick = if (directory) ({ menu = true }) else null,
-                                )
-                                .padding(horizontal = designMetrics.pageInset),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FileTypeIcon(directory)
-                            Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                // Re-derive the bucket from the timestamp instead of comparing the
-                                // client's source-locale label, so "just now" localizes too.
-                                val meta = listOfNotNull(
-                                    if (entry.kind == FileEntryKind.FILE) formatBytes(entry.size) else null,
-                                    relativeTimeAgo(entry.modifiedAt, now),
-                                ).joinToString(" · ")
-                                if (meta.isNotEmpty()) Text(meta, style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (starred) {
-                                Spacer(Modifier.width(12.dp))
-                                Icon(RiffetIcons.StarFilled, contentDescription = stringResource(Res.string.files_starred), tint = colors.warning, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                        RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.align(Alignment.TopEnd)) {
-                            RiffetMenuItem(
-                                if (starred) stringResource(Res.string.files_unfavorite) else stringResource(Res.string.files_favorite_folder),
-                                onClick = { menu = false; favorites.toggle(entry.path, addFavoriteFailed, removeFavoriteFailed) },
-                                icon = if (starred) RiffetIcons.StarFilled else RiffetIcons.Star,
+            items(entries.size, key = { entries[it].path }) { index ->
+                val entry = entries[index]
+                val directory = entry.kind == FileEntryKind.DIRECTORY
+                val starred = directory && favorites.favoriteAt(entry.path) != null
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .animateItem(fadeInSpec = motion.effects(), placementSpec = motion.spatial(), fadeOutSpec = motion.effects())
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            // A long press on a folder opens its actions.
+                            .combinedClickable(
+                                onClick = { if (directory) onOpenDirectory(entry.path) else onOpenFile(entry.path) },
+                                onLongClick = if (directory) ({ menu = true }) else null,
                             )
+                            .padding(horizontal = designMetrics.pageInset),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FileTypeIcon(directory)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Re-derive the bucket from the timestamp instead of comparing the
+                            // client's source-locale label, so "just now" localizes too.
+                            val meta = listOfNotNull(
+                                if (entry.kind == FileEntryKind.FILE) formatBytes(entry.size) else null,
+                                relativeTimeAgo(entry.modifiedAt, now),
+                            ).joinToString(" · ")
+                            if (meta.isNotEmpty()) Text(meta, style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        if (starred) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(RiffetIcons.StarFilled, contentDescription = stringResource(Res.string.files_starred), tint = colors.warning, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+                        RiffetMenuItem(
+                            if (starred) stringResource(Res.string.files_unfavorite) else stringResource(Res.string.files_favorite_folder),
+                            onClick = { menu = false; favorites.toggle(entry.path, addFavoriteFailed, removeFavoriteFailed) },
+                            icon = if (starred) RiffetIcons.StarFilled else RiffetIcons.Star,
+                        )
                     }
                 }
             }
@@ -568,7 +514,7 @@ private fun BrowseBody(
                     }
                 }
             }
-            if (hasMore) {
+            if (nextOffset != null) {
                 item(key = "load-more") {
                     Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
                 }
@@ -610,7 +556,6 @@ private fun SearchBody(
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    val sortedFound = remember(found) { found?.sortedBy { it.kind != FileEntryKind.DIRECTORY } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = insets) {
         if (searching) {
@@ -619,8 +564,9 @@ private fun SearchBody(
             }
         } else {
             if (mode == SearchMode.NAME) {
-                sortedFound?.forEach { entry ->
-                    item(key = entry.path) {
+                if (found != null) {
+                    items(found.size, key = { found[it].path }) { index ->
+                        val entry = found[index]
                         val directory = entry.kind == FileEntryKind.DIRECTORY
                         Row(
                             modifier = Modifier
@@ -640,8 +586,9 @@ private fun SearchBody(
                     }
                 }
             } else {
-                hits?.forEachIndexed { index, hit ->
-                    item(key = "${hit.path}:${hit.line}:$index") {
+                if (hits != null) {
+                    items(hits.size, key = { "${hits[it].path}:${hits[it].line}:$it" }) { index ->
+                        val hit = hits[index]
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -698,15 +645,22 @@ private fun PreviewBody(
 private fun TextPreview(preview: FilePreview, requestedLine: Int?, insets: PaddingValues) {
     val colors = LocalRiffetColors.current
     val codeColors = LocalRiffetCodeColors.current
-    val lines = remember(preview.path, preview.content) { preview.content.split("\n") }
-    // Coloured off the main thread; the plain lines show until it lands.
-    val highlighted by produceState<List<AnnotatedString>?>(null, preview.path, preview.content, colors, codeColors) {
-        val language = languageForPath(preview.path) ?: return@produceState
-        value = withContext(Dispatchers.Default) { highlightLines(preview.content, language, colors, codeColors) }
+    val lines by key(preview.path, preview.hash) {
+        produceState<List<String>>(emptyList()) {
+            value = withContext(Dispatchers.Default) { preview.content.split("\n") }
+        }
+    }
+    // A theme change only recolours the existing lines. Never display the preceding file's spans.
+    val highlighted by key(preview.path, preview.hash, colors, codeColors) {
+        produceState<List<AnnotatedString>?>(null) {
+            val language = languageForPath(preview.path) ?: return@produceState
+            value = withContext(Dispatchers.Default) { highlightLines(preview.content, language, colors, codeColors) }
+        }
     }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(preview.path, requestedLine) {
+    LaunchedEffect(preview.path, requestedLine, lines.isNotEmpty()) {
+        if (lines.isEmpty()) return@LaunchedEffect
         val line = requestedLine ?: return@LaunchedEffect
         val index = (line - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
         listState.scrollToItem(index)

@@ -16,6 +16,8 @@ import androidx.activity.BackEventCompat
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.ReportDrawnWhen
+import kotlinx.coroutines.flow.first
 import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -114,9 +116,19 @@ class RiffetActivity : RiffetLocalizedActivity() {
         if (savedInstanceState == null) openRequested(intent)
         setContent {
             RiffetAdaptiveWindow(this, shortcuts) {
-                val store by RiffetHost.store.collectAsState()
+                val installed by RiffetHost.installed.collectAsState()
                 val restoring by RiffetHost.restoring.collectAsState()
                 val navigation = RiffetHost.navigation
+                // A cached, empty or failed list can all be acted on. Never wait for network catch-up.
+                var ready by remember(installed) { mutableStateOf(installed == null) }
+                LaunchedEffect(installed) {
+                    installed?.store?.listPresentation?.first { presentation ->
+                        val list = presentation.list
+                        list.loaded || list.sessions.isNotEmpty() || list.error != null || list.unreachable
+                    }
+                    ready = true
+                }
+                ReportDrawnWhen { !restoring && ready }
 
                 // The deepest visible page owns back. Open sheets/drawers take precedence; title-bar,
                 // app swipe and system back all use the same target and unsaved/in-flight guard.
@@ -149,19 +161,17 @@ class RiffetActivity : RiffetLocalizedActivity() {
                             }
                         } else {
                             RiffetApp(
-                                store = store,
+                                installed = installed,
                                 connection = RiffetHost.connection,
+                                connectionScope = RiffetHost.connectionScope,
                                 // A successful pairing lands exactly where a successful restore does:
                                 // a fresh SessionStore over the newly issued device token.
                                 onPaired = RiffetHost::install,
                                 onDisconnected = RiffetHost::uninstall,
                                 navigation = navigation,
-                                writeScope = RiffetHost.writeScope,
                                 drafts = RiffetHost.drafts,
-                                marks = RiffetHost.marks,
                                 hasSavedPairing = RiffetHost.hasSavedPairing,
                                 deviceAppearance = RiffetDevice.appearance,
-                                pluginHub = RiffetHost.plugins,
                                 requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
                                     notificationAnswered = answered
                                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

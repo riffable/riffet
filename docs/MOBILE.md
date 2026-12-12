@@ -32,6 +32,8 @@
 
 ## 架构
 
+Android 的模块边界、状态归属、性能验收和迁移顺序见 [Android 架构](guide/android-architecture.md)。本文保留跨端协议和具体功能行为。
+
 ```
 ┌─ Mac ─────────────────────────────────────────┐
 │  riffet server (Fastify + SQLite)             │
@@ -46,22 +48,22 @@
         │
 ┌─ apps/mobile (Kotlin Multiplatform) ──────────┐
 │  contracts/   DTO + kotlinx.serialization     │  零平台依赖
-│  core/        时间线投影、模型解析             │  零平台依赖
+│  core/        时间线投影、模型解析             │  共享规则无平台依赖
 │  client/      会话状态、缓存、Ktor 网络、      │  不依赖 Compose；
 │               分组与展示规则                   │  macOS App 经 SKIE 复用
+│  terminal/    终端模拟与按键编码               │
 │  shared/      Android Compose UI + 设计系统   │
 │  androidApp/  Android 宿主                    │
 │  iosApp/      SwiftUI / UIKit + RiffetKit     │
 └───────────────────────────────────────────────┘
 ```
 
-`contracts/` 与 `core/` 的代码全部写在 `commonMain`，不依赖 Android 或任何平台 API。
-`client/` 是从 `shared/` 拆出的不依赖 Compose 的一半：`SessionStore`、`TranscriptCache`、`RiffetApi`
+`contracts/` 与 `core/` 的共享规则写在 `commonMain`。`core/` 的平台源集提供文案等 `actual` 实现。
+`client/` 是从 `shared/` 拆出的不依赖 Compose 的一半：`SessionStore`、`TimelineCache`、`RiffetApi`
 与 SSE/终端连接，以及时间线分组（`TimelineRows.kt`）、侧栏、模型参数、输入框 dock、会话状态徽标
-（`ConversationStatus.kt`）这些纯规则；收藏的接口与已显示会话的收藏状态（`SessionMarks`）目前只有 Mac 接入，手机未使用。
+（`ConversationStatus.kt`）这些纯规则。Android 与 Mac 都通过 `SessionMarks` 读取和更新收藏。
 页面的读写也在这里：`SettingsController`、`SessionDetailController`、`StatsController` 与 Git 面板的
-`GitPanelController` 只依赖协程，用一个 `StateFlow<…State>` 暴露状态；Compose 只 `collectAsState()`
-渲染、把点击转成方法调用，输入框草稿这类纯界面状态仍留在 Compose。`RiffetApi` 类只保留传输与配对端点，
+`GitPanelController` 只依赖协程，用一个 `StateFlow<…State>` 暴露状态。Compose 订阅状态，把点击转成方法调用，焦点和滚动位置留在界面。文件目录等仍在页面发起的请求按 Android 架构 §6 迁移。`RiffetApi` 类只保留传输与配对端点，
 其余端点按领域写成同一类的扩展函数（`RiffetApiSessions.kt`、`RiffetApiGit.kt`、`RiffetApiSettings.kt` 等）：
 Swift 经 SKIE 看到的仍是 `RiffetApi` 的方法，调用不变；`riffet.shared` 包外的 Kotlin 需按名 import。
 包名没有变，`shared` 以 `api(project(":client"))` 依赖它；macOS 原生客户端经 SKIE 导出的 `RiffetKit`
@@ -956,7 +958,7 @@ property、环境变量覆盖，不将卸载重装作为默认处理，避免丢
 ### 工具链与模块结构
 
 版本全部在 `apps/mobile/gradle/libs.versions.toml`，文件头写了取新版本前要核对的两条：库的 `.module` 里
-`kotlin-stdlib` 不高于本项目的 Kotlin，JVM/Android 构件的 class 文件版本不高于构建所用 JDK（17）。
+`kotlin-stdlib` 不高于本项目的 Kotlin，JVM/Android 构件的 class 文件版本不高于构建所用 JDK（21）。应用输出目标仍是 JVM 17，升级前还要核对 D8 和内联调用。
 当前是 Kotlin 2.4.20、Compose Multiplatform 1.12.1、AGP 9.3.1、Gradle 9.7.0。
 
 - CMP 1.12 在 Android 上依赖的 androidx Compose 1.12 要求 AGP ≥ 9.1、compileSdk ≥ 37，所以 AGP 9 是被动要求。
@@ -965,7 +967,7 @@ property、环境变量覆盖，不将卸载重装作为默认处理，避免丢
   （Android 配置写在 `kotlin { android { … } }` 里，没有顶层 `android {}`；`shared` 打开了
   `androidResources` 以放通知图标），`androidApp` 是纯 Android 模块，源码在 `src/main`，Kotlin 由 AGP 内置编译。
 - CMP 1.11 起不再支持 `iosX64`（Intel Mac 模拟器），模块只声明 `iosArm64` 与 `iosSimulatorArm64`。
-- markdown 渲染器停在 0.39.2：0.40 起是 Java 21 字节码，升级它要先把构建 JDK 换成 21。
+- markdown 渲染器停在 0.39.2。0.40 起是 Java 21 字节码，升级前要验证应用的 JVM 17 目标能否使用其内联代码。
 - `targetSdk` 仍是 35：提高它会让应用接受 Android 16/17 的新运行时行为，需要真机验证后单独改。
 
 配对与发现：

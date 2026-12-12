@@ -55,7 +55,9 @@ internal object DeviceRequests {
      * cancel). [direct]: the accessibility service is bound, which lets Riffet start the sheet from
      * the background; the notification is posted as well, for an owner not looking at the screen.
      */
-    suspend fun await(context: Context, callId: String, action: DeviceAction, title: String, text: String?, timeoutMillis: Long?, direct: Boolean = false, localizeTitle: (() -> String)? = null): DeviceActionResult {
+    suspend fun await(context: Context, request: String, action: DeviceAction, title: String, text: String?, timeoutMillis: Long?, direct: Boolean = false, localizeTitle: (() -> String)? = null): DeviceActionResult {
+        // Even a replay for the same call must not accept a previous window's late result.
+        val callId = "$request/${riffet.ui.composer.newClientId()}"
         val entry = Pending(action, CompletableDeferred())
         pending[callId] = entry
         val notifier = RiffetHost.notifier

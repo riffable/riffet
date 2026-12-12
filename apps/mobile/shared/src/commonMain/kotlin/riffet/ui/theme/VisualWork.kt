@@ -1,5 +1,6 @@
 package riffet.ui.theme
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -18,9 +19,12 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import riffet.contracts.ANDROID_HIDDEN_LIST_REFRESH_MS
-import riffet.ui.app.LocalPageActive
-import riffet.ui.app.LocalPageInView
-import riffet.ui.timeline.rememberReducedMotion
+
+// Flips on every push and pop: only its readers recompose, not the whole covered page.
+internal val LocalPageActive = compositionLocalOf { true }
+// On screen without being active: a tab sliding in or out under the finger. Its glass stays live, so
+// the bar over it already blurs the page arriving instead of catching up once the pages settle.
+internal val LocalPageInView = compositionLocalOf { false }
 
 private val LocalVisualHostResumed = staticCompositionLocalOf { true }
 

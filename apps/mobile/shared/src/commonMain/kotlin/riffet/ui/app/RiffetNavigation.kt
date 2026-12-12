@@ -1,0 +1,259 @@
+package riffet.ui.app
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import riffet.contracts.Session
+import riffet.ui.composer.ComposerDrafts
+import riffet.ui.session.SubagentTarget
+
+/** The workbench plus the actual history of pages opened over it. */
+@Stable
+class RiffetNavigation {
+    internal val pages = PageStack<RiffetPage>(RiffetPage.Workbench)
+    internal val backDispatcher = PageBackDispatcher()
+    var session: Session? by mutableStateOf(null)
+        private set
+    /** 新建任务's project; null lets it pick the last-used one. */
+    var projectId: String? by mutableStateOf(null)
+        internal set
+    /** The drawer's project scope over 任务 (a sidebar group id); null is every project. */
+    var scope: String? by mutableStateOf(null)
+        internal set
+    /** The bottom bar's destination under any open session; restored from the device on first composition. */
+    private var selectedTab by mutableStateOf(HomeTab.TASKS)
+    internal var linkDraft by mutableStateOf<ComposerDrafts?>(null)
+    var tab: HomeTab
+        get() = selectedTab
+        internal set(value) {
+            if (value != HomeTab.NEW_SESSION) linkDraft = null
+            selectedTab = value
+        }
+    internal var tabRestored = false
+    var drawerOpen: Boolean by mutableStateOf(false)
+        internal set
+    /** The drawer's owner header asked for the 设置 tab's owner page; the tab clears it once pushed. */
+    internal var ownerPageRequested: Boolean by mutableStateOf(false)
+    var detailsOpen: Boolean by mutableStateOf(false)
+        internal set
+
+    var statsOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Stats }
+        internal set(value) = setPage(RiffetPage.Stats, value)
+    var downloadsOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Downloads }
+        internal set(value) = setPage(RiffetPage.Downloads, value)
+    /** The assistant's 能力: the extensions page scoped to it. */
+    var abilitiesOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Abilities }
+        internal set(value) = setPage(RiffetPage.Abilities, value)
+    /** The project the 能力 page is scoped to; null is the assistant's. */
+    internal var abilitiesProject: String? by mutableStateOf(null)
+    /** 扩展管理, opened from the drawer over the workbench. */
+    var extensionsOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Extensions }
+        internal set(value) = setPage(RiffetPage.Extensions, value)
+    /** The 团队 tab's page over the tabs: the new-member form. */
+    internal var teamPage: TeamPage? by mutableStateOf(null)
+    var pairingRequested: Boolean
+        get() = pages.contains { it == RiffetPage.Pairing }
+        internal set(value) = setPage(RiffetPage.Pairing, value)
+    internal var panel: ProjectPanel?
+        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Panel)?.panel }.lastOrNull()
+        set(value) {
+            if (value == null) pages.removeFrom { it is RiffetPage.Panel }
+            else if (pages.current !is RiffetPage.Panel || panel != value) {
+                pages.push(RiffetPage.Panel(value, fileTarget))
+            }
+        }
+    internal var subagent: SubagentTarget?
+        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Subagent)?.target }.lastOrNull()
+        set(value) {
+            if (value == null) pages.removeFrom { it is RiffetPage.Subagent }
+            else if ((pages.current as? RiffetPage.Subagent)?.target != value) pages.push(RiffetPage.Subagent(value))
+        }
+    internal var terminal: TerminalTarget?
+        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Terminal)?.target }.lastOrNull()
+        set(value) {
+            if (value == null) pages.removeFrom { it is RiffetPage.Terminal }
+            else if ((pages.current as? RiffetPage.Terminal)?.target != value) pages.push(RiffetPage.Terminal(value))
+        }
+    internal var pairingAddress: String? by mutableStateOf(null)
+    /** The pairing page opens on the scanner. */
+    internal var pairingScan: Boolean by mutableStateOf(false)
+    internal val connectionOperation = mutableStateOf<String?>(null)
+
+    fun resetForServer(skipRestore: Boolean = false) {
+        close()
+        teamPage = null
+        pages.reset()
+        ownerPageRequested = false
+        projectId = null
+        scope = null
+        fileTarget = null
+        pairingAddress = null
+        pairingScan = false
+        restored = skipRestore
+        requested = null
+        startRequest = null
+        focus = null
+    }
+
+    internal var fileTarget: FileTarget? by mutableStateOf(null)
+    internal var restored = false
+    internal var requested: SessionRequest? by mutableStateOf(null)
+
+    /** A one-shot entry into 新建任务 with text in the composer (`riffet://new?prompt=`). */
+    internal var startRequest: StartRequest? by mutableStateOf(null)
+    internal var focus: TimelineFocus? by mutableStateOf(null)
+    var backSwipe: BackSwipe? by mutableStateOf(null)
+        private set
+    private var fallbackBack: (() -> Unit)? = null
+
+    val canGoBack: Boolean get() = backDispatcher.canGoBack || pages.canPop || detailsOpen || drawerOpen || session != null || teamPage != null
+
+    /** Opens the pairing page, with [address] filled in or straight on the scanner. */
+    internal fun requestPairing(address: String? = null, scan: Boolean = false) {
+        pairingAddress = address
+        pairingScan = scan
+        pairingRequested = true
+    }
+
+    fun request(sessionId: String, sequence: Long? = null) { requested = SessionRequest(sessionId, sequence) }
+
+    /**
+     * Whether the open plugin approvals are on screen: one's detail on top, or the 会话 tab's list showing their rows
+     * with nothing over it. The host reads it so a new approval is not announced over the page that already shows it.
+     */
+    val viewingApprovals: Boolean
+        get() = pages.current is RiffetPage.PluginApproval ||
+            (approvalsListed && pages.current == RiffetPage.Workbench && tab == HomeTab.TASKS && session == null)
+
+    /** Set by the session list: its rows include approvals right now (not narrowed away by a scope, search or state). */
+    internal var approvalsListed: Boolean by mutableStateOf(false)
+
+    /**
+     * Opens one plugin approval over whatever is shown, from its row or from its notification
+     * (`PluginApprovalIntentExtras`): the whole text first, its buttons only there (plugin-clients.md §4.5).
+     * [serverId] is the linked server it is on, "" for the entry server.
+     */
+    fun openApproval(serverId: String, pluginId: String, approvalId: String) {
+        cancelBackGesture()
+        pages.removeFrom { it is RiffetPage.PluginApproval }
+        pages.push(RiffetPage.PluginApproval(serverId, "$pluginId/$approvalId"))
+    }
+
+    /** Opens 新建任务 with [text] in the composer. */
+    fun requestStart(text: String?) {
+        startRequest = StartRequest(text)
+    }
+
+    /** Opens the 新会话 tab on 新建任务 in [projectId], or the last-used project. */
+    fun openStart(projectId: String? = null) {
+        close()
+        tab = HomeTab.NEW_SESSION
+        if (projectId != null) this.projectId = projectId
+    }
+
+    internal var visit = 0L
+        private set
+
+    fun open(target: Session) {
+        visit++
+        linkDraft = null
+        cancelBackGesture()
+        pages.popToRoot()
+        drawerOpen = false
+        detailsOpen = false
+        projectId = target.projectId
+        session = target
+    }
+
+    /** Leaves the UI visit; the selected session's stream remains open in the store. */
+    fun close() {
+        visit++
+        linkDraft = null
+        cancelBackGesture()
+        pages.popToRoot()
+        drawerOpen = false
+        detailsOpen = false
+        session = null
+    }
+
+    private fun setPage(page: RiffetPage, open: Boolean) {
+        if (open && !pages.contains { it == page }) pages.push(page)
+        if (!open) pages.removeFrom { it == page }
+    }
+
+    fun beginBackGesture() {
+        fallbackBack = null
+        if (!backDispatcher.canGoBack) {
+            val visit = pages.entries.last().id
+            val sessionId = session?.id
+            val drawers = drawerOpen to detailsOpen
+            fallbackBack = {
+                if (!backDispatcher.canGoBack && pages.entries.last().id == visit && session?.id == sessionId && drawers == (drawerOpen to detailsOpen)) {
+                    if (!backFromOverlay()) close()
+                }
+            }
+        }
+        backDispatcher.begin()
+    }
+    fun updateBackGesture(progress: Float, fromLeft: Boolean) {
+        backSwipe = BackSwipe(progress, fromLeft)
+        backDispatcher.progress(progress, fromLeft)
+    }
+    /** Covered drawers and other transient layers cannot preview another target's gesture. */
+    internal fun backSwipeFor(target: PageBackTarget): BackSwipe? =
+        backSwipe?.takeIf { backDispatcher.isGestureTarget(target) }
+    fun cancelBackGesture() { backDispatcher.cancel(); fallbackBack = null; backSwipe = null }
+    fun finishBackGesture() {
+        backDispatcher.finish()
+        val fallback = fallbackBack
+        fallbackBack = null
+        fallback?.invoke()
+        backSwipe = null
+    }
+    fun backFromOverlay(): Boolean = when {
+        pages.canPop -> pages.pop()
+        detailsOpen -> { detailsOpen = false; true }
+        drawerOpen -> { drawerOpen = false; true }
+        else -> false
+    }
+}
+
+/** The full-screen project panels a session can open. */
+internal enum class ProjectPanel { GIT, FILES }
+
+internal data class SessionRequest(val sessionId: String, val sequence: Long?)
+
+internal data class StartRequest(val text: String?)
+
+/** [token] tells two requests for the same event apart, so the second one scrolls again. */
+internal data class TimelineFocus(val sessionId: String, val sequence: Long, val token: Long)
+
+internal data class FileTarget(val path: String, val line: Int?, val visualization: Boolean = false)
+
+internal data class TerminalTarget(val id: String, val title: String)
+
+/** History routes carry the intent of that visit, e.g. which file opened over a subagent. */
+internal sealed interface RiffetPage {
+    data object Workbench : RiffetPage
+    data object Pairing : RiffetPage
+    data object Stats : RiffetPage
+    data object Downloads : RiffetPage
+    data object Abilities : RiffetPage
+    data object Extensions : RiffetPage
+    data class Panel(val panel: ProjectPanel, val file: FileTarget? = null) : RiffetPage
+    data class Subagent(val target: SubagentTarget) : RiffetPage
+    data class Terminal(val target: TerminalTarget) : RiffetPage
+    data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage
+    /** One plugin approval, on [serverId] ("" for the entry server), by `pluginId/id` ([riffet.shared.PluginApproval.key]). */
+    data class PluginApproval(val serverId: String, val key: String) : RiffetPage
+}
+
+/** What the 团队 tab shows over the tabs: the new-member form. */
+internal sealed interface TeamPage {
+    data object New : TeamPage
+}

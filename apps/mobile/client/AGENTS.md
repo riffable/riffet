@@ -30,11 +30,17 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 外部行为
 
+- 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
+
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
+- 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
+
 - 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
 - iOS 与 macOS 以 `RiffetKit.framework` 嵌入使用，Android 作为 Gradle 依赖使用。
 
 ## 排障
+
+- `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
 
 - 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
 - 日志里反复出现 `Failed to connect to <名字>.local/[IPv6]`：mDNS 有时只给 IPv6，而服务端多半只监听 IPv4。`RiffetConnection.reach` 在只有 `.local` 名字能证明时，会再比一轮本网络发现的地址，把线路换到具体 IP；仍停在 `.local` 上时，看发现结果是否为空（iOS 传入的候选为空）。

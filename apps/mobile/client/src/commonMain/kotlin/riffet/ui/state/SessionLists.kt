@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,7 +44,7 @@ import riffet.shared.RiffetNetworkException
 import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.SessionUpdate
 import riffet.shared.createProject
-import riffet.shared.createSession
+import riffet.shared.createSessionReceipt
 import riffet.shared.deleteSession
 import riffet.shared.fileReferences
 import riffet.shared.importExternalSession
@@ -62,7 +61,6 @@ import riffet.shared.updateProject
 import riffet.shared.updateSession
 import riffet.ui.composer.newClientId
 import riffet.ui.sessionlist.activityAt
-import riffet.ui.sessionlist.isDoneUnseen
 import riffet.ui.sessionlist.isUnread
 import riffet.ui.timeline.platformNowMillis
 
@@ -88,6 +86,7 @@ internal class SessionLists(
     private val syncPrefetch: () -> SyncPrefetch? = { null },
     /** Conversations the server deleted (here or on another device): their page, stream and device copy go. */
     private val onRemoved: (List<String>) -> Unit = {},
+    private val onUnlinked: (String) -> Unit,
     /** The entry server answered a read ([ServerReachability.reached]). */
     private val onReached: () -> Unit = {},
     /** A read of the entry server failed at the network level ([ServerReachability.failed]). */
@@ -154,6 +153,25 @@ internal class SessionLists(
     private var localListRevision = 0L
 
     private val peers = LinkedHashMap<String, PeerList>()
+    private val retiringCaches = mutableMapOf<String, Job>()
+    private var lifetime = Any()
+
+    /** Capture before suspension. Unlink + relink of the same server has a new PeerList. */
+    fun captureTarget(id: String): () -> Boolean {
+        val owner = api.locator.serverOf(id)
+        val current = captureServer(owner)
+        return { current() && api.locator.serverOf(id) == owner }
+    }
+
+    private fun requireCurrent(current: () -> Boolean) {
+        if (!current()) throw CancellationException("Server selection changed")
+    }
+
+    private fun captureServer(owner: String?): () -> Boolean {
+        val instance = lifetime
+        val peer = owner?.let(peers::get)
+        return { instance === lifetime && (owner == null || peer != null && !peer.retired && peers[owner] === peer) }
+    }
 
     private var listSaveJob: Job? = null
     private var prefetchJob: Job? = null
@@ -254,7 +272,7 @@ internal class SessionLists(
         for ((id, info) in wanted) {
             val existing = peers[id]
             if (existing == null) {
-                val peer = PeerList(id, api.forServer(id), cache?.forPeer(id))
+                val peer = PeerList(id, api.forServer(id), cache?.forPeer(id, retiringCaches[id]))
                 if (!info.online) peer.status = LinkedServerStatus.OFFLINE
                 peers[id] = peer
                 startPeerRefresh(peer)
@@ -273,10 +291,21 @@ internal class SessionLists(
         peer.refreshJob?.cancel()
         peer.projectRefreshJob?.cancel()
         peer.saveJob?.cancel()
+        val open = openSessionId()?.takeIf { api.locator.serverOf(it) == serverId }
+        if (open != null) onUnlinked(open)
         api.locator.forgetServer(serverId)
-        if (forgetCache) {
-            peer.cache?.let { target -> scope.launch { runCatching { target.clear() } } }
+        val target = peer.cache ?: return
+        // Cancelling a save cannot interrupt a blocking write. Re-linking must wait for the
+        // old copy to drain and, when removed entirely, for its deletion to finish too.
+        val retiring = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                runCatching { target.retire(forgetCache) }
+            } finally {
+                if (retiringCaches[serverId] === coroutineContext[Job]) retiringCaches.remove(serverId)
+            }
         }
+        retiringCaches[serverId] = retiring
+        retiring.start()
     }
 
     /** Re-reads `GET /api/servers` after the entry lists stream announces a `servers` event. */
@@ -484,15 +513,21 @@ internal class SessionLists(
         val delta = answer.delta
         val heldRevision = peer.sessionsEtag?.let(::etagRevision)
         if (read < peer.listApplied || delta.full != true && heldRevision != null && delta.revision < heldRevision) return false
+        val removed = delta.removed.orEmpty()
+        val held = peer.sessions
+        val changed = delta.full == true || delta.sessions.isNotEmpty() || removed.isNotEmpty()
+        val merged = if (!changed) held else withContext(background) {
+            if (delta.full == true) reconcileSessions(held, delta.sessions) else mergeDelta(held, delta.sessions, removed)
+        }
+        if (peer.retired) return true
+        if (read < peer.listApplied || held !== peer.sessions) return false
         peer.sessionsEtag = answer.etag
         peer.listApplied = read
-        val removed = delta.removed.orEmpty()
-        if (delta.full != true && delta.sessions.isEmpty() && removed.isEmpty()) {
+        if (!changed) {
             publishMerged()
             return true
         }
-        val held = peer.sessions
-        peer.sessions = if (delta.full == true) reconcileSessions(peer.sessions, delta.sessions) else mergeDelta(peer.sessions, delta.sessions, removed)
+        peer.sessions = merged
         peer.loaded = true
         publishMerged()
         if (delta.full == true) confirmRemoved(held, peer.sessions, peer.api) else confirmGone(removed.filter { id -> held.any { it.id == id } }, peer.api)
@@ -750,25 +785,22 @@ internal class SessionLists(
         // An answer older than the list held (one that crossed a newer read or a bootstrap) would move the list back.
         val heldRevision = sessionsEtag?.let(::etagRevision)
         if (read < listApplied || delta.full != true && heldRevision != null && delta.revision < heldRevision) return false
+        val removed = delta.removed.orEmpty()
+        val held = entrySessions
+        val changed = delta.full == true || delta.sessions.isNotEmpty() || removed.isNotEmpty()
+        val merged = if (!changed) held else withContext(background) {
+            if (delta.full == true) reconcileSessions(held, delta.sessions) else mergeDelta(held, delta.sessions, removed)
+        }
+        if (read < listApplied || held !== entrySessions) return false
         sessionsEtag = answer.etag
         listApplied = read
-        val removed = delta.removed.orEmpty()
-        if (delta.full != true && delta.sessions.isEmpty() && removed.isEmpty()) return true
-        val held = entrySessions
-        entrySessions = if (delta.full == true) reconcileSessions(entrySessions, delta.sessions) else mergeDelta(entrySessions, delta.sessions, removed)
+        if (!changed) return true
+        entrySessions = merged
         entryLoaded = true
         publishMerged()
         if (delta.full == true) confirmRemoved(held, entrySessions, api) else confirmGone(removed.filter { id -> held.any { it.id == id } }, api)
         applyPolled(entrySessions)
         return true
-    }
-
-    private fun mergeDelta(held: List<Session>, changed: List<Session>, removed: List<String>): List<Session> {
-        val byId = held.associateBy { it.id }
-        val gone = removed.toHashSet()
-        val replaced = changed.filter { it.id !in gone }.map { session -> byId[session.id]?.takeIf { it.updatedAt > session.updatedAt } ?: session }
-        val replacedIds = replaced.mapTo(HashSet()) { it.id }
-        return (held.filter { it.id !in gone && it.id !in replacedIds } + replaced).sortedByDescending { it.lastActivityAt ?: it.createdAt }
     }
 
     /** What follows a list read that changed the list: the open session, the device copy and alerts. */
@@ -786,15 +818,6 @@ internal class SessionLists(
         val moved = observeSessions(merged)
         log("poll n=${merged.size} active=${merged.count { it.state.active }} moved=${moved.joinToString(",") { "${shortId(it.session.id)}:${it.session.state}" }}")
         moved.takeIf { it.isNotEmpty() }?.let { prefetch(it.map { alert -> alert.session }) }
-    }
-
-    /**
-     * [incoming] as the list to show, except where the list already holds a session in a newer state:
-     * a stream `session` frame applied while the read was in flight is newer than the read's answer.
-     */
-    private fun reconcileSessions(held: List<Session>, incoming: List<Session>): List<Session> {
-        val byId = held.associateBy { it.id }
-        return incoming.map { session -> byId[session.id]?.takeIf { it.updatedAt > session.updatedAt } ?: session }
     }
 
     /**
@@ -816,7 +839,7 @@ internal class SessionLists(
 
     /** [SessionStore.latestReply] for a conversation that is not open: from the device copy. */
     suspend fun storedReply(session: Session): String? {
-        return syncPrefetch()?.storedReply(session)
+        return syncPrefetch()?.storedReply(session, captureTarget(session.id))
     }
 
     private suspend fun restoreList() {
@@ -891,18 +914,22 @@ internal class SessionLists(
     private fun prefetch(sessions: List<Session>) {
         val sync = syncPrefetch() ?: return
         if (prefetchJob?.isActive == true) return
-        val candidates = sessions
-            .filter { session ->
-                session.kind == SessionKind.NATIVE && session.archivedAt == null &&
-                    api.locator.serverOf(session.id)?.let { peers[it]?.status != LinkedServerStatus.OFFLINE } != false
-            }
-            .sortedByDescending { it.activityStamp() }
-            .take(PREFETCH_SESSIONS)
+        val offline = peers.values.filter { it.status == LinkedServerStatus.OFFLINE }.mapTo(HashSet()) { it.serverId }
+        val owners = api.locator.snapshot()
+        val sources = peers.toMap()
         prefetchJob = scope.launch {
+            val candidates = withContext(background) {
+                sessions.asSequence().filter { session ->
+                    session.kind == SessionKind.NATIVE && session.archivedAt == null && owners[session.id] !in offline
+                }.sortedByDescending { it.activityStamp() }.take(PREFETCH_SESSIONS).toList()
+            }
             for (session in candidates) {
-                if (session.id == openSessionId()) continue
+                val owner = owners[session.id]
+                if (session.id == openSessionId() || owner != api.locator.serverOf(session.id)) continue
+                if (owner != null && sources[owner] !== peers[owner]) continue
+                val current = captureTarget(session.id)
                 try {
-                    if (sync.storedActivity(session.id) != session.activityStamp()) sync.prefetch(session)
+                    if (sync.storedActivity(session.id) != session.activityStamp() && current()) sync.prefetch(session, current)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Throwable) {
@@ -920,9 +947,15 @@ internal class SessionLists(
 
     suspend fun openDirectory(path: String, serverId: String? = null): Project {
         val target = serverId?.takeIf { it.isNotEmpty() }
+        val current = captureServer(target)
+        requireCurrent(current)
         val targetApi = api.forServer(target)
         var project = targetApi.createProject(cwd = path)
-        if (project.archivedAt != null) project = targetApi.updateProject(project.id, archived = false)
+        requireCurrent(current)
+        if (project.archivedAt != null) {
+            project = targetApi.updateProject(project.id, archived = false)
+            requireCurrent(current)
+        }
         if (target != null) {
             api.locator.locateOne(project.id, target)
             peers[target]?.let { peer ->
@@ -942,7 +975,9 @@ internal class SessionLists(
 
     suspend fun promoteProject(id: String, name: String): Project {
         val target = api.locator.serverOf(id)
+        val current = captureTarget(id)
         val project = api.promoteProject(id, name)
+        requireCurrent(current)
         if (target != null) {
             api.locator.locateOne(project.id, target)
             peers[target]?.let { peer ->
@@ -961,7 +996,9 @@ internal class SessionLists(
 
     suspend fun setProjectPinned(id: String, pinned: Boolean): Project {
         val target = api.locator.serverOf(id)
+        val current = captureTarget(id)
         val project = api.forServer(target).updateProject(id, name = null, tags = null, archived = null, pinned = pinned)
+        requireCurrent(current)
         if (target != null) {
             api.locator.locateOne(project.id, target)
             peers[target]?.let { peer ->
@@ -985,12 +1022,14 @@ internal class SessionLists(
      * A 410 means it is gone already (a lost answer, another device): the same outcome.
      */
     suspend fun deleteSession(id: String, sessionIds: List<String>): List<String> {
+        val current = captureTarget(id)
         val removed = try {
             api.deleteSession(id, sessionIds).sessionIds
         } catch (gone: RiffetHttpException) {
             if (gone.status != 410 || gone.code != SESSION_DELETED) throw gone
             sessionIds
         }
+        requireCurrent(current)
         removeLocally(removed)
         return removed
     }
@@ -1041,8 +1080,11 @@ internal class SessionLists(
     }
 
     suspend fun updateSession(id: String, body: SessionUpdate): Session {
-        val updated = api.updateSession(id, body)
-        applySession(updated, localChange = true)
+        val owner = api.locator.serverOf(id)
+        val current = captureTarget(id)
+        val updated = api.forServer(owner).updateSession(id, body)
+        requireCurrent(current)
+        if (updated.id == id) applySession(updated, owner, localChange = true)
         return updated
     }
 
@@ -1080,13 +1122,15 @@ internal class SessionLists(
     fun markSeen(id: String) {
         if (seenReports[id]?.isActive == true) { seenAgain += id; return }
         if (knownSession(id)?.let(::isUnread) != true) return
+        val current = captureTarget(id)
         seenReports[id] = scope.launch {
             do {
                 seenAgain -= id
                 delay(SEEN_REPORT_DELAY_MS)
+                if (!current()) break
                 val latest = knownSession(id)?.takeIf(::isUnread) ?: continue
                 try {
-                    applySeen(withContext(background) { api.markSessionSeen(id, activityAt(latest)) })
+                    mergeSeen(id, activityAt(latest))
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Throwable) {
@@ -1099,7 +1143,10 @@ internal class SessionLists(
 
     /** Reports a read time kept on this device before the server had read state; the server never moves it back. */
     suspend fun mergeSeen(id: String, activityAt: String) {
-        applySeen(withContext(background) { api.markSessionSeen(id, activityAt) })
+        val current = captureTarget(id)
+        val target = api.forServer(api.locator.serverOf(id))
+        val seen = withContext(background) { target.markSessionSeen(id, activityAt) }
+        if (current() && seen.id == id) applySeen(seen)
     }
 
     private fun applySeen(seen: Session) {
@@ -1118,6 +1165,7 @@ internal class SessionLists(
             if (peer.status == LinkedServerStatus.OFFLINE) continue
             try {
                 withContext(background) { peer.api.markAllSessionsSeen() }
+                if (peer.retired) continue
                 peer.sessions = peer.sessions.map { if (isUnread(it)) it.copy(seenActivityAt = activityAt(it)) else it }
                 schedulePeerSave(peer)
             } catch (cancellation: CancellationException) {
@@ -1148,7 +1196,9 @@ internal class SessionLists(
     ): Session {
         val text = prompt.trim()
         val target = serverId?.takeIf { it.isNotEmpty() } ?: api.locator.serverOf(projectId)
-        val result = api.forServer(target).createSession(
+        val current = captureServer(target)
+        requireCurrent(current)
+        val result = api.forServer(target).createSessionReceipt(
             NativeSessionCreateInput(
                 clientSessionId = newClientId(),
                 projectId = projectId,
@@ -1170,6 +1220,7 @@ internal class SessionLists(
                 ),
             ),
         )
+        requireCurrent(current)
         foldCreated(result, target)
         return result.session
     }
@@ -1220,7 +1271,10 @@ internal class SessionLists(
     suspend fun importExternalSession(backendId: String, backendProfileId: String, nativeSessionId: String, serverId: String? = null): ExternalSessionImport {
         val target = serverId?.takeIf { it.isNotEmpty() }
         val targetApi = api.forServer(target)
+        val current = captureServer(target)
+        requireCurrent(current)
         val result = targetApi.importExternalSession(backendId, backendProfileId, nativeSessionId)
+        requireCurrent(current)
         if (target != null) {
             api.locator.locateOne(result.session.id, target)
             api.locator.locateOne(result.session.projectId, target)
@@ -1244,20 +1298,30 @@ internal class SessionLists(
                 entryProjects = projects
             }
         }
+        requireCurrent(current)
         applySession(result.session, target, localChange = true)
         return result
     }
 
     suspend fun releaseTerminalHold(id: String, force: Boolean): Session {
-        val session = api.releaseTerminalHold(id, force)
-        applySession(session, localChange = true)
+        val owner = api.locator.serverOf(id)
+        val current = captureTarget(id)
+        val session = api.forServer(owner).releaseTerminalHold(id, force)
+        requireCurrent(current)
+        if (session.id == id) applySession(session, owner, localChange = true)
         return session
     }
 
     suspend fun createPreparedSession(body: NativeSessionCreateInput, serverId: String? = null): Session {
         val target = serverId?.takeIf { it.isNotEmpty() } ?: body.projectId?.let(api.locator::serverOf)
-        val result = api.forServer(target).createSession(body)
-        check(body.projectless != true || result.project?.id == result.session.projectId) { "The task receipt does not contain its workspace" }
+        val current = captureServer(target)
+        requireCurrent(current)
+        val result = api.forServer(target).createSessionReceipt(body)
+        requireCurrent(current)
+        check(result.session.id == body.clientSessionId && result.run.sessionId == result.session.id &&
+            result.run.commandId == body.initialMessage?.commandId &&
+            (body.projectless != true || result.project?.id == result.session.projectId)
+        ) { riffet.i18n.L10n.uiText("composer.error.unknownResult") }
         foldCreated(result, target)
         return result.session
     }
@@ -1268,6 +1332,7 @@ internal class SessionLists(
 
     /** [SessionStore.clear]'s share: no prefetch outlives it, and the next read has nothing to compare. */
     fun clear() {
+        lifetime = Any()
         projectRefreshJob?.cancel()
         projectRefreshJob = null
         projectReads++
@@ -1292,50 +1357,6 @@ internal class SessionLists(
         prefetchJob = null
         knownStates = null
         sessionsEtag = null
-    }
-}
-
-private data class SessionPriority(
-    val state: SessionState,
-    val error: String?,
-    val activeSince: String?,
-    val unseenFailure: Boolean,
-)
-
-/** A list with only metadata changes or reordered rows keeps the displayed priority revision. */
-internal fun Flow<SessionListState>.presentations(): Flow<SessionListPresentation> = flow {
-    var previousSessions: List<Session>? = null
-    var byId: Map<String, Session> = emptyMap()
-    var waiting: Set<String> = emptySet()
-    var priorities: Map<String, SessionPriority> = emptyMap()
-    var criticalRevision = 0L
-
-    collect { list ->
-        if (list.sessions !== previousSessions) {
-            val nextById = HashMap<String, Session>(list.sessions.size)
-            val nextWaiting = HashSet<String>()
-            val nextPriorities = HashMap<String, SessionPriority>()
-            for (session in list.sessions) {
-                nextById.getOrPut(session.id) { session }
-                val state = session.state
-                if (state == SessionState.WAITING) nextWaiting += session.id
-                if (state == SessionState.WAITING || state == SessionState.CANCELLING ||
-                    state == SessionState.FAILED || state == SessionState.INTERRUPTED || session.error != null
-                ) {
-                    nextPriorities[session.id] = SessionPriority(
-                        state, session.error, session.activeSince, state == SessionState.FAILED && isDoneUnseen(session),
-                    )
-                }
-            }
-            if (nextPriorities != priorities) {
-                priorities = nextPriorities
-                criticalRevision++
-            }
-            if (nextWaiting != waiting) waiting = nextWaiting
-            byId = nextById
-            previousSessions = list.sessions
-        }
-        emit(SessionListPresentation(list, criticalRevision, waiting, byId))
     }
 }
 

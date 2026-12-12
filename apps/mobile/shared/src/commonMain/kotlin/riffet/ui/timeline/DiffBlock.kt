@@ -1,5 +1,8 @@
 package riffet.ui.timeline
 
+import riffet.ui.preview.highlightCode
+import riffet.ui.preview.isHighlightable
+import riffet.ui.preview.languageForPath
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle

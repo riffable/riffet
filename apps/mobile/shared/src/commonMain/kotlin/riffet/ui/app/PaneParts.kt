@@ -84,7 +84,7 @@ import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.oklch
 import riffet.ui.theme.toOklch
-import riffet.ui.timeline.Spinner
+import riffet.ui.design.Spinner
 
 /*
  * The parts both side panels are built from (mobile.md §2.7). A panel is the same app as the page

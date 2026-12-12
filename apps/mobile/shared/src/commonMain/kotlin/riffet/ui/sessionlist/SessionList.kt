@@ -21,7 +21,7 @@ import androidx.compose.runtime.setValue
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
 import riffet.ui.app.LocalTabContentBottomPadding
-import riffet.ui.app.LocalPageActive
+import riffet.ui.theme.LocalPageActive
 
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.animation.AnimatedVisibility

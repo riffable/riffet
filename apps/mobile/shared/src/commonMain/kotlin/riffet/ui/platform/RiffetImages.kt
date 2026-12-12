@@ -1,0 +1,242 @@
+package riffet.ui.platform
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.ContentScale
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.memory.MemoryCache
+import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.maxBitmapSize
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.size.Size
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpSend
+import io.ktor.client.plugins.plugin
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLParameter
+import io.ktor.http.encodeURLPathPart
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import org.jetbrains.compose.resources.getString
+import riffet.contracts.Attachment
+import riffet.contracts.IMAGE_CACHE_PHONE_DECODED_BYTES
+import riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE
+import riffet.contracts.RiffetJson
+import riffet.shared.RiffetApi
+import riffet.shared.activeServerBaseUrl
+import riffet.shared.createDeviceTokenStore
+import riffet.shared.createRiffetHttpClient
+import riffet.shared.serverOrigin
+import riffet.shared.tokenFor
+import riffet_mobile.shared.generated.resources.*
+
+/**
+ * Where image requests get their base URL and bearer token.
+ *
+ * The default reads [DeviceTokenStore], the same source `RiffetApi` uses. A host that already holds
+ * the live `RiffetConnection` may [install] the exact providers instead, which is the correct fix
+ * on a platform whose token store is not process-wide.
+ */
+internal object RiffetImageAuth {
+    @kotlin.concurrent.Volatile private var apiProvider: (() -> RiffetApi?)? = null
+
+    /** Replaces the platform-store default with the host's live source. */
+    fun install(api: () -> RiffetApi?): () -> Unit {
+        apiProvider = api
+        return { if (apiProvider === api) apiProvider = null }
+    }
+
+    @kotlin.concurrent.Volatile private var storedBaseUrl: String? = null
+
+    suspend fun baseUrl(): String? {
+        val provider = apiProvider
+        return if (provider != null) provider()?.baseUrl else createDeviceTokenStore().activeServerBaseUrl().also { storedBaseUrl = it }
+    }
+
+    /** What [baseUrl] would return, if that is known without suspending. */
+    fun knownBaseUrl(): String? = apiProvider.let { if (it == null) storedBaseUrl else it()?.baseUrl }
+
+    fun activeApi(): RiffetApi? = apiProvider?.invoke()
+
+    /** Routes an `/api/...` path to the linked server that owns its object id, when applicable. */
+    fun resolvePath(path: String): String = apiProvider?.let { it()?.resolvePath(path) } ?: path
+
+    /** A host API controls both capabilities and authentication; standalone previews retain stored auth. */
+    suspend fun headersFor(url: String): Map<String, String> {
+        val provider = apiProvider
+        if (provider != null) return provider()?.resourceHeaders(url).orEmpty()
+        val origin = baseUrl()?.let(::serverOrigin) ?: return emptyMap()
+        if (serverOrigin(url) != origin) return emptyMap()
+        val token = createDeviceTokenStore().tokenFor(url)
+        return if (token.isNullOrEmpty()) emptyMap() else mapOf(HttpHeaders.Authorization to "Bearer $token")
+    }
+}
+
+/**
+ * The subset of an attachment's upload metadata the transcript needs: the name, the MIME type and
+ * the pixel size, all of which a CLI receipt can omit. Mirrors the web's `api.attachmentMetadata`.
+ */
+internal data class AttachmentMetadata(
+    val name: String,
+    val mimeType: String,
+    val width: Long?,
+    val height: Long?,
+    val size: Long,
+)
+
+/**
+ * `GET /api/attachments/{id}/metadata`, through [imageHttpClient] so it carries the bearer token.
+ * Returns `null` on any failure — the caller keeps rendering whatever the receipt already provided,
+ * exactly like the web's `.catch()` branch.
+ */
+internal suspend fun fetchAttachmentMetadata(id: String): AttachmentMetadata? {
+    val base = RiffetImageAuth.baseUrl()?.takeIf { it.isNotBlank() } ?: return null
+    val path = RiffetImageAuth.resolvePath("/api/attachments/${id.encodeURLPathPart()}/metadata")
+    val response = runCatching {
+        imageHttpClient.get("${base.trimEnd('/')}$path")
+    }.getOrNull() ?: return null
+    if (!response.status.isSuccess()) return null
+    val attachment = runCatching {
+        RiffetJson.instance.decodeFromString<Attachment>(response.bodyAsText())
+    }.getOrNull() ?: return null
+    return AttachmentMetadata(attachment.name, attachment.mimeType, attachment.width, attachment.height, attachment.size)
+}
+
+/** Fetch a server-owned preview through the same origin-checked bearer transport as images. */
+internal suspend fun fetchServerPreview(path: String, parameters: List<Pair<String, String>> = emptyList()): String {
+    require(path in setOf("/mermaid", "/content-preview") || path.startsWith("/api/attachments/") || (path.startsWith("/api/projects/") && path.endsWith("/file/raw")))
+    val base = RiffetImageAuth.baseUrl()?.takeIf { it.isNotBlank() } ?: error(getString(Res.string.timeline_not_connected))
+    val resolved = RiffetImageAuth.resolvePath(path)
+    val query = parameters.joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
+    val response = imageHttpClient.get("${base.trimEnd('/')}$resolved${if (query.isEmpty()) "" else "?$query"}")
+    check(response.status.isSuccess()) { getString(Res.string.timeline_preview_status_failed, response.status.value) }
+    check(response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim() == "text/html") { getString(Res.string.timeline_preview_not_html) }
+    // Renderer pages are megabytes; decoding them on the caller's (main) dispatcher cost whole frames.
+    return withContext(Dispatchers.Default) { response.bodyAsText() }  // compose-pitfalls: allow decoding a megabyte page; callers hold a fixed-size box
+}
+
+/**
+ * The one HTTP client every image uses. It is the app's ordinary Ktor client — same engine, same
+ * timeouts, same `Accept-Encoding: identity` escape hatch — with the bearer header added at send
+ * time. Process-lifetime on purpose: Coil caches decoded images against the loader, and rebuilding
+ * the client would drop that cache on every recomposition.
+ */
+private val imageHttpClient: HttpClient by lazy {
+    createRiffetHttpClient().apply {
+        plugin(HttpSend).intercept { request ->
+            // Re-evaluate every send, including redirects: credentials and capabilities must
+            // not follow a server resource to an external image host.
+            request.headers.remove(HttpHeaders.Authorization)
+            request.headers.remove("X-Riffet-Features")
+            request.headers.remove("X-Riffet-Plugin-Capabilities")
+            val url = request.url.buildString()
+            RiffetImageAuth.headersFor(url).forEach { (name, value) -> request.header(name, value) }
+            execute(request)
+        }
+    }
+}
+
+/**
+ * Coil's process-wide loader, wired to [imageHttpClient], not one loader per image slot.
+ *
+ * `remember(context)` alone would still create a loader for every slot — a gallery of five photos
+ * would get five independent memory caches.
+ * The singleton is the right owner: on Android `SingletonImageLoader.get` builds it from
+ * `context.applicationContext` (verified in `coil3/SingletonImageLoader_androidKt`), so caching it
+ * process-wide cannot pin an Activity. The factory is idempotent, so recomposition is harmless.
+ */
+@OptIn(ExperimentalCoilApi::class)
+@Composable
+internal fun rememberRiffetImageLoader(): ImageLoader {
+    setSingletonImageLoaderFactory { context ->
+        ImageLoader.Builder(context)
+            .components { add(KtorNetworkFetcherFactory(httpClient = { imageHttpClient })) }
+            // The Android viewer has no persistent attachment store. Never replay a disk response
+            // (including a cached 404 or private document) under another pairing.
+            .diskCache(null)
+            // Decoded bitmaps, capped at the phone budget instead of Coil's share of the heap.
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(IMAGE_CACHE_PHONE_DECODED_BYTES).weakReferencesEnabled(false).build() }
+            .build()
+            .also { loader ->
+                val cache = loader.memoryCache ?: return@also
+                CacheRegistry.register(RegisteredCache("images", IMAGE_CACHE_PHONE_DECODED_BYTES, { cache.size }, { cache.clear() }))
+            }
+    }
+    return SingletonImageLoader.get(LocalPlatformContext.current)
+}
+
+/** Unique per installed store, including A → B → A. No token is ever part of a cache key. */
+internal val LocalImageScope = compositionLocalOf<String?> { null }
+
+internal fun riffetImageRequest(
+    context: PlatformContext,
+    url: String,
+    scope: String?,
+    width: Int,
+    height: Int,
+    crop: Boolean = false,
+    viewer: Boolean = false,
+): ImageRequest.Builder = ImageRequest.Builder(context).data(url).apply {
+    val edge = IMAGE_DISPLAY_EDGE_PX_PHONE
+    if (viewer) {
+        // Separate the zoomable image from inline pixels even when Coil accepts inexact sizes.
+        size(width, height)
+        memoryCacheKeyExtra("riffet.viewer", "true")
+    } else {
+        size(width.coerceIn(1, edge), height.coerceIn(1, edge))
+        maxBitmapSize(Size(edge, edge))
+        precision(Precision.INEXACT)
+    }
+    scale(if (crop) Scale.FILL else Scale.FIT)
+    // Coil keeps the full routed URL (peer and version included) as the resource key.
+    memoryCacheKeyExtra("riffet.scope", scope)
+    if (scope == null || !immutableResource(url)) memoryCachePolicy(CachePolicy.DISABLED)
+}
+
+/** Skip mutable project paths and avoid scanning inline data URLs for a route. */
+private fun immutableResource(url: String): Boolean {
+    if (url.startsWith("data:", ignoreCase = true)) return false
+    val base = RiffetImageAuth.knownBaseUrl()?.trimEnd('/') ?: return false
+    val prefix = "$base/api/"
+    if (!url.startsWith(prefix)) return false
+    val path = url.substring(prefix.length).substringBefore('?')
+    val route = if (path.startsWith("servers/")) path.removePrefix("servers/").substringAfter('/', "") else path
+    return route.startsWith("attachments/") || route.startsWith("owner/avatar/") ||
+        (route.endsWith("/avatar") && "?v=" in url) || (route.endsWith("/media") && "?snapshot=" in url)
+}
+
+@Composable
+internal fun rememberRiffetPainter(
+    url: String?,
+    width: Int,
+    height: Int,
+    crop: Boolean = false,
+    viewer: Boolean = false,
+): AsyncImagePainter {
+    val context = LocalPlatformContext.current
+    val scope = LocalImageScope.current
+    val request = remember(url, context, scope, width, height, crop, viewer) {
+        url?.let { riffetImageRequest(context, it, scope, width, height, crop, viewer).build() }
+    }
+    return rememberAsyncImagePainter(
+        model = request,
+        imageLoader = rememberRiffetImageLoader(),
+        contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
+    )
+}

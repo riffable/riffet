@@ -24,6 +24,8 @@ import riffet.contracts.DeviceReport
 import riffet.contracts.RiffetJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** The device's single entry point (docs/DEVICES.md §3, §5): side effects happen once per call id. */
 class DeviceGateTest {
@@ -72,6 +74,86 @@ class DeviceGateTest {
         until { answers.size == 2 }
         assertEquals(1, executor.runs)
         assertEquals(listOf("c1" to DeviceCallOutcome.success(), "c1" to DeviceCallOutcome.success()), answers)
+    }
+
+    @Test
+    fun aReplayedCallOnlyUsesReceiptsFromTheSamePairing() = runTest {
+        val preferences = MemoryPreferences()
+        val journal = DeviceCallJournal(preferences)
+        val first = PairedCredential("https://a:443", "https://a", "one", deviceId = "device")
+        val second = first.copy(origin = "https://b:443", baseUrl = "https://b")
+        val old = DeviceCallOutcome.failure(DeviceErrorCode.DENIED)
+        journal.forBinding(first.deviceBinding()).record("shared", old)
+        val executor = CountingExecutor()
+        val gate = DeviceGate(api, executor, journal.forBinding(second.deviceBinding()), backgroundScope, allowed = { true })
+        gate.handle(call("shared"))
+        until { answers.size == 1 }
+        assertEquals(1, executor.runs)
+        val restored = DeviceCallJournal(preferences)
+        assertEquals(old, restored.forBinding(first.copy(route = "https://moved").deviceBinding()).outcome("shared"))
+        assertEquals(null, restored.forBinding(first.copy(deviceId = "new").deviceBinding()).outcome("shared"))
+        restored.retainBindings(setOf(first.copy(deviceId = "new").deviceBinding(), second.deviceBinding()))
+        val reopened = DeviceCallJournal(preferences)
+        assertEquals(null, reopened.forBinding(first.deviceBinding()).outcome("shared"))
+        assertEquals(DeviceCallOutcome.success(), reopened.forBinding(second.deviceBinding()).outcome("shared"))
+    }
+
+    @Test
+    fun unscopedReceiptsCannotLeakOrRepeatTheAction() = runTest {
+        val preferences = MemoryPreferences()
+        DeviceCallJournal(preferences).record("legacy", DeviceCallOutcome.success())
+        val executor = CountingExecutor()
+        val gate = DeviceGate(api, executor, DeviceCallJournal(preferences).forBinding("current"), backgroundScope, allowed = { true })
+        gate.handle(call("legacy"))
+        until { answers.size == 1 }
+        assertEquals(0, executor.runs)
+        assertEquals(DeviceErrorCode.NOT_ALLOWED, answers.single().second.code)
+    }
+
+    @Test
+    fun aWakeupMustMatchTheCurrentPairingAndTheLatestUnspentLease() {
+        val preferences = MemoryPreferences()
+        val armed = mutableSetOf<Pair<String, DeviceLease>>()
+        var now = 0L
+        fun open() = DeviceLeaseBook(preferences,
+            arm = { key, lease, _ -> armed.add(key to lease) },
+            disarm = { key, lease -> armed.remove(key to lease) },
+            now = { now },
+        )
+        val first = open()
+        val original = DeviceLease("shared", "session", "2030-03-01T00:00:00Z")
+        val later = original.copy(at = "2030-03-02T00:00:00Z")
+        var active = "a"
+        val a = first.forBinding("a") { active == "a" }
+        a.schedule(original)
+        first.pause("a")
+        active = "b"
+        val b = first.forBinding("b") { active == "b" }
+        assertTrue(b.held().isEmpty())
+        b.schedule(original)
+        b.schedule(later)
+        a.cancel(original.id)
+        assertEquals(setOf("b" to later), armed)
+        val restored = open()
+        assertFalse(restored.consume("b", original.id, original.at))
+        assertTrue(restored.consume("b", original.id, later.at))
+        assertFalse(restored.consume("b", original.id, later.at))
+        restored.restore("a")
+        assertTrue("a" to original in armed)
+        restored.retainBindings(setOf("b"))
+        assertFalse("a" to original in armed)
+        assertFalse(open().consume("a", original.id, original.at))
+
+        val live = restored.forBinding("b") { active == "b" }
+        val cancelled = original.copy(id = "cancelled")
+        live.schedule(original)
+        live.schedule(cancelled)
+        live.cancel(cancelled.id)
+        now = Long.MAX_VALUE // The OS delivered an inexact alarm after the scheduled time.
+        val late = open()
+        assertFalse(late.consume("b", cancelled.id, cancelled.at))
+        assertTrue(late.consume("b", original.id, original.at))
+        assertFalse(open().consume("b", original.id, original.at))
     }
 
     @Test
