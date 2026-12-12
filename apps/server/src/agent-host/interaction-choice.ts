@@ -192,17 +192,12 @@ function choiceRows(
   return { rows, end };
 }
 
-/**
- * A permission surface's plain answers, by the words every CLI draws for them: `Yes` approves once,
- * `No` (Claude Code adds `, and tell Claude what to do differently`) refuses. Clients offer these two
- * as quick actions, as they do a protocol request's `allow` and `deny`; a row that grants more (`Yes,
- * and always allow …`) or reads otherwise keeps no tone and is chosen in the full reader.
- */
-function permissionTone(label: string): { tone: 'primary' | 'danger'; shortLabel?: string } | undefined {
+// Clients use the tone to offer a one-tap decision. A qualifier can change future permissions
+// even on a refusal, so only a bare Yes or No can stand alone.
+function permissionTone(label: string): { tone: 'primary' | 'danger' } | undefined {
   const text = label.replace(/^\d+\.\s+/, '').trim();
   if (/^yes$/i.test(text)) return { tone: 'primary' };
   if (/^no$/i.test(text)) return { tone: 'danger' };
-  if (/^no,\s/i.test(text)) return { tone: 'danger', shortLabel: 'No' };
   return undefined;
 }
 
@@ -266,10 +261,18 @@ function parseDecisionSurface(screen: string, terminal: TerminalIdentity, lines:
   }
   if (focused.length !== 1) return;
   const arrow = focused[0]!;
-  const column = focusRow(lines[arrow]!)!.column;
+  const { column, label } = focusRow(lines[arrow]!)!;
+  const numbered = /^\d+\.\s/.test(label);
 
+  // Walk back over the same indented continuations choiceRows validates going forward.
+  // Moving focus below a wrapped option must not change the beginning or identity of the menu.
   let start = arrow;
-  while (start - 1 > boundary && (focusRow(lines[start - 1]!, column) || wrapContinuation(lines[start - 1]!))) start--;
+  while (start - 1 > boundary) {
+    const line = lines[start - 1]!;
+    const row = focusRow(line);
+    if (row?.column !== column && !wrapContinuation(line) && !(numbered && row && row.column > column)) break;
+    start--;
+  }
   while (start < arrow && !focusRow(lines[start]!, column)) start++;
 
   const parsed = choiceRows(lines, start, dropDecisionHint, { wrap: true, column });

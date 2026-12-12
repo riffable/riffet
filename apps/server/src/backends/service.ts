@@ -119,7 +119,7 @@ export class NativeBackendService {
     this.terminalDialogs = new TerminalDialogObserver(options.terminal, (session, dialog) => {
       session = this.catalog.currentSession(session);
       return this.resolveSync(session).driver.endorsesScreenDialog?.(this.host, session, dialog) ?? true;
-    });
+    }, (session, request, dialog) => this.resolveSync(session).driver.screenDialogHandoff?.(session, request, dialog));
     const stats = options.stats ?? noopStats;
     this.host = {
       getSession: id => options.store.getSession(id),
@@ -160,6 +160,7 @@ export class NativeBackendService {
       findRunsByNativeTurn: (sessionId, nativeSessionId, turnId) => options.store.findRunsByNativeTurn(sessionId, nativeSessionId, turnId),
       stats,
       journal: options.store.journal,
+      refreshScreenDialog: sessionId => this.terminalDialogs.refresh(this.catalog.currentSession(options.store.getSession(sessionId))),
       getInteractionReceipt: (sessionId, requestId) => options.store.getNativeInteractionReceipt(sessionId, requestId),
       saveInteractionReceipt: (sessionId, requestId, receipt) => options.store.saveNativeInteractionReceipt(sessionId, requestId, receipt),
       readAttachment: id => options.workspace.readAttachment(id),

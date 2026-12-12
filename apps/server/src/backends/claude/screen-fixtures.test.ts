@@ -15,7 +15,7 @@ import { inspectClaudeScreen } from './launch.js';
 import { claudeScreenInteraction, claudeTerminalBlocker, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 /**
- * Real Claude Code screens, one directory per version (`scripts/probe-claude-e2e.ts --capture`). Every reader the
+ * Real Claude Code screens, one directory per version (`pnpm record claude screen <version> <scenario>`). Every reader the
  * backend acts on is checked against every version captured, and a capture this table does not know fails, so a
  * new screen is never silently skipped.
  */
@@ -161,6 +161,23 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     expect(interaction.actions.map(action => action.tone)).toEqual(['primary', undefined, undefined, 'danger']);
     expect(interaction.message).not.toContain('╌');
     expect(interaction.message).toContain('touch approved.txt');
+  },
+  'permission-create': screen => {
+    const last = parseDialog(screen, terminal);
+    const first = parseDialog(screen.replace('❯ 3.', '  3.').replace('  1.', '❯ 1.'), terminal);
+    expect(last?.focus).toBe(2);
+    expect(first?.focus).toBe(0);
+    expect(last?.interaction.id).toBe(first?.interaction.id);
+  },
+  'permission-read-outside': screen => {
+    const dialog = parseDialog(screen, terminal);
+    expect(dialog?.interaction.kind).toBe('permission');
+    expect(dialog?.interaction.message).toContain('permissions.blockReadsOutsideWorkingDirectories');
+    // A refusal can change the policy for every project or apply just once. Neither is a quick No.
+    const choices = screen.split('\n').map(line => line.trim().replace(/^❯ /, '')).filter(line => /^\d+\. /.test(line));
+    expect(choices).toHaveLength(4);
+    expect(dialog?.interaction.actions.map(action => action.shortLabel ?? action.label)).toEqual(choices);
+    expect(dialog?.interaction.actions.every(action => !action.tone)).toBe(true);
   },
   question: screen => {
     expect(claudeComposerVisible(screen)).toBe(false);

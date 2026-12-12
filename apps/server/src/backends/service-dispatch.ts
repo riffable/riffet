@@ -240,9 +240,12 @@ export async function interaction(deps: DispatchDeps, session: Session): Promise
   if (deps.unavailable(backendIdOf(session))) return undefined;
   session = deps.catalog.currentSession(session);
   const { driver, profile } = await deps.resolve(session);
-  const driverInteraction = await driver.interaction(deps.host, session, profile);
-  if (driverInteraction || !deps.watches.usesTerminalDialogs(session)) return driverInteraction;
-  return await deps.terminalDialogs.refresh(session);
+  if (!deps.watches.usesTerminalDialogs(session)) return driver.interaction(deps.host, session, profile);
+  if (driver.screenDialogHandoff) {
+    await deps.terminalDialogs.refresh(session);
+    return deps.terminalDialogs.select(session, await driver.interaction(deps.host, session, profile)).interaction;
+  }
+  return await driver.interaction(deps.host, session, profile) ?? await deps.terminalDialogs.refresh(session);
 }
 
 export async function respondInteraction(deps: DispatchDeps, session: Session, response: NativeInteractionResponse): Promise<NativeInteractionResult> {
@@ -253,12 +256,18 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
     const current = deps.catalog.currentSession(deps.store.getSession(session.id));
     const replay = deps.terminalDialogs.replay(current, response);
     if (replay) return replay;
-    if (deps.terminalDialogs.ownsInteraction(response.interactionId)) {
-      const protocol = await driver.interaction(deps.host, current, profile);
-      const dialog = deps.watches.usesTerminalDialogs(current) ? deps.terminalDialogs.current(current) : undefined;
-      if (protocol || !dialog || dialog.id !== response.interactionId) {
+    const terminal = deps.terminalDialogs.ownsInteraction(response.interactionId);
+    const watches = deps.watches.usesTerminalDialogs(current);
+    if (terminal || (watches && driver.screenDialogHandoff)) {
+      const request = await driver.interaction(deps.host, current, profile);
+      const { interaction, release } = watches ? deps.terminalDialogs.select(current, request) : { interaction: request };
+      if (!terminal) {
+        if (release && request?.id === response.interactionId) throw new AppError('NATIVE_INTERACTION_STALE', 'The CLI now offers a native menu. Sync before answering.', 409);
+        return driver.respond(deps.host, current, profile, response);
+      }
+      if (!interaction || interaction.id !== response.interactionId) {
         return Promise.resolve<NativeInteractionResult>({
-          status: 'uncertain', interaction: protocol ?? dialog,
+          status: 'uncertain', interaction,
           message: '此终端交互已失效，未发送按键。请同步当前请求或查看终端。',
         });
       }
@@ -273,7 +282,7 @@ export async function respondInteraction(deps: DispatchDeps, session: Session, r
         if (backendIdOf(latest) !== selected.driver.id || latest.backendProfileId !== before.backendProfileId) return false;
         if (selected.driver.status(deps.host, latest, selected.profile).interaction) return false;
         return selected.driver.endorsesScreenDialog?.(deps.host, latest, observed) ?? true;
-      }, driver.afterScreenAnswer?.bind(driver, current));
+      }, driver.afterScreenAnswer?.bind(driver, current), release);
     }
     return driver.respond(deps.host, current, profile, response);
   });

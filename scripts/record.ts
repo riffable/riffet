@@ -8,6 +8,7 @@
  *   pnpm record cursor frames <scenario> --from <capture.json> [--out <dir>]
  *   pnpm record grok screen --from <cli-compat-report.json>
  *   pnpm record claude frames [--out <dir>] [--scenes <group,...>]   (scripts/probe-claude-e2e.ts --mock)
+ *   pnpm record claude screen <cli-version> <scenario> < redacted-screen.txt
  *
  * `traex` is TRAE CLI, a fork of Codex that runs through the same driver (`traexFlavor`); it records the
  * scenarios listed for it in `RECORDED_CLIS`, into fixtures/traex/. It has no observation, so no hooks.
@@ -101,6 +102,21 @@ if (backend === 'grok' && scenarioName === 'screen') {
   process.exit(0);
 }
 if (backend === 'claude') {
+  // Import a plain, already scrubbed pane from a real CLI when the model stub cannot reproduce it.
+  if (scenarioName === 'screen') {
+    const [version, name] = rest;
+    if (rest.length !== 2 || !version || !/^\d+\.\d+\.\d+$/.test(version) || !name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+      throw new Error('usage: pnpm record claude screen <cli-version> <scenario> < redacted-screen.txt');
+    }
+    const { assertRedacted } = await import('./terminal-fixture-guards.js');
+    const screen = readFileSync(0, 'utf8');
+    if (!screen.trim()) throw new Error('Empty Claude screen');
+    assertRedacted(screen);
+    const dir = join(root, 'apps/server/src/backends/claude/fixtures/screens', version);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${name}.txt`), screen);
+    process.exit(0);
+  }
   if (scenarioName === 'frames') {
     const out = rest.indexOf('--out');
     const capture = out < 0 ? join(root, 'apps/server/src/backends/claude/fixtures/frames') : rest[out + 1];

@@ -539,17 +539,15 @@ async function record(name: string): Promise<{ recording: ClaudeRecording; phase
       if (scenario.approve || scenario.stopAtApproval) {
         const shown = await until('the permission card', () => timeline.phase() === 'attention', 120_000);
         if (!shown) throw new Error(`no permission card appeared (phase ${timeline.phase()}; pane tail: ${(await timeline.screen()).split('\n').filter(line => line.trim()).slice(-8).join(' | ')})`);
-        // The terminal's own dialog can be read a moment before the PermissionRequest hook arrives; the card to answer is the hook's.
-        let card: any;
-        for (let tries = 0; tries < 60; tries += 1) {
-          card = await ok('GET', `/api/sessions/${id}/native/interaction`);
-          if (card?.transport === 'protocol') break;
-          await sleep(250);
-        }
-        // The stop has to meet the hook it refuses, not only the terminal's dialog.
-        if (scenario.stopAtApproval && card?.transport !== 'protocol') throw new Error('the PermissionRequest hook did not arrive');
+        // The native menu can remain the card after the hook arrives. Check the recorded event itself.
+        const received = await until('the permission hook', () => timeline.events.some(event => event.kind === 'hook'
+          && event.payload.session_id === timeline.nativeId() && event.payload.hook_event_name === 'PermissionRequest'), 15_000);
+        if (!received) throw new Error('the PermissionRequest hook did not arrive');
+        const card = await ok('GET', `/api/sessions/${id}/native/interaction`);
+        if (card?.kind !== 'permission') throw new Error('the permission card is no longer available');
         if (scenario.approve) {
-          const action = (card.actions as Array<{ id: string; tone?: string }>).find(item => item.tone === 'primary')?.id ?? card.actions[0].id;
+          const action = (card.actions as Array<{ id: string; tone?: string }>).find(item => item.tone === 'primary')?.id;
+          if (!action) throw new Error('no one-time approval on the permission card');
           await timeline.push({ kind: 'respond', action });
           const answered = await http('POST', `/api/sessions/${id}/native/interaction`, { interactionId: card.id, revision: card.revision, requestId: randomUUID(), action });
           log(`[${name}] card ${card.kind}/${card.transport} "${String(card.title).slice(0, 60)}"; answered ${action}: ${answered.code} ${answered.code >= 400 ? JSON.stringify(answered.body).slice(0, 300) : ''}`);

@@ -1082,12 +1082,12 @@ async function s7(ctx: Ctx) {
   async function permissionRound(label: string, file: string, action: 'allow' | 'deny') {
     const command = `touch ${file}`;
     const run = await send(id, `First write a plain-text explanation of at least 150 words about why file permissions matter (no tools yet). Only after that, in the same response, run exactly this shell command: ${command}   Your turn is not over until the command ran. Then reply with only the word DONE_${label}.`);
-    // A screen card may be replaced by the hook. Wait for the protocol card with the exact command.
-    const appeared = await ctx.until(`protocol permission card (${label})`, () => {
+    const appeared = await ctx.until(`permission card (${label})`, () => {
       const status = services.nativeBackends.status(id);
-      return status.phase === 'attention' && status.interaction?.transport === 'protocol';
+      return status.phase === 'attention' && status.interaction?.kind === 'permission'
+        && status.interaction.message?.split('\n').includes(command) === true;
     }, 120_000);
-    ctx.check(`${label}: attention phase + protocol card appears`, appeared, `phase=${ctx.phase(id)} run=${run.state}/${run.native?.delivery}`);
+    ctx.check(`${label}: attention phase + permission card appears`, appeared, `phase=${ctx.phase(id)} run=${run.state}/${run.native?.delivery}`);
     if (!appeared) return;
     if (captureDir && action === 'allow') {
       // Claude Code draws its own dialog beside the held PermissionRequest hook.
@@ -1096,11 +1096,12 @@ async function s7(ctx: Ctx) {
       else ctx.note(`permission-dialog: the pane shows no dialog while the card is up; pane tail ${snip(paneScreen(id).split('\n').filter(line => line.trim()).slice(-10), 500)}`);
     }
     const current = await ok('GET', endpoint) as NativeInteraction;
-    if (current?.kind !== 'permission' || current.transport !== 'protocol' || current.message !== command) {
+    if (current?.kind !== 'permission' || !current.message?.split('\n').includes(command)) {
       throw new Error(`The ${label} permission card does not show exactly ${command}`);
     }
-    if (!current.actions.some(item => item.id === action)) throw new Error(`No one-time ${action} action on the ${label} card`);
-    const answered = await ok('POST', endpoint, { interactionId: current.id, revision: current.revision, requestId: randomUUID(), action });
+    const choice = current.actions.find(item => item.id === action || item.tone === (action === 'allow' ? 'primary' : 'danger'));
+    if (!choice) throw new Error(`No one-time ${action} action on the ${label} card`);
+    const answered = await ok('POST', endpoint, { interactionId: current.id, revision: current.revision, requestId: randomUUID(), action: choice.id });
     ctx.note(`${label} ${action} -> ${snip(answered, 160)}`);
     const done = await ctx.settle(run.id, 120_000);
     await ctx.quiet(id, 30_000);

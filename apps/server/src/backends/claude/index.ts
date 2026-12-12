@@ -748,6 +748,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
 
   interaction(_host: NativeBackendHost, session: Session): NativeInteraction | undefined { return this.runtimes.get(session.id)?.status.interaction; }
 
+  screenDialogHandoff(session: Session, request: NativeInteraction, dialog: NativeInteraction): (() => boolean) | undefined {
+    return this.runtimes.get(session.id)?.screenDialogHandoff(request, dialog);
+  }
+
   afterScreenAnswer(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined {
     return this.runtimes.get(session.id)?.afterScreenAnswer(screen, terminal);
   }

@@ -203,6 +203,8 @@ export interface NativeBackendHost {
   stats: StatsSink;
   /** The session journal, for the blobs a driver keeps beside it (an activity's full text); absent in a bare test host. */
   journal?: Journal;
+  /** Prime the shared dialog before publishing a request whose native menu can be more complete. */
+  refreshScreenDialog?(sessionId: string): Promise<NativeInteraction | undefined>;
   getInteractionReceipt(sessionId: string, requestId: string): NativeInteractionReceipt | undefined;
   saveInteractionReceipt(sessionId: string, requestId: string, receipt: NativeInteractionReceipt): NativeInteractionReceipt;
   readAttachment(id: string): Promise<{ attachment: import('../../../../packages/contracts/src/index.js').Attachment; data: Buffer }>;
@@ -849,6 +851,12 @@ export interface NativeBackendDriver {
    * A driver that leaves this out accepts every dialog the screen shows.
    */
   endorsesScreenDialog?(host: NativeBackendHost, session: Session, dialog: NativeInteraction): boolean;
+  /**
+   * A complete terminal menu for this exact request can take over the decision. Selection is read-only.
+   * The returned function releases the request without answering it, only after a validated selection
+   * under the terminal lock. A request which has since changed must refuse the handoff.
+   */
+  screenDialogHandoff?(session: Session, request: NativeInteraction, dialog: NativeInteraction): (() => boolean) | undefined;
   /** Inspect a readable frame after a shared dialog was answered and disappeared. Undefined waits for the redraw. */
   afterScreenAnswer?(session: Session, screen: string, terminal: TerminalInfo): NativeInteractionResult | undefined;
   /** Evidence of the owning Riffet run, independent of whether the protocol accepts steering. */

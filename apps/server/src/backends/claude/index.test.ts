@@ -12,6 +12,8 @@ import type {
 import type {
   NativeBackendHost, NativeBackendProfileConfig, NativeBackendSendRequest, NativeControlMessage, NativeDispatchBinding, NativeInteractionReceipt, NativePtyLaunchSpec,
 } from '../types.js';
+import { TerminalDialogObserver } from '../shared/terminal-dialogs.js';
+import { interaction, respondInteraction, type DispatchDeps } from '../service-dispatch.js';
 import { AppError } from '../../errors.js';
 import { activityOfEvent } from '../../journal/activity.js';
 import { closeCompatSignals, configureCompatSignals, flushCompatSignals, readCompatSignals } from '../../compat-signals.js';
@@ -1516,23 +1518,60 @@ describe('Claude protocol interaction acknowledgement', () => {
     await question;
   });
 
-  // Recorded on 2.1.332: an addRules/localSettings answer wrote the rule and the next matching call did not ask.
-  it('answers a persistent choice with the CLI\u2019s own suggestion, and refuses an action it did not offer', async () => {
+  it.each([
+    ['Read', { file_path: '/tmp/example/references/guide.json' }, '2.1.292/permission-read-outside', true],
+    ['Bash', { command: 'touch approved.txt' }, '2.1.332/permission-dialog', false],
+  ] as const)('answers the native %s menu once even when the hook and screen arrive in either order', async (tool, input, fixture, screenFirst) => {
     const h = await start();
-    const rule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test *' }], behavior: 'allow', destination: 'localSettings' };
-    const toolInput = { command: 'npm test', description: 'Run tests' };
-    const hook = h.deliver({ hook_event_name: 'PermissionRequest', session_id: h.getSession().nativeSessionId, tool_name: 'Bash', tool_use_id: 'sg-1', tool_input: toolInput,
-      permission_suggestions: [rule, { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm *' }], behavior: 'deny', destination: 'localSettings' }] });
-    const interaction = await waitFor(() => {
-      const current = h.adapter.interaction(h.host, h.getSession());
-      return current?.requestId === 'sg-1' ? current : undefined;
-    });
-    expect(interaction.actions.map(action => action.id)).toEqual(['allow', 'suggestion:0', 'deny']);
-    expect(interaction.actions[1]!.detail).toContain('Bash(npm test *)');
-    const answer = { interactionId: interaction.id, revision: interaction.revision };
-    await expect(h.adapter.respond(h.host, h.getSession(), h.profile, { ...answer, requestId: 'web-forged', action: 'suggestion:1' })).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
-    void h.adapter.respond(h.host, h.getSession(), h.profile, { ...answer, requestId: 'web-sg-1', action: 'suggestion:0' });
-    expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedPermissions: [rule] } } });
+    const session = h.getSession();
+    const screen = await readFile(new URL(`./fixtures/screens/${fixture}.txt`, import.meta.url), 'utf8');
+    const shown = (text: string) => h.terminals.screens.set(session.terminalId!, text);
+    const dialogs = new TerminalDialogObserver(h.host.terminal,
+      (owner, dialog) => h.adapter.endorsesScreenDialog(h.host, owner, dialog),
+      (owner, request, dialog) => h.adapter.screenDialogHandoff(owner, request, dialog));
+    h.host.refreshScreenDialog = id => dialogs.refresh(h.host.getSession(id));
+    const selected = { driver: h.adapter, profile: h.profile };
+    const deps = {
+      host: h.host, terminalDialogs: dialogs, resolve: async () => selected, resolveSync: () => selected,
+      store: { getSession: h.getSession }, catalog: { currentSession: h.getSession }, runtime: { withSession: h.host.withSessionLock },
+      watches: { usesTerminalDialogs: () => true, publishStatus: () => {} }, bindProfile: () => {}, unavailable: () => undefined,
+    } as unknown as DispatchDeps;
+    const common = { session_id: session.nativeSessionId, prompt_id: 'p-menu' };
+    await h.deliver({ ...common, hook_event_name: 'UserPromptSubmit', prompt: 'work' });
+    await appendRows(h, humanRow('p-menu'), { type: 'assistant', message: { role: 'assistant', content: [
+      { type: 'tool_use', id: 'tool-menu', name: tool, input },
+    ], stop_reason: 'tool_use' } });
+    await h.read();
+    if (screenFirst) shown(screen);
+    const hook = h.deliver({ ...common, hook_event_name: 'PermissionRequest', tool_name: tool, tool_input: input,
+      permission_suggestions: ['a', 'b'].map(dir => ({ type: 'addRules', behavior: 'allow', destination: 'session',
+        rules: [{ toolName: tool, ruleContent: dir }] })) });
+    const request = await waitFor(() => h.adapter.interaction(h.host, session));
+    expect(request.actions.map(action => action.id)).toEqual(['allow', 'deny']);
+    const old = { interactionId: request.id, revision: request.revision, requestId: 'old', action: 'allow' };
+    if (!screenFirst) {
+      shown(screen.replaceAll('touch approved.txt', 'touch unrelated.txt'));
+      expect(await interaction(deps, session)).toBe(request);
+      await expect(respondInteraction(deps, session, { ...old, action: 'suggestion:0' })).rejects.toMatchObject({ code: 'INVALID_NATIVE_INTERACTION' });
+      shown(screen);
+    } else expect(dialogs.merge(session, h.adapter.status(h.host, session)).interaction?.actions).toHaveLength(4);
+    const card = (await interaction(deps, session))!;
+    expect(card.actions).toHaveLength(4);
+    expect(dialogs.merge(session, h.adapter.status(h.host, session)).interaction).toEqual(card);
+    await expect(respondInteraction(deps, session, old)).rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    const answer = { interactionId: card.id, revision: card.revision, requestId: 'choose-second', action: card.actions[1]!.id };
+    // A stale selection must leave the hook available for Stop or a later valid choice.
+    h.control.screens = [screen];
+    await expect(respondInteraction(deps, session, { ...answer, revision: 'old' })).rejects.toMatchObject({ code: 'NATIVE_INTERACTION_STALE' });
+    expect(h.adapter.interaction(h.host, session)).toBe(request);
+    const second = screen.replace('❯ 1.', '  1.').replace('  2.', '❯ 2.');
+    h.control.screens = [screen, screen, second, second, second, IDLE_SCREEN];
+    h.control.reads = 0;
+    const result = await respondInteraction(deps, session, answer);
+    expect(await hook).toEqual({});
+    expect(result.status).toBe('completed');
+    expect(await respondInteraction(deps, session, answer)).toEqual(result);
+    expect(h.control.keys).toEqual([['Down'], ['Enter']]);
   });
 
   it.each(['allow', 'deny'])('records a provider denial truthfully after %s without granting persistent permissions', async action => {
