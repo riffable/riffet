@@ -2,8 +2,7 @@ import * as React from 'react';
 import { Popover as Primitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
-import { OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
-import { ModalDialogContext } from './dialog';
+import { ModalDialogContext, OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
 import { menuSurface } from './dropdown-menu';
 import { keepTypingFocus, useTypingFocusReturn } from './focus-return';
 

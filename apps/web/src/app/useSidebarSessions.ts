@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { isDoneUnseen, type Session } from '@contracts';
+import { isDoneUnseen, isUnlistedPluginSession, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isAssistantProject, sidebarProjectMap } from '@/lib/project-family';
 import { isActiveSession } from '@/lib/session-order';
@@ -50,7 +50,7 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
   for (const session of sessions) {
     if (!visibleProjects.has(session.projectId)) continue;
     // Standing team member conversations live under the 团队 section, like the 个人助理's (docs/TEAM.md).
-    if (session.agentMemberId) continue;
+    if (session.agentMemberId || isUnlistedPluginSession(session)) continue;
     const origin = session.origin;
     if (origin?.kind === 'assistant' || origin?.kind === 'council' || origin?.kind === 'discussion') continue;
     const selected = session.id === filters.selectedSessionId;

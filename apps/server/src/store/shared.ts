@@ -160,6 +160,7 @@ export function normalizedNativeSessionInput(input: NativeSessionInput) {
     resumePicker: Boolean(input.resumePicker),
     // Written only by the server's own launch paths; `POST /api/sessions` never passes one through.
     ...(input.origin ? { origin: { ...input.origin } } : {}),
+    ...(input.origin?.kind === 'plugin' && input.listed === false ? { listed: false } : {}),
     ...(input.toolGroups?.length ? { toolGroups: [...input.toolGroups] } : {}),
     ...(input.extensionsOff?.length ? { extensionsOff: [...input.extensionsOff] } : {}),
     ...(input.workItemId ? { workItemId: input.workItemId } : {}),

@@ -195,11 +195,25 @@ Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，�
 - 只写了 `sfSymbol`，没有 `svg`；
 - 声明式视图的 `clients` 没有列全。
 
+## 指定模型生成文本（`host.models`）
+
+进程内插件可以用 `await host.models.listTargets()` 读取本机辅助模型目录中的 HTTP 目标。每项有 `id`、`label`、`backendId`、`model` 和协议可用的 `efforts`。向使用者显示模型和提供商，在发送前说明哪些内容会发给该服务。旧宿主可能只有 `complete` 和 `stream`，隔离安装的包拿不到此接口。
+
+`await host.models.generate({ targetId, system, content, maxOutputTokens, effort?, timeoutMs?, signal? })` 在当前目录重新核对目标，发送一轮纯文本请求。它不创建会话、不带工具、不回退到其他提供商。目标失效时重新读取目录。省略 `effort` 用提供商默认值，模型可能只接受部分协议档位。输出上限 16,000 token，默认超时 60 秒，最长 120 秒。
+
+结果含 `text`。提供商上报时附带 `model` 和 `usage`，后者按未命中缓存的输入 `input`、输出 `output`、缓存读 `cacheRead`、缓存写 `cacheWrite` 分列。缺测字段留空。输出到达上限时 `cutOff: true`，保留部分文本和用量。
+
 ## 运行 Agent（`host.agents`）
 
 进程内插件可调用 `host.agents.run({ target, prompt, onProgress })`。每次回调给出本轮的 `sessionId`、`runId`、`status` 和截至当前的回答正文 `answer`。插件显示流式回答时用新的 `answer` 替换旧值。可选的 `activeTool` 和 `stepCount` 分别表示当前活动和已出现的工具或思考步骤数。`onProgress` 可以省略，`run()` 的 Promise 仍返回本轮结果。
 
-`signal` 中止或 `timeoutMs` 到期会结束插件的等待和进度订阅。已提交的回合继续由 Riffet 运行。
+插件用自己的页面展示批量任务时，新会话给 `host.agents.run` 传 `listed: false`。后台会话保留原记录，不进日常会话列表和完成推送。按 ID 仍可查看，置顶或把 `listed` 改为 `true` 可以显示。续写已有会话不改变它的可见性。
+
+`listBackends()` 只列 Agent 摘要。选中 Agent 后再调用 `host.agents.listModels?.(backendId, projectId)` 读取默认档案的模型和参数，这一步可能启动 CLI。
+
+`listBackends()` 的 `consultPermission` 是默认档案用于只读咨询的权限值，可传给新会话的 `target.approval`。缺失时不提供只读咨询。权限由 Agent 执行，仍可读取其可访问的项目内容。运行结果可附上已解析的 `model` 和结算时统计账本中的 `usage`，口径同上。计量尚未入账或含估算输出时用量留空。
+
+`signal` 中止或 `timeoutMs` 到期默认只结束插件的等待和进度订阅。对 `supportsStopOnAbort` 为真的后端，新会话可指定 `stopOnAbort: true`，宿主按本轮的命令 ID 停止。收到 `PLUGIN_AGENT_STOP_UNCONFIRMED` 时先核对原会话。续聊不接受这一选项。
 
 ## 代码导航（`host.code`）
 

@@ -99,6 +99,7 @@ export interface PluginRegistryOptions {
   completeModel?: Parameters<typeof createPluginHost>[1]['completeModel'];
   /** `host.models.stream` of an in-process plugin, given its own declared model uses. */
   streamModel?: Parameters<typeof createPluginHost>[1]['streamModel'];
+  modelTargets?: Parameters<typeof createPluginHost>[1]['modelTargets'];
   /** `host.assistant.emit` of an in-process plugin that declares `assistantEvents`: hands the event to the 助理's delegations. */
   emitAssistantEvent?: Parameters<typeof createPluginHost>[1]['emitAssistantEvent'];
   /** `host.approvals` of an in-process plugin: the inbox's approvals, keyed by plugin. */
@@ -140,6 +141,7 @@ export class PluginRegistry {
   private readonly emitAssistantEvent?: Parameters<typeof createPluginHost>[1]['emitAssistantEvent'];
   private readonly approvals?: Parameters<typeof createPluginHost>[1]['approvals'];
   private readonly agents?: Parameters<typeof createPluginHost>[1]['agents'];
+  private readonly modelTargets?: Parameters<typeof createPluginHost>[1]['modelTargets'];
   /** Why a plugin's capability pack is not installed, by plugin id; set by whoever installs packs (`setAssistantPackProblem`). */
   private readonly packProblems = new Map<string, string>();
   /** Development and installed packages are loaded once, before anything evaluates. */
@@ -176,6 +178,7 @@ export class PluginRegistry {
     if (options.emitAssistantEvent) this.emitAssistantEvent = options.emitAssistantEvent;
     if (options.approvals) this.approvals = options.approvals;
     if (options.agents) this.agents = options.agents;
+    this.modelTargets = options.modelTargets;
     this.runningTasks = options.runningTasks ?? (() => 0);
     this.statusTimeoutMs = options.statusTimeoutMs ?? STATUS_TIMEOUT_MS;
     this.packages = new PackageStore(options.stateDir);
@@ -806,6 +809,7 @@ export class PluginRegistry {
       invalidateViews,
       ...(this.approvals ? { approvals: this.approvals } : {}),
       ...(this.agents ? { agents: this.agents } : {}),
+      ...(this.modelTargets ? { modelTargets: this.modelTargets } : {}),
       ...(this.emitAssistantEvent ? { emitAssistantEvent: this.emitAssistantEvent, ownAssistantEvents: (manifest.contributes?.assistantEvents ?? []).map(declared => declared.id) } : {}),
       service: (pluginId, name, range) => this.serviceOf(manifest.id, pluginId, name, range),
     });

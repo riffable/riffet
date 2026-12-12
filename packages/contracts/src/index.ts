@@ -29,7 +29,7 @@ export { PLUGIN_CAPABILITIES, PLUGIN_SOURCE_BUILTIN, PLUGIN_WEB_API_VERSION } fr
 export { AGENT_ICON_ROUTE, VIEW_ICON_ROUTE, PLUGIN_CHANNEL_ROUTE, PLUGIN_QUERY_ROUTE, COMMAND_ICONS, COMMAND_MENUS, COMMAND_SCOPES, DECLARATION_SCOPES, MODEL_USE_FALLBACKS, PLUGIN_CLIENTS, PLUGIN_ID, ASSISTANT_PACK_NAME, VIEW_INSTANCES, VIEW_LOCATION_SCOPES, VIEW_LOCATIONS, PLUGIN_GROUPS, isContributionOf, pluginGroupOf, resolveLocalizedText } from './plugins.js';
 export { NATIVE_BACKEND_IDS, compareAgentOrder, PLUGIN_AGENT_ID, PLUGIN_AGENT_ID_MAX, isAgentOfPlugin, isBuiltinBackendId, isNativeBackendId, isPluginAgentId } from './agent-ids.js';
 export type { BuiltinBackendId, NativeBackendId, PluginAgentId } from './agent-ids.js';
-export { isDoneUnseen, isRunningSession, isUnread, needsYou } from './session-attention.js';
+export { isDoneUnseen, isRunningSession, isUnlistedPluginSession, isUnread, needsYou } from './session-attention.js';
 export { ASSISTANT_BACKENDS, assistantChoice, isAssistantBackend, isStandingMemberBackend, workItemAgentChoice, type AssistantChoice } from './assistant-choice.js';
 export * from './team.js';
 

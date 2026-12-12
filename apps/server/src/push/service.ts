@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CLIENT_FEATURES_HEADER, type DevicePlatform, type DevicePushRegistration, type DevicePushRoute, type NativeInteraction, type Session, type SessionState } from '../../../../packages/contracts/src/index.js';
-import { isDoneUnseen, isRunningSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
+import { isDoneUnseen, isRunningSession, isUnlistedPluginSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import type { Auth } from '../auth.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
 import { sessionVisibleToClient } from '../native/client-features.js';
@@ -234,7 +234,7 @@ export class PushService {
     const getProject = (id: string) => this.deps.store.getProject(id);
     // The 助理's background runs are its own work, not the owner's conversations (docs/ASSISTANT.md §7.1).
     return withoutQuickChats(sessions, request).filter(session => {
-      if (session.origin?.kind === 'assistant' || session.origin?.kind === 'council') return false;
+      if (isUnlistedPluginSession(session) || session.origin?.kind === 'assistant' || session.origin?.kind === 'council') return false;
       try { return sessionVisibleToClient(request.headers, session, getProject); } catch { return false; }
     });
   }

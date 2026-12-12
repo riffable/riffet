@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 谁绘制 | 宿主组件，按插件给出的结构 | 插件的 React 组件，用 `UiKit` | 插件自带的页面，在 iframe 或 `WKWebView` 里 |
 | 平台 | Web、Mac、手机 | Web | Web、Mac |
-| 样式来源 | 宿主组件 | `UiKit` 与应用相同的 Tailwind 类 | 颜色角色变量、`--riffet-*`、元素规则 |
+| 样式来源 | 宿主组件 | `UiKit` 与应用相同的 Tailwind 类 | 颜色角色变量、`--riffet-*`、元素规则，Web 可声明 `ui.controls` |
 | 可用位置 | `settings`、`sidebar`、`session-view`；插件页还可作 `main` | 全部 | `session-view`、`sidebar`、`file`、单实例 `main` |
 | 谁能用 | 所有插件 | 内置插件（画布、Cursor 设置页） | 本地开发包与独立安装包 |
 
@@ -70,7 +70,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 ### 3.2 `--riffet-*` 与元素规则
 
-`PLUGIN_BASE_STYLE`（`packages/plugin-web/src/base-style.ts`，版本 `PLUGIN_BASE_STYLE_VERSION`）写进每个隔离页面，Mac 由 `pnpm gen:plugin-style` 生成同一份文本到 `PluginPageDocument.swift`，`gen:plugin-style:check` 核对。
+`PLUGIN_BASE_STYLE`（`packages/plugin-web/src/base-style.ts`，版本 `PLUGIN_BASE_STYLE_VERSION`）写进使用基础样式的隔离页面。声明 `ui.controls` 的 Web 视图只取其中的 `PLUGIN_STYLE_TOKENS`，元素规则来自工作台样式表。Mac 由 `pnpm gen:plugin-style` 生成同一份文本到 `PluginPageDocument.swift`，`gen:plugin-style:check` 核对。
 
 | 类别 | 变量 |
 |---|---|
@@ -84,11 +84,19 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 ### 3.3 现状
 
-- 没有阴影、层级和动效变量：视图不能画与宿主一致的浮层（`shadow-pop`），`--duration-*`、`--ease-*` 也不存在，基础样式里的 `.15s` 是手写值。
+- 仅使用基础样式的视图没有阴影、层级和动效变量：视图不能画与宿主一致的浮层（`shadow-pop`），`--duration-*`、`--ease-*` 也不存在，基础样式里的 `.15s` 是手写值。
 - 没有内容宽度变量：视图不知道所在位置是 380 的侧栏还是全屏，只能用容器查询或自己量。
 - 没有数据色的派生变量：降饱和由视图按[基础](foundations.md) §12.1 的式子自己混。
 
 ## 4. 组件
+
+Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里声明 `ui.controls`。宿主在 iframe 内先加载同源代码构建的组件和样式，入口经 `window.riffetUI` 取用。旧客户端按能力过滤该视图。只用基础样式的视图保持原样。
+
+- 组件按下表选用。分组用 `SettingsGroup`，设置项用 `SettingsRow`，进入子页用 `SettingsLinkRow`。多选用 `Checkbox`，视图切换用 `UnderlineTabs`。短选项用 `Segmented`，长列表用 `Select`。
+- 用 `createElement` 和 `createRoot` 在隔离页内渲染，切换同一页的选项时更新原有树，保留焦点。移除根节点前调用 `unmount()`。布局用 §3 的变量，不依赖工作台里碰巧生成的工具类。
+- 选择模型和思考强度用同一个 `ModelPicker`，在 `requires` 里同时声明 `ui.controls` 和 `ui.modelPicker`。一行一个选择器，名称旁保留提供商和已选参数。模型目录由插件提供，按 Agent、提供商分组，同名模型按目标 ID 区分。
+- 展示批量任务时，用 `Progress` 表示已完成比例，`StatusDot` 配合文字标记各项状态。多组结果共用表头，详细信息按需展开。
+- 组件在隔离页内处理键盘、菜单与焦点。数据和命令仍走原消息桥，组件不能访问工作台的 DOM 或服务。
 
 应用内模块经 `usePluginHost().ui` 取 `UiKit`（`packages/plugin-web/src/index.ts`），都是宿主自己的组件，因此状态、尺寸和键盘行为与应用一致：
 

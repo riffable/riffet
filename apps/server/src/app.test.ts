@@ -182,6 +182,24 @@ describe('plugin agent run progress', () => {
     expect(closeControl).toHaveBeenCalledTimes(1);
   });
 
+  it('stops only the opted-in new command when a plugin cancels its wait', async () => {
+    const { agents, session, store } = await setup();
+    const abort = new AbortController();
+    const commandId = 'cancel-one-command';
+    const request = { prompt: 'work', commandId, stopOnAbort: true, signal: abort.signal };
+    await expect(agents.run({ ...request, target: { sessionId: session.id } })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    expect(store.findRunByCommand(session.id, commandId)).toBeUndefined();
+    let submitted: string | undefined;
+    const result = agents.run({
+      ...request, listed: false, target: { backendId: 'codex', projectId: session.projectId },
+      onProgress: progress => { submitted = progress.runId; abort.abort(); },
+    });
+    await expect(result).rejects.toMatchObject({ code: 'PLUGIN_AGENT_ABORTED' });
+    const cancelled = store.getRun(submitted!);
+    expect(cancelled.state).toBe('cancelled');
+    expect(store.getSession(cancelled.sessionId)).toMatchObject({ listed: false, origin: { kind: 'plugin', pluginId: 'test.progress' } });
+  });
+
   it.each(['abort', 'timeout'] as const)('releases all observers on %s while leaving the run queued', async (exit) => {
     const { agents, session, store, timeline, offTimeline, offRun, closeControl } = await setup();
     const abort = new AbortController();
@@ -1487,6 +1505,27 @@ describe('app route surface after ACP removal', () => {
     const compressed = await app.inject({ method: 'GET', url: '/api/sessions', headers: { host: '127.0.0.1:4317', cookie, 'accept-encoding': 'gzip' } });
     expect(compressed.headers['content-encoding']).toBe('gzip');
     expect(String(compressed.headers.vary).toLowerCase().split(',').map(value=>value.trim())).toEqual(expect.arrayContaining(['x-riffet-features','accept-encoding']));
+  });
+
+  it('keeps background plugin submissions out of session lists and preserves direct access and re-listing', async () => {
+    const { projectDir, call, store, dispatch } = await boot();
+    vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
+    const projectId = store.createProject(projectDir, 'Background').id;
+    const origin = { kind: 'plugin', pluginId: 'test.batch' } as const;
+    const normal = store.createSession({ projectId, kind: 'native', origin });
+    const { session } = store.createNativeSubmission('background', { projectId, backendId: 'codex', origin, listed: false },
+      'batch-turn', { text: 'Test', attachmentIds: [], context: [] });
+    const visible = expect.objectContaining({ id: normal.id });
+    expect((await call('GET', '/api/bootstrap')).json().sessions).toEqual([visible]);
+    expect((await call('GET', '/api/sessions')).json()).toEqual([visible]);
+    expect((await call('GET', '/api/sessions/background/runs?commandId=batch-turn')).json()).toHaveLength(1);
+    const revision = store.listRevision;
+    await call('PATCH', '/api/sessions/background', { listed: true });
+    await call('PATCH', `/api/sessions/${normal.id}`, { listed: false });
+    expect((await call('GET', `/api/sessions?since=${revision}`)).json()).toMatchObject({
+      sessions: [{ id: session.id, listed: true }], removed: [normal.id],
+    });
+    expect(store.getSession(normal.id).archivedAt).toBeUndefined();
   });
 
   it('answers a session list read since a revision with only what changed after it', async () => {

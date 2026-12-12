@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import type { Condition, PluginDescriptor, ViewDeclaration, ViewInstancing, ViewLocation } from '@contracts';
 import { satisfiesHostApi } from '@riffet/plugin-web';
-import { PLUGIN_CLIENT_CAPABILITIES, PLUGIN_WEB_API_VERSION } from '@contracts';
+import { PLUGIN_CAPABILITY_CONTROLS, PLUGIN_CLIENT_CAPABILITIES, PLUGIN_WEB_API_VERSION } from '@contracts';
 import type { PluginAccess, PluginIconName, ViewContext, WebPlugin } from '@riffet/plugin-web';
 import { UnavailableView } from './UnavailableView';
 import { localizedText } from '@/lib/plugins';
@@ -41,6 +41,7 @@ export interface IsolatedSource {
   queries: readonly string[];
   /** The views the package declares. */
   views: readonly string[];
+  controls?: boolean;
   /** The view lists `bridge.navigation.openExternal` in its `requires`: it may ask for an address to be opened in the browser. */
   externalLinks?: boolean;
 }
@@ -160,7 +161,11 @@ export function buildCatalog({ descriptors, plugins, pending, icons, renderers, 
         render = { kind: 'declarative', declaration: view, component };
       } else if (isolated) {
         // Whatever is not built in runs isolated, development packages included; the in-app SDK is for bundled code.
-        render = { kind: 'isolated', source: view.requires?.includes('bridge.navigation.openExternal') ? { ...isolated, externalLinks: true } : isolated };
+        render = { kind: 'isolated', source: {
+          ...isolated,
+          ...(view.requires?.includes('bridge.navigation.openExternal') && { externalLinks: true }),
+          ...(view.requires?.includes(PLUGIN_CAPABILITY_CONTROLS) && { controls: true }),
+        } };
       } else if (descriptor.source === 'development' || descriptor.source === 'installed') {
         continue;
       } else {
