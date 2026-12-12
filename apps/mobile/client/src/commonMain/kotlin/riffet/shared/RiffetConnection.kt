@@ -29,10 +29,14 @@ private const val PREFERENCE_GRACE_MILLIS = 250L
 class RiffetConnection(
     private val tokens: DeviceTokenStore,
     private val deviceInfo: DeviceInfo = createDeviceInfo(),
-    private val http: HttpClient = createRiffetHttpClient(),
+    http: HttpClient? = createRiffetHttpClient(),
     private val config: RiffetClientConfig = RiffetClientConfig(),
     private val parseContext: CoroutineContext = Dispatchers.Default,
 ) {
+    private val transport = if (http == null) lazy { createRiffetHttpClient() } else lazyOf(http)
+    private val http by transport
+    internal fun prepareTransport() { transport.value }
+
     private var api: RiffetApi? = null
     /** Moves paired servers to TLS in the background ([securePairings]); ends with [close]. */
     private val background = CoroutineScope(SupervisorJob() + parseContext)
@@ -88,8 +92,12 @@ class RiffetConnection(
 
     /** Startup can restore the last service while offline; it does not probe the network. */
     @Throws(Exception::class)
-    suspend fun restore(): RiffetApi? = pairingChanges.withLock {
-        val state = tokens.pairings()
+    suspend fun restore(): RiffetApi? = restoreWith { it.pairings() }
+
+    /** Preserve a single pairing critical section. The platform can prepare its local
+     * dependencies off Main while state publication still runs on the caller. */
+    internal suspend fun restoreWith(read: suspend (DeviceTokenStore) -> PairedServices): RiffetApi? = pairingChanges.withLock {
+        val state = read(tokens)
         publishBindings(state)
         state.applyRoutes()
         if (state.servers.any { it.tlsFingerprint == null || (presentsDeviceCertificate && !it.certificateBound) }) background.launch { securePairings() }
@@ -397,7 +405,7 @@ class RiffetConnection(
 
     fun close() {
         background.cancel()
-        http.close()
+        if (transport.isInitialized()) http.close()
     }
 }
 

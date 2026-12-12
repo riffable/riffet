@@ -26,7 +26,12 @@ class InstalledWorkbench(
     val fileCache = FileCache()
     internal val themes = StartupThemes()
     val waitingForPalette get() = themes.waitingForPalette
-    fun attachWindow() = themes.start(api, tempo)
+    private val initialPalette by lazy { themes.start(api, tempo) }
+    suspend fun attachWindow() {
+        // The native restore mark and Compose may observe the same installation.
+        // Cancelling either waiter leaves the installation's task running.
+        initialPalette?.join()
+    }
 
     internal val imageScope = newClientId()
     internal val presenter by lazy { createAndroidTimelinePresenter(store, scope) }

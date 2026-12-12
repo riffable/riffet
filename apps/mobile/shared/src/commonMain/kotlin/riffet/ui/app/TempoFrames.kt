@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import riffet.ui.state.traced
 import riffet.ui.theme.rememberVisualHostResumed
 
 /** Only an attached, focused window can admit deferred work. Never consume input. */
@@ -65,8 +66,12 @@ fun Modifier.tempoFrames(
     // Observe readiness in draw. Publishing the cached list must not also change
     // the root modifier and recompose the entire app just to start deferred work.
     return remember(this, ready, drawn, scroll) {
+        var firstDraw = true
         nestedScroll(scroll).drawWithContent {
             drawContent()
+            if (firstDraw) {
+                traced("riffet.tempo.WORKBENCH_DRAW") { firstDraw = false }
+            }
             if (!drawn.isCompleted && ready.value) drawn.complete(Unit)
         }
     }

@@ -6,19 +6,16 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.os.LocaleListCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,10 +23,18 @@ import java.util.Locale
 
 actual val appLanguageSupported: Boolean = true
 
-/** AppCompat owns Activity configuration; non-Activity contexts use the same in-memory choice. */
+// L10n also supplies plain Kotlin strings to subtrees which never read LocalConfiguration.
+// A language change must recompose those readers while retaining their remembered state.
+private data class DisplayLanguage(val choice: AppLanguage, val locales: LocaleList)
+private object LanguageScope {
+    val LocalDisplayLanguage = staticCompositionLocalOf<DisplayLanguage?> { null }
+}
+
+/** Android 13 owns app locales. Older versions use the same preference for Compose and host strings. */
 actual object AppLanguages {
     private const val KEY = "app.language"
-    private var selection by mutableStateOf(AppLanguage.SYSTEM)
+    // Application and services must not start Compose just to resolve a locale.
+    private val selection = MutableStateFlow(AppLanguage.SYSTEM)
     private val mutableChanges = MutableStateFlow("")
     val changes: StateFlow<String> = mutableChanges.asStateFlow()
 
@@ -37,7 +42,7 @@ actual object AppLanguages {
         @Composable get() {
             // Also observe changes made from Android's app-language settings.
             LocalConfiguration.current
-            return selection
+            return LanguageScope.LocalDisplayLanguage.current?.choice ?: selection.collectAsState().value
         }
 
     fun initialize(context: Context) {
@@ -51,22 +56,25 @@ actual object AppLanguages {
                 preferences.setString(KEY, null)
             }
         } else {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(stored.orEmpty()))
+            selection.value = AppLanguage.entries.firstOrNull { it.tag == stored } ?: AppLanguage.SYSTEM
         }
         refresh(context)
     }
 
     actual fun change(language: AppLanguage) {
         val context = RiffetAndroid.requireContext()
-        if (language == selected(context)) return
-        if (Build.VERSION.SDK_INT < 33) createAppPreferences().setString(KEY, language.tag)
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(language.tag))
+        if (language == selection.value) return
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(language.tag)
+        } else {
+            createAppPreferences().setString(KEY, language.tag)
+            selection.value = language
+        }
         refresh(context)
     }
 
     /** Called after both application and Activity configuration callbacks, without restarting work. */
     fun refresh(context: Context) {
-        selection = selected(context)
         val locales = effectiveLocales(context)
         effective = locales
         localized = null
@@ -94,24 +102,17 @@ actual object AppLanguages {
         return made
     }
 
-    private fun selected(context: Context): AppLanguage {
-        val language = appLocales(context)[0]?.language
-        return when (language) {
-            "zh" -> AppLanguage.CHINESE
-            "en" -> AppLanguage.ENGLISH
-            else -> AppLanguage.SYSTEM
-        }
-    }
-
-    private fun appLocales(context: Context): LocaleListCompat =
-        if (Build.VERSION.SDK_INT >= 33) {
-            LocaleListCompat.wrap(context.getSystemService(LocaleManager::class.java).applicationLocales)
-        } else AppCompatDelegate.getApplicationLocales()
-
     private fun effectiveLocales(context: Context): LocaleList {
-        val app = appLocales(context)
-        val requested = if (!app.isEmpty) LocaleList.forLanguageTags(app.toLanguageTags())
-        else if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).systemLocales
+        val requested = if (Build.VERSION.SDK_INT >= 33) {
+            val manager = context.getSystemService(LocaleManager::class.java)
+            val app = manager.applicationLocales
+            selection.value = when (if (app.isEmpty) null else app[0]?.language) {
+                "zh" -> AppLanguage.CHINESE
+                "en" -> AppLanguage.ENGLISH
+                else -> AppLanguage.SYSTEM
+            }
+            if (app.isEmpty) manager.systemLocales else app
+        } else if (selection.value != AppLanguage.SYSTEM) LocaleList.forLanguageTags(selection.value.tag)
         else Resources.getSystem().configuration.locales
         return supportedLocales(requested)
     }
@@ -129,13 +130,15 @@ internal actual fun AppLanguageEnvironment(content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Compose resources use the primary locale; Android resources try the whole language list.
     // Select the same supported locale for both, including systems such as [fr, en].
-    val resolved = remember(configuration) {
-        Configuration(configuration).apply { setLocales(supportedLocales(configuration.locales)) }
+    val language = AppLanguages.current
+    val resolved = remember(configuration, language) {
+        Configuration(configuration).apply { setLocales(AppLanguages.localize(context).resources.configuration.locales) }
     }
     // Native Compose strings read LocalResources, while multiplatform strings read configuration.
     // Keep LocalContext itself intact: camera and window code must still find its Activity.
     val resources = remember(context, resolved) { context.createConfigurationContext(resolved).resources }
     CompositionLocalProvider(
+        LanguageScope.LocalDisplayLanguage provides DisplayLanguage(language, resolved.locales),
         LocalConfiguration provides resolved,
         LocalResources provides resources,
         LocalLayoutDirection provides LayoutDirection.Ltr,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import riffet.cache.ThemeLibraryCache
 import riffet.cache.createLocalFiles
@@ -27,9 +28,11 @@ internal class StartupThemes {
     var synced by mutableStateOf(false)
         private set
 
-    fun start(api: RiffetApi, tempo: Tempo) {
+    /** Return only a prerequisite of the first draw. A built-in palette must never
+     * wait for a task that is itself gated on the first content frame. */
+    fun start(api: RiffetApi, tempo: Tempo): Job? {
         val cache by lazy { ThemeLibraryCache(createLocalFiles(), api.baseUrl) }
-        tempo.submit(Tempo.Task.THEME_CACHE, requiredForDraw = custom) {
+        val local = tempo.submit(Tempo.Task.THEME_CACHE, requiredForDraw = custom) {
             try {
                 entries = withContext(Dispatchers.IO) { cache.load()?.let(::themeCatalog) }
             } finally {
@@ -44,5 +47,6 @@ internal class StartupThemes {
             synced = true
             withContext(Dispatchers.IO) { cache.save(remote) }
         }
+        return local.takeIf { custom }
     }
 }

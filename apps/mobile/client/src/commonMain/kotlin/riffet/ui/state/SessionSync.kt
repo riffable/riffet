@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -243,8 +244,14 @@ internal class SessionSync(
         }
         log("sync open $sessionId token=$token redial=$redial")
         if (!redial) OpenTrace.begin()
-        streamJob = scope.launch {
-            if (!redial) {
+        // A cold link can arrive inside Main.immediate's event loop. Dispatch its disk
+        // read before composing the window. Register from inside so synchronous re-entry
+        // cannot replace a newer subscription with the older launch's return value.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            coroutineContext.ensureActive()
+            if (core.value.dial != token || main !== lane) return@launch
+            streamJob = coroutineContext[Job]
+            val first = if (redial) null else {
                 traceAsyncBegin("riffet.open.restore", token)
                 try {
                     restoreAndPublish(token, lane)
@@ -252,7 +259,12 @@ internal class SessionSync(
                     traceAsyncEnd("riffet.open.restore", token)
                 }
             }
-            if (core.value.dial == token) run(token, lane)
+            try {
+                if (core.value.dial == token && main === lane) run(token, lane, first)
+            } finally {
+                // Auth or a protocol rejection can stop the lane before its queue is read.
+                first?.cancel()
+            }
         }
     }
 
@@ -284,13 +296,15 @@ internal class SessionSync(
         connectionJob = null
     }
 
-    /** Do not queue a main-thread continuation between disk, window restore and projection.
-     * Read outside the window lock. Keep the lock through the commit, as for a live frame. */
-    private suspend fun restoreAndPublish(token: Int, lane: MainLane) {
+    /** Once the restored window gives us a cursor, the same bounded producer can
+     * start reading while the owner is busy. Only the owner can consume its frames,
+     * and only after publishing any local prompt, outbox or cached conversation. */
+    private suspend fun CoroutineScope.restoreAndPublish(token: Int, lane: MainLane): Dial? {
         val owner = currentCoroutineContext().minusKey(Job)
-        withContext(background) {
+        val subscription = this
+        return withContext(background) {
             val stored = try {
-                cache?.load(lane.sessionId)
+                cache?.loadOpening(lane.sessionId, background)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -298,17 +312,20 @@ internal class SessionSync(
             }
             lock.withLock {
                 currentCoroutineContext().ensureActive()
-                if (core.value.dial != token) return@withLock
+                if (core.value.dial != token) return@withLock null
                 if (stored != null) traced("riffet.sync.restore") { lane.rows.restore(stored) }
-                // Even without a cache, a new conversation's prompt or outbox may already exist.
+                // On a hit, publish the resident conversation before competing with a live update.
+                val first = if (stored != null || hooks.unauthenticated.value || _serverTooOld.value) null
+                    else Dial(subscription, api.syncStream(lane.sessionId, MAIN_LANE, window, lane.rows.applied), background)
                 val built = buildLocked(lane)
                 withContext(owner) { commitLocked(token, lane, built, stored = stored) }
+                first
             }
         }
     }
 
     /** The stream of [lane], until it is replaced or ends for good. */
-    private suspend fun run(token: Int, lane: MainLane) {
+    private suspend fun CoroutineScope.run(token: Int, lane: MainLane, first: Dial?) {
         if (hooks.unauthenticated.value) {
             core.reduceDial(token) { it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(UNAUTHENTICATED_REASON)) }
             return
@@ -323,14 +340,16 @@ internal class SessionSync(
             val pacing = OverflowPacing()
             do {
                 if (overflowed) pacing.after()
-                val cursor = lock.withLock { lane.rows.applied }
-                if (overflowed) log("sync overflow ${lane.sessionId} resuming from $cursor")
                 val redial = overflowed
-                val stream = api.syncStream(lane.sessionId, MAIN_LANE, window, cursor)
+                val dial = if (!redial && first != null) first else {
+                    val cursor = lock.withLock { lane.rows.applied }
+                    if (redial) log("sync overflow ${lane.sessionId} resuming from $cursor")
+                    Dial(this, api.syncStream(lane.sessionId, MAIN_LANE, window, cursor), background)
+                }
                 connectionJob?.cancel()
                 connectionJob = scope.launch {
                     // A redial after an overflow is not a lost connection: the lane stays as it was until the new one is live.
-                    val states = if (redial) stream.connection.dropWhile { it is StreamConnection.Connecting } else stream.connection
+                    val states = if (redial) dial.connection.dropWhile { it is StreamConnection.Connecting } else dial.connection
                     states.collect { state ->
                         when (state) {
                             is StreamConnection.Live -> hooks.reached()
@@ -349,7 +368,7 @@ internal class SessionSync(
                         }
                     }
                 }
-                overflowed = stream.collectFrames(background) { handle(token, lane, it) }
+                overflowed = dial.consume { handle(token, lane, it) }
                 if (overflowed) core.reduceDial(token) { it.withoutLiveStatus() }
             } while (overflowed)
         } catch (cancellation: CancellationException) {
@@ -420,11 +439,13 @@ internal class SessionSync(
                 if (lock.withLock { lane.rows.hello(frame) }) caughtUp(token, lane)
             }
             is SyncFrame.Snapshot -> {
-                val done = lock.withLock { withContext(background) { lane.rows.snapshot(frame) } }
-                if (done) {
-                    publish(token, lane)
-                    caughtUp(token, lane)
+                lock.withLock {
+                    val built = withContext(background) {
+                        if (lane.rows.snapshot(frame)) buildLocked(lane) else null
+                    } ?: return
+                    commitLocked(token, lane, built)
                 }
+                caughtUp(token, lane)
             }
             is SyncFrame.Rows -> {
                 frame.upserts.filter { (it.body as? TimelineRow.Body.Assistant)?.phase == TimelineRow.Phase.FINAL_ANSWER }.forEach { row ->
@@ -1388,6 +1409,15 @@ internal fun syncFailureText(error: Throwable): String = when (error) {
     else -> L10n.uiText("sync.serverUnreachable")
 }.ifBlank { L10n.uiText("sync.connectionFailed") }
 
+/** One dial owns one queue, including while its local copy waits for the owner. */
+private class Dial(scope: CoroutineScope, stream: SyncStream, producer: CoroutineContext) {
+    val connection = stream.connection
+    private val budget = SyncQueueBudget()
+    private val frames = BoundedQueue(scope, stream.sized(budget), budget, producer) { it.bytes }
+    suspend fun consume(action: suspend (SyncFrame) -> Unit) = frames.consume { action(it.frame) }
+    fun cancel() = frames.cancel()
+}
+
 private suspend fun SyncStream.collectFrames(producer: CoroutineContext, action: suspend (SyncFrame) -> Unit): Boolean {
     val budget = SyncQueueBudget()
     return sized(budget).collectBounded(budget, producer, { it.bytes }) { action(it.frame) }
@@ -1405,10 +1435,19 @@ internal suspend fun <T> Flow<T>.collectBounded(
     weigh: (T) -> Int = { 0 },
     action: suspend (T) -> Unit,
 ): Boolean = coroutineScope {
-    val queue = Channel<T>(budget.capacity)
-    val overflow = CompletableDeferred<Unit>()
-    val upstream = this@collectBounded
-    launch(producer) {
+    BoundedQueue(this, this@collectBounded, budget, producer, weigh).consume(action)
+}
+
+private class BoundedQueue<T>(
+    scope: CoroutineScope,
+    upstream: Flow<T>,
+    private val budget: SyncQueueBudget,
+    producer: CoroutineContext,
+    private val weigh: (T) -> Int,
+) {
+    private val queue = Channel<T>(budget.capacity)
+    private val overflow = CompletableDeferred<Unit>()
+    private val job = scope.launch(producer) {
         try {
             upstream.collect { item ->
                 budget.enqueue(weigh(item))
@@ -1425,16 +1464,27 @@ internal suspend fun <T> Flow<T>.collectBounded(
             queue.close(error)
         }
     }
-    while (true) {
-        val result = queue.receiveCatching()
-        if (overflow.isCompleted) break
-        result.exceptionOrNull()?.let { throw it }
-        if (result.isClosed) break
-        val item = result.getOrThrow()
-        budget.dequeue(weigh(item))
-        action(item)
+
+    fun cancel() {
+        job.cancel()
+        queue.cancel()
     }
-    overflow.isCompleted
+
+    suspend fun consume(action: suspend (T) -> Unit): Boolean = try {
+        while (true) {
+            val result = queue.receiveCatching()
+            if (overflow.isCompleted) break
+            result.exceptionOrNull()?.let { throw it }
+            if (result.isClosed) break
+            val item = result.getOrThrow()
+            budget.dequeue(weigh(item))
+            action(item)
+        }
+        overflow.isCompleted
+    } finally {
+        // Failed consumers and dropped bursts must release the producer and queued payloads.
+        cancel()
+    }
 }
 
 /**

@@ -16,6 +16,11 @@ import kotlinx.coroutines.withContext
 private const val PREFERENCES_FILE = "riffet.preferences"
 private const val THEME_KEY = "theme-mode"
 
+/** Start Android's own file load without asking for any keys on this thread. */
+fun preloadAppPreferences(context: Context) {
+    context.getSharedPreferences(PREFERENCES_FILE, Context.MODE_PRIVATE)
+}
+
 private class AndroidAppPreferences(private val context: Context) : AppPreferences {
     private val preferences get() = context.getSharedPreferences(PREFERENCES_FILE, Context.MODE_PRIVATE)
 

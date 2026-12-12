@@ -1,8 +1,12 @@
 package riffet.cache
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,6 +19,7 @@ import riffet.contracts.Project
 import riffet.contracts.ServerInfo
 import riffet.contracts.Session
 import riffet.contracts.RiffetJson
+import riffet.ui.state.traced
 import riffet.ui.timeline.platformNowMillis
 import kotlin.coroutines.CoroutineContext
 
@@ -55,8 +60,43 @@ class ListCache(
     internal fun forPeer(peerId: String, retiring: Job?): ListCache =
         ListCache(files, "${serverUrl.trimEnd('/')}#peer:$peerId", io, now, retiring ?: previousWrites)
 
-    suspend fun loadList(): CachedList? = locked {
-        files.read(path)?.let { text -> runCatching { RiffetJson.instance.decodeFromString<CachedList>(text) }.getOrNull() }
+    // Only the startup owner can prime or discard before handoff. After publication
+    // all accesses are serialised by the existing lock. Never await inside it.
+    private var primed: Deferred<Result<CachedList?>>? = null
+
+    /** Called before handing this instance to a store. Only its first read may take the result. */
+    fun prime(scope: CoroutineScope) {
+        check(primed == null)
+        primed = scope.async(io) {
+            try {
+                Result.success(readList())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }
+    }
+
+    /** Drop an instance that won't be installed. */
+    fun discardPrime() {
+        primed?.cancel()
+        primed = null
+    }
+
+    suspend fun loadList(): CachedList? {
+        val read = mutex.withLock { primed.also { primed = null } } ?: return readList()
+        return try {
+            read.await().getOrElse { readList() }
+        } finally {
+            read.cancel()
+        }
+    }
+
+    private suspend fun readList(): CachedList? = locked {
+        traced("riffet.list.read") { files.read(path) }?.let { text ->
+            traced("riffet.list.decode") { runCatching { RiffetJson.instance.decodeFromString<CachedList>(text) }.getOrNull() }
+        }
     }
 
     suspend fun saveList(
@@ -67,13 +107,17 @@ class ListCache(
         serverId: String? = null,
         servers: List<ServerInfo>? = null,
     ) = locked {
+        discardPrime()
         files.write(path, RiffetJson.instance.encodeToString(CachedList(projects, sessions, settings, now(), teamMembers, serverId, servers)))
     }
 
     suspend fun clear() = retire(forget = true)
 
     /** Drain a blocking save already inside this instance's lock, even when keeping its copy. */
-    internal suspend fun retire(forget: Boolean) = locked<Unit> { if (forget) files.delete(path) }
+    internal suspend fun retire(forget: Boolean) = locked<Unit> {
+        discardPrime()
+        if (forget) files.delete(path)
+    }
 
     private suspend fun <T> locked(block: () -> T): T {
         previousWrites?.join()

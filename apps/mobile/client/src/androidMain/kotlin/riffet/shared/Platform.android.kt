@@ -12,6 +12,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.security.GeneralSecurityException
@@ -197,6 +198,7 @@ private object TokenCipher {
      */
     fun open(sealed: String): String? {
         last?.let { (known, plain) -> if (known == sealed) return plain }
+        riffet.ui.state.traceBegin("riffet.pairings.read")
         return try {
             val bytes = Base64.decode(sealed, Base64.NO_WRAP)
             if (bytes.size <= IV_BYTES) return null
@@ -212,6 +214,8 @@ private object TokenCipher {
                 is UnrecoverableKeyException -> null
                 else -> throw failure
             }
+        } finally {
+            riffet.ui.state.traceEnd()
         }
     }
 
@@ -299,6 +303,33 @@ private object Api28Biometrics {
         // There is no `cancelAuthentication()` in the public SDK; the signal is the cancel handle.
         continuation.invokeOnCancellation { cancellation.cancel() }
         prompt.authenticate(cancellation, executor, callback)
+    }
+}
+
+/** Dispatch once. The legacy outbox must be bound before a credential migration,
+ * but neither disk operation needs the HTTP client being built alongside them. */
+suspend fun RiffetConnection.restoreAndroid(
+    override: String?,
+    onSelected: (String) -> Unit,
+    migrate: suspend () -> Unit,
+): RiffetApi? {
+    if (override != null) {
+        withContext(Dispatchers.IO) {
+            migrate()
+            prepareTransport()
+        }
+        return connectAndRemember(override)
+    }
+    return restoreWith { store ->
+        withContext(Dispatchers.IO) {
+            val transport = async { riffet.ui.state.traced("riffet.start.client") { prepareTransport() } }
+            migrate()
+            val state = store.pairings()
+            // Notify only after validating the active binding. Never await the list under this lock.
+            state.servers.firstOrNull { it.origin == state.activeOrigin }?.let { onSelected(it.baseUrl.trim().trimEnd('/')) }
+            transport.await()
+            state
+        }
     }
 }
 

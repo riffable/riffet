@@ -95,17 +95,17 @@ internal fun SnackbarNotice(message: String?, onConsumed: (String) -> Unit) {
 
 /** Keep feedback above active bottom controls, including a multiline composer or pending question. */
 @Composable
-internal fun Modifier.snackbarBottomBar(): Modifier {
+internal fun Modifier.snackbarBottomBar(fixedHeight: Dp? = null): Modifier {
     val snackbar = LocalRiffetSnackbar.current ?: return this
     val active = LocalPageActive.current
     val density = LocalDensity.current
     val owner = remember { Any() }
     var height by remember { mutableStateOf(0.dp) }
-    SideEffect { snackbar.bottomBar(owner, if (active) height else null) }
+    SideEffect { snackbar.bottomBar(owner, if (active) fixedHeight ?: height else null) }
     DisposableEffect(snackbar, owner) {
         onDispose { snackbar.bottomBar(owner, null) }
     }
-    return onSizeChanged { height = with(density) { it.height.toDp() } }
+    return if (fixedHeight != null) this else onSizeChanged { height = with(density) { it.height.toDp() } }
 }
 
 /** Preserve Material's queue and recommended timeout while pausing when the host is hidden. */
