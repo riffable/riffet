@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.viewinterop.AndroidView
 import riffet.ui.design.RiffetMaterialPlatformView
 import java.io.ByteArrayInputStream
@@ -56,7 +57,7 @@ private fun PreviewFailed(onError: (String) -> Unit) {
 internal fun SettledPreview(placeholder: Modifier, unavailable: @Composable () -> Unit, content: @Composable () -> Unit) {
     var mounted by remember { mutableStateOf(false) }
     if (mounted) {
-        RiffetMaterialPlatformView(content)
+        RiffetMaterialPlatformView(placeholder, content)
         return
     }
     var initialized by remember { mutableStateOf<Boolean?>(null) }
@@ -110,8 +111,13 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
     val reportError by rememberUpdatedState(onError)
     val page = remember(generated, document) { if (generated) GeneratedPreview(document) else null }
     val currentPage by rememberUpdatedState(page)
+    // WebView's first blank draw can synchronously initialise the graphics driver. Lay it
+    // out at its final size immediately, but only draw the matching committed document.
+    var committed by remember { mutableStateOf<String?>(null) }
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
-        modifier = modifier,
+        modifier = if (page == null) modifier else modifier.drawWithContent {
+            if (committed == page.url) drawContent()
+        },
         factory = { context ->
             WebView(context).apply {
                 // A wrap-content WebView gives the full-height srcdoc frame a zero CSS viewport.
@@ -125,6 +131,10 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 webViewClient = object : WebViewClient() {
+                    override fun onPageCommitVisible(view: WebView, url: String) {
+                        if (url == currentPage?.url) committed = url
+                    }
+
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                         request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
 
