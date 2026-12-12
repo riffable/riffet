@@ -3,17 +3,22 @@
 // times. Usage: node scripts/android-frame-trace.mjs [seconds=10] [package=io.github.riffable.android.benchmark]
 // Replay a local trace without adb: node scripts/android-frame-trace.mjs --replay <file> [package]
 // Compare a debug build only against another debug build; release frames are several times faster.
+// Append --check-tempo for a paired cold start or --check-tempo=INDEX_WRITE,PREFETCH_BUILD for a specific journey.
+import { tempoCheck, tempoReport } from './android-tempo.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const replay = process.argv[2] === '--replay';
-const seconds = replay ? 0 : Number(process.argv[2] ?? 10);
-const app = process.argv[replay ? 4 : 3] ?? 'io.github.riffable.android.benchmark';
+const options = process.argv.slice(2);
+const required = tempoCheck(options);
+const args = options.filter(arg => arg !== '--check-tempo' && !arg.startsWith('--check-tempo='));
+const replay = args[0] === '--replay';
+const seconds = replay ? 0 : Number(args[0] ?? 10);
+const app = args[replay ? 2 : 1] ?? 'io.github.riffable.android.benchmark';
 if (!/^[a-zA-Z0-9_.]+$/.test(app)) throw new Error('Invalid package');
-if (replay && !process.argv[3]) throw new Error('Expected --replay <file> [package]');
-const local = replay ? resolve(process.argv[3]) : record();
+if (replay && !args[1]) throw new Error('Expected --replay <file> [package]');
+const local = replay ? resolve(args[1]) : record();
 if (!existsSync(local)) throw new Error('Trace file not found');
 
 function record() {
@@ -82,17 +87,37 @@ console.log(`trace: ${local}`);
 // are ordinary thread sections. Keep the process identity when a capture spans relaunches.
 const tempo = query(`
 select p.upid as process, round((s.ts-(select start_ts from trace_bounds))/1e6,2) as at_ms,
-       substr(s.name, length('riffet.tempo.')+1) as task,
-       case when s.dur >= 0 then round(s.dur/1e6,2) end as elapsed_ms
+       case s.name
+         when 'riffet.open' then 'SESSION_OPEN.run'
+         when 'riffet.sync.build' then 'SYNC_BUILD.run'
+         when 'riffet.cache.load' then 'CACHE_LOAD.run'
+         when 'riffet.cache.save' then 'CACHE_SAVE.run'
+         when 'client.present' then 'PRESENT.run'
+         when 'riffet.markdown.prepare' then 'MARKDOWN.run'
+         when 'riffet.timeline.layout' then 'TIMELINE_LAYOUT.run'
+         else substr(s.name, length('riffet.tempo.')+1)
+       end as task,
+       case when s.dur >= 0 then s.dur/1e6 end as elapsed_ms
 from slice s
 left join process_track pt on pt.id=s.track_id
 left join thread_track tt on tt.id=s.track_id
 left join thread t using(utid)
 join process p on p.upid=coalesce(pt.upid,t.upid)
-where p.name='${app}' and s.name glob 'riffet.tempo.*'
+where p.name='${app}' and (s.name glob 'riffet.tempo.*' or s.name in
+  ('riffet.open','riffet.sync.build','riffet.cache.load','riffet.cache.save',
+   'client.present','riffet.markdown.prepare','riffet.timeline.layout'))
 order by s.ts;
 `);
-if (tempo.includes('\n')) console.log('Tempo startup tasks (elapsed time includes suspension)\n' + tempo);
+if (tempo.includes('\n')) console.log('Tempo tasks (elapsed time includes suspension)\n' + tempo);
+const report = tempoReport(tempo, required);
+if (report.summary.length) {
+  console.log('Tempo budget report (ms, wait excluded)');
+  console.table(report.summary);
+}
+if (report.problems.length) {
+  console.error('Tempo check failed\n' + report.problems.join('\n'));
+  process.exitCode = 2;
+}
 
 // postAndWait often waits for the *previous* draw. Intersect time intervals in the
 // same process instead of pairing vsync ids. Some devices omit RenderThread names.

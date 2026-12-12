@@ -1,6 +1,8 @@
 package riffet.android
 
 import android.view.MotionEvent
+import androidx.lifecycle.lifecycleScope
+import riffet.ui.app.TempoLoad
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
@@ -86,12 +88,13 @@ class RiffetActivity : RiffetLocalizedActivity() {
     private val shortcuts = AndroidShortcutHost()
     // A finger may already be down when the workbench replaces the starting window.
     // Observe the full stream here, without taking the gesture away from its target.
-    private val touching = mutableStateOf(false)
+    private val load = TempoLoad()
+    private var stopMonitoring: (() -> Unit)? = null
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> touching.value = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching.value = false
+            MotionEvent.ACTION_DOWN -> load.touching.value = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> load.touching.value = false
         }
         return super.dispatchTouchEvent(event)
     }
@@ -176,8 +179,8 @@ class RiffetActivity : RiffetLocalizedActivity() {
                     // RiffetApp owns the workbench theme and its system bars.
                     RiffetApp(
                         installed = installed,
-                        modifier = Modifier.tempoFrames(installed?.tempo, ready, navigation, touching),
-                        touching = touching,
+                        modifier = Modifier.tempoFrames(installed?.tempo, ready, navigation, load),
+                        load = load,
                         connection = RiffetHost.connection,
                         connectionScope = RiffetHost.connectionScope,
                         // A successful pairing lands exactly where a successful restore does:
@@ -300,10 +303,12 @@ class RiffetActivity : RiffetLocalizedActivity() {
         RiffetAndroid.attachActivity(this)
         RiffetDevice.capabilitiesChanged()
         RiffetHost.onForeground()
+        stopMonitoring = monitorTempo(load, lifecycleScope)
     }
 
     override fun onStop() {
-        touching.value = false
+        stopMonitoring?.invoke()
+        stopMonitoring = null
         RiffetAndroid.attachActivity(null)
         RiffetDevice.capabilitiesChanged()
         RiffetHost.onBackground()

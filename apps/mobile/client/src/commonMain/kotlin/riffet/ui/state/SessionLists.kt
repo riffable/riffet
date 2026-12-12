@@ -29,7 +29,6 @@ import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.ServerInfo
 import riffet.contracts.Session
-import riffet.contracts.SessionKind
 import riffet.contracts.SessionState
 import riffet.contracts.TEAM_MEMBERS_FEATURE
 import riffet.contracts.WorkItemSummary
@@ -82,8 +81,7 @@ internal class SessionLists(
     private val core: StateStore,
     private val unauthenticated: StateFlow<Boolean>,
     private val signedOut: () -> Unit,
-    /** The conversations' device copy: prefetch and stored replies go to it. */
-    private val syncPrefetch: () -> SyncPrefetch? = { null },
+    private val prefetcher: SessionPrefetch? = null,
     /** Conversations the server deleted (here or on another device): their page, stream and device copy go. */
     private val onRemoved: (List<String>) -> Unit = {},
     private val onUnlinked: (String) -> Unit,
@@ -839,7 +837,7 @@ internal class SessionLists(
 
     /** [SessionStore.latestReply] for a conversation that is not open: from the device copy. */
     suspend fun storedReply(session: Session): String? {
-        return syncPrefetch()?.storedReply(session, captureTarget(session.id))
+        return prefetcher?.storedReply(session, captureTarget(session.id))
     }
 
     private suspend fun restoreList() {
@@ -912,24 +910,20 @@ internal class SessionLists(
      * Brings the stored transcripts of recently active conversations up to date, one at a time.
      */
     private fun prefetch(sessions: List<Session>) {
-        val sync = syncPrefetch() ?: return
+        val sync = prefetcher ?: return
         if (prefetchJob?.isActive == true) return
         val offline = peers.values.filter { it.status == LinkedServerStatus.OFFLINE }.mapTo(HashSet()) { it.serverId }
         val owners = api.locator.snapshot()
         val sources = peers.toMap()
         prefetchJob = scope.launch {
-            val candidates = withContext(background) {
-                sessions.asSequence().filter { session ->
-                    session.kind == SessionKind.NATIVE && session.archivedAt == null && owners[session.id] !in offline
-                }.sortedByDescending { it.activityStamp() }.take(PREFETCH_SESSIONS).toList()
-            }
+            val candidates = sync.candidates(sessions, owners, offline)
             for (session in candidates) {
                 val owner = owners[session.id]
                 if (session.id == openSessionId() || owner != api.locator.serverOf(session.id)) continue
                 if (owner != null && sources[owner] !== peers[owner]) continue
                 val current = captureTarget(session.id)
                 try {
-                    if (sync.storedActivity(session.id) != session.activityStamp() && current()) sync.prefetch(session, current)
+                    sync.prefetch(session, current)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Throwable) {
@@ -1368,9 +1362,6 @@ private val PROJECTS_PATTERN = Regex("\"projects\"\\s*:\\s*(\\d+)")
 /** The revision an ETag `W/"<revision>"` names; null for any other validator. */
 private fun etagRevision(etag: String): Long? = etag.removePrefix("W/").trim('"').toLongOrNull()
 private const val SESSION_DELETED = "SESSION_DELETED"
-
-/** How many of the most recently active conversations a refresh brings up to date. */
-private const val PREFETCH_SESSIONS = 8
 
 /** Activity streams in many small steps; one report per second keeps up with a reader without a request per step. */
 private const val SEEN_REPORT_DELAY_MS = 1_000L

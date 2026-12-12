@@ -12,6 +12,9 @@ const MIB = 1024 * KIB;
 
 /** Mobile client work retained while consumers are busy. Counts also bound tiny or empty items. */
 export const CLIENT_WORK_BUDGET = {
+  recentSessions: 8,
+  notificationRows: 200,
+  launcherShortcuts: 3,
   fileCacheBytes: 8 * MIB,
   fileCacheEntries: 96,
   /** Per request, in UTF-16 units, matching the terminal service MAX_INPUT_CHARS. */
@@ -184,6 +187,38 @@ export const ANDROID_HIDDEN_LIST_REFRESH_MS = 2_000;
 
 /** Space out workbench tab precomposition while the pager is visible and idle. */
 export const ANDROID_TAB_WARM_INTERVAL_MS = 600;
+
+/** Tempo admission policy. Elapsed run time per task or cooperative slice, excluding queue time. */
+export const ANDROID_TEMPO = {
+  lowMemoryBytes: 4096 * MIB,
+  workers: 2,
+  constrainedWorkers: 1,
+  missedFrames: 2,
+  recoveryMs: 250,
+  constrainedRecoveryMs: 500,
+  scrollQuietMs: 120,
+  /** Cold-path operations and recurring work have different units of completion. */
+  runMs: {
+    RESTORE: 300,
+    THEME_CACHE: 80,
+    THEME_SYNC: 2000,
+    SHORTCUTS: 16,
+    INDEX_REPAIR: 100,
+    PREFETCH_PLAN: 50,
+    PREFETCH_READ: 100,
+    PREFETCH_BUILD: 80,
+    PREFETCH_SAVE: 100,
+    INDEX_WRITE: 150,
+    SHORTCUT_UPDATE: 80,
+    SESSION_OPEN: 1000,
+    SYNC_BUILD: 50,
+    CACHE_LOAD: 100,
+    CACHE_SAVE: 100,
+    PRESENT: 50,
+    MARKDOWN: 50,
+    TIMELINE_LAYOUT: 16,
+  },
+} as const;
 
 /** Limit waiting for a diagram picture before showing the live document already loaded in the row. */
 export const ANDROID_DIAGRAM_PICTURE_TIMEOUT_MS = 4_000;

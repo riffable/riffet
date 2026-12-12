@@ -8,28 +8,33 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import riffet.shared.AppLog
-import riffet.ui.state.traceAsyncBegin
-import riffet.ui.state.traceAsyncEnd
+import riffet.contracts.ANDROID_TEMPO_RUN_MS_INDEX_REPAIR
+import riffet.contracts.ANDROID_TEMPO_RUN_MS_SHORTCUTS
+import riffet.contracts.ANDROID_TEMPO_RUN_MS_THEME_CACHE
+import riffet.contracts.ANDROID_TEMPO_RUN_MS_THEME_SYNC
 
 /**
  * One main-thread task table per installation. The installation owns execution, the current
  * window only supplies frames. Every key can have at most one job, including after failure.
  * A dependency waits for settlement: a missing local theme must still allow a network refresh.
  */
-class Tempo(private val scope: CoroutineScope) {
+class Tempo(private val scope: CoroutineScope, foreground: Boolean = false) {
+    val work = TempoWork(foreground)
+
     enum class Phase { CONTENT, QUIET }
 
     // Registration order is immaterial. Declaration order breaks ties within a phase.
-    enum class Task(val phase: Phase, val after: Task? = null) {
-        THEME_CACHE(Phase.CONTENT),
-        THEME_SYNC(Phase.CONTENT, THEME_CACHE),
-        SHORTCUTS(Phase.CONTENT),
-        INDEX_REPAIR(Phase.QUIET),
+    enum class Task(val phase: Phase, val budgetMs: Int, val after: Task? = null) {
+        THEME_CACHE(Phase.CONTENT, ANDROID_TEMPO_RUN_MS_THEME_CACHE),
+        THEME_SYNC(Phase.CONTENT, ANDROID_TEMPO_RUN_MS_THEME_SYNC, THEME_CACHE),
+        SHORTCUTS(Phase.CONTENT, ANDROID_TEMPO_RUN_MS_SHORTCUTS),
+        INDEX_REPAIR(Phase.QUIET, ANDROID_TEMPO_RUN_MS_INDEX_REPAIR),
     }
 
     private val content = CompletableDeferred<Unit>()
     internal fun contentDrawn() {
         if (content.complete(Unit)) {
+            work.drawn = true
             riffet.ui.state.traced("riffet.tempo.CONTENT") { }
         }
     }
@@ -49,14 +54,12 @@ class Tempo(private val scope: CoroutineScope) {
             try {
                 if (gate != null) {
                     waiting[task] = gate
-                    trace(task, "wait") { gate.await() }
+                    tempoSpan(task.name, "wait", hashCode()) { gate.await() }
                 }
-                trace(task, "run") { run() }
+                tempoSpan(task.name, "run", hashCode(), task.budgetMs) { run() }
             } catch (cancelled: CancellationException) {
-                riffet.ui.state.traced("riffet.tempo.${task.name}.cancel") { }
                 throw cancelled
             } catch (failure: Exception) {
-                riffet.ui.state.traced("riffet.tempo.${task.name}.failure") { }
                 AppLog.log("tempo", "${task.name} failed ${failure::class.simpleName}")
             } finally {
                 waiting.remove(task)
@@ -79,12 +82,5 @@ class Tempo(private val scope: CoroutineScope) {
         if (!content.isCompleted) return
         val task = next(quiet) ?: return
         waiting.remove(task)?.complete(Unit)
-    }
-
-    private suspend inline fun trace(task: Task, part: String, block: () -> Unit) {
-        val name = "riffet.tempo.${task.name}.$part"
-        val cookie = hashCode()
-        traceAsyncBegin(name, cookie)
-        try { block() } finally { traceAsyncEnd(name, cookie) }
     }
 }

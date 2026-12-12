@@ -178,7 +178,7 @@ class SessionStore(
     creationOutbox: NativeSessionCreationOutbox? = null,
     timelineCache: TimelineCache? = null,
     listCache: ListCache? = null,
-    /** Hosts may defer the initial scan. Search and subsequent saves still use this store's cache. */
+    backgroundWork: BackgroundWork = BackgroundWork.Direct,
     deferIndexRepair: ((suspend () -> Unit) -> Unit)? = null,
     /**
      * Whether the server answers, moving its route when it answers elsewhere; the host passes
@@ -228,7 +228,7 @@ class SessionStore(
         core = core,
         unauthenticated = _unauthenticated,
         signedOut = ::signedOut,
-        syncPrefetch = { sync },
+        prefetcher = timelineCache?.let { SessionPrefetch(api, it, core, background, backgroundWork) },
         onRemoved = { removed(it) },
         onUnlinked = { id ->
             closeSelected()
@@ -547,9 +547,14 @@ class SessionStore(
             scope.launch {
                 val repair = suspend { stored.indexMissing() }
                 if (deferIndexRepair == null) indexQuietly(repair) else deferIndexRepair(repair)
-                stored.indexChanges.collectLatest {
+                stored.indexChanges.collectLatest { revision ->
+                    if (revision == 0L) return@collectLatest
                     delay(INDEX_DELAY_MILLIS)
-                    indexQuietly { stored.indexPending() }
+                    indexQuietly {
+                        while (backgroundWork.run(BackgroundWork.Slice.INDEX_WRITE) { stored.indexOne() }) {
+                            // Re-enter admission between documents, outside the index and cache locks.
+                        }
+                    }
                 }
             }
         }

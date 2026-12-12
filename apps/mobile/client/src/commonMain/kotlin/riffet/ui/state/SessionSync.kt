@@ -78,7 +78,6 @@ import riffet.shared.RiffetHttpException
 import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.serverSpeaksSync
 import riffet.shared.sessionBlob
-import riffet.shared.syncChanges
 import riffet.shared.syncStream
 import riffet.shared.syncTimeline
 import riffet.ui.composer.OutboxEntry
@@ -120,13 +119,6 @@ internal class SyncHooks(
     val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
 )
 
-/** What the list's background prefetch asks of the v3 device copy (see [SessionLists]). */
-internal interface SyncPrefetch {
-    suspend fun storedActivity(sessionId: String): String?
-    suspend fun prefetch(session: Session, current: () -> Boolean)
-    suspend fun storedReply(session: Session, current: () -> Boolean): String?
-}
-
 /**
  * Sync protocol v3 for a [SessionStore] (docs/SYNC-V3.md): the open conversation's lane stream, its
  * window of rows, paging, jumps and truncated rows, the device copy, and subagent lanes.
@@ -155,7 +147,7 @@ internal class SessionSync(
     private val cache: TimelineCache?,
     private val window: SyncWindow,
     private val hooks: SyncHooks,
-) : SyncPrefetch {
+) {
     private var main: MainLane? = null
     private var streamJob: Job? = null
     private var connectionJob: Job? = null
@@ -719,65 +711,6 @@ internal class SessionSync(
                 }
             }
         }
-    }
-
-    /* ---- prefetch for the lists ---- */
-
-    override suspend fun storedActivity(sessionId: String): String? = cache?.meta(sessionId)?.activity
-
-    /**
-     * Brings [session]'s stored lane up to date with `GET .../timeline/changes`: the changes after the
-     * stored seq when the server still has them, else its newest rows.
-     */
-    override suspend fun prefetch(session: Session, current: () -> Boolean) {
-        val cache = cache ?: return
-        val epoch = core.value.epoch
-        fun stale() = !current() || core.value.epoch != epoch || session.id == core.value.sessionId
-        if (stale()) return
-        val target = api.forServer(api.serverOf(session.id))
-        val stored = cache.load(session.id)
-        if (stale()) return
-        val cursor = stored?.meta?.let { meta -> meta.lastSeq?.let { SyncCursor(meta.generation, it) } }
-        val changes = target.syncChanges(session.id, MAIN_LANE, cursor, window)
-        if (stale()) return
-        val stamp = session.activityStamp()
-        val snapshot = withContext(background) {
-            val target = RowWindow(window)
-            val delta = changes.mode == SyncMode.DELTA && stored != null && cursor != null && changes.generation == cursor.generation &&
-                (changes.from == null || changes.from == cursor.seq + 1)
-            when {
-                delta && stored != null -> {
-                    target.install(stored.meta.generation, stored.rows, stored.meta.hasBefore, sizes = stored.sizes)
-                    target.drain()
-                    target.apply(changes.rows, changes.deletes.orEmpty())
-                    val (changed, deleted) = target.drain()
-                    TimelineSnapshot(session.id, MAIN_LANE, changes.generation, changes.to ?: changes.headSeq, target.hasBefore, target.list, changed, deleted, activity = stamp, sizes = target.sizes())
-                }
-                changes.mode == SyncMode.SNAPSHOT -> {
-                    target.install(changes.generation, changes.rows, changes.hasBefore ?: true)
-                    TimelineSnapshot(session.id, MAIN_LANE, changes.generation, changes.headSeq, target.hasBefore, target.list, activity = stamp, sizes = target.sizes())
-                }
-                else -> null
-            }
-        } ?: return
-        if (stale()) return
-        cache.save(snapshot)
-    }
-
-    override suspend fun storedReply(session: Session, current: () -> Boolean): String? {
-        val cache = cache ?: return null
-        try {
-            if (cache.meta(session.id)?.activity != session.activityStamp()) prefetch(session, current)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // The stored copy, if any, still says something.
-        }
-        if (!current()) return null
-        val stored = cache.load(session.id) ?: return null
-        return withContext(background) {
-            latestReply(stored.rows.takeLast(REPLY_ROWS).mapNotNull { timelineItem(it, session.id) })
-        }?.takeIf { current() }
     }
 
     /* ---- subagent lanes ---- */
@@ -1429,9 +1362,6 @@ internal val SERVER_TOO_OLD_REASON: String get() = L10n.uiText("sync.serverTooOl
 /** Turns of the outline kept with the device copy: as many as a hello brings. */
 private const val SESSION_DELETED_CODE = "SESSION_DELETED"
 private const val OUTLINE_STORED = 50
-
-/** Rows a notification's reply is looked for in. */
-private const val REPLY_ROWS = 200
 
 private const val PAGE_ATTEMPTS = 3
 private const val PAGE_RETRY_MILLIS = 1_000L

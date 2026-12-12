@@ -7,6 +7,8 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import riffet.ui.theme.LocalWarmupAllowed
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -70,7 +72,8 @@ private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
 @Composable
 internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<TimelineEntry>) {
     val shown = visualWorkActive()
-    LaunchedEffect(state, shown) {
+    val allowed = LocalWarmupAllowed.current
+    LaunchedEffect(state, shown, allowed) {
         if (!shown) return@LaunchedEffect
         snapshotFlow {
             val visible = state.layoutInfo.visibleItemsInfo
@@ -86,6 +89,8 @@ internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<Ti
             val ahead = if (forward) (range.last + 1)..(range.last + count) else (range.first - 1) downTo (range.first - count)
             withContext(Dispatchers.Default) { // compose-pitfalls: allow prefetch runs outside row composition
                 for (index in range + ahead) {
+                    // Visible rows have priority. A newer viewport still cancels this wait.
+                    if (index !in range && !allowed()) snapshotFlow(allowed).first { it }
                     val document = when (val entry = current.getOrNull(index)) {
                         is TimelineEntry.Row -> (entry.row as? TimelineRow.Single)?.document()
                         is TimelineEntry.ProcessChild -> entry.item.processDocument(entry.row.turnActive)
