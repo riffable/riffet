@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
 import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconEyeOff, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
@@ -156,7 +156,8 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
     enabled: Boolean(session && hasMemberSetup),
   });
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsOpen = mobile && infoOpen;
+  const setDetailsOpen = onInfoOpenChange;
   // While session tabs are on (desktop only) the tab bar owns the top row and hosts this header's actions.
   const chrome = useContext(TabChromeContext);
   const tabbed = Boolean(chrome) && !mobile;
