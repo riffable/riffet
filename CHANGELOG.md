@@ -4,8 +4,6 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
-## 0.14.0 - 2026-12-11
-
 ### Workbench
 
 - Claude Code uses the context window declared by your provider or gateway. Assistant and team conversations in Claude Code and Codex now follow the CLI’s automatic compaction settings instead of a fixed 200,000-token threshold.
@@ -39,6 +37,19 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Adapted Riffet for Codex CLI `0.177.3`: projects whose path contains a dot (such as `.worktrees` or `my.app`) no longer exit the companion Codex TUI on startup, Codex sessions on OpenAI accounts keep their selected user-approval preset instead of drifting to `custom`, and brand-new threads no longer log empty-rollout history errors before the first turn is written.
 - Added workbench **Conversation rules** (`Settings › Behavior › Conversation rules`): write instructions once and match them by model pattern (e.g. `*gemini*`), Agent, provider profile, directory, origin, or scope (standard sessions / team members) across Agent CLIs without modifying any CLI's native global configuration files. Matched rules are injected incrementally on the first turn, after rule/model changes, and automatically re-injected after context compaction (including mid-turn `SessionStart(compact)` hooks in Claude Code), and can be toggled per conversation under the composer's Skills & Tools menu or inspected in Session Info.
 - Cursor multi-line messages sent right after a cold resume no longer get stuck in the terminal composer with extra blank lines and time out as "Unable to confirm sending"; manually submitting an older or post-restart unconfirmed Cursor message in the terminal now claims the original bubble immediately without showing a duplicate bubble or "Waiting for previous message"; and any unconfirmed message whose draft remains in the terminal composer now shows "Unsent draft in terminal" with an "Open terminal" button and clear "Check status" feedback.
+
+### Fixes
+
+- On Android, opening several links, notifications or favorite folders in quick succession now keeps your latest choice. Delayed notifications no longer replace newer ones for the same conversation.
+- On Android, if a linked server denies access, other servers keep syncing. A late sync can no longer overwrite newer conversation history or restore a cleared copy.
+- After a server revokes your Android device’s pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
+- Opening a prefilled link on Android preserves the draft and attachments you had on the home screen. Switching servers or unlinking one now discards late session updates and cancels its pending downloads.
+- Fixed stale offline search results and incorrect conversation resume positions after an interrupted cache write. Android now reports a full download queue or terminal input buffer.
+
+## 0.14.0 - 2026-12-11
+
+### Workbench
+
 - Fixed terminal attention prompts and subagent/bash edge cases across Antigravity, Claude Code, and Web: Antigravity no longer misreads the `1.5.25` running subagent/swarm tray below the composer as a missing composer and shows "Waiting for terminal action"; Claude Code now submits `!` bash commands, ignores the `Update installed · Restart to apply` banner above the composer, and closes finished/stopped subagent lanes when their `.meta.json` lacks a terminal flag; single-row transcript overflow and neutral trigram/digram glyphs no longer invalidate the entire TUI screen; and Web terminal-action notices no longer stay stuck on screen after clicking "Open terminal" or under fractional display scaling.
 - Improved TUI status detection and draft safety across Cursor, Grok, and Antigravity: Grok no longer mistakes transcript text for a busy status bar, Antigravity no longer clears an unrelated draft you typed in the terminal during a first-turn stop, and Cursor stops re-parsing the same terminal frame multiple times per poll.
 - Checking which CLI process owns a terminal pane now takes a single process snapshot and one batched working-directory lookup on macOS, cutting send-time inspection stalls under load.
@@ -227,12 +238,6 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On iOS and Android, the top bar's blur now ends at a straight edge instead of fading out, and the Android tab bar no longer has an outline. On iOS, pressed rows and sidebar items use the same rounded shape as the selection, and icon buttons dim when pressed.
 
 ### Fixes
-
-- On Android, opening several links, notifications or favorite folders in quick succession now keeps your latest choice. Delayed notifications no longer replace newer ones for the same conversation.
-- On Android, if a linked server denies access, other servers keep syncing. A late sync can no longer overwrite newer conversation history or restore a cleared copy.
-- After a server revokes your Android device’s pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
-- Opening a prefilled link on Android preserves the draft and attachments you had on the home screen. Switching servers or unlinking one now discards late session updates and cancels its pending downloads.
-- Fixed stale offline search results and incorrect conversation resume positions after an interrupted cache write. Android now reports a full download queue or terminal input buffer.
 
 - Android pairing now reads the QR code of a server that lists several addresses (such as a dev machine with several network interfaces) instead of staying on the scan screen.
 - Feishu reply cards no longer repeat the context window after the model name (such as `· 1M`) when the footer already shows context use like `36.7k/1M`.
