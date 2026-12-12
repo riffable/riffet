@@ -30,6 +30,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Long code blocks open faster on Android. Syntax colors appear as you scroll, and the full code is available to copy immediately.
 - On Windows, set up Riffet in Ubuntu on WSL 2, open it from the Start menu, and paste File Explorer paths when adding projects.
 - On Android, scrolling to a diagram in a long conversation pauses less when the diagram first appears.
+- When you switch underlined tabs, the new underline expands from the center as the previous one contracts. With reduced motion enabled, the change is immediate.
 - Consecutive tool calls such as repeated edits to one file now share a single row while running. Expand it to see each call.
 - File links starting with `sandbox:/` in Codex replies now open in the conversation’s file preview, including in past replies.
 - Claude Code permission cards now show the matching terminal prompt and its choices in order, including the difference between a one-time refusal and blocking future reads.

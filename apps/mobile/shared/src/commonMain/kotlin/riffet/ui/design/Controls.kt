@@ -172,6 +172,7 @@ internal fun SegmentedControl(
                 val focused by source.collectIsFocusedAsState()
                 val shape = RoundedCornerShape(style.controlRadius)
                 Box(Modifier.weight(1f).heightIn(min = metrics.controlHeight)
+                    .then(if (recipe.segments == SegmentPresentation.UNDERLINE) Modifier.tabUnderline(on, s.focus) else Modifier)
                     .selectable(on, enabled = enabled, role = Role.Tab, interactionSource = source, indication = null) { onSelect(index) },
                     contentAlignment = Alignment.Center) {
                     val fill = if (recipe.segments == SegmentPresentation.UNDERLINE) Color.Transparent else if (on) s.primaryAction else s.secondaryAction
@@ -185,8 +186,6 @@ internal fun SegmentedControl(
                             .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, shape) else Modifier)
                             .indication(source, LocalIndication.current)
                             .padding(horizontal = metrics.controlInset / 2, vertical = metrics.controlInset * 2 / 3))
-                    if (recipe.segments == SegmentPresentation.UNDERLINE && on) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .height(metrics.focusWidth).background(s.focus))
                 }
             }
         }

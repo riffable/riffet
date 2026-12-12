@@ -1,6 +1,6 @@
 # 导航
 
-在视图和条目之间移动：`UnderlineTabs`、列表行与卡片网格（`Tile`）。画面在 `/design/components/navigation`，页签在 `apps/web/src/components/ui/controls.tsx:100`。
+在视图和条目之间移动：`UnderlineTabs`、列表行与卡片网格（`Tile`）。画面在 `/design/components/navigation`，页签在 `apps/web/src/components/ui/controls.tsx`。
 
 ## UnderlineTabs
 
@@ -22,6 +22,13 @@
 | 禁用 | 不透明度 50% |
 
 手机上字号升到 `text-base`、横向内边距 12。
+
+### 选中线动效
+
+所有自绘下划线页签（含可滚动页签、工作室文件页签和插件视图）遵循同一规则。选中项变化时，新页签的下划线从中心向两端展开，旧页签的下划线同时向中心收起。各自在原位只改变横向缩放，线高、文字和点击区保持不动。分段控件的滑块、胶囊页签和系统标签栏保留各自的交互。
+
+- 选中值是唯一驱动。初次显示直接到位，悬停、焦点移动和重复选中不触发。快速连续切换从当前进度转向最新值，内容切换无需等动画结束。
+- 使用[标准档](../foundations.md#7-动效)。Web 共用 `.ui-underline-tab`，由 `aria-selected` 驱动伪元素的 `scaleX(0 → 1)`，取 `--duration-base`（200 ms）和 `--ease-standard`。其他端取各端标准过渡。开启减少动态效果时直接显示终态。
 
 ### 键盘与无障碍
 

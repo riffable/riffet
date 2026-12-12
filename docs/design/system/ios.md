@@ -249,7 +249,7 @@ iOS 没有系统的 Snackbar 和提示条，这两个在 `Design/` 里画；空�
 | Web | iOS | 规则 |
 |---|---|---|
 | `Segmented` | `Picker` 加 `.pickerStyle(.segmented)` | 二到三个短选项：一个值（浅色、深色、跟随系统）、一个筛选（当前分支 / 全部），或两个视图（预览 / 源码，[移动端页面](mobile.md) §9.3） |
-| `UnderlineTabs` | `RiffetViewTabs` | 四个以上的视图，或标签放不下（Git 的变更、历史、检查点、工作树）：顶栏下一行可横滚的文字页签，选中是 `fg` 加滑动的指示条，其余 `fg2`，标签永远完整 |
+| `UnderlineTabs` | `RiffetViewTabs` | 四个以上的视图，或标签放不下（Git 的变更、历史、检查点、工作树）：顶栏下一行可横滚的文字页签，选中是 `fg` 加[从中心展开的下划线](components/navigation.md#选中线动效)，其余 `fg2`，标签永远完整 |
 | `Select` | 选择面板；8 个以内、不需要搜索和说明行用 `Picker(.menu)` / `Menu` | 当前值行尾 `accent` 勾 |
 | `Switch` | `Toggle`，`tint` 为 `accent` | |
 | `RadioGroup` | 行尾的勾（`SettingsCheckRow`） | 不画单选圆点 |

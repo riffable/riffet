@@ -11084,10 +11084,6 @@ msgstr "The page sits a step darker than its cards; cards, chips, and sheets hav
 msgid "页面的一级视图，2–5 个"
 msgstr "A page's top-level views, 2–5"
 
-#: src/app/design/components/NavigationChapter.tsx
-msgid "页面的一级视图；高度由所在栏决定。左右方向键、Home、End 切换。"
-msgstr "A page’s top-level views; the height comes from the bar it sits in. Left and right arrows, Home and End switch."
-
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "页面的内容列与内边距"
 msgstr "Page content column and padding"

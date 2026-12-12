@@ -93,9 +93,8 @@ struct ExtensionsCatalog: View {
                                 .foregroundStyle(store.filters.kind == kind ? palette.fg : palette.fg3)
                                 .frame(height: 36)
                                 .overlay(alignment: .bottom) {
-                                    if store.filters.kind == kind {
-                                        RoundedRectangle(cornerRadius: 1).fill(palette.fg).frame(height: 2)
-                                    }
+                                    RoundedRectangle(cornerRadius: 1).fill(palette.fg)
+                                        .modifier(TabUnderline(selected: store.filters.kind == kind))
                                 }
                                 .contentShape(Rectangle())
                             }

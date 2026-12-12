@@ -335,7 +335,7 @@ struct ExtensionsInspector: View {
                 .foregroundStyle(mode == target ? palette.fg : palette.fg3)
                 .padding(.vertical, Space.sm + 2)
                 .overlay(alignment: .bottom) {
-                    if mode == target { Rectangle().fill(palette.accent).frame(height: 2) }
+                    Rectangle().fill(palette.accent).modifier(TabUnderline(selected: mode == target))
                 }
                 .contentShape(Rectangle())
         }

@@ -235,8 +235,8 @@ export function UnderlineTabs<T extends string>({ value, options, onChange, clas
           className={cn(
             'relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 text-sm font-medium text-fg-3 outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus disabled:opacity-50 max-md:px-3 max-md:text-base [&_svg]:size-3.5',
             scrollable && 'shrink-0',
-            'after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-transparent after:transition-colors max-md:after:inset-x-3',
-            value === option.value && 'text-fg after:bg-primary',
+            'ui-underline-tab after:bg-primary max-md:after:inset-x-3',
+            value === option.value && 'text-fg',
           )}
         >
           {option.icon}

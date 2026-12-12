@@ -44,7 +44,7 @@ extension View {
 
 /// The views of one page (Git's changes, history, checkpoints, worktrees): a row of text tabs under the
 /// bar that scrolls sideways, so a label is never cut. The selected tab is in ink with a bar under it
-/// that slides between tabs; the rest in the second text colour. Two or three short options are a
+/// that grows from its centre; the rest in the second text colour. Two or three short options are a
 /// segmented picker instead (ios.md §5).
 struct RiffetViewTabs<Value: Hashable>: View {
     struct Item: Identifiable {
@@ -54,9 +54,7 @@ struct RiffetViewTabs<Value: Hashable>: View {
     }
     let items: [Item]
     @Binding var selection: Value
-    @Namespace private var indicator
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -64,7 +62,7 @@ struct RiffetViewTabs<Value: Hashable>: View {
                 ForEach(items) { item in
                     let selected = item.value == selection
                     Button {
-                        withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { selection = item.value }
+                        selection = item.value
                     } label: {
                         Text(item.title)
                             .riffetFont(.label)
@@ -72,10 +70,9 @@ struct RiffetViewTabs<Value: Hashable>: View {
                             .fixedSize()
                             .frame(minHeight: RiffetMetrics.hitTarget)
                             .overlay(alignment: .bottom) {
-                                if selected {
-                                    Capsule().fill(palette.primary).frame(height: 2)
-                                        .matchedGeometryEffect(id: "tab", in: indicator)
-                                }
+                                Capsule().fill(palette.primary).frame(height: 2)
+                                    .scaleEffect(x: selected ? 1 : 0, y: 1)
+                                    .riffetAnimation(RiffetMotion.release, value: selected)
                             }
                             .contentShape(Rectangle())
                     }
