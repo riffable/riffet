@@ -42,6 +42,7 @@ struct ConversationView: View {
     @State private var approvalVisible = false
     /// The `/` or `@` token being typed; its menu docks above the composer.
     @State private var menu: ComposerMenuToken?
+    @State private var slash = ComposerSlashCatalog()
     /// Since when the phone has had no connection to the server; the title says how long.
     /// The pinned notice's height; the transcript starts below it.
     @State private var noticeHeight: CGFloat = 0
@@ -898,7 +899,8 @@ struct ConversationView: View {
         submittedInteractionRevision += 1
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
-        VStack(spacing: 0) {
+        let slashKey = catalogCacheKey + "|" + workbench.serverOf(session.id) + "|" + session.projectId
+        return VStack(spacing: 0) {
             if let blockage, blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
                 || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
                 ConversationBlockageNotice(workbench: workbench, sessionID: sessionID, blockage: blockage,
@@ -914,12 +916,15 @@ struct ConversationView: View {
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
                              supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
                              supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
-                             menu: $menu, onMenuPicked: { composerFocus += 1 })
+                             menu: $menu, slashKey: slashKey, slash: $slash, onMenuPicked: { composerFocus += 1 })
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },
-                                 focusRequest: composerFocus, menu: $menu) { sendingScroll += 1 }
+                                 focusRequest: composerFocus, menu: $menu, slash: slash.catalog(for: slashKey)) { sendingScroll += 1 }
         }
+        .modifier(ComposerSlashLoader(key: slashKey, draft: draft, token: menu, slash: $slash) {
+            try await workbench.store.slashCatalog(session: session)
+        })
         // The transcript's column (see `TranscriptLayout.columnWidth`).
         .frame(maxWidth: RiffetMetrics.readingWidth)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight.value = $0 }

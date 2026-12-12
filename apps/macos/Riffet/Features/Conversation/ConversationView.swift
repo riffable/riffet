@@ -56,7 +56,10 @@ struct ConversationView: View {
 
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
-    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
+    private var defaultSendSteers: Bool {
+        workbench.store.prefersSteerWhileRunning()
+            && slashSubmission(text: composer.text, catalog: slash, capabilities: catalog?.capabilities) == .message
+    }
     private var feedbackScope: String { "\(workbench.baseURL.absoluteString)|\(session.projectId)|\(session.id)" }
     private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && subagents.isEmpty && nativeNoticeDetail == nil }
 
@@ -102,6 +105,9 @@ struct ConversationView: View {
         .task(id: catalogKey) {
             guard !Task.isCancelled else { return }
             let request = RequestContext { catalogKey }
+            // A provider switch keeps the session id but changes its command policy.
+            let cached = workbench.catalogs.cachedSlashCatalog(for: session)
+            if cached !== slash { slash = cached }
             let loaded = await workbench.catalogs.slashCatalog(for: session)
             guard request.isCurrent, isCurrentSession, loaded !== slash else { return }
             slash = loaded
@@ -714,7 +720,7 @@ struct ConversationView: View {
     /// Schedules the draft as a later turn of this conversation; the draft is cleared once the server has it.
     private func sendLater(_ date: Date) async {
         let composer = composer
-        guard composer.canSend, !composer.schedulingLater else { return }
+        guard composer.canSend, !composer.schedulingLater, composer.submissionRoute(slash, capabilities: catalog?.capabilities) != .reject else { return }
         composer.schedulingLater = true
         defer { composer.schedulingLater = false }
         let submission = composer.submission()
@@ -735,24 +741,19 @@ struct ConversationView: View {
         let submission = composer.submission()
         let text = submission.text
         let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && isStandingMain
+        let destination: SlashSubmission = startsNewTopic ? .conversation : composer.submissionRoute(slash, capabilities: catalog?.capabilities)
+        guard destination != .reject else { return }
         // Before the message lands: once it does, the latest turn is the one being sent.
         TranscriptController.followSent(in: session.id)
-        if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: enqueue, onStored: {
+        let queue = enqueue || (!interrupt && destination != .message)
+        if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: queue, onStored: {
             composer.clear(sent: submission)
             composer.flushDraft()
         }) {
             // The source draft was transferred to the Outbox before the network request.
             // As the fullscreen button leaves it.
             if fullscreen && composer.text.isEmpty && composer.items.isEmpty { withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { fullscreen = false } }
-            guard !startsNewTopic else { return }
-            if let command = text.trimmingCharacters(in: .whitespaces).firstMatch(of: /^\/(\S+)/)?.1 {
-                let name = String(command)
-                let skill = slash?.items.contains { $0.name == name && $0.isSkill } == true
-                // `/compact` is shown in the transcript as a system activity; the terminal has nothing more to say.
-                if !skill, name != "compact", state.backend == "claude" || PluginAgentRegistry.renderer(for: state.backend, plugins: PluginsStore.shared.items)?.commandNeedsTerminal?(name) == true {
-                    openDrawer()
-                }
-            }
+            if destination == .terminal, state.supportsTerminal, isCurrentSession { openDrawer() }
         }
     }
 }

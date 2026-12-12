@@ -46,17 +46,22 @@ const PACKAGES = 'packages/';
 const baselinePath = join(root, 'scripts/layers-baseline.json');
 const BUILTIN_BACKEND_IDS = new Set([...readFileSync(join(root, 'packages/contracts/src/agent-ids.ts'), 'utf8').match(/NATIVE_BACKEND_IDS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map(match => match[1]));
 const BACKEND_ID_COMPARISON = ' -> builtin backend ids';
-/** Equality tests of something that names a backend (`backendId`, `driver.id`, `id`, …) against a built-in id literal. */
+/** Comparisons of a backend identifier (`backendId`, `driver.id`, `id`, …) against a built-in id literal. */
 function backendIdComparisons(file, text) {
-  if (![...BUILTIN_BACKEND_IDS].some(id => text.includes(`'${id}'`) || text.includes(`"${id}"`))) return [];
+  if (![...BUILTIN_BACKEND_IDS].some(id => text.includes(`'${id}'`) || text.includes(`"${id}"`) || text.includes('`' + id + '`'))) return [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const sites = [];
   const literal = node => (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && BUILTIN_BACKEND_IDS.has(node.text);
-  const names = node => /backend/i.test(node.getText(source)) || /(?:^|\.)id$/.test(node.getText(source));
+  const names = node => /backend|agentId/i.test(node.getText(source)) || /(?:^|\.)id$/.test(node.getText(source));
   const visit = node => {
     if (ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind)) {
       const [id, other] = literal(node.right) ? [node.right, node.left] : literal(node.left) ? [node.left, node.right] : [];
       if (id && !literal(other) && names(other)) sites.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} (${node.getText(source).slice(0, 80)})`);
+    }
+    if (file.startsWith(WEB) && ts.isSwitchStatement(node) && names(node.expression)) {
+      for (const clause of node.caseBlock.clauses) {
+        if (ts.isCaseClause(clause) && literal(clause.expression)) sites.push(`${file}:${source.getLineAndCharacterOfPosition(clause.getStart(source)).line + 1} (case ${clause.expression.getText(source)})`);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -170,6 +175,10 @@ for (const file of files) {
     continue;
   }
   if (inServer && fromLayer !== 'drivers') for (const site of backendIdComparisons(file, text)) count(`${from}${BACKEND_ID_COMPARISON}`, site, site);
+  // Command dispatch is driven by the catalog, including for plugins unknown to the client.
+  if (inWeb && /^app\/(?:terminal\/(?:NativeSession|nativeComposerControls|\w*(?:Commands|Queries))|session\/(?:Composer|\w*[Ss]lash\w*|useComposerTrigger))\.tsx?$/.test(file.slice(WEB.length))) {
+    for (const site of backendIdComparisons(file, text)) count(`web/commands${BACKEND_ID_COMPARISON}`, site, site);
+  }
   for (const { fileName: specifier } of ts.preProcessFile(text, true, true).importedFiles) {
     const target = resolveTarget(file, specifier);
     if (!target) continue;

@@ -10,7 +10,7 @@ import { invalidateMuxProbe, preferredTerminalHost, probeMux } from '../terminal
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, savedModelSourceOf, sourceCatalog, sourceUsage } from './shared/model-source.js';
+import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, sourceCatalog, sourceUsage, usageRoute } from './shared/model-source.js';
 import { modelFamily, parseNativeModelSelection } from './shared/model-selection.js';
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
@@ -44,14 +44,18 @@ function withDeadline<T>(work: Promise<T>, ms: number, message: string): Promise
 }
 
 /**
- * One entry per name. A discovered entry replaces a static built-in of the same name, since the
- * provider describes its own command better; among discovered entries the first wins, which is
- * the provider's own precedence order.
+ * One entry per name, in discovery order after the remaining built-ins. A discovered command
+ * can refine its built-in's description without losing its behavior. A skill replaces it outright.
  */
 export function mergeSlashItems(builtins: NativeSlashItem[], discovered: NativeSlashItem[]): NativeSlashItem[] {
   const byName = new Map<string, NativeSlashItem>();
   for (const item of discovered) if (item.name && !byName.has(item.name)) byName.set(item.name, item);
-  const result = builtins.filter(item => !byName.has(item.name));
+  const result: NativeSlashItem[] = [];
+  for (const builtin of builtins) {
+    const item = byName.get(builtin.name);
+    if (!item) result.push(builtin);
+    else if (item.kind === 'command') byName.set(item.name, { ...builtin, ...item });
+  }
   return [...result, ...byName.values()];
 }
 
@@ -342,10 +346,13 @@ export class BackendCatalog {
   }
 
   /** A driver's capabilities, with whether its launches carry the Riffet MCP server. */
-  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig) {
+  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, usageProfile: NativeBackendProfileConfig | null = profile) {
     const capabilities = await driver.capabilities(this.host, profile);
     const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id, capabilities.interactionTransport);
     return { ...capabilities, supportsRecovery: true, supportsTargetedStop: capabilities.supportsTargetedStop ?? true,
+      supportsDiscussion: Boolean(driver.streamDiscussion || driver.gatewayProfile),
+      supportsUsage: Boolean(usageProfile && usageRoute(driver, usageProfile)?.supported),
+      supportsMcpQuery: Boolean(driver.extensions?.sessionMcp || driver.extensions?.loaded),
       supportsStandingMember: capabilities.supportsStandingMember ?? Boolean(driver.traits?.startsNewTopic),
       ...(profileFields ? { profileFields } : {}),
       ...(driver.traits?.riffetTools ? { supportsRiffetTools: true } : {}),
@@ -617,7 +624,8 @@ export class BackendCatalog {
     // A probe starts the CLI, and every picker and settings save reads a catalog; a usable answer
     // from the last 30 seconds stands, while an unavailable one is probed again for its reason.
     const [capabilities, { result: availability }] = await Promise.all([
-      this.driverCapabilities(driver, check),
+      // The CLI check can strip an adapter or use a launch snapshot. Quota follows the saved account.
+      this.driverCapabilities(driver, check, profiles.find(item => item.id === selected.id) ?? null),
       this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
     const hostIssue = await this.terminalHostIssue(driver, capabilities, availability.cliMissing);
@@ -704,11 +712,10 @@ export class BackendCatalog {
     const selectedProfileId = session ? this.sessionProfile(session).id : profileId;
     const profile = selectedProfileId ? profiles.find(item => item.id === selectedProfileId) : profiles.find(item => item.isDefault) ?? profiles[0];
     if (!profile || (profileId && profile.id !== profileId)) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
-    // A saved source that nothing provides shows no quota rather than the CLI login's, even where launches fall back.
-    const source = savedModelSourceOf(profile.config);
-    const cliSourceUsage = Boolean(source && driver.traits?.modelSourceCatalogFromCli);
-    if (source ? !modelSourceProvider(source) || (cliSourceUsage && !driver.usage) : !driver.usage) return undefined;
-    const key = source && !cliSourceUsage
+    const route = usageRoute(driver, profile);
+    if (!route) return undefined;
+    const { source } = route;
+    const key = source
       ? createHash('sha256').update(JSON.stringify([
         'source',
         source,
@@ -726,7 +733,7 @@ export class BackendCatalog {
       if (this.usageReads.size > MAX_MODEL_LISTINGS) this.usageReads.delete(this.usageReads.keys().next().value!);
     }
     const entry = read;
-    entry.request ??= (source && !cliSourceUsage ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
+    entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, project, profile, session))
       .then(value => { entry.value = value; entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0; return value; })
       .catch(error => {
         if (error instanceof AppError && error.statusCode < 500) throw error;
@@ -764,19 +771,34 @@ export class BackendCatalog {
     // source of truth so catalog and dispatch never diverge.
     if (session && driver.traits?.startsNewTopic && this.host.standing?.newTopic?.(session.id, '/new')) {
       items = [
-        { name: 'new', description: 'Start a new topic: the context is cleared, memory stays', kind: 'command' },
+        { name: 'new', description: 'Start a new topic: the context is cleared, memory stays', kind: 'command', result: 'conversation' },
         ...items.filter(item => item.name !== 'new'),
       ];
     }
-    return { items, inlineSkills: capabilities.inlineSkills === true, ...(reason ? { reason } : {}) };
+    return { items, inlineSkills: capabilities.inlineSkills === true, ...(capabilities.slashPolicy ? { slashPolicy: capabilities.slashPolicy } : {}), ...(reason ? { reason } : {}) };
   }
 
-  /** The MCP servers and skills a launch of this backend profile in `project` loads; kept for five minutes. */
-  async loadedExtensions(backendId: string, project: Project, profileId?: string): Promise<LoadedExtensions> {
+  /** Live MCP state belongs to one session only. The five-minute cache below holds launch probes only. */
+  async loadedExtensions(backendId: string, project: Project, profileId?: string, session?: Session): Promise<LoadedExtensions> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
-    const profile = this.validateProfile(backendId, profileId);
-    if (!driver.extensions?.loaded || !driver.traits?.extensionToggles) throw new AppError('EXTENSION_TOGGLES_UNSUPPORTED', 'This agent cannot switch extensions off per conversation', 409);
+    if (session && (backendIdOf(session) !== backendId || session.projectId !== project.id)) {
+      throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different agent or project', 409);
+    }
+    const profile = this.validateProfile(backendId, session ? this.sessionProfile(session).id : profileId);
+    if (profileId && profile.id !== profileId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
+    if (session && driver.extensions?.sessionMcp) {
+      const runtimeMcp = await withDeadline(driver.extensions.sessionMcp(session, project, profile),
+        LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the MCP status took too long').catch(() => undefined);
+      // A profile switch or /new while a plugin is reading invalidates this session's reply.
+      const current = this.host.getSession(session.id);
+      if (current.projectId !== project.id || backendIdOf(current) !== backendId ||
+          current.nativeSessionId !== session.nativeSessionId || this.sessionProfile(current).id !== profile.id) {
+        throw new AppError('MCP_QUERY_UNAVAILABLE', 'The conversation changed during the MCP query', 409);
+      }
+      if (runtimeMcp) return { runtimeMcp, mcp: runtimeMcp.map(({ name, tools }) => ({ name, tools })), skills: [], checkedAt: new Date().toISOString() };
+    }
+    if (!driver.extensions?.loaded) throw new AppError('MCP_QUERY_UNAVAILABLE', 'MCP status is unavailable for this conversation', 409);
     // Hashed with the profile's config, as the slash cache is: an edited profile is a new key, and no secret is kept in one.
     const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project.cwd])).digest('hex');
     const entry = this.loadedListings.get(key) ?? { at: 0 };
@@ -785,7 +807,7 @@ export class BackendCatalog {
     if (this.loadedListings.size > MAX_MODEL_LISTINGS) this.loadedListings.delete(this.loadedListings.keys().next().value!);
     if (entry.value && Date.now() - entry.at < LOADED_EXTENSIONS_FRESH_MS) return entry.value;
     entry.request ??= withDeadline(driver.extensions.loaded(this.host, project, profile), LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the loaded extensions took too long')
-      .then(value => { const result = { ...value, checkedAt: new Date().toISOString() }; entry.value = result; entry.at = Date.now(); return result; })
+      .then(({ mcp, skills }) => { const result = { mcp, skills, checkedAt: new Date().toISOString() }; entry.value = result; entry.at = Date.now(); return result; })
       .finally(() => { entry.request = undefined; });
     try { return await entry.request; }
     catch (error) {

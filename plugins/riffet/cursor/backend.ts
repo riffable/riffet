@@ -51,26 +51,26 @@ const CURSOR_PERMISSIONS = [
   { id: 'auto-review', label: 'Auto review' },
   { id: 'unrestricted', label: 'Run everything' },
 ];
-/** The CLI's own slash commands. Everything typed after `/` is forwarded verbatim, listed or not. */
-const CURSOR_COMMANDS = [
+/** Forward to the CLI. Commands that change a setting without a pane response stay in the conversation. */
+const CURSOR_COMMANDS: AgentCapabilities['slashCommands'] = [
   { name: 'model', description: '选择模型', hint: '[filter]' },
-  { name: 'max-mode', description: '切换 Max 模式' },
-  { name: 'fast', description: '切换 Fast 模式' },
-  { name: 'plan', description: '规划模式：先出方案', hint: '[prompt]' },
-  { name: 'ask', description: '切换只读问答模式' },
-  { name: 'goal', description: '设定一个持续推进的目标', hint: '[objective]' },
+  { name: 'max-mode', description: '切换 Max 模式', result: 'conversation' },
+  { name: 'fast', description: '切换 Fast 模式', result: 'conversation' },
+  { name: 'plan', description: '规划模式：先出方案', hint: '[prompt]', result: 'conversation' },
+  { name: 'ask', description: '切换只读问答模式', result: 'conversation' },
+  { name: 'goal', description: '设定一个持续推进的目标', hint: '[objective]', result: 'conversation' },
   { name: 'summarize', description: '压缩对话以释放上下文' },
   { name: 'new', description: '开始新的会话' },
-  { name: 'clear', description: '开始新的会话' },
+  { name: 'clear', description: '开始新的会话', result: 'conversation' },
   { name: 'resume', description: '打开最近会话并恢复' },
-  { name: 'fork', description: '把当前会话分叉为新会话' },
+  { name: 'fork', description: '把当前会话分叉为新会话', result: 'conversation' },
   { name: 'rewind', description: '回退到之前的某条消息' },
-  { name: 'rename', description: '重命名当前会话', hint: '<name>' },
+  { name: 'rename', description: '重命名当前会话', hint: '<name>', result: 'conversation' },
   { name: 'changes', description: '查看本次对话、暂存与已提交的变更' },
   { name: 'commit', description: '让 Agent 暂存并提交变更' },
   { name: 'jobs', description: '查看正在运行的任务' },
-  { name: 'run-everything', description: '切换 Run Everything' },
-  { name: 'auto-review', description: '切换 Auto-review' },
+  { name: 'run-everything', description: '切换 Run Everything', result: 'conversation' },
+  { name: 'auto-review', description: '切换 Auto-review', result: 'conversation' },
   { name: 'sandbox', description: '沙箱设置' },
   { name: 'add-dir', description: '添加目录到当前工作区', hint: '[path]' },
   { name: 'skills', description: '打开 Skills 菜单' },
@@ -80,7 +80,7 @@ const CURSOR_COMMANDS = [
   { name: 'plugin', description: '管理插件' },
   { name: 'usage', description: '查看套餐与用量' },
   { name: 'config', description: '交互式修改 CLI 设置' },
-  { name: 'debug', description: '切换调试模式', hint: '[prompt]' },
+  { name: 'debug', description: '切换调试模式', hint: '[prompt]', result: 'conversation' },
   { name: 'shell', description: '进入 Shell 模式', hint: '[command]' },
   { name: 'about', description: '版本、系统与账号信息' },
   { name: 'help', description: '帮助', hint: '[command]' },
@@ -585,6 +585,7 @@ export class CursorBackend implements AgentBackend {
       // Start without a positional prompt so a login or trust screen can hold the first message.
       // Only the ready composer may take the message after the dispatch fence.
       supportsInitialPromptArgs: false,
+      slashPolicy: { unknown: 'forward', result: 'terminal' },
       slashCommands: CURSOR_COMMANDS,
       compactCommand: 'summarize',
     };

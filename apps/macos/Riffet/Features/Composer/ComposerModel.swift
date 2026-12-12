@@ -199,6 +199,13 @@ final class ComposerModel {
         return Submission(text: text, attachments: uploaded, itemIds: ids, textRevision: textRevision)
     }
 
+    /// Check the current draft before transferring it to an outbox or starting a conversation.
+    func submissionRoute(_ catalog: NativeSlashCatalog?, capabilities: NativeBackendCapabilities? = nil) -> SlashSubmission {
+        let route = slashSubmission(text: text, catalog: catalog, capabilities: capabilities)
+        if route == .reject { notice = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "") }
+        return route
+    }
+
     /// Clears what [submission] sent; whatever was typed or attached while it was in flight stays.
     func clear(sent submission: Submission) {
         if textRevision == submission.textRevision && text == submission.text { text = "" }

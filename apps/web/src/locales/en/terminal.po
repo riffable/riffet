@@ -37,6 +37,10 @@ msgstr "{backendLabel} is waiting for input."
 msgid "{backendLabel} 终端"
 msgstr "{backendLabel} terminal"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "{count} 个工具"
+msgstr "Tools · {count}"
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "{height} 像素"
 msgstr "{height} pixels"
@@ -61,6 +65,10 @@ msgstr "Applies when the Agent restarts after it goes idle"
 msgid "Agent 设置"
 msgstr "Agent settings"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "MCP 服务"
+msgstr "MCP servers"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "上"
 msgstr "Up"
@@ -84,6 +92,10 @@ msgstr "Still can't confirm whether the previous message ran"
 #: src/app/terminal/TerminalDock.tsx
 msgid "上下分屏"
 msgstr "Split top and bottom"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "上下文用量"
+msgstr "Context usage"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "下"
@@ -119,6 +131,7 @@ msgid "中断进程 (SIGINT)"
 msgstr "Interrupt process (SIGINT)"
 
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/useConversationCommands.ts
 msgid "交接会话…"
 msgstr "Hand off conversation…"
 
@@ -143,9 +156,21 @@ msgstr "This also stops background tasks and subagents"
 msgid "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能接着发送它自己排队的消息。"
 msgstr "Sends Ctrl+C to the terminal. The agent CLI stops the current task and may go on to send messages it queued itself."
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话信息"
+msgstr "Session info"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "会话已归档"
 msgstr "Session archived"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话或目标已变更，请重新编辑"
+msgstr "The session or goal changed. Reopen the editor to try again."
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话技能"
+msgstr "Session skills"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "会话状态已变化，操作未执行"
@@ -154,6 +179,14 @@ msgstr "The conversation changed before this action could run"
 #: src/app/terminal/nativeSessionViews.tsx
 msgid "会话视图"
 msgstr "Session views"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "保存"
+msgstr "Save"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "保存检查点"
+msgstr "Save checkpoint"
 
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
@@ -164,9 +197,17 @@ msgstr "Stopping"
 msgid "停止任务"
 msgstr "Stop task"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
+msgstr "Exit Plan mode with /plan off, then run /{name} resume to start."
+
 #: src/app/terminal/TerminalDock.tsx
 msgid "关闭{label}"
 msgstr "Close {label}"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "关闭快速模式"
+msgstr "Turn off Fast mode"
 
 #: src/app/terminal/TerminalSearchBar.tsx
 msgctxt "terminal-search"
@@ -194,6 +235,10 @@ msgstr "Share session…"
 msgid "切换对话视图"
 msgstr "Switch to chat view"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "切换模型"
+msgstr "Switch model"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "切换终端视图"
 msgstr "Switch to terminal view"
@@ -211,6 +256,10 @@ msgstr "Add to queue"
 msgid "区分大小写"
 msgstr "Match case"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "压缩上下文"
+msgstr "Compact context"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "发送完成后生效"
 msgstr "Applies after sending"
@@ -223,9 +272,17 @@ msgstr "Send to {backendLabel}"
 msgid "取消切换"
 msgstr "Cancel switch"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "另开会话"
+msgstr "Fork conversation"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "只读"
 msgstr "Read-only"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "可用命令"
+msgstr "Available commands"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "可输入"
@@ -247,6 +304,19 @@ msgstr "Applies after background tasks"
 msgid "启动中"
 msgstr "Starting"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "启动配置"
+msgstr "Launch configuration"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "启用快速模式，用量更高"
+msgstr "Turn on Fast mode (higher usage)"
+
+#: src/app/terminal/ConversationQueries.tsx
+#: src/app/terminal/useConversationCommands.ts
+msgid "命令目录未完整加载"
+msgstr "Some commands could not be loaded"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
 msgstr "Back to live"
@@ -262,6 +332,10 @@ msgstr "Rewind"
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "回退代码到本轮开始前？"
 msgstr "Revert code to before this turn?"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "在侧边讨论"
+msgstr "Ask in a side chat"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "在此继续"
@@ -279,6 +353,10 @@ msgstr "Find in terminal"
 #: src/app/terminal/BlockageNotice.tsx
 msgid "处理终端未发送内容后生效"
 msgstr "Clear terminal draft to apply"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "复制 {copy}"
+msgstr "Copy {copy}"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "存为自动化…"
@@ -304,6 +382,14 @@ msgstr "Export as PDF…"
 msgid "导出终端布局诊断"
 msgstr "Export terminal layout diagnostics"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "尚未设置目标"
+msgstr "No goal set"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "工作模式尚未生效，输入已保留"
+msgstr "The new mode isn't active yet. Your draft is saved."
+
 #: src/app/terminal/TerminalView.tsx
 msgid "左"
 msgstr "Left"
@@ -311,6 +397,14 @@ msgstr "Left"
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "已交接给 {successorAgentLabel}，在新会话中继续。"
 msgstr "Handed off to {successorAgentLabel}; continue in the new session."
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "已保存检查点"
+msgstr "Checkpoint saved"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "已停用"
+msgstr "Disabled"
 
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "已删除的会话"
@@ -325,6 +419,11 @@ msgstr "Rewound {0, plural, one {# file} other {# files}}"
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
 msgstr "Downgraded from {fallbackOriginalLabel} to {fallbackActualLabel}"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "已进入计划模式"
+msgstr "Plan mode on"
+
+#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "已连接"
 msgstr "Connected"
@@ -332,6 +431,10 @@ msgstr "Connected"
 #: src/app/terminal/TerminalView.tsx
 msgid "已退出"
 msgstr "Exited"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "已退出计划模式"
+msgstr "Plan mode off"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "并排分屏"
@@ -353,13 +456,33 @@ msgstr "The current task isn't accepting follow-ups"
 msgid "当前任务暂不接受补充，输入已保留"
 msgstr "The current task isn't accepting follow-ups. Your input was kept."
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "当前会话"
+msgstr "Current session"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前会话无法使用 /{name}"
+msgstr "/{name} is unavailable in this conversation"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "当前会话没有可用技能"
+msgstr "No skills available for this session"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "当前已切换为 {fallbackActualLabel}"
 msgstr "Switched to {fallbackActualLabel}"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前提供商没有这个模型"
+msgstr "This provider doesn't offer that model"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
 msgstr "Ready to resume"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "待连接"
+msgstr "Pending"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "恢复"
@@ -387,6 +510,7 @@ msgstr "Open"
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/useConversationCommands.ts
 msgid "打开终端"
 msgstr "Open terminal"
 
@@ -397,6 +521,10 @@ msgstr "Take over"
 #: src/app/terminal/NativeSession.tsx
 msgid "提供商设置"
 msgstr "Provider settings"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "搜索"
+msgstr "Search"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "收起"
@@ -472,9 +600,17 @@ msgstr "Couldn't resize the terminal"
 msgid "无法重新发送消息"
 msgstr "Could not resend message"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "暂无上下文用量"
+msgstr "No context usage reported yet"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "暂时无法继续，可查看终端或强制结束"
 msgstr "Cannot continue yet; check terminal or force stop"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "暂时无法读取当前会话的 MCP 状态"
+msgstr "MCP status is temporarily unavailable for this session"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "更多操作"
@@ -493,6 +629,10 @@ msgstr "There is no checkpoint from before this turn, so the code cannot be reve
 msgid "本轮结束后生效"
 msgstr "Takes effect after this turn"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "权限模式"
+msgstr "Permission mode"
+
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "来源会话"
 msgstr "Source conversation"
@@ -505,6 +645,14 @@ msgstr "Find"
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "查找内容"
 msgstr "Search term"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "查看变更"
+msgstr "View changes"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "查看或设置目标"
+msgstr "View or set a goal"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "检查状态"
@@ -550,6 +698,18 @@ msgstr "Requesting control"
 msgid "正在重新连接"
 msgstr "Reconnecting"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有 MCP 服务"
+msgstr "No MCP servers"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有匹配项"
+msgstr "No matches"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "没有可用命令"
+msgstr "No commands available"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "没有可用模型"
 msgstr "No models available"
@@ -562,9 +722,25 @@ msgstr "No running terminals"
 msgid "消息暂时无法发送"
 msgstr "The message can’t be sent yet"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "状态未知"
+msgstr "Status unknown"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "用法：/fast [on|off]"
+msgstr "Use /fast [on|off]"
+
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "由 {parentAgentLabel} 交接自"
 msgstr "Handed off from {parentAgentLabel}"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "目标不能与子命令同名"
+msgstr "Choose a goal other than a subcommand name"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "目标最多 {maxLength} 个字符"
+msgstr "Goals can be up to {maxLength} characters"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "空格"
@@ -668,6 +844,10 @@ msgstr "Continue sending {count} messages"
 msgid "继续对话"
 msgstr "Continue conversation"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "编辑目标"
+msgstr "Edit goal"
+
 #: src/app/terminal/TerminalView.tsx
 msgid "获取控制权"
 msgstr "Take control"
@@ -676,9 +856,21 @@ msgstr "Take control"
 msgid "补充当前任务…"
 msgstr "Add to current task…"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "请先切换到计划模式，再单独发送命令"
+msgstr "Switch to Plan mode before sending a separate command"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请先移除附件和引用"
+msgstr "Remove attachments and references first"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "请在会话所属服务器的 Web 设置中继续。"
 msgstr "Continue in the Web settings for this conversation’s server."
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请在权限菜单中选择工作模式"
+msgstr "Choose a work mode in the permissions menu"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "请在运行 Agent 的电脑上继续。"
@@ -700,6 +892,10 @@ msgstr "Adjust subagent width"
 msgid "调整终端高度"
 msgstr "Adjust terminal height"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "账号额度"
+msgstr "Account quota"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "输入下一条消息…"
 msgstr "Enter your next message…"
@@ -718,6 +914,10 @@ msgstr "Running"
 msgid "运行中的任务会中断，对话记录保留"
 msgstr "Running tasks will be interrupted. Conversation history will be kept."
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "运行原生命令 {command}"
+msgstr "Run native {command}"
+
 #. placeholder {0}: runOwnerMember?.name
 #: src/app/terminal/nativeSessionLineage.tsx
 msgid "返回 {0}"
@@ -731,6 +931,22 @@ msgstr "Back to chat"
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "还原"
 msgstr "Revert"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "还没有可供讨论的回答"
+msgstr "No answer to discuss yet"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "这条命令不接受参数"
+msgstr "This command takes no arguments"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "这条命令不能定时发送"
+msgstr "This command can't be scheduled"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "进入计划模式"
+msgstr "Enter Plan mode"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 #: src/app/terminal/TerminalView.tsx
@@ -746,6 +962,10 @@ msgstr "Connection conflict"
 #: src/app/terminal/nativeSessionNotices.ts
 msgid "连接已断开"
 msgstr "Disconnected"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "连接异常"
+msgstr "Connection issue"
 
 #: src/app/terminal/TerminalDock.tsx
 msgid "退出分屏"
@@ -788,6 +1008,10 @@ msgstr "Restart and apply"
 msgid "重启并应用？"
 msgstr "Restart and apply?"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "重命名会话"
+msgstr "Rename session"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "重新打开"
 msgstr "Reopen"
@@ -800,6 +1024,10 @@ msgstr "Reopen {backendLabel} to continue the native session."
 #: src/app/terminal/TerminalView.tsx
 msgid "重新连接"
 msgstr "Reconnect"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "重试"
+msgstr "Retry"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "重试连接"

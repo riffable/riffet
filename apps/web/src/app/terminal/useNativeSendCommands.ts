@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { Attachment, NativeBackendId } from '@contracts';
+import type { Attachment, NativeBackendCapabilities, NativeSlashCatalog } from '@contracts';
 import { api, restoreContext, type PromptContextReference } from '@/lib/api';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { errorMessage } from '@/lib/utils';
-import type { SlashCommand } from '../session/model';
+import { nativeSlashRoutes } from '../session/slashRouting';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { useSessionSync } from '../session/useSessionSync';
 import { isSteerRun, runFailed } from '../../../../../packages/timeline/src/standing';
@@ -12,37 +12,18 @@ import { isSteerRun, runFailed } from '../../../../../packages/timeline/src/stan
 type NativeSync = ReturnType<typeof useSessionSync>;
 
 /**
- * Commands that change a setting or the session itself and print nothing worth reading; every other
- * command answers inside the CLI's pane, which is where its result has to be seen.
- *
- * `commit` is deliberately absent: the CLI answers it entirely inside its own TUI, and the command
- * output it prints *is* the result. Listing it here meant sending it produced no visible reaction at all.
- */
-const quietCommands = new Set(['compact', 'summarize', 'max-mode', 'fast', 'plan', 'ask', 'goal', 'clear', 'fork', 'rename', 'run-everything', 'auto-review', 'debug', 'vim', 'show-thinking', 'line-numbers', 'status-indicators']);
-
-/**
- * Whether the CLI's answer to a slash command only exists in its own pane. `compact` and
- * `summarize` are quiet: their progress and result arrive as a system activity (context
- * compaction) in the transcript.
- */
-export function commandNeedsTerminal(command: string): boolean {
-  return !quietCommands.has(command) && !/^(claude|gpt|gemini|grok|composer|kimi|glm|codex|muse|auto)/.test(command);
-}
-
-/**
  * What the composer and the transcript send through: a message or a steer, a compaction, stopping
  * the turn, answering an interaction, and sending a failed message again. Each takes the view to the
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError }: {
+export function useNativeSendCommands({ sessionId, native, submitIntent, steerUnavailable, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError }: {
+  sessionId: string;
   native: NativeSync;
   submitIntent: string;
   steerUnavailable: boolean;
-  slashCommands: SlashCommand[];
-  backendId: NativeBackendId;
-  paneAnswers: boolean;
-  compactCommand: string | undefined;
+  slashCatalog?: NativeSlashCatalog;
+  capabilities?: NativeBackendCapabilities;
   assistantMain: boolean;
   transcriptScrollRef: RefObject<TranscriptScrollHandle | null>;
   /** A command the CLI answers in its own pane opens the terminal. */
@@ -55,8 +36,9 @@ export function useNativeSendCommands({ native, submitIntent, steerUnavailable, 
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
-  const latest = useRef({ native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain });
-  latest.current = { native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain };
+  const provider = useMemo(() => nativeSlashRoutes(slashCatalog, capabilities), [slashCatalog, capabilities]);
+  const latest = useRef({ sessionId, native, submitIntent, steerUnavailable, provider, assistantMain });
+  latest.current = { sessionId, native, submitIntent, steerUnavailable, provider, assistantMain };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -64,20 +46,17 @@ export function useNativeSendCommands({ native, submitIntent, steerUnavailable, 
     return latest.current.native.respondInteraction(...args);
   }, []);
   const submit = useCallback(async (text: string, attachments: Attachment[], context: PromptContextReference[], onStored?: () => boolean) => {
-    const { native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, assistantMain } = latest.current;
-    if (steerUnavailable) { onError(t`当前任务暂不接受补充，输入已保留`); return false; }
+    const { sessionId, native, submitIntent, steerUnavailable, provider, assistantMain } = latest.current;
+    const destination = provider.result(text);
+    // CLI commands have no steer semantics. Skills and ordinary text retain the user's send preference.
+    const steer = !destination && submitIntent === 'steer';
+    if (steer && steerUnavailable) { onError(t`当前任务暂不接受补充，输入已保留`); return false; }
     // Before the message lands: once it does, the latest turn is the one being sent.
     transcriptScrollRef.current?.followSent();
-    const ok = await (submitIntent === 'steer'
+    const ok = await (steer
       ? native.steer(text, attachments, context, onStored)
       : native.send(text, attachments, context, onStored, assistantMain ? workbenchAppearanceConnection : undefined));
-    const trimmed = text.trim();
-    if (!ok || (assistantMain && trimmed === '/new')) return ok;
-    const command = /^\/(\S+)/.exec(trimmed)?.[1];
-    // A skill runs as an ordinary turn whose answer lands in the transcript, not the CLI's pane.
-    const skill = slashCommands.some((item) => item.name === command && item.kind === 'skill');
-    // Claude's /compact appears in the transcript. Its other CLI commands answer in the terminal.
-    if (command && !skill && (backendId === 'claude' && command !== 'compact' || paneAnswers && commandNeedsTerminal(command))) setDrawer(true);
+    if (ok && destination === 'terminal' && recipientAlive.current && latest.current.sessionId === sessionId) setDrawer(true);
     return ok;
   }, []);
   const retryableFailedRunId = useMemo(() => {
@@ -106,10 +85,10 @@ export function useNativeSendCommands({ native, submitIntent, steerUnavailable, 
     }
   }, [serverOffline, sendDisabledReason, submit, onError, t]);
   const compactContext = useCallback(async () => {
-    const { native, compactCommand, assistantMain } = latest.current;
+    const { native, provider: { compact: compactCommand }, assistantMain } = latest.current;
     if (!compactCommand) return false;
     transcriptScrollRef.current?.followSent();
     return native.send(`/${compactCommand}`, [], [], undefined, assistantMain ? workbenchAppearanceConnection : undefined);
   }, []);
-  return { stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext };
+  return { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext };
 }

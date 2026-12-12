@@ -155,6 +155,7 @@ export class DshBackendAdapter implements NativeBackendDriver {
       profileFields: { executablePlaceholder: 'dsh', configDir: true, sourceDir: 'source' },
       supportsPrewarm: false,
       supportsSessionReferences: true,
+      slashPolicy: { unknown: 'reject', result: 'conversation' },
       slashCommands: [],
       inlineSkills: true,
     };

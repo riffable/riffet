@@ -680,7 +680,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
   get steerTarget(): (NativeTurnTarget & { ownerRunId?: string }) | undefined { return this.dispatch.steerTarget; }
   ownedForegroundTurn(): (NativeTurnTarget & { ownerRunId: string }) | undefined { return this.dispatch.ownedForegroundTurn(); }
   steer(input: Parameters<CodexDispatch['steer']>[0]): Promise<void> { return this.dispatch.steer(input); }
-  send(input: SendInput): Promise<{ turnId: string }> { return this.dispatch.send(input); }
+  send(input: SendInput): ReturnType<CodexDispatch['send']> { return this.dispatch.send(input); }
   interrupt(targetTurnId?: string, targetThreadId?: string, beforeWrite?: () => void, onAccepted?: (target: NativeTurnTarget) => void): Promise<void> {
     return this.dispatch.interrupt(targetTurnId, targetThreadId, beforeWrite, onAccepted);
   }

@@ -263,7 +263,7 @@ class FakeAppServer implements CodexAppServerClient {
         if (method === 'thread/settings/update' && this.state.nativeSettingsProtocol) {
           if (!this.state.ignoreNativeSettings) {
             const current = this.state.threadSettings ?? {};
-            this.state.threadSettings = { ...current, ...Object.fromEntries(['model', 'cwd', 'approvalPolicy', 'approvalsReviewer', 'serviceTier'].filter(key => args && key in args).map(key => [key, args![key]])),
+            this.state.threadSettings = { ...current, ...Object.fromEntries(['model', 'cwd', 'approvalPolicy', 'approvalsReviewer', 'serviceTier', 'collaborationMode'].filter(key => args && key in args).map(key => [key, args![key]])),
               ...(args?.sandboxPolicy ? { sandbox: args.sandboxPolicy, activePermissionProfile: null } : {}),
               ...(args?.effort ? { reasoningEffort: args.effort } : {}),
             };
@@ -424,7 +424,7 @@ function makeHarness(harnessOptions: { threadId?: string; configDir?: string; te
       config: { model, mode, approval },
       commitDispatchFence: (binding?: NativeDispatchBinding) => { dispatchFences.push({ baselineSequence: binding?.baselineSequence }); return {}; },
     } as unknown as NativeBackendSendRequest;
-    await adapter.send(host, request);
+    return await adapter.send(host, request);
   };
   const registerEndpoint = (address: string) => {
     let state = endpointStates.get(address);
@@ -3517,18 +3517,29 @@ describe('Codex skills', () => {
     } finally { await h.adapter.close(h.host); }
   });
 
-  it('lists enabled skills once per name with their short description', async () => {
+  it('lists enabled skills once and reserves protocol names before exposing managed goals', async () => {
     const h = makeHarness();
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
-    h.transport!.setSkills(skills);
+    h.transport!.setSkills([...skills, { name: 'goal', path: '/skills/goal/SKILL.md', enabled: true }]);
     const transport = h.transport!;
     const adapter = h.adapter as unknown as { withTransport: (project: unknown, profile: unknown, session: unknown, read: (client: unknown) => Promise<unknown>) => Promise<unknown> };
     adapter.withTransport = async (_project: unknown, _profile: unknown, _session: unknown, read: (client: unknown) => Promise<unknown>) => await read(transport);
 
-    expect(await h.adapter.slashItems!(h.host, h.project, h.profile)).toEqual([
+    const enabled = [
       { name: 'dataviz', kind: 'skill', path: '/skills/dataviz/SKILL.md', description: 'Charts' },
       { name: 'arc:dev', kind: 'skill', path: '/plugins/arc/dev/SKILL.md', description: 'Arc dev' },
-    ]);
+    ];
+    try {
+      const list = () => h.adapter.slashItems!(h.host, h.project, h.profile);
+      expect(await list()).toEqual(enabled);
+      const request = transport.request.bind(transport);
+      vi.spyOn(transport, 'request').mockImplementation(async (method, params) =>
+        method === 'experimentalFeature/list' ? { data: [{ name: 'goals', enabled: true }] } : request(method, params));
+      expect(await list()).toEqual([
+        expect.objectContaining({ name: 'goal', kind: 'command', goal: { maxLength: 4000 } }),
+        ...enabled,
+      ]);
+    } finally { await h.adapter.close(h.host); }
   });
 
   it('keeps unknown inline endpoint prose usable during catalog failures while refusing known skill invocations', async () => {
@@ -3565,6 +3576,83 @@ describe('Codex native commands', () => {
       .filter(({ method }) => ['thread/compact/start', 'review/start', 'turn/start', 'turn/steer'].includes(method));
     return { h, transport, receipts, startTurn, compaction, writes };
   }
+
+  it('settles /goal on the RPC, leaves its autonomous turn unclaimed and ignores a stale goal read', async () => {
+    const { h, transport, receipts, startTurn, writes } = await start();
+    const request = transport.request.bind(transport);
+    const threadId = 'native-thread';
+    const active = { threadId, objective: 'Continue testing', status: 'active' };
+    const paused = { ...active, status: 'paused' };
+    const rpc = vi.spyOn(transport, 'request').mockImplementation(async (method, params) => {
+      if (method === 'thread/goal/set') {
+        if ((params as Record<string, unknown>).status === 'paused') return { goal: paused };
+        startTurn('automatic');
+        return { goal: active };
+      }
+      if (method === 'thread/goal/get') {
+        transport.emitNativeNotification('thread/goal/cleared', { threadId });
+        return { goal: paused };
+      }
+      if (method === 'thread/goal/clear') return { cleared: true };
+      return request(method, params);
+    });
+    try {
+      await expect(h.send('activate', undefined, undefined, '/goal Continue testing')).resolves.toEqual({ settled: true });
+      expect(h.session.goal).toMatchObject({ objective: active.objective, status: 'active' });
+      expect(h.adapter.status(h.host, h.session).activeTurn?.ownerRunId).toBeUndefined();
+      await expect(h.send('pause', undefined, undefined, '/goal pause')).resolves.toEqual({ settled: true });
+      expect(h.session.goal?.status).toBe('paused');
+      await expect(h.send('read', undefined, undefined, '/goal')).resolves.toEqual({ settled: true });
+      expect(h.session.goal).toBeUndefined();
+      await expect(h.send('clear', undefined, undefined, '/goal clear')).resolves.toEqual({ settled: true });
+      expect(rpc.mock.calls.filter(([method]) => method.startsWith('thread/goal/'))).toEqual([
+        ['thread/goal/set', { threadId, status: 'active', objective: active.objective }],
+        ['thread/goal/set', { threadId, status: 'paused' }],
+        ['thread/goal/get', { threadId }],
+        ['thread/goal/clear', { threadId }],
+      ]);
+      expect(h.dispatchFences).toHaveLength(4);
+      expect(writes()).toHaveLength(0);
+      expect(receipts()).toHaveLength(0);
+    } finally { await h.adapter.close(h.host); }
+  });
+
+  it('does not activate an autonomous goal after a concurrent switch out of Plan', async () => {
+    const { h, transport } = await start();
+    const request = transport.request.bind(transport);
+    const rpc = vi.spyOn(transport, 'request').mockImplementation(async (method, params) => {
+      const result = await request(method, params);
+      if (method === 'thread/settings/update') {
+        const { sandboxPolicy, ...settings } = params as Record<string, unknown>;
+        transport.emitNativeNotification('thread/settings/updated', { threadId: 'native-thread',
+          threadSettings: { ...settings, sandboxPolicy, collaborationMode: { mode: 'default' } } });
+      }
+      return result;
+    });
+    try {
+      await expect(h.send('plan-goal', undefined, undefined, '/goal run tests', 'plan')).rejects.toMatchObject({ code: 'NATIVE_COMMAND_CONFIG_UNVERIFIED' });
+      expect(transport.lastParams('thread/settings/update')?.collaborationMode).toMatchObject({ mode: 'plan' });
+      expect(rpc.mock.calls.some(([method]) => method === 'thread/goal/set')).toBe(false);
+      expect(h.dispatchFences).toHaveLength(0);
+    } finally { await h.adapter.close(h.host); }
+  });
+
+  it('surfaces a disabled goal feature as a command rejection without falling back to a message', async () => {
+    const { h, transport, writes } = await start();
+    const disabled = Object.assign(new Error('goals feature is disabled'), { rpcError: true, rpcCode: -32600 });
+    const request = transport.request.bind(transport);
+    vi.spyOn(transport, 'request').mockImplementation(async (method, params) => {
+      if (method === 'thread/goal/set') throw disabled;
+      return request(method, params);
+    });
+    try {
+      await expect(h.send('resume', undefined, undefined, '/goal resume')).rejects.toBe(disabled);
+      expect(h.host.emitEvent).toHaveBeenCalledWith(h.session.id, expect.objectContaining({
+        type: 'native_input_rejected', data: expect.objectContaining({ commandId: 'resume', error: disabled.message }),
+      }));
+      expect(writes()).toHaveLength(0);
+    } finally { await h.adapter.close(h.host); }
+  });
 
   it('uses the native completion timestamp when a delayed compaction completion corrects interruption', async () => {
     const { h, transport, startTurn } = await start();
@@ -3744,6 +3832,7 @@ describe('Codex native commands', () => {
     { flavor: codexFlavor, text: '/not-a-command' },
     { flavor: traexFlavor, text: '/compact' },
     { flavor: traexFlavor, text: '/review' },
+    { flavor: traexFlavor, text: '/goal check' },
     { flavor: traexFlavor, text: '/model' },
   ])('rejects $flavor.label $text explicitly without passing it as text', async ({ flavor, text }) => {
     const { h, transport, receipts, writes } = await start(flavor);
@@ -5031,6 +5120,27 @@ describe('TRAE CLI flavor', () => {
     await h.adapter.dispose(h.host, h.session.id);
   });
 
+  it('maps Codex Plan and Agent to the same native settings on the live thread and the next turn', async () => {
+    vi.mocked(codexConfig.probeAppServer).mockResolvedValue({ ...fakeProbe, version: 'codex-cli 0.177.3' });
+    const h = makeHarness();
+    try {
+      expect(await h.adapter.capabilities(h.host, h.profile)).toMatchObject({ supportsModeSelection: true, modes: [{ id: 'agent' }, { id: 'plan' }] });
+      const model = 'gpt-5.4[effort=high]';
+      await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+      for (const [mode, native, turn] of [['plan', 'plan', 1], ['agent', 'default', 2]] as const) {
+        expect(await h.adapter.configure(h.host, h.session, h.profile, { mode, model })).toMatchObject({ mode });
+        const settings = { mode: native, settings: { model: 'gpt-5.4', reasoning_effort: 'high' } };
+        expect(h.transport!.lastParams('thread/settings/update')?.collaborationMode).toEqual(settings);
+        await h.send('cmd-' + mode, model, 'on-request', 'Inspect it', mode);
+        expect(h.transport!.lastParams('turn/start')?.collaborationMode).toEqual(settings);
+        h.transport!.finishTurn('turn-' + turn, 'completed');
+      }
+      h.transport!.serverUserAgent = undefined;
+      await expect(h.send('old-process', model, 'on-request', 'Plan it', 'plan')).rejects.toMatchObject({ code: 'NATIVE_MODE_UNSUPPORTED' });
+      expect(h.dispatchFences).toHaveLength(2);
+    } finally { await h.adapter.close(h.host); }
+  });
+
   it('states a chosen collaboration mode with each turn, and leaves an unchosen one alone', async () => {
     const h = traex();
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
@@ -5242,7 +5352,7 @@ describe('TRAE CLI flavor', () => {
     h.transport!.emitNativeNotification('mode/changeResolved', { ...params, decision: 'approved' });
     candidateGate.release();
     expect((await answering).status).toBe('completed');
-    let nextTurn: Promise<void> | undefined;
+    let nextTurn: ReturnType<typeof h.send> | undefined;
     if (readbackGate) {
       await readbackGate.entered;
       nextTurn = h.send('mode-next-turn', 'new-native-model', 'on-request', 'Continue', h.session.mode);

@@ -16,6 +16,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Tap a static Mermaid diagram in an Android conversation to zoom in. The transcript displays it as an image to reduce pauses while scrolling. Tall and animated diagrams keep their live preview.
 - On Android, the conversation list and settings load in smaller steps while off screen. Background tab loading pauses while you type or use a side panel.
 - Web plugins can now use the conversation model picker to search across providers and set reasoning effort in one menu.
+- In Web conversations, type `/` to see shortcuts for the current Agent, including side chats, planning and handoff. Skills and command files keep their own names. Unavailable commands stay in the draft when the Agent requires a catalog match.
+- In Web conversations, use `/context`, `/usage`, `/status`, `/mcp`, `/skills` and `/help` to inspect usage, session details, services, skills and commands available from the current Agent.
+- In Codex conversations, set and manage goals with `/goal` and switch between Agent and Plan.
 - Installed web plugins can use the same menus, checkboxes, tabs and grouped lists as the workbench.
 - Android reuses the diagram renderer when switching between source and preview in a conversation. If you start scrolling while a diagram loads, it waits until scrolling stops before drawing for the first time.
 - Android keeps space for diagrams while they load, so nearby messages stay in place.

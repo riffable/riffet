@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { NativeBackendOption } from '../../../../../packages/contracts/src/index.js';
 import { launchSource, modelSourceOf, modelSourceSupportsProtocols, sourceEndpoint } from '../shared/model-source.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
+import { codexCommands } from './commands.js';
 
 /** What `--help` says a CLI build can do; each flavor decides what it needs out of it. */
 export interface AppServerProbe {
@@ -47,6 +48,14 @@ export interface CodexFlavor {
    */
   readonly messageTag: { request: 'clientUserMessageId' | 'userMessageId'; echo: 'clientId' | 'id' };
   readonly modes: NativeBackendOption[];
+  readonly permissions: NativeBackendOption[];
+  readonly defaults: { defaultMode?: string; defaultPermission: string };
+  /** Whether a live TUI's settings are authoritative even during a turn. */
+  readonly liveThreadSettings: boolean;
+  /** These protocol commands have a native execution path in Riffet. Other names are skills only. */
+  readonly nativeCommands?: typeof codexCommands;
+  /** Optional floor for activating collaboration modes on both the CLI and a live connection. */
+  readonly minModeVersion?: string;
   /** Whether `thread/contextUsage` splits the context window into categories. */
   readonly contextUsage: boolean;
   /**
@@ -75,7 +84,18 @@ export const codexFlavor: CodexFlavor = {
   // The help probe gates the capabilities. Newest recording: fixtures/app-server/0.172.0.
   cliVersions: { testedThrough: '0.177.3' },
   messageTag: { request: 'clientUserMessageId', echo: 'clientId' },
-  modes: [],
+  defaults: { defaultPermission: 'on-request' },
+  permissions: [
+    { id: 'on-request', label: 'Default', description: 'Edits the workspace freely; asks before going outside it or onto the network' },
+    { id: 'dontAsk', label: 'Deny tools that need permission', shortLabel: 'Deny', description: 'Edits the workspace freely; refuses anything more instead of asking' },
+    { id: 'read-only', label: 'Read only', description: 'Reads anything; asks before every edit or command that needs more' },
+    { id: 'danger-full-access', label: 'Full access', description: 'No sandbox and never asks: edits and network anywhere' },
+  ],
+  liveThreadSettings: false,
+  nativeCommands: codexCommands,
+  minModeVersion: '0.167.2',
+  // Keep the existing workbench id for ordinary Codex conversations, including saved defaults.
+  modes: [{ id: 'agent', label: 'Agent' }, { id: 'plan', label: 'Plan' }],
   contextUsage: false,
   backgroundTerminalStop: 'thread/backgroundTerminals/terminate',
   stateHome: config => str(config.configDir) ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')),
@@ -146,6 +166,14 @@ export const traexFlavor: CodexFlavor = {
   // The help probe gates the capabilities. Newest recording: fixtures/traex/app-server/0.217.0.
   cliVersions: { testedThrough: '0.218.0' },
   messageTag: { request: 'userMessageId', echo: 'id' },
+  defaults: { defaultMode: 'default', defaultPermission: 'auto-review' },
+  permissions: [
+    { id: 'on-request', label: 'Workspace Edit' },
+    { id: 'auto-review', label: 'Auto Mode' },
+    { id: 'danger-full-access', label: 'Full Access' },
+    { id: 'read-only', label: 'Read Only' },
+  ],
+  liveThreadSettings: true,
   contextUsage: true,
   backgroundTerminalStop: 'thread/backgroundTerminals/stop',
   modes: [

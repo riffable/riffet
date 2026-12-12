@@ -204,7 +204,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     updateRuns(store, tracking, (current) => mergeRun(current, run));
   }, [session.id, store, tracking]);
 
-  const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection) => {
+  const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision = session.configRevision ?? 0) => {
     const prompt = text.trim();
     if (!prompt || tracking.sendInFlight || stopInProgress() || store.get().runs.some((run) => runAllows(run, 'retry')) || tracking.sessionId !== session.id) return false;
     const offline = isOfflineNow();
@@ -220,7 +220,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       text: prompt,
       ...(sourceRun?.native ? { attachments: sourceRun.native.input.attachmentIds.map(id => ({ id })), context: sourceRun.native.input.context, ...(sourceRun.native.input.references ? { references: sourceRun.native.input.references } : {}), ...(sourceRun.native.input.agents ? { agents: sourceRun.native.input.agents } : {}) } : { ...(attachments.length ? { attachments: attachments.map(({ id }) => ({ id })) } : {}),
       ...messageContext(references) }),
-      ...(steerTarget ? {} : { expectedConfigRevision: session.configRevision ?? 0 }),
+      ...(steerTarget ? {} : { expectedConfigRevision }),
     };
     const entry: NativeSendOutboxEntry = { sessionId: session.id, body, createdAt: new Date().toISOString(), ...(sourceRun ? { sourceRunId: sourceRun.id } : {}), ...(steerTarget ? { version: 2 as const, steerTarget: { nativeSessionId: steerTarget.nativeSessionId, turnId: steerTarget.turnId }, ownerRunId: steerTarget.ownerRunId } : {}) };
     try { saveNativeSendRequest(entry); }
@@ -302,7 +302,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     return () => { active = false; window.removeEventListener('storage', changed); };
   }, [session.id, store, tracking]);
 
-  const send = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection) => submitPrompt(text, attachments, references, undefined, undefined, onStored, requestWorkbenchConnection), [submitPrompt]);
+  const send = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision?: number) => submitPrompt(text, attachments, references, undefined, undefined, onStored, requestWorkbenchConnection, expectedConfigRevision), [submitPrompt]);
 
   const steer = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean) => {
     const target = store.get().status.activeTurn;

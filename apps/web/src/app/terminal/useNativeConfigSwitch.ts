@@ -75,8 +75,8 @@ export function useNativeConfigSwitch({ session, reportedApproval, defaultApprov
     setSwitchingConfig(true);
     setConfigRelaunching(true);
     setConfigSwitchSeq((seq) => seq + 1);
-    void api.nativeSetMode(session.id, next)
-      .then(onSessionChanged)
+    return api.nativeSetMode(session.id, next)
+      .then((updated) => { onSessionChanged(updated); return updated; })
       .catch((error) => { setPickedMode(undefined); setConfigRelaunching(false); onError(errorMessage(error, t`无法切换工作模式`)); })
       .finally(() => { setSwitchingConfig(false); });
   }, [session.id, onSessionChanged, onError, t]);

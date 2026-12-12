@@ -38,7 +38,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 - 被后一条 prompt 顶掉、又没有具名结束的主回合按 T8 记为 `interrupted`。`lane-read.ts#open` 写结束行，`runtime.ts#onTurnEnded` 跳过 `superseded`。结束行让时间线收起进行中状态并满足 G3。当前核心仍把 `interrupted` 结算为 `provider_cancelled`。子车道没有 Run，沿用 `completed`。
 
 ## 外部行为
-
+- `/plan` 在交互终端可用，2.1.292 的 `initialize` 命令列表会漏掉它，列入静态命令。原生 `/goal` 由 CLI 自己解析，客户端不改写子命令。动态发现的同名 Skill 优先。
 - Journal 摄取独立于时间线订阅。有打开的回合、待答交互或未结算的 Run 时每 300 ms 检查一次，尚未释放队列的 `uncertain` 投递也保持这个节奏。空闲满 30 秒后每 5 秒检查一次，当前转写变更、hook 或提交发送栅栏会立即唤醒。主尾读取会重新核对新字节对应的 Run。迟到的结束行仍由 `DispatchFeed` 在等待窗口内主动读主尾。
 - `transcript-repairs.ts#planLifecycleRepair` 在主写队列外扫描旧主车道游标，核对文件、代次和游标后提交修复。`input-receipts.ts#scanInputs` 保留完整行的位置和队列状态，追加时从该位置继续。
 - 统计用同一会话内的 provider `stepId` 覆盖同一步。回填用当前文件末尾的 Journal 游标确认结束；终端退出后的旧日志仍可按文件静默补齐末尾用量。

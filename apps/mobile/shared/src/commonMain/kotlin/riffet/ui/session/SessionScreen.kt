@@ -1002,10 +1002,7 @@ fun SessionScreen(
                             writeScope = writeScope,
                             packs = assistantPacks,
                             mentions = riffet.ui.composer.rememberMentionTargets(api, store, current),
-                            supportsSteer = detail?.capabilities?.supportsSteer == true,
-                            supportsSessionReferences = detail?.capabilities?.supportsSessionReferences == true,
-                            supportsInterrupt = detail?.capabilities?.supportsInterrupt != false,
-                            supportsTargetedStop = detail?.capabilities?.supportsTargetedStop == true,
+                            capabilities = capabilities,
                             acceptsMessages = !remoteOffline && (detail?.capabilities?.requiresLiveTerminal != true || conversation.live),
                             serverOffline = remoteOffline,
                             settings = ComposerSettings(

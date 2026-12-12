@@ -738,6 +738,8 @@ struct HomeView: View {
 
     private func create() {
         guard !creating, pendingCreation != nil || (composer.canSend && (project != nil || projectless) && catalogCurrent && currentCatalog?.available != false) else { return }
+        if pendingCreation == nil, !quickChat, slashContextKey == catalogContextKey,
+           composer.submissionRoute(slash, capabilities: currentCatalog?.capabilities) == .reject { return }
         creating = true
         prewarm.sent()
         workbench.homeCreationError = nil

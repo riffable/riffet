@@ -27,7 +27,7 @@ Riffet 官方 Factory Droid 后端。用 `droid exec` 的 JSON-RPC 运行会话�
 
 ## 外部行为
 
-- Droid 同时发现 `.factory/skills`、`.agents/skills` 和 `.agent/skills`。斜杠菜单通过 `droid.list_skills` 查询。
+- Droid 同时发现 `.factory/skills`、`.agents/skills` 和 `.agent/skills`。斜杠菜单通过 `droid.list_skills` 和 `droid.list_commands` 查询。工作台的计划命令使用 Droid 的 `spec` 模式，保留原有的审批流程。
 - 1.21.1 的回合结束记录可带 `reason` 或 `resultKind`。模型拒绝时，Run 显示协议原因。
 
 ## 排障

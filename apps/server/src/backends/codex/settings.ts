@@ -6,6 +6,7 @@ import { fastServiceTier, listModels, modelBackendVariant, resolveModelSelection
 import {
   collaborationModeOf, hasNativePermissions, normalizePermission, permissionOf, permissionParamsOf, reportedCodexPermission, reportedTraePermission, sandboxPolicyOf,
 } from './config.js';
+import type { GoalAction } from './commands.js';
 import type { CodexConnection } from './connection.js';
 import type { CodexEventLog } from './event-log.js';
 import type { CodexFlavor } from './flavors.js';
@@ -64,6 +65,7 @@ export class CodexSettings {
   modeReconciliation: Promise<void> | undefined;
   permissionObservation = 0;
   private codexApprovalRevision = 0;
+  private goalObservation = 0;
   /** A partial Codex notification can fence a command without superseding a permission readback. */
   get approvalReadRevision(): number {
     return this.ctx.flavor.id === 'codex' ? this.codexApprovalRevision : this.permissionObservation;
@@ -93,6 +95,13 @@ export class CodexSettings {
 
   adoptApproval(settings: Record<string, unknown> | undefined): void {
     if (this.ctx.flavor.id === 'codex') {
+      // A fresh thread cannot be resumed to verify its settings. Keep just its startup
+      // settings until the first notification, without retaining the thread transcript.
+      const threadId = this.ctx.threadId();
+      if (settings?.thread && threadId) {
+        const { thread: _thread, ...startup } = settings;
+        this.permissionSettings = this.ctx.reader().isEmptyNewThread(threadId) ? startup : undefined;
+      }
       const approval = this.reportedPermission(settings);
       if (approval) {
         this.codexApprovalRevision += 1;
@@ -126,7 +135,7 @@ export class CodexSettings {
   }
 
   adoptMode(mode: string | undefined): void {
-    if (this.ctx.flavor.id !== 'traex' || !mode || !this.ctx.flavor.modes.some(option => option.id === mode)) return;
+    if (!this.ctx.flavor.liveThreadSettings || !mode || !this.ctx.flavor.modes.some(option => option.id === mode)) return;
     // Even same-value settings are observations, but this counter is only a read fence: it
     // cannot order a provider's settings event against its independently resolved mode request.
     this.nativeMode = mode;
@@ -155,7 +164,7 @@ export class CodexSettings {
   /** Read effective settings without selecting a mode/model or resuming the native execution. */
   private async reconcileMode(threadId: string): Promise<void> {
     const transport = this.ctx.connection.transport;
-    if (this.ctx.flavor.id !== 'traex' || !transport?.isOnline || this.ctx.threadId() !== threadId) return;
+    if (!this.ctx.flavor.liveThreadSettings || !transport?.isOnline || this.ctx.threadId() !== threadId) return;
     // ThreadSettingsUpdateParams has only threadId required; omitted overrides leave settings
     // unchanged. Its current-settings response is the protocol's readback (there is no get RPC).
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -199,7 +208,7 @@ export class CodexSettings {
       // snapshot; the native settings update below keeps an already-attached thread in step rather
       // than correcting a thread that this call has just created with stale settings.
       const current = this.ctx.threadId();
-      if (current && this.ctx.flavor.id !== 'traex') {
+      if (current && !this.ctx.flavor.liveThreadSettings) {
         const observed = await this.ctx.reader().readThread(current, false).catch(() => undefined);
         if (this.ctx.turns().activeTurnId || this.ctx.status().phase === 'busy' || observed?.status?.type === 'active') {
           this.ctx.applyThreadStatus(observed?.status);
@@ -213,16 +222,13 @@ export class CodexSettings {
       const serviceTier = fastServiceTier(this.ctx.flavor, selection.model, nativeModelFast(selection));
       const backendVariant = modelBackendVariant(this.ctx.flavor, selection);
       const permission = permissionOf(config.approval, this.ctx.flavor.id);
-      // Resume carries no mode; the thread's own settings do, which is also what an attached TUI shows.
-      const mode = collaborationModeOf(config.mode);
-      const modeModel = selection.model || this.ctx.thread().model;
-      const collaborationMode = mode && modeModel && this.ctx.flavor.modes.length ? { mode, settings: { model: modeModel, reasoning_effort: effort === 'default' ? null : effort ?? null } } : undefined;
-      if (this.ctx.flavor.id !== 'traex') {
+      const resolvedEffort = !this.ctx.flavor.liveThreadSettings && effort === 'default'
+        ? (await listModels(transport, this.ctx.flavor).catch(() => [])).find(item => item.value === selection.model)?.configOptions.find(option => option.id === 'effort')?.currentValue
+        : effort;
+      const collaborationMode = collaborationModeOf(this.ctx.flavor, transport.serverUserAgent, config.mode, selection.model || this.ctx.thread().model, resolvedEffort);
+      if (!this.ctx.flavor.liveThreadSettings) {
         // Codex rejects `thread/resume` before a thread's first rollout and ignores resume overrides
         // on an already-loaded thread. `thread/settings/update` applies to live threads either way.
-        const resolvedEffort = effort === 'default'
-          ? (await listModels(transport, this.ctx.flavor).catch(() => [])).find(item => item.value === selection.model)?.configOptions.find(option => option.id === 'effort')?.currentValue
-          : effort;
         const observation = this.approvalReadRevision;
         try {
           const response = await transport.request<{ threadSettings?: Record<string, unknown> | null }>('thread/settings/update', {
@@ -309,20 +315,44 @@ export class CodexSettings {
 
   /** Keep the session's goal equal to the thread's. */
   adoptGoal(goal: SessionGoal | undefined): void {
+    this.goalObservation++;
     if (sameGoal(goal, this.ctx.host.getSession(this.ctx.sessionId).goal)) return;
     this.ctx.emit({ type: 'session', session: this.ctx.host.updateSession(this.ctx.sessionId, { goal }) });
   }
 
-  /** Reads the thread's goal once it is attached; a CLI without goals answers with an error and leaves the stored one. */
+  /** Passive attachment reads are optional. Explicit /goal requests propagate RPC failures. */
   async readGoal(threadId: string): Promise<void> {
-    try {
-      const response = await this.ctx.connection.requireTransport().request<{ goal?: unknown }>('thread/goal/get', { threadId });
-      if (this.ctx.threadId() !== threadId) return;
-      const goal = codexGoal(response.goal);
-      // The thread keeps a finished goal until the next one; here it already stepped aside unless it was still on show.
-      if (goal?.status === 'complete' && this.ctx.host.getSession(this.ctx.sessionId).goal?.objective !== goal.objective) return;
-      this.adoptGoal(goal);
-    } catch { /* goals are an opt-in feature of the CLI */ }
+    try { await this.applyGoal(threadId); }
+    catch { /* Older providers and profiles with goals disabled can still chat. */ }
+  }
+
+  async applyGoal(threadId: string, command?: GoalAction): Promise<void> {
+    const transport = this.ctx.connection.requireTransport();
+    const observation = ++this.goalObservation;
+    // A Run may also come from automation. The protocol treats omitted origin as no user authorization.
+    const response = await transport.request<{ goal?: unknown; cleared?: boolean }>(
+      `thread/goal/${command?.action ?? 'get'}`, {
+        threadId,
+        ...(command?.action === 'set' ? { status: command.status, objective: command.objective } : {}),
+      });
+    const goal = command?.action === 'clear' ? undefined : codexGoal(response.goal);
+    const cleared = command?.action === 'clear' && typeof response.cleared === 'boolean';
+    const empty = (!command || command.action === 'get') && response.goal === null;
+    const confirmed = command?.action !== 'clear' && goal && asRecord(response.goal)?.threadId === threadId;
+    if (!cleared && !empty && !confirmed) throw new Error('Codex did not confirm the thread goal.');
+    if (transport !== this.ctx.connection.transport || this.ctx.threadId() !== threadId
+      || this.ctx.host.getSession(this.ctx.sessionId).nativeSessionId !== threadId) return;
+    if (observation !== this.goalObservation) {
+      // A read cannot override a newer notification. A write may have raced thread/resume
+      // echoing the old goal. Resolve conflicting evidence by reading once, never by resending.
+      if (command && command.action !== 'get' && !sameGoal(goal, this.ctx.host.getSession(this.ctx.sessionId).goal)) {
+        await this.readGoal(threadId);
+      }
+      return;
+    }
+    // A passive read must not resurrect a finished goal that stepped aside after a new message.
+    if (!command && goal?.status === 'complete' && this.ctx.host.getSession(this.ctx.sessionId).goal?.objective !== goal.objective) return;
+    this.adoptGoal(goal);
   }
 
   /**

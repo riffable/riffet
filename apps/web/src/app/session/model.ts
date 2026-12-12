@@ -1,4 +1,4 @@
-import type { ModelInfo, NativeContext, Run } from '@contracts';
+import type { ModelInfo, NativeContext, NativeSlashItem, Run } from '@contracts';
 import { runAllows } from '../../../../../packages/timeline/src/standing';
 
 /*
@@ -26,7 +26,7 @@ export function modelUsageAliases(item: Pick<ModelInfo, 'value' | 'aliases' | 'n
   return candidates.size > 0 ? [...candidates] : undefined;
 }
 /** A `/` menu entry. `kind` absent means a command, which only works as the message's first token. */
-export interface SlashCommand { name: string; description?: string; hint?: string; kind?: 'command' | 'skill'; path?: string; }
+export type SlashCommand = Omit<NativeSlashItem, 'kind'> & { kind?: NativeSlashItem['kind'] };
 
 /**
  * A provider-reported meter, either window occupancy or the latest response against a compaction

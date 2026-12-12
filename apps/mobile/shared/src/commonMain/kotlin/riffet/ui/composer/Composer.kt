@@ -133,6 +133,7 @@ import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import riffet.contracts.Attachment
 import riffet.core.canRetry
+import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.Run
 import riffet.contracts.Session
@@ -241,10 +242,7 @@ fun Composer(
     quote: ComposerQuote? = null,
     restoreRun: Run? = null,
     onRestoreHandled: (Run) -> Unit = {},
-    supportsSteer: Boolean = false,
-    supportsSessionReferences: Boolean = false,
-    supportsTargetedStop: Boolean = false,
-    supportsInterrupt: Boolean = true,
+    capabilities: NativeBackendCapabilities? = null,
     /** False while the conversation cannot take a message, e.g. its CLI waits to be resumed: sending is off, the prompt stays. */
     acceptsMessages: Boolean = true,
     /** The conversation's linked server is offline; with this device's own connection down, the prompt says offline. */
@@ -294,11 +292,12 @@ fun Composer(
     var uploading by remember(session.id) { mutableStateOf(false) }
     // Keep renderable copy rather than freezing the language when a validation or upload fails.
     var localError by remember(session.id) { mutableStateOf<(@Composable () -> String)?>(null) }
-    var slash by remember(session.id) { mutableStateOf<NativeSlashCatalog?>(null) }
+    val serverId = sessionList.objectServers[session.id]
+    var slash by remember(store, serverId, session.id, session.agent, session.backendProfileId) { mutableStateOf<NativeSlashCatalog?>(null) }
     // The `@` picks of this draft; the ones whose `@name` is still in the text go with the message.
 
     // Discovery can spawn the backend's CLI; the menu simply stays closed until it answers.
-    LaunchedEffect(session.id, session.agent, session.backendProfileId) {
+    LaunchedEffect(store, serverId, session.id, session.agent, session.backendProfileId) {
         slash = try {
             store.slashCatalog(session)
         } catch (cancellation: CancellationException) {
@@ -398,17 +397,24 @@ fun Composer(
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
 
+    val steer = store.prefersSteerWhileRunning() && slashSubmission(text, slash, capabilities) == SlashSubmission.MESSAGE
     fun submit(enqueue: Boolean = false) {
         val prompt = text.trim()
         if (prompt.isEmpty() || uploading || !connected || awaitingSubmission) return
+        val submission = slashSubmission(prompt, slash, capabilities)
+        if (submission == SlashSubmission.REJECT) {
+            localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+            return
+        }
+        val queue = enqueue || submission != SlashSubmission.MESSAGE
         localError = null
         store.clearComposerMessages()
         onSubmit()
         val completion = draft.submit(writeScope ?: scope, { drafts?.save(session.id, draft) }) { submitted, sent, sentContext, onStored ->
             val called = mentions?.named(submitted).orEmpty()
             // A queued message calls who it mentions as well, as on the web.
-            if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = enqueue, onStored = onStored)
-            else if (enqueue) store.enqueue(submitted, sent, sentContext, onStored)
+            if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = queue, onStored = onStored)
+            else if (queue) store.enqueue(submitted, sent, sentContext, onStored)
             else store.send(submitted, sent, sentContext, false, onStored)
         }
         scope.launch {
@@ -420,6 +426,10 @@ fun Composer(
         }
     }
 
+    val supportsSteer = capabilities?.supportsSteer == true
+    val supportsSessionReferences = capabilities?.supportsSessionReferences == true
+    val supportsTargetedStop = capabilities?.supportsTargetedStop == true
+    val supportsInterrupt = capabilities?.supportsInterrupt != false
     val busy = sendState.sending || sendState.interrupting
     val governed = control != null
     val turnCanStop = control?.activeTurn?.canStop == true
@@ -476,7 +486,7 @@ fun Composer(
             modifier = Modifier.besideTabDock(),
             text = text,
             onTextChange = { text = it },
-            placeholder = stringResource(if (offline) Res.string.composer_placeholder_offline else if (store.prefersSteerWhileRunning()) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
+            placeholder = stringResource(if (offline) Res.string.composer_placeholder_offline else if (steer) Res.string.composer_placeholder_steer else if (working) Res.string.composer_placeholder_queued else Res.string.composer_placeholder_online),
             attachments = attachments,
             thumbnails = thumbnails,
             uploading = uploading,
@@ -494,8 +504,8 @@ fun Composer(
             sendEnabled = connected && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
             sendBusy = sendState.sending,
             onSend = { submit() },
-            onQueue = if (store.prefersSteerWhileRunning()) ({ submit(enqueue = true) }) else null,
-            sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && store.prefersSteerWhileRunning()) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
+            onQueue = if (steer) ({ submit(enqueue = true) }) else null,
+            sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && steer) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
             allowCompact = riffet.ui.app.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,

@@ -32,6 +32,7 @@ struct NewTaskView: View {
     @State private var photos = false
     /// The `/` or `@` token being typed: its menu docks above the card, as in a conversation.
     @State private var menu: ComposerMenuToken?
+    @State private var slash = ComposerSlashCatalog()
     @State private var importing = false
     @State private var loadedCatalog: NativeBackendCatalogEntry?
     @State private var loadingCatalog = false
@@ -245,6 +246,10 @@ struct NewTaskView: View {
             if !activeServerID.isEmpty { await workbench.loadRemoteConfig(serverID: activeServerID) }
         }
         .task(id: contextKey) { await loadCatalog() }
+        .modifier(ComposerSlashLoader(key: slashKey, draft: draft, token: menu, slash: $slash) {
+            guard let api = workbench.apiForServer(activeServerID) else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
+            return try await api.agentSlashCatalog(agentId: agent, projectId: project?.id, profileId: draft.profileID, sessionId: nil, global: project == nil)
+        })
         .task(id: RunningKey(list: HeldIdentity(workbench.homeList), project: sceneLayout ? project?.id : nil)) { await countRunning() }
         .onChange(of: draft.projectID) { _, id in
             if !pickedServerID.isEmpty, let id, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
@@ -699,10 +704,10 @@ struct NewTaskView: View {
     }
     private var citesFiles: Bool { assistant == nil && agent != AgentID.chat }
     private var citesSessions: Bool { catalog?.capabilities.supportsSessionReferences == true }
-    /// A quick chat has no project files to cite and no commands or skills; it can still cite sessions.
+    private var slashKey: String { workbench.baseURL.absoluteString + "|" + contextKey }
     private func updateMenu(_ value: String) {
         guard draft.projectID != nil, let token = ComposerMenuToken.detect(in: value),
-              token.kind == .slash ? agent != AgentID.chat : (citesFiles || citesSessions) else {
+              token.kind == .slash || citesFiles || citesSessions else {
             if menu != nil { menu = nil }
             return
         }
@@ -716,13 +721,9 @@ struct NewTaskView: View {
     }
     @ViewBuilder private var menuDock: some View {
         if let menu, let projectID = project?.id, !setupShown {
-            let agent = agent, profileID = draft.profileID, serverID = activeServerID
             ComposerMenuDock(workbench: workbench,
-                             source: ComposerMenuSource(key: "\(serverID)|\(agent)|\(projectID)|\(profileID ?? "")", projectID: projectID) {
-                                 guard let api = workbench.apiForServer(serverID) else { throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet)) }
-                                 return try await api.agentSlashCatalog(agentId: agent, projectId: projectID, profileId: profileID, sessionId: nil, global: false).items
-                             },
-                             draft: draft, token: menu, allowsFiles: citesFiles, allowsSessions: citesSessions, picked: { writing = true })
+                             source: ComposerMenuSource(key: slashKey, projectID: projectID),
+                             draft: draft, token: menu, allowsFiles: citesFiles, allowsSessions: citesSessions, picked: { writing = true }, slash: $slash)
                 .padding(.bottom, 8).transition(.opacity)
         }
     }
@@ -754,7 +755,7 @@ struct NewTaskView: View {
             if citesSessions {
                 Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
             }
-            if agent != AgentID.chat { Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") } }
+            Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") }
         } label: {
             Image(systemName: "plus").riffetFont(.barTitle, weight: .regular).foregroundStyle(palette.fg)
                 .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
@@ -905,6 +906,11 @@ struct NewTaskView: View {
                 request = saved
             } else {
                 guard let project, draft.canSend, let catalog, catalog.available else { return }
+                let commands = slash.catalog(for: slashKey)
+                guard slashSubmission(text: draft.text, catalog: commands, capabilities: catalog.capabilities) != .reject else {
+                    draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
+                    return
+                }
                 let choice = NativeConfigurationSummary.choice(catalog: catalog, draft: draft, settings: settings)
                 // For a member / assistant composer, omit `toolGroups` unless the user edited them here so
                 // the server authoritatively applies the member's configured defaults.

@@ -6,7 +6,7 @@ import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItem
 import { DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
-import type { NativeRiffetMcpHost, RiffetMcpServerSpec } from '../backends/types.js';
+import { RIFFET_MCP_NAME, type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import { parseTriggers } from '../orchestration/automation.js';
 import type { OrchestrationService } from '../orchestration/service.js';
@@ -33,7 +33,7 @@ import {
 export type { DeviceTool, McpToolResult } from './tool-catalog.js';
 
 /** The MCP server name every CLI sees; Claude Code names its tools `mcp__riffet__<tool>`. */
-export const RIFFET_MCP_NAME = 'riffet';
+export { RIFFET_MCP_NAME };
 
 /** What the agent tools do (`agent-calls/service.ts`, given by `app.ts`). */
 export interface AgentCallTools {

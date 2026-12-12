@@ -865,7 +865,7 @@ cd ../macos
 | 草稿按会话保存 | `Composer.tsx:272` | ✅ 会话按会话保存；新会话页按后端 + 配置分开（`home.<backend>.<profile>`） | — |
 | 排队消息移回草稿（含附件） | `Composer.tsx:234` | ✅ | — |
 | 待办、目标、排队、未确认 dock | `ComposerDock.tsx` | ✅ | — |
-| **斜杠命令菜单**（命令与 Skills、句中 Skills、未知命令透传、60 秒缓存） | `slashMenu.ts`、`useSlashCatalog.ts` | ✅ `ComposerMenu.swift`：命令与 Skills 分组、句中 Skills、未知命令「发送给 …」、打开时刷新目录；规则是 `SlashRules.kt` | — |
+| **斜杠命令菜单**（命令与 Skills、句中 Skills、未知命令策略） | `slashMenu.ts`、`useSlashCatalog.ts` | ✅ `ComposerView.swift` 只在命令目录允许透传时提供「发送给 …」，`SlashRules.kt` 按策略识别命令或 Skill | Web 的工作台快捷操作待接入 |
 | **@ 引用文件**（搜索项目文件，生成上下文引用） | `Composer.tsx:620` | ✅ `@` 搜索项目文件（140ms 防抖、前 10 个），选中生成引用标签，随消息或新会话首条消息发出 | — |
 | **Enter 键行为设置**（Enter 发送 / ⌘↩ 发送，按钮提示跟随） | `composerKeyboard.ts:107` | ✅ 读服务端 `composerEnterBehavior`；`send` 时 ↩ 发送、⇧↩ / ⌥↩ 换行，按钮提示跟随 | — |
 | **上下文用量环**（颜色分档、分项明细、费用） | `Composer.tsx:46` | ✅ `ContextMeter`：90% / 75% 分档着色，点开看分项 token（原生会话不传费用，Web 在原生会话里同样不显示） | — |
@@ -920,7 +920,7 @@ cd ../macos
 | Worktree 徽标 | `Header.tsx:265` | ✅ 标题与侧栏项目头显示分支与「Worktree」 | — |
 | **子 Agent 与后台任务计数和弹层** | `SessionWorkActions.tsx` | ✅ 工具栏计数（运行中带点），弹层列出并可打开子 Agent | — |
 | **对话 ⇄ 终端整页切换**、对话下方半屏终端抽屉 | `NativeSession.tsx:414,562` | ✅ ⇧⌘T 整页切换；对话下方终端抽屉 | — |
-| 发送 `/summarize` 这类只在 TUI 输出的命令后自动打开终端 | `NativeSession.tsx` | ✅ `ConversationView` 沿用 `commandNeedsTerminal`。Claude Code 的 `/compact` 和常驻主会话里的无参 `/new` 留在对话视图 | — |
+| 只在 TUI 输出的命令发送成功后打开终端 | `slashRouting.ts` | ✅ `ConversationView` 使用 `SlashRules.kt` 的判定。命令的 `result` 优先，其次取 `slashPolicy`，旧服务端按交互方式处理。压缩、Skill 和常驻主会话换话题留在对话中 | — |
 | **重新打开 / 恢复 CLI**（进程退出或参数陈旧时） | `NativeSession.tsx:338` | ✅ 离线横幅「恢复会话」与终端页「重新打开」（`POST /api/sessions/:id/start`） | — |
 | 运行中防止休眠（Wake Lock） | `NativeSession.tsx:206` | ✅ `ProcessInfo.beginActivity` | — |
 

@@ -54,6 +54,7 @@ export function useComposerTrigger({
   referenceProjects,
   recipientSessionId,
   referencesRef,
+  allowUnknownCommand,
   onSlashMenuOpen,
   updateText,
   updateReferences,
@@ -74,6 +75,7 @@ export function useComposerTrigger({
   referenceProjects?: ProjectRecord[];
   recipientSessionId?: string;
   referencesRef: MutableRefObject<PromptContextReference[]>;
+  allowUnknownCommand?: (name: string) => boolean;
   onSlashMenuOpen?: () => void;
   updateText: (next: string) => void;
   updateReferences: (next: PromptContextReference[]) => void;
@@ -111,13 +113,9 @@ export function useComposerTrigger({
   const invokedSlashRanges = useMemo(() => slashTokenRanges(text, commandsByName, inlineSkills === true), [text, commandsByName, inlineSkills]);
 
   const slashQuery = trigger?.type === 'slash' ? trigger.query.trim() : '';
-  /**
-   * The menu lists the commands the caller advertises. Commands it does not list
-   * (the CLI's TUI-only ones, e.g. /summarize) are still sendable as ordinary prompt text,
-   * so offer that explicitly instead of silently showing an empty menu. Only for the leading
-   * token: mid-message a slash is just as likely a path.
-   */
-  const unknownSlashCommand = trigger?.type === 'slash' && trigger.leading === true && Boolean(slashQuery) && !slashItems.some((command) => command.name === slashQuery);
+  // Only providers accepting unlisted commands can offer a raw submit row.
+  const unknownSlashCommand = trigger?.type === 'slash' && trigger.leading === true && Boolean(slashQuery)
+    && !commandsByName.has(slashQuery) && (allowUnknownCommand?.(slashQuery) ?? true);
   const unknownSlashFirst = unknownSlashCommand && passthroughSlashFirst(slashItems, slashQuery);
   const slashMenuOpen = trigger?.type === 'slash';
   useEffect(() => { if (slashMenuOpen) onSlashMenuOpen?.(); }, [slashMenuOpen, onSlashMenuOpen]);

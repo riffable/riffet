@@ -267,6 +267,7 @@ describe('NativeBackendService.configure', () => {
 
       const probed = await h.service.catalog.probeModels('dsh', { modelSource: 'trae-overseas' });
       expect(probed.map(m => m.value)).toEqual(['gpt-6-sol', 'seed-evolving']);
+      expect((await h.service.catalog.capabilitiesFor('dsh', 'b')).supportsUsage).toBe(true);
       const usage = await h.service.catalog.usage('dsh', project as never, 'b');
       expect(usage?.account?.plan).toBe('trae-overseas');
     } finally {
@@ -370,7 +371,7 @@ describe('NativeBackendService.slashCatalog', () => {
         backendId: 'claude', label: 'Test backend', modes: [], permissions: [], interactionTransport: 'terminal',
         supportsResume: true, supportsInterrupt: true, supportsHistory: true,
         supportsModelSelection: false, supportsModeSelection: false, supportsPermissionSelection: false,
-        slashCommands: [{ name: '/model', description: 'static' }, { name: 'permissions' }],
+        slashCommands: [{ name: '/model', description: 'static', result: 'terminal' }, { name: 'permissions' }],
         inlineSkills: true,
       }),
       ...(slashItems ? { slashItems } : {}),
@@ -394,7 +395,7 @@ describe('NativeBackendService.slashCatalog', () => {
     const catalog = await service.catalog.slashCatalog('claude', project as never);
     expect(catalog).toEqual({
       inlineSkills: true,
-      items: [{ name: 'permissions', kind: 'command' }, { name: 'model', kind: 'command', description: 'discovered' }, { name: 'dataviz', kind: 'skill' }],
+      items: [{ name: 'permissions', kind: 'command' }, { name: 'model', kind: 'command', description: 'discovered', result: 'terminal' }, { name: 'dataviz', kind: 'skill' }],
     });
     await service.catalog.slashCatalog('claude', project as never);
     expect(calls).toBe(1);
@@ -405,7 +406,7 @@ describe('NativeBackendService.slashCatalog', () => {
     expect(await service.catalog.slashCatalog('claude', project as never)).toEqual({
       inlineSkills: true,
       reason: 'probe failed',
-      items: [{ name: 'model', description: 'static', kind: 'command' }, { name: 'permissions', kind: 'command' }],
+      items: [{ name: 'model', description: 'static', kind: 'command', result: 'terminal' }, { name: 'permissions', kind: 'command' }],
     });
   });
 
@@ -413,11 +414,12 @@ describe('NativeBackendService.slashCatalog', () => {
     const service = catalogService(
       async (_host, _proj, _profile, sess) => sess?.agentMemberId
         ? [{ name: `member-${sess.agentMemberId}`, kind: 'skill' }]
-        : [{ name: 'project-skill', kind: 'skill' }],
+        : [{ name: 'project-skill', kind: 'skill' }, { name: 'model', kind: 'skill' }],
       { startsNewTopic: true, newTopic: (id, text) => id === 'member-main' && text === '/new' },
     );
     const regular = await service.catalog.slashCatalog('claude', project as never, undefined, session({ id: 'regular' }));
-    expect(regular.items.map(item => item.name)).toEqual(['model', 'permissions', 'project-skill']);
+    expect(regular.items.map(item => item.name)).toEqual(['permissions', 'project-skill', 'model']);
+    expect(regular.items.at(-1)).toEqual({ name: 'model', kind: 'skill' });
 
     const memberSession = { ...session({ id: 'member-main' }), agentMemberId: 'pm' };
     const member = await service.catalog.slashCatalog('claude', project as never, undefined, memberSession);
@@ -528,6 +530,22 @@ it('keeps global model, usage and skill queries separate from project caches wit
   expect((await service.catalog.slashCatalog('dsh',project as never)).items[0]?.name).toBe('project-skill');
 });
 
+it('keeps session MCP observations out of the project launch cache, including an empty live list', async () => {
+  const { service, driver } = harness();
+  const loaded = vi.fn(async () => ({ mcp: [{ name: 'configured' }], skills: [] }));
+  const sessionMcp = vi.fn().mockResolvedValueOnce([{ name: 'live', state: 'loaded' }]).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+  Object.assign(driver, { extensions: { loaded, sessionMcp } });
+  const read = (current?: Session) => service.catalog.loadedExtensions('dsh', project as never, 'local', current);
+  expect((await read(session())).runtimeMcp).toEqual([{ name: 'live', state: 'loaded' }]);
+  expect(loaded).not.toHaveBeenCalled();
+  const launch = await read();
+  expect(launch.runtimeMcp).toBeUndefined();
+  expect(launch.mcp).toEqual([{ name: 'configured' }]);
+  expect((await read(session({ id: 'other' }))).runtimeMcp).toEqual([]);
+  expect(await read(session())).toEqual(launch);
+  expect(loaded).toHaveBeenCalledOnce();
+});
+
 it('reads quota from the selected model source with isolated credentials and no CLI account fallback', async () => {
   const { service, driver } = harness();
   const calls: unknown[] = [];
@@ -544,6 +562,8 @@ it('reads quota from the selected model source with isolated credentials and no 
   provideModelSources(() => [provider]);
   // The backend itself need not implement usage (Claude is one such consumer).
   expect(driver.usage).toBeUndefined();
+  expect((await service.catalog.capabilitiesFor('dsh', 'first')).supportsUsage).toBe(true);
+  expect(calls).toHaveLength(0);
   const [a, b] = await Promise.all([
     service.catalog.usage('dsh', undefined, 'first'), service.catalog.usage('dsh', undefined, 'first'),
   ]);
@@ -558,6 +578,7 @@ it('reads quota from the selected model source with isolated credentials and no 
   driver.usage = async () => { throw new Error('The CLI login belongs to a different account'); };
   provideModelSources(() => [{ ...provider, usage: undefined }]);
   service.catalog.invalidateModelCatalogs();
+  expect((await service.catalog.capabilitiesFor('dsh', 'first')).supportsUsage).toBe(false);
   expect(await service.catalog.usage('dsh', undefined, 'first')).toBeUndefined();
   provideModelSources(() => []);
   expect(await service.catalog.usage('dsh', undefined, 'first')).toBeUndefined();

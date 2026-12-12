@@ -98,6 +98,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import riffet.shared.RiffetHttpException
 import kotlinx.coroutines.async
@@ -113,6 +115,8 @@ import riffet.contracts.NativeBackendId
 import androidx.compose.foundation.layout.RowScope
 import riffet.contracts.NativeBackendProfile
 import riffet.contracts.NativeSlashCatalog
+import riffet.ui.composer.SlashSubmission
+import riffet.ui.composer.slashSubmission
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionState
@@ -770,6 +774,10 @@ private fun HomeContent(
         val project = target ?: return
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
+        if (slashSubmission(prompt, config.slashFor(project.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
+            creationError = L10n.errorText("COMMAND_UNAVAILABLE")
+            return
+        }
         creating = true
         creationError = null
         error = null
@@ -934,7 +942,7 @@ private fun HomeContent(
                         dictation = dictation,
                         hero = true,
                         heroMinLines = if (docked != null || newSession != null) 1 else 4,
-                        slash = config.slash,
+                        slash = config.slashFor(target?.id, activeServerId),
                         sessionCandidates = sameServerSessions,
                         sessionProjects = list.projects,
                         referenceProjectId = target?.id,
@@ -1588,27 +1596,29 @@ internal class HomeConfig(
     }
 
     /** The slash commands for the current backend and profile in the last project asked for. */
-    var slash by mutableStateOf<NativeSlashCatalog?>(null)
-        private set
-    private var slashKey: String? = null
+    private var slash by mutableStateOf<Pair<String, NativeSlashCatalog>?>(null)
+
+    private fun slashScope(projectId: String?, serverId: String) = "$serverId|${projectId.orEmpty()}|$agent|${profileId.orEmpty()}"
+
+    fun slashFor(projectId: String?, serverId: String): NativeSlashCatalog? =
+        slash?.takeIf { it.first == slashScope(projectId, serverId) }?.second
 
     suspend fun loadSlash(projectId: String?, serverId: String = activeServerId) {
         val targetApi = serverApi(serverId) ?: return
         val backend = agent
         val profile = profileId
-        val key = "$serverId|${projectId.orEmpty()}|$backend|${profile.orEmpty()}"
-        if (key == slashKey) return
-        slashKey = key
+        val key = slashScope(projectId, serverId)
+        if (key == slash?.first) return
         slash = null
-        slash = try {
+        val loaded = try {
             targetApi.agentSlashCatalog(backend, projectId = projectId, profileId = profile, global = projectId == null)
         } catch (cancellation: CancellationException) {
-            slashKey = null
             throw cancellation
         } catch (_: Throwable) {
-            slashKey = null
-            null
+            return
         }
+        currentCoroutineContext().ensureActive()
+        slash = key to loaded
     }
 
     fun load(projectId: String?, settings: riffet.contracts.AppSettings?, force: Boolean = false, serverId: String = activeServerId) {
@@ -1619,7 +1629,6 @@ internal class HomeConfig(
             userChoseBackend = false
             picks = NewSessionDraft()
             picksBackend = null
-            slashKey = null
             slash = null
         }
         val effectiveSettings = if (serverId.isNotEmpty()) remoteSettings[serverId] else settings

@@ -94,8 +94,7 @@ export type TckTraitRequirement =
   | 'backgroundTasks'
   | 'subagents'
   | 'slashCompact'
-  | 'slashClear'
-  | 'sideChat';
+  | 'slashClear';
 
 export interface TckScenarioRequirements {
   /** Scenario requires MockLlmHub deterministic scripting (Tier B/C skip without `--live`). */
@@ -138,7 +137,6 @@ export interface TckApplicabilityInput {
   prevBin?: string;
   capabilities: Partial<NativeBackendCapabilities>;
   traits: Partial<NativeBackendTraits>;
-  supportsSideChat: boolean;
   supportsBackgroundTasks?: boolean;
   supportsSubagents?: boolean;
   newTopicCommand?: BackendCompatSpec['newTopicCommand'];
@@ -256,7 +254,6 @@ export interface TckSuiteReport {
 const ALL_CLIENT_FEATURES = 'pi-agent,antigravity-agent,plugin-agents,quick-chat,projectless-tasks';
 const TERMINAL_RUN_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const INTERRUPTED_RUN_STATES = new Set<Run['state']>(['interrupted', 'cancelled']);
-const GATEWAY_BACKENDS = new Set(['claude', 'codex', 'pi', 'dsh']);
 const THINKING_PROTOCOLS = new Set(['anthropic-messages', 'openai-responses', 'google-generative-ai']);
 
 function sleep(ms: number): Promise<void> {
@@ -375,14 +372,6 @@ export function evaluateScenarioApplicability(
             return {
               run: false,
               verdict: { status: 'not-applicable', note: env.newTopicCommand === '/new' ? 'backend does not support standing members' : 'backend does not declare startsNewTopic / /clear' },
-            };
-          }
-          break;
-        case 'sideChat':
-          if (!env.supportsSideChat) {
-            return {
-              run: false,
-              verdict: { status: 'not-applicable', note: 'backend does not support side-chat discussions' },
             };
           }
           break;
@@ -3559,7 +3548,7 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
     id: 'side-chat',
     category: 'extensions-mcp-sidechat',
     title: 'Side-chat discussion streams answer anchored to parent turn',
-    requires: { mockLlm: true, traits: ['sideChat'] },
+    requires: { mockLlm: true, capabilities: ['supportsDiscussion'] },
     async run(ctx) {
       const { session } = await ctx.createSession({ title: 'TCK side-chat parent' });
       const parentRun = await ctx.sendAndWait(session.id, '[TCK:basic-turn] parent-context-passage');
@@ -4155,7 +4144,6 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
 
     const driver = server.services.nativeBackends.registry.get(spec.id as NativeBackendId);
     const traits: NativeBackendTraits = driver?.traits ?? {};
-    const supportsSideChat = Boolean(driver?.streamDiscussion) || GATEWAY_BACKENDS.has(spec.id);
 
     const applicabilityEnv: TckApplicabilityInput = {
       tier: spec.tier,
@@ -4164,7 +4152,6 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
       prevBin: options.prevBin,
       capabilities: catalog.capabilities,
       traits,
-      supportsSideChat,
       supportsBackgroundTasks: spec.supportsBackgroundTasks,
       supportsSubagents: spec.supportsSubagents,
       newTopicCommand: spec.newTopicCommand,

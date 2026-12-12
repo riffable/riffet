@@ -1475,6 +1475,10 @@ msgstr ""
 msgid "当前会话 · {0}"
 msgstr ""
 
+#: src/app/ProjectHome.tsx
+msgid "当前会话无法使用 /{name}"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 #: src/plugins/UnavailableView.tsx
 msgid "当前客户端版本不兼容"

@@ -5,8 +5,11 @@ import { isAgentReference, isSessionReference, type PromptContextReference } fro
 import { unsavedDrafts } from './composerDraft';
 import type { PendingUpload } from './composerAttachmentIntake';
 import { joinQuotes } from './quotes';
+import { leadingSlashCommand } from './slashMenu';
+import type { SlashCommand } from './model';
 
 interface UseComposerSubmitOptions {
+  commands?: readonly SlashCommand[];
   storageKey: string;
   serverActionDisabled: boolean;
   submitDisabled?: boolean;
@@ -98,7 +101,6 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       onError,
     } = options;
     const body = textRef.current;
-    const prompt = joinQuotes(quotesRef.current, body);
     const targetLater = later ?? scheduledAt ?? undefined;
     if (!body.trim() || serverActionDisabled || submitDisabled || submittingRef.current || pendingUploadsRef.current.length > 0 || dictating) return;
     if (targetLater && !onSendLater) return;
@@ -106,6 +108,13 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       onError(t`定时发送时间已过，请重新选择`);
       return;
     }
+    // A Markdown quote prepended here would turn a command into a prompt, including for scheduled sends.
+    const command = quotesRef.current.length && options.commands ? leadingSlashCommand(body) : undefined;
+    if (command && !options.commands?.some(item => item.name === command.name && item.kind === 'skill')) {
+      onError(t`请先移除附件和引用`);
+      return;
+    }
+    const prompt = joinQuotes(quotesRef.current, body);
     const submittedTextRevision = textRevisionRef.current;
     const submittedAttachments = [...attachmentsRef.current];
     const submittedReferences = referencesEnabled ? [...referencesRef.current] : [];

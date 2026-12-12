@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { runProcess } from '@riffet/plugin-api/kit';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
+import { AppError } from '../../errors.js';
 import { readProbe, type AppServerProbe, type CodexFlavor } from './flavors.js';
 import { appServerCredentialDir } from '../shared/app-server-daemons.js';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
@@ -168,9 +169,21 @@ export function credentialDirFor(flavor: Pick<CodexFlavor, 'id'>): string {
   return appServerCredentialDir(flavor.id);
 }
 
-/** The CLI's own collaboration mode for a stored mode id, or undefined for one it does not have. */
-export function collaborationModeOf(mode: string | undefined): 'default' | 'plan' | undefined {
-  return mode === 'plan' || mode === 'default' ? mode : undefined;
+/** Check both the installed CLI (picker) and the attached process (writes). They can differ after an upgrade. */
+export function supportsCollaborationMode(flavor: CodexFlavor, version: string | undefined): boolean {
+  return !flavor.minModeVersion || supportsFlavorVersion(version, flavor.id, flavor.minModeVersion);
+}
+
+/** A collaboration mode overrides the top-level model and effort on both settings updates and turns. */
+export function collaborationModeOf(flavor: CodexFlavor, version: string | undefined, selected: string | undefined, model: string | undefined, effort: string | undefined) {
+  if (!selected || !flavor.modes.some(option => option.id === selected)) return undefined;
+  if (!model || !supportsCollaborationMode(flavor, version)) {
+    if (selected === 'plan') {
+      throw new AppError('NATIVE_MODE_UNSUPPORTED', `Cannot start Plan mode on the current ${flavor.label} thread.`, 409);
+    }
+    return undefined;
+  }
+  return { mode: selected === 'agent' ? 'default' : selected, settings: { model, reasoning_effort: effort === 'default' ? null : effort ?? null } };
 }
 
 /** Verified steering floors; TRAE correlates steer inputs through persisted text elements. */

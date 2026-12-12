@@ -40,6 +40,8 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 ## 外部行为
 
+- Codex 会话继续保存 `agent` / `plan`。配置和开新回合时按连接的 `serverUserAgent` 核对能力，`agent` 写作原生 `default`。Plan 模式写 `collaborationMode` 时同时带模型和推理强度，它们优先于顶层同名参数。
+- `flavors.ts#CodexFlavor.nativeCommands` 统一决定菜单、解析、保留名称和未确认回合。每条注册项声明回执来源。评审用应答里的回合 ID，压缩等唯一新回合里的 contextCompaction 事件，目标操作只等接口应答。激活前验证生效的协作模式，Plan 缺少确认或被改写时拒绝激活。Codex 的 `/goal` 菜单按 `experimentalFeature/list` 的 `goals` 开关显示。命令走 `thread/goal/get`、`set` 或 `clear`，以 RPC 应答结算。激活或恢复目标时由 Codex 自己决定何时开工，Riffet 不再发送 `turn/start`。尚未落盘的新线程用启动或最新设置通知和实时线程状态核对配置。重连时 `thread/resume` 可能在写入中途重放旧目标，证据冲突时只读回一次，避免重复激活。
 - TRAE CLI 0.217.0 起支持团队成员。进程以成员专用的 `TRAE_HOME` 启动，`TRAECLI_HOME` 保留原生登录和历史。成员的命名权限必须写进专用的 `traecli.toml`（`standing-home.ts`）。只在 `thread/start` 传 `permissions` 表时，后续 `turn/start` 和 `thread/settings/update` 会因找不到表而失败。
 - TRAE CLI 消费 `trae-gateway` 协议的模型源插件（`flavors.ts` 将解析出的 `baseUrl` 与 `x-ide-function` 分别注入 `TRAE_API_BASE_URL` 和 `TRAE_*_FUNCTION`），模型目录与额度仍由带对应环境变量的 CLI 自身提供（`modelSourceCatalogFromCli`）；共享同一 `TRAECLI_HOME` 和可执行文件的 TRAE Profile 允许在会话内跨模型系原位切换续聊（`crossFamilyProfileContinuation`）。
 - TRAE 成员在创建、恢复和开始回合时按工作区、只读或完整访问选择对应的成员权限。公共会话的文件规则隐藏 Riffet 状态和原生配置，只开放本群记忆和成员技能；同一成员换群时使用另一份记忆。公共会话的 `granular` 审批关闭沙箱提权及额外权限申请。后台成员固定使用 `never`。
@@ -49,7 +51,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 - 当前回合的 `item/completed` 带有正文和 `final_answer` 时，发布等待回合结束的进度提示。`error.willRetry` 明确为真时，发布重试提示。两种提示随同回合的新活动、待用户操作、结束或 App Server 断连撤下。回合结局仍取定稿记录。
 - 普通消息的 `turn/start` 应答返回回合 ID 后，`dispatch.ts#CodexDispatch.send` 立即经 `host.emitEvent` 发出同构 `nativeId`（`<thread>:<turn>:web:<commandId>:user`）的 `native_input_receipt`，不等 Codex 完成首轮 prewarm、插件拉取和 `SessionStart` hook 后的 `userMessage` 回显再脱离「发送中」；`turn/steer` 仍等待用户项回显。`launch.ts#startCodexWarm` 在拿到临时 MCP 签名后、拉起 App Server 之前即 `alias` 真实预热键，避免启动途中到达的新会话错过预热并重复冷启动。
 
-- Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。
+- Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。会话的 MCP 查询只在该会话当前在线的 App Server 上请求 `mcpServerStatus/list`，带上原生线程 ID，返回前复核线程、连接和启动配置。切换中或离线时由目录层返回启动清单。
 - Codex 和 TRAE 的子任务活动按后端、子线程和该次回合生成停止目标。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
 - App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。
 - TRAE 的模型与技能目录、管理操作和独立侧边聊天复用鉴权回环 WebSocket。旧版没有该监听能力，或回环监听无法验证时，使用 Unix socket。侧边聊天借用主会话的连接时只断开自己的订阅。

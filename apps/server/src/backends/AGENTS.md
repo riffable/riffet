@@ -38,11 +38,13 @@ verify:
 
 - 成员选择器先选 Agent 再选配置。默认配置的 CLI 版本较旧时，`catalog.ts#listBackends` 同时检查其他配置的成员能力。创建会话以选中的配置为准。
 - 额度在 30 秒内复用服务端缓存。`wait=1` 在缓存过期后等待同一趟上游读取，默认调用可在陈旧期内先返回旧值。`refresh=1` 跳过新鲜期，复用在途读取。普通驱动保留项目与全局缓存隔离。
+- `supportsUsage` 按会话绑定档案的当前额度来源判断。`supportsMcpQuery` 取自 `sessionMcp` 或 `loaded`，读权限与开关分别声明。按会话查询 MCP 时，先读当前会话的在线状态，结果只返回给这次请求。缺少在线读数时使用项目启动清单，只有启动清单进入项目缓存。两者都缺时返回 `MCP_QUERY_UNAVAILABLE`。
 
 - App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。
 - Pi 的项目初次信任报告待操作，终端确认后恢复原队列。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
 
 - DSH 的斜杠技能来自原生 `runtime/skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。
+- 命令目录以驱动返回的顺序处理同名项。动态命令可补充静态命令的描述，并保留静态声明的结果位置和目标操作。动态 Skill 替换同名命令时不继承这些行为。侧聊能力取自驱动的 `streamDiscussion` 或 `gatewayProfile`，实际发送时再校验该会话的模型和凭据。
 
 - Pi 1.7 的斜杠菜单把技能列为命令 `/skill:name`。同名技能先取当前项目的 `.pi/skills`，再沿父目录找 `.agents/skills`（含最近的 Git 根），最后找 profile 的 `skills` 和用户的 `~/.agents/skills`。
 

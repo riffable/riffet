@@ -360,7 +360,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
       supportsSteer: true, supportsHistory: true, supportsModelSelection: true, supportsModeSelection: false,
       supportsPermissionSelection: true, supportsTerminal: true, supportsPrewarm: true,
       profileFields: { executablePlaceholder: 'claude', configDir: true, disableAutoUpdate: true },
+      slashPolicy: { unknown: 'forward', result: 'terminal' },
       slashCommands: [
+        // /plan is an interactive TUI command omitted from the stream-json listing.
+        { name: 'plan', description: 'Enable Plan mode or view the current plan' },
         { name: 'model', description: 'Change the Claude model' },
         { name: 'permissions', description: 'View native permission rules' },
       ],
