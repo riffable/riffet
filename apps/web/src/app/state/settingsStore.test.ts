@@ -61,6 +61,20 @@ describe('settings store write queue', () => {
     expect(createSettingsStore(server.current()).current()).toMatchObject(expected);
   });
 
+  it('remembers permission overrides alongside existing model defaults without clobbering other fields', async () => {
+    const server = fakeServer({ nativeBackendDefaults: { claude: { profileId: 'default', model: 'opus', mode: 'agent', approval: 'auto' } } });
+    const store = createSettingsStore(server.current());
+    store.remember('claude', { approval: 'bypassPermissions' });
+    await vi.waitFor(() => expect(server.bodies.length).toBe(1));
+    expect(server.current().nativeBackendDefaults?.claude).toMatchObject({
+      profileId: 'default',
+      model: 'opus',
+      mode: 'agent',
+      approval: 'bypassPermissions',
+    });
+    expect(store.current().nativeBackendDefaults?.claude?.approval).toBe('bypassPermissions');
+  });
+
   it('combines sidebar changes, retains unavailable slots, and skips unchanged drops', async () => {
     const initial = { sidebarPinned: ['assistant', 'activity', 'tasks', 'plugins', 'other/hidden'] };
     const { bodies, current } = fakeServer(initial);

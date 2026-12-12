@@ -1994,3 +1994,11 @@
 - **替代**：2026-12-09「运行前提（Node / tmux）分级暴露，Mac 内嵌私有 tmux」中所有与 `tmux` 打包、探测及界面提示相关的部分；该决定中的 CLI Node 门槛提示与 `riffet update` 前置校验继续保留。
 - **范围**：契约、服务端、Web 与 macOS 打包脚本。
 - **规则**：[RIFFET-MUX.md](../RIFFET-MUX.md)；代码见 `apps/server/src/terminal/mux-bin.ts`、`apps/server/src/doctor.ts`、`apps/web/src/app/settings/SupportSections.tsx`、`apps/macos/scripts/build-server-payload.sh`。
+
+## 2026-12-12 · 新建会话页切权限模式直接覆盖 Agent 默认权限，会话内与工作模式独立
+
+- **决定**：在普通新建会话页切换权限模式（`approval`）时，直接通过设置接口覆盖写回服务端 `nativeBackendDefaults[backendId].approval`，与「设置 › Agent › 新会话 › 默认权限模式」共用同一份真相源（后改者生效、跨端同步）。已有会话内切换权限模式继续只走 `nativeSetApproval`，不覆盖默认；工作模式（`mode`）保持独立，新建会话页临时切换不写回默认，且在移动端发起会话后清理临时草稿覆盖。团队成员页与远端关联服务器的新建页不写回本机 Agent 全局默认。服务端 `resolveNativeSessionInput` 读取已保存的 `defaults.approval` 不再受默认 `profileId` 匹配条件限制，只要当前 profile 的 `capabilities.permissions` 支持即生效，否则平滑回退到 `defaultBackendPermission`。
+- **原因**：此前 Web/Mac 新建会话后权限重置回设置值、Android 进程内残留、iOS 落盘草稿甚至反向盖住设置页，四端行为分裂；且用户在新建会话页手动切到高自主权限（如 `bypass`）后，下次新建又掉回 `auto` 明显违背直觉。统一写回服务端默认既满足「后选覆盖」的直觉，也彻底消除本地记忆与设置页双源冲突；全放行档的防误操作由选择器本身的警示色承担。
+- **否决**：在客户端另存一份本地 `lastApproval`（与设置页形成两套真相源，导致设置页修改不生效）；会话内切换也覆盖全局默认（单次临时提权或临时切只读会污染后续新会话）；工作模式一起自动覆盖默认（`plan` 等更偏向单次任务模式）。
+- **范围**：服务端、Web、macOS、Android、iOS。
+- **规则**：[Cursor 与原生会话指南](../guide/cursor.md)；代码见 `apps/server/src/native/session-input.ts`、`apps/web/src/app/state/settingsStore.ts`、`apps/web/src/app/Workbench.tsx`、`apps/web/src/app/ProjectHome.tsx`、`apps/macos/Riffet/App/Workbench.swift`、`apps/macos/Riffet/Features/Home/HomeView.swift`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ProjectHome.kt`、`apps/mobile/iosApp/Riffet/Features/Home/TaskOptions.swift`、`apps/mobile/iosApp/Riffet/Features/Home/NewTaskView.swift`。

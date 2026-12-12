@@ -801,6 +801,7 @@ private fun HomeContent(
                 attachments = emptyList()
                 references = emptyList()
                 thumbnails = emptyMap()
+                config.clearTransientPicks()
                 drafts?.save(draftId, draft)
                 assistant?.onStarted?.invoke(config.agent, config.profileId, config.model)
                 onOpenSession(session)
@@ -1050,7 +1051,10 @@ private fun HomeContent(
                         value = config.approval,
                         currentLabel = optionLabelOf(it.permissions, config.approval, stringResource(Res.string.pickers_approval_title)),
                         disabledReason = null,
-                        onSelect = { approval -> config.approval = approval },
+                        onSelect = { approval ->
+                            config.approval = approval
+                            config.rememberApproval(approval, store::applySavedSettings)
+                        },
                         onBack = back,
                     )
                 }
@@ -1344,6 +1348,50 @@ internal class HomeConfig(
             catch (cancellation: CancellationException) { throw cancellation }
             catch (_: Throwable) { }
         }
+    }
+
+    private var approvalWriteVersion = 0
+    private var approvalWritesPending = 0
+
+    /**
+     * Saves the permission mode picked on the new-session page as the agent's default so Settings
+     * and future new sessions share one source of truth; linked servers and member composers stay local.
+     */
+    fun rememberApproval(approval: String, onSaved: (riffet.contracts.AppSettings) -> Unit) {
+        if (!remembersPicks || activeServerId.isNotEmpty() || approval.isBlank()) return
+        val api = api ?: return
+        val backend = agent
+        val previous = settings?.defaultsFor(backend)
+        if (previous?.approval == approval && approvalWritesPending == 0) {
+            if (picks.approval == approval) pick(picks.copy(approval = null))
+            return
+        }
+        val version = ++approvalWriteVersion
+        approvalWritesPending += 1
+        val update = withAgentDefaults(settings, backend, (previous ?: riffet.contracts.NativeBackendDefaults()).copy(approval = approval, profileModels = null))
+        scope.launch {
+            try {
+                val saved = api.updateSettings(update)
+                if (version != approvalWriteVersion) return@launch
+                if (activeServerId.isEmpty()) {
+                    // Invalidate the old defaults even if the next settings update restores them.
+                    loadedKey = null
+                    settings = saved
+                    if (agent == backend && picks.approval == approval) pick(picks.copy(approval = null))
+                }
+                onSaved(saved)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+            } finally {
+                approvalWritesPending -= 1
+            }
+        }
+    }
+
+    /** Clears per-session composer overrides after starting a conversation so the next one follows saved defaults. */
+    fun clearTransientPicks() {
+        if (picks.mode != null || picks.approval != null) pick(picks.copy(mode = null, approval = null))
     }
 
     /** Resolves the picks against the loaded catalog: a pick it still offers stays, the rest follow the defaults. */

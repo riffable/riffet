@@ -1998,6 +1998,8 @@ describe('app route surface after ACP removal', () => {
     expect((await call('GET', '/api/sessions')).json().find((item: { id: string }) => item.id === existing.json().id).approval).toBe('on-request');
     expect((await call('POST', '/api/sessions', { ...input, approval: 'on-request' })).json().approval).toBe('on-request');
     expect((await call('POST', '/api/sessions', { ...input, backendId: 'cursor' })).json().approval).toBe('allowlist');
+    expect((await call('POST', '/api/backends/codex/profiles', { id: 'team', name: 'Team', defaultModel: 'team-model' })).statusCode).toBe(200);
+    expect((await call('POST', '/api/sessions', { ...input, backendProfileId: 'team' })).json()).toMatchObject({ backendId: 'codex', backendProfileId: 'team', approval: 'read-only' });
 
     const invalid = await call('PATCH', '/api/settings', { nativeBackendDefaults: { codex: { ...codex, approval: 'allowlist' }, cursor } });
     expect(invalid.statusCode).toBe(400);

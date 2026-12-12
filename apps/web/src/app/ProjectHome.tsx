@@ -140,6 +140,8 @@ export interface NewSessionComposerProps {
   onError: (message: string) => void;
   /** Called when the user picks a model here, so the choice can be remembered globally. */
   onRememberModel?: (model: string) => void;
+  /** Called when the user picks a permission mode here, so it becomes the Agent's default. */
+  onRememberApproval?: (approval: string) => void;
   /** Fullscreen editing; the host makes the rest of the page inert while it is open. */
   fullscreen?: boolean;
   onFullscreenChange?: (open: boolean) => void;
@@ -166,7 +168,7 @@ interface Props extends NewSessionComposerProps {
 /**
  * The directory, agent, model and first message of a new conversation: the project page's hero.
  */
-export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
+export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
   const quickChat = backendId === 'chat';
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
@@ -239,6 +241,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   );
   const [selection, setSelection] = useState(defaultModel);
   const [selectionEdited, setSelectionEdited] = useState(false);
+  const [approvalEdited, setApprovalEdited] = useState(false);
   /*
    * The composer survives tab/provider switches. Each target keeps its own model and approval;
    * returning to it restores explicit picks while untouched controls follow their saved defaults.
@@ -246,14 +249,16 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // The 助理 or team member keeps a choice of its own, apart from the same agent's elsewhere.
   const choiceScope = `${activeServerId ? `${activeServerId}${CHOICE_SEPARATOR}` : ''}${memberScopePrefix}${backendId}${CHOICE_SEPARATOR}${profileId ?? ''}`;
   const [selectionScope, setSelectionScope] = useState(choiceScope);
-  const choices = useRef(new Map<string, { selection: string; approval: string; mode?: string; edited: boolean }>());
+  const choices = useRef(new Map<string, { selection: string; approval: string; approvalEdited: boolean; mode?: string; edited: boolean }>());
   if (selectionScope !== choiceScope) {
-    choices.current.set(selectionScope, { selection, approval, mode: pickedMode, edited: selectionEdited });
+    choices.current.set(selectionScope, { selection, approval, approvalEdited, mode: pickedMode, edited: selectionEdited });
     const previous = choices.current.get(choiceScope);
+    const scopedApproval = assistant || Boolean(activeServerId);
     setSelectionScope(choiceScope);
     setSelectionEdited(previous?.edited ?? false);
     setSelection(previous?.edited ? previous.selection : defaultModel);
-    setApproval(previous?.approval ?? defaultApproval);
+    setApprovalEdited(scopedApproval ? (previous?.approvalEdited ?? false) : false);
+    setApproval(scopedApproval && previous?.approvalEdited ? previous.approval : defaultApproval);
     approvalBaseline.current = defaultApproval;
     setPickedMode(previous?.mode);
     modeBaseline.current = defaultMode;
@@ -482,6 +487,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   useEffect(() => {
     const previous = approvalBaseline.current;
     approvalBaseline.current = defaultApproval;
+    if (previous !== defaultApproval) setApprovalEdited(false);
     setApproval((current) => previous !== defaultApproval || !capabilities?.permissions.some((option) => option.id === current) ? defaultApproval : current);
   }, [capabilities, defaultApproval]);
   useEffect(() => {
@@ -651,7 +657,11 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             side={fullscreen ? 'top' : 'bottom'}
             value={approval}
             options={capabilities.permissions}
-            onChange={setApproval}
+            onChange={(next) => {
+              setApproval(next);
+              setApprovalEdited(true);
+              if (!quickChat) onRememberApproval?.(next);
+            }}
             {...(capabilities.supportsModeSelection ? { modes: capabilities.modes, mode, onModeChange: setPickedMode } : {})}
             compact={!mobile}
             disabled={busy || !capabilities.supportsPermissionSelection}
