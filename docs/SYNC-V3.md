@@ -4,10 +4,7 @@
 
 ## 现状
 
-- 只有 Codex / TraeX 写日志（`codex/index.ts` 的 `journaled`），其子 Agent 仍在内存里按 `index+1` 编号。
-- Claude 没有写日志：按 `mapped.length+1` 重映射（原 `claude/history.ts`），只把活动全文写成 blob。
-- Cursor 用 `position*STRIDE`、随机 generation（`native/transcript.ts`）；Droid、DSH 用 `*STRIDE`；三者的活动编号都由 `ActivitySequences` 现造。
-- 服务端进程内的消费者也读这条流：dispatcher 回执、搜索索引、统计。
+所有内置与插件后端均已实现 `TranscriptSource` 增量写入日志，服务端由 `TimelineService` 折叠为 `TimelineRow` 并经 v3 接口同步；进程内消费者（dispatcher 回执、搜索索引、统计）均改读 `journal/feed.ts`。切换前的遗留路径（`STRIDE`、`ActivitySequences`、`codex/index.ts` 的 `journaled`、原 `claude/history.ts` 与内存下标重映射）已于 2026-10-26 全部移除。
 
 ## 传输
 
@@ -29,7 +26,7 @@ GET /api/sessions/:id/media?snapshot=<工具结果引用>                       
 
 发送、引导、交互、停止活动等控制请求不变。
 
-Claude `Read` 返回路径图片时，工具行的 `content.snapshot` 指向那次调用在原始转写里的图片。`path` 保留文件名和位置。客户端显示预览时才请求快照；只有路径的记录仍走原有文件预览。旧客户端继续使用 `path`，已内联的小图沿用原数据。快照随原始转写保留，服务端按会话校验引用、图片格式和大小。
+工具调用返回图片（带 `path` 的本地图片或超过内联上限的图片数据）时，写入日志前统一由 `apps/server/src/timeline/tool-images.ts` 跨 Agent 捕获为会话级 blob，工具行的 `content.snapshot` 记为 `blob:<sha256>`（历史 Claude `Read` 记录亦兼容指向原始转写的引用）。`path` 保留文件名和打开位置。客户端显示预览时才请求快照；只有路径的记录仍走原有文件预览，旧客户端继续使用 `path`，未带路径的内联小图沿用原数据。服务端按会话校验归属、图片格式与大小，单会话受 `STORAGE_BUDGET.toolImageSessionBytes` 约束。
 
 **多服务器**　工具图片属于会话（A 类），请求发给会话所在服务器，复用会话媒体接口的 `serve` 策略。对端离线时显示现有的图片加载失败状态。Mac 属于 W 类，原生会话使用相同的快照。
 
@@ -40,19 +37,19 @@ export type SyncLane = 'main' | `sub:${string}`;
 export interface RowEvent { type: string; data: Record<string, unknown>; createdAt: string; lastAt: string; runId?: string; nativeId?: string; nativeTurnId?: string; sourceIds: string[] }
 interface RowBase { key: string; pos: number; turn: string; seq: number; rev: number; runId?: string; event: RowEvent; truncated?: { blobRef: string; bytes: number } }
 export type TimelineRow = RowBase & (
-  | { kind: 'user'; text: string; attachments: UserAttachment[]; pending?: 'queued' | 'preparing' | 'unconfirmed' | 'failed' }
+  | { kind: 'user'; text: string; attachments: UserAttachment[]; references?: CapturedSessionReference[]; agents?: AgentMention[]; pending?: 'queued' | 'preparing' | 'unconfirmed' | 'failed' }
   | { kind: 'assistant'; text: string; phase?: 'commentary' | 'final_answer' }
   | { kind: 'thought'; text: string; channel: ReasoningChannel }
-  | { kind: 'tool'; job?: NativeJob; activity?: NativeActivity; subagent?: { lane: SyncLane; agentId: string; running: boolean; title?: string; subagentType?: string; model?: string; rows: number; turnId?: string; status?: TurnOutlineV3['status']; startedAt?: string; endedAt?: string } }
+  | { kind: 'tool'; job?: NativeJob; activity?: NativeActivity; subagent?: { lane: SyncLane; agentId: string; running: boolean; title?: string; subagentType?: string; model?: string; rows: number; turnId?: string; status?: TurnOutlineV3['status']; startedAt?: string; endedAt?: string; changes?: FileChange[] } }
   | { kind: 'plan'; entries: Record<string, unknown>[] }
   | { kind: 'image'; src: string }
-  | { kind: 'status'; tone: 'danger' | 'muted'; text: string }
+  | { kind: 'status'; tone: 'danger' | 'muted'; text: string; detail?: string }
   | { kind: 'task_notification' /* 字段同 web session/model.ts */ }
   | { kind: 'activity'; activity: NativeActivity });
-export interface TurnOutlineV3 { turn: string; turnId: string; startPos: number; endPos?: number; status: 'running' | 'completed' | 'failed' | 'cancelled'; at: string; endedAt?: string; preview?: string; hasUserMessage?: boolean; hasAttachments?: boolean; rows: number; runId?: string }
+export interface TurnOutlineV3 { turn: string; turnId: string; startPos: number; endPos?: number; status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'outcome_unknown'; at: string; endedAt?: string; preview?: string; hasUserMessage?: boolean; hasAttachments?: boolean; rows: number; runId?: string }
 export type SyncFrame =
   | { type: 'hello'; protocol: 3; lane: SyncLane; generation: string; headSeq: number; mode: 'delta' | 'snapshot'; session: Session; status: NativeStatus;
-      interaction: NativeInteraction | null; runs: Run[]; activities: NativeActivity[]; context?: NativeContext; outline: { turnCount: number; turns: TurnOutlineV3[] }; outputs?: SessionOutputsSummary; catchingUp?: boolean }
+      interaction: NativeInteraction | null; runs: Run[]; activities: NativeActivity[]; context?: NativeContext; outline: { turnCount: number; turns: TurnOutlineV3[] }; outputs?: SessionOutputsSummary; catchingUp?: boolean; control?: SessionControlSnapshot }
   | { type: 'caughtUp'; generation: string; headSeq: number }
   | { type: 'snapshot'; generation: string; asOfSeq: number; part: number; final: boolean; rows: TimelineRow[]; hasBefore: boolean }
   | { type: 'rows'; generation: string; from: number; to: number; upserts: TimelineRow[]; deletes?: string[] }
@@ -61,6 +58,7 @@ export type SyncFrame =
   | { type: 'runs'; runs: Run[] } | { type: 'run'; run: Run } | { type: 'activities'; live: NativeActivity[] }
   | { type: 'outline'; turnCount: number; turns: TurnOutlineV3[] } | { type: 'outputs'; outputs: SessionOutputsSummary } | { type: 'context'; context?: NativeContext }
   | { type: 'metrics'; metrics: StepMetrics; run?: RunMetrics; runId?: string; nativeMessageId?: string } | { type: 'session'; session: Session }
+  | { type: 'control'; control: SessionControlSnapshot }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 export interface TimelinePage { generation: string; rows: TimelineRow[]; hasBefore: boolean; hasAfter: boolean }
 export interface TimelineChanges { generation: string; headSeq: number; mode: 'delta' | 'snapshot'; from?: number; to?: number; rows: TimelineRow[]; deletes?: string[]; hasBefore?: boolean }
@@ -76,7 +74,7 @@ Kotlin 侧 `kind`、`pending`、帧 `type` 一律宽松解码：未知值跳过�
 
 - `journal_events.seq` 只属于写入侧。同步使用**车道 seq**：`timeline_rows` 中某行内容摘要变化或被删除即得到 `seq = last+1`，按 `(session, lane)` 严格连续、持久化、跨重启不变。
 - 不直接用日志 seq：draft、tombstone、meta 行对客户端不可见；Run 的变化不在日志里；折叠规则升级需要重折叠。
-- `generation = sha1(journalGeneration + FOLD_VERSION)`，只在日志因身份变化重建、scratch→real 提升、折叠规则版本变化时更换。
+- `generation = sha1(journalGeneration + '\n' + FOLD_VERSION + (epoch ? '\n' + epoch : ''))`（`apps/server/src/timeline/fold.ts#generationOf`、`apps/server/src/timeline/tables.ts` 的 `timeline_heads.epoch`），只在日志因身份变化重建、scratch→real 提升、折叠规则版本变化或冷会话行清扫（`epoch` 递增）时更换。
 
 ### 续传与缺口
 
@@ -108,9 +106,9 @@ Kotlin 侧 `kind`、`pending`、帧 `type` 一律宽松解码：未知值跳过�
 ## 时间线由服务端折叠
 
 - `apps/web/src/app/session` 的 `projectEvents.ts`、`buildTimeline.ts`、`timelineTurns.ts` 原样搬到 `packages/timeline/`（纯 TS），服务端在 `apps/server/src/timeline/` 运行。
-- 表 `timeline_rows(session_id, lane, key, pos, turn, seq, rev, run_id, deleted, payload)`，主键 `(session_id, lane, key)`，索引 `seq`、`pos`；另有 `timeline_heads`。
+- 派生表位于 `derived.db`（`apps/server/src/timeline/tables.ts`）：`timeline_rows(session_id, lane, key, pos, turn, seq, rev, run_id, deleted, kind, digest, bytes, truncated_hash, payload)`，主键 `(session_id, lane, key)`，索引 `seq`、`pos` 及部分索引 `user`、`truncated_hash`；另有 `timeline_heads`（含冷清扫 `epoch` 与子 Agent `summary`）、`timeline_turns`（回合大纲与可回退切点 `cut`）与 `timeline_row_outputs`（截断前文件产出记录）。
 - 活跃车道用 `IncrementalTimeline` 增量折叠；冷启动只重折叠未结束的回合，pass 状态从已持久化行的 `run_id` 补齐。输入为车道日志、`store.listRuns` 与 jobs；Run 或 job 变化后合并 50ms 再重折叠尾部。
-- 服务端下发的行：kind 与现有 TimelineItem 一致，带回合键与 runId；job 并入工具行；子 Agent 摘要；大纲。未被转写回显的 Run 作为 `pending` 用户行，`pos = 2^52`，键为 `user:<commandId>`，回显到达后原地移到真实位置，客户端不再按文本配对。
+- 服务端下发的行：kind 与现有 TimelineItem 一致，带回合键与 runId；job 并入工具行；子 Agent 摘要；大纲。未被转写回显的 Run 作为 `pending` 用户行，键为 `user:<commandId>`：已在当前日志写下 `meta.input`（`NativeRunDetails.inputEntry` 且 `generation` 与当前日志一致）的 Run 按该日志 `seq` 放置，未写栅栏或 `generation` 不一致时回退到 `PENDING_ROW_POS`（`2^52`）；回显到达后原地移到真实位置，客户端不再按文本配对。
 - 子 Agent 摘要以车道最新的首次 `turn_started` 为当前轮次，迟到的旧轮记录或任务通知不覆盖明确的当前状态；只有开始标记变化也会更新父工具行。冻结行及冷启动恢复同样保留这条关联。
 - 后台 Agent 的 Activity 以 `toolCallId` 并入工具行，保留原 ID、耗时和停止能力。客户端只在已加载的工具携带同 ID、同发起调用的 Activity 时合并展示，分页窗口里缺少工具时仍显示独立 Activity；原活动行与停止协议不变。工具保留原始活动关联，耗时和停止入口只使用与当前轮状态一致且尚未过期的活动。冷启动只从每个 Activity 的最新版本恢复关联：同一 Agent ID 被新的工具调用复用后，旧工具行重启后不再带 `activity`（热折叠仍保留），摘要与独立 Activity 行不受影响。
 - 客户端保留：渲染与平台自己的分组（`transcriptRows.ts`、`TimelineRows.kt`）、toolView / lineDiff 解析、按 runId 显示 Run 状态、本地 outbox 行（同键，服务端行到达后去掉）、覆盖所有回合的虚拟化与按需取 blob。
@@ -120,28 +118,58 @@ Kotlin 侧 `kind`、`pending`、帧 `type` 一律宽松解码：未知值跳过�
 ## 写入契约（`apps/server/src/journal/ingest.ts`）
 
 ```ts
+export interface LaneBatch {
+  events: NativeWorkbenchEvent[];
+  drafts?: { finalId: string; event: NativeWorkbenchEvent }[];
+  retire?: string[];
+  cursor: string | null;
+  reproject?: true;
+  ended?: true;
+}
 export interface LaneWriter {
   readonly lane: SyncLane; readonly generation: string; readonly cursor: string | null;
-  commit(b: { events: NativeWorkbenchEvent[]; drafts?: { finalId: string; event: NativeWorkbenchEvent }[]; retire?: string[]; cursor: string | null }): void;
+  canReproject(event: NativeWorkbenchEvent): boolean;
+  commit(batch: LaneBatch): void;
+  inputSent(runId: string, commandId: string, at: string): { generation: string; seq: number };
   turnStarted(turnId: string, at: string, runId?: string): void;
-  turnEnded(turnId: string, status: 'completed' | 'failed' | 'cancelled' | 'interrupted', at: string): void;
-  readonly activities: ActivityLedger; child(toolCallId: string, agentId: string): LaneWriter; rebuild(reason: 'identity-changed'): void;
+  turnEnded(turnId: string, status: TurnEndStatus, at: string, error?: string): void;
+  turnEndStatus(turnId: string): TurnEndStatus | undefined;
+  turnEnd(turnId: string): { status: TurnEndStatus; at: string; error?: string } | undefined;
+  priorTurnEnd?(turnId: string, laterTurnId: string): ReturnType<LaneWriter['turnEnd']>;
+  turnReopened(turnId: string, at: string, cursor?: string): void;
+  turnContinued(turnId: string, from: string, at: string): void;
+  event(nativeId: string): NativeWorkbenchEvent | undefined;
+  eventOrder?(nativeId: string): number | undefined;
+  turnFailedAt(turnId: string, at: string, error: string): boolean;
+  transaction(task: () => void): void;
+  readonly activities: ActivityLedger;
+  child(toolCallId: string, agentId: string, info?: SubagentInfo): LaneWriter;
+  readonly subagents: readonly SubagentBinding[];
+  retireSubagent(toolCallId: string, replacementToolCallId?: string): void;
+  rebuild(reason: 'identity-changed'): void;
+  readonly scratch: LaneWriter | undefined;
+  openScratch(options?: { catchUp?: boolean }): LaneWriter;
+  promote(): void;
 }
 export interface TranscriptSource {
   identity(): string | undefined;
   pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }>;
+  preparePull?(w: LaneWriter, signal: AbortSignal): Promise<void>;
+  cancelBackground?(): void;
+  pullMainTail?(w: LaneWriter, signal?: AbortSignal): Promise<void>;
   watch?(w: LaneWriter, wake: () => void): () => void;
   drain(w: LaneWriter): Promise<void>;
+  settleTurnEnd?(w: LaneWriter, end: { turnId: string; status: TurnEndStatus; at: string; error?: string }): Promise<boolean>;
 }
 ```
 
-`NativeBackendDriver` 新增 `transcript(host, session, profile): TranscriptSource`，删除 `snapshot().events`、`history()`、`journalHistory()` 与 `subscribe` 中的 reset / append / subagent / job。每个后端必须满足：
+`NativeBackendDriver`（`apps/server/src/backends/types.ts`）通过必需方法 `transcript(host, session, profile): TranscriptSource` 接入日志，删除了旧版 `snapshot().events`、`history()`、`journalHistory()` 与 `subscribe` 中的 reset / append / subagent / job。每个后端必须满足：
 
 - **G1** 不自行编号：不用 STRIDE、`length+1`、`ActivitySequences`。
 - **G2** nativeId 由原生数据确定（uuid、item id、行号+part），重读与重启不变；更新是同一 id 的新版本。
 - **G3** 每个可见事件带 turnId；每个回合（含在终端里直接输入的）都写 turn_started / turn_ended。
 - **G4** 车道内按转写顺序追加；大会话首次导入走 scratch 尾窗再 promote，generation 只换一次。
-- **G5** 不写 raw；超过 64KB 的 payload 由日志转为 blob。
+- **G5** 不写 raw；超过 `2 KiB`（`STORAGE_BUDGET.journalInlineBytes` / `JOURNAL_PAYLOAD_LIMIT`）的 payload 由日志转为 blob。
 - **G6** 写 turn_ended 前先 drain，读尽已落盘的尾部；`interrupted` 可能来自尚未落定的历史读取，原生数据恢复执行或给出其他终态时用 `turnReopened` 作废它并把游标退回该回合重读，已提交的完成 / 失败 / 取消不退回。
 - **G7** 游标与行在同一事务提交；从任意已提交游标重放写入 0 行。
 - **G8** 只有原生会话身份变化才 rebuild。
@@ -164,7 +192,7 @@ export interface TranscriptSource {
 ## 下线 v2
 
 - v2 路由（`.../native/stream`、`.../native/snapshot`、`.../native/history`）直接删除，与未知路由一样返回 404；不支持旧客户端，新客户端通过 `/health` 的 `protocol.version < 3` 或 `/api/v3` 404 判断服务端过旧。
-- `PROTOCOL_INFO = { version: 3, features: ['list-etag', 'sync-v3', 'integrations-v1'] }`。
+- `PROTOCOL_INFO.version = 3`；切换初期的 `features` 为 `['list-etag', 'sync-v3', 'integrations-v1']`，当前 `packages/contracts/src/protocol.ts` 已声明 17 项协商特性（包含 `session-delete-v1`、`list-delta`、`plugin-agents`、`server-links-v1`、`team-members`、`transport-tls-v1` 等）。
 
 已删除（约 1.9 万行）：服务端 v2 流与窗口（`routes/native.ts` 流部分、`streamSequence.ts`、`transcript-window.ts`、`ActivitySequences`、`withRevision`、各后端游标与 STRIDE）；Web 的 `nativeStream`、`reconcileSnapshot`、`sequenceTally`、`streamResume`、`nativeHistoryLoad`、`nativeTimeline`、`subagents`；Kotlin 的 `ProjectEvents.kt`、`NativeTimeline.kt`、`ResidentTranscript.kt`、`Subagents.kt`、`Model.kt` 的时间线部分、`NativeStream.kt`、`SessionStore.kt` 的同步部分、`TranscriptCache.kt`、`SessionSubagents.kt`；契约里的 `run-delta`、`reset-tail`、`NativeHistoryPage` 与 v2 `NativeStreamMessage`。
 
@@ -214,7 +242,7 @@ export interface TranscriptSource {
 - [x] 回合结束：服务把 ingest 交给后端（`host.transcript`：`drain`/`endTurn`/`withSource`/`wake`），写到 `w.scratch ?? w`，且都先 drain。Claude：CLI 退出由 `exited()` 交给 source，在读尽之后结束回合与遗留活动，Stop hook 不写 `turn_ended`，`settleActivities` 已移入 source（子 Agent meta、任务输出文件）；Cursor：hook 与回答落定路径调用 `source.endTurn`；Droid：进程在回合中退出时 `endOpenTurns`；DSH：进程崩溃后 `endOpenTurn`，DSH 恢复会话时写的收尾记录不再重复。Codex 的回合起止由 source 自己从线程读到。
 - [x] 跟随：provider watch 存在且有人监听、有未结束的 Run 或 provider 在运行时，服务端 `ingest.follow` 该会话，与是否开着 v3 流无关。dispatcher 回执（`backends/dispatch-feed.ts`）、搜索索引（`LiveTranscriptIndex.observeEntities`）、统计（`NativeBackendService.readJournal`）都改读 `journal/feed.ts`；回执的 baseline 取服务车道日志的末行，Run 结果取自回合起止标记（失败原因在 `turn_ended.error`）。
 - [x] Codex：服务挂上 ingest 后，v2 运行时不再写日志（只读的 `CodexJournalSpace`，内存编号），也不再导入历史；v2 客户端的转写由 codex/journal-view.ts（已随 v2 删除）从 v3 写的日志供给（新实体追加、活动新状态按行号追加、草稿按块下发、其余变化发 reset；历史翻页读同一份日志），编号与 generation 跨重启不变。后台终端轮询在有 v3 reader 跟随时继续。失败回合的原因写进结束标记。
-- [x] 其余接线：jobs 接入 TimelineService（`listJobs`/`onJobChanged`）；`watchControl` 只收控制消息，不再挂在 v2 转写监听者上；DSH 的 `stopActivity` 走车道 ledger；DSH 只有子会话或 DSH 自己界面写入时，由 bridge 的 `session/changed`（旧宿主忽略）与会话目录监视唤醒 source。服务端目前没有删除会话的路径（只有归档），因此没有接 `timeline.drop` + `ingest.forget`；将来加删除时一并调用。
+- [x] 其余接线：jobs 接入 TimelineService（`listJobs`/`onJobChanged`）；`watchControl` 只收控制消息，不再挂在 v2 转写监听者上；DSH 的 `stopActivity` 走车道 ledger；DSH 只有子会话或 DSH 自己界面写入时，由 bridge 的 `session/changed`（旧宿主忽略）与会话目录监视唤醒 source。后续已落地 `DELETE /api/sessions/:id`（`session-delete-v1`，`apps/server/src/session-deletion.ts`），删除空闲会话时一并调用 `ingest.forget` 与 `timeline.drop`。
 - [x] 主线程：各后端读取按时间片让出事件循环（Claude 25ms、Cursor 40ms、Droid/DSH/Codex 20ms），DSH 跳过前缀时也会让出、导入期间复用同一份已读日志；时间线折叠每步最多 1000 行日志（首次折叠、导入时分多步，`ready()` 等到折完）；Codex 活动对账改走活动索引而不是整份 projection。实测（真实会话副本与合成样本，含 JournalFeed、搜索索引与 v3 时间线订阅）单次事件循环最长：Claude 54ms、Cursor 80ms、Droid 49ms、DSH 40ms、Codex 82ms。
 - [x] 新错误码已进入 `i18n/errors/sync.json`（zh/en）。
 
@@ -239,9 +267,8 @@ export interface TranscriptSource {
   - 后台任务的 `stopping` 只进了运行时的状态摘要，没进日志（v2 由流下发），客户端从 running 直接跳到 stopped（场景 13）。现在同时写入车道 ledger，CLI 没停下的改回 running。
   - Monitor 的第一条事件可能早于它的启动结果进入 CLI 队列，活动的首个状态没有 `toolCallId`（切换前已存在）；现在取尚未返回结果、描述相同的 Monitor 调用。
   - 探针：场景 11 在较慢模型上超出 300s 预算，改为再加 300s；场景 5 的 CLI 结束发起回合后立刻处理子 Agent 的通知时，改为检查状态随之为 busy。
-- 后端内部仍保留只为控制路径服务的 v2 时代读取。逐个看过，都不是小改动，暂不改（不改协议，以后单独收窄）：
+- 后端内部仍保留只为控制路径服务的 v2 时代读取（Claude 原 `ClaudeTranscript` 已随单一摄取改造拆除；其余暂不改、不改协议，以后单独收窄）：
   - Cursor `NativeService` 在内存中映射 chat store：同一份映射还供标题、输出速度（`CursorTranscriptMeter`）、子 Agent 发现、后台任务、活动时间、`turnObserver` 与 Cursor 自己的工具统计（`ownsSessionObservation`）使用，压缩活动的结束也靠它的 `append`。改读日志要把这些消费者一起迁到 `journal/feed.ts`，并处理日志只在会话被跟随时才写入的时间差。
-  - 旧版 Claude 运行时的 `ClaudeTranscript`：回合状态由 Stop hook、`turn_duration` 行、中断标记、排队操作与发送中的 Run 共同决定，日志的回合起止只是其中一部分输入；`injectActivity` 的 `mapped.length+1` 只在这份内存映射里编号，不进日志。改读日志等于重写状态机。
   - Codex 运行时的常驻事件与 `CodexJournalSpace`：常驻事件还承担草稿与已提交条目的对照、TRAE 位置 id 的去重、计划、标题、回合结果与命令归属；没有挂 ingest 的宿主（单测、工具）里运行时仍自己写日志（`journalRead === false`）。删掉需要把这些判断改为读 `transcript-source.ts` 写的日志并改写对应测试。
   - Droid 的 `state.events`：用于标题、子 Agent 登记、`fireAndForget` 的调用参数与「回合结束前是否见过提问」，打开时 `loadTranscript` 读会话文件也为了 Droid 自己的消息 `seq`（实时工具结果的 id 依赖它），日志里没有这个数。DSH 的 `state.events` 只剩去重集合的作用，子 Agent 的运行态仍由 RPC 读子会话页判断；两者都与实时通知交织，不是单点替换。
 - 删除的 v2 测试（2026-10-26 补齐）：在 v3 路径上重写了控制行为——Codex 的 context 窗口三条（provider 给出的窗口、从 rollout 补窗口、`thread/contextUsage` 的分项与缓存写入）、审批映射（含失败回合的原因经 `transcript()` 写入 `turn_ended` 并脱敏）、异步提问在别处回答与随回合结束清除、取消提问等待 `turn/completed` 且不编造答案（`codex/index.test.ts`）；同步服务的 `interaction` 帧（`sync/sync.test.ts`）；`StatsLedger.sessionMetrics` 的断言（`stats/ledger.test.ts`）。有意不移植：

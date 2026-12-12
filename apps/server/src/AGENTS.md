@@ -18,7 +18,7 @@ verify:
 
 - 按层组织，导入只能指向下层（`docs/guide/architecture.md`「服务端分层」）。`pnpm check:layers` 拦下新增的越层导入；需要上层的东西时由 `app.ts#createApp` 传进来，或者把公共部分下沉。
 - 预热的进程只交给启动配置与预热键完全一致的新会话，不一致时静默冷启动，不报错（`docs/PLUGIN_ARCHITECTURE.md`「预热」）。页面的请求一律经 `native/session-input.ts#resolveNativeSessionInput` 解析，会话一侧读存储的会话。
-- 给会话加了影响启动或工具列表的字段，加进 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端的预热键在类型检查时会要求处理它；Cursor 插件的 `resourceKey` 在仓库外，要自己跟上；影响 Riffet MCP 工具的还要让 `riffet-mcp/service.ts#draftOf` 跟上。
+- 给会话加了影响启动或工具列表的字段，加进 `backends/shared/launch-input.ts#SessionLaunchInput`，各后端的预热键在类型检查时会要求处理它；内置 Cursor 插件的 `resourceKey` 在 `plugins/riffet/cursor/native/runtime.ts`，要同步跟上；影响 Riffet MCP 工具的还要让 `riffet-mcp/service.ts#draftOf` 跟上。
 - 原生 Run 的状态组合只在 `store/run-lifecycle.ts#lifecycleOf` 一处解读（docs/TURN-LIFECYCLE.md §12）。「还占着会话吗」一律问 `Store.listActiveRuns`，不自己按 `delivery`、`state`、`queueReleasedAt` 过滤；`Store.listReconcilableRuns`（已放行、回执或结局未闻）只给更正历史的路径用，用到的位置列在该文档 §12.3，新增一处要同时登记。
 - 原生 Run 改状态走 `Store.applyRunEvent`：调用点给出发生了什么（`store/run-machine.ts#RunEvent`），下一个状态由 `store/run-machine.ts#advance` 决定，事件不适用就不写入。同时给出的旧字段要和状态机的结果读成同一个状态，不一致会被报告并让测试失败（docs/TURN-LIFECYCLE.md §12.7）。只改数据（ID、回合绑定、时间点、诊断）走 `Store.annotateNativeRun`，它拒绝读出来状态变了的补丁；`Store.updateRun` 改不了生命周期。需要一种新迁移时先加事件并在 `store/run-machine.test.ts` 的事件表里登记。测试要把 Run 直接放进某个状态，用 `store/testing.ts#seedNativeRun`。
 
@@ -26,7 +26,7 @@ verify:
 
 - 权限通知只在同时有明确的单次允许和拒绝动作时给出快捷按钮。带授权详情或只有中性选项时打开会话查看原文（`push/service.ts#interactionCategory`）。
 
-- 本模块不直接解析外部输入：Agent CLI 归 `backends/` 下各模块，tmux 归 `terminal/`，HTTP 与 WebSocket 契约归 `routes/`。
+- 本模块不直接解析外部输入：Agent CLI 归 `backends/` 下各模块，终端宿主（`riffet-mux` 与 `tmux`）归 `terminal/`，HTTP 与 WebSocket 契约归 `routes/`。
 - 持久状态在数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件里，打开方式在 `sqlite-storage.ts`。
 
 ## 排障
@@ -54,7 +54,7 @@ verify:
 - `riffet start` / `restart` 报启动失败或等得久：服务在监听前写 `server.log` 的 `[riffet] starting: <阶段>`，就绪时写一行 `ready in …`，括号里是各阶段耗时，启动慢先看哪段最长。CLI 跟随这些行等待（`cli/startup.ts#waitForStartup`），只在进程退出或 `SERVER_BUDGET.startupStallMs` 内没有新日志时报错；卡住的进程不结束，`riffet stop` 会结束它。持有 `server.lock` 但还没写 `<stateDir>/daemon.json` 的 `serve` 进程算作启动中（`startingServer`）：`start`、`restart`、`stop`、`status` 都等它或报告它，不再拉起第二个去撞锁。
 - `riffet update` 报 `Could not tell which source CLI process <pid> uses`：`cli/source-update.ts#assertSourceProcessesStopped` 读不到该进程的 cwd，没法判断它命令行里的相对路径 `dist/cli.js` 或 `apps/server/src/cli.ts` 是不是本仓库的入口。看 `ps -p <pid> -o command=` 和 `lsof -a -p <pid> -d cwd`；相对路径从 cwd 解析后不存在的进程不算。
 - 设备在「设置 › 设备管理」里显示离线，但 App 开着且能用：`DeviceInfo.online` 来自 `riffet-mcp/devices.ts`，要么开着设备流，要么开着以该设备身份认证的 `/api/lists/stream`（`attend`）。两条都没有时，看客户端的列表流是否在后台被关掉；只看设备流的话，没开操作权限的 Android、iPhone 和浏览器永远离线。
-- 环境与依赖问题：`riffet doctor --json` 逐项列出 Node、tmux、各 CLI、端口和数据目录。
+- 环境与依赖问题：`riffet doctor --json` 逐项列出 Node、`riffet-mux` / `tmux`、各 CLI、端口和数据目录。
 - 数据库疑似损坏：服务启动一分钟后在 worker 里对 `workbench.db`、`journal.db` 各跑一次只读 `quick_check`（`storage/integrity.ts`），失败只写一条 `[riffet] <库>.db failed its integrity check` 错误日志，不删不改；`riffet doctor` 的 Storage 一节另做跨库一致性（缺失的大块数据、孤儿块、没有会话的日志、derived 超前于日志）。恢复用 `riffet restore --backup <dir> --state-dir <空目录>`。
 - 跨会话搜索两个字符的词（如「部署」）漏掉很久以前的消息：不足 3 个字符或含通配符的查询用不上 trigram 索引，按 `message_index_at` 索引从新到旧读，最多读 `MESSAGE_SEARCH_BUDGET.scanRows` 条（`store.ts#searchIndexedMessages`），索引超过这个行数时更早的消息搜不到，接口不告诉调用方结果被截断；按会话搜索不受限。
 - Riffet MCP 工具结果里 Agent 读到的只有一个计数或 id、没有正文：Claude Code 在结果带 `structuredContent` 时只把它交给模型，`content` 里的文字和图片被忽略。要模型读正文的工具不带 `structuredContent`（`channels/reading.ts#createChatReading`），或让两者内容一致（`riffet-mcp/tool-catalog.ts#textResult`）。
