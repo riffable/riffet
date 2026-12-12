@@ -1,4 +1,4 @@
-package riffet.ui.app
+package riffet.ui.page
 
 import riffet.ui.theme.LocalPageActive
 import androidx.compose.animation.core.Animatable

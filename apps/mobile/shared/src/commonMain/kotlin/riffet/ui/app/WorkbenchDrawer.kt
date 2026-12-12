@@ -1,5 +1,16 @@
 package riffet.ui.app
 
+import riffet.ui.agents.AgentGlyph
+import riffet.ui.page.DrawerValue
+import riffet.ui.page.LocalPaneTopInset
+import riffet.ui.page.PaneEnd
+import riffet.ui.page.PaneIcon
+import riffet.ui.page.PaneRow
+import riffet.ui.page.PaneSection
+import riffet.ui.page.rememberPaneTint
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarAction
+
 import riffet.ui.design.SkeletonBlock
 import androidx.compose.foundation.layout.ColumnScope
 import riffet.ui.design.AdaptiveSwitcherWidth
@@ -300,7 +311,7 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
                     val agent = AgentIds.builtin(quota.agent)?.let { backendName(it) } ?: quota.label
                     PaneRow(
                         listOfNotNull(agent, quota.plan).joinToString(" · "),
-                        leading = { PaneAgentMark(quota.agent, metrics.iconSize) },
+                        leading = { AgentGlyph(quota.agent, metrics.iconSize) },
                         trailing = { DrawerValue(windowLeftLabel(quota.window), phrase = true, color = tone, strong = tone != null) },
                         onClick = onStats,
                     )

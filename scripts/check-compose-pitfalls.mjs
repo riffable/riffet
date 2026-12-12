@@ -21,7 +21,7 @@ const staticLocals = new Set([
   'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageCoversBars', 'LocalPageDepth', 'LocalPickerHost',
   'LocalPickerNavigationPanel', 'LocalQuote', 'LocalRestoreNativeRun', 'LocalRunRecoveryStore',
   'LocalSessionReferenceOpen', 'LocalSessionReferenceStore', 'LocalSettingsSearchTarget', 'LocalSubagentOpen',
-  'LocalTabChrome', 'LocalTabMenu', 'LocalTerminalOpen', 'LocalVisualHostResumed',
+  'LocalTabChrome', 'LocalTabMenu', 'LocalTerminalOpen',
   'LocalRiffetMotion', 'LocalRiffetSnackbar', 'LocalRiffetSurfaces', 'LocalRiffetWindowInfo', 'LocalRiffetColors',
   'LocalRiffetCodeColors', 'LocalRiffetTypography', 'LocalRiffetDarkTheme', 'LocalRiffetThemeEntry',
   // Holders whose instance is fixed per list or per session; readers observe the State inside.
@@ -29,12 +29,30 @@ const staticLocals = new Set([
 ]);
 
 const foundation = /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?:design|theme)\//;
+const outsideWorkbench = /\/apps\/mobile\/shared\/src\/(\w+Main\/kotlin\/riffet\/(?!ui\/app\/).*)$/;
+// These are the remaining callers of workbench contracts. Keep the page primitives independent.
+const workbenchSymbols = new Map([
+  ['commonMain/kotlin/riffet/ui/composer/Composer.kt', ['AndroidShortcut', 'AndroidShortcutAction']],
+  ['commonMain/kotlin/riffet/ui/icons/IconPackState.kt', ['Tempo']],
+  ['commonMain/kotlin/riffet/ui/settings/SettingsNavigation.kt', ['title', 'LocalHasTeam', 'HomeTab', 'homeTabKey']],
+]);
 
 const rules = [
   {
+    name: 'workbench dependency outside ui/app',
+    files: outsideWorkbench,
+    test: (_, _lines, index, codeLines, path) => {
+      for (const [, symbol] of codeLines[index].matchAll(/\briffet\s*\.\s*ui\s*\.\s*app\s*\.\s*(\w+|\*)/g)) {
+        if (!workbenchSymbols.get(path.match(outsideWorkbench)[1])?.includes(symbol)) return true;
+      }
+      return false;
+    },
+    hint: 'use ui/page for shared page controls and bind workbench actions in ui/app',
+  },
+  {
     name: 'business screen imported by a foundation component',
     files: foundation,
-    test: line => /^\s*import\s+riffet\.ui\.(?:app|timeline|settings)\./.test(line),
+    test: line => /^\s*import\s+riffet\.ui\.(?:timeline|settings)\./.test(line),
     hint: 'receive window and playback state from the host, or move the feature into its own package',
   },
   // Keep the KMP logic consumable by Swift and the Compose UI behind the client boundary.
@@ -169,7 +187,7 @@ for (const source of sources) {
     const text = readFileSync(file, 'utf8');
     const lines = text.split('\n');
     // Check type names outside comments and literals while preserving line numbers. KDoc often names the source of a value.
-    const codeLines = foundation.test(sourcePath)
+    const codeLines = outsideWorkbench.test(sourcePath)
       ? text.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
         token => token.replace(/[^\n]/g, ' ')).split('\n')
       : null;
@@ -180,7 +198,7 @@ for (const source of sources) {
       const joined = /=\s*$/.test(code) ? code + (lines[index + 1] ?? '') : code;
       for (const rule of rules) {
         if (rule.files && !rule.files.test(sourcePath)) continue;
-        if (rule.test(joined, lines, index, codeLines)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
+        if (rule.test(joined, lines, index, codeLines, sourcePath)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
       }
     });
   }

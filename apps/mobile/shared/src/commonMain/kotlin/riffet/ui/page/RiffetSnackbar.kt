@@ -1,4 +1,4 @@
-package riffet.ui.app
+package riffet.ui.page
 
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.LocalInterfaceStyle
@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
 import riffet.ui.feedback.FeedbackTiming
-import riffet.ui.composer.feedbackNowMillis
+import riffet.ui.feedback.feedbackNowMillis
 import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkVisibility

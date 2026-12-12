@@ -4,7 +4,7 @@ import riffet.ui.preview.PlatformPdfPreview
 import riffet.ui.preview.htmlPreviewSupported
 import riffet.ui.preview.nativePdfSupported
 import riffet.ui.gesture.riffetHorizontalScroll
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.RiffetPageScaffold
 import androidx.compose.foundation.layout.PaddingValues
 
 import riffet.ui.design.LocalInterfaceStyle
@@ -13,10 +13,10 @@ import androidx.compose.ui.semantics.Role
 import riffet.ui.favorites.FolderFavoriteChips
 import riffet.ui.favorites.FolderFavoritesState
 import riffet.ui.favorites.rememberFolderFavorites
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.PageMoreAction
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.PageMoreAction
+import riffet.ui.page.PageBackHandler
 import riffet.ui.design.StyleTopBar
 import riffet.ui.design.RiffetSearchField
 import androidx.compose.foundation.lazy.LazyListState
@@ -161,7 +161,7 @@ private fun FilesBrowser(
     initialPreviewPath: String?, initialPreviewLine: Int?, initialVisualization: Boolean,
 ) {
     val pages = remember {
-        riffet.ui.app.PageStack<FilesPage>(FilesPage.Directory("")).apply {
+        riffet.ui.page.PageStack<FilesPage>(FilesPage.Directory("")).apply {
             var path = ""
             project.directory().split('/').filter { it.isNotEmpty() }.forEach { part ->
                 path = if (path.isEmpty()) part else "$path/$part"
@@ -176,7 +176,7 @@ private fun FilesBrowser(
     val favorites = rememberFolderFavorites(project.api, project.id)
     // The file as last saved or reloaded by an editing page, for the preview beneath it.
     var edited by remember { mutableStateOf<FilePreview?>(null) }
-    riffet.ui.app.PageHost(pages, modifier) { page, back ->
+    riffet.ui.page.PageHost(pages, modifier) { page, back ->
         val goBack = if (!pages.canPop) close else back
         when (page) {
             is FilesPage.Directory -> DirectoryPage(project, projectName, page.path, favorites, goBack, close,

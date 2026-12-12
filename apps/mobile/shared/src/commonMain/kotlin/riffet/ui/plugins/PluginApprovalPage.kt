@@ -22,9 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.PluginApproval
 import riffet.ui.agents.rememberPluginServer
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.EmptyState
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetButton

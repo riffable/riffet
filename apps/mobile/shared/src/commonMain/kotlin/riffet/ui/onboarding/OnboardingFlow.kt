@@ -26,7 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.createQrScanner
-import riffet.ui.app.systemBarsPadding
+import riffet.ui.page.systemBarsPadding
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton

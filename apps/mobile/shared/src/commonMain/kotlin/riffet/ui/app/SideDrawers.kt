@@ -1,5 +1,10 @@
 package riffet.ui.app
 
+import riffet.ui.page.LocalPaneTopInset
+import riffet.ui.page.LocalTabletPanes
+import riffet.ui.page.coverSystemBars
+import riffet.ui.page.systemBarsPadding
+
 import riffet.ui.design.LocalRiffetWindowInfo
 import riffet.ui.design.largestSegment
 import riffet.ui.design.separatingFold

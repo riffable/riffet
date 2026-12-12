@@ -30,6 +30,9 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 外部行为
 
+- 普通前台唤醒只提前结束当前 SSE 退避。正在连接的请求沿用原队列，换网时才替换旧网络上的连接。发布连接状态后再通知可达性，避免恢复回调重复重拨。
+- Android 时间线随可见订阅执行分组和 Markdown 准备。恢复时同一窗口沿用上一帧，重新打开同一会话按 epoch 隔离。Apple 宿主保持持续投影，供原生界面同步读取。
+
 - 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
 
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。

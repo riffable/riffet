@@ -1,5 +1,10 @@
 package riffet.ui.app
 
+import riffet.ui.agents.AgentGlyph
+import riffet.ui.page.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.systemBarsPadding
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,7 +101,7 @@ private fun SmallWindowSessionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {
-        PaneAgentMark(session.agent ?: session.backendId?.name?.lowercase().orEmpty(), metrics.iconSize)
+        AgentGlyph(session.agent ?: session.backendId?.name?.lowercase().orEmpty(), metrics.iconSize)
         Column(Modifier.weight(1f)) {
             Text(session.shownTitle, style = type.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (awaiting) {

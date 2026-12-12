@@ -1,4 +1,4 @@
-package riffet.ui.app
+package riffet.ui.page
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect

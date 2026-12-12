@@ -15,6 +15,12 @@
 
 [SessionScreen](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt) 通过 [visualWorkActive](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt) 核对窗口恢复、页面活跃和焦点。每个阅读者在当前 `InstalledWorkbench` 以独立键登记会话，释放时只移除本次登记。`RiffetHost.isReading` 还检查前台和 store 身份。导航保留的会话可能正被文件页覆盖。
 
+**窗口什么时候停止计算。** [WindowStartedEffect](../../../apps/mobile/shared/src/androidMain/kotlin/riffet/ui/theme/VisualWork.android.kt) 用 `repeatOnLifecycle(STARTED)` 控制高频列表、转录和速率的界面订阅。窗口停止时立即取消收集，保留页面和上次显示的快照。分屏可见但失焦的窗口仍可更新正文。恢复和焦点变化只影响读取这些信号的组件。命令、通知和 SSE 仍由宿主管理。
+
+Android 的 [TimelinePresenter](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelinePresenter.kt) 按订阅共享展示结果。最后一个订阅者退出后，停止为新帧分组和预处理 Markdown。同一次打开恢复时先沿用已有内容，再从当前窗口追平。即使会话 ID 相同，重新打开后的 epoch 也会阻止上次快照回放。
+
+**谁需要探测地址。** `RiffetHost.updateProbes` 根据当前窗口、保活需求和系统网络限制决定是否运行地址探测。后台没有活跃跟进和设备调用需求时，流继续按原退避重连，暂停额外的地址尝试和 mDNS 发现。系统限制网络时，即使切回前台也要等待解除限制。换网事件仍由宿主记录，回前台通过 `wake` 唤醒等待中的连接。通知和保活服务沿用原有条件。
+
 **谁取消等待。** [RiffetHost](../../../apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt) 按装载启动 `watch`，新观察任务等上一个 `cacheFinalizer` 完成。卸载时先撤下旧实例，再取消子作用域，收尾等待旧订阅退出。新任务只等待安装前捕获的前代，不能在运行时改读可能已等待自身的收尾任务。
 
 [SessionAlertWork](../../../apps/mobile/androidApp/src/main/kotlin/riffet/android/SessionAlertWork.kt) 以入口来源和会话 ID 识别通知槽。新读取替换旧任务，状态变化、归档、撤销和取消会让未完成读取失效。提交和清理都要核对本次任务身份，防止旧请求清掉替代者。取消通知读取时保留真实的回复和审批操作。`SessionAlertWorkTest` 覆盖并发替换与撤销，系统是否真正展示通知需另测。

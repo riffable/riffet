@@ -19,8 +19,8 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.ExtensionActionRequest
 import riffet.contracts.ExtensionRuntimeReport
 import riffet.shared.extensionRuntime
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageBarProgress
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarProgress
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle

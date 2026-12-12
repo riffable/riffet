@@ -46,8 +46,8 @@ import riffet.contracts.ServiceMonitorSnapshot
 import riffet.contracts.ServiceProcess
 import riffet.shared.RiffetApi
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle

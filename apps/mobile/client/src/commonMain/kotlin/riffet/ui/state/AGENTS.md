@@ -4,7 +4,7 @@ verify:
   - pnpm check:perf
   - pnpm gen:timeline-fixtures:check
 co-change:
-  - when: SessionSync.kt#RowWindow
+  - when: LaneRows.kt#RowWindow
     with:
       - SessionStore.kt#loadOlder
     reason: 行窗口边界与分页语义变化直接影响历史加载与各端阅读锚定
@@ -16,9 +16,9 @@ KMP `:client` 会话同步运行时、列表同步、本地缓存与窗口化状
 
 ## 入口
 
-- `SessionSync.kt#RowWindow`：单会话 SSE 同步引擎、窗口模型、分页与子车道同步。
+- `SessionSync.kt` 管理单会话 SSE、分页和子通道订阅。`LaneRows.kt#RowWindow` 维护窗口和游标，`MainLane.kt` 组装正文与发件箱。
 - `SessionStore.kt#loadOlder`：面向原生 UI 的会话状态门面与分页加载入口。
-- `SessionLists.kt`：侧栏列表 bootstrap、增量与多服务器列表同步。
+- `SessionLists.kt` 管理侧栏列表、bootstrap 和多服务器合并。`SessionReads.kt` 管理单台服务器的列表读取和版本。
 
 ## 不变量
 
@@ -26,6 +26,10 @@ KMP `:client` 会话同步运行时、列表同步、本地缓存与窗口化状
 - 新增同步协议字段必须经 `packages/contracts` 与 `pnpm gen:timeline-fixtures` 验证跨端解码一致。
 
 ## 外部行为
+
+- 回放的连续 metrics 按运行或原生消息 ID 保留最后一个累计值。遇到其他帧、队列空或达到帧数预算就发布。只有指标帧占满队列时才等待消费，超时或取消立即释放，其他帧和字节上限沿用原溢出规则。
+- 换网、暂停或重试可能发生在正文已经更新、界面尚未发布时。重拨前在窗口锁内补发当前会话已应用的正文，同一游标收到空增量也必须显示最后一行。
+- 每台服务器独立合并列表推送与轮询。读取中只保留最后一次推送，结束后与当前 ETag 比较，版本回退或缺失也需补读。解绑释放该实例的读取，入口推送只刷新入口。
 
 - 打开时先在窗口锁外读缓存。恢复和构建共用一次加锁，回到原调度器后再核对订阅和窗口身份，一起发布正文与缓存时间。
 - 缓存未命中时，当前订阅可在后台先拨流。网络帧仍进同一个有界队列，原调度器发布本地首条消息和发件箱后才消费。切换、失败或溢出时取消生产者并丢弃积压，重拨只用窗口已应用的游标。
@@ -50,4 +54,4 @@ KMP `:client` 会话同步运行时、列表同步、本地缓存与窗口化状
 
 ## 排障
 
-- 原生端时间线停更或分页错位：先核对 `SessionSync.kt#RowWindow` 与服务端 `timeline_heads` 的 `generation`/`epoch`。
+- 原生端时间线停更或分页错位：先核对 `LaneRows.kt#RowWindow` 与服务端 `timeline_heads` 的 `generation`/`epoch`。

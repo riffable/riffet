@@ -206,6 +206,12 @@
 
 在两台手机分别提前切入会话列表和设置，再核对列表纵向滚动后横滑往返的位置。隔离构建中用 160 个合成会话对比旧版与最终版的完整筛选结果，两个布局、五种筛选、五组搜索、六个项目范围和两种选中状态共 600 组均相同。
 
+### 热恢复与长流
+
+用 [`pnpm perf:android resume 20 --json`](../android-performance.md#32-数据帧与采样) 逐页采样。首页留未发送草稿，列表滚动到可辨认的条目，设置进入二级页。长转录分别停在末尾和历史位置，后台继续追加带编号的合成消息。另测断流后多次返回，记录请求时间、续传游标、恢复到最新编号的时间和可见锚点。
+
+系统 HOT TotalTime、主线程恢复首帧和追平最新消息分开报告。用 Perfetto 划出 Activity 停止到恢复的区间，排除切换动效后，核对后台 `riffet.sync.build` 和 `client.present` 的次数。前者包含收到的新正文，后者记录展示计算。区分应用图层实际交付的帧与无绘制的主线程回调。断线 30 秒取同一进程的用户态和内核态 CPU 增量，另录在线空闲对照。记录垃圾回收开销，预算按进程总量判断。
+
 ## 1. 评审时的测量能力
 
 | 观测 | 能回答的问题 | 缺口与修正 |
@@ -213,7 +219,7 @@
 | [benchmark 构建](../../../apps/mobile/androidApp/build.gradle.kts)、[R8 配置](../../../apps/mobile/androidApp/benchmark-rules.pro) | 可做同配置前后对照和方法采样。 | 关闭了混淆和优化。与用户安装的 release 代码布局可能不同。保留诊断构建，验证发布收益时另用相同优化、仅开放 profileable 的受控构建。 |
 | `am start -W` | SM-S9360、Android 15、开启无障碍、ART speed，下发冷启动命令得到 107、93、85 ms。 | 只到未配对引导首屏。缺少恢复列表、进入会话和允许输入的时刻。强制预编译条件下也无法量出应用 Baseline Profile 的边际收益。 |
 | [OpenTrace](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/Trace.kt) | 从非重拨打开到 [Timeline](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/Timeline.kt) 观察到条目并等待一次帧回调。 | 一个全局标记，固定 cookie。连续打开会结束上一次，空会话没有首行。改用访问级标识和完成、空、失败、取消结果。帧回调与实际呈现分别记录。 |
-| [性能脚本](../../../scripts/android-perf.mjs#L39-L60) | gfxinfo 最近每帧的总耗时、主线程局部耗时和可用截止时间。 | 无效样本可能输出 0。长场景会丢开头。短场景保留原始帧、分母和缺失项。 |
+| [性能脚本](../../../scripts/android-perf.mjs) | gfxinfo 最近每帧的总耗时、主线程局部耗时和可用截止时间。 | 无效样本可能输出 0。长场景会丢开头。短场景保留原始帧、分母和缺失项。 |
 | [追踪脚本](../../../scripts/android-frame-trace.mjs) | 采集 ftrace 和进程数据，统计主线程顶层 doFrame，按整数毫秒列出超过 16、32、100 ms 的次数。 | 当前未请求 FrameTimeline 数据源。不能用这三档判断 120 Hz 超时，也不能推断 GPU 何时交付。 |
 | [MetricsReporter](../../../apps/mobile/androidApp/src/main/kotlin/riffet/android/MetricsReporter.kt)、[ClientPerf](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/ClientPerf.kt) | 前台每 5 分钟采总 PSS、Java 堆和登记缓存。共享投影可以通过 sink 计时。 | 短时峰值、后台和频繁切换可能漏采。Android 未找到设置 ClientPerf.sink 的生产路径，`client.present` 不能假定已有读数。 |
 

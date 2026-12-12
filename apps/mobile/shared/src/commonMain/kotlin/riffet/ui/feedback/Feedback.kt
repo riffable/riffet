@@ -1,4 +1,4 @@
-package riffet.ui.composer
+package riffet.ui.feedback
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +15,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import riffet.ui.theme.visualWorkActive
-import riffet.ui.feedback.FeedbackTiming
 import kotlin.math.ceil
 import kotlin.time.TimeSource
 

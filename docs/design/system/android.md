@@ -90,8 +90,8 @@ riffet 的字阶见 §10。
 | 区域 | Android | 来源 |
 |---|---|---|
 | 手机底栏 | 新会话、助理、任务、设置四个目的地，只有图标；启动时停在「设置 → 通用 → 启动时打开」选的一项（默认新会话，仅存本机）；有底栏时，tab 根页上左右滑动切到相邻 tab，只有新会话上右滑打开侧栏；助理页在 tab 里直接画主对话，没有主对话时是新会话页的输入框加 记忆 / 规则 / 能力 三张卡片。`variants.navigation` 决定平铺（贴底、表面延伸到手势区）或浮动（胶囊外壳、四周留白）。页面底部是会话输入框的 tab（助理的主对话）里，底栏收成一个圆钮，只留当前目的地的图标，停在输入框左侧同一行（`TabComposerDock`）；点圆钮展开成完整底栏，盖住输入框，选一个目的地、点别处或返回都会收回；键盘弹出后输入框恢复整行宽；被收起的目的地上的未读数画在圆钮右上角。新会话和团队（有团队成员时）的根页不收圆钮，输入框（新会话首次使用时是设置卡片）与底栏合成一块底座（[移动端页面](mobile.md) §1.1，`HomeShell(mergedTabs)`）。往后读时底栏和输入框一起滑出屏幕下沿，往回拉时回来（[移动端页面](mobile.md) §1.1「往下读时让开」，`ScrollAway`） | `ui/app/HomeTabs.kt`、`ui/design/TabBar.kt` |
-| 页面栈 | 统计、下载、Git、文件、终端等压栈打开，二级页隐藏手机底栏。手机的会话页是工作台上的一层，子 Agent 整页打开 | `ui/app/PageStack.kt`、`PageHost` |
-| 手机左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板），印在与右侧栏头部同一种淡纸面上；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为分组页底色；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/app/PaneParts.kt` |
+| 页面栈 | 统计、下载、Git、文件、终端等压栈打开，二级页隐藏手机底栏。手机的会话页是工作台上的一层，子 Agent 整页打开 | `ui/page/PageStack.kt`、`PageHost` |
+| 手机左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板），印在与右侧栏头部同一种淡纸面上；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为分组页底色；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/page/PaneParts.kt` |
 | 手机右侧栏 | 会话详情：居中的身份头部（Agent 标志或成员头像、完整标题、状态 · 模型或职责，印在淡纸面上，滚动后收成一行；右上只有 ⋯，没有关闭键），一排四个目的地磁贴，正在进行的子 Agent 与后台任务（行首状态，标题最多两行，长按停止；子 Agent 含已加载窗口之外的），事实与脚注，低频操作在 ⋯ 的底部面板；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt`、`team/MemberPane.kt` |
 | 平板与折叠屏 | 左栏承载四个目的地，右栏承载会话详情和能并排显示的子 Agent。布局由窗口宽高和半开铰链决定。小窗、折叠姿态和窗口变化按 [移动端页面](mobile.md) §9.10 | `FoldingFeature`、`MOBILE_ADAPTIVE` |
 
@@ -101,7 +101,7 @@ riffet 的字阶见 §10。
 
 ### 3.2 页面骨架
 
-页面主体都放进 `RiffetPageScaffold`（`ui/app/RiffetPageScaffold.kt`），它对应 Web 的 `PageScaffold`：
+页面主体都放进 `RiffetPageScaffold`（`ui/page/RiffetPageScaffold.kt`），它对应 Web 的 `PageScaffold`：
 
 - **顶栏**是 `PageTopBar`，在底栏的根页上换成 `TabTopBar`；可展开的页面用 `LargeTitleBar`。顶栏和底栏的表面按 `variants.navigation` 画，滚动后底色不变。
 - **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。页面不自己写 `LocalPageContentReady` 判断。
@@ -154,7 +154,7 @@ riffet 的字阶见 §10。
 
 ### 4.4 反馈
 
-- **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/app/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
+- **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/page/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
 - **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度：不定进度是四分之三的开口弧，按 `ANDROID_INDICATOR_STEP_MS` 步进转动，不用 Material 每帧伸缩的不定进度圈（[流畅度规范](../../guide/android-performance.md) §2.9）；确定进度画数据比例。
 - **下拉刷新**：会话列表，以及传了 `onRefresh` 的 `ScrollablePage` / `SettingsPage`。
 
@@ -197,7 +197,7 @@ riffet 的字阶见 §10。
 | `Skeleton` | `SkeletonBlock`、`SkeletonRows`（`design/Feedback.kt`） | |
 | `Spinner` · `Progress` | `RiffetProgressIndicator` | `timeline/TimelinePrimitives.kt` 另有 `Spinner`；下载页手画进度条 |
 | `Tip` | 无，用 `contentDescription` | `session/WorkingIndicator.kt` 用了 Material 的 `TooltipBox` |
-| `toast` | `RiffetSnackbar`（`ui/app/RiffetSnackbar.kt`） | |
+| `toast` | `RiffetSnackbar`（`ui/page/RiffetSnackbar.kt`） | |
 | `Notice` | `Notice`（`design/Feedback.kt`）；`PageBanner`、`SettingsMessageBanner`、`SheetNotice` 是它的薄封装 | |
 | `EmptyState` | `EmptyState`（`design/Feedback.kt`） | 小窗根页没有等待处理或运行中的会话时只显示动态标志（[移动端页面](mobile.md) §9.10） |
 | `Dialog` · `confirmDialog` · `promptDialog` | `ConfirmDialog`、`AlertDialog`、`RiffetDialogContent` | |

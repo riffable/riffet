@@ -21,11 +21,11 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.*
-import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.settings.SettingsFootnote
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageMoreAction
-import riffet.ui.app.PageStack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageMoreAction
+import riffet.ui.page.PageStack
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle

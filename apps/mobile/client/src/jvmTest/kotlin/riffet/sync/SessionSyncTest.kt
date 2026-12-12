@@ -19,12 +19,14 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,6 +51,7 @@ import riffet.contracts.NativeInteractionResultStatus
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.RunState
 import riffet.contracts.Session
+import riffet.contracts.SyncFrame
 import riffet.contracts.TimelineRow
 import riffet.contracts.RiffetJson
 import riffet.core.PENDING_ROW_POS
@@ -61,13 +64,18 @@ import riffet.ui.composer.NativeSendOutbox
 import riffet.shared.NativeStopRequest
 import riffet.ui.state.SERVER_TOO_OLD_REASON
 import riffet.ui.state.SessionStore
+import riffet.ui.timeline.TimelinePresenter
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionInteractions
 import riffet.ui.state.StateStore
 import riffet.ui.state.messageRecovery
 import riffet.shared.NativeMessageInput
 import riffet.shared.RiffetApi
+import riffet.shared.SyncCursor
+import riffet.shared.SyncQueueBudget
 import riffet.shared.installRiffetClient
+import riffet.shared.syncStream
+import riffet.ui.state.collectBounded
 
 /**
  * A v3 [SessionStore] against a fake server: what the existing screens read (timeline, status, runs,
@@ -101,6 +109,171 @@ class SessionSyncTest {
     }
 
     private fun FakeServer.v2Calls() = requests.filter { "/native/" in it.path || it.path.endsWith("/stream") }
+
+    private fun metric(key: Int, value: Int, native: Boolean = false): Pair<String, String> {
+        val id = if (native) "nativeMessageId" else "runId"
+        return "metrics" to """{"type":"metrics","$id":"$key",
+            "metrics":{"stepId":"s","outputTokens":$value,"tokens":"provider","durationMs":100,"window":"stream","live":true},
+            "run":{"outputTokens":$value,"durationMs":100,"tokens":"provider","window":"stream","steps":1}}"""
+            .replace("\n", "")
+    }
+
+    @Test
+    fun aMetricReplayFillingTheQueueWaitsForTheConsumerBeforeResumingRows(): Unit = runBlocking {
+        val replay = Array(319) { metric(it, it) }
+        val server = serve { sseOpen(
+            hello("g1", mode = "delta", headSeq = 6), *replay, rows("g1", 6, 6, row("b", 2, 6)),
+        ) }
+        val stream = server.api.syncStream("s1", "main", SyncWindow.PHONE, SyncCursor("g1", 5))
+        val budget = SyncQueueBudget()
+        var count = 0
+        val overflowed = withTimeout(5_000) {
+            stream.sized(budget).take(replay.size + 2).collectBounded(budget, weigh = { it.bytes }) { item ->
+                // Hold hello while the real producer fills all available slots with metrics.
+                if (item.frame is SyncFrame.Hello) while (!budget.full) yield()
+                if (item.frame is SyncFrame.Metrics) count++
+            }
+        }
+        assertFalse(overflowed)
+        assertEquals(replay.size, count)
+        assertEquals(SyncCursor("g1", 6), stream.cursor)
+        assertEquals(1, server.dials().size)
+    }
+
+    @Test
+    fun replaysPublishTheLastValueOfEachRunAndReceiptBeforeTheNextRow(): Unit = runBlocking {
+        val replay = Array(319) { metric(it, it) }
+        val server = serve { sseOpen(
+            hello("g1"), *replay, metric(1, 111), metric(1, 222, native = true),
+            snapshot("g1", 1, row("a", 1, 1)),
+        ) }
+        val scope = CoroutineScope(coroutineContext + SupervisorJob()).also { scopes += it }
+        val store = SessionStore(server.api, scope, InMemoryOutboxStore())
+        store.select(session)
+        withTimeout(5_000) { store.timeline.first { it.singleOrNull()?.key == "a" } }
+        val seen = store.liveMetrics.value
+        assertEquals(replay.size + 1, seen.size)
+        assertEquals(111L, seen["1"]?.outputTokens)
+        assertEquals(222L, seen["native:1"]?.outputTokens)
+        assertEquals(318L, seen["318"]?.outputTokens)
+        assertEquals(1, server.dials().size)
+    }
+
+    @Test
+    fun closingTheLastSubscriberSuspendsPreparationAndReopeningTheSameIdDropsItsPreviousFrame(): Unit = runBlocking {
+        val dial = java.util.concurrent.atomic.AtomicInteger()
+        val server = serve { request ->
+            if (request.path.endsWith("/sync")) {
+                val turn = dial.incrementAndGet()
+                sseOpen(hello("g$turn"), snapshot("g$turn", 1, row("answer$turn", 1, 1)))
+            } else json("{}", 404)
+        }
+        val owner = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + owner)
+        val store = SessionStore(server.api, scope, InMemoryOutboxStore())
+        var prepares = 0
+        val presenter = TimelinePresenter(store, scope, context = owner, whileSubscribed = true, prepare = { prepares++ })
+        suspend fun settleUntil(ready: () -> Boolean) = withTimeout(5_000) {
+            do {
+                owner.scheduler.runCurrent()
+                delay(5)
+            } while (!ready())
+        }
+        fun shown() = presenter.content.value?.grouping?.items?.lastOrNull()?.key
+        try {
+            val visible = scope.launch { presenter.content.collect {} }
+            store.select(session)
+            settleUntil { shown() == "answer1" }
+            visible.cancel()
+            owner.scheduler.runCurrent()
+            val before = prepares
+            store.retry()
+            settleUntil { store.timeline.value.lastOrNull()?.key == "answer2" }
+            assertEquals(before, prepares)
+            assertEquals("answer1", shown())
+            val resumed = scope.launch { presenter.content.collect {} }
+            settleUntil { shown() == "answer2" }
+            resumed.cancel()
+            owner.scheduler.runCurrent()
+            store.clear()
+            store.select(session)
+            assertNull(presenter.content.value)
+            scope.launch { presenter.content.collect {} }
+            settleUntil { shown() == "answer3" }
+        } finally {
+            scope.cancel()
+            owner.scheduler.runCurrent()
+        }
+    }
+
+    @Test
+    fun returningDuringAnAutomaticRedialKeepsItsSocketAndQueuedDelta(): Unit = runBlocking {
+        val second = CompletableDeferred<FakeRequest>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = serve { request ->
+            when {
+                request.path == "/api/bootstrap" -> json("""{"projects":[],"sessions":[$SESSION_JSON],"terminals":[],"settings":{}}""")
+                request.path != "/api/v3/sessions/s1/sync" -> json("{}", 404)
+                request.query["after"] == null -> sse(hello("g1"), snapshot("g1", 1, row("a", 1, 1)))
+                else -> {
+                    second.complete(request)
+                    release.await()
+                    sseOpen(hello("g1", mode = "delta", headSeq = 2), rows("g1", 2, 2, row("b", 2, 2)))
+                }
+            }
+        }
+        val scope = CoroutineScope(coroutineContext + SupervisorJob()).also { scopes += it }
+        val store = SessionStore(server.api, scope, InMemoryOutboxStore(), probe = { false })
+        try {
+            store.select(session)
+            assertEquals("1", withTimeout(5_000) { second.await() }.query["after"])
+            withTimeout(5_000) { store.connection.first { it is RiffetConnectionState.Reconnecting } }
+            repeat(3) { store.wake() }
+            release.countDown()
+            withTimeout(5_000) { store.timeline.first { it.lastOrNull()?.key == "b" } }
+            store.wake()
+            assertEquals(listOf("a", "b"), store.timeline.value.map { it.key })
+            assertEquals(2, server.dials().size)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun aRedialPublishesTheLastAppliedRowEvenWhenTheServerHasNothingLeftToSend(): Unit = runBlocking {
+        val server = serve { request ->
+            when {
+                request.path != "/api/v3/sessions/s1/sync" -> json("{}", 404)
+                request.query["after"] != null -> sseOpen(hello("g1", mode = "delta", headSeq = 2))
+                else -> sseOpen(hello("g1"), snapshot("g1", 1, row("a", 1, 1)), rows("g1", 2, 2, row("b", 2, 2)))
+            }
+        }
+        val owner = StandardTestDispatcher()
+        val worker = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + owner).also { scopes += it }
+        val store = SessionStore(server.api, scope, InMemoryOutboxStore(), background = worker)
+        suspend fun stepUntil(ready: () -> Boolean) = withTimeout(5_000) {
+            while (!ready()) {
+                owner.scheduler.runCurrent()
+                worker.scheduler.runCurrent()
+                delay(5)
+            }
+        }
+        try {
+            store.select(session)
+            // The owner published the snapshot and dispatched the next row. Its background
+            // application finished, but the owner has not yet received the resulting view.
+            stepUntil { store.timeline.value.singleOrNull()?.key == "a" }
+            store.retry()
+            stepUntil { server.dials().size >= 2 && store.connection.value is RiffetConnectionState.Live }
+            assertEquals("2", server.dials()[1].query["after"])
+            assertEquals(listOf("a", "b"), store.timeline.value.map { it.key })
+        } finally {
+            scope.cancel()
+            worker.scheduler.runCurrent()
+            owner.scheduler.runCurrent()
+        }
+    }
 
     @Test
     fun aColdOpenDrawsTheSnapshotItsRowsAndItsControlState(): Unit = runBlocking {

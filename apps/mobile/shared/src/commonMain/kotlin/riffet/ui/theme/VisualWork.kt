@@ -10,12 +10,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
@@ -79,12 +80,13 @@ internal fun Modifier.warmTabViewport(immediate: Boolean): Modifier {
     }
 }
 
-private val LocalVisualHostResumed = staticCompositionLocalOf { true }
+private val LocalVisualHostResumed = compositionLocalOf<State<Boolean>> { mutableStateOf(true) }
 
 /** Visual loops never own connection, job, or navigation lifetimes. */
 @Composable
 internal fun RiffetVisualWorkScope(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalVisualHostResumed provides rememberVisualHostResumed(), content = content)
+    val resumed = rememberUpdatedState(rememberVisualHostResumed())
+    CompositionLocalProvider(LocalVisualHostResumed provides resumed, content = content)
 }
 
 /** Timers remain useful with reduced motion; only decorative loops are disabled by that setting. */
@@ -94,9 +96,12 @@ internal fun visualWorkActive(visible: Boolean = true, decorative: Boolean = fal
     // the caller composed after this call (seen on device: transcript images flashed empty).
     val resumed = LocalVisualHostResumed.current
     val pageActive = LocalPageActive.current
-    val focused = LocalWindowInfo.current.isWindowFocused
+    // Focus often arrives a frame after resume. Observe their combined result and use this
+    // window's focus: a dialog can be focused while the workbench behind it is not.
+    val window = LocalWindowInfo.current
+    val active by remember(resumed, window) { derivedStateOf { resumed.value && window.isWindowFocused } }
     val reduced = rememberReducedMotion()
-    return resumed && pageActive && focused && visible && (!decorative || !reduced)
+    return pageActive && visible && (!decorative || !reduced) && active
 }
 
 @Stable
@@ -118,7 +123,7 @@ internal fun Modifier.visualWorkVisibility(state: VisualWorkVisibility): Modifie
 internal expect fun rememberVisualHostResumed(): Boolean
 
 /**
- * [collectAsState] for the session list, or another often-updated flow, read by a page that can sit off screen: a
+ * Collect the session list, or another often-updated flow, read by a page that can sit off screen: a
  * tab beside the shown one, or the tabs under an open conversation. Off screen it takes at most one value per
  * [ANDROID_HIDDEN_LIST_REFRESH_MS]; running conversations update the list several times a second, and every covered
  * reader recomposed and laid itself out for each one. On screen, or sliding into view, it follows every value.
@@ -127,9 +132,17 @@ internal expect fun rememberVisualHostResumed(): Boolean
 internal fun <T> StateFlow<T>.collectAsStateWhileShown(): State<T> {
     val active = LocalPageActive.current
     val inView = LocalPageInView.current
-    val shown = active || inView
+    return collectAsStateWhileStarted(shown = active || inView)
+}
+
+/**
+ * Keep the last rendered snapshot while the window is stopped. Re-collect the StateFlow on start,
+ * even in split screen when the window is visible but not focused. Never gate commands or events.
+ */
+@Composable
+internal fun <T> StateFlow<T>.collectAsStateWhileStarted(shown: Boolean = true): State<T> {
     val state = remember(this) { mutableStateOf(value, referentialEqualityPolicy()) }
-    LaunchedEffect(this, shown) {
+    WindowStartedEffect(this, shown) {
         if (shown) {
             collect { state.value = it }
         } else {
@@ -141,3 +154,7 @@ internal fun <T> StateFlow<T>.collectAsStateWhileShown(): State<T> {
     }
     return state
 }
+
+// Lifecycle events must stop the collector directly. A stopped window may have no next Compose frame.
+@Composable
+internal expect fun WindowStartedEffect(source: Any, shown: Boolean, block: suspend () -> Unit)

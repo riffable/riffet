@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.jetbrains.compose.resources.stringResource
-import riffet.ui.app.blockTouchesWhen
+import riffet.ui.page.blockTouchesWhen
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.MistGlowBreath
 import riffet.ui.design.MistGlowClearance
@@ -53,7 +53,7 @@ import riffet.ui.theme.MistLight
 import riffet.ui.theme.blurredDisc
 import riffet.ui.theme.dither
 import riffet.ui.theme.mistGlow
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
 import riffet.ui.pickers.pickerAnchor
 import riffet.ui.pickers.PickerAnchor

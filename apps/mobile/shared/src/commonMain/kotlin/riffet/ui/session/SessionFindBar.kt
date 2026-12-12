@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.app.PageBackHandler
-import riffet.ui.app.PageBarAction
+import riffet.ui.page.PageBackHandler
+import riffet.ui.page.PageBarAction
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetIconButton
 import riffet.ui.icons.Icon

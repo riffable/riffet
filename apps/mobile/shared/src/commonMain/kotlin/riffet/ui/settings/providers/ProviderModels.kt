@@ -19,10 +19,10 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileFields
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageBarProgress
-import riffet.ui.app.PageMoreAction
-import riffet.ui.app.PageSearch
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageBarProgress
+import riffet.ui.page.PageMoreAction
+import riffet.ui.page.PageSearch
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupField

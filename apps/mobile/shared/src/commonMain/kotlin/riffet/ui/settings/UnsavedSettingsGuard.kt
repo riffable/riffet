@@ -8,9 +8,9 @@ import androidx.compose.runtime.setValue
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageLeaveGuard
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageLeaveGuard
+import riffet.ui.page.PageBackHandler
 import riffet.ui.design.ConfirmDialog
 
 /**

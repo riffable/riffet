@@ -1,14 +1,15 @@
-package riffet.ui.app
+package riffet.ui.page
 
-import riffet.ui.theme.LocalPageActive
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -27,19 +29,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -49,9 +55,8 @@ import kotlinx.coroutines.launch
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeature
 import riffet.shared.PageAnimation
-import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.InterfaceStyleTokens
+import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.interfaceStyleTokens
 import riffet.ui.gesture.SwipeDirection
 import riffet.ui.gesture.SwipeDrag
@@ -59,9 +64,11 @@ import riffet.ui.gesture.SwipeSurface
 import riffet.ui.gesture.SwipeVerdict
 import riffet.ui.gesture.swallowTouches
 import riffet.ui.gesture.swipeSurface
-import riffet.ui.theme.rememberReducedMotion
+import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetPageMotion
 import riffet.ui.theme.RiffetPageMotion
+import riffet.ui.theme.rememberReducedMotion
 
 internal enum class PageSwipeMode { FULL, EDGE, NONE }
 
@@ -501,4 +508,25 @@ internal fun PageLeaveGuard(allowLeave: () -> Boolean) {
         state?.allowBack = { callback.value() }
         onDispose { state?.allowBack = { true } }
     }
+}
+
+/**
+ * Over a page: while [blocking], the page's own controls get no touches, yet nothing is consumed,
+ * so an ancestor's gesture (the tab swipe) still sees the whole drag. Otherwise touches pass
+ * through to the page as usual. Read when a touch lands.
+ */
+internal fun Modifier.blockTouchesWhen(blocking: () -> Boolean): Modifier = this then BlockTouchesElement(blocking)
+
+private class BlockTouchesElement(val blocking: () -> Boolean) : ModifierNodeElement<BlockTouchesNode>() {
+    override fun create() = BlockTouchesNode(blocking)
+    override fun update(node: BlockTouchesNode) { node.blocking = blocking }
+    override fun equals(other: Any?) = other is BlockTouchesElement && other.blocking === blocking
+    override fun hashCode() = blocking.hashCode()
+}
+
+private class BlockTouchesNode(var blocking: () -> Boolean) : Modifier.Node(), PointerInputModifierNode {
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) = Unit
+    override fun onCancelPointerInput() = Unit
+    // Sharing lets the page beneath receive the touch; not sharing keeps it on this layer alone.
+    override fun sharePointerInputWithSiblings(): Boolean = !blocking()
 }

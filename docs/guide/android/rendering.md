@@ -10,7 +10,7 @@
 
 | 阶段 | 已能复用 | 仍在重复的工作 |
 |---|---|---|
-| [SessionSync.kt](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionSync.kt) | `RowWindow.apply` 按 key 更新和裁剪。`MainLane.build` 根据行实例、Run 和失败标记复用 TimelineItem。 | 同位置变更仍遍历窗口，新行或移动触发排序。`publishLocked` 在后台建模期间持有车道锁，应单独量持锁时长。 |
+| [LaneRows.kt](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/LaneRows.kt) 和 [MainLane.kt](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/MainLane.kt) | `RowWindow.apply` 按 key 更新和裁剪。`MainLane.build` 根据行实例、Run 和失败标记复用 TimelineItem。 | 同位置变更仍遍历窗口，新行或移动触发排序。`publishLocked` 在后台建模期间持有车道锁，应单独量持锁时长。 |
 | [TimelinePresenter](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelinePresenter.kt) 和 [TimelineRows](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelineRows.kt) | `updateTimelineGrouping` 能替换同一回合内的局部变化。结构变化时全量分组，再沿用相等的旧行。 | `speedInputs` 把速率和活跃回合一起交给 `present`。即使行都复用，仍要扫描分组、计算间距和回合导航，再调 `prepare`。 |
 | [SessionScreen](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/session/SessionScreen.kt) 和 [TimelineLayout](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelineLayout.kt) | 滚动时普通更新可缓发。展开的过程拆成多个列表项，`sameEntry` 复用不变的子项。 | 分组对象变化会在组合中重走 `layoutTimeline`，分配条目列表、行起点表和去重集合。 |
 | [PlainText](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/PlainText.kt) 和 [ProseBlocks](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/ProseBlocks.kt) | 围栏外的完整段落交给 Markdown，尚在增长的尾部按纯文本绘制。 | 后台预热与组合都扫描流式文本。单条正文中的块由 Column 逐个组合，外层 LazyColumn 只能按条目回收。 |

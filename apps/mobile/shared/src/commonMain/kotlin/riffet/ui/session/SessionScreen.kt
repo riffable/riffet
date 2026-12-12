@@ -1,20 +1,20 @@
 package riffet.ui.session
 
-import riffet.ui.app.RiffetPageScaffold
-import riffet.ui.app.dropsWithScrollAway
+import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.dropsWithScrollAway
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.LocalAdaptiveWorkbenchLayout
-import riffet.ui.app.LocalTightTabletopDock
-import riffet.ui.app.TabletopInputModal
+import riffet.ui.page.LocalAdaptiveWorkbenchLayout
+import riffet.ui.page.LocalTightTabletopDock
+import riffet.ui.page.TabletopInputModal
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.layout.layout
 import androidx.compose.material3.MaterialTheme
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.snackbarBottomBar
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.snackbarBottomBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -77,6 +77,7 @@ import riffet.ui.timeline.FindLanding
 import riffet.ui.timeline.TimelineEntry
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import riffet.ui.theme.collectAsStateWhileStarted
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -106,8 +107,8 @@ import riffet.ui.state.supportsNativeTerminal
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
@@ -115,10 +116,10 @@ import riffet.shared.gitBranch
 import androidx.compose.runtime.produceState
 import riffet.ui.composer.Composer
 import riffet.ui.composer.Reveal
-import riffet.ui.composer.FeedbackValue
-import riffet.ui.composer.VisibleFeedback
-import riffet.ui.composer.FeedbackVisible
-import riffet.ui.composer.rememberFeedback
+import riffet.ui.feedback.FeedbackValue
+import riffet.ui.feedback.VisibleFeedback
+import riffet.ui.feedback.FeedbackVisible
+import riffet.ui.feedback.rememberFeedback
 import riffet.i18n.L10n
 import riffet.ui.agents.settingsLabel
 import riffet.ui.pickers.ApprovalPickerPage
@@ -366,10 +367,10 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
-    val presentationFeed = presenter.content.collectAsState()
+    val presentationFeed = presenter.content.collectAsStateWhileStarted()
     // Rows arriving during the slide stay deferred until it ends. The presenter can still prepare
     // them off the main thread while the page animation has the UI frame budget.
-    val entered = riffet.ui.app.LocalPageContentReady.current
+    val entered = riffet.ui.page.LocalPageContentReady.current
     val haptics = rememberAppHaptics()
     var quote by remember(current.id) { mutableStateOf<ComposerQuote?>(null) }
     var restoreRun by remember(current.id) { mutableStateOf<riffet.contracts.Run?>(null) }
@@ -687,7 +688,7 @@ fun SessionScreen(
     } == true
     val interactionCard = interaction?.takeUnless { (hasRequiredAction || blockage != null) && it.actions.isEmpty() }
     // Reading on moves the composer out of the way, in a tab with the bar under it (the shell's), else on its own.
-    val scrollAway = riffet.ui.app.LocalScrollAway.current ?: riffet.ui.app.rememberScrollAway()
+    val scrollAway = riffet.ui.page.LocalScrollAway.current ?: riffet.ui.page.rememberScrollAway()
     val navigationBars = WindowInsets.navigationBars
     ComposerStays(scrollAway, holding = interactionCard != null || blockage != null)
     LaunchedEffect(scrollAway, current.id) { scrollAway.show() }
@@ -954,7 +955,7 @@ fun SessionScreen(
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
                     Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).snackbarBottomBar()
                         // Inside a tab the bar sits under the composer.
-                        .padding(bottom = riffet.ui.app.LocalTabContentBottomPadding.current)) {
+                        .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current)) {
                         // The agent's question or approval, rendered as controls on the conversation rather than
                         // sent to the terminal. Above the composer because answering is what unblocks the run.
                         Reveal(interactionCard) { pending ->
@@ -1508,7 +1509,7 @@ private fun ResumeAction(resuming: Boolean, enabled: Boolean, onClick: () -> Uni
             CircularProgressIndicator(modifier = Modifier.size(metrics.smallIconSize * 0.875f), color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.5f)
         }
     } else {
-        riffet.ui.app.PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.session_resume), onClick, enabled = enabled)
+        riffet.ui.page.PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.session_resume), onClick, enabled = enabled)
     }
 }
 
@@ -1688,7 +1689,7 @@ private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
 private fun WorkingFooter(store: SessionStore, run: riffet.contracts.Run?, live: Boolean, stopping: Boolean, progressLabel: String?) {
-    val feed = store.outputRate.collectAsState()
+    val feed = store.outputRate.collectAsStateWhileStarted()
     val rate = if (live && !stopping && progressLabel == null) feed.value else null
     WorkingIndicator(run = run, outputRate = rate, stopping = stopping, progressLabel = progressLabel)
 }
@@ -1699,7 +1700,7 @@ private const val QUOTE_LIMIT = 200
 /**
  * A tab's own bar over a conversation (the 团队 tab's, mobile.md §9.12): [content] is the bar, given the
  * conversation's connection or resume control to place; [tint] and [glow] colour it as
- * [riffet.ui.app.RiffetPageScaffold] reads them.
+ * [riffet.ui.page.RiffetPageScaffold] reads them.
  */
 @androidx.compose.runtime.Stable
 class SessionHeader internal constructor(
@@ -1713,7 +1714,7 @@ class SessionHeader internal constructor(
  * the tab changing does not recompose the screen.
  */
 @Composable
-private fun ComposerStays(scrollAway: riffet.ui.app.ScrollAway, holding: Boolean) {
+private fun ComposerStays(scrollAway: riffet.ui.page.ScrollAway, holding: Boolean) {
     val shown = riffet.ui.theme.LocalPageActive.current
     val key = remember { Any() }
     DisposableEffect(scrollAway, key, shown && holding) {

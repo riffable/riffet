@@ -154,8 +154,19 @@ object RiffetHost {
     private var activeNetwork: Network? = null
     private var networkBlocked = false
     private var networkChangedWhileAway = false
+    private var probesPaused = false
 
     internal val networkAvailable: Boolean get() = !networkLost && !networkBlocked
+
+    /** Idle background streams keep their normal retries. Only address probes and discovery pause. */
+    private fun updateProbes(store: SessionStore? = currentStore, returning: Boolean = false) {
+        if (store == null) return
+        val pause = networkBlocked || (!foreground && !keepAlive)
+        // Repeated resumed() calls would restart the offline settle window.
+        if (pause == probesPaused && !returning) return
+        probesPaused = pause
+        if (pause) store.reachability.paused() else store.reachability.resumed()
+    }
 
     /**
      * Evidence, gathered while in the background with the keep-alive service up, that the system
@@ -208,6 +219,7 @@ object RiffetHost {
                     if (currentStore !== owner) return@collect
                     AppLog.log("app", "keepAlive=$active")
                     keepAlive = active
+                    updateProbes()
                     syncKeepAlive()
                 }
         }
@@ -250,8 +262,9 @@ object RiffetHost {
                     activeNetwork = network
                     networkLost = false
                     networkBlocked = false
+                    if (restored) clearLocalDnsCache()
+                    updateProbes()
                     if (!restored) return@launch
-                    clearLocalDnsCache()
                     AppLog.log("app", "network restored")
                     currentStore?.reachability?.network(available = true)
                     if (foreground) currentStore?.wake(networkChanged = true)
@@ -271,10 +284,10 @@ object RiffetHost {
                         networkBlocked = true
                         if (!foreground && keepAlive) blockedInBackground = true
                         // The system holds this app back (Doze); the network is there, so this is a pause, not 无网络.
-                        currentStore?.reachability?.paused()
+                        updateProbes()
                     } else if (networkBlocked) {
                         networkBlocked = false
-                        currentStore?.reachability?.resumed()
+                        updateProbes()
                         if (foreground) currentStore?.wake()
                         pokes.trySend(Unit)
                         RiffetDevice.kick()
@@ -527,7 +540,8 @@ object RiffetHost {
             probe = { connection.reach { discovery.discover().flatMap { server -> server.hosts.map { "http://$it:${server.port}" } } } },
         )
         if (networkLost) store.reachability.network(available = false)
-        if (networkBlocked) store.reachability.paused()
+        probesPaused = false
+        updateProbes(store)
         RiffetDevice.installed(api)
         val installed = InstalledWorkbench(api, store, child, next, tempo) { id ->
             if (isCurrentStore(store)) currentOrigin?.let { notifier.cancel(id, it) }
@@ -602,6 +616,7 @@ object RiffetHost {
     fun onForeground() {
         AppLog.log("app", "foreground")
         foreground = true
+        updateProbes(returning = true)
         inFront.value = true
         // The first installation will see inFront and launch its own polling pass.
         if (!observing) {
@@ -618,7 +633,6 @@ object RiffetHost {
         publishShortcuts()
         val networkChanged = networkChangedWhileAway
         networkChangedWhileAway = false
-        currentStore?.reachability?.resumed()
         currentStore?.wake(networkChanged = networkChanged)
         pokes.trySend(Unit)
         // A permission changed in system settings while away reaches the server's copy here.
@@ -633,6 +647,7 @@ object RiffetHost {
         AppLog.log("app", "background")
         foreground = false
         inFront.value = false
+        updateProbes()
         installed.value?.tempo?.work?.foreground = false
         currentStore?.flush()
     }

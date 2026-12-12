@@ -1,4 +1,5 @@
-package riffet.ui.app
+package riffet.ui.page
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,7 +55,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.Dp
@@ -75,8 +75,6 @@ import riffet.ui.design.SidePaneTintLight
 import riffet.ui.design.SidePaneTintSolid
 import riffet.ui.design.SidePaneTitleInset
 import riffet.ui.design.SidePaneTitleTop
-import riffet.ui.design.agentMarkTint
-import riffet.ui.icons.AgentMark
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.PickerSheetFrame
 import riffet.ui.pickers.SheetInset
@@ -281,16 +279,6 @@ internal fun DrawerValue(text: String, phrase: Boolean = false, color: Color? = 
     val type = LocalRiffetTypography.current
     Text(text, style = (if (phrase) type.bodySmall else type.caption).copy(fontFeatureSettings = "tnum"),
         color = color ?: LocalRiffetColors.current.fg3, fontWeight = if (strong) EmphasisWeight else null, maxLines = 1)
-}
-
-/**
- * An Agent's mark in its own colour, the way the session list draws it; a mark with no brand colour takes the
- * secondary ink.
- */
-@Composable
-internal fun PaneAgentMark(backendId: String, size: Dp) {
-    val colors = LocalRiffetColors.current
-    riffet.ui.agents.AgentGlyph(backendId, size = size, tint = colors.agentMarkTint(backendId)?.takeIf { it.isSpecified } ?: colors.fg2)
 }
 
 /** What a listed item is doing, in the row's leading slot: a turning accent arc, a quiet check, or a failure. */

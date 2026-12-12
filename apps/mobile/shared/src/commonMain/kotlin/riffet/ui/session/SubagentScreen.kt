@@ -2,9 +2,9 @@ package riffet.ui.session
 
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.rememberScrollSnapshot
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.RiffetPageScaffold
-import riffet.ui.app.PageBarAction
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.PageBarAction
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +119,7 @@ internal fun SubagentScreen(
         else -> stringResource(Res.string.session_subagent_finished)
     }
     val subtitle = listOfNotNull(type, stateLabel).joinToString(" · ").ifEmpty { null }
-    val entering = !riffet.ui.app.LocalPageContentReady.current
+    val entering = !riffet.ui.page.LocalPageContentReady.current
     val grouping = page?.grouping.takeUnless { entering }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale

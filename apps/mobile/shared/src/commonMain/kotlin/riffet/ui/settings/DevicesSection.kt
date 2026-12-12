@@ -1,6 +1,6 @@
 package riffet.ui.settings
 
-import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet.ui.page.LocalTabletSettingsDismiss
 import riffet_mobile.shared.generated.resources.tablet_this_device
 
 import androidx.compose.foundation.layout.Box

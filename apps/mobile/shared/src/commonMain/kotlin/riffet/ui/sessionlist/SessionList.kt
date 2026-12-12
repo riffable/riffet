@@ -20,7 +20,7 @@ import androidx.compose.runtime.setValue
 
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.design.RiffetMaterialSourceContent
-import riffet.ui.app.LocalTabContentBottomPadding
+import riffet.ui.page.LocalTabContentBottomPadding
 import riffet.ui.theme.warmTabViewport
 
 import riffet.ui.design.LocalInterfaceStyle
@@ -125,12 +125,12 @@ import riffet.shared.AppPreferences
 import riffet.shared.PreferenceKeys
 import riffet.shared.isQuickChat
 import riffet.theme.RiffetColors
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.LocalTabChrome
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.LocalTabChrome
+import riffet.ui.page.PageBackHandler
 import androidx.compose.foundation.layout.ime
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.TabTopBar
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.TabTopBar
 import riffet.ui.design.AgentAvatar
 import riffet.ui.design.AvatarStatus
 import riffet.ui.design.ChipItem
@@ -168,7 +168,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import riffet.ui.design.SearchReveal
 import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.design.rememberSearchRevealState
-import riffet.ui.app.SearchRevealAction
+import riffet.ui.page.SearchRevealAction
 
 /** Typing pauses this long before the message index is read. */
 private const val SEARCH_DEBOUNCE_MILLIS = 150L
@@ -704,7 +704,7 @@ fun SessionList(
                     state = listState,
                     // Sidebar and search can open directly at a saved row.
                     modifier = Modifier.fillMaxSize().warmTabViewport(immediate = sidebar || searchActive).nestedScroll(searchReveal.connection)
-                        .riffetMaterialSource(key = listState, enabled = riffet.ui.app.pageShowsGlass),
+                        .riffetMaterialSource(key = listState, enabled = riffet.ui.page.pageShowsGlass),
                     contentPadding = PaddingValues(top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + designMetrics.controlInset + LocalTabContentBottomPadding.current),
                 ) {
                     if (!sidebar || searchActive) item(key = ITEM_SEARCH, contentType = ITEM_SEARCH) {
@@ -770,7 +770,7 @@ fun SessionList(
                 .graphicsLayer { alpha = if (listState.canScrollForward) 1f else 0f }
                 .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))))
         }
-    } else riffet.ui.app.RiffetPageScaffold(
+    } else riffet.ui.page.RiffetPageScaffold(
         modifier = modifier,
         // Glass only once rows pass under the bar: at rest its blur reached past the bottom edge and smudged the
         // filter chips below into a grey band (DECISIONS 2026-12-05); a solid bar draws the same colour there.

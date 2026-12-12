@@ -79,7 +79,7 @@ flowchart TD
 | `:core` | 纯计算，输入契约，输出时间线、工具呈现和 Run 规则 | commonMain 无平台与网络。平台源集只实现必要的 actual。与 Web 同构的变化同步更新样本。 |
 | `:terminal` | 字节、字符宽度、按键与屏幕状态 | 连接归 client，绘制和 IME 归 shared。终端输出保持顺序，不能套用会话的丢帧恢复策略。 |
 | `:client` | `RiffetApi*` 处理传输，缓存负责物理读写，Store 协调数据，Controller 负责功能操作，Presenter 产生展示模型 | 不依赖 Compose、窗口或 Android 服务。平台差异下沉到对应源集。公共签名与 Flow 行为同时服务 Swift。 |
-| `:shared` | `ui/app` 装配路由与布局，功能目录连接状态和动作，`ui/design` 只接收值、插槽和回调 | 业务渲染函数不取令牌、不直发 HTTP、不自行重试或分配命令 ID。Coil 的传输适配集中在 `ui/platform/RiffetImages.kt`。 |
+| `:shared` | `ui/app` 装配路由与布局，`ui/page` 提供通用页面和返回栈，功能目录连接状态和动作，`ui/design` 只接收值、插槽和回调 | 业务渲染函数不取令牌、不直发 HTTP、不自行重试或分配命令 ID。Coil 的传输适配集中在 `ui/platform/RiffetImages.kt`。 |
 | `:androidApp` | 系统入口、进程级装配、服务、通知、权限、设备执行 | 依赖 client 的状态与动作，不复制同步、消息判定或业务排序规则。系统对象不能逃逸到长寿命数据层。 |
 
 `:androidApp` 直接声明 shared、client、contracts、协程和序列化依赖。`:shared` 通过 `api` 暴露四个工程，Ktor 改为 `implementation`。client 的公开签名仍涉及 Ktor，宿主的导入边界由检查脚本约束。保持 `:client` 对 `:core`、`:contracts` 的框架导出。改公开 API 时在同一变更里验证 Swift 调用、取消和初始值。
@@ -128,7 +128,7 @@ flowchart LR
 ### 装载和释放
 
 1. 由 Host 串行处理恢复、用户切服和配对。异步恢复只在仍是本次选择时安装。先准备同一装载的依赖，再一次发布给 UI。首屏不等网络或全文索引。
-2. 第一次需要主转录时，由 `:shared` 的装配函数把 `prepareTranscriptMarkdown` 交给 `TimelinePresenter`，由 Host 的 store 子作用域持有。Activity 重建复用。工作台和会话页复用这份投影。参考 `IOSHost` 和 `MacHost` 的子作用域，后台通知启动不预热界面。
+2. 第一次需要主转录时，`InstalledWorkbench` 在装载作用域创建 `TimelinePresenter`，注入最近消息的 Markdown 预处理。Activity 重建复用同一实例。Android 在[窗口停止](android/lifecycle.md#2-什么情况下用户正在阅读)后暂停转录展示计算。Apple 保持原有的持续投影。
 3. 退出先让旧装载失去发布权，再捕获不可变终写内容、取消订阅和请求、清空引用。沿用 `cacheFinalizer`，让同一存储目录的入口列表、对端列表、时间线和索引在首次读写前等待旧写结束。禁用或删除时保证清理排在终写之后。原装载的 `watch` 随子作用域取消，新的观察任务等待前次收尾。主线程以挂起方式等待网络和磁盘。
 4. 旧 HTTP 请求可能已在服务端生效。取消只结束本地等待。结算原记录后，若装载、对端或访问已变，丢弃对应范围的回写。新实例从权威数据刷新。进程死亡时从已持久化的内容恢复，终写仅减少丢失的缓存。
 

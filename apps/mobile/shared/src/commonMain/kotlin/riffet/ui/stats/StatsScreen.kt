@@ -3,7 +3,7 @@ package riffet.ui.stats
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.ViewTabs
-import riffet.ui.app.PageMoreAction
+import riffet.ui.page.PageMoreAction
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -11,11 +11,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import riffet.ui.design.surfaces
-import riffet.ui.app.pageColor
-import riffet.ui.app.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.pageBackground
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
-import riffet.ui.app.PageTopBar
+import riffet.ui.page.PageTopBar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.pager.rememberPagerState
@@ -140,7 +140,7 @@ internal fun StatsScreen(
     val pageStates = rememberSaveableStateHolder()
     val pagerState = rememberPagerState { StatsTab.entries.size }
 
-    riffet.ui.app.RiffetPageScaffold(modifier = modifier, topBar = {
+    riffet.ui.page.RiffetPageScaffold(modifier = modifier, topBar = {
         PageTopBar(title = stringResource(Res.string.stats_title), onBack = onBack) {
             PageMoreAction { close ->
                 RiffetMenuItem(selected = state.includeEstimated, showCheck = true, onClick = controller::toggleEstimated) {

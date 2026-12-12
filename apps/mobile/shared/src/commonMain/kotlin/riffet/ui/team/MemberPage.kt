@@ -23,7 +23,7 @@ import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.shared.RiffetApi
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.focus.blurOnTap
 import riffet.ui.home.AssistantHomeParts

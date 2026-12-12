@@ -104,71 +104,11 @@ import riffet.shared.SessionLane
 import riffet.shared.sessionLanes
 
 /**
- * The bridge from `shared`'s network layer and `core`'s projection into observable Compose state.
- *
- * ## What it mirrors
- *
- * The stream handling is a port of `apps/web/src/app/session/useNativeSession.ts`. The part that
- * matters is the `reset` branch: the server replays a full snapshot on **every** connection, so a
- * naive "reset replaces everything" throws away the reader's scroll position and every older page
- * they paged in. Scoped snapshots keep the resident prefix and replace the authoritative tail,
- * repairing gaps before publication. Older servers without `replaceFrom` retain the conservative
- * [NativeTimelineModel.continuedBy] fallback.
- *
- * ## Sending, queueing and answering
- *
- * The write half is also a port of the same file plus `apps/web/src/lib/api.ts`. Its one invariant
- * is the outbox (see `riffet.ui.composer.Outbox`): the request is persisted with its `commandId`
- * **before** the POST, removed only on a definitive answer, and kept when the result is unknown so
- * a retry is byte-identical and the server returns the original receipt.
- * [SessionComposer.withLocalOutbox] turns those kept entries into the `uncertain` runs the composer
- * offers to retry, and prunes them the moment a `runs` frame shows the server already has the
- * command.
- *
- * ## The device copy
- *
- * With a [cache], what the phone has seen outlives the process. Opening a conversation draws its
- * stored transcript first and dials after, naming the newest stored event, so the server's reset
- * carries only what is new and *extends* the stored transcript by the same rule a reconnect uses.
- * When too much happened for one reset the server sends its newest window instead, and the gap
- * between that window and the stored transcript is paged in ([fillGap]) rather than the stored part
- * being thrown away. Every change is written back, appended where it only extends. The lists are
- * stored too, and on each refresh the conversations that moved are brought up to date in the
- * background ([SessionLists]), so the next one opened is usually current before it is opened.
- *
- * ## How it is split
- *
- * This class keeps the stream: the subscription and its frames, history paging and the device copy
- * of the open transcript, which all share one model. Everything observable about the open
- * conversation lives in one [StoreState] behind a single reducer ([StateStore]); the public flows
- * are projections of it. A writer carries the epoch (which conversation) or dial (which
- * subscription) it started in and the reducer drops it once that is gone, which replaces the
- * per-feature staleness tokens. The lists
- * ([SessionLists]), the composer ([SessionComposer]), the CLI dialog ([SessionInteractions]) and the
- * child transcripts ([SessionSubagents]) are helpers it owns and delegates to.
- *
- * ## What it deliberately does not do
- *
- * It keeps exactly one live stream: selecting another session or calling [clear] cancels the
- * previous subscription first.
- *
- * @param stream the message source, defaulting to [RiffetApi.nativeStream] with the open
- *   transcript's newest event as its anchor. It is a function rather than a `NativeStreamSource`
- *   because that class is `internal` to `shared` and cannot be named in a public signature; it also
- *   makes the reset-vs-append decision testable without a socket.
- * @param outboxStore where a send is persisted between the POST and its answer. The default is the
- *   platform store (`SharedPreferences` on Android); tests pass an in-memory one.
- * @param background where frames are decoded and projected into the timeline. A long session's
- *   snapshot is thousands of events; projecting it on the UI thread is a dropped frame per chunk.
- *   Tests pass `EmptyCoroutineContext` to keep everything on their own dispatcher.
- * @param cache the device copy of transcripts and lists; null keeps everything in memory.
- * @param warmSessions how many recently left sessions stay in memory for an instant return (see
- *   [warm]); a desktop holds more than a phone.
- * @param syncProtocol v2 or v3 (docs/SYNC-V3.md), fixed for the store's life: [SyncProtocol.selected]
- *   is the one switch point. A v3 store routes the stream, paging, prefetch and the device copy
- *   through [SessionSync] and never calls the v2 stream, snapshot or history routes.
- * @param timelineCache the v3 device copy; a host whose windows share one [cache] passes one
- *   instance here too. Null with a [cache] creates one.
+ * Native hosts observe the current [StoreState] and issue commands through this store.
+ * [SessionSync] owns the open lanes, v3 cursors, paging and their device copy. [SessionLists]
+ * owns bootstrap, push revisions, fallback polls and list persistence for each server.
+ * [SessionComposer] persists each command before sending and reconciles uncertain deliveries
+ * with the stream. Writers check the opening epoch or subscription dial before applying results.
  */
 class SessionStore(
     private val api: RiffetApi,
@@ -257,7 +197,7 @@ class SessionStore(
 
     /** The open session, whether it has loaded and its rows, from one snapshot: combining the separate flows can pair a loaded flag with the rows from before it. */
     val openedTimeline: StateFlow<OpenedTimeline> = Projection(core.state) {
-        OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory)
+        OpenedTimeline(it.selected?.id, it.loaded, it.timeline, it.transcriptRevision, it.hasNewerHistory, it.epoch)
     }
     val status: StateFlow<NativeStatus?> = Projection(core.state) { it.status }
 
@@ -1071,36 +1011,16 @@ class SessionStore(
         val wasPaused = paused
         paused = false
         when (core.value.connection) {
-            RiffetConnectionState.Reconnecting, is RiffetConnectionState.Failed -> retry()
-            RiffetConnectionState.Live -> if (networkChanged) retry()
-            RiffetConnectionState.Connecting -> if (wasPaused) retry()
+            is RiffetConnectionState.Failed -> retry()
+            RiffetConnectionState.Reconnecting, RiffetConnectionState.Live -> if (networkChanged) retry() else sync.wake()
+            RiffetConnectionState.Connecting -> if (wasPaused || networkChanged) retry() else sync.wake()
             RiffetConnectionState.Idle -> Unit
         }
         // Back in front after a while, or currently showing a load error: catch up the lists too.
         if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()
     }
 
-    /**
-     * A lists push names separate session and project revisions; each list reads only when it moved.
-     * Older servers omit the project revision, so the first push supplies their project snapshot.
-     */
-    fun listsChanged(data: String?) {
-        val revision = data?.let { Regex("\"revision\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        val projects = data?.let { Regex("\"projects\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        val workItems = data?.let { Regex("\"workItems\"\\s*:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toLongOrNull() }
-        lists.refreshProjects(projects)
-        if (workItems != null) lists.refreshWorkItems(workItems)
-        if (!lists.listsMoved(revision)) return
-        scope.launch {
-            try {
-                lists.pollSessions()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // The fallback poll retries.
-            }
-        }
-    }
+    fun listsChanged(data: String?) = lists.listsChanged(data)
 
     /** Suspend foreground streaming without discarding the visible transcript or its anchor. */
     fun pause() {

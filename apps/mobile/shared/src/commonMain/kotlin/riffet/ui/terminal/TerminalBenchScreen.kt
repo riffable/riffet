@@ -4,8 +4,8 @@ import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.materialBackdropEnabled
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints

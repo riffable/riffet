@@ -22,7 +22,7 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Session
 import riffet.shared.RiffetHttpException
 import riffet.shared.SessionDeletionPreview
-import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.state.SessionStore
