@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -165,7 +164,7 @@ internal class TabChrome {
 }
 
 internal val LocalTabChrome = staticCompositionLocalOf<TabChrome?> { null }
-internal val LocalTabContentBottomPadding = staticCompositionLocalOf { 0.dp }
+internal val LocalTabContentBottomPadding = compositionLocalOf { 0.dp }
 
 /** The room a tab's composer leaves at its start for the folded bar; zero where the bar is not docked beside it. */
 internal val LocalTabDockInset = compositionLocalOf { 0.dp }
@@ -444,8 +443,13 @@ internal fun HomeShell(
     val chrome = remember { TabChrome() }
     val style = LocalInterfaceStyle.current
     val surfaces = LocalRiffetSurfaces.current
-    var barHeight by remember { mutableStateOf(0.dp) }
     val tabletPanes = LocalTabletPanes.current != null
+    // RiffetTabBar always reserves the full panel, even when folded. Match its two
+    // pixel roundings so the first layout already places the composer above the bar.
+    val density = LocalDensity.current
+    val barHeight = if (rail || tabletPanes) 0.dp else with(density) {
+        (metrics.tabBarPanelHeight.roundToPx() + metrics.tabBarGap.roundToPx()).toDp()
+    }
     // Reading on moves the bar (and a tab's composer above it) out of the way; a rail or the tablet's panes stay.
     val away = rememberScrollAway()
     val tabContent: @Composable () -> Unit = {
@@ -519,13 +523,10 @@ internal fun HomeShell(
         }
         return
     }
-    val density = LocalDensity.current
     // The keyboard covers the bar the way a chat app's does: the bar never leaves the layout, and the
     // page above it only gives up what the keyboard rises past the bar. The page follows the inset
     // frame by frame and settles back on the bar, so nothing moves twice.
     val barShown = chrome.pushed == 0
-    // Only the keyboard's inset arithmetic needs the height as state; the layout below measures the
-    // bar in the same pass as the page, so nothing waits a frame for it.
     // A page pushed inside a tab takes the bar's room at once (it is laid out full height from its
     // first frame), while the bar itself slides down out of the way over it, and back up on return.
     val hidden = animateFloatAsState(if (barShown) 0f else 1f, motion.spatialFraction(), label = "bar")
@@ -605,8 +606,7 @@ internal fun HomeShell(
                         onUnfold = { navOpen = true },
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.
                         modifier = Modifier
-                            .then(if (barShown) Modifier.snackbarBottomBar() else Modifier.leaving())
-                            .onSizeChanged { barHeight = with(density) { it.height.toDp() } }
+                            .then(if (barShown) Modifier.snackbarBottomBar(barHeight) else Modifier.leaving())
                             .scrollsAway(away)
                             .graphicsLayer { translationY = (size.height + gesture) * hidden.value },
                     )

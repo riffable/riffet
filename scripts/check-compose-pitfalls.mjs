@@ -14,12 +14,14 @@ const sources = ['shared', 'client', 'terminal', 'contracts', 'core', 'androidAp
 // is the intended cost. Anything that flips with navigation, scrolling or motion is
 // `compositionLocalOf`, so only its readers recompose.
 const staticLocals = new Set([
+  // Host locale changes must refresh plain L10n strings even in subtrees that never read LocalConfiguration.
+  'LocalDisplayLanguage',
   'LocalAppearanceResources', 'LocalComposerDrafts', 'LocalDialogAction', 'LocalFileAccess', 'LocalFocusCoordinator',
   'LocalInteractionDrafts', 'LocalInterfaceStyle', 'LocalMarkActions', 'LocalMaterial', 'LocalNativeFeatures',
   'LocalPageBack', 'LocalPageBackDispatcher', 'LocalPageChromeInsets', 'LocalPageCoversBars', 'LocalPageDepth', 'LocalPickerHost',
   'LocalPickerNavigationPanel', 'LocalQuote', 'LocalRestoreNativeRun', 'LocalRunRecoveryStore',
   'LocalSessionReferenceOpen', 'LocalSessionReferenceStore', 'LocalSettingsSearchTarget', 'LocalSubagentOpen',
-  'LocalTabChrome', 'LocalTabContentBottomPadding', 'LocalTabMenu', 'LocalTerminalOpen', 'LocalVisualHostResumed',
+  'LocalTabChrome', 'LocalTabMenu', 'LocalTerminalOpen', 'LocalVisualHostResumed',
   'LocalRiffetMotion', 'LocalRiffetSnackbar', 'LocalRiffetSurfaces', 'LocalRiffetWindowInfo', 'LocalRiffetColors',
   'LocalRiffetCodeColors', 'LocalRiffetTypography', 'LocalRiffetDarkTheme', 'LocalRiffetThemeEntry',
   // Holders whose instance is fixed per list or per session; readers observe the State inside.

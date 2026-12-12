@@ -6,6 +6,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +25,8 @@ import riffet.contracts.TimelineRow
 import riffet.core.TimelineItem
 import riffet.core.timelineItem
 import riffet.core.toolView
+import riffet.ui.state.traceAsyncBegin
+import riffet.ui.state.traceAsyncEnd
 import riffet.ui.state.traced
 import riffet.ui.timeline.platformNowMillis
 
@@ -136,6 +142,17 @@ class TimelineCache(
     val indexChanges: StateFlow<Long> = _indexChanges.asStateFlow()
 
     suspend fun load(sessionId: String, lane: SyncLane = MAIN_LANE): CachedTimeline? = locked { traced("riffet.cache.load") { read(sessionId, lane) } }
+
+    /** Foreground opens alone may spend a second worker on a full resident window. */
+    internal suspend fun loadOpening(sessionId: String, worker: CoroutineContext): CachedTimeline? = locked {
+        traceOpening("riffet.cache.load") { read(sessionId, MAIN_LANE, worker) }
+    }
+
+    // The opening reader may resume on another thread. The lock serialises spans per cache.
+    private suspend inline fun <T> traceOpening(name: String, block: () -> T): T {
+        traceAsyncBegin(name, hashCode())
+        try { return block() } finally { traceAsyncEnd(name, hashCode()) }
+    }
 
     suspend fun meta(sessionId: String, lane: SyncLane = MAIN_LANE): TimelineMeta? = locked { metadataFor(laneKey(sessionId, lane)) }
 
@@ -335,7 +352,7 @@ class TimelineCache(
         return indexMutex.withLock { if (indexClosed) null else block() }
     }
 
-    private fun read(sessionId: String, lane: SyncLane): CachedTimeline? {
+    private suspend fun read(sessionId: String, lane: SyncLane, worker: CoroutineContext? = null): CachedTimeline? {
         val key = laneKey(sessionId, lane)
         val meta = traced("riffet.cache.meta") { metadataFor(key) } ?: return null
         val text = traced("riffet.cache.read") { files.read(logPath(key)) }
@@ -343,7 +360,11 @@ class TimelineCache(
             forgetLocked(key)
             return null
         }
-        val replayed = traced("riffet.cache.replay") { replay(text) }
+        val replayed = if (worker != null && meta.rows == window.rows && meta.ops == meta.rows &&
+            meta.version == TIMELINE_FORMAT && meta.logId != null && meta.logBytes == meta.compactBytes &&
+            meta.logBytes == files.size(logPath(key)) && text.startsWith(logHeader(meta.logId)) && text.endsWith('\n')
+        ) traceOpening("riffet.cache.replay") { replayFull(text, meta.rows, worker) }
+        else traced("riffet.cache.replay") { replay(text) }
         if (replayed.rows.isEmpty() && meta.rows > 0) {
             forgetLocked(key)
             return null
@@ -419,7 +440,7 @@ class TimelineCache(
         _indexChanges.value = changes
     }
 
-    private suspend fun <T> locked(block: () -> T): T {
+    private suspend fun <T> locked(block: suspend () -> T): T {
         previousWrites?.join()
         return mutex.withLock { withContext(io) { block() } }
     }
@@ -502,19 +523,42 @@ private class Replay(val rows: List<TimelineRow>, val lines: Map<String, String>
         clean && ops == meta.ops && rows.size == meta.rows
 }
 
+private fun decodeOp(line: String): TimelineOp? = runCatching {
+    cachedMessage(line)?.let { TimelineOp(row = it) }
+        ?: RiffetJson.instance.decodeFromString(TimelineOp.serializer(), line)
+}.getOrNull()
+
+/** Split the writer's compact LF-only format into bounded slots. Only decoding runs in
+ * parallel. The same ordered replay still checks the header, torn tail and every operation. */
+private suspend fun replayFull(text: String, rows: Int, worker: CoroutineContext): Replay {
+    val lines = text.split('\n', limit = rows + 3)
+    if (lines.size != rows + 2 || '\r' in text) return replay(text)
+    val decoded = arrayOfNulls<TimelineOp>(lines.size)
+    fun decode(range: IntRange, context: CoroutineContext) {
+        for (index in range) {
+            context.ensureActive()
+            decoded[index] = decodeOp(lines[index])
+        }
+    }
+    val middle = 1 + rows / 2
+    coroutineScope {
+        launch(worker.minusKey(Job)) { decode(middle..rows, coroutineContext) }
+        decode(0 until middle, coroutineContext)
+    }
+    currentCoroutineContext().ensureActive()
+    return replay(text, lines.asSequence(), decoded)
+}
+
 /** The rows a log leaves, in `pos` order; a torn or unreadable line ends it. */
-private fun replay(text: String): Replay {
+private fun replay(text: String, source: Sequence<String> = text.lineSequence(), decoded: Array<TimelineOp?>? = null): Replay {
     val rows = LinkedHashMap<String, TimelineRow>()
     val lines = HashMap<String, String>()
     var ops = 0
     var clean = text.endsWith('\n')
     var id: String? = null
-    for (line in text.lineSequence()) {
+    for ((index, line) in source.withIndex()) {
         if (line.isBlank()) continue
-        val op = runCatching {
-            cachedMessage(line)?.let { TimelineOp(row = it) }
-                ?: RiffetJson.instance.decodeFromString(TimelineOp.serializer(), line)
-        }.getOrNull()
+        val op = if (decoded == null) decodeOp(line) else decoded[index]
         if (op == null) {
             clean = false
             break

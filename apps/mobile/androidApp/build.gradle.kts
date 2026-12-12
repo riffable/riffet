@@ -27,7 +27,7 @@ val releaseSigned = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAli
 // All clients share the root package.json version; see scripts/version.ts.
 val riffetPackage = groovy.json.JsonSlurper().parse(rootDir.resolve("../../package.json")) as Map<*, *>
 
-// AppCompat appends the device's fallback languages. Give Chinese an explicit qualifier so an
+// Android can append the device's fallback languages. Give Chinese an explicit qualifier so an
 // English system fallback cannot beat our unqualified Chinese copy. Keep a single source catalog.
 abstract class ChineseResources : DefaultTask() {
     @get:InputFiles

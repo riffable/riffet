@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.ui.unit.Dp
 import riffet.ui.app.TabTopBar
 import riffet.ui.sessionlist.isRunningSession
@@ -154,6 +155,7 @@ import riffet.ui.pickers.modelSelectionSummary
 import riffet.ui.pickers.optionLabelOf
 import riffet.ui.sessionlist.compareSessions
 import riffet.ui.sessionlist.relativeTimeLabel
+import riffet.ui.state.SessionListState
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -251,7 +253,8 @@ fun ProjectHome(
     modifier: Modifier = Modifier,
 ) {
     val pageMotion = LocalRiffetPageMotion.current
-    val list by store.list.collectAsStateWhileShown()
+    val listState = store.list.collectAsStateWhileShown()
+    val list by listState
     val scope = rememberCoroutineScope()
 
     // The picker is owned here rather than inside `HomeContent`, because the empty state needs the
@@ -286,10 +289,6 @@ fun ProjectHome(
         }
     }
     val activeServer = homeServerOptions.firstOrNull { it.id == activeServerId } ?: homeServerOptions.firstOrNull()
-    val scopedProjects = remember(list.projects, list.objectServers, activeServerId, homeServerOptions.isNotEmpty()) {
-        if (homeServerOptions.isNotEmpty()) projectsForServer(list.projects, list.objectServers, activeServerId)
-        else list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
-    }
     val activeProject = if (homeServerOptions.isEmpty() || (project != null && (list.objectServers[project.id].orEmpty()) == activeServerId)) {
         project
     } else {
@@ -416,6 +415,7 @@ fun ProjectHome(
                     )
                     HomeShown.Composer -> HomeContent(
                         store = store,
+                        listState = listState,
                         api = api,
                         target = if (needsRemoteDirectory) null else (activeProject ?: last[0]),
                         config = configs.task,
@@ -442,6 +442,10 @@ fun ProjectHome(
         }
 
         if (projectSheet && activeProject != null) {
+            val scopedProjects = remember(list.projects, list.objectServers, activeServerId, homeServerOptions.isNotEmpty()) {
+                if (homeServerOptions.isNotEmpty()) projectsForServer(list.projects, list.objectServers, activeServerId)
+                else list.projects.filter { it.archivedAt == null && !it.isAssistant && it.system != "task-workspace" }
+            }
             ProjectPickerSheet(
                 projects = scopedProjects,
                 selectedId = activeProject.id,
@@ -576,6 +580,7 @@ internal fun HomeBands(
 @Composable
 private fun HomeContent(
     store: SessionStore,
+    listState: State<SessionListState>,
     api: RiffetApi?,
     /** The project the next session starts in; null while a newly picked linked server has no project yet. */
     target: Project?,
@@ -601,7 +606,7 @@ private fun HomeContent(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val dictation = rememberComposerDictation(store)
-    val list by store.list.collectAsStateWhileShown()
+    val list by listState
     val scope = rememberCoroutineScope()
     val pageActive = LocalPageActive.current
     val docked = assistant?.docked
@@ -846,28 +851,8 @@ private fun HomeContent(
 
     val currentModelLabel = modelLabel(config.catalog, config.model).ifEmpty { config.model.ifEmpty { stringResource(Res.string.session_default_model) } }
     val referenceLimitText = stringResource(Res.string.session_reference_limit)
-    val providerGroups = config.providerGroups()
     val caps = config.capabilities
     val controlsEnabled = api != null && !creating && serverUnavailableReason == null
-    // What the model panel's 更多设置 opens: the settings the panel leaves out.
-    val rows = buildList {
-        caps?.modes?.takeIf { it.size > 1 }?.let { modes ->
-            add(SendSettingRow(label = stringResource(Res.string.session_mode), value = optionLabelOf(modes, config.mode, stringResource(Res.string.session_mode))) { sheet = HomeSheet.Mode })
-        }
-        caps?.permissions?.takeIf { it.isNotEmpty() }?.let { permissions ->
-            add(SendSettingRow(label = stringResource(Res.string.session_permission), value = optionLabelOf(permissions, config.approval, stringResource(Res.string.pickers_approval_title))) { sheet = HomeSheet.Approval })
-        }
-        if (toolsShown) {
-            add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
-        }
-    }
-    val agents = ModelPanelAgents(
-        items = agentChips(config.backends, activeServerId),
-        selected = config.agent,
-        onSelect = { name ->
-            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
-        },
-    )
     val roster = riffet.ui.agents.LocalAgentRoster.current
     val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
     val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
@@ -876,15 +861,20 @@ private fun HomeContent(
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
     val noticeColor = if (composerError != null || serverUnavailableReason != null) colors.danger else colors.fg3
-    val sameServerSessions = remember(list.sessions, list.objectServers, activeServerId) {
-        list.sessions.filter { (list.objectServers[it.id].orEmpty()) == activeServerId }
+    // Local objects have no locator entry. Reuse the published list on a standalone server.
+    val sameServerSessions = when {
+        caps?.supportsSessionReferences != true -> emptyList()
+        !remoteServer && list.objectServers.isEmpty() -> list.sessions
+        else -> remember(list.sessions, list.objectServers, activeServerId) {
+            list.sessions.filter { list.objectServers[it.id].orEmpty() == activeServerId }
+        }
     }
 
     // The viewport's height, written by the layout above the scroll and read only while the bands
     // inside it measure: a new height remeasures them, and composition never reads it.
     val viewport = remember { mutableIntStateOf(0) }
     val topPadding = contentPadding.calculateTopPadding()
-    val bottomPadding = contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current
+    val bottomPadding = if (newSession == null) contentPadding.calculateBottomPadding() + LocalTabContentBottomPadding.current else 0.dp
     val toolsSlot: @Composable () -> Unit = {
                 Column {
                     Spacer(Modifier.height(10.dp))
@@ -945,11 +935,11 @@ private fun HomeContent(
                         hero = true,
                         heroMinLines = if (docked != null || newSession != null) 1 else 4,
                         slash = config.slash,
-                        sessionCandidates = if (config.capabilities?.supportsSessionReferences == true) sameServerSessions else emptyList(),
+                        sessionCandidates = sameServerSessions,
                         sessionProjects = list.projects,
                         referenceProjectId = target?.id,
                         sessionReferences = references.filter { it.kind == "session" },
-                        onReferenceSession = if (config.capabilities?.supportsSessionReferences == true) ({ selected ->
+                        onReferenceSession = if (caps?.supportsSessionReferences == true) ({ selected ->
                             if (references.count { it.kind == "session" } >= 5) error = referenceLimitText
                             else if (references.none { it.sessionId == selected.id }) references = references + sessionReference(selected)
                         }) else null,
@@ -1018,6 +1008,25 @@ private fun HomeContent(
     )
 
     sheet?.let { page ->
+        // What the model panel's 更多设置 opens: the settings the panel leaves out.
+        val rows = buildList {
+            caps?.modes?.takeIf { it.size > 1 }?.let { modes ->
+                add(SendSettingRow(label = stringResource(Res.string.session_mode), value = optionLabelOf(modes, config.mode, stringResource(Res.string.session_mode))) { sheet = HomeSheet.Mode })
+            }
+            caps?.permissions?.takeIf { it.isNotEmpty() }?.let { permissions ->
+                add(SendSettingRow(label = stringResource(Res.string.session_permission), value = optionLabelOf(permissions, config.approval, stringResource(Res.string.pickers_approval_title))) { sheet = HomeSheet.Approval })
+            }
+            if (toolsShown) {
+                add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
+            }
+        }
+        val agents = ModelPanelAgents(
+            items = agentChips(config.backends, activeServerId),
+            selected = config.agent,
+            onSelect = { name ->
+                config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, target?.id, list.settings, activeServerId) }
+            },
+        )
         // A pick applies its choice first and the sheet then slides away on its own
         // (`PickerHost.dismiss`), so nothing below closes the sheet by hand.
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
@@ -1042,7 +1051,7 @@ private fun HomeContent(
                     onRetryCatalog = { config.load(target?.id, list.settings, force = true, serverId = activeServerId) },
                     loadUsage = config.usageLoader(target?.id),
                     remembered = config.rememberedModels,
-                    groups = providerGroups,
+                    groups = config.providerGroups(),
                     activeProfileId = config.profileId,
                     usageScopeKey = "$activeServerId|${config.agent}|${target?.id.orEmpty()}|${config.profileId ?: ""}",
                     onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); config.rememberPick(store::applySavedSettings) },
@@ -1129,7 +1138,8 @@ internal fun AssistantHome(
     onOpenSession: (Session) -> Unit,
     onStarted: (String, String?, String) -> Unit,
 ) {
-    val list by store.list.collectAsStateWhileShown()
+    val listState = store.list.collectAsStateWhileShown()
+    val list by listState
     val config = configs.assistant
     val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
     val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
@@ -1140,7 +1150,7 @@ internal fun AssistantHome(
             topBar = { TabTopBar(title = stringResource(Res.string.assistant_title), onOpenMenu = onOpenMenu) },
         ) { contentInsets ->
             HomeContent(
-                store = store, api = api, target = project, config = config, slot = {},
+                store = store, listState = listState, api = api, target = project, config = config, slot = {},
                 onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
                 contentPadding = contentInsets,
                 assistant = AssistantHomeParts(
@@ -1193,7 +1203,7 @@ internal fun MemberComposer(
     contentPadding: PaddingValues,
 ) {
     HomeContent(
-        store = store, api = api, target = project, config = config, slot = {},
+        store = store, listState = store.list.collectAsStateWhileShown(), api = api, target = project, config = config, slot = {},
         onOpenSession = onOpenSession, onImport = null, onOpenTerminal = { _, _ -> },
         contentPadding = contentPadding, assistant = parts,
     )

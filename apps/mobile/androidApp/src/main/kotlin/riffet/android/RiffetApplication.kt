@@ -2,11 +2,13 @@ package riffet.android
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -14,9 +16,12 @@ import riffet.cache.createLogFiles
 import riffet.shared.AppLog
 import riffet.shared.AppLanguages
 import riffet.shared.RiffetAndroid
+import riffet.shared.preloadAppPreferences
+import riffet.ui.state.traced
 import riffet.ui.platform.CacheRegistry
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.concurrent.ForkJoinPool
 import java.util.Locale
 
 /**
@@ -25,13 +30,34 @@ import java.util.Locale
  * an Activity.
  */
 class RiffetApplication : Application() {
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Initialise the process scope alongside the provider pass. The scope has no
+        // Android owner until onCreate. Dispatch directly to IO, without waiting for Main.
+        ForkJoinPool.commonPool().execute {
+            traced("riffet.start.runtime") {
+                RiffetHost.connectionScope.launch(Dispatchers.IO) {
+                    traced("riffet.start.preferences") { preloadAppPreferences(base) }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        RiffetAndroid.initialize(this, AppLanguages::localize)
-        AppLanguages.initialize(this)
-        CrashLog.install(this)
-        RiffetHost.initialize(this)
-        MainScope().launch {
+        traced("riffet.start.platform") { RiffetAndroid.initialize(this, AppLanguages::localize) }
+        traced("riffet.start.language") { AppLanguages.initialize(this) }
+        CrashLog.install()
+        traced("riffet.start.host") { RiffetHost.initialize(this) }
+        // A channel needed earlier is created by its notifier. The normal process
+        // refresh can yield to the initial window traversal.
+        android.os.Handler(mainLooper).post { observeLanguage() }
+    }
+
+    private fun observeLanguage() {
+        // Channel registration and language refresh call the notification service.
+        // Both notification owners serialize refresh with posting and dismissal.
+        MainScope().launch(Dispatchers.IO) {
             AppLanguages.changes.collectLatest {
                 RiffetHost.notifier.refreshLanguage()
                 DeviceNotices.refreshLanguage(this@RiffetApplication)
@@ -67,12 +93,11 @@ class RiffetApplication : Application() {
  * and shows the usual crash dialog.
  */
 private object CrashLog {
-    fun install(application: Application) {
+    fun install() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
-        val version = runCatching { application.packageManager.getPackageInfo(application.packageName, 0).versionName }.getOrNull()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                record(thread, error, version)
+                record(thread, error, BuildConfig.VERSION_NAME)
             } catch (_: Throwable) {
                 // The crash itself is what matters; a log that cannot be written must not hide it.
             }

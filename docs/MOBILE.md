@@ -543,7 +543,7 @@ App 仍显式请求 3 MiB 预算，并把**看过的会话全部存在本机**�
 Agent 与模型、功能（个人助理、任务看板、扩展管理、文件与编辑器）、连接（服务器与设备、手机控制、服务状态）三组的标题旁写服务器名；最后是支持。
 Android 已按此分组，iPhone 待跟进。
 语言提供「跟随系统 / 简体中文 / English」，只作用于本机界面和应用生成的提示，用户内容与外部原始详情保留原文。
-Android 13+ 与系统应用语言设置共用选择；Android 8–12 用 AppCompat 和本机偏好恢复。跟随系统选择语言列表中第一个支持的
+Android 13+ 经 [LocaleManager](https://developer.android.com/reference/android/app/LocaleManager) 与系统应用语言设置共用选择。Android 8–12 从本机偏好恢复，升级后只迁移一次。跟随系统选择语言列表中第一个支持的
 中文或英文，无匹配时用中文。三个 Compose Activity 处理 locale/layoutDirection 配置更新，切换保留页面、草稿和正在进行的操作。
 `AppLanguages` 统一原生、Compose 和 client/core 语言；`L10n.changes` 使存量时间线投影重新解析提示，通知按原 ID 静默刷新。
 原生 `values-zh` 由构建任务从默认中文资源生成，避免系统英语回退覆盖中文选择，也避免维护重复翻译。

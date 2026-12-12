@@ -168,7 +168,8 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.3 静态 Mermaid 成图后释放 WebView，首次使用仍有 Chromium 主线程初始化开销。交互预览与图表回退路径仍会触发 WebView 硬件绘制。低端机冷启动与隐藏页签预热仍超过预算。见[图表复测](android/measurement.md#静态图表与启动复测)和[首帧与页签预热](android/measurement.md#首帧与页签预热)。
+- §2.3 静态 Mermaid 成图后释放 WebView，首次使用仍有 Chromium 主线程初始化开销。交互预览与图表回退路径仍会触发 WebView 硬件绘制。见[图表复测](android/measurement.md#静态图表与启动复测)。
+- §1 冷启时原生恢复图标可以先出现。低端机首次工作台排版与隐藏页签预热仍有超预算的长帧。对照[原生恢复与工作台首绘](android/startup.md#原生恢复与工作台首绘)和[页签预热](android/measurement.md#首帧与页签预热)，同时记录系统首帧、Fully drawn 与实际内容绘制。
 
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。

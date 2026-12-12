@@ -2,6 +2,7 @@ package riffet.android
 
 import android.view.MotionEvent
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import riffet.ui.app.TempoLoad
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -14,12 +15,14 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.BackEventCompat
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.ReportDrawnWhen
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,11 +37,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
 import riffet.shared.AppLog
 import riffet.shared.AppLanguages
@@ -88,7 +91,8 @@ class RiffetActivity : RiffetLocalizedActivity() {
     private val shortcuts = AndroidShortcutHost()
     // A finger may already be down when the workbench replaces the starting window.
     // Observe the full stream here, without taking the gesture away from its target.
-    private val load = TempoLoad()
+    private val load by lazy(LazyThreadSafetyMode.NONE) { riffet.ui.state.traced("riffet.start.load") { TempoLoad() } }
+    private var workbenchMounted = false
     private var stopMonitoring: (() -> Unit)? = null
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -114,6 +118,9 @@ class RiffetActivity : RiffetLocalizedActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Only the workbench (or a caller of awaitStore) requests restoration. Overlap
+        // the first disk reads with window setup without waking an idle service.
+        RiffetHost.start(if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_SERVER_URL) else null, openingWindow = true)
         super.onCreate(savedInstanceState)
         // Locale changes update this existing Compose tree. Navigation, drafts and in-flight
         // work keep their owners; configuration callbacks also update background text.
@@ -121,7 +128,6 @@ class RiffetActivity : RiffetLocalizedActivity() {
         // Keep both gesture and three-button navigation transparent, without the system's contrast
         // scrim. RiffetSystemBars owns icon contrast; the app draws the background under the bars.
         WindowCompat.enableEdgeToEdge(window)
-        RiffetHost.start(if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_SERVER_URL) else null)
         // Debug builds only: proves the crash record end to end (`--ez riffet.debug.crash true`).
         if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_CRASH, false)) {
             intent.removeExtra(EXTRA_DEBUG_CRASH)
@@ -129,10 +135,42 @@ class RiffetActivity : RiffetLocalizedActivity() {
         }
         // A recreated Activity gets its launch intent again; only a fresh launch is a request.
         if (savedInstanceState == null) openRequested(intent)
+        if (RiffetHost.restoring.value || RiffetHost.installed.value?.waitingForPalette == true) {
+            // A native handoff from the system splash while the pairing is still unknown.
+            // The launcher mark is decorative. Slow restores keep the existing animated
+            // indicator. Neither path holds the workbench for a minimum display time.
+            setContentView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                val alias = intent.component?.takeIf { it.packageName == packageName && it.className.startsWith("riffet.android.AppIcon") }
+                val icon = alias?.let { runCatching { packageManager.getActivityIcon(it) }.getOrNull() }
+                if (icon == null) setImageResource(R.mipmap.ic_launcher) else setImageDrawable(icon)
+            })
+            lifecycleScope.launch {
+                withTimeoutOrNull(SLOW_RESTORE_MILLIS) {
+                    RiffetHost.restoring.first { !it }
+                    val installed = RiffetHost.installed.value ?: return@withTimeoutOrNull
+                    if (installed.waitingForPalette) installed.attachWindow()
+                    // The existing bootstrap publishes loading after trying the local
+                    // copy, before network I/O. A miss can show the workbench at once.
+                    combine(RiffetHost.installed, installed.store.listPresentation) { current, prepared ->
+                        val list = prepared.list
+                        current !== installed || list.loaded || list.loading || list.error != null || list.unreachable
+                    }.first { it }
+                }
+                if (!isFinishing) showWorkbench()
+            }
+        } else {
+            showWorkbench()
+        }
+    }
+
+    private fun showWorkbench() {
+        workbenchMounted = true
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startMonitoring()
+        RiffetHost.installed.value?.let { RiffetHost.navigation.openInitialSession(it.store) }
         setContent {
             val installed by RiffetHost.installed.collectAsState()
             val restoring by RiffetHost.restoring.collectAsState()
-            val navigation = RiffetHost.navigation
             // A cached, empty or failed list can all be acted on. Never wait for network catch-up.
             val ready = remember(installed) { mutableStateOf(installed == null) }
             LaunchedEffect(installed) {
@@ -146,11 +184,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
             val waiting = restoring || installed?.waitingForPalette == true
             ReportDrawnWhen { !waiting && ready.value }
             if (waiting) {
-                // The starting window already has the theme's background. Resolve the full
-                // palette only if the delayed progress mark actually becomes visible.
-                var slow by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { delay(SLOW_RESTORE_MILLIS); slow = true }
-                if (slow) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val visible = remember { MutableTransitionState(false).apply { targetState = true } }
                     AnimatedVisibility(visibleState = visible, enter = fadeIn()) {
                         RiffetTheme {
@@ -160,6 +194,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
                     }
                 }
             } else {
+                val navigation = RiffetHost.navigation
                 RiffetAdaptiveWindow(this, shortcuts) {
                     // The deepest visible page owns back. Open sheets/drawers take precedence; title-bar,
                     // app swipe and system back all use the same target and unsaved/in-flight guard.
@@ -302,12 +337,18 @@ class RiffetActivity : RiffetLocalizedActivity() {
         super.onStart()
         RiffetAndroid.attachActivity(this)
         RiffetDevice.capabilitiesChanged()
-        RiffetHost.onForeground()
-        stopMonitoring = monitorTempo(load, lifecycleScope)
+        riffet.ui.state.traced("riffet.start.foreground") { RiffetHost.onForeground() }
+        if (workbenchMounted) startMonitoring()
+    }
+
+    private fun startMonitoring() {
+        // No optional work can start during native restoration. Observe the first
+        // workbench traversal, and reattach on every return to the foreground.
+        if (stopMonitoring == null) stopMonitoring = monitorTempo(load, lifecycleScope)
     }
 
     override fun onStop() {
-        stopMonitoring?.invoke()
+        stopMonitoring?.invoke() ?: load.reset()
         stopMonitoring = null
         RiffetAndroid.attachActivity(null)
         RiffetDevice.capabilitiesChanged()
@@ -332,11 +373,12 @@ class RiffetActivity : RiffetLocalizedActivity() {
     }
 }
 
-/** Applies the in-app language on create, start and configuration changes. */
-abstract class RiffetLocalizedActivity : AppCompatActivity() {
+/** Application has already resolved the initial language. Recheck when returning
+ * from the background and when the OS dispatches a configuration change. */
+abstract class RiffetLocalizedActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
-        AppLanguages.refresh(this)
     }
 
     override fun onStart() {

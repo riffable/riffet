@@ -3,6 +3,7 @@ package riffet.cache
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import riffet.contracts.LANE_WINDOW_PHONE_BYTES
 import riffet.shared.RiffetAndroid
 
 /**
@@ -19,7 +20,12 @@ actual fun createLogFiles(): LocalFiles = createLocalFiles()
 private class DirectoryLocalFiles(private val root: File) : LocalFiles {
     private fun file(path: String): File = File(root, path)
 
-    override fun read(path: String): String? = file(path).takeIf { it.isFile }?.readText()
+    override fun read(path: String): String? {
+        val source = file(path).takeIf { it.isFile } ?: return null
+        // Decode one window in bulk. Larger logs and other oversized files keep the streaming reader.
+        return if (source.length() <= LANE_WINDOW_PHONE_BYTES) source.readBytes().toString(Charsets.UTF_8)
+        else source.readText()
+    }
 
     override fun hasPrefix(path: String, prefix: String): Boolean {
         val target = file(path)

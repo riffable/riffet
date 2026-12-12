@@ -14,6 +14,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.AfterTest
@@ -238,6 +239,43 @@ class SessionSyncTest {
     }
 
     @Test
+    fun aCacheMissDialsWhileTheOwnerIsBusyAndAppliesRejectionOnlyOnTheOwner(): Unit = runBlocking {
+        val dial = CompletableDeferred<FakeRequest>()
+        val server = serve { request ->
+            dial.complete(request)
+            json("""{"error":{"code":"UNAUTHENTICATED","message":"no"}}""", 401)
+        }
+        val owner = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + owner)
+        val writes = CompletableDeferred<Unit>()
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, previousWrites = writes)
+        val store = SessionStore(server.api, scope, InMemoryOutboxStore(), timelineCache = cache,
+            creationOutbox = NativeSessionCreationOutbox(InMemoryLocalFiles(), server.api.baseUrl))
+        try {
+            owner.scheduler.runCurrent()
+            store.select(session)
+            owner.scheduler.runCurrent()
+            // The disk can now return a miss, but the UI dispatcher is occupied by navigation.
+            writes.complete(Unit)
+            val request = withTimeout(5_000) { dial.await() }
+            assertEquals("/api/v3/sessions/s1/sync", request.path)
+            assertNull(request.query["after"])
+            assertFalse(store.unauthenticated.value)
+            withTimeout(5_000) {
+                while (!store.unauthenticated.value) {
+                    owner.scheduler.runCurrent()
+                    delay(10)
+                }
+            }
+            assertIs<RiffetConnectionState.Failed>(store.connection.value)
+            assertEquals(1, server.dials().size)
+        } finally {
+            scope.cancel()
+            owner.scheduler.runCurrent()
+        }
+    }
+
+    @Test
     fun switchingDuringCacheReadPublishesAndResumesOnlyTheNewLane(): Unit = runBlocking {
         val dial = CompletableDeferred<FakeRequest>()
         val server = serve { request ->
@@ -270,7 +308,8 @@ class SessionSyncTest {
         assertEquals("/api/v3/sessions/s2/sync", request.path)
         assertEquals("g2", request.query["generation"])
         assertEquals("2", request.query["after"])
-        assertEquals(listOf("answer2"), store.timeline.value.map { it.key })
+        val restored = withTimeout(5_000) { store.timeline.first { it.isNotEmpty() } }
+        assertEquals(listOf("answer2"), restored.map { it.key })
     }
 
     @Test

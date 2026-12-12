@@ -3,6 +3,9 @@ package riffet.sync
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -61,6 +64,29 @@ class TimelineCacheTest {
         assertEquals(messages, stored.rows)
         assertEquals(4L, stored.meta.lastSeq)
         assertEquals(messages.map { RiffetJson.instance.encodeToString(TimelineRow.serializer(), it).encodeToByteArray().size }, stored.sizes)
+    }
+
+    @Test
+    fun aFullWindowKeepsMixedToolsAndStopsAtDamageEvenInsideTheSecondHalf(): Unit = runBlocking {
+        val rows = listOf(
+            decoded(userRow("q", 1, 1, "提问")),
+            decoded(row("tool", 2, 2, kind = "tool", extra = ""","job":{"toolCallId":"c","title":"job","command":"ls","status":"running"},
+                "subagent":{"lane":"sub:c","agentId":"a","running":true,"rows":1},"activity":{"id":"x"}""").replace(
+                """"data":{}""", """"data":{"output":"结果\n 🦆"}""")),
+            decoded(row("future", 3, 3, kind = "tool", extra = ""","job":{"unexpected":true}""")),
+            decoded(row("answer", 4, 4)),
+        )
+        fun reader() = cache(SyncWindow.PHONE.copy(rows = rows.size))
+        reader().save(TimelineSnapshot("s1", generation = "g", lastSeq = 4, hasBefore = true, rows = rows))
+        val stored = assertNotNull(reader().loadOpening("s1", kotlinx.coroutines.Dispatchers.Default))
+        assertEquals(rows, stored.rows)
+        assertEquals(4L, stored.meta.lastSeq)
+        // Corrupt one key separator without changing the size, log identity or row count.
+        val before = files.read(log("s1"))!!
+        files.write(log("s1"), before.replaceFirst(""""key":"future"""", """"key" "future""""))
+        val damaged = assertNotNull(reader().loadOpening("s1", kotlinx.coroutines.Dispatchers.Default))
+        assertEquals(rows.take(2), damaged.rows)
+        assertNull(damaged.meta.lastSeq)
     }
 
     @Test
@@ -123,6 +149,56 @@ class TimelineCacheTest {
             assertEquals(files.read(log("s1"))!!.encodeToByteArray().size.toLong(), cache.meta("s1")?.logBytes)
             assertEquals(seq, cache().load("s1")?.meta?.lastSeq)
         }
+    }
+
+    @Test
+    fun aPrimedListWaitsForTheRetiringStoreAndCannotOutliveAWriteOrClear(): Unit = runBlocking {
+        var reads = 0
+        val counting = object : LocalFiles by files {
+            override fun read(path: String): String? = files.read(path).also { reads++ }
+        }
+        val previous = CompletableDeferred<Unit>()
+        val next = ListCache(counting, url, io = EmptyCoroutineContext, previousWrites = previous)
+        next.prime(this)
+        val load = async(start = CoroutineStart.UNDISPATCHED) { next.loadList() }
+        assertTrue(!load.isCompleted)
+        ListCache(files, url, io = EmptyCoroutineContext).saveList(emptyList(), emptyList(), null, serverId = "saved")
+        previous.complete(Unit)
+        assertEquals("saved", load.await()?.serverId)
+        assertEquals(1, reads)
+
+        coroutineScope { next.prime(this) }
+        next.saveList(emptyList(), emptyList(), null, serverId = "new")
+        assertEquals("new", next.loadList()?.serverId)
+        coroutineScope { next.prime(this) }
+        next.clear()
+        assertNull(next.loadList())
+    }
+
+    @Test
+    fun replacingAStartupReadBeforeTheWriteBarrierCannotLeakThePreviousList(): Unit = runBlocking {
+        val writes = CompletableDeferred<Unit>()
+        var reads = 0
+        val retired = object : LocalFiles by files {
+            override fun read(path: String): String? = files.read(path).also { reads++ }
+        }
+        val previous = ListCache(retired, url, io = EmptyCoroutineContext, previousWrites = writes)
+        previous.prime(this)
+        yield()
+        previous.discardPrime()
+        // The first reader can also disappear after it has taken ownership.
+        val interrupted = ListCache(retired, url, io = EmptyCoroutineContext, previousWrites = writes)
+        interrupted.prime(this)
+        val reader = async(start = CoroutineStart.UNDISPATCHED) { interrupted.loadList() }
+        yield()
+        reader.cancelAndJoin()
+        val next = ListCache(files, "$url/other", io = EmptyCoroutineContext)
+        next.saveList(emptyList(), emptyList(), null, serverId = "other")
+        next.prime(this)
+        writes.complete(Unit)
+        assertEquals("other", next.loadList()?.serverId)
+        yield()
+        assertEquals(0, reads)
     }
 
     @Test

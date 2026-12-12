@@ -44,6 +44,7 @@ class RiffetSyncService : Service() {
         // In onCreate, not onStartCommand: a stop that races the start must still find the service
         // already in the foreground, or Android kills the app for a missed startForeground.
         if (!promote()) return
+        RiffetHost.observe()
         scope.launch {
             RiffetHost.live.collect { status -> refreshNotification(manager, status) }
         }

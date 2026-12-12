@@ -4,7 +4,15 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import riffet.contracts.AgentMember
 import riffet.contracts.Session
+import riffet.shared.assistantMain
+import riffet.shared.assistantProject
+import riffet.shared.memberMain
+import riffet.shared.memberOf
+import riffet.ui.state.SessionListPresentation
+import riffet.ui.state.SessionStore
+import riffet.ui.timeline.platformNowMillis
 import riffet.ui.composer.ComposerDrafts
 import riffet.ui.session.SubagentTarget
 
@@ -112,6 +120,55 @@ class RiffetNavigation {
     private var fallbackBack: (() -> Unit)? = null
 
     val canGoBack: Boolean get() = backDispatcher.canGoBack || pages.canPop || detailsOpen || drawerOpen || session != null || teamPage != null
+
+    /** A cold link can already name a conversation in the installed list. There is
+     * no previous tab to animate away from. Unresolved and team routes stay pending. */
+    fun openInitialSession(store: SessionStore) {
+        val request = requested ?: return
+        if (tabRestored || restored || startRequest != null || session != null || pages.canPop || store.unauthenticated.value) return
+        val prepared = store.listPresentation.value
+        val list = prepared.list
+        val assistant = if (list.teamMembers == null) assistantMain(assistantProject(list.projects), list.sessions) else null
+        openRequestedSession(request, prepared, assistant, switchMember = null) { target ->
+            tabRestored = true
+            open(target)
+            store.select(target)
+        }
+    }
+
+    /** Cold entry and foreground links share the same target, back destination and focus.
+     * Only a mounted workbench can select a member or its dedicated assistant tab. */
+    internal fun openRequestedSession(
+        request: SessionRequest,
+        prepared: SessionListPresentation,
+        assistant: Session?,
+        switchMember: ((AgentMember) -> Unit)?,
+        openSession: (Session) -> Unit,
+    ) {
+        if (request !== requested) return
+        val target = prepared.sessionById(request.sessionId) ?: return
+        val list = prepared.list
+        val inAssistant = list.teamMembers == null && target.id == assistant?.id
+        val member = list.teamMembers?.let { memberOf(target, list.projects, it) }
+        if (switchMember == null && (inAssistant || member != null)) return
+        requested = null
+        restored = true
+        statsOpen = false
+        downloadsOpen = false
+        pairingRequested = false
+        if (inAssistant || member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
+            close()
+            if (member != null) {
+                teamPage = null
+                switchMember?.invoke(member)
+            }
+            tab = HomeTab.ASSISTANT
+        } else {
+            tab = if (member == null) HomeTab.TASKS else HomeTab.ASSISTANT
+            openSession(target)
+        }
+        focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
+    }
 
     /** Opens the pairing page, with [address] filled in or straight on the scanner. */
     internal fun requestPairing(address: String? = null, scan: Boolean = false) {

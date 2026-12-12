@@ -89,6 +89,7 @@ internal object RiffetDevice {
     fun initialize(context: Context) {
         this.context = context.applicationContext
         DeviceControl.platform = platform
+        Handler(Looper.getMainLooper()).post { platform.observePermissions() }
     }
 
     fun installed(api: RiffetApi) {
@@ -372,6 +373,7 @@ internal object RiffetDevice {
 
     /** A permission or the switch changed: the server's copy of the capabilities follows. */
     fun capabilitiesChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper() && channel == null) return
         scope.launch { channel?.reportIfChanged() }
     }
 
@@ -406,7 +408,10 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
     private val preferences by lazy { createAppPreferences() }
     // Register the observer immediately. The settings snapshot needs system queries only
     // after a reader, the device channel or an active service actually needs it.
-    private val permissions = lazy { MutableStateFlow(read()) }
+    private val permissions = lazy {
+        observePermissions()
+        MutableStateFlow(read())
+    }
     override val state: StateFlow<DevicePlatformState> by lazy { permissions.value.asStateFlow() }
 
     private fun read() = DevicePlatformState(
@@ -415,15 +420,21 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
         DeviceAccessibility(AccessibilityControl.state(context), AccessibilityControl.canWriteSecure(context)),
     )
 
-    init {
-        // The system page, adb and this app all edit the enabled list; the settings page follows without a focus change.
-        context.contentResolver.registerContentObserver(
-            Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
-            false,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) = refresh()
-            },
-        )
+    fun observePermissions() { observer.value }
+
+    // Register once in process scope, or synchronously before the first snapshot
+    // if a service or a settings page gets there first.
+    private val observer = lazy {
+        riffet.ui.state.traced("riffet.start.observePermissions") {
+            // The system page, adb and this app all edit the enabled list; the settings page follows without a focus change.
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                false,
+                object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) = refresh()
+                },
+            )
+        }
     }
 
     // `riffet.device` holds the device token too, and is excluded from backups and device transfer.

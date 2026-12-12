@@ -174,7 +174,6 @@ import riffet.ui.theme.themeCatalog
 import riffet.ui.timeline.TimelineFocusTarget
 import riffet.ui.platform.RiffetImageAuth
 import riffet.ui.timeline.ImageViewerHost
-import riffet.ui.timeline.platformNowMillis
 import riffet.ui.terminal.TerminalScreen
 import riffet.shared.serverOrigin
 
@@ -615,6 +614,8 @@ internal fun Workbench(
     val prepared by store.listPresentation.collectAsState()
     val list = prepared.list
     val session = navigation.session
+    // Like PageHost, a session already present at mount has no source page to slide over.
+    val initialVisit = remember(navigation) { navigation.visit.takeIf { session != null } }
     val drafts = LocalComposerDrafts.current
     val snackbar = LocalRiffetSnackbar.current
 
@@ -783,41 +784,7 @@ internal fun Workbench(
     val requested = navigation.requested
     LaunchedEffect(requested, list.sessions) {
         val request = requested ?: return@LaunchedEffect
-        val target = list.sessions.firstOrNull { it.id == request.sessionId } ?: return@LaunchedEffect
-        navigation.requested = null
-        // The assistant's conversation is its tab, not a page over the others.
-        if (team == null && target.id == assistantMain?.id) {
-            navigation.restored = true
-            navigation.statsOpen = false
-            navigation.downloadsOpen = false
-            navigation.pairingRequested = false
-            navigation.close()
-            navigation.tab = HomeTab.ASSISTANT
-            navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
-            return@LaunchedEffect
-        }
-        // A continuous member's main conversation is the 团队 tab resting on that member.
-        val requestedMember = team?.let { memberOf(target, list.projects, it) }
-        if (requestedMember != null && memberMain(requestedMember, list.projects, list.sessions)?.id == target.id) {
-            navigation.restored = true
-            navigation.statsOpen = false
-            navigation.downloadsOpen = false
-            navigation.pairingRequested = false
-            navigation.close()
-            navigation.teamPage = null
-            switchMember(requestedMember)
-            navigation.tab = HomeTab.ASSISTANT
-            navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
-            return@LaunchedEffect
-        }
-        // An explicit request wins over reopening the last session; back from it lands on 任务.
-        navigation.restored = true
-        navigation.statsOpen = false
-        navigation.downloadsOpen = false
-        navigation.pairingRequested = false
-        navigation.tab = if (team != null && memberOf(target, list.projects, team) != null) HomeTab.ASSISTANT else HomeTab.TASKS
-        openSession(target)
-        navigation.focus = request.sequence?.let { TimelineFocus(target.id, it, platformNowMillis()) }
+        navigation.openRequestedSession(request, prepared, assistantMain, switchMember, openSession)
     }
     // A focus belongs to one visit; coming back to the session later starts at the tail again.
     LaunchedEffect(session?.id) {
@@ -1110,7 +1077,9 @@ internal fun Workbench(
         // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
         SideEffect { tabSwipe.enabled = !layout.tablet && !layout.small && !overTabs }
         // Hoisted so the tabs under a phone's session can follow its slide (see [coveredBy]).
-        val sessionPage = session?.let { open -> key(open.id) { rememberPageBackState(animateEntrance = !layout.tablet && !layout.small && layout.tabletop == null) } }
+        val sessionPage = session?.let { open -> key(open.id) {
+            rememberPageBackState(animateEntrance = navigation.visit != initialVisit && !layout.tablet && !layout.small && layout.tabletop == null)
+        } }
         val teamPageState = teamPage?.takeIf { team != null }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
         val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
             navigation.drawerOpen = false
