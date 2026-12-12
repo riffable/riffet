@@ -54,7 +54,7 @@ export interface TuiSurfaceProfile {
     locateComposer(grid: CellGrid): SurfaceComposer | undefined;
     locateStatus?(grid: CellGrid, composer: SurfaceComposer): SurfaceZone | undefined;
     locateOverlay?(grid: CellGrid, composer: SurfaceComposer | undefined): SurfaceZone | undefined;
-    keyboard?(grid: CellGrid, zones: SurfaceZones): Exclude<KeyboardOwner, 'main_composer'> | undefined;
+    keyboard?(grid: CellGrid, zones: SurfaceZones, context?: SurfaceObservationContext): Exclude<KeyboardOwner, 'main_composer'> | undefined;
     foreground?(grid: CellGrid, zones: SurfaceZones): Foreground | 'ambiguous';
     background?(grid: CellGrid, zones: SurfaceZones): Background;
     readonly allowSoftwareCursor?: boolean;

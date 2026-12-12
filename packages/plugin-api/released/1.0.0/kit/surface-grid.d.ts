@@ -30,6 +30,8 @@ export interface CellStyleRun {
 export interface CellGridRow {
     readonly text: string;
     readonly geometryUnknown?: boolean;
+    /** True when this physical row soft-wrapped onto the following row (natively reported by riffet-mux). */
+    readonly softWrapped?: boolean;
 }
 export interface CellGrid {
     readonly cols: number;
@@ -63,6 +65,13 @@ export interface TerminalSurfaceFrame {
     readonly paneDead: boolean;
     readonly truncated?: boolean;
     readonly grid: CellGrid;
+    readonly dirty?: 'none' | 'partial' | 'full';
+    readonly passwordInput?: boolean;
+    readonly cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
+    readonly overscanAbove?: number;
+    readonly overscanBelow?: number;
+    /** Captured physical rows above the viewport when overscanAbove > 0 (oldest to newest). */
+    readonly overscanAboveRows?: readonly CellGridRow[];
 }
 interface DecodeOptions {
     readonly cols: number;

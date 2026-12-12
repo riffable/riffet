@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconChevronDown, IconColumns2, IconPlus, IconRows2, IconTerminal, IconX } from '@/components/icons';
+import { IconChevronDown, IconColumns2, IconLock, IconPlus, IconRows2, IconTerminal, IconX } from '@/components/icons';
 import { TERMINAL_BUDGET, type TerminalInfo, type TerminalProfile } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/controls';
@@ -131,7 +131,12 @@ export function TerminalDock({
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           {terminals.map((terminal) => {
             const label = shellTabLabel(terminal);
-            const tooltip = [terminal.paneTitle, terminal.cwd].filter(Boolean).join(' — ') || label;
+            const progress = terminal.progress;
+            const indeterminate = progress ? progress.state === 'indeterminate' || typeof progress.value !== 'number' : false;
+            const progressPercent = progress && !indeterminate ? `${Math.round(progress.value!)}%` : undefined;
+            const progressTone = progress?.state === 'error' ? 'bg-danger' : progress?.state === 'pause' ? 'bg-warning' : 'bg-primary';
+            const baseTooltip = [terminal.paneTitle, terminal.cwd].filter(Boolean).join(' — ') || label;
+            const tooltip = progressPercent ? `${baseTooltip} — ${progressPercent}` : baseTooltip;
             const isPrimary = terminal.id === active?.id;
             const isSplit = terminal.id === splitTerminal?.id;
             return (
@@ -141,7 +146,7 @@ export function TerminalDock({
                 onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
                 onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(terminal); } }}
                 className={cn(
-                  'group/tab flex h-7 max-w-48 shrink-0 items-center rounded-md text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg no-hover:h-11',
+                  'group/tab relative flex h-7 max-w-48 shrink-0 items-center overflow-hidden rounded-md text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg no-hover:h-11',
                   fullscreen && 'h-10',
                   isPrimary && 'bg-active text-fg',
                   !isPrimary && isSplit && 'bg-hover/70 text-fg-2',
@@ -154,7 +159,9 @@ export function TerminalDock({
                     aria-current={isPrimary || undefined}
                     className={cn('flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', fullscreen && 'pl-2.5')}
                   >
-                    <IconTerminal className="size-3.5 shrink-0" />
+                    {terminal.passwordInput
+                      ? <IconLock className="size-3.5 shrink-0 text-warning" />
+                      : <IconTerminal className="size-3.5 shrink-0" />}
                     <span className="truncate">{label}</span>
                   </button>
                 </Tip>
@@ -170,6 +177,19 @@ export function TerminalDock({
                     <IconX className="size-3" />
                   </button>
                 </span>
+                {progress && (
+                  <span aria-hidden className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-muted">
+                    {indeterminate ? (
+                      /* motion-loop: active terminal OSC 9;4 indeterminate progress */
+                      <span className={cn('block h-full w-full animate-pulse rounded-full opacity-70 motion-reduce:animate-none', progressTone)} />
+                    ) : (
+                      <span
+                        className={cn('block h-full rounded-full transition-[width] duration-[var(--duration-medium)] ease-[var(--ease-out-soft)]', progressTone)}
+                        style={{ width: `${Math.max(4, Math.min(100, progress.value!))}%` }}
+                      />
+                    )}
+                  </span>
+                )}
               </div>
             );
           })}

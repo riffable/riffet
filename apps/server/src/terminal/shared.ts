@@ -1,6 +1,7 @@
 import { constants as osConstants } from 'node:os';
 import type {
-  NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalServerMessage, TerminalServerSettings,
+  NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalProgress,
+  TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
@@ -116,6 +117,17 @@ export type TerminalObservation =
 
 export type TerminalObserver = (observation: TerminalObservation) => void;
 
+export type TerminalSurfaceListener = (frame: TerminalSurfaceFrame, reason?: string) => void;
+
+export interface TerminalSubscribeOptions {
+  protocol?: number;
+  sendBinaryOutput?: (sequence: number, streamId: string, bytes: Uint8Array) => void;
+  sendBinarySnapshot?: (sequence: number, cols: number, rows: number, streamId: string, bytes: Uint8Array) => void;
+  streamMode?: 'raw' | 'sync_paced';
+  paceMs?: number;
+  maxScrollbackRows?: number;
+}
+
 export interface TerminalInteractionControl {
   /** `styled` keeps the SGR sequences (`capture-pane -e`): for a focus a TUI draws only as styling. */
   screen(options?: { styled?: boolean }): Promise<string | undefined>;
@@ -148,6 +160,10 @@ export interface TerminalRuntime {
   output: OutputTail;
   /** Output decoded in one read of the control stream, delivered together (see `flushOutput`). */
   pending: string[];
+  /** Raw UTF-8 byte chunks received from `riffet-mux` with their sequence numbers, batched per microtask. */
+  pendingRaw?: Array<{ seq: number; data: Buffer }>;
+  /** Trailing incomplete multi-byte UTF-8 prefix (at most 3 bytes) carried over to the next binary flush. */
+  muxUtf8Carry?: Buffer;
   lastOutputAt: number;
   /** Raw byte accounting precedes UTF-8 decoding and viewer batching. */
   outputRevision: number;
@@ -173,6 +189,35 @@ export interface TerminalRuntime {
   muxDecoder?: TextDecoder;
   /** True while `riffet-mux` raw output streaming (`subscribe`) is active. */
   muxSubscribed?: boolean;
+  /** Active `riffet-mux` stream pacing mode negotiated from current viewers. */
+  muxStreamMode?: 'raw' | 'sync_paced';
+  /** Active `riffet-mux` pacing interval in milliseconds (when `muxStreamMode === 'sync_paced'`). */
+  muxPaceMs?: number;
+  /** Active reference count of `watchSurface` listeners attached to this `mux` runtime. */
+  muxSurfaceWatchers?: number;
+  /** Active OSC 9;4 progress indicator reported by `riffet-mux` (ephemeral, never persisted). */
+  progress?: TerminalProgress;
+  /** True while the PTY is in non-echo canonical mode (ephemeral, never persisted). */
+  passwordInput?: boolean;
+  /** Exit code of the most recently finished OSC 133 command block (ephemeral, never persisted). */
+  lastExitCode?: number;
+}
+
+/** Overlays ephemeral runtime-only terminal fields onto a stored `TerminalInfo` snapshot without mutating storage. */
+export function overlayRuntimeTerminalState(terminal: TerminalInfo, runtime?: TerminalRuntime): TerminalInfo {
+  if (!runtime || terminal.state !== 'running') return terminal;
+  const progress = runtime.progress;
+  const passwordInput = runtime.passwordInput ? true : undefined;
+  const lastExitCode = runtime.lastExitCode;
+  if (progress === undefined && passwordInput === undefined && lastExitCode === undefined) {
+    return terminal;
+  }
+  return {
+    ...terminal,
+    ...(progress !== undefined ? { progress } : {}),
+    ...(passwordInput ? { passwordInput: true } : {}),
+    ...(lastExitCode !== undefined ? { lastExitCode } : {}),
+  };
 }
 
 export function closeRuntimeTransport(runtime: TerminalRuntime): void {
@@ -216,7 +261,12 @@ export interface InteractionTransaction {
 /** One websocket watching a terminal. Its output is gated while a seed is in flight, and metered by the client's acks. */
 export interface Viewer {
   send: (message: TerminalServerMessage) => void;
+  sendBinaryOutput?: (sequence: number, streamId: string, bytes: Uint8Array) => void;
+  sendBinarySnapshot?: (sequence: number, cols: number, rows: number, streamId: string, bytes: Uint8Array) => void;
   protocol: number;
+  streamMode?: 'raw' | 'sync_paced';
+  paceMs?: number;
+  maxScrollbackRows?: number;
   /** Outbound allowlist query stripper enabled for legacy clients (`protocol <= 4`). */
   stripper?: QueryStripper;
   /** For `mux` terminals, drops `EVT_OUTPUT` frames at or before the viewer's seed sequence. */

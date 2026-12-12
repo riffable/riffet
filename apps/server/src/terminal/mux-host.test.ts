@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import {
   MUX_FRAME_KIND,
   MuxFrameDecoder,
@@ -7,9 +8,16 @@ import {
   encodeMuxFrame,
   encodeResBytesPayload,
   muxSocketPath,
+  type MuxSessionClient,
 } from './mux-client.js';
-import { buildMuxSurfaceFrame } from './mux-host.js';
+import {
+  MuxCellGrid,
+  MuxHost,
+  buildMuxSurfaceFrame,
+  type MuxSurfaceFramePayload,
+} from './mux-host.js';
 import { normalizeTerminalKeys, parseTerminalKey } from './key-names.js';
+import type { TerminalRuntime } from './shared.js';
 
 describe('riffet-mux binary framing & native CellGrid contract', () => {
   it('encodes and decodes v1 binary frames across arbitrary chunk boundaries', () => {
@@ -115,5 +123,337 @@ describe('riffet-mux binary framing & native CellGrid contract', () => {
     expect(parseTerminalKey('C-C')).toBe('C-c');
     expect(parseTerminalKey('x')).toEqual({ literal: 'x' });
     expect(normalizeTerminalKeys(['Enter', 'S-Tab', 'C-C', 'M-f', 'z'])).toEqual(['Enter', 'BTab', 'C-c', 'M-f', 'z']);
+  });
+
+  it('exposes softWrapped, optional surface metadata, and extracts overscanAboveRows without altering grid.rows', () => {
+    const built = buildMuxSurfaceFrame('term-os', 2, {
+      paneId: 'mux:term-os',
+      cols: 20,
+      rows: 3,
+      cursorX: 4,
+      cursorY: 1,
+      cursorVisible: true,
+      alternateScreen: false,
+      paneDead: false,
+      outputRevision: 15,
+      dirty: 'full',
+      passwordInput: true,
+      cursorVisualStyle: 'bar',
+      overscanAbove: 2,
+      overscanBelow: 1,
+      rowsData: [
+        // Deliberately unsorted negative viewportY to verify ascending sort.
+        { text: 'hist -1', viewportY: -1, softWrapped: true },
+        { text: 'hist -2', viewportY: -2, geometryUnknown: true },
+        { text: 'row 0 wrapped', viewportY: 0, softWrapped: true },
+        { text: 'row 1 plain', viewportY: 1 },
+        { text: 'row 2 tail', viewportY: 2 },
+        { text: 'below overscan', viewportY: 3 },
+      ],
+    }, () => 11);
+
+    expect(built).toBeDefined();
+    const { frame, raw } = built!;
+    expect(frame.grid.rows).toBe(3);
+    expect(frame.dirty).toBe('full');
+    expect(frame.passwordInput).toBe(true);
+    expect(frame.cursorVisualStyle).toBe('bar');
+    expect(frame.overscanAbove).toBe(2);
+    expect(frame.overscanBelow).toBe(1);
+    expect(frame.overscanAboveRows).toEqual([
+      { text: 'hist -2', geometryUnknown: true },
+      { text: 'hist -1', softWrapped: true },
+    ]);
+    expect(frame.grid.row(0)).toEqual({ text: 'row 0 wrapped', softWrapped: true });
+    expect(frame.grid.row(1)).toEqual({ text: 'row 1 plain' });
+    expect(frame.grid.row(2)).toEqual({ text: 'row 2 tail' });
+    expect(frame.grid.row(3)).toBeUndefined();
+    expect(raw).toEqual(['row 0 wrapped', 'row 1 plain', 'row 2 tail']);
+  });
+
+  it('merges partial deltaOnly payloads reusing untouched StoredMuxRow objects and handles unchanged zero-rebuild shortcuts', async () => {
+    const requests: Array<{ op: string; params: Record<string, unknown> }> = [];
+    const responses: unknown[] = [];
+    const mockClient = {
+      isClosed: false,
+      requestJson: vi.fn(async (op: string, params: Record<string, unknown>) => {
+        requests.push({ op, params });
+        return responses.shift();
+      }),
+      requestBytes: vi.fn(async (op: string, params: Record<string, unknown>) => {
+        requests.push({ op, params });
+        return responses.shift();
+      }),
+    } as unknown as MuxSessionClient;
+
+    const runtime = new Map<string, TerminalRuntime>([
+      ['term-delta', { mux: mockClient, streamId: 's-1', outputRevision: 1 } as unknown as TerminalRuntime],
+    ]);
+    const host = new MuxHost({
+      stateDir: '/tmp',
+      socketDirectory: '/tmp',
+      runtime,
+      getTerminalIds: () => new Map(),
+    });
+
+    let id = 0;
+    const nextId = () => ++id;
+
+    const baselinePayload: MuxSurfaceFramePayload = {
+      paneId: 'mux:term-delta',
+      cols: 20,
+      rows: 3,
+      cursorX: 5,
+      cursorY: 0,
+      cursorVisible: true,
+      alternateScreen: false,
+      paneDead: false,
+      outputRevision: 10,
+      capturedAtMs: 1_000,
+      lastOutputAtMs: 900,
+      quietMs: 100,
+      dirty: 'full',
+      delta: false,
+      passwordInput: false,
+      cursorVisualStyle: 'block',
+      overscanAbove: 0,
+      overscanBelow: 0,
+      rowsData: [
+        { text: 'line zero', viewportY: 0, softWrapped: true },
+        { text: 'line one', viewportY: 1 },
+        { text: 'line two', viewportY: 2 },
+      ],
+    };
+
+    // 1. Initial full capture populates lastSurface.
+    responses.push({ frame: baselinePayload });
+    const f1 = (await host.surfaceFrame('term-delta', 1, nextId, runtime.get('term-delta')))!;
+    expect(requests[0]).toEqual({ op: 'surface_frame', params: {} });
+    expect(f1.frame.frameId).toBe(1);
+    expect(f1.frame.grid.plainText()).toBe('line zero\nline one\nline two');
+    const grid1 = f1.frame.grid as MuxCellGrid;
+    const stored1 = grid1.storedRows();
+
+    // 2. Unchanged shortcut reuses exact grid object with zero row rebuild.
+    responses.push({ unchanged: true, outputRevision: 10, quietMs: 250 });
+    const f2 = (await host.surfaceFrame('term-delta', 1, nextId, runtime.get('term-delta')))!;
+    expect(requests[1]).toEqual({ op: 'surface_frame', params: { sinceRevision: 10, deltaOnly: true } });
+    expect(f2.frame.frameId).toBe(2);
+    expect(f2.frame.grid).toBe(grid1);
+    expect(f2.frame.outputRevision).toBe(10);
+    expect(f2.frame.quietMs).toBe(250);
+    expect(f2.frame.dirty).toBe('none');
+
+    // 3. Partial delta updates only row 1 and preserves exact StoredMuxRow references for rows 0 and 2.
+    responses.push({
+      frame: {
+        ...baselinePayload,
+        cursorY: 1,
+        outputRevision: 11,
+        capturedAtMs: 1_400,
+        lastOutputAtMs: 1_350,
+        quietMs: 50,
+        dirty: 'partial',
+        delta: true,
+        rowsData: [
+          { text: 'line ONE updated', viewportY: 1, dirty: true },
+        ],
+      } satisfies MuxSurfaceFramePayload,
+    });
+    const f3 = (await host.surfaceFrame('term-delta', 1, nextId, runtime.get('term-delta')))!;
+    expect(requests[2]).toEqual({ op: 'surface_frame', params: { sinceRevision: 10, deltaOnly: true } });
+    expect(f3.frame.frameId).toBe(3);
+    expect(f3.frame.dirty).toBe('partial');
+    expect(f3.frame.grid.plainText()).toBe('line zero\nline ONE updated\nline two');
+    expect(f3.raw).toEqual(['line zero', 'line ONE updated', 'line two']);
+    const stored3 = (f3.frame.grid as MuxCellGrid).storedRows();
+    expect(stored3[0]).toBe(stored1[0]);
+    expect(stored3[2]).toBe(stored1[2]);
+    expect(stored3[1]).not.toBe(stored1[1]);
+
+    // 4. Resize invalidates lastSurface so the next surfaceFrame requests a full frame.
+    responses.push({ ok: true });
+    await host.resize('term-delta', 30, 3);
+    responses.push({ frame: { ...baselinePayload, cols: 30, outputRevision: 12 } });
+    const f4 = (await host.surfaceFrame('term-delta', 1, nextId, runtime.get('term-delta')))!;
+    expect(requests[4]).toEqual({ op: 'surface_frame', params: {} });
+    expect(f4.frame.cols).toBe(30);
+
+    // 5. Partial delta against mismatched epoch/dimensions returns undefined in applySurfacePayload.
+    expect(host.applySurfacePayload('term-delta', 99, {
+      ...baselinePayload,
+      cols: 30,
+      dirty: 'partial',
+      delta: true,
+      rowsData: [{ text: 'orphan delta', viewportY: 0 }],
+    }, nextId)).toBeUndefined();
+  });
+
+  it('never reuses prev.grid for full frames with dirty=none and rejects delta across alternateScreen switches', () => {
+    const host = new MuxHost({
+      stateDir: '/tmp',
+      socketDirectory: '/tmp',
+      runtime: new Map(),
+      getTerminalIds: () => new Map(),
+    });
+    let id = 0;
+    const nextId = () => ++id;
+
+    const base: MuxSurfaceFramePayload = {
+      paneId: 'mux:term-full',
+      cols: 20,
+      rows: 2,
+      cursorX: 0,
+      cursorY: 0,
+      cursorVisible: true,
+      alternateScreen: false,
+      paneDead: false,
+      outputRevision: 1,
+      dirty: 'full',
+      delta: false,
+      rowsData: [
+        { text: 'old-row-0', viewportY: 0 },
+        { text: 'old-row-1', viewportY: 1 },
+      ],
+    };
+
+    const initial = host.applySurfacePayload('term-full', 1, base, nextId)!;
+    expect(initial.frame.grid.plainText()).toBe('old-row-0\nold-row-1');
+
+    // Full frame (`delta: false`) with `dirty: 'none'` MUST rebuild grid from payload.rowsData.
+    const fullNone = host.applySurfacePayload('term-full', 1, {
+      ...base,
+      outputRevision: 2,
+      dirty: 'none',
+      delta: false,
+      rowsData: [
+        { text: 'fresh-row-0', viewportY: 0 },
+        { text: 'fresh-row-1', viewportY: 1 },
+      ],
+    }, nextId)!;
+    expect(fullNone.frame.grid).not.toBe(initial.frame.grid);
+    expect(fullNone.frame.grid.plainText()).toBe('fresh-row-0\nfresh-row-1');
+
+    // Only `delta: true && dirty: 'none' && rowsData.length === 0` reuses prev.grid.
+    const deltaNone = host.applySurfacePayload('term-full', 1, {
+      ...base,
+      outputRevision: 2,
+      dirty: 'none',
+      delta: true,
+      rowsData: [],
+    }, nextId)!;
+    expect(deltaNone.frame.grid).toBe(fullNone.frame.grid);
+
+    // `forceFull: true` ignores cached baseline so a delta frame cannot reuse prev.grid.
+    expect(host.applySurfacePayload('term-full', 1, {
+      ...base,
+      outputRevision: 3,
+      dirty: 'none',
+      delta: true,
+      rowsData: [],
+    }, nextId, undefined, true)).toBeUndefined();
+
+    // Switching `alternateScreen` invalidates baseline match for both `partial` and `none` deltas.
+    expect(host.applySurfacePayload('term-full', 1, {
+      ...base,
+      alternateScreen: true,
+      outputRevision: 3,
+      dirty: 'partial',
+      delta: true,
+      rowsData: [{ text: 'alt-row-0', viewportY: 0 }],
+    }, nextId)).toBeUndefined();
+    expect(host.applySurfacePayload('term-full', 1, {
+      ...base,
+      alternateScreen: true,
+      outputRevision: 3,
+      dirty: 'none',
+      delta: true,
+      rowsData: [],
+    }, nextId)).toBeUndefined();
+
+    // A full frame with `alternateScreen: true` succeeds and becomes the new baseline.
+    const altFull = host.applySurfacePayload('term-full', 1, {
+      ...base,
+      alternateScreen: true,
+      outputRevision: 3,
+      dirty: 'full',
+      delta: false,
+      rowsData: [
+        { text: 'alt-row-0', viewportY: 0 },
+        { text: 'alt-row-1', viewportY: 1 },
+      ],
+    }, nextId)!;
+    expect(altFull.frame.alternateScreen).toBe(true);
+    expect(altFull.frame.grid.plainText()).toBe('alt-row-0\nalt-row-1');
+  });
+
+  it('exposes watchSurface, unwatchSurface, readScrollbackRange, search, and subscribe pacing options', async () => {
+    const calls: Array<{ kind: 'json' | 'bytes'; op: string; params: Record<string, unknown> }> = [];
+    const mockClient = {
+      isClosed: false,
+      requestJson: vi.fn(async (op: string, params: Record<string, unknown>) => {
+        calls.push({ kind: 'json', op, params });
+        if (op === 'watch_surface') return { outputRevision: 7 };
+        if (op === 'search') {
+          return {
+            needle: 'err',
+            totalMatches: 1,
+            activeScreen: 'primary',
+            truncated: false,
+            matches: [{ startRow: 2, startCol: 0, endRow: 2, endCol: 3, viewportStartRow: 2, viewportEndRow: 2 }],
+          };
+        }
+        return { ok: true };
+      }),
+      requestBytes: vi.fn(async (op: string, params: Record<string, unknown>) => {
+        calls.push({ kind: 'bytes', op, params });
+        if (op === 'read_scrollback_range') {
+          return {
+            meta: { screen: 'primary', startRow: 10, returnedRows: 2, totalScrollbackRows: 50 },
+            bytes: Buffer.from('a\nb\n', 'utf8'),
+          };
+        }
+        return { meta: { seq: 5, cols: 80, rows: 24 }, bytes: Buffer.from('seed', 'utf8') };
+      }),
+    } as unknown as MuxSessionClient;
+
+    const runtime = new Map<string, TerminalRuntime>([
+      ['term-rpc', { mux: mockClient } as unknown as TerminalRuntime],
+    ]);
+    const host = new MuxHost({
+      stateDir: '/tmp',
+      socketDirectory: '/tmp',
+      runtime,
+      getTerminalIds: () => new Map(),
+    });
+
+    await host.subscribe(mockClient, { wantSeed: true, streamMode: 'sync_paced', paceMs: 16, maxHoldMs: 120 });
+    const watched = await host.watchSurface(mockClient, { mode: 'sync_or_quiet', quietMs: 50, deltaOnly: true, overscanAbove: 2 });
+    await host.unwatchSurface(mockClient);
+    const range = await host.readScrollbackRange('term-rpc', { startRow: 10, rowCount: 2, mode: 'plain', unwrap: true });
+    const found = await host.search('term-rpc', 'err', 100);
+
+    expect(watched).toEqual({ outputRevision: 7 });
+    expect(range).toEqual({
+      screen: 'primary',
+      startRow: 10,
+      returnedRows: 2,
+      totalScrollbackRows: 50,
+      bytes: Buffer.from('a\nb\n', 'utf8'),
+    });
+    expect(found).toEqual({
+      needle: 'err',
+      totalMatches: 1,
+      activeScreen: 'primary',
+      truncated: false,
+      matches: [{ startRow: 2, startCol: 0, endRow: 2, endCol: 3, viewportStartRow: 2, viewportEndRow: 2 }],
+    });
+    expect(calls.map(c => [c.op, c.params])).toEqual([
+      ['subscribe', { wantSeed: true, maxScrollbackRows: TERMINAL_SCROLLBACK_ROWS, streamMode: 'sync_paced', paceMs: 16, maxHoldMs: 120 }],
+      ['watch_surface', { mode: 'sync_or_quiet', quietMs: 50, deltaOnly: true, overscanAbove: 2 }],
+      ['unwatch_surface', {}],
+      ['read_scrollback_range', { startRow: 10, rowCount: 2, mode: 'plain', unwrap: true }],
+      ['search', { needle: 'err', maxMatches: 100 }],
+    ]);
   });
 });

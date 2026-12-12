@@ -2,6 +2,31 @@
 export interface TerminalAppearance { foreground: string; background: string; }
 export const TERMINAL_APPEARANCE_HEADER = 'x-riffet-terminal-appearance';
 export type TerminalHostKind = 'tmux' | 'mux';
+/** Terminal progress state reported via OSC 9;4 (ephemeral runtime state, cleared on remove/exit). */
+export interface TerminalProgress {
+  state: 'set' | 'error' | 'indeterminate' | 'pause';
+  /** Percentage 0..100 when reported by the program. */
+  value?: number;
+}
+/** Structured command lifecycle entry recorded from OSC 133 shell integration. */
+export interface TerminalCommandBlock {
+  id: number;
+  command?: string;
+  cwd: string;
+  status: 'prompt' | 'input' | 'running' | 'completed' | 'failed';
+  startedAtMs: number;
+  finishedAtMs?: number;
+  durationMs?: number;
+  exitCode?: number;
+}
+/** Clipboard write payload reported via OSC 52. */
+export interface TerminalClipboardWrite {
+  location: 'standard' | 'selection' | 'primary';
+  mime: string;
+  text: string;
+  byteLen: number;
+  truncated?: boolean;
+}
 export interface TerminalInfo {
   id: string; projectId: string; sessionId?: string; title: string;
   kind: 'shell' | 'cursor' | 'native' | 'login'; state: 'running' | 'exited' | 'detached';
@@ -21,6 +46,12 @@ export interface TerminalInfo {
    * finished. Absent until the shell reports a boundary, so a shell without integration stays unknown.
    */
   commandRunning?: boolean;
+  /** Active OSC 9;4 progress indicator reported by the running program. */
+  progress?: TerminalProgress;
+  /** True while the PTY is in non-echo canonical mode (e.g. sudo/ssh password prompt). */
+  passwordInput?: boolean;
+  /** Exit code of the most recently finished OSC 133 command, when known. */
+  lastExitCode?: number;
 }
 /** The live grid's dimensions and one-based row positions. Blank cells do not count as content. */
 export interface TerminalGridDiagnostics {
@@ -79,7 +110,9 @@ export type TerminalServerMessage =
    * (opening the stream). Clients show only the failures of what the user did (docs/design/system/patterns.md §5.1).
    */
   | { type: 'error'; code: string; message: string; request?: TerminalClientMessage['type'] }
-  | { type: 'exit'; exitCode?: number };
+  | { type: 'exit'; exitCode?: number }
+  | { type: 'commandBlock'; block: TerminalCommandBlock }
+  | { type: 'clipboard'; location: 'standard' | 'selection' | 'primary'; mime: string; text: string; byteLen: number; truncated?: boolean };
 /** A user paste into an existing terminal; preparation never submits a new conversation turn. */
 export interface TerminalAttachmentPaste {
   clientId: string; epoch: number; requestId: string; attachmentIds: string[]; text?: string;
