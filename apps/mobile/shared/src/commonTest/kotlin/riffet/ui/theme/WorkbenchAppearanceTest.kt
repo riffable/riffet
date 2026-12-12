@@ -12,6 +12,7 @@ import riffet.shared.AppPreferences
 import riffet.shared.PreferenceKeys
 import riffet.shared.ThemeMode
 import riffet.shared.RiffetApi
+import riffet.ui.app.WorkbenchAppearance
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

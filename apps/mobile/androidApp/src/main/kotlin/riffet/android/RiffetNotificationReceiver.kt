@@ -49,6 +49,10 @@ class RiffetNotificationReceiver : BroadcastReceiver() {
                     }
                     // Capture this store once. A switch during the request must never redirect the
                     // write or its receipt to a newly installed store with the same session id.
+                    if (open.unauthenticated.value) {
+                        notifier.cancel(sessionId, origin)
+                        return@withTimeout
+                    }
                     store = open
                     when (intent.action) {
                         ACTION_RESPOND -> respond(context, open, notifier, sessionId, intent, origin, ::title)
@@ -56,15 +60,12 @@ class RiffetNotificationReceiver : BroadcastReceiver() {
                     }
                 }
             } catch (_: TimeoutCancellationException) {
-                if (store?.let { stillRelevant(it, sessionId) } != false) problem(riffet.shared.R.string.host_notification_timeout)
+                if (store?.let { RiffetHost.canNotify(it, sessionId) } != false) problem(riffet.shared.R.string.host_notification_timeout)
             } finally {
                 pending.finish()
             }
         }
     }
-
-    private fun stillRelevant(store: SessionStore, id: String) =
-        RiffetHost.isCurrentStore(store) && !store.unauthenticated.value && !RiffetHost.isReading(store, id)
 
     private suspend fun respond(context: Context, store: SessionStore, notifier: RiffetNotifier, sessionId: String, intent: Intent, origin: String, title: () -> String?) {
         val interaction = intent.getStringExtra(EXTRA_INTERACTION) ?: return
@@ -81,7 +82,7 @@ class RiffetNotificationReceiver : BroadcastReceiver() {
         }
         try {
             val result = store.respondFor(sessionId, interaction, revision, action, selected)
-            if (!stillRelevant(store, sessionId)) return
+            if (!RiffetHost.canNotify(store, sessionId)) return
             val next = result.interaction
             when {
                 result.status == NativeInteractionResultStatus.UNCERTAIN -> {
@@ -102,7 +103,7 @@ class RiffetNotificationReceiver : BroadcastReceiver() {
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
-            if (!stillRelevant(store, sessionId)) return
+            if (!RiffetHost.canNotify(store, sessionId)) return
             val message = {
                 val localized = AppLanguages.localize(context)
                 localized.getString(
@@ -122,13 +123,13 @@ class RiffetNotificationReceiver : BroadcastReceiver() {
         }
         try {
             store.replyFor(sessionId, text)
-            if (!stillRelevant(store, sessionId)) return
+            if (!RiffetHost.canNotify(store, sessionId)) return
             val message = { AppLanguages.localize(context).getString(riffet.shared.R.string.host_notification_sent, text) }
             notifier.settle(sessionId, title(), message(), origin, localizeText = message)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
-            if (!stillRelevant(store, sessionId)) return
+            if (!RiffetHost.canNotify(store, sessionId)) return
             val message = {
                 val localized = AppLanguages.localize(context)
                 localized.getString(

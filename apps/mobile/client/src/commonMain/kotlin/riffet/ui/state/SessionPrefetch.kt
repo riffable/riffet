@@ -1,6 +1,7 @@
 package riffet.ui.state
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import riffet.cache.MAIN_LANE
@@ -13,6 +14,8 @@ import riffet.contracts.SessionKind
 import riffet.contracts.SyncMode
 import riffet.core.timelineItem
 import riffet.shared.RiffetApi
+import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.rejectsDevice
 import riffet.shared.SyncCursor
 import riffet.shared.syncChanges
 
@@ -24,6 +27,8 @@ internal class SessionPrefetch(
     private val core: StateStore,
     private val background: CoroutineContext,
     private val backgroundWork: BackgroundWork,
+    private val unauthenticated: StateFlow<Boolean>,
+    private val signedOut: () -> Unit,
 ) {
     private val window get() = cache.window
 
@@ -46,16 +51,23 @@ internal class SessionPrefetch(
 
     private suspend fun updateStored(session: Session, current: () -> Boolean, work: BackgroundWork) {
         val epoch = core.value.epoch
-        fun stale() = !current() || core.value.epoch != epoch || session.id == core.value.sessionId
+        fun stale() = unauthenticated.value || !current() || core.value.epoch != epoch || session.id == core.value.sessionId
         if (stale()) return
         val target = api.forServer(api.serverOf(session.id))
-        val stored = work.run(BackgroundWork.Slice.PREFETCH_READ) {
-            if (stale()) null else cache.load(session.id)
-        }
+        val read = work.run(BackgroundWork.Slice.PREFETCH_READ) {
+            if (stale()) null else cache.readForPrefetch(session.id)
+        } ?: return
         if (stale()) return
+        val stored = read.stored
         val cursor = stored?.meta?.let { meta -> meta.lastSeq?.let { SyncCursor(meta.generation, it) } }
         // Network waits must not occupy a worker. Recheck the visit before building the result.
-        val changes = withContext(background) { target.syncChanges(session.id, MAIN_LANE, cursor, window) }
+        val changes = try {
+            withContext(background) { target.syncChanges(session.id, MAIN_LANE, cursor, window) }
+        } catch (error: RiffetUnauthenticatedException) {
+            // Linked responses preserve the peer's status. Only the entry can reject this device.
+            if (error.rejectsDevice() && current()) signedOut()
+            return
+        }
         if (stale()) return
         val stamp = session.activityStamp()
         val snapshot = work.run(BackgroundWork.Slice.PREFETCH_BUILD) {
@@ -81,7 +93,7 @@ internal class SessionPrefetch(
             }
         } ?: return
         work.run(BackgroundWork.Slice.PREFETCH_SAVE) {
-            if (!stale()) cache.save(snapshot)
+            if (!stale()) read.save(snapshot)
         }
     }
 

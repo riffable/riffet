@@ -2,16 +2,10 @@ package riffet.ui.theme
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import riffet.cache.IconPackCache
-import riffet.cache.createLocalFiles
 import riffet.contracts.*
-import riffet.shared.*
+import riffet.shared.AppPreferences
 import riffet.theme.riffetAnsi
 import riffet.theme.riffetCodeColors
 import riffet.theme.riffetColors
@@ -101,96 +95,17 @@ class AppearanceResourcesState internal constructor(private val preferences: App
 
 val LocalAppearanceResources = staticCompositionLocalOf<AppearanceResourcesState?> { null }
 
-/** Resolve the live authenticated identity before touching any catalog, choice or asset cache. */
-@Composable
-fun rememberAppearanceResources(api: RiffetApi?): AppearanceResourcesState? {
-    val focused = LocalWindowInfo.current.isWindowFocused
-    val identity by produceState<Pair<RiffetApi?, String?>>(null to null, api, focused) {
-        val scope = try { api?.let { platformAppearanceScope(it) } }
-        catch (failure: CancellationException) { throw failure }
-        catch (_: Exception) { null }
-        value = api to scope
+internal fun paletteTheme(contribution: AppearancePalette, bytes: ByteArray): ThemeEntry {
+    val custom = RiffetJson.instance.decodeFromString(CustomTheme.serializer(), bytes.decodeToString())
+    val syntaxEntry = custom.syntax?.let { s ->
+        val lightSyntax = riffetCodeColors(s.light.colors, s.light.commentItalic)
+        val darkSyntax = riffetCodeColors(s.dark.colors, s.dark.commentItalic)
+        if (lightSyntax != null && darkSyntax != null) RiffetCodeTheme("plugin-" + contribution.asset.sha256.take(16), localizedAppearanceTitle(contribution.title), lightSyntax, darkSyntax) else null
     }
-    if (identity.first !== api) return null
-    val scope = identity.second ?: return null
-    return api?.let { rememberAppearanceResources(it, scope) }
-}
-
-/** [scopeKey] includes the server and pairing/account identity; never share private catalog bytes across accounts. */
-@Composable
-fun rememberAppearanceResources(api: RiffetApi, scopeKey: String): AppearanceResourcesState {
-    val preferences = remember { createAppPreferences() }
-    val state = remember(api, scopeKey) { AppearanceResourcesState(preferences, "appearance.selection|$scopeKey") }
-    val cache = remember(scopeKey) { IconPackCache(createLocalFiles(), "appearance-resources|$scopeKey") }
-    LaunchedEffect(state, state.refreshVersion) {
-        val owner = state.beginLoad(AppearanceSlot.PRESET)
-        try {
-            val cached = withContext(Dispatchers.Default) { cache.catalog() }
-            if (state.ownsLoad(AppearanceSlot.PRESET, owner) && state.catalog == null) state.catalog = cached
-            val next = api.appearance()
-            require(next.version == 1) { "Unsupported appearance catalog" }
-            withContext(Dispatchers.Default) { cache.saveCatalog(next) }
-            if (state.ownsLoad(AppearanceSlot.PRESET, owner)) state.catalog = next
-            state.finishLoad(AppearanceSlot.PRESET, owner, failed = false)
-        } catch (failure: CancellationException) { throw failure }
-        catch (_: Exception) { state.finishLoad(AppearanceSlot.PRESET, owner, failed = true) }
-        finally { state.finishLoad(AppearanceSlot.PRESET, owner) }
-    }
-    val resolved = state.effective
-    // Payload keys exclude catalog revisions and unrelated selection/title changes.
-    AppearanceResourceEffect(state, AppearanceSlot.PALETTE, resolved.palette?.asset, update = { state.palette = it }) {
-        val contribution = requireNotNull(resolved.palette)
-        val bytes = appearanceResourceBytes(api, scopeKey, contribution.asset, 512 * 1024L)
-        val custom = RiffetJson.instance.decodeFromString(CustomTheme.serializer(), bytes.decodeToString())
-        val syntaxEntry = custom.syntax?.let { s ->
-            val lightSyntax = riffetCodeColors(s.light.colors, s.light.commentItalic)
-            val darkSyntax = riffetCodeColors(s.dark.colors, s.dark.commentItalic)
-            if (lightSyntax != null && darkSyntax != null) RiffetCodeTheme("plugin-" + contribution.asset.sha256.take(16), localizedAppearanceTitle(contribution.title), lightSyntax, darkSyntax) else null
-        }
-        ThemeEntry("plugin-" + contribution.asset.sha256.take(16), localizedAppearanceTitle(contribution.title), "",
-            requireNotNull(riffetColors(custom.palette.light)), requireNotNull(riffetColors(custom.palette.dark)),
-            requireNotNull(riffetAnsi(custom.ansi.light)), requireNotNull(riffetAnsi(custom.ansi.dark)),
-            contribution.asset.sha256, custom.design, syntaxEntry)
-    }
-    AppearanceResourceEffect(state, AppearanceSlot.UI_FONT, resolved.uiFont?.let { it.role to it.files }, update = { state.uiFont = it }) {
-        loadAppearanceFont(api, scopeKey, requireNotNull(resolved.uiFont))
-    }
-    AppearanceResourceEffect(state, AppearanceSlot.MONO_FONT, resolved.monoFont?.let { it.role to it.files }, update = { state.monoFont = it }) {
-        loadAppearanceFont(api, scopeKey, requireNotNull(resolved.monoFont))
-    }
-    AppearanceResourceEffect(state, AppearanceSlot.BACKGROUND, resolved.background?.asset, update = { state.background = it }) {
-        loadAppearanceBackground(appearanceResourceBytes(api, scopeKey, requireNotNull(resolved.background).asset, 16 * 1024 * 1024L))
-    }
-    return state
-}
-
-/** Each slot owns its result and pending flag; cancellation cannot publish into a newer request. */
-@Composable
-private fun <T> AppearanceResourceEffect(
-    state: AppearanceResourcesState,
-    slot: AppearanceSlot,
-    resourceKey: Any?,
-    update: (T?) -> Unit,
-    load: suspend () -> T,
-) {
-    var previousKey by remember(state, slot) { mutableStateOf<Any?>(null) }
-    LaunchedEffect(state, resourceKey, state.refreshVersion) {
-        val owner = state.beginLoad(slot)
-        // Refresh keeps the already decoded resource visible. A different payload must not inherit it.
-        if (resourceKey != previousKey) {
-            update(null)
-            previousKey = resourceKey
-        }
-        try {
-            val value = if (resourceKey == null) null else load()
-            if (state.ownsLoad(slot, owner)) update(value)
-            state.finishLoad(slot, owner, failed = false)
-        } catch (failure: CancellationException) { throw failure }
-        catch (_: Exception) {
-            if (state.ownsLoad(slot, owner)) update(null)
-            state.finishLoad(slot, owner, failed = true)
-        } finally { state.finishLoad(slot, owner) }
-    }
+    return ThemeEntry("plugin-" + contribution.asset.sha256.take(16), localizedAppearanceTitle(contribution.title), "",
+        requireNotNull(riffetColors(custom.palette.light)), requireNotNull(riffetColors(custom.palette.dark)),
+        requireNotNull(riffetAnsi(custom.ansi.light)), requireNotNull(riffetAnsi(custom.ansi.dark)),
+        contribution.asset.sha256, custom.design, syntaxEntry)
 }
 
 /** Locale matching follows the existing contribution protocol, with deterministic fallback. */
@@ -202,10 +117,6 @@ fun localizedAppearanceTitle(title: Map<String, String>, locale: String = appear
 }
 
 internal expect fun appearanceLocaleTag(): String
-internal expect suspend fun platformAppearanceScope(api: RiffetApi): String?
-internal expect suspend fun appearanceResourceBytes(api: RiffetApi, scopeKey: String, asset: AppearanceAsset, maxBytes: Long): ByteArray
-internal expect suspend fun loadAppearanceFont(api: RiffetApi, scopeKey: String, font: AppearanceFont): FontFamily
-internal expect suspend fun loadAppearanceBackground(bytes: ByteArray): ImageBitmap
 
 internal const val APPEARANCE_MAX_EXPANDED_FONT_BYTES = 32 * 1024 * 1024L
 

@@ -228,7 +228,7 @@ class SessionStore(
         core = core,
         unauthenticated = _unauthenticated,
         signedOut = ::signedOut,
-        prefetcher = timelineCache?.let { SessionPrefetch(api, it, core, background, backgroundWork) },
+        prefetcher = timelineCache?.let { SessionPrefetch(api, it, core, background, backgroundWork, _unauthenticated, ::signedOut) },
         onRemoved = { removed(it) },
         onUnlinked = { id ->
             closeSelected()
@@ -349,7 +349,11 @@ class SessionStore(
         core = core,
         list = lists.list,
         interactions = interactions,
-        captureTarget = lists::captureTarget,
+        captureTarget = { id ->
+            // Pairing can be revoked while a reply is waiting for the outbox write.
+            val current = lists.captureTarget(id)
+            fun() = !unauthenticated.value && current()
+        },
         defaultSteerTarget = ::defaultSteerTarget,
     )
     val sendState: StateFlow<ComposerSendState> = Projection(core.state) { it.composerState() }
@@ -1155,7 +1159,7 @@ class SessionStore(
                 connection = if (state.sessionId != null) RiffetConnectionState.Failed(UNAUTHENTICATED_REASON) else state.connection,
             )
         }
-        sync.pause()
+        sync.signedOut()
         lists.cancelPrefetch()
     }
 

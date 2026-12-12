@@ -323,6 +323,13 @@ internal class SessionLists(
         }
     }
 
+    // Forwarding preserves the response status, so a peer 401 is ambiguous. Keep it local.
+    private fun peerOffline(peer: PeerList) {
+        if (peer.retired || peers[peer.serverId] !== peer) return
+        peer.status = LinkedServerStatus.OFFLINE
+        publishMerged()
+    }
+
     private fun startPeerRefresh(peer: PeerList): Job {
         peer.refreshJob?.takeIf { it.isActive }?.let { return it }
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -362,11 +369,8 @@ internal class SessionLists(
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (error: Throwable) {
-                if (error is RiffetUnauthenticatedException) signedOut()
-                if (peer.retired || peers[peer.serverId] !== peer) return@launch
-                peer.status = LinkedServerStatus.OFFLINE
-                publishMerged()
+            } catch (_: Throwable) {
+                peerOffline(peer)
             }
         }
         peer.refreshJob = job
@@ -435,8 +439,8 @@ internal class SessionLists(
                 schedulePeerSave(peer)
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (error: Throwable) {
-                if (error is RiffetUnauthenticatedException) signedOut()
+            } catch (_: Throwable) {
+                if (read == peer.projectReads) peerOffline(peer)
             }
         }
         peer.projectRefreshJob = job
@@ -458,14 +462,10 @@ internal class SessionLists(
         val read = ++peer.listReads
         val answer = try {
             withContext(background) { peer.api.sessionsIfChanged(peer.sessionsEtag) }
-        } catch (unauthenticated: RiffetUnauthenticatedException) {
-            signedOut()
-            throw unauthenticated
-        } catch (error: Throwable) {
-            if (error !is CancellationException && !peer.retired) {
-                peer.status = LinkedServerStatus.OFFLINE
-                publishMerged()
-            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            if (read >= peer.listApplied) peerOffline(peer)
             return true
         }
         if (peer.retired) return true
@@ -490,14 +490,10 @@ internal class SessionLists(
         val read = ++peer.listReads
         val answer = try {
             withContext(background) { peer.api.sessionsSince(since, peer.sessionsEtag) }
-        } catch (unauthenticated: RiffetUnauthenticatedException) {
-            signedOut()
-            throw unauthenticated
-        } catch (error: Throwable) {
-            if (error !is CancellationException && !peer.retired) {
-                peer.status = LinkedServerStatus.OFFLINE
-                publishMerged()
-            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            if (read >= peer.listApplied) peerOffline(peer)
             return true
         } ?: run {
             if (!peer.retired) {
@@ -911,13 +907,14 @@ internal class SessionLists(
      */
     private fun prefetch(sessions: List<Session>) {
         val sync = prefetcher ?: return
-        if (prefetchJob?.isActive == true) return
+        if (unauthenticated.value || prefetchJob?.isActive == true) return
         val offline = peers.values.filter { it.status == LinkedServerStatus.OFFLINE }.mapTo(HashSet()) { it.serverId }
         val owners = api.locator.snapshot()
         val sources = peers.toMap()
         prefetchJob = scope.launch {
             val candidates = sync.candidates(sessions, owners, offline)
             for (session in candidates) {
+                if (unauthenticated.value) break
                 val owner = owners[session.id]
                 if (session.id == openSessionId() || owner != api.locator.serverOf(session.id)) continue
                 if (owner != null && sources[owner] !== peers[owner]) continue

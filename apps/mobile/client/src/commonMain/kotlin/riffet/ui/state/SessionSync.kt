@@ -3,15 +3,12 @@ package riffet.ui.state
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,11 +23,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import riffet.cache.CachedTimeline
 import riffet.cache.MAIN_LANE
 import riffet.cache.SyncWindow
@@ -70,15 +62,13 @@ import riffet.shared.AppLog
 import riffet.shared.HEARTBEAT
 import riffet.shared.StreamConnection
 import riffet.shared.SyncCursor
-import riffet.shared.SyncQueueBudget
-import riffet.shared.SyncQueueFull
-import riffet.shared.SyncStream
 import riffet.shared.SyncRejectedException
 import riffet.shared.SyncServerTooOldException
 import riffet.shared.TimelineAnchor
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
 import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.rejectsDevice
 import riffet.shared.serverSpeaksSync
 import riffet.shared.sessionBlob
 import riffet.shared.syncStream
@@ -187,6 +177,7 @@ internal class SessionSync(
 
     private val lanes = HashMap<String, ChildLane>()
     private val lanesLock = Mutex()
+    private var historyLane: ChildLane? = null
     private val _loadingLane = MutableStateFlow<String?>(null)
     val loadingLane: StateFlow<String?> = _loadingLane.asStateFlow()
     private val _laneError = MutableStateFlow<String?>(null)
@@ -275,6 +266,12 @@ internal class SessionSync(
         pageJob = null
     }
 
+    /** The pairing screen can cover a still-collected child. Keep its last view, stop its work. */
+    fun signedOut() {
+        pause()
+        releaseLanes(includeCurrent = true)
+    }
+
     /** [SessionStore.clear]: no stream, lane or write of this conversation outlives it. */
     fun clear() {
         pause()
@@ -299,7 +296,7 @@ internal class SessionSync(
     /** Once the restored window gives us a cursor, the same bounded producer can
      * start reading while the owner is busy. Only the owner can consume its frames,
      * and only after publishing any local prompt, outbox or cached conversation. */
-    private suspend fun CoroutineScope.restoreAndPublish(token: Int, lane: MainLane): Dial? {
+    private suspend fun CoroutineScope.restoreAndPublish(token: Int, lane: MainLane): SyncDial? {
         val owner = currentCoroutineContext().minusKey(Job)
         val subscription = this
         return withContext(background) {
@@ -316,7 +313,7 @@ internal class SessionSync(
                 if (stored != null) traced("riffet.sync.restore") { lane.rows.restore(stored) }
                 // On a hit, publish the resident conversation before competing with a live update.
                 val first = if (stored != null || hooks.unauthenticated.value || _serverTooOld.value) null
-                    else Dial(subscription, api.syncStream(lane.sessionId, MAIN_LANE, window, lane.rows.applied), background)
+                    else SyncDial(subscription, api.syncStream(lane.sessionId, MAIN_LANE, window, lane.rows.applied), background)
                 val built = buildLocked(lane)
                 withContext(owner) { commitLocked(token, lane, built, stored = stored) }
                 first
@@ -325,7 +322,7 @@ internal class SessionSync(
     }
 
     /** The stream of [lane], until it is replaced or ends for good. */
-    private suspend fun CoroutineScope.run(token: Int, lane: MainLane, first: Dial?) {
+    private suspend fun CoroutineScope.run(token: Int, lane: MainLane, first: SyncDial?) {
         if (hooks.unauthenticated.value) {
             core.reduceDial(token) { it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(UNAUTHENTICATED_REASON)) }
             return
@@ -336,15 +333,11 @@ internal class SessionSync(
             // A consumer that falls `STREAM_QUEUE_FRAMES` behind drops what is queued and dials again
             // from the lane seq it has applied (docs/guide/performance.md §3.2); the server answers with
             // a delta or a snapshot, as after any reconnect.
-            var overflowed = false
-            val pacing = OverflowPacing()
-            do {
-                if (overflowed) pacing.after()
-                val redial = overflowed
+            redialOnOverflow { redial ->
                 val dial = if (!redial && first != null) first else {
                     val cursor = lock.withLock { lane.rows.applied }
                     if (redial) log("sync overflow ${lane.sessionId} resuming from $cursor")
-                    Dial(this, api.syncStream(lane.sessionId, MAIN_LANE, window, cursor), background)
+                    SyncDial(this, api.syncStream(lane.sessionId, MAIN_LANE, window, cursor), background)
                 }
                 connectionJob?.cancel()
                 connectionJob = scope.launch {
@@ -368,9 +361,10 @@ internal class SessionSync(
                         }
                     }
                 }
-                overflowed = dial.consume { handle(token, lane, it) }
+                val overflowed = dial.consume { handle(token, lane, it) }
                 if (overflowed) core.reduceDial(token) { it.withoutLiveStatus() }
-            } while (overflowed)
+                overflowed
+            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
@@ -379,9 +373,9 @@ internal class SessionSync(
             connectionJob?.cancel()
             // Deleted (here or on another device): the page closes rather than offering a retry.
             if (error is SyncRejectedException && error.code == SESSION_DELETED_CODE) { hooks.deleted(lane.sessionId); return }
-            when (error) {
-                is RiffetUnauthenticatedException -> hooks.signedOut()
-                is SyncServerTooOldException -> tooOld(token)
+            when {
+                error.rejectsDevice() -> hooks.signedOut()
+                error is SyncServerTooOldException -> tooOld(token)
                 else -> core.reduceDial(token) {
                     it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(syncFailureText(error)))
                 }
@@ -600,6 +594,7 @@ internal class SessionSync(
 
     /** Back to the newest rows after paging or jumping away: the stream is dialled for a snapshot. */
     fun jumpToLatest() {
+        if (hooks.unauthenticated.value) return
         val lane = main ?: return
         scope.launch {
             if (main !== lane || core.value.sessionId != lane.sessionId) return@launch
@@ -612,6 +607,7 @@ internal class SessionSync(
     }
 
     private fun page(anchor: TimelineAnchor, at: Long? = null) {
+        if (hooks.unauthenticated.value) return
         val lane = main ?: return
         val held = core.value
         if (held.sessionId != lane.sessionId || held.loadingHistory || (anchor == TimelineAnchor.BEFORE && held.historyError != null)) return
@@ -640,8 +636,9 @@ internal class SessionSync(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
+                if (core.value.epoch != epoch || core.value.historyRequest != request || main !== lane) return@launch
                 log("sync page failed ${error::class.simpleName}: ${error.message}")
-                if (error is RiffetUnauthenticatedException) hooks.signedOut()
+                if (error.rejectsDevice()) hooks.signedOut()
                 if (error is SyncServerTooOldException) tooOld(core.value.dial)
                 if (anchor == TimelineAnchor.BEFORE) core.reduce(epoch) { it.copy(historyError = error.message ?: L10n.uiText("sync.historyLoadFailed")) }
             } finally {
@@ -675,6 +672,7 @@ internal class SessionSync(
         val row = lock.withLock { lane.rows.window.row(key) } ?: return false
         // Opened again: the row this version expanded to is still held.
         if (lock.withLock { lane.expanded[key]?.seq == row.seq }) return true
+        if (hooks.unauthenticated.value) return false
         val blob = row.truncated?.blobRef ?: return false
         val text = try {
             api.sessionBlob(lane.sessionId, blob)
@@ -754,9 +752,10 @@ internal class SessionSync(
      */
     fun lane(toolCallId: String): Flow<LaneView> = flow {
         val child = lanesLock.withLock {
-            val sessionId = core.value.sessionId ?: return@withLock null
-            val lane = lanes[toolCallId]?.takeIf { it.sessionId == sessionId }
-                ?: ChildLane(sessionId, toolCallId).also { fresh -> lanes.put(toolCallId, fresh)?.stop() }
+            if (hooks.unauthenticated.value) return@withLock null
+            val owner = main ?: return@withLock null
+            val lane = lanes[toolCallId]?.takeIf { it.owner === owner }
+                ?: ChildLane(owner, toolCallId).also { fresh -> lanes.put(toolCallId, fresh)?.stop() }
             lane.refs += 1
             if (lane.job == null) lane.start()
             lane
@@ -782,11 +781,19 @@ internal class SessionSync(
 
     /** The rows before [toolCallId]'s oldest; a no-op unless its lane is open. */
     fun loadOlderLane(toolCallId: String) {
-        if (_loadingLane.value != null || _laneError.value != null) return
-        _loadingLane.value = toolCallId
-        scope.launch {
+        val owner = main ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val request = coroutineContext[Job]
+            val child = lanesLock.withLock {
+                if (hooks.unauthenticated.value) return@launch
+                if (main !== owner || _loadingLane.value != null || _laneError.value != null) return@launch
+                val child = lanes[toolCallId]?.takeIf { it.owner === owner } ?: return@launch
+                child.historyJob = request
+                historyLane = child
+                _loadingLane.value = toolCallId
+                child
+            }
             try {
-                val child = lanesLock.withLock { lanes[toolCallId] } ?: return@launch
                 val target = child.lock.withLock {
                     val rows = child.rows.window
                     val generation = rows.generation ?: return@withLock null
@@ -795,6 +802,7 @@ internal class SessionSync(
                 } ?: return@launch
                 val page = fetchPage(child.sessionId, child.lane, target.first, TimelineAnchor.BEFORE, target.second)
                 child.lock.withLock {
+                    if (main !== owner) return@launch
                     withContext(background) {
                         if (child.rows.page(TimelineAnchor.BEFORE, page)) child.publish(requested = true)
                     }
@@ -802,9 +810,21 @@ internal class SessionSync(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                _laneError.value = error.message ?: L10n.uiText("sync.recordsLoadFailed")
+                lanesLock.withLock {
+                    if (main !== owner || child.historyJob !== request) return@launch
+                    _laneError.value = syncFailureText(error)
+                }
+                // Signing out retires every child and takes lanesLock again.
+                if (error.rejectsDevice()) hooks.signedOut()
             } finally {
-                if (_loadingLane.value == toolCallId) _loadingLane.value = null
+                withContext(NonCancellable) {
+                    lanesLock.withLock {
+                        if (child.historyJob === request) {
+                            child.historyJob = null
+                            _loadingLane.value = null
+                        }
+                    }
+                }
             }
         }
     }
@@ -813,41 +833,37 @@ internal class SessionSync(
         _laneError.value = null
     }
 
-    /** Stops the lanes of every conversation but the open one; their pages close with it. */
-    private fun releaseLanes() {
-        val open = main?.sessionId
-        scope.launch {
+    /** Retire old visits on navigation, and all visits on sign-out. */
+    private fun releaseLanes(includeCurrent: Boolean = false) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lanesLock.withLock {
-                val gone = lanes.filterValues { it.sessionId != open }
+                val gone = lanes.filterValues { includeCurrent || it.owner !== main }
                 gone.forEach { (key, lane) ->
                     lanes.remove(key)
                     lane.stop()
                 }
             }
         }
-        _loadingLane.value = null
-        _laneError.value = null
     }
 
     /** A subagent's lane: its own stream and window; the hello's control state belongs to the main lane. */
-    private inner class ChildLane(val sessionId: String, val toolCallId: String) {
+    private inner class ChildLane(val owner: MainLane, val toolCallId: String) {
+        val sessionId get() = owner.sessionId
         val lane: SyncLane = "sub:$toolCallId"
         val rows = LaneRows(window)
         val lock = Mutex()
         val view = MutableStateFlow(LaneView(toolCallId))
         var refs = 0
         var job: Job? = null
+        var historyJob: Job? = null
         private var items = HashMap<String, CachedItem>()
 
         fun start() {
             job = scope.launch {
                 try {
-                    var overflowed = false
-                    val pacing = OverflowPacing()
-                    do {
-                        if (overflowed) pacing.after()
+                    redialOnOverflow {
                         val cursor = lock.withLock { rows.applied }
-                        overflowed = api.syncStream(sessionId, lane, window, cursor).collectFrames(background) { frame ->
+                        SyncDial(this, api.syncStream(sessionId, lane, window, cursor), background).consume { frame ->
                             lock.withLock {
                                 withContext(background) {
                                     val changed = when (frame) {
@@ -861,12 +877,15 @@ internal class SessionSync(
                                 }
                             }
                         }
-                    } while (overflowed)
+                    }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Throwable) {
-                    if (error is RiffetUnauthenticatedException) hooks.signedOut()
-                    view.update { it.copy(error = syncFailureText(error)) }
+                    lanesLock.withLock {
+                        if (main !== owner || lanes[toolCallId] !== this@ChildLane) return@launch
+                        view.update { it.copy(error = syncFailureText(error)) }
+                    }
+                    if (error.rejectsDevice()) hooks.signedOut()
                 }
             }
         }
@@ -874,6 +893,13 @@ internal class SessionSync(
         fun stop() {
             job?.cancel()
             job = null
+            historyJob?.cancel()
+            historyJob = null
+            if (historyLane === this) {
+                historyLane = null
+                _loadingLane.value = null
+                _laneError.value = null
+            }
         }
 
         /** Builds and publishes rows on the background context while [lock] is held. */
@@ -1408,97 +1434,3 @@ internal fun syncFailureText(error: Throwable): String = when (error) {
     is SyncRejectedException -> L10n.serverError(error.code, emptyMap(), error.message.orEmpty())
     else -> L10n.uiText("sync.serverUnreachable")
 }.ifBlank { L10n.uiText("sync.connectionFailed") }
-
-/** One dial owns one queue, including while its local copy waits for the owner. */
-private class Dial(scope: CoroutineScope, stream: SyncStream, producer: CoroutineContext) {
-    val connection = stream.connection
-    private val budget = SyncQueueBudget()
-    private val frames = BoundedQueue(scope, stream.sized(budget), budget, producer) { it.bytes }
-    suspend fun consume(action: suspend (SyncFrame) -> Unit) = frames.consume { action(it.frame) }
-    fun cancel() = frames.cancel()
-}
-
-private suspend fun SyncStream.collectFrames(producer: CoroutineContext, action: suspend (SyncFrame) -> Unit): Boolean {
-    val budget = SyncQueueBudget()
-    return sized(budget).collectBounded(budget, producer, { it.bytes }) { action(it.frame) }
-}
-
-/**
- * Collects with both frame count and payload weight bounded by [budget], queued behind [action];
- * the upstream runs in [producer]. When the queue is full it is dropped, the flow is cancelled and
- * the result is true: the caller resumes from what it applied rather than from what the flow had
- * passed on. False when the flow ended; its error is thrown after the items before it.
- */
-internal suspend fun <T> Flow<T>.collectBounded(
-    budget: SyncQueueBudget,
-    producer: CoroutineContext = EmptyCoroutineContext,
-    weigh: (T) -> Int = { 0 },
-    action: suspend (T) -> Unit,
-): Boolean = coroutineScope {
-    BoundedQueue(this, this@collectBounded, budget, producer, weigh).consume(action)
-}
-
-private class BoundedQueue<T>(
-    scope: CoroutineScope,
-    upstream: Flow<T>,
-    private val budget: SyncQueueBudget,
-    producer: CoroutineContext,
-    private val weigh: (T) -> Int,
-) {
-    private val queue = Channel<T>(budget.capacity)
-    private val overflow = CompletableDeferred<Unit>()
-    private val job = scope.launch(producer) {
-        try {
-            upstream.collect { item ->
-                budget.enqueue(weigh(item))
-                if (queue.trySend(item).isFailure) throw SyncQueueFull()
-            }
-            queue.close()
-        } catch (_: SyncQueueFull) {
-            overflow.complete(Unit)
-            queue.close()
-        } catch (cancellation: CancellationException) {
-            queue.close()
-            throw cancellation
-        } catch (error: Throwable) {
-            queue.close(error)
-        }
-    }
-
-    fun cancel() {
-        job.cancel()
-        queue.cancel()
-    }
-
-    suspend fun consume(action: suspend (T) -> Unit): Boolean = try {
-        while (true) {
-            val result = queue.receiveCatching()
-            if (overflow.isCompleted) break
-            result.exceptionOrNull()?.let { throw it }
-            if (result.isClosed) break
-            val item = result.getOrThrow()
-            budget.dequeue(weigh(item))
-            action(item)
-        }
-        overflow.isCompleted
-    } finally {
-        // Failed consumers and dropped bursts must release the producer and queued payloads.
-        cancel()
-    }
-}
-
-/**
- * Consecutive overflows of one lane's queue: a consumer that keeps falling behind waits a little
- * before each redial instead of reconnecting every `STREAM_QUEUE_FRAMES` frames.
- */
-private class OverflowPacing {
-    private var count = 0
-    private var last: TimeMark? = null
-
-    suspend fun after() {
-        val since = last?.elapsedNow()
-        count = if (since != null && since < 30.seconds) count + 1 else 1
-        last = TimeSource.Monotonic.markNow()
-        if (count >= 2) delay((500L * (count - 1)).coerceAtMost(5_000L).milliseconds)
-    }
-}

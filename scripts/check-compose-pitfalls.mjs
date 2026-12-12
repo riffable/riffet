@@ -28,10 +28,12 @@ const staticLocals = new Set([
   'LocalListSettled', 'LocalTruncatedRows',
 ]);
 
+const foundation = /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?:design|theme)\//;
+
 const rules = [
   {
     name: 'business screen imported by a foundation component',
-    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?:design|theme)\//,
+    files: foundation,
     test: line => /^\s*import\s+riffet\.ui\.(?:app|timeline|settings)\./.test(line),
     hint: 'receive window and playback state from the host, or move the feature into its own package',
   },
@@ -50,10 +52,11 @@ const rules = [
     hint: 'put transport in :client and pass state and actions to the UI',
   },
   {
-    name: 'session or API dependency in a design component',
-    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/design\//,
-    test: line => /^\s*import\s+riffet\.(?:shared\.RiffetApi|ui\.state\.SessionStore)\b/.test(line),
-    hint: 'pass values and callbacks to the design component',
+    // Check identifiers as well as imports. Shared wildcard imports can hide API use.
+    name: 'session or API dependency in a foundation component',
+    files: foundation,
+    test: (_, _lines, index, codeLines) => /\b(?:RiffetApi|SessionStore)\b/.test(codeLines[index]),
+    hint: 'pass values and callbacks to the component and bind it in the workbench',
   },
   {
     // ColorOS draws a requested 600 in the system sans as 400: section titles and emphasised actions
@@ -163,7 +166,13 @@ const problems = [];
 for (const source of sources) {
   for (const file of kotlinFiles(source)) {
     const sourcePath = file.replaceAll('\\', '/');
-    const lines = readFileSync(file, 'utf8').split('\n');
+    const text = readFileSync(file, 'utf8');
+    const lines = text.split('\n');
+    // Check type names outside comments and literals while preserving line numbers. KDoc often names the source of a value.
+    const codeLines = foundation.test(sourcePath)
+      ? text.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+        token => token.replace(/[^\n]/g, ' ')).split('\n')
+      : null;
     lines.forEach((line, index) => {
       const code = line.replace(/\/\/.*$/, '');
       if (line.includes('compose-pitfalls: allow') || code.trim().startsWith('*')) return;
@@ -171,7 +180,7 @@ for (const source of sources) {
       const joined = /=\s*$/.test(code) ? code + (lines[index + 1] ?? '') : code;
       for (const rule of rules) {
         if (rule.files && !rule.files.test(sourcePath)) continue;
-        if (rule.test(joined, lines, index)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
+        if (rule.test(joined, lines, index, codeLines)) problems.push(`${relative(root, file)}:${index + 1}: ${rule.name} — ${rule.hint}`);
       }
     });
   }

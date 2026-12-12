@@ -55,6 +55,7 @@ import riffet.ui.icons.LiveBrandMark
 import riffet.ui.icons.LiveBrandStyle
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.RiffetTheme
+import riffet.ui.state.SessionStore
 
 /**
  * The Android host. It owns the things the UI cannot: the platform seams' Activity registration
@@ -268,17 +269,28 @@ class RiffetActivity : RiffetLocalizedActivity() {
         openRequested(intent)
     }
 
+    /** Arrival order belongs to the process navigation, including across Activity recreation. */
+    private fun afterRestore(open: (SessionStore?) -> Unit) {
+        val claim = RiffetHost.navigation.reserveLaunch()
+        RiffetHost.launch {
+            val result = runCatching { RiffetHost.awaitStore() }
+            val current = claim(result.getOrNull()?.unauthenticated?.value == true)
+            val store = result.getOrThrow()
+            if (current) open(store)
+        }
+    }
+
     private fun openRequested(intent: Intent) {
         deepLink(intent)
         approvalRequested(intent)
         val sessionId = intent.getStringExtra(EXTRA_SESSION) ?: return
         intent.removeExtra(EXTRA_SESSION)
         val origin = intent.getStringExtra(RiffetNotificationReceiver.EXTRA_ORIGIN)
-        RiffetHost.launch {
-            val installed = RiffetHost.awaitStore()
+        val app = applicationContext
+        afterRestore { installed ->
             if (origin == null || origin != RiffetHost.currentOrigin || installed == null || !RiffetHost.isCurrentStore(installed)) {
-                Toast.makeText(applicationContext, AppLanguages.localize(this@RiffetActivity).getString(riffet.shared.R.string.host_notification_other_server), Toast.LENGTH_SHORT).show()
-                return@launch
+                Toast.makeText(app, AppLanguages.localize(app).getString(riffet.shared.R.string.host_notification_other_server), Toast.LENGTH_SHORT).show()
+                return@afterRestore
             }
             RiffetHost.navigation.request(sessionId)
             RiffetHost.notifier.cancel(sessionId, origin)
@@ -293,12 +305,13 @@ class RiffetActivity : RiffetLocalizedActivity() {
         val serverId = intent.getStringExtra(extras.SERVER_ID).orEmpty()
         val origin = intent.getStringExtra(extras.ORIGIN)
         listOf(extras.PLUGIN_ID, extras.APPROVAL_ID, extras.SERVER_ID, extras.ORIGIN).forEach(intent::removeExtra)
-        RiffetHost.launch {
-            val installed = RiffetHost.awaitStore() ?: return@launch
+        val app = applicationContext
+        afterRestore { installed ->
+            if (installed == null) return@afterRestore
             // Posted while another server was paired: its approval cannot be opened from this one, as with conversations.
             if (origin != null && (origin != RiffetHost.currentOrigin || !RiffetHost.isCurrentStore(installed))) {
-                Toast.makeText(applicationContext, AppLanguages.localize(this@RiffetActivity).getString(riffet.shared.R.string.host_notification_other_server), Toast.LENGTH_SHORT).show()
-                return@launch
+                Toast.makeText(app, AppLanguages.localize(app).getString(riffet.shared.R.string.host_notification_other_server), Toast.LENGTH_SHORT).show()
+                return@afterRestore
             }
             RiffetHost.navigation.openApproval(serverId, pluginId, approvalId)
         }
@@ -320,15 +333,11 @@ class RiffetActivity : RiffetLocalizedActivity() {
         when (uri.host) {
             "session" -> {
                 val id = uri.getQueryParameter("id")?.takeIf { it.isNotBlank() } ?: uri.pathSegments.firstOrNull() ?: return
-                RiffetHost.launch {
-                    if (RiffetHost.awaitStore() != null) RiffetHost.navigation.request(id)
-                }
+                afterRestore { if (it != null) RiffetHost.navigation.request(id) }
             }
             "new" -> {
                 val prompt = uri.getQueryParameter("prompt")?.takeIf { it.isNotBlank() }
-                RiffetHost.launch {
-                    if (RiffetHost.awaitStore() != null) RiffetHost.navigation.requestStart(prompt)
-                }
+                afterRestore { if (it != null) RiffetHost.navigation.requestStart(prompt) }
             }
         }
     }

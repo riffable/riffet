@@ -7,6 +7,7 @@ import io.ktor.client.plugins.sse.sse
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.sse.ServerSentEvent
@@ -160,9 +161,11 @@ class SyncStream(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                if (error.isUnauthorized()) {
-                    AppLog.log(TAG, "unauthenticated: device token rejected, not redialling")
-                    throw RiffetUnauthenticatedException(null, error.message ?: "Device token rejected")
+                if (error is RiffetUnauthenticatedException) throw error
+                val response = (error as? SSEClientException)?.response
+                if (response != null && response.status == HttpStatusCode.Unauthorized) {
+                    AppLog.log(TAG, "unauthenticated: stream refused, not redialling")
+                    throw RiffetUnauthenticatedException(null, error.message ?: "Device token rejected", response.request.url.encodedPath)
                 }
                 if (error is SyncRejectedException || error is SyncServerTooOldException) throw error
                 refusal(error)?.let { throw it }

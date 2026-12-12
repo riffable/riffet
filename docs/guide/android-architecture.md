@@ -6,71 +6,36 @@
 
 日常开发可直接看 [启动任务](android/startup.md)、[生命周期](#4-生命周期和唯一写入者)、[功能落点](#6-功能怎么写) 和 [验收](#每次改动怎么验收)。
 
-### 六项专项调研与基线
-
-2026-12-12 在 `e9828f8f` 上核对开源实现并回放关键路径。以下各篇列出上游源码、Riffet 调用位置、方案取舍、验证与撤回条件。总设计约定跨功能边界，专项负责具体实现。表中记录重构前的发现。当前实现见下方和各专项开头。项目没有与其他 App 在相同负载和设备上的横向数据，暂不评定性能等级。
-
-| 专项 | 影响决策的证据 | 先做什么 |
-|---|---|---|
-| [模块与状态](android/modules.md) | 隔离编译确认 Android 宿主依赖 shared 间接暴露的 client。仅收紧 shared 的 Ktor 声明后，宿主仍通过 client 获得 Ktor。 | 显式声明直接使用的依赖，梳理公开类型，先解开设计组件和功能页的相互引用。 |
-| [会话渲染](android/rendering.md) | JVM 合成输入每次追加一段，100 次累计交给解析器的字符数是最终前缀的 50.5 倍。 | 速率脱离正文，淘汰旧前缀，再验证普通段落的局部复用。真机帧时另测。 |
-| [本地数据](android/data.md) | 模拟中断后，新正文配上旧游标。文件索引重启后还可能命中已删除内容。中文日志按字符计费会漏算字节。 | 先保护续传和查找，再评估数据库。 |
-| [调度与资源](android/resources.md) | JVM 暂停消费时，终端的 1 万条尺寸变化和 1 万条输入全部留在队列。日志也有无界队列。 | 按语义决定哪些可合并、哪些必须按序接收或明确拒绝。限定等待与在途工作量。 |
-| [生命周期与系统集成](android/lifecycle.md) | 已读看窗口，通知主要看导航，前台服务请求与实际启动也有区别。 | 统一阅读目标与回调身份，区分保活需求和服务结果。目标 SDK 37 的局域网权限单独迁移。 |
-| [性能工程](android/measurement.md) | 合成帧数据中缺少截止时间时脚本仍报超时 0。原追踪脚本未启用 FrameTimeline。 | 先补采样有效性、已配对可用时间和整帧证据，再设置持续集成门槛。 |
-
-### 已落地的边界
-
-- [运行时调度](android/startup.md#运行时调度设计)把可延后的 CPU 和 IO 工作分成可独立收尾的步骤，窗口提供帧、触摸、滚动和温度信号。接入前先确定用户直达路径、重新校验目标的位置和单步预算。
-- [Tempo](android/startup.md) 按装载管理启动任务。内容画出前只读取已选自定义配色所需的主题库。快捷方式观察、远端主题刷新和索引修复分帧放行，后台设备唤醒不依赖窗口。
-- `RiffetHost` 一次发布一份 `InstalledWorkbench`。Activity、通知与页面复用装载实例，页面导航与草稿按访问隔离。会话命令在挂起前确认目标，返回时核对原对端实例。切服时取消原作用域，旧写结束后再读同一目录。
-- 本地日志标记版本和身份，索引可重建。待发命令写入成功后才提交。流、终端、下载、日志、文件和图片按各自预算处理积压。具体故障和兼容条件见[数据](android/data.md)与[资源](android/resources.md)。
-- 列表增量在后台合并，展示摘要供导航消费。转录正文与速率分开，普通流式段落复用稳定前缀。文件目录的请求与分页归 `DirectoryController`。设计组件使用公共窗口信息，图片加载与内容预览脱离业务页面。
-- [实机验证和采样口径](android/measurement.md)记录已配对启动、列表及长会话。§1 是改动前的证据，§8 是持续演进的验收标准。全量页面迁移、数据库替换、新增 Gradle 模块和发布优化各自需要收益证据。
-
 ### 验收结论
 
-截至 `ea2d8ec3`，Android 已完成 debug、benchmark 和 release 三种 APK 构建。五个 Kotlin 模块共 476 项 JVM 测试通过，2 项跳过。实测使用独立包名、调试签名的 benchmark 包。第四轮起默认启用发布版 R8 优化，另保留可读调用栈的诊断构建。
+最近一次完整启动对照来自 `10c47f83`，见[工作台与长会话真机复测](android/startup.md#工作台与长会话真机复测)。SM-A215U1、Android 12、60 Hz、ART speed，已配对且保留缓存。两版各强停启动 20 次，另录 Perfetto。下表仅代表这台设备和这组数据。**400 ms 首帧线只在中位数上达标。**
 
-- [第一轮架构改造](android/measurement.md#已配对真机对照)在单机有缓存时测得 20 次冷启动中位数 97 ms，打开 260 轮会话的最慢帧 28.33 ms。列表滑动最慢帧从 19.17 ms 增到 29.04 ms。
-- [第二轮渲染优化](android/measurement.md#长代码与短距离滚动)以 `fbf66c84` 为对照。打开含 576 行 Kotlin 的会话，三次最慢帧的中位数从 98.18 ms 降至 40.01 ms。长会话滚动整帧 p95 从 17.05 ms 降至 16.22 ms，主线程区间 p95 从 4.60 ms 增至 5.17 ms。[图表首次显示](android/measurement.md#对齐主线程等待和-webview-绘制)仍有长帧，同一位置最慢的 doFrame 从 56.72 ms 增至 77.58 ms。
-- [第三轮图表预览](android/measurement.md#图表加载期间再次拖动)按装载实例共享渲染脚本。WebView 创建后若用户再次拖动，等列表停稳才首次绘制。该场景按住期间的最长主线程帧从 71.60 ms 降至两次复测的 8.29 和 9.42 ms。抬手后仍有超过 60 ms 的主线程帧。
-- [第四轮静态图表和启动](android/measurement.md#静态图表与启动复测)在同一可读栈配置下，同机复测包含 WebView 创建与图表首次显示的最长主线程帧从 81.20 ms 降至 31.28 ms。最终发布优化包为 29.23 ms，成图后释放 WebView。低端机分批加载隐藏页签后，启动追踪中最长主线程帧从 753.78 ms 降至 306.01 ms。
-- [第五轮启动与预热](android/measurement.md#首帧与页签预热)在低端机上将首帧中位数从 495 ms 降至 470.5 ms。分帧准备列表和设置，滑入后保留完整布局。
+| 指标 | 对照 | `10c47f83` | 判断 |
+|---|---:|---:|---|
+| 系统首帧中位数 / p95 | 484.5 / 504 ms | 394.5 / 440 ms | 原生恢复图标计入首帧。13/20 次 ≤ 400 ms，最慢 480 ms。 |
+| 系统 Fully drawn 中位数 / p95 | 946.5 / 1058 ms | 875.5 / 991 ms | 20 次都超过该次试验的 750 ms 目标。首次工作台绘制、内容绘制与输入响应分开验收。 |
+| 冷启动至长会话正文的中位数 | 2075.4 ms | 1576.3 ms | 固定 800 行副本，三次打开的最慢样本从 2162 ms 增至 2515 ms。打开区间最长主线程帧约 602 ms。 |
 
-120 Hz 持续交互、低端机 400 ms 冷启动、全天 250 MiB 稳态和正式签名安装包尚缺达标证据。Apple 消费端需要在对应构建环境复核。
+[分阶段启动调查](android/startup.md)、[帧测量和历史对照](android/measurement.md)保留设备、编译模式和会话窗口。前版窗口未记录行数的读数不能直接作为满窗口对照。120 Hz 持续交互、全天 250 MiB 稳态和正式签名安装包仍需独立验收。CI 只提供它实际运行的构建和测试证据。
 
 ## 1. 评审结论
 
-基线为 `89401da9`。从 Android 启动入口追到网络、磁盘和各平台调用方，重点检查写操作、数据隔离、资源释放和高频更新。下表用文件名和符号定位，行号对应基线。除标明实测的项目外，风险来自静态调用链，发生频率和耗时待验证。
+以 `10c47f83` 的六个 Gradle 工程为起点，核对本轮生产源集、系统入口、持久化和订阅。工程图无环。**当前最需要保护的是挂起后仍有权写入的实例，以及窗口不可见时仍在工作的订阅。** 每条路径的验证方法如下。早期 `89401da9`、`e9828f8f` 评审中的复现步骤和上游依据保留在专项文档。
 
-### 已经有的能力
-
-- [SessionStore](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt) 对外提供只读状态和命令。内部的 `StateStore.reduce`、`reduceDial` 分别拒绝过期的会话和连接结果。扩展这个机制即可。
-- [SessionSync](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionSync.kt) 持有会话窗口，按已应用的游标恢复。服务端负责按协议折叠时间线，客户端保留窗口、展示分组和平台交互。终端有独立的纯 Kotlin 状态机。
-- [SessionLists](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionLists.kt) 已区分命令同步读取的列表与后台生成的 `SessionListPresentation`。后者有按 ID 查询和优先更新的依据。Git、设置和统计也已有无 Compose 依赖的控制器。
-- 页面栈有访问 ID，预测返回能锁定目标。保留页面、横滑仲裁、贴底列表和 Markdown 预处理都有明确的交互原因。沿用 [Android 设计规范](../design/system/android.md) 和 [流畅度规范](android-performance.md)。
+| 专项 | 已落实的边界 | 继续改动的判据 |
+|---|---|---|
+| [模块与状态](android/modules.md) | 设计组件和主题不再持有 `RiffetApi`、`SessionStore`。外观装配归工作台。 | 仍有 design 与 theme 相互引用，以及功能包对 app 的引用。解开具体依赖后才做编译隔离对照。 |
+| [生命周期](android/lifecycle.md) | 每次装载持有观察任务、转录投影、阅读登记和文件缓存。窗口按访问挂接，异步导航和通知按请求实例提交。 | 延迟旧结果再切服、解绑重绑同 ID、重建窗口和取消返回。旧结果不得影响新访问。 |
+| [本地数据](android/data.md) | 入口与对端分开处理授权错误。预取写回核对读时版本。时间线与索引按日志版本对账。 | 要求中断重开无错续传、清理后无旧命中、落盘失败不发送。先复现跨记录一致性或查询瓶颈，再评估替换存储引擎。 |
+| [调度与资源](android/resources.md) | 主流和子流分别用 `SyncDial` 管理一次拨流的生产、消费和取消。终端、日志、图片和文件各有独立预算。 | 以慢消费者、快照期间突发、取消后立即重开、清理时旧任务仍在写为重点。 |
+| [渲染](android/rendering.md) | 列表在后台派生展示摘要，正文与速率分开，流式段落复用稳定前缀。 | 只改速率时正文分组次数为零。测试前后切页、长代码、图表、快速追加和键盘，不能把开销推给首次返回。 |
+| [启动与性能](android/startup.md#运行时调度设计) | Tempo 按装载放行任务，窗口提供帧、触摸、滚动和温度信号。服务冷启独立于窗口。 | 分别看用户等待、主线程帧、后台排队与执行。缺样应补采，预算不随测量结果上调。 |
 
 ### 先解决哪些问题
 
-| 顺序 | 现状和证据 | 可能影响与验收 |
-|---|---|---|
-| 1 | [RiffetHost](../../apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt) 448、454–515 只取消 store 的子作用域。[RiffetApp](../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt) 581、668–670、1099 用进程作用域在组合中创建 [TimelinePresenter](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelinePresenter.kt) 210–217 的常驻订阅。 | 重建 Activity 可能重复订阅，切服旧任务仍存活。强制重建后同一 store 至多一份主转录投影，切服后旧投影归零。 |
-| 1 | `RiffetApp.kt` 973–992 在删除成员完成后直接关闭当前页面。`SessionLists.kt` 1043–1066 在更新返回后重新查归属，270–278 解绑时已清理归属表。 | 等待中切页可能关闭新会话，解绑后旧结果可能进入入口列表。延迟响应后切页、解绑再绑定，检查导航、内存和磁盘。 |
-| 1 | `RiffetHost.install` 将上次终写交给 `TimelineCache`。`SessionStore.captureFinalFlush` 还会写入口和对端列表，[ListCache](../../apps/mobile/client/src/commonMain/kotlin/riffet/cache/ListCache.kt) 只有实例内互斥。 | 快速 A → B → A 可能读旧列表或被迟来的写入覆盖。阻塞旧写，验证同一目录的新读写都等待它。 |
-| 1 | [RiffetDevice](../../apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetDevice.kt) 64–71 复用进程级回执和预约。[DeviceChannel](../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/DeviceChannel.kt) 145–163、353–359 按调用 ID 回放，按心跳核对全部预约。 | 缺少按配对隔离的证据。用两个入口相同的调用和预约 ID，验证结果不会互认，重连不会取消另一入口的预约。 |
-| 1 | `RiffetApp.kt` 1047–1060 把外部预填写入首页草稿，清空引用，保留原附件。 | 旧文本被覆盖，新文本可能带旧附件。带草稿和附件打开链接再返回，原草稿须完整，预填单独暂存。 |
-| 2 | [SyncStream](../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/SyncStream.kt) 128–134、200–230、281–300 在快照期间暂存 rows。只用字符串长度计费，批量释放时只有首帧记账。`SessionSync.collectBounded` 位于其后。 | 暂存和多字节文本会绕开部分队列预算。模拟长快照、中文和连续增量，验证峰值和溢出恢复。 |
-| 2 | `RiffetHost.install` 的 Main.immediate → `SessionStore` 330–338 → [SessionComposer](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionComposer.kt) 216、250–262 → [Android Outbox](../../apps/mobile/client/src/androidMain/kotlin/riffet/ui/composer/Outbox.android.kt) 52–65，同步遍历偏好或 commit。 | 发送时主线程可能等磁盘。验证主线程无磁盘读写、写失败不发请求、进程被杀后用原命令核对。 |
-| 3 | `SessionLists.readSessionDelta` 的网络请求在后台，合并排序回到调用线程。`RiffetHost.watch` 先对全列表排序取三条快捷方式，再去重。`Workbench` 838 订阅整份列表。速率变化也进入 `TimelinePresenter.present`。 | 小更新带动整页计算。记录每次增量的排序、分组和发布次数。单独改变速率时，正文分组次数应为零。 |
-| 2 | [FileCache](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/files/FileCache.kt) 是进程单例，目录和列表无容量上限。预览只限制条数。键使用项目与路径。 | 长期浏览会保留目录，切换入口后仍可命中旧内容。按来源限定访问，按资源预算淘汰。登出、移除链接和内存压力下验证回收。 |
-| 4 | [FilesPanel](../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/files/FilesPanel.kt) 251–333、370、432 直接查询、分页、判断写能力，698–706 在组合时切分全文。设计组件 `Dialogs` 反向引用 app 的窗口逻辑，`OwnerAvatar` 引用 timeline 的图片加载器。 | 页面在处理数据竞争，设计层难以独立复用。先迁文件页，随后再评估模块拆分。 |
-
-### 规模和测量边界
-
-- 以 `git ls-files 'apps/mobile/**/*.kt'` 为清单，只取 `src/{main,commonMain,androidMain}`，排除文件名含 `.generated.` 的文件。共 483 个文件，其中 `:shared` 260 个、`:client` 151 个。仅 `:shared/commonMain` 就有 47 个文件提及 `RiffetApi`，含导入、类型和注释。这个数字用于定位审查范围，不能换算为请求数。
-- 真机测于 2026-12-12，SM-S9360、Android 15、无障碍开启。全新安装 benchmark，ART 按 `speed` 编译，三次强停后 `am start -W` 均为 COLD，首次引导页 `TotalTime` 分别为 **107、93、85 ms**。均在 400 ms 内。该构建保留 R8 收缩，关闭混淆和优化。样本只有未配对首屏，缺少已配对恢复、可操作时间和长会话整帧数据。
-- [历史测量](android-performance.md#6-现状) 记录过打开会话真机单帧 94–105 ms，超过 50 ms 预算。修改前用同设备、同输入重新建立基线。两个场景分开报告。
+1. **先守住数据隔离和可恢复写入。** [SessionStore](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt) 提供命令和只读状态，`StateStore.reduce`、`reduceDial` 分别按会话访问和订阅拒绝过期结果。进程内的身份保护不能覆盖杀进程后的重发。对端被移除、同地址重新配对、写入后未收到回执都要按 §5 验证。Apple 消费者另验撤销、恢复和框架导出。
+2. **再处理可测的等待。** [SessionSync](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionSync.kt) 以已应用游标恢复，[SessionLists](../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionLists.kt) 分开提供命令读取和展示投影。满窗口重开、首次工作台排版仍有长帧。相同场景复测启动到正文、首个按键和首次返回。单次打开任务的开始点随预选时机变化。
+3. **按变更频率收窄公开面。** [模块实测](android/modules.md#2-依赖图里有两类容易混淆的边)列出跨层引用、热点和检查盲点。新增功能沿用 §6 的控制器和入口分工。设计规范、窗口模式、预测返回和 Markdown 预处理仍按 [Android 设计规范](../design/system/android.md) 与 [流畅度规范](android-performance.md) 验收。
 
 ## 2. 决策依据与取舍
 
@@ -163,15 +128,15 @@ flowchart LR
 ### 装载和释放
 
 1. 由 Host 串行处理恢复、用户切服和配对。异步恢复只在仍是本次选择时安装。先准备同一装载的依赖，再一次发布给 UI。首屏不等网络或全文索引。
-2. 第一次需要主转录时，由 `:shared` 的装配函数把 `prepareTranscriptMarkdown` 交给 `TimelinePresenter`，由 Host 的 store 子作用域持有。Activity 重建复用。迁移时删掉 `Workbench` 与 `SessionScreen` 的隐式构造。参考 `IOSHost` 和 `MacHost` 的子作用域，后台通知启动不预热界面。
-3. 退出先让旧装载失去发布权，再捕获不可变终写内容、取消订阅和请求、清空引用。沿用 `cacheFinalizer`，让同一存储目录的入口列表、对端列表、时间线和索引在首次读写前等待旧写结束。禁用或删除时保证清理排在终写之后。网络与磁盘等待均不阻塞主线程。
+2. 第一次需要主转录时，由 `:shared` 的装配函数把 `prepareTranscriptMarkdown` 交给 `TimelinePresenter`，由 Host 的 store 子作用域持有。Activity 重建复用。工作台和会话页复用这份投影。参考 `IOSHost` 和 `MacHost` 的子作用域，后台通知启动不预热界面。
+3. 退出先让旧装载失去发布权，再捕获不可变终写内容、取消订阅和请求、清空引用。沿用 `cacheFinalizer`，让同一存储目录的入口列表、对端列表、时间线和索引在首次读写前等待旧写结束。禁用或删除时保证清理排在终写之后。原装载的 `watch` 随子作用域取消，新的观察任务等待前次收尾。主线程以挂起方式等待网络和磁盘。
 4. 旧 HTTP 请求可能已在服务端生效。取消只结束本地等待。结算原记录后，若装载、对端或访问已变，丢弃对应范围的回写。新实例从权威数据刷新。进程死亡时从已持久化的内容恢复，终写仅减少丢失的缓存。
 
 ### 导航、可见性和后台
 
 - 保留 singleTask、`onNewIntent`、`PageBackDispatcher` 和窗口横滑仲裁。系统返回、标题栏返回和横滑共用同一目标与未保存检查。返回取消时栈不变。手机和平板挂接相同控制器，布局变化不能再发一次写命令。
-- 深链、通知、快捷方式统一解析成目标和最小参数。等入口已确认后校验归属与权限，再消费一次。恢复只保存目标 ID、定位锚点和必要的小参数，重新解析最新对象。无法定位时留在可用页面。外部文本只作为本次预填，保持原草稿、附件与引用成组。
-- **在同步、在导航栈、正在被读**分别判定。会话离开页面仍可保流。前台窗口只上报实际可见且未被遮盖的会话集合，包含团队页、助理页和双窗格。已读、取消通知、提醒抑制共用它，异步取完摘要在发通知前复核。当前 `RiffetHost.watch` 主要看 `navigation.session`，需迁移。
+- 深链、通知、快捷方式统一解析成目标和最小参数。等待恢复前在 `RiffetNavigation` 预留意图，确认入口后校验归属和权限，仅最新请求可领取一次。恢复只保存目标 ID、定位锚点和必要的小参数，重新解析最新对象。无法定位时留在可用页面。外部文本只作为本次预填，保持原草稿、附件与引用成组。
+- **在同步、在导航栈、正在被读**分别判定。会话离开页面仍可保流。前台窗口只上报实际可见且未被遮盖的会话集合，包含团队页、助理页和双窗格。已读、取消通知、提醒抑制共用它，异步取完摘要在发通知前复核。`RiffetHost.isReading` 同时核对前台状态、store 实例和 `InstalledWorkbench` 的阅读登记。
 - 保活归 `RiffetHost.syncKeepAlive`。凭据有效时，开启后台跟进且有回合进行、允许设备调用、前台打开会话流，满足任一条件就有保活需求。退出宽限沿用 `STOP_GRACE_MILLIS`。服务只执行策略并上报失败。进程被系统停止后，下次前台重新验证连接并补齐状态。按 [设备能力](../DEVICES.md) 处理预约唤醒和权限降级。
 
 ## 5. 数据一致性和故障恢复
@@ -189,8 +154,8 @@ SSE ── SyncGate ── 有界队列 ── SessionSync ─┴→ 各自的�
 - 服务器拥有已提交业务事实。列表是摘要，打开的会话以同步状态为准，新旧比较沿用上游版本。磁盘副本可先显示，晚到的旧副本不能覆盖在线结果。列表流正常时使用推送，失效时由现有同步层接管补读，页面不发起第二套轮询。
 - [协议 v3](../SYNC-V3.md) 的 generation 是不透明标识，只比较相等性。同一代内去重并检查连续 seq。快照到 final 才确立其游标。控制帧独立处理，不推进正文游标。历史分页校验会话、lane、代次与锚点，浏览中段的窗口不能作为最新尾页续传。
 - 从接收、快照暂存到交给消费者，逐个列出实际队列。应用管理的待处理帧共享 `STREAM_QUEUE_FRAMES` 和 `STREAM_QUEUE_BYTES` 额度，按 UTF-8 帧文本字节计。移交时保留权重，只在消费或丢弃时释放。检查 `produceIn` 的预读，避免叠加一层未计费缓冲。窗口另受 `LANE_WINDOW_PHONE_ROWS/BYTES` 约束。
-- 溢出时丢弃未消费队列，取消本次生产，重用 `OverflowPacing` 和已应用游标恢复。未完成的快照重取。协议输入不做覆盖式合并。只允许可重新计算的展示快照跳过中间值，审批、提问、错误和用户操作保留优先更新标记。
-- 网络中断由 `RiffetConnection`、可达性状态和现有退避规则处理。入口凭据被拒后停止该入口的订阅、轮询与自动重试。对端不可达只影响该对端。协议版本过旧、能力缺失、权限拒绝、临时离线分别处理。协程取消继续向上传播。
+- 溢出时丢弃未消费队列，取消本次生产，重用 `SyncDial` 与 `redialOnOverflow` 和已应用游标恢复。未完成的快照重取。协议输入不做覆盖式合并。只允许可重新计算的展示快照跳过中间值，审批、提问、错误和用户操作保留优先更新标记。
+- 网络中断由 `RiffetConnection`、可达性状态和现有退避规则处理。入口凭据被拒后停止该入口的订阅、轮询与自动重试。经链接请求的 401 只说明本次请求被拒。按实际请求路径区分转发与直连，禁止收到转发错误后把整个入口标为退出。协议版本过旧、能力缺失、权限拒绝、临时离线分别处理。协程取消继续向上传播。
 - 终端单独走 [TerminalConnection](../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/TerminalConnection.kt) 的 WebSocket。先应用屏幕快照，再按 streamId 和序号应用后续输出。只有持有控制权时才发送尺寸。异步粘贴完成时复核连接、控制权和输入位置。退出、撤权、重连和控制权转移用 `TerminalConnectionSocketTest` 与终端样本验证。
 
 ### 写路径
@@ -275,6 +240,6 @@ SSE ── SyncGate ── 有界队列 ── SessionSync ─┴→ 各自的�
 
 1. 开工运行 `pnpm aif context <改动路径>`，明确谁创建、谁写、按什么身份、何时释放、迟到写给谁。出现 [AIF §5.1.2](aif.md) 的情形时，按 §6 样例写清复用点、所有权、验证以及删除项和上游信号。
 2. 选择离风险最近的现有验证。路由与授权看 `LinkedServerRoutingTest`、`RiffetApiAuthTest`、`DeviceGateTest`。流和持久化看 `CollectBoundedTest`、`SyncStreamTest`、`SessionSyncTest`、`TimelineCacheTest`、`NativeSendOutboxTest`。只为未覆盖的协议、隔离、幂等、并发或恢复风险补代表用例。
-3. 运行 `pnpm verify <改动路径>`。触及跨模块边界时，在 `apps/mobile` 运行 `./gradlew :contracts:jvmTest :core:jvmTest :terminal:jvmTest :client:jvmTest :shared:jvmTest`。改宿主需编译 APK。改共享 API 或框架导出需在 Apple 构建环境检查 iOS、macOS 消费端。性能按 [场景清单](android-performance.md#4-场景回归清单) 选择并附原始数据。
-4. `pnpm check:compose` 检查生产源码的显式导入。设计和主题层不得依赖 app、timeline、settings。共享逻辑不导入 Compose，Android 界面与宿主仅平台图片适配器可直接导入 Ktor 客户端，设计组件不导入 `RiffetApi` 或 `SessionStore`。类型穿透、作用域误用和跨页面回写仍需代码审查与运行验证。
+3. 运行 `pnpm verify <改动路径>`。跨模块改动在 `apps/mobile` 运行 `./gradlew :contracts:jvmTest :core:jvmTest :terminal:jvmTest :client:jvmTest :shared:jvmTest`。涉及宿主再跑 `./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug`。改共享 API 或框架导出需在 Apple 构建环境检查 iOS、macOS 消费端。性能用 benchmark 包按 [场景清单](android-performance.md#4-场景回归清单) 选择并附原始数据。
+4. [静态检查](../../.github/workflows/verify.yml)执行 `pnpm check:compose` 等规则，[Kotlin 测试](../../.github/workflows/ci.yml)覆盖五个 JVM 测试任务，[移动端 CI](../../.github/workflows/ci-mobile.yml)在匹配路径的 Linux 作业运行宿主单测并组装 debug APK。检查能拦截的引用形态见[模块边界](android/modules.md)。隐式依赖、生命周期、真实设备行为和帧耗时仍需专项验证。
 5. 变更边界或技术选型时，同一改动更新本文、受影响模块入口与可自动识别的检查。记录原约束、可复现的问题、比较结果、迁移和撤回方式。迁移完成就删除对应现状和过渡路径。性能预算、设计变量和线上协议继续由各自规范维护。

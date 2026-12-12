@@ -42,7 +42,7 @@ import riffet.shared.DevicePermission
 import riffet.shared.RiffetAndroid
 import riffet.shared.RiffetApi
 import riffet.shared.uploadDeviceCallFile
-import riffet.ui.theme.WorkbenchAppearance
+import riffet.ui.app.WorkbenchAppearance
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant

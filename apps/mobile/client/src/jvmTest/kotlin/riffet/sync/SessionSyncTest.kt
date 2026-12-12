@@ -6,13 +6,21 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
@@ -20,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -30,6 +39,7 @@ import riffet.cache.LocalFiles
 import riffet.cache.SyncWindow
 import riffet.cache.TimelineCache
 import riffet.cache.TimelineSnapshot
+import riffet.contracts.LinkedServerStatus
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionAction
 import riffet.contracts.NativeInteractionKind
@@ -45,6 +55,7 @@ import riffet.core.PENDING_ROW_POS
 import riffet.core.TimelineItem
 import riffet.ui.composer.InMemoryOutboxStore
 import riffet.ui.composer.OutboxEntry
+import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.NativeSessionCreationOutbox
 import riffet.ui.composer.NativeSendOutbox
 import riffet.shared.NativeStopRequest
@@ -72,7 +83,7 @@ class SessionSyncTest {
         if (request.path == "/health") json(HEALTH_V3) else route(request)
     }.also { servers += it }
 
-    private fun store(server: FakeServer, cache: TimelineCache? = null, outbox: InMemoryOutboxStore = InMemoryOutboxStore()): SessionStore {
+    private fun store(server: FakeServer, cache: TimelineCache? = null, outbox: OutboxStore = InMemoryOutboxStore()): SessionStore {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         return SessionStore(
             api = server.api,
@@ -202,6 +213,168 @@ class SessionSyncTest {
         assertEquals(2L, store.control.value?.revision)
         assertEquals("sending", store.control.value?.inbox?.single()?.placement)
         assertEquals(emptyList(), store.queued.value)
+    }
+
+    @Test
+    fun revocationDuringAnOutboxWriteStopsTheNotificationReplyBeforePosting(): Unit = runBlocking {
+        val server = serve { request ->
+            when (request.path) {
+                "/api/sessions" -> json("[$SESSION_JSON]")
+                else -> json("""{"error":{"code":"UNAUTHENTICATED","message":"no"}}""", 401)
+            }
+        }
+        val saved = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val memory = InMemoryOutboxStore()
+        val outbox = object : OutboxStore by memory {
+            override fun save(entry: OutboxEntry) {
+                memory.save(entry)
+                saved.complete(Unit)
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            }
+        }
+        val store = store(server, TimelineCache(InMemoryLocalFiles(), server.api.baseUrl), outbox)
+        val reply = async { assertFailsWith<IllegalStateException> { store.replyFor(session.id, "reply") } }
+        try {
+            withTimeout(5_000) { saved.await() }
+            assertNull(store.latestReply(session))
+            assertTrue(store.unauthenticated.value)
+        } finally {
+            release.countDown()
+        }
+        reply.await()
+        assertTrue(server.requests.none { it.path.endsWith("/native/send") })
+        assertTrue(memory.list(session.id).isEmpty())
+    }
+
+    @Test
+    fun aLinkedRejectionFailsOnlyThePeerAndAnEntryRejectionStopsFurtherReads(): Unit = runBlocking {
+        val peer = SESSION_JSON.replace("s1", "remote")
+        val server = serve { request ->
+            when (request.path) {
+                "/api/bootstrap" -> json("""{"projects":[],"sessions":[],"terminals":[],"settings":{},"serverId":"self",
+                    "servers":[{"id":"peer","name":"P","online":true,"compatible":true,"inbound":false,"outbound":true}]}""")
+                "/api/servers/peer/bootstrap" -> json("""{"projects":[],"sessions":[$peer],"terminals":[],"settings":{}}""")
+                else -> json("""{"error":{"code":"UNAUTHENTICATED","message":"no"}}""", 401)
+            }
+        }
+        val store = store(server, TimelineCache(InMemoryLocalFiles(), server.api.baseUrl))
+        store.refresh()
+        val remote = withTimeout(5_000) { store.list.first { it.sessions.isNotEmpty() }.sessions.single() }
+        assertNull(store.latestReply(remote))
+        assertFalse(store.unauthenticated.value)
+        store.select(remote)
+        withTimeout(5_000) { store.connection.first { it is RiffetConnectionState.Failed } }
+        assertFalse(store.unauthenticated.value)
+        store.peerListsChanged("peer", null)
+        withTimeout(5_000) { store.list.first { it.linkedStatus["peer"] == LinkedServerStatus.OFFLINE } }
+        assertFalse(store.unauthenticated.value)
+        assertNull(store.latestReply(session))
+        assertTrue(store.unauthenticated.value)
+        assertNull(store.latestReply(session))
+        assertEquals(listOf("/api/servers/peer/v3/sessions/remote/timeline/changes", "/api/v3/sessions/s1/timeline/changes"),
+            server.requests.map { it.path }.filter { it.endsWith("/timeline/changes") })
+    }
+
+    @Test
+    fun revocationStopsAnObservedChildRedialAndPageAndKeepsTheVisibleWindow(): Unit = runBlocking {
+        val redial = CompletableDeferred<Job>()
+        val page = CompletableDeferred<Job>()
+        val blockNext = java.util.concurrent.atomic.AtomicReference<CompletableDeferred<Job>?>()
+        val server = serve { request ->
+            when (request.query["lane"]) {
+                "sub:visible" -> {
+                    // End this stream so its redial waits in the token provider.
+                    blockNext.set(redial)
+                    sse(hello("g", headSeq = 2), snapshot("g", 2, row("child", 2, 2), hasBefore = true))
+                }
+                "sub:revoked" -> json("""{"error":{"code":"UNAUTHENTICATED","message":"no"}}""", 401)
+                else -> sseOpen(hello("g", headSeq = 2), snapshot("g", 2, row("held", 2, 2), hasBefore = true))
+            }
+        }
+        val api = RiffetApi(server.http, server.api.baseUrl, tokenProvider = {
+            blockNext.getAndSet(null)?.let { waiting ->
+                waiting.complete(currentCoroutineContext().job)
+                awaitCancellation()
+            }
+            null
+        }, config = server.config)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val store = SessionStore(api, scope, InMemoryOutboxStore(),
+            creationOutbox = NativeSessionCreationOutbox(InMemoryLocalFiles(), api.baseUrl))
+        store.select(session)
+        withTimeout(5_000) {
+            store.timeline.first { it.isNotEmpty() }
+            // Both initial requests must have consumed their tokens before gating the next dial.
+            while (server.requests.none { it.path == "/health" }) delay(1)
+        }
+        val visible = launch(start = CoroutineStart.UNDISPATCHED) { store.lane("visible").collect {} }
+        try {
+            withTimeout(5_000) {
+                store.lane("visible").first { it.hasBefore }
+                val streamJob = redial.await()
+                blockNext.set(page)
+                store.loadOlderSubagent("visible")
+                val pageJob = page.await()
+                store.lane("revoked").first { it.error != null }
+                store.unauthenticated.first { it }
+                streamJob.join()
+                pageJob.join()
+                assertTrue(streamJob.isCancelled && pageJob.isCancelled)
+                assertTrue(visible.isActive)
+                assertNull(store.loadingSubagent.value)
+                store.loadOlder()
+                store.loadOlderSubagent("visible")
+                assertFalse(store.loadingHistory.value)
+                assertNull(store.loadingSubagent.value)
+                assertFalse(store.lane("new").single().loaded)
+                assertEquals("held", store.timeline.value.single().key)
+                assertEquals(3, server.dials().size)
+            }
+        } finally {
+            visible.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun closingTheLastLaneCollectorCancelsItsPendingPageBeforeReopening(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") ->
+                    sseOpen(hello("g", headSeq = 2), snapshot("g", 2, row("a", 2, 2), hasBefore = true))
+                request.path.endsWith("/timeline") && entered.complete(Unit) -> {
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json("""{"error":{"code":"UNAUTHENTICATED","message":"old"}}""", 401)
+                }
+                else -> json("""{"generation":"g","rows":[${row("older", 1, 1)}],"hasBefore":false,"hasAfter":true}""")
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        val first = launch { store.lane("t").collect {} }
+        try {
+            withTimeout(5_000) { store.lane("t").first { it.hasBefore } }
+            store.loadOlderSubagent("t")
+            withTimeout(5_000) { entered.await() }
+            first.cancelAndJoin()
+            assertNull(store.loadingSubagent.value)
+            release.countDown()
+            val next = launch { store.lane("t").collect {} }
+            try {
+                withTimeout(5_000) { store.lane("t").first { it.hasBefore } }
+                store.loadOlderSubagent("t")
+                withTimeout(5_000) { store.lane("t").first { it.items.size == 2 } }
+                assertNull(store.subagentError.value)
+                assertFalse(store.unauthenticated.value)
+            } finally {
+                next.cancelAndJoin()
+            }
+        } finally {
+            release.countDown()
+            first.cancelAndJoin()
+        }
     }
 
     @Test

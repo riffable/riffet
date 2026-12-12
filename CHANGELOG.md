@@ -223,6 +223,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Android, opening several links, notifications or favorite folders in quick succession now keeps your latest choice. Delayed notifications no longer replace newer ones for the same conversation.
+- On Android, if a linked server denies access, other servers keep syncing. A late sync can no longer overwrite newer conversation history or restore a cleared copy.
+- After a server revokes your Android device’s pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
 - Opening a prefilled link on Android preserves the draft and attachments you had on the home screen. Switching servers or unlinking one now discards late session updates and cancels its pending downloads.
 - Fixed stale offline search results and incorrect conversation resume positions after an interrupted cache write. Android now reports a full download queue or terminal input buffer.
 

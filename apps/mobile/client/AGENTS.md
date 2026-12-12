@@ -22,7 +22,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 不变量
 
-- 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定；设备令牌只发给签发它的源，401 后停止订阅与轮询。
+- 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
 - 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
@@ -36,6 +36,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 - 打开会话只读对应通道的元数据。首次容量淘汰或索引维护才需要完整目录，扫描时保留本次进程读过的访问时间。
 - 前台打开完整的满窗口快照时最多分两段解码，仍按日志顺序回放，遇到损坏行就停下并放弃续传游标。调整 user、assistant 或 tool 行字段时，用 TimelineCacheTest 核对嵌套字段和未知结构与协议解码一致。
 - Android 启动预读只使用已校验的活动配对。ListCache 在原有缓存锁内交接读取任务，在锁外等待。新写入、清理或取消都要释放尚未使用的结果。调用方在配对锁内只能派发预读，不能等待列表。
+- 通知与离屏预取可能同时读取一份转录。两者都经 TimelineCache.readForPrefetch 记录读取时的版本，写入时在原锁内核对。只更新游标也属于新版本，读取时没有副本则还要排除期间发生的清理。
 - 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
 
 - 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
