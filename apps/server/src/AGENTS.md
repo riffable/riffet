@@ -31,6 +31,7 @@ verify:
 
 ## 排障
 
+- WSL 下 Agent 命中 Windows npm 脚本时，先看 `riffet doctor --json` 的 `environment.pathSource`。自动解析的 PATH 把默认挂载盘排在 Linux 目录后，显式 `RIFFET_PATH` 保留用户顺序。
 - 丢弃尝试后会话已归档、工作树仍在时，查看接口返回的 `warnings`。`git/worktrees.ts#removeWorktree` 用 C locale 区分分支尚未设置上游和上游损坏。未设置上游时与主工作树比较，上游损坏时保留工作树。
 
 - 隔离插件在 Linux 上报 `PLUGIN_ISOLATION_UNAVAILABLE` 时，检查 bwrap 能否以服务用户创建用户和网络命名空间并启动 Node。用户级 systemd scope 只增加资源限额，缺少它时仍可用 bwrap。

@@ -114,6 +114,8 @@ tmux server 会保留它第一次启动时继承的环境，而 riffet 的持久
 
 ## 9. 各平台与服务管理器
 
+WSL 2 运行 Linux 服务端。自动解析的 PATH 在合并工具目录后，将默认挂载盘（如 `/mnt/c/`）排在 Linux 目录之后，保留两组内部顺序。显式 `RIFFET_PATH` 的优先级不变。`riffet doctor` 会检查 Windows 浏览器启动命令、npm 和内置 Agent 的入口，见 [Windows 安装与排障](guide/wsl.md)。
+
 | 场景 | 怎么做 | 环境从哪来 |
 |---|---|---|
 | 交互终端里 `riffet start` / `riffet restart` | 直接继承调用者环境 | 继承 + 追加 |

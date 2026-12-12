@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { wslHostPath } from './wsl.js';
 import {
   applyProcessEnvironment, captureLoginShellPath, captureRequests, currentEnvironmentReport, defaultPath,
   environmentCachePath, isPlausiblePath, mergePath, pathAdditions, pathEntries, readCapture,
@@ -170,6 +171,30 @@ describe('login shell capture', () => {
       run: async () => `${START_MARK}Not privileged to set domain environment.${END_MARK}`,
     });
     expect(result.path).toBeUndefined();
+  });
+});
+
+describe.runIf(process.platform === 'linux')('WSL host boundaries', () => {
+  it('uses wslpath with a literal Explorer path, and only accepts shares of this distribution', async () => {
+    process.env.WSL_DISTRO_NAME = 'Ubuntu';
+    const drive = 'D:\\项目 & Tools\\$(false)';
+    const file = fakeShell('wslpath', `[ "$#" = 2 ] && [ "$1" = -u ] && [ "$2" = '${drive}' ] || exit 1
+echo '/custom/drive/项目 & Tools/$(false)'`);
+    process.env.PATH = dirname(file);
+    expect(await wslHostPath(`"${drive}"`)).toBe('/custom/drive/项目 & Tools/$(false)');
+    await expect(wslHostPath('X:\\missing')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    expect(await wslHostPath('\\\\wsl.localhost\\Ubuntu\\home\\me')).toBe('/home/me');
+    await expect(wslHostPath('\\\\wsl$\\Other\\home\\me')).rejects.toMatchObject({ code: 'INVALID_PATH' });
+  });
+
+  it('prefers Linux tools to inherited Windows shims but preserves an explicit PATH', async () => {
+    const windows = '/mnt/c/Program Files/nodejs';
+    const path = [windows, directory('one'), directory('two')].join(':');
+    const env = { WSL_DISTRO_NAME: 'Ubuntu', PATH: path, SHELL: fakeShell('bash', 'exit 1') };
+    const inherited = await resolveEnvironmentPath({ env, home });
+    expect(pathEntries(inherited.value).at(-1)).toBe(windows);
+    const explicit = await resolveEnvironmentPath({ env, home, explicitPath: path });
+    expect(pathEntries(explicit.value)[0]).toBe(windows);
   });
 });
 

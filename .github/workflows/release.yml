@@ -263,6 +263,10 @@ jobs:
         with:
           name: notes
           path: ${{ runner.temp }}
+      - name: Include the Ubuntu on WSL 2 installer
+        run: |
+          bash -n scripts/install-wsl.sh
+          cp scripts/install-wsl.sh assets/install-wsl.sh
       - name: Checksums
         working-directory: assets
         run: rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS && cat SHA256SUMS

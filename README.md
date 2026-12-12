@@ -56,6 +56,8 @@ Three practical differences follow from this choice:
 
 ## Quick start
 
+**Windows** · Connect to an existing server in your browser, or [set up Ubuntu on WSL 2](docs/guide/wsl.md#english) to run locally with an optional Start menu shortcut.
+
 Requires macOS or Linux, Node.js 22.21+, and **Claude Code** or **Codex** installed and signed in on the host (uses the bundled `riffet-mux` terminal host by default, falling back to `tmux 3.2+` when no prebuilt binary is available).
 
 ```bash
