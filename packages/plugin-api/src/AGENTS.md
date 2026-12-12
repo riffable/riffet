@@ -33,6 +33,10 @@ co-change:
 
 ## 外部行为
 
+- 进程组控制传入以 detached 启动的直属 ChildProcess。组长回收后只允许观察组是否消失。runProcess 收到显式中止时立即强停仍持有的组，超时和输出超限先发 TERM，宽限期结束后重新检查组长。
+
+- `AgentTerminals.loopbackPorts` 接收与 `inspect` 相同的启动记录，只有唯一匹配时才返回该进程的 PID 和 127.0.0.1 监听端口。读取不完整时返回 `undefined`。
+
 - `AgentBackend.sessionMcp` 只读指定会话已有连接。返回空数组表示读到了空清单，离线或缺少读数时返回 `undefined`。宿主只传会话、项目、档案和原生会话的标识，返回给客户端的字段限名称、状态、启用标记和工具数。
 - 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
 

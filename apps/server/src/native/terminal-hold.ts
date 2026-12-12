@@ -5,7 +5,8 @@ import type { Store } from '../store.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import type { NativeBackendService } from '../backends/service.js';
 import type { NativePtyLaunchSpec } from '../backends/types.js';
-import { processAlive, processStarts, sameStart } from '../backends/shared/process-identity.js';
+import { probe, terminateInstance } from '../process/index.js';
+import { formatStart, sameStart } from '../backends/shared/process-identity.js';
 
 /** How often held conversations are checked for a terminal CLI that is gone. */
 const SWEEP_MS = 5_000;
@@ -104,10 +105,10 @@ export class TerminalHolds {
       if (!session.terminalHold || !secret) throw new AppError('NO_TERMINAL_HOLD', 'This conversation is not open in a terminal', 409);
       if (typeof token !== 'string' || !sameToken(token, secret.token)) throw new AppError('TERMINAL_HOLD_MISMATCH', 'This hold was handed to another terminal', 409);
       if (session.terminalHold.pid) throw new AppError('TERMINAL_HOLD_MISMATCH', 'This hold already names its CLI', 409);
-      const starts = await processStarts([pid]);
-      if (!starts) throw new AppError('PROCESS_CHECK_FAILED', 'Could not check the terminal CLI; try again', 503);
-      const startedAt = starts.get(pid);
-      if (!startedAt || !processAlive(pid)) throw new AppError('INVALID_PID', 'No such process', 409);
+      const row = await probe(pid);
+      if (row.kind === 'gone') throw new AppError('INVALID_PID', 'No such process', 409);
+      if (row.kind !== 'found') throw new AppError('PROCESS_CHECK_FAILED', 'Could not check the terminal CLI; try again', 503);
+      const startedAt = row.start;
       return this.deps.store.transaction(() => {
         this.deps.store.setSetting(SECRET_PREFIX + sessionId, { ...secret, startedAt } satisfies HoldSecret);
         return this.publish(sessionId, { ...session.terminalHold!, pid });
@@ -128,7 +129,11 @@ export class TerminalHolds {
       if (await this.occupied(session)) {
         if (!options.force) throw new AppError('TERMINAL_STILL_RUNNING', 'The CLI in the terminal is still running', 409, hold.pid ? { pid: hold.pid } : undefined);
         if (hold.pid) {
-          try { process.kill(hold.pid, 'SIGTERM'); } catch { /* exited meanwhile */ }
+          const row = await probe(hold.pid);
+          if (row.kind === 'gone') return this.clear(sessionId);
+          if (row.kind !== 'found' || row.start !== this.secret(sessionId)?.startedAt || !await terminateInstance(row, 'SIGTERM')) {
+            throw new AppError('PROCESS_CHECK_FAILED', 'Close the CLI in its terminal before taking back this conversation', 409);
+          }
           const deadline = Date.now() + FORCE_WAIT_MS;
           while (await this.running(sessionId, hold.pid) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
           if (await this.running(sessionId, hold.pid)) throw new AppError('TERMINAL_STILL_RUNNING', 'The CLI in the terminal did not exit', 409, { pid: hold.pid });
@@ -148,12 +153,11 @@ export class TerminalHolds {
 
   /** `pid` is still the process the hold was claimed with. */
   private async running(sessionId: string, pid: number): Promise<boolean> {
-    if (!processAlive(pid)) return false;
+    const row = await probe(pid);
+    if (row.kind !== 'found') return row.kind === 'unknown';
     const startedAt = this.secret(sessionId)?.startedAt;
-    const starts = await processStarts([pid]);
-    // Unknown counts as running: ending the hold under a CLI that still writes would make two writers.
-    if (!starts) return true;
-    return sameStart(starts.get(pid), startedAt);
+    if (!startedAt) return true;
+    return startedAt.startsWith('v1:') ? row.start === startedAt : sameStart(formatStart(row.startSec), startedAt);
   }
 
   private secret(sessionId: string): HoldSecret | undefined {

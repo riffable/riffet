@@ -1,4 +1,3 @@
-import { runProcess } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET, type NativeStatus } from '@contracts';
 import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
@@ -18,6 +17,7 @@ import {
   cascadeIdle,
   changed,
   detach,
+  expectedLaunch,
   foregroundIdle,
   idle,
   latestTurn,
@@ -77,23 +77,33 @@ function awaitingSetup(hub: Hub, runtime: Runtime, { frame, reading }: Surface):
   return false;
 }
 
-async function connect(runtime: Runtime, pid: number): Promise<AgyRpc> {
-  const result = await runProcess('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'], {
-    cwd: runtime.context.project.cwd,
-    timeoutMs: 3000,
-    maxOutputBytes: 16384,
-  });
-  const ports = [...new Set([...result.stdout.matchAll(/^n(?:127\.0\.0\.1|\[::1\]):(\d+)$/gm)].map(match => Number(match[1])))];
+async function connect(runtime: Runtime): Promise<AgyRpc> {
+  const launch = runtime.launch;
+  const listener = await runtime.host.terminals.loopbackPorts?.(launch.terminalId, expectedLaunch(launch));
+  if (!listener) {
+    // Only a complete ownership check can count a miss. An inaccessible
+    // listener alone is a transient connection failure.
+    await owned(runtime);
+    throw new Error('Antigravity local protocol is unavailable');
+  }
+  const { pid, ports } = listener;
   for (const port of ports) {
-    const rpc = new AgyRpc({ port, token: runtime.launch.token });
+    if (runtime.stopped || runtime.cancelling || runtime.launch !== launch) break;
+    const rpc = new AgyRpc({ port, token: launch.token });
     try {
       await rpc.call('Heartbeat', {}, AbortSignal.timeout(1000));
-      await owned(runtime);
-      return rpc;
     } catch {
       rpc.close();
-      /* only the authenticated HTTP listener of this verified process is accepted */
+      continue;
     }
+    try {
+      if (await owned(runtime) === pid && !runtime.stopped && !runtime.cancelling && runtime.launch === launch) return rpc;
+    } catch (error) {
+      rpc.close();
+      throw error;
+    }
+    rpc.close();
+    break;
   }
   throw new Error('Antigravity local protocol is unavailable');
 }
@@ -386,7 +396,7 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   if (!runtime.rpc) {
     try {
-      runtime.rpc = await connect(runtime, await owned(runtime));
+      runtime.rpc = await connect(runtime);
     } catch {
       await pollFailed(hub, runtime, surface);
       return;

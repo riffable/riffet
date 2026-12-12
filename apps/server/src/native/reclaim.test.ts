@@ -206,11 +206,13 @@ server.listen(listen.slice('unix://'.length));
     expect(stopped).toEqual([hung.terminalId]);
   });
 
-  it('keeps a CLI whose pane moves on, or cannot be read, while the pass waits for its lock', async () => {
-    const { agent, screens, stopped, hooks, reclaimer } = setup({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 });
+  it('keeps a CLI whose lease or screen changes, or cannot be read, while the pass waits for its lock', async () => {
+    const { agent, screens, stopped, hooks, reclaimer, store } = setup({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 });
     const busy = agent({ idleFor: 7 * HOUR });
     await reclaimer.tick(NOW);
 
+    hooks.beforeLock = () => { store.updateTerminal(busy.terminalId!, { epoch: 2 }); };
+    expect((await reclaimer.tick(NOW + MINUTE)).reclaimed).toEqual([]);
     hooks.beforeLock = () => { screens.set(busy.terminalId!, `${PROMPT}\n⏺ Running tests…`); };
     expect((await reclaimer.tick(NOW + 5 * MINUTE)).reclaimed).toEqual([]);
     hooks.beforeLock = () => { screens.delete(busy.terminalId!); };

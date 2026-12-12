@@ -1,4 +1,3 @@
-import { spawn,type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { ApprovalMode, CursorCliSettings } from '@contracts';
@@ -294,15 +293,6 @@ export function cursorLaunchSpec(input:string|CursorLaunchProfile,args:string[],
   for(const name of CURSOR_LAUNCH_ENV.managed){const value=spec.env[name];if(value!==undefined)secretEnv[name]=value;}
   const paneEnv={...spec.tmuxEnv,...options.paneEnv};
   return {command:spec.command,args:spec.args,...(Object.keys(paneEnv).length?{env:paneEnv}:{}),...(Object.keys(secretEnv).length?{secretEnv}:{}),cwd,...(options.title?{title:options.title}:{})};
-}
-
-export function spawnCursor(cliPath:string|CursorLaunchProfile,args:string[],options:{cwd?:string;env?:NodeJS.ProcessEnv;detached?:boolean;includeApiKey?:boolean}={}):ChildProcessWithoutNullStreams {
-  const spec=cursorCommand(cliPath,args,options.env,{includeApiKey:options.includeApiKey});
-  return spawn(spec.command,spec.args,{cwd:options.cwd,env:spec.env,detached:options.detached??process.platform!=='win32',stdio:['pipe','pipe','pipe'],windowsHide:true});
-}
-export function killCursor(child:ChildProcessWithoutNullStreams,signal:NodeJS.Signals='SIGTERM') {
-  if(child.pid&&process.platform!=='win32'){try{process.kill(-child.pid,signal);return;}catch{}}
-  try{child.kill(signal);}catch{}
 }
 
 function redactOutput(output:string,secret:string|undefined):string {

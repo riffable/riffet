@@ -1,8 +1,12 @@
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canTerminateInstance } from '../../process/index.js';
+import { stopAppServerChild } from './child-process.js';
 import { CodexAppServer, NO_SERVER_RESPONSE } from './codex-app-server.js';
 
 const processGroupsSupported = process.platform !== 'win32';
@@ -68,6 +72,30 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
     } finally {
       await fixture.cleanup();
     }
+  });
+
+  it('keeps an inherited listener online after the launcher exits and later stops that launch', async () => {
+    const fixture = await createFixture('handoff');
+    try {
+      const client = await startFixture(fixture);
+      const [wrapper, listener] = await fixture.pids();
+      process.kill(wrapper, 'SIGKILL');
+      await waitForPidExit(wrapper);
+      await expect(client.request('fixture/ping')).resolves.toEqual({ method: 'fixture/ping' });
+      await client.dispose();
+      await waitForPidExit(listener);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it.skipIf(!canTerminateInstance)('refuses a stale group number that now names another launch', async () => {
+    const fixture = await createFixture('normal');
+    try {
+      const client = await startFixture(fixture);
+      const [pid] = await fixture.pids();
+      const previous = { pid, exitCode: 0, signalCode: null } as ChildProcess;
+      await expect(stopAppServerChild({ child: previous, marker: randomUUID() })).rejects.toThrow('another launch');
+      await expect(client.request('fixture/ping')).resolves.toEqual({ method: 'fixture/ping' });
+    } finally { await fixture.cleanup(); }
   });
 
   it('escalates to SIGKILL when an inherited child ignores SIGTERM', async () => {
@@ -207,13 +235,13 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
 
 interface Fixture {
   directory: string;
-  mode: 'normal' | 'ignore-term' | 'startup-fail';
+  mode: 'normal' | 'ignore-term' | 'startup-fail' | 'handoff';
   clients: CodexAppServer[];
   pids(): Promise<[number, number]>;
   cleanup(): Promise<void>;
 }
 
-async function createFixture(mode: 'normal' | 'ignore-term' | 'startup-fail'): Promise<Fixture> {
+async function createFixture(mode: Fixture['mode']): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), 'riffet-codex-app-server-test-'));
   await writeFile(join(directory, 'wrapper.cjs'), wrapperScript);
   await writeFile(join(directory, 'child.cjs'), childScript);
@@ -270,10 +298,15 @@ const childScript = process.argv[6];
 const args = process.argv.slice(7);
 const listenIndex = args.indexOf('--listen');
 const socketPath = args[listenIndex + 1].slice('unix://'.length);
-fs.writeFileSync(wrapperPidFile, String(process.pid));
-const child = spawn(process.execPath, [childScript, mode, childPidFile], { stdio: 'ignore' });
-fs.writeFileSync(childPidFile, String(child.pid));
-if (mode === 'startup-fail') process.exit(0);
+if (mode !== 'handoff' || !process.env.FIXTURE_LISTENER) {
+  fs.writeFileSync(wrapperPidFile, String(process.pid));
+  const child = mode === 'handoff'
+    ? spawn(process.execPath, process.argv.slice(1), { stdio: 'ignore', env: { ...process.env, FIXTURE_LISTENER: '1' } })
+    : spawn(process.execPath, [childScript, mode, childPidFile], { stdio: 'ignore' });
+  fs.writeFileSync(childPidFile, String(child.pid));
+  if (mode === 'startup-fail') process.exit(0);
+  if (mode === 'handoff') return;
+}
 const server = http.createServer();
 const daemonSocketPath = socketPath + '.daemon';
 fs.symlinkSync(daemonSocketPath, socketPath);

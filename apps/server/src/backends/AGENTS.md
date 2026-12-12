@@ -34,13 +34,15 @@ verify:
 
 ## 外部行为
 
+- `AgentHost.terminals.loopbackPorts` 仅向插件返回其当前会话终端内唯一匹配启动记录的进程所监听的回环端口。读取前后核对进程实例和终端归属，换绑、撤权或未查全时不返回端口。
+
 - 同一请求有协议和终端两种表示时，驱动可提供 `screenDialogHandoff`。读取时只判断能否移交，提交时先在终端锁内复核原菜单、版本和选项，再释放协议请求。旧协议卡不得提交，其他驱动沿用协议优先。
 
 - 成员选择器先选 Agent 再选配置。默认配置的 CLI 版本较旧时，`catalog.ts#listBackends` 同时检查其他配置的成员能力。创建会话以选中的配置为准。
 - 额度在 30 秒内复用服务端缓存。`wait=1` 在缓存过期后等待同一趟上游读取，默认调用可在陈旧期内先返回旧值。`refresh=1` 跳过新鲜期，复用在途读取。普通驱动保留项目与全局缓存隔离。
 - `supportsUsage` 按会话绑定档案的当前额度来源判断。`supportsMcpQuery` 取自 `sessionMcp` 或 `loaded`，读权限与开关分别声明。按会话查询 MCP 时，先读当前会话的在线状态，结果只返回给这次请求。缺少在线读数时使用项目启动清单，只有启动清单进入项目缓存。两者都缺时返回 `MCP_QUERY_UNAVAILABLE`。
 
-- App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。
+- App Server 驱动经 `appServerRuntime` 报告已加载的实际进程。关闭已加载进程走驱动，服务重启后尚未重连时按存储的地址清理。强停只有已确认停止或进程已退出时才成功，地址仍被其他会话占用或查验不全时返回 `NATIVE_STOP_SHUTDOWN_UNCONFIRMED`。
 - Pi 的项目初次信任报告待操作，终端确认后恢复原队列。DeepSeek Harness 的可执行文件或版本检查失败显示 Agent 设置入口。模型对话的 HTTP 401/403 随失败回答保留提供商入口。
 
 - DSH 的斜杠技能来自原生 `runtime/skills`。首次读取 DSH 目录时也要初始化 profile。DSH 的用户技能在 `DSH_HOME/skills` 和共享 agents home 下，profile 子目录只放配置。

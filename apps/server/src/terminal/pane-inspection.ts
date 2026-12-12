@@ -1,21 +1,17 @@
-import { readFile, readlink, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import type { Session, TerminalGridDiagnostics, TerminalHostKind, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import { exec } from '../exec.js';
+import { details, mapProcesses, snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { Store } from '../store.js';
-import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
+import { stopInstances } from '../process/stop.js';
 import type { MuxHost } from './mux-host.js';
-import { parsePsCommandLine } from './ps-argv.js';
 import { SurfaceFrameCache } from './surface-frame.js';
 import { TmuxTerminalHost, type TerminalHost } from './terminal-host.js';
 import {
-  hostOf, isWarmupTerminal, LAUNCH_MARKER, LOOKUP_STEP_MS, MAX_PANE_PROCESSES, MIB,
+  hostOf, isWarmupTerminal, LAUNCH_MARKER, LOOKUP_STEP_MS, MAX_PANE_PROCESSES,
   PANE_HANGUP_GRACE_MS, terminalName, tmuxTargetMissing,
   type PaneProcess, type TerminalRuntime,
 } from './shared.js';
-
-// perf-rules: allow a one-off read of `ps`'s full command lines, not a resident buffer
-const PS_SNAPSHOT_MAX_BYTES = 32 * MIB;
 
 export interface PaneInspectorDeps {
   store: Store;
@@ -171,15 +167,21 @@ export class PaneInspector {
     catch { return []; }
     const records = new Map(this.deps.store.listTerminals().map(terminal => [terminalName(terminal.id), terminal]));
     const reaped: string[] = [];
+    let table: ProcessSnapshot | undefined;
     for (const line of output.split('\n')) {
       const [name, created, pane] = line.trim().split(' ');
       if (!name?.startsWith('cw-') || reaped.includes(name)) continue;
       const record = records.get(name), createdAt = Number(created) * 1000;
       if ((record && record.state !== 'exited') || !(createdAt > 0) || now - createdAt < minAgeMs) continue;
+      const pid = Number(pane);
+      table ??= await snapshot(Date.now() + timeoutMs);
+      const group = table?.complete && table.rows.get(pid)?.pgid === pid ? table.groups.get(pid) : undefined;
+      const state = await this.deps.runTmux(['list-panes', '-t', name, '-F', '#{pane_pid} #{pane_dead}'], timeoutMs).catch(() => undefined);
+      if (!state || state.trim().split(' ')[0] !== pane) continue;
+      const members = state.trim() === `${pid} 0` && table && group ? group.map(member => table!.rows.get(member)!) : [];
       try { await this.deps.runTmux(['kill-session', '-t', name], timeoutMs); }
       catch (error) { if (!tmuxTargetMissing(error)) continue; }
-      const pid = Number(pane);
-      if (Number.isSafeInteger(pid) && pid > 0) await stopProcessGroup(pid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
+      if (members.length) await stopInstances(members, { graceMs: PANE_HANGUP_GRACE_MS });
       reaped.push(name);
     }
     return reaped;
@@ -189,14 +191,14 @@ export class PaneInspector {
    * The private tmux server and each pane's own process (across both tmux and `riffet-mux`), for the
    * service monitor, reclaimer, and external CLI ownership attribution.
    */
-  async paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number }>; muxMissingIds?: string[] }> {
+  async paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; muxMissingIds?: string[] }> {
     const [tmuxOutput, muxSnapshot] = await Promise.all([
       this.deps.runTmux(['list-panes', '-a', '-F', '#{pid} #{session_name} #{pane_pid}'], timeoutMs).catch(() => undefined),
       this.deps.muxHost
         ? this.deps.muxHost.paneProcessSnapshot(timeoutMs).catch(() => ({ panes: [], missingIds: [] }))
         : Promise.resolve({ panes: [], missingIds: [] }),
     ]);
-    const panes: Array<{ terminalId: string; pid: number }> = [...muxSnapshot.panes];
+    const panes: Array<{ terminalId: string; pid: number; daemonPid?: number }> = [...muxSnapshot.panes];
     const seen = new Set(panes.map(pane => pane.terminalId));
     let serverPid: number | undefined;
     if (tmuxOutput) {
@@ -241,38 +243,26 @@ export class PaneInspector {
     if (!target || Date.now() >= deadline) return undefined;
     const { panePid, marker } = target;
 
-    const snapshot = await snapshotProcesses(deadline);
-    if (!snapshot || Date.now() >= deadline) return undefined;
-    const pids = collectDescendantPids(panePid, snapshot, MAX_PANE_PROCESSES);
-    if (!pids?.length) return undefined;
-
-    const argvs = process.platform === 'linux'
-      ? await Promise.all(pids.map(readLinuxArgv))
-      : pids.map(pid => parsePsCommandLine(snapshot.commands.get(pid) ?? ''));
-    if (Date.now() >= deadline) return undefined;
-
-    const selected: Array<{ pid: number; argv: string[] }> = [];
-    for (let index = 0; index < pids.length; index += 1) {
-      const argv = argvs[index];
-      if (!argv) return undefined;
-      if (select(argv, marker)) selected.push({ pid: pids[index]!, argv });
-    }
-    if (!selected.length) return Date.now() < deadline && linked() ? [] : undefined;
-
-    const cwds = await processWorkingDirectories(selected.map(item => item.pid), deadline);
-    if (!cwds || Date.now() >= deadline) return undefined;
-
-    const found: PaneProcess[] = [];
-    for (const { pid, argv } of selected) {
+    const table = await snapshot(deadline);
+    if (!table?.complete || Date.now() >= deadline) return undefined;
+    const pids = collectDescendantPids(panePid, table);
+    if (!pids) return undefined;
+    const rows = pids.map(pid => table.rows.get(pid)!);
+    const matches = await mapProcesses(rows, async (row): Promise<PaneProcess | null | undefined> => {
       if (Date.now() >= deadline) return undefined;
-      const processCwd = cwds.get(pid);
-      if (!processCwd) return undefined;
-      const canonicalProcessCwd = await realpath(processCwd).catch(() => undefined);
-      if (!canonicalProcessCwd) return undefined;
-      if (canonicalProcessCwd !== expectedCwd) continue;
-      found.push({ pid, argv, ...(pid === panePid ? { root: true } : {}) });
-    }
-    return Date.now() < deadline && linked() ? found : undefined;
+      const argv = (await details(row, ['argv']))?.argv;
+      if (!argv?.length || Date.now() >= deadline) return undefined;
+      if (!select(argv, marker)) return null;
+      const cwd = (await details(row, ['cwd']))?.cwd;
+      if (!cwd || Date.now() >= deadline) return undefined;
+      const canonical = await realpath(cwd).catch(() => undefined);
+      if (!canonical) return undefined;
+      if (canonical !== expectedCwd) return null;
+      return { pid: row.pid, start: row.start, argv, ...(row.pid === panePid ? { root: true } : {}) };
+    });
+    if (matches.includes(undefined) || Date.now() >= deadline || !linked()
+      || this.deps.store.getTerminal(terminalId).epoch !== terminal.epoch) return undefined;
+    return matches.filter((match): match is PaneProcess => Boolean(match));
   }
 
   /**
@@ -308,44 +298,16 @@ export class PaneInspector {
   }
 }
 
-interface ProcessSnapshot {
-  commands: Map<number, string>;
-  children: Map<number, number[]>;
-}
-
-/** Parses `ps -ww -eo pid=,ppid=,command=` into a process map and parent->children adjacency list. */
-export function parsePsSnapshot(output: string): ProcessSnapshot {
-  const commands = new Map<number, string>();
-  const children = new Map<number, number[]>();
-  for (const line of output.split(/\r?\n/)) {
-    const match = /^\s*(\d+)\s+(\d+)(?:\s+(.*))?$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    if (!Number.isSafeInteger(pid) || pid < 1 || !Number.isSafeInteger(ppid) || ppid < 0) continue;
-    commands.set(pid, match[3] ?? '');
-    if (ppid > 0 && pid !== ppid) {
-      let siblings = children.get(ppid);
-      if (!siblings) {
-        siblings = [];
-        children.set(ppid, siblings);
-      }
-      siblings.push(pid);
-    }
-  }
-  return { commands, children };
-}
-
 /**
  * BFS descendant walk starting from `rootPid` (included). Returns `undefined` if `rootPid` is
  * absent from the snapshot or the tree exceeds `maxProcesses` (never returns a partial tree).
  */
 export function collectDescendantPids(
   rootPid: number,
-  snapshot: ProcessSnapshot,
+  table: ProcessSnapshot,
   maxProcesses = MAX_PANE_PROCESSES,
 ): number[] | undefined {
-  if (!Number.isSafeInteger(rootPid) || rootPid < 1 || !snapshot.commands.has(rootPid)) return undefined;
+  if (!Number.isSafeInteger(rootPid) || rootPid < 1 || !table.rows.has(rootPid)) return undefined;
   const visited = new Set<number>();
   const queue = [rootPid];
   for (let index = 0; index < queue.length; index += 1) {
@@ -353,87 +315,9 @@ export function collectDescendantPids(
     if (!Number.isSafeInteger(pid) || pid < 1 || visited.has(pid)) continue;
     if (visited.size >= maxProcesses) return undefined;
     visited.add(pid);
-    for (const child of snapshot.children.get(pid) ?? []) {
+    for (const child of table.children.get(pid) ?? []) {
       if (Number.isSafeInteger(child) && child > 0 && !visited.has(child)) queue.push(child);
     }
   }
   return [...visited];
-}
-
-/** Parses `lsof -a -p <pids> -d cwd -Fpn` records (`p<pid>`, optional `f<fd>`, `n<path>`). */
-export function parseLsofCwdOutput(output: string): Map<number, string> {
-  const cwds = new Map<number, string>();
-  let currentPid: number | undefined;
-  let currentFd: string | undefined;
-  for (const line of output.split(/\r?\n/)) {
-    if (!line) continue;
-    const field = line[0];
-    const value = line.slice(1);
-    if (field === 'p') {
-      const pid = Number(value);
-      currentPid = Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
-      currentFd = undefined;
-    } else if (field === 'f') {
-      currentFd = value;
-    } else if (field === 'n') {
-      if (currentPid !== undefined && value && (!currentFd || currentFd === 'cwd') && !cwds.has(currentPid)) {
-        cwds.set(currentPid, value);
-      }
-    }
-  }
-  return cwds;
-}
-
-async function snapshotProcesses(deadline: number): Promise<ProcessSnapshot | undefined> {
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return undefined;
-  try {
-    const { stdout } = await exec('ps', ['-ww', '-eo', 'pid=,ppid=,command='], {
-      timeout: remaining,
-      maxBuffer: PS_SNAPSHOT_MAX_BYTES,
-    });
-    return parsePsSnapshot(stdout);
-  } catch {
-    return undefined;
-  }
-}
-
-/** argv is read directly on Linux so whitespace and quoting are never ambiguous. */
-async function readLinuxArgv(pid: number): Promise<string[] | undefined> {
-  if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
-  try {
-    const bytes = await readFile(`/proc/${pid}/cmdline`);
-    const argv = bytes.toString('utf8').split('\0').filter(Boolean);
-    return argv.length ? argv : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function processWorkingDirectories(pids: readonly number[], deadline: number): Promise<Map<number, string> | undefined> {
-  if (!pids.length) return new Map();
-  if (Date.now() >= deadline) return undefined;
-  if (process.platform === 'linux') {
-    const cwds = new Map<number, string>();
-    const resolved = await Promise.all(pids.map(async pid => {
-      try { return [pid, await readlink(`/proc/${pid}/cwd`)] as const; }
-      catch { return undefined; }
-    }));
-    for (const entry of resolved) {
-      if (!entry) return undefined;
-      cwds.set(entry[0], entry[1]);
-    }
-    return cwds;
-  }
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return undefined;
-  try {
-    const { stdout } = await exec('lsof', ['-a', '-p', pids.join(','), '-d', 'cwd', '-Fpn'], {
-      timeout: remaining,
-      maxBuffer: MIB,
-    });
-    return parseLsofCwdOutput(stdout);
-  } catch {
-    return undefined;
-  }
 }

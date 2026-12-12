@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
+mod pty_stdio;
+
 static CLI_SIGWINCH_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
 static CLI_TERM_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
 
@@ -86,14 +88,18 @@ impl CliSignalPipe {
         self.rd
     }
 
-    fn drain(&self) {
+    fn drain(&self) -> bool {
+        let mut terminate = false;
         let mut buf = [0u8; 64];
         loop {
             let n =
                 unsafe { libc::read(self.rd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if n <= 0 {
-                break;
+                return terminate;
             }
+            terminate |= buf[..n as usize].iter().any(|&s| {
+                matches!(s as i32, libc::SIGTERM | libc::SIGINT | libc::SIGHUP)
+            });
         }
     }
 }
@@ -161,6 +167,13 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> i32 {
             println!("riffet-mux {} (libghostty-vt {})", MUX_VERSION, VT_VERSION);
             0
         }
+        "pty-stdio" => match pty_stdio::run(&args[2..]) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("riffet-mux pty-stdio: {error}");
+                1
+            }
+        },
         "serve" => cmd_serve(&args[2..]),
         "list" => cmd_list(&args[2..]),
         "capture" => cmd_capture(&args[2..]),
@@ -186,6 +199,7 @@ fn print_usage() {
         "Usage:\n\
          \x20 riffet-mux version\n\
          \x20 riffet-mux serve --socket <sockPath> --state-dir <stateDir> --terminal-id <id> [--dead-retention-ms 300000] [--uncreated-ttl-ms 30000] [--no-detach]\n\
+         \x20 riffet-mux pty-stdio <shell> <cols> <rows>  (fd 3: cols, rows as u16le)\n\
          \x20 riffet-mux list --socket-dir <dir>\n\
          \x20 riffet-mux capture --socket <sockPath> [--scrollback N] [--styled]\n\
          \x20 riffet-mux attach --socket <sockPath> [--write] [--follow-size] [--stream-mode raw|sync_paced] [--scrollback N]\n\

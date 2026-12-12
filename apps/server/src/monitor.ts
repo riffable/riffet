@@ -1,9 +1,8 @@
 import { cpus, freemem, hostname, loadavg, totalmem, uptime } from 'node:os';
-import { basename } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError } from './errors.js';
-import { runProcess } from './git/exec.js';
+import { canTerminateInstance, details, mapProcesses, ProcessControls, snapshot, type ProcessRow } from './process/index.js';
 import { appServerCredentialDirs, listWorkbenchAppServers } from './backends/shared/app-server-daemons.js';
 import { appServerOwner } from './backends/shared/codex-app-server.js';
 import { loopHealth } from './loop-health.js';
@@ -38,7 +37,7 @@ class LatencyRing {
 }
 
 interface RouteTally { method: string; route: string; count: number; errors: number; totalMs: number; latencies: LatencyRing }
-interface PsRow { pid: number; ppid: number; cpu: number; rssKiB: number; elapsedSec: number; command: string }
+interface OwnedProcess { row: ProcessRow; info: ServiceProcess }
 
 export interface ServiceMonitorDeps {
   store: Store; terminal: TerminalService; streams: Set<ServerResponse>;
@@ -52,9 +51,12 @@ export interface ServiceMonitorDeps {
 
 /**
  * The running service's own load for the settings page: request accounting fed by app hooks, a
- * 30-minute ring of 10-second samples, and the process tree it owns, read from `ps` per request.
+ * 30-minute ring of 10-second samples, and the process tree it owns, read on demand.
  */
 export class ServiceMonitor {
+  private readonly controls = new ProcessControls();
+  // Only the last visible list, replaced on refresh and cleared on shutdown.
+  private processCpu = new Map<number, Pick<ProcessRow, 'start' | 'cpuSeconds' | 'elapsedSec'>>();
   private readonly startedAt = Date.now() - process.uptime() * 1000;
   private total = 0;
   private totalMs = 0;
@@ -103,7 +105,7 @@ export class ServiceMonitor {
     this.timer.unref();
   }
 
-  stop(): void { clearInterval(this.timer); this.timer = undefined; }
+  stop(): void { this.processCpu.clear(); this.controls.close(); clearInterval(this.timer); this.timer = undefined; }
 
   private sample(): void {
     const at = performance.now(), used = process.cpuUsage(this.cpu);
@@ -152,7 +154,7 @@ export class ServiceMonitor {
       // "Running" as the web title counts it: a turn in flight, including its start and cancellation.
       sessions: { total: Object.values(counts.sessions).reduce((sum, n) => sum + n, 0), running: sessions('starting', 'running', 'cancelling'), waiting: sessions('waiting') },
       series: [...this.series],
-      processes: (await this.processes()).slice(0, PROCESSES_SHOWN),
+      processes: await this.processes(),
       ...(agentProcesses ? { agentProcesses } : {}),
       ...(caches?.length ? { caches } : {}),
       clients: this.clients.list(now),
@@ -160,62 +162,67 @@ export class ServiceMonitor {
   }
 
   /** Re-reads the tree at call time: a pid from the client is only a request, never a permission. */
-  async terminate(raw: string): Promise<void> {
+  async terminate(raw: string, instance?: string): Promise<void> {
     const pid = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isSafeInteger(pid) || pid < 1) throw new AppError('INVALID_PID', 'Process id must be a positive integer');
-    const target = (await this.processes()).find(item => item.pid === pid);
+    const owned = await this.ownedProcesses(true);
+    if (!owned) throw new AppError('PROCESS_UNVERIFIED', 'Could not verify the process tree', 409);
+    const target = owned.get(pid);
     if (!target) throw new AppError('PROCESS_NOT_FOUND', 'This process is not one the service started', 404);
-    if (!target.canTerminate) throw new AppError('PROCESS_PROTECTED', 'The service and its tmux server cannot be stopped from here', 403);
-    try { process.kill(pid, 'SIGTERM'); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') throw new AppError('PROCESS_NOT_FOUND', 'The process has already exited', 404);
-      throw error;
+    if (!target.info.canTerminate) throw new AppError('PROCESS_PROTECTED', 'This process cannot be stopped from here', 403);
+    if (!instance || !await this.controls.terminate(target.row, instance)) {
+      throw new AppError('PROCESS_CHANGED', 'Refresh the process list before stopping this process', 409);
     }
   }
 
-  /**
-   * The server, the private tmux server, the app-server daemons conversations own (detached, so
-   * outside both trees) and everything under any of them; empty when `ps` cannot be read.
-   */
   private async processes(): Promise<ServiceProcess[]> {
-    // tmux first: a client still running would show up in the listing as a child of the server.
-    const [tmux, daemons] = await Promise.all([this.deps.terminal.paneProcesses(), listWorkbenchAppServers(appServerCredentialDirs()).catch(() => [])]);
-    const env = { ...process.env, LC_ALL: 'C' };
-    const [table, names] = await Promise.all([
-      runProcess('ps', ['-A', '-ww', '-o', 'pid=,ppid=,pcpu=,rss=,etime=,args='], { cwd: process.cwd(), timeoutMs: 3000, env }),
-      // `comm` may contain spaces, so it is read on its own where it can be the last column.
-      runProcess('ps', ['-A', '-ww', '-o', 'pid=,comm='], { cwd: process.cwd(), timeoutMs: 3000, env }),
-    ]);
-    if (table.code !== 0 || table.timedOut) return [];
-    const rows = new Map<number, PsRow>(), children = new Map<number, number[]>(), comm = new Map<number, string>();
-    for (const line of table.stdout.split('\n')) {
-      const match = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s?(.*)$/.exec(line);
-      if (!match) continue;
-      const row = { pid: Number(match[1]), ppid: Number(match[2]), cpu: Number(match[3]), rssKiB: Number(match[4]), elapsedSec: elapsedSeconds(match[5]!), command: match[6]! };
-      rows.set(row.pid, row);
-      children.set(row.ppid, [...(children.get(row.ppid) ?? []), row.pid]);
+    const owned = await this.ownedProcesses();
+    if (!owned) return [];
+    for (const { row, info } of owned.values()) {
+      const previous = this.processCpu.get(row.pid);
+      if (previous?.start !== row.start || previous.elapsedSec >= row.elapsedSec || previous.cpuSeconds > row.cpuSeconds) continue;
+      info.cpuPercent = round(100 * (row.cpuSeconds - previous.cpuSeconds) / (row.elapsedSec - previous.elapsedSec));
     }
-    if (names.code === 0) for (const line of names.stdout.split('\n')) {
-      const match = /^\s*(\d+)\s(.*)$/.exec(line);
-      if (match) comm.set(Number(match[1]), basename(match[2]!.trim()));
-    }
+    const rank = { server: 0, tmux: 1, agent: 2, child: 3 };
+    const visible = [...owned.values()].sort(({ info: a }, { info: b }) => rank[a.kind] - rank[b.kind] || b.cpuPercent - a.cpuPercent)
+      .slice(0, PROCESSES_SHOWN);
+    this.processCpu = new Map(visible.map(({ row }) => [row.pid, row]));
+    return mapProcesses(visible, async ({ row, info }) => {
+      const argv = (await details(row, ['argv']))?.argv;
+      const instance = info.canTerminate ? await this.controls.pin(row) : undefined;
+      return { ...info, command: maskCommand(argv?.join(' ') || row.name), canTerminate: Boolean(instance), ...(instance ? { instance } : {}) };
+    });
+  }
+
+  /** Use a single sample for daemon discovery, the terminal subtree and the service's children. */
+  private async ownedProcesses(requireComplete = false): Promise<Map<number, OwnedProcess> | undefined> {
+    const tmux = await this.deps.terminal.paneProcesses();
+    const table = await snapshot();
+    if (!table || (requireComplete && !table.complete)) return undefined;
+    const { rows, children } = table;
+    const daemons = await listWorkbenchAppServers(appServerCredentialDirs(), table).catch(() => []);
     const panes = new Map(tmux.panes.map(pane => [pane.pid, pane.terminalId]));
-    const owner = new Map<number, string>();
-    const result: ServiceProcess[] = [];
-    const visit = (root: number, rootKind: 'server' | 'tmux' | 'child', session?: Pick<ServiceProcess, 'sessionId' | 'sessionTitle' | 'backendId'>) => {
+    const owned = new Map<number, OwnedProcess>();
+    const muxParents = new Set<number>();
+    for (const { pid, daemonPid } of tmux.panes) {
+      if (daemonPid && rows.get(pid)?.ppid === daemonPid) muxParents.add(daemonPid);
+    }
+    const visit = (root: number, rootKind: ServiceProcess['kind'], session?: Pick<ServiceProcess, 'sessionId' | 'sessionTitle' | 'backendId'>) => {
       const pending: Array<[number, string | undefined]> = [[root, undefined]];
       while (pending.length) {
         const [pid, inheritedTerminal] = pending.pop()!;
         const row = rows.get(pid);
-        if (!row || owner.has(pid)) continue;
-        const name = comm.get(pid) ?? basename(row.command.split(' ')[0] ?? '');
-        // The listing's own `ps` processes.
-        if (row.ppid === process.pid && name === 'ps') continue;
+        if (!row || owned.has(pid)) continue;
         const terminalId = panes.get(pid) ?? inheritedTerminal;
-        const kind: ServiceProcess['kind'] = pid === root ? rootKind : pid === tmux.serverPid ? 'tmux' : pid === process.pid ? 'server' : panes.has(pid) ? 'agent' : 'child';
-        owner.set(pid, kind);
-        result.push({ pid, ppid: row.ppid, kind, name, command: maskCommand(row.command), cpuPercent: row.cpu, rssBytes: row.rssKiB * 1024, elapsedSec: row.elapsedSec,
-          ...(terminalId ? this.terminalOf(terminalId) : session ?? {}), canTerminate: kind !== 'server' && kind !== 'tmux' });
+        const kind = pid === process.pid ? 'server' : pid === tmux.serverPid ? 'tmux' : panes.has(pid) ? 'agent' : pid === root ? rootKind : 'child';
+        const canTerminate = canTerminateInstance && table.complete && pid > 1 && kind !== 'server' && kind !== 'tmux' && !muxParents.has(pid) && !row.name.startsWith('riffet-task');
+        const info: ServiceProcess = {
+          pid, ppid: row.ppid, kind, name: row.name, command: row.name, canTerminate,
+          cpuPercent: row.elapsedSec > 0 ? round(row.cpuSeconds / row.elapsedSec * 100) : 0,
+          rssBytes: row.rssBytes, elapsedSec: Math.floor(row.elapsedSec),
+          ...(terminalId ? this.terminalOf(terminalId) : session ?? {}),
+        };
+        owned.set(pid, { row, info });
         for (const child of children.get(pid) ?? []) pending.push([child, terminalId]);
       }
     };
@@ -231,13 +238,16 @@ export class ServiceMonitor {
       for (const daemon of daemons) {
         const session = daemon.address ? owners.get(daemon.address) : undefined;
         // The group leader (a wrapper) may have exited while the native child still serves.
-        if (session || (ownTag && daemon.owner === ownTag)) visit(rows.has(daemon.pgid) ? daemon.pgid : daemon.pid, 'child', session);
+        if (session || (ownTag && daemon.owner === ownTag)) visit(rows.get(daemon.pgid)?.pgid === daemon.pgid ? daemon.pgid : daemon.pid, 'child', session);
       }
     }
     visit(process.pid, 'server');
     if (tmux.serverPid) visit(tmux.serverPid, 'tmux');
-    const rank = { server: 0, tmux: 1, agent: 2, child: 3 };
-    return result.sort((a, b) => rank[a.kind] - rank[b.kind] || b.cpuPercent - a.cpuPercent);
+    // A Mux daemon can outlive the server that started it.
+    for (const { pid, daemonPid } of tmux.panes) {
+      if (daemonPid && muxParents.has(daemonPid) && rows.get(pid)?.ppid === daemonPid) visit(pid, 'agent');
+    }
+    return owned;
   }
 
   private terminalOf(terminalId: string): Pick<ServiceProcess, 'terminalId' | 'sessionId' | 'sessionTitle' | 'backendId'> {
@@ -253,12 +263,6 @@ export class ServiceMonitor {
 /** SSE streams and websockets live as long as the page that opened them; they are counted as connections instead. */
 function longLived(request: FastifyRequest): boolean {
   return (request as FastifyRequest & { ws?: boolean }).ws === true || /\/(stream|ws)$/.test(request.routeOptions.url ?? '');
-}
-
-/** `ps` elapsed time: `[[dd-]hh:]mm:ss`. */
-function elapsedSeconds(text: string): number {
-  const [days, clock] = text.includes('-') ? text.split('-') as [string, string] : ['0', text];
-  return clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + Number(days) * 86_400 || 0;
 }
 
 const SECRET_NAME = 'key|token|secret|passw(?:or)?d|auth|credential|cookie';

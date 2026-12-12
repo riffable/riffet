@@ -66,7 +66,10 @@ export function liveTerminalOf(store: Store, session: Session): TerminalInfo | u
 export async function assertNotHeldElsewhere(deps: DispatchDeps, session: Session, driver: NativeBackendDriver, profile: NativeBackendProfileConfig): Promise<void> {
   if (!session.nativeSessionId || !driver.external?.holder) return;
   if (liveTerminalOf(deps.store, session)) return;
-  const holder = await driver.external.holder(deps.host, profile, session.nativeSessionId).catch(() => undefined);
+  const holder = await driver.external.holder(deps.host, profile, session.nativeSessionId).catch(error => {
+    if (error instanceof AppError && error.code === 'PROCESS_UNVERIFIED') throw new AppError('CLI_BUSY', error.message, 409);
+    return undefined;
+  });
   if (holder) {
     throw new AppError('NATIVE_SESSION_HELD_EXTERNALLY', 'This conversation is open in a terminal outside Riffet; exit it there first', 409, { pid: holder.pid, ...(holder.status ? { status: holder.status } : {}) });
   }

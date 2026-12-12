@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeStatus, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { NATIVE_STARTUP_SLOW_NOTICE, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import * as daemons from './shared/app-server-daemons.js';
 import { NativeBackendService, deriveSessionState } from './service.js';
 import type { NativeBackendDriver, NativeBackendTraits, NativeControlMessage } from './types.js';
 import { CodexBackendAdapter } from './codex/index.js';
@@ -53,7 +54,7 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
   } as unknown as NativeBackendDriver;
   const service = new NativeBackendService({
     store: {
-      getSession: () => session, getProject: () => ({ id: 'project', cwd: '/workspace' }),
+      getSession: () => session, listSessions: () => [session], getProject: () => ({ id: 'project', cwd: '/workspace' }),
       updateSession: (_id: string, patch: Partial<Session>) => (session = { ...session, ...patch }),
       appendEvent: () => undefined,
       listTerminals: () => [],
@@ -67,7 +68,7 @@ function harness(backendId: 'cursor' | 'codex' | 'traex' | 'dsh' = 'codex') {
     workspace: {} as never,
     terminal: {} as never,
     runtime: { withSession: (_id: string, operation: () => unknown) => operation() } as never,
-    registry: { require: () => driver, list: () => [driver] } as never,
+    registry: { require: () => driver, get: () => driver, list: () => [driver] } as never,
     watchIdleMs: IDLE_MS,
   });
   services.push(service);
@@ -88,6 +89,16 @@ function listen(service: NativeBackendService) {
 }
 
 describe('NativeBackendService provider watch lifecycle', () => {
+  it('does not confirm a forced stop after restart until the stored endpoint is verified gone', async () => {
+    const { service, patch } = harness();
+    patch({ nativeRuntime: { address: 'unix:///tmp/test-app-server', fingerprint: 'test' } });
+    const stop = vi.spyOn(daemons, 'stopWorkbenchAppServerAt').mockResolvedValueOnce(undefined).mockResolvedValueOnce(false);
+    try {
+      await expect(service.terminateRuntime(service.host.getSession('session'))).rejects.toMatchObject({ code: 'NATIVE_STOP_SHUTDOWN_UNCONFIRMED' });
+      await expect(service.terminateRuntime(service.host.getSession('session'))).resolves.toBeUndefined();
+    } finally { stop.mockRestore(); }
+  });
+
   it('checks the actor target again before a session-scoped stop writes', async () => {
     const { service, driver } = harness('dsh');
     driver.interrupt = vi.fn(async (_host, _session, _profile, options) => { options?.beforeWrite?.(); });

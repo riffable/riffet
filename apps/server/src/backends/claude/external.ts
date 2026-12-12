@@ -1,14 +1,10 @@
-import { execFile } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-import { TERMINAL_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { snapshot } from '../../process/index.js';
 import type { ExternalSessionEntry, ExternalHolder, ExternalSessionScan } from '../types.js';
-import { processAlive, processStarts, sameStart } from '../shared/process-identity.js';
+import { formatStart, processAlive, processStarts, sameStart } from '../shared/process-identity.js';
 import { captureTranscriptFile, transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { stripPastedContent, stripPastedSpans } from './rows.js';
-
-const execFileAsync = promisify(execFile);
 
 export type ClaudePaneProcessProvider = () => Promise<{ panes: Array<{ terminalId: string; pid: number }> }>;
 
@@ -184,53 +180,6 @@ export async function scanClaudeSessions(
   return found.slice(0, Math.max(0, options.limit));
 }
 
-/**
- * Atomically reads the live process table once (`pid`, `ppid`, UTC `lstart`) so descendant
- * attribution and `procStart` verification observe the exact same process-table snapshot
- * without contending across two `ps` forks.
- */
-async function readProcessTreeAndStarts(
-  rootPids: readonly number[],
-): Promise<{ ownedPids: Set<number>; starts: Map<number, string> | undefined }> {
-  const ownedPids = new Set<number>(rootPids.filter(pid => Number.isSafeInteger(pid) && pid > 0));
-  if (!ownedPids.size) return { ownedPids, starts: undefined };
-  let stdout = '';
-  try {
-    ({ stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,lstart='], {
-      timeout: 5_000,
-      encoding: 'utf8',
-      maxBuffer: TERMINAL_BUDGET.snapshotInflateMaxBytes,
-      env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' },
-    }));
-  } catch {
-    return { ownedPids, starts: undefined };
-  }
-  const children = new Map<number, number[]>();
-  const starts = new Map<number, string>();
-  for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    if (pid <= 0) continue;
-    starts.set(pid, match[3]!.replace(/\s+/g, ' '));
-    if (pid <= 1 || ppid < 1) continue;
-    let list = children.get(ppid);
-    if (!list) { list = []; children.set(ppid, list); }
-    list.push(pid);
-  }
-  const queue = [...ownedPids];
-  for (let i = 0; i < queue.length; i += 1) {
-    for (const child of children.get(queue[i]!) ?? []) {
-      if (!ownedPids.has(child)) {
-        ownedPids.add(child);
-        queue.push(child);
-      }
-    }
-  }
-  return { ownedPids, starts };
-}
-
 async function readHolders(configDir: string, options?: ClaudeHolderOptions): Promise<Map<string, ExternalHolder>> {
   const holders = new Map<string, ExternalHolder>();
   const directory = join(configDir, 'sessions');
@@ -259,23 +208,27 @@ async function readHolders(configDir: string, options?: ClaudeHolderOptions): Pr
   });
 
   // A file left by a CLI that crashed names a pid a later process may have taken; its start time tells them apart.
-  let starts: Map<number, string> | undefined;
-  let ownedPids = new Set<number>();
-  if (needsTreeLookup) {
-    ({ ownedPids, starts } = await readProcessTreeAndStarts(paneRoots));
-  } else {
-    starts = await processStarts(rows.map(row => row.pid));
+  const table = needsTreeLookup ? await snapshot() : undefined;
+  const ownedPids = new Set<number>();
+  if (table?.complete) {
+    for (const root of paneRoots) if (table.rows.has(root)) ownedPids.add(root);
+    for (const pid of ownedPids) {
+      for (const child of table.children.get(pid) ?? []) ownedPids.add(child);
+    }
   }
+  const starts = table ? undefined : await processStarts(rows.map(row => row.pid));
 
   for (const { pid, sessionId, record } of rows) {
     const recorded = text(record.procStart);
-    // Without `ps` the file is believed: a live holder missed would let a second writer launch.
-    if (starts && recorded && DATE_START.test(recorded) && !sameStart(starts.get(pid), recorded)) continue;
+    // Only a confirmed mismatch can invalidate a live holder's claim to single-writer ownership.
+    const current = table?.rows.get(pid);
+    const start = current ? formatStart(current.startSec) : starts?.get(pid);
+    if (start && recorded && DATE_START.test(recorded) && !sameStart(start, recorded)) continue;
     const status = record.status === 'idle' || record.status === 'busy' ? record.status : undefined;
     const tmux = text(record.tmux);
     // Owned by this service if the PID belongs to any managed terminal process tree (mux or tmux)
     // verified against `procStart`, or matches a legacy `cw-` tmux session name.
-    const ownedByTree = ownedPids.has(pid) && (!starts || starts.has(pid));
+    const ownedByTree = ownedPids.has(pid);
     const ownedByLegacyTmux = Boolean(tmux && RIFFET_TMUX_SESSION.test(tmux));
     const holder: ExternalHolder = {
       pid,

@@ -887,6 +887,8 @@ export interface TaskPlan {
   env?: Record<string, string>;
   /** A task of the same project with the same lock may not start while one runs; none means the task never waits on another. */
   lock?: string;
+  /** Defaults to the main command. `tree` requires an exclusive task scope and waits for all its processes to exit. */
+  completion?: 'command' | 'tree';
   /** Project-relative globs (`*`, `?`, `**`) of files to register as artifacts after a successful run. */
   artifacts?: string[];
 }

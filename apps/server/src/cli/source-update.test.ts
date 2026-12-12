@@ -109,12 +109,12 @@ describe('source installation update effects', () => {
     expect(fixture.events).toEqual([]);
   });
 
-  it('refuses a same-clone server even when it belongs to another state directory', async () => {
+  it.each(['absolute', 'relative'])('refuses a same-clone server using a path (%s) from another state directory', async mode => {
     const fixture = await installation();
     await mkdir(join(fixture.root, 'dist'));
     const entry = join(fixture.root, 'dist/cli.js');
     await writeFile(entry, 'setInterval(() => {}, 1000);');
-    const child = spawn(process.execPath, [entry, 'serve', '--state-dir', join(fixture.root, '.riffet/other-state')], { stdio: 'ignore' });
+    const child = spawn(process.execPath, [mode === 'absolute' ? entry : 'dist/cli.js', 'serve', '--state-dir', join(fixture.root, '.riffet/other-state')], { cwd: fixture.root, stdio: 'ignore' });
     await once(child, 'spawn');
     try {
       await expect(runSourceUpdate(fixture)).rejects.toThrow('another state directory');

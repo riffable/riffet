@@ -99,8 +99,8 @@ suspend fun RiffetApi.reportClientMetrics(body: ClientMetricsReport) {
 
 /** Stops a process in the service's tree; the server refuses the server itself and outsiders. */
 @Throws(Exception::class)
-suspend fun RiffetApi.terminateServiceProcess(pid: Int) {
-    post("/api/system/processes/$pid/terminate").discard()
+suspend fun RiffetApi.terminateServiceProcess(pid: Int, instance: String) {
+    post("/api/system/processes/$pid/terminate", buildJsonObject { put("instance", instance) }).discard()
 }
 
 /** `POST /api/cursor/command`: runs an allow-listed CLI operation and returns its output. */

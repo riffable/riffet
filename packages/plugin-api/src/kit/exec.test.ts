@@ -1,5 +1,18 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
+import { signalOwnedGroup } from './child-process.js';
 import { runProcess } from './exec.js';
+
+it.skipIf(process.platform === 'win32')('never signals the old group after its launcher has been reaped', async () => {
+  const child = spawn(process.execPath, ['-e', ''], { detached: true, stdio: 'ignore' });
+  await once(child, 'exit');
+  const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+  try {
+    expect(signalOwnedGroup(child, 'SIGKILL')).toBe(false);
+    expect(kill).not.toHaveBeenCalled();
+  } finally { kill.mockRestore(); }
+});
 
 it.skipIf(process.platform === 'win32')('reaps a helper that outlives its launcher on cancellation', async () => {
   const controller = new AbortController();

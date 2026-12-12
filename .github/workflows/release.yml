@@ -89,9 +89,11 @@ jobs:
         env:
           RIFFET_PUBLIC_BUILD: '1'
           RIFFET_MUX_BUILD: 'skip'
+          RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
       - run: pnpm pack:npm
         env:
           RIFFET_REQUIRE_MUX_BINS: '1'
+          RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
       - name: Build distributable plugin SDK archives
         run: pnpm build:plugin-sdk --out build/plugin-sdk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -210,6 +212,7 @@ jobs:
           RIFFET_PUBLIC_BUILD: '1'
           RIFFET_BUNDLE_MUX: '1'
           RIFFET_MUX_BUILD: 'skip'
+          RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
           RIFFET_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
           RIFFET_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           RIFFET_NOTARY_KEY: ${{ runner.temp }}/notary.p8

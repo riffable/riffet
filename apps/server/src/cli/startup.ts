@@ -1,11 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { stateDirectoryOwner } from '../compat.js';
 import { STARTUP_PHASES, startupPhaseOf, type StartupPhase } from '../server-log.js';
 import { COMPACTION_WAIT_MS, compactionRunning } from '../storage/compaction.js';
-import { active, pidExists, type DaemonRecord } from './context.js';
+import { active, cliProcess, pidExists, type DaemonRecord } from './context.js';
 import { CliError, err, tilde, type Spinner } from './ui.js';
 
 /*
@@ -18,12 +17,11 @@ import { CliError, err, tilde, type Spinner } from './ui.js';
 /** Holds server.lock and runs `serve`, but has not written daemon.json yet. Callers check `active` first. */
 export interface StartingServer { pid: number; since: number }
 
-export function startingServer(dir: string): StartingServer | undefined {
+export async function startingServer(dir: string): Promise<StartingServer | undefined> {
   const pid = stateDirectoryOwner(dir);
   if (!pid) return undefined;
   // Offline plugin and storage commands take the same lock; only `serve` becomes a server.
-  const ps = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-  if (ps.status !== 0 || !/\sserve(?:\s|$)/.test(ps.stdout)) return undefined;
+  if (!await cliProcess(pid, 'serve')) return undefined;
   const since = statSync(join(dir, 'server.lock'), { throwIfNoEntry: false })?.mtimeMs ?? Date.now();
   return { pid, since };
 }
@@ -119,7 +117,7 @@ export async function waitForStartup(initial: StartupWatch, progress: Spinner): 
     const code = watch.exitCode?.();
     const exited = code !== undefined ? code !== null : !pidExists(watch.pid);
     // Two launches can race before either holds the lock; the one that lost exits, and the winner is the server.
-    const winner = exited ? startingServer(watch.dir) : undefined;
+    const winner = exited ? await startingServer(watch.dir) : undefined;
     if (winner && winner.pid !== watch.pid) {
       watch = { dir: watch.dir, pid: winner.pid, since: watch.since, offset: watch.offset };
       progressAt = Date.now();

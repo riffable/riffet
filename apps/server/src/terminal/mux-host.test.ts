@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import {
@@ -60,6 +63,29 @@ describe('riffet-mux binary framing & native CellGrid contract', () => {
 
   it('rejects Unix socket paths exceeding 100 bytes', () => {
     expect(() => muxSocketPath('/' + 'a'.repeat(80), '00000000-0000-4000-8000-000000000001')).toThrow(/100 bytes/);
+  });
+
+  it('leaves the host reachable after kill or acknowledgement timeouts and never acknowledges an ambiguous legacy exit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mux-'));
+    const requestJson = vi.fn()
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ paneDead: true, signal: 9 })
+      .mockResolvedValueOnce({ paneDead: true, signal: 9, exitConfirmed: true })
+      .mockRejectedValueOnce(new Error('ack timeout'));
+    const runtime = new Map([['a', { mux: { requestJson } } as unknown as TerminalRuntime]]);
+    const host = new MuxHost({ stateDir: dir, socketDirectory: dir, runtime, getTerminalIds: () => new Map() });
+    try {
+      const socket = host.socketPath('a');
+      writeFileSync(socket, '');
+      writeFileSync(socket + '.lock', '');
+      await expect(host.kill('a')).rejects.toThrow('timeout');
+      await expect(host.kill('a')).rejects.toMatchObject({ code: 'MUX_EXIT_UNCONFIRMED' });
+      await host.kill('a');
+      expect(requestJson.mock.calls.map(call => call[0])).toEqual(['kill', 'kill', 'kill', 'ack_destroy']);
+      expect(existsSync(socket) && existsSync(socket + '.lock')).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('constructs a read-only CellGrid directly from native riffet-mux rowsData (UTF-16 columns & 7-tuple runs)', () => {

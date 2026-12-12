@@ -53,7 +53,7 @@ Codex 与 TRAE CLI（同一套 App Server 协议，`flavors.ts`）的驱动：�
 
 - Codex 和 TRAE 的 Riffet MCP 配置共用秒级 `tool_timeout_sec`，与后端上报的超时取同一预算。会话的 MCP 查询只在该会话当前在线的 App Server 上请求 `mcpServerStatus/list`，带上原生线程 ID，返回前复核线程、连接和启动配置。切换中或离线时由目录层返回启动清单。
 - Codex 和 TRAE 的子任务活动按后端、子线程和该次回合生成停止目标。父回合结束后仍在原生终端列表中的命令可以单独停止，即使 CLI 尚未发送命令完成通知。
-- App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。
+- App Server 进程组退出后，关闭仍连到该端点的会话 TUI，按原回合 ID 结算中断。仅 socket 断开时保留原回合，等待重连。恢复会话前探测外部 CLI 持有者，进程快照或候选命令行读不全时，`external-sessions.ts#CodexExternalSessions.holder` 报 `PROCESS_UNVERIFIED`，派发按 `CLI_BUSY` 稍后重试。
 - TRAE 的模型与技能目录、管理操作和独立侧边聊天复用鉴权回环 WebSocket。旧版没有该监听能力，或回环监听无法验证时，使用 Unix socket。侧边聊天借用主会话的连接时只断开自己的订阅。
 
 - App Server 等待审批时，状态继续发布同一回合的原生 `activeTurn.turnId`，供停止请求使用。审批期间的引导仍由 `dispatch.ts#foregroundTarget` 拒绝。

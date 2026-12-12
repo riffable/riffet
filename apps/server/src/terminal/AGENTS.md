@@ -15,6 +15,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - `terminal-lock.ts#TerminalLock`：单终端并发锁与画面写代次管理器，收拢 `interaction` / `external` 互斥锁、等待队列及 `surfaceMutations` 计数，变更完成时自动推进 `surfaceGeneration`。
 - `mux-bin.ts#muxExecutable` / `preferredTerminalHost` / `probeTerminalHostSummary`：`riffet-mux` 二进制解析（经 `apps/server/src/exec.ts` worker 探测版本、源码仓过期检测）、默认宿主选择与启动/诊断摘要。
 - `mux-client.ts#MuxSessionClient` / `mux-host.ts#MuxHost`：每终端单连接二进制帧 RPC 客户端、原生零二次解析 `MuxCellGrid` 与宿主操作实现。
+- `mux-surface.ts` 解析宿主的屏幕数据，`stream-output.ts` 处理终端输出、订阅者通知和发送积压。
 - `query-stripper.ts#QueryStripper`：仅对未升至 `protocol=5` 的旧客户端在 `stream.ts` 出口剥离白名单终端查询序列，防止与宿主 `OPT_WRITE_PTY` 形成双重应答。
 - `key-names.ts#parseTerminalKey`：强类型终端键名枚举（覆盖 `Enter`/`BTab`/`S-Tab`/`C-*`/`M-*` 等），同时兼容外部 `string[]` 接口。
 - `control.ts#ControlClient`：存量 tmux 会话的 `tmux -C` 连接，命令回复与 `%output` 严格有序。
@@ -36,11 +37,13 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 所有外部命令走 `apps/server/src/exec.ts` 的 worker，不在主线程 `execFile`；主线程 spawn 曾造成 0.8 至 3.5 s 的事件循环阻塞，使投递证据「迟到」变成「没看到」。
 - 终端的 CLI 启动失败时，在销毁保留的 pane 前读它最后的行，用驱动的 `TerminalBehaviour` 判断，pane 已显示就绪的不算失败启动（`stream.ts#finishExit`）。
 - `mux` 路径的 `subscribe` 必须使用 `mux-client.ts` 的同步线序回调 `onWireResolve`：在 `RES_BYTES(seq = N)` 帧边界处先排空 `<= N` 输出再发送快照解除 `seeding`，不能等异步 `Promise.then` 否则紧随其后的 `EVT_OUTPUT(seq = N + 1)` 会在 `seeding` 仍为 `true` 时被静默丢弃。
-- `mux` 宿主终止子进程组（`kill`）后只进入 `dead_retention_ms` 等待态；所有显式清理路径（`MuxHost.kill`、`reapStraySessions`、`killAllInSocketDir`）必须追加 `ack_destroy` 再删 socket 与 `.sock.lock`，否则宿主会残留满 5 分钟。
 - `mux` 路径在无 viewer 暂停字节推流（`muxSubscribed === false`）时，`SurfaceFrameCache` 必须跳过基于 Node 冻结计数的缓存命中并直接采用宿主返回的权威 `outputRevision` / `quietMs`，同时 `attachMux` 事件回调必须带 `!runtime` 守卫防止握手期间早到事件污染状态。
 - `mux` 创建终端前必须清理外层继承的 `TMUX` 与 `TMUX_PANE` 环境变量；`protocol <= 4` viewer 的 `QueryStripper` 只在写入快照前 `reset()`，喂入快照后不得立即清空状态，以保留快照末尾可能跨界的半截查询序列。
 
 ## 外部行为
+
+- Mux 的直接子进程由宿主独占回收。强停期限内未收到 waitpid 退出结果时返回 `MUX_EXIT_UNCONFIRMED`，保留 socket 等待 SIGCHLD。客户端在同一连接核实退出后发 `ack_destroy`，只有持锁的宿主能删除 socket 和锁文件。旧宿主可能在超时后报告 SIGKILL，保留重连入口直到保留期结束。
+- `orphans.ts` 在共享进程快照里筛选孤儿候选，再核验实例的 argv 和原服务器持有者。强停和孤儿回收只对能绑定到目标的实例发信号，读取不完整时保留。
 
 - Agent 和登录终端的 `paneTitle` 去掉盲文转圈前缀后只发给这个终端的查看者。Shell 标题去重，按 `TERMINAL_BUDGET.shellTitleWriteMs` 合并入库。
 - `secretEnv` 从 tmux 客户端传给目标会话。目标客户端用 `-N`，只有清理过凭据的客户端能启动 tmux 服务并执行启动配置。创建会话前也清理旧 tmux 服务全局环境中的同名变量。
@@ -48,7 +51,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 外部输入是 `riffet-mux` 二进制 RPC、`tmux`（至少 3.2）的 control 流与 `capture-pane`/`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 5 帧（`apps/server/src/routes/terminals.ts`）。
 - 录制：移动端 VT 引擎的 tmux 流录制由 `scripts/record-terminal-fixtures.ts` 生成，位于 `apps/mobile/terminal/fixtures/tmux/`，与本模块用同一套 tmux 环境。服务端没有独立的录制回放，`history.test.ts` 对拍 tmux 的网格。
 - `load-buffer` 超时或暂时无法创建进程时，重试一次同名私有缓冲区的写入。写入 pane 前复核交互锁，失败时清理缓冲区。`pasteToTerminal` 在写入前剥离正文里真正的 `\x1b[200~` / `\x1b[201~` 控制序列，防止 `tmux paste-buffer -p` 原样透传截断 bracketed paste。
-- `pane-inspection.ts#inspectPane` 按宿主经 `TerminalHost.inspectLaunchTarget` 读取 PID、存活状态和启动标记（`tmux` 路径经单次 `list-panes`），进程树与命令行由单次 `ps -ww -eo pid=,ppid=,command=` 快照读取，macOS 的工作目录将命中 PID 合并为单次 `lsof -a -p <pids> -d cwd -Fpn` 查询，共用调用方的核对时限。读超时只表示没有核实归属。
+- `pane-inspection.ts#inspectPane` 从宿主取得存活的 pane PID 和启动标记，在共享进程快照中限定后代，按进程实例核验 argv 和项目工作目录。结果返回前再次确认会话绑定与终端 epoch，查不全返回 `undefined`。
 - 各 Agent 的启动失败文案与就绪判断由驱动给出（`service.ts#TerminalBehaviourSource`），本模块不认识具体 Agent。
 
 ## 排障
@@ -56,7 +59,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 插件误报终端归属错误时，先查 OS 的 argv 和工作目录查验。`pane-inspection.ts#inspectPane` 对查验失败返回 `undefined`；只有完整查验后没有匹配进程才返回空数组。lsof 超时曾被当作没有匹配，导致忙时的 Antigravity 投递在写入前失败。
 
 - 强制结束会话时，`service.ts#TerminalService.stop` 接收停止请求核对过的终端 epoch。租约已经换手时保留当前 pane，回收进程组出现错误时将错误返回给会话调度器。
-  退出校验先取 OS 的 PID 不存在证据，再用有界 ps 识别仍存在的僵尸进程。EPERM 保留为存在，查询超时保留为未确认。
+  tmux 强停等待原进程退出或 PID 被复用，查不全时返回未确认。
 
 - 终端没有出现在工作台列表时，先查 `GET /api/terminals/:id` 的状态。列表只取运行和分离的终端，已退出记录仍可按 id 读取。
 - 终端创建报 `TMUX_COMMAND_FAILED` 或 `TMUX_TOO_OLD`：先看 `terminal-host.ts#TmuxTerminalHost`（`assertVersion`）的版本校验，缺任务目录会先报目录不存在，再看 tmux。

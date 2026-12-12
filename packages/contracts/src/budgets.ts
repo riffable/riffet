@@ -336,6 +336,15 @@ export const ASSISTANT_QUERY_BUDGET = { pageItems: 50, settingConfirmationMs: 5 
 
 /** The server's own budgets. */
 export const SERVER_BUDGET = {
+  /** Concurrent per-instance argv and working directory reads. */
+  processDetailConcurrency: 8,
+  taskHostStartMs: 5_000,
+  processExitPollMs: 50,
+  /** Bounds for a single native process scan and its temporary control references. */
+  processScanRows: 65_536,
+  processControlRefs: 512,
+  processControlMs: 60_000,
+  processArgvBytes: 256 * KIB,
   /** Time to receive positive CLI stop evidence before retiring its runtime. */
   nativeSoftStopMs: 5_000,
   /** A CLI that acknowledged cancellation may finish within the shared runtime budget. */

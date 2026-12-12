@@ -5,8 +5,9 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import WebSocket, { createWebSocketStream } from 'ws';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
+import { muxExecutable } from '../terminal/mux-bin.js';
 import { createLinkIdentity } from './identity.js';
 import { classifyLinkRoute } from './policy.js';
 import { plain, secure } from './tunnel.js';
@@ -232,6 +233,34 @@ describe('server links', () => {
     const kept = (await a.call<{ links: Array<{ serverId: string; name: string; alias: string; note?: string }> }>('GET', '/api/links')).body.links.find(link => link.serverId === b.serverId);
     expect(kept).toMatchObject({ name: 'My Mac', alias: 'mac-mini', note: 'iOS builds' });
   });
+
+  it.skipIf(!muxExecutable())('resizes a real login PTY through the link and preserves the shell exit status', async () => {
+    vi.stubEnv('SHELL', '/bin/sh');
+    const socket = new WebSocket(`ws://127.0.0.1:${a.port}/api/servers/${b.serverId}/remote/shell?cols=111&rows=28`, {
+      headers: { cookie: a.cookie, origin: a.base },
+    });
+    let output = '';
+    let exitCode: number | undefined;
+    socket.on('message', raw => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === 'output') output += frame.data;
+      if (frame.type === 'exit') exitCode = frame.exitCode;
+    });
+    try {
+      await new Promise<void>((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
+      socket.send(JSON.stringify({ type: 'input', data: 'stty size\n' }));
+      await until(() => output.includes('28 111') || socket.readyState === WebSocket.CLOSED);
+      expect(output).toContain('28 111');
+      socket.send(JSON.stringify({ type: 'resize', cols: 123, rows: 35 }));
+      socket.send(JSON.stringify({ type: 'input', data: 'stty size; exit 7\n' }));
+      await until(() => socket.readyState === WebSocket.CLOSED);
+      expect(output).toContain('35 123');
+      expect(exitCode).toBe(7);
+    } finally {
+      socket.terminate();
+      vi.unstubAllEnvs();
+    }
+  }, 25_000);
 
   it('runs remote commands over the link with exit codes, timeout and inbound enforcement', async () => {
     const ok = await a.call<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; truncated: boolean }>('POST', `/api/servers/${b.serverId}/remote/exec`, { command: 'printf hello; printf err >&2; exit 7' });

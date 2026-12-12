@@ -264,12 +264,12 @@ export function idle(runtime: Runtime, status: AgyRecord | undefined): boolean {
   return true;
 }
 
+export function expectedLaunch(launch: Launch) {
+  return { command: launch.command, args: launch.args, launchMarker: launch.marker };
+}
+
 export async function owned(runtime: Runtime): Promise<number> {
-  const pids = await runtime.host.terminals.inspect(runtime.launch.terminalId, {
-    command: runtime.launch.command,
-    args: runtime.launch.args,
-    launchMarker: runtime.launch.marker,
-  });
+  const pids = await runtime.host.terminals.inspect(runtime.launch.terminalId, expectedLaunch(runtime.launch));
   if (pids === undefined) throw runtime.host.error('CLI_BUSY', 'Antigravity terminal could not be inspected yet', 409);
   if (pids.length !== 1) {
     runtime.ownershipMisses = (runtime.ownershipMisses ?? 0) + 1;

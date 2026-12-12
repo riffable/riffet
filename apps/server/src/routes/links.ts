@@ -7,6 +7,7 @@ import { forwardHttp, forwardWebSocket, peerPath } from '../links/forward.js';
 import { attachRemoteShell, runRemoteExec } from '../links/remote-exec.js';
 import type { LinkService } from '../links/service.js';
 import { guardWebSocket } from '../safe-boundary.js';
+import { muxExecutable } from '../terminal/mux-bin.js';
 import type { RouteDeps } from './deps.js';
 
 /**
@@ -114,7 +115,7 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
       ...(typeof request.query.cwd === 'string' && request.query.cwd ? { cwd: request.query.cwd } : {}),
       ...(cols && Number.isFinite(cols) ? { cols } : {}),
       ...(rows && Number.isFinite(rows) ? { rows } : {}),
-    }, (cb) => auth.onRevoke(request, cb));
+    }, (cb) => auth.onRevoke(request, cb), muxExecutable());
   }));
 
   // Public: the TLS certificate inside the tunnel is the credential (`app.ts` lists the route in PUBLIC_API).

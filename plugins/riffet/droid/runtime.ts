@@ -704,7 +704,7 @@ export class DroidRuntime {
         proc.stopping = true;
         for (const pending of state.pending.splice(0)) pending.resolve(cancelResult(pending));
         if (forced && process.platform !== 'win32' && proc.child.pid) {
-          await stopProcessGroup(proc.child.pid);
+          await stopProcessGroup(proc.child);
           return;
         }
         await proc.rpc.request('droid.close_session', {}, { timeoutMs: 2_000 }).catch(() => undefined);

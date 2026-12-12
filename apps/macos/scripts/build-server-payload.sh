@@ -83,7 +83,7 @@ fingerprint() {
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-process 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
@@ -110,6 +110,10 @@ JS
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/dist" "$CACHE"
+
+mkdir -p "$OUT/bin/process"
+cp "$REPO/bin/process/riffet-task-darwin-$ARCH" "$REPO/bin/process/riffet-process-darwin-$ARCH.node" "$OUT/bin/process/"
+chmod 755 "$OUT/bin/process/riffet-task-darwin-$ARCH"
 
 # Official runtime, verified against the release's SHASUMS256.txt.
 TARBALL="node-$NODE_VERSION-darwin-$ARCH.tar.xz"

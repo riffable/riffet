@@ -7,6 +7,7 @@ import { AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentDispatchHold, type
 import { decodeSurfaceGrid, type SurfaceReading, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeWorkbenchEvent, Run } from '../../../../packages/contracts/src/index.js';
 import * as compat from '../compat-signals.js';
+import * as processes from '../process/index.js';
 import { SessionLock } from '../agent-host/session-lock.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { laneKey } from '../journal/journal.js';
@@ -357,6 +358,39 @@ describe('an Agent backend from a plugin', () => {
     expect(await modelSources.resolve('p0', 'anthropic-messages')).toBeUndefined();
     // Only this Agent's own profiles.
     await expect(modelSources.resolve('cursor-profile', 'openai-responses')).rejects.toMatchObject({ code: 'AGENT_PROFILE_FOREIGN', statusCode: 403 });
+  });
+
+  it('reveals only the ports of a unique, still-linked launch', async () => {
+    const plugin = memoryPlugin();
+    const { store, plugins, service, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    await service.ensure(session);
+    const terminalId = 'owned';
+    const launch = { command: 'example', args: ['--id=one'], launchMarker: 'a'.repeat(64) };
+    const terminal = { projectId: session.projectId, title: 't', persistent: true, epoch: 0, cols: 80, rows: 24, createdAt: at, state: 'running' as const };
+    const foreign = store.createSession({ projectId: session.projectId, kind: 'native', backendId: 'codex', mode: 'agent' });
+    store.saveTerminal({ ...terminal, id: terminalId, kind: 'native', sessionId: session.id });
+    store.saveTerminal({ ...terminal, id: 'foreign', kind: 'native', sessionId: foreign.id });
+    store.updateSession(session.id, { terminalId });
+    const argv = ['/usr/bin/example', '--id=one'];
+    service.host.terminal.inspectPane = async (_id, _session, { select }) =>
+      select(argv, launch.launchMarker) ? [{ pid: 42, start: 'instance', argv }] : [];
+    const read = plugin.hosts[0]!.terminals.loopbackPorts!;
+    const ports = vi.spyOn(processes, 'loopbackPorts').mockResolvedValue([8080]);
+    try {
+      await expect(read('foreign', launch)).rejects.toMatchObject({ code: 'AGENT_SESSION_FOREIGN' });
+      await expect(read(terminalId, { ...launch, args: ['--id=two'] })).resolves.toBeUndefined();
+      expect(ports).not.toHaveBeenCalled();
+      await expect(read(terminalId, launch)).resolves.toEqual({ pid: 42, ports: [8080] });
+      expect(ports).toHaveBeenCalledExactlyOnceWith(42, 'instance');
+      ports.mockImplementationOnce(async () => {
+        store.updateTerminal(terminalId, { epoch: 1 });
+        return [8080];
+      });
+      await expect(read(terminalId, launch)).resolves.toBeUndefined();
+    } finally {
+      ports.mockRestore();
+    }
   });
 
   it('gives a plugin its own records only, and the session run state only when it keeps it', async () => {

@@ -70,3 +70,7 @@ crates/riffet-mux/target/
 crates/riffet-mux/dist/
 /bin/mux/
 
+
+crates/riffet-process/target/
+crates/riffet-process/dist/
+/bin/process/

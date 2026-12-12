@@ -82,6 +82,24 @@ if (packagedMux.length) {
   console.warn('pack-npm: no prebuilt riffet-mux binaries found in crates/riffet-mux/dist/ or bin/mux/; packaging without bin/mux/ (set RIFFET_REQUIRE_MUX_BINS=1 for release builds).');
 }
 
+// Release builds must contain both binaries for every Node runtime we distribute.
+const processTargets = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'linux-x64-musl', 'linux-arm64-musl'];
+const processRoot = process.env.RIFFET_PROCESS_PREBUILT || join(root, 'bin/process');
+const processDest = join(out, 'bin/process');
+for (const target of processTargets) {
+  const names = [`riffet-task-${target}`, `riffet-process-${target}.node`];
+  if (!names.every(name => existsSync(join(processRoot, name)))) {
+    if (process.env.RIFFET_PROCESS_PREBUILT) fail(`missing native process binaries for ${target}`);
+    continue;
+  }
+  mkdirSync(processDest, { recursive: true });
+  for (const name of names) {
+    copyFileSync(join(processRoot, name), join(processDest, name));
+    chmodSync(join(processDest, name), 0o755);
+  }
+}
+if (!existsSync(processDest)) fail('run pnpm build:process before packing');
+
 const repository = 'https://github.com/riffable/riffet';
 const manifest = {
   name: 'riffet',
@@ -98,6 +116,7 @@ const manifest = {
   keywords: ['riffet', 'cursor', 'codex', 'claude-code', 'coding-agent', 'workbench'],
   files: [
     'dist/',
+    'bin/process/',
     ...(packagedMux.length ? ['bin/mux/'] : []),
     'scripts/riffet.mjs',
     'LICENSE',

@@ -24,6 +24,8 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 
 ## 外部行为
 
+- 首次连接和重连由宿主按启动标记、参数和工作目录核对进程，`poll.ts#connect` 只尝试该进程的回环监听端口。带凭据的 Heartbeat 成功后复查终端归属和 PID，换绑时立即关闭连接。
+
 - 1.5.25 会在展开的草稿中把 Tab 变成四个空格，折叠后保留 Tab，并裁掉消息末尾的换行。输入区显示 `↑ N more lines` 时，核对约半个窗格高的可见尾部及末行的光标；禁止假设多行粘贴必然折叠，滚动校验从末尾反向对齐可见行（支持含空行或短行的多行长草稿）。
 - 1.5.25 在输入框下方边框与底部横线之间的活动任务栏（active-items tray）不仅列 `● [HH:MM:SS]` 后台 shell 命令，也列运行中的 `Agent(<type>)` subagent 与 `Swarm(<title>)` 项。`composer.ts#taskBlock` 须一并识别这些行并与菜单/选项/问卷（`locateOverlay`）互斥，否则主回合空闲但后台 subagent 仍在跑时会被 `locateComposer` 误判为 `missing_composer` 并在 8 秒后触发「等待终端操作」。
 - 文件编辑的增删行取自已完成步骤的原生 `FileEdit.diff.unifiedDiff.lines`。实时流和 SQLite 共用同一套转换；历史回填写回原工具结果，保留回合的结束状态。

@@ -24,22 +24,34 @@ export async function waitForExit(child: ChildProcess, timeoutMs?: number): Prom
   });
 }
 
-/** [graceMs] first waits for a group already told to stop (a hang-up, say) to exit on its own. */
-export async function stopProcessGroup(pid: number, graceMs = 0): Promise<void> {
-  if (graceMs > 0 && await waitForProcessGroupExit(pid, graceMs)) return;
-  signalProcessGroup(pid, 'SIGTERM');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  signalProcessGroup(pid, 'SIGKILL');
-  if (await waitForProcessGroupExit(pid, 2_000)) return;
-  throw new Error(`Process group ${pid} did not exit after SIGKILL`);
-}
-
-function signalProcessGroup(pid: number, signal: NodeJS.Signals): void {
-  try { process.kill(-pid, signal); }
+/**
+ * Only call for a direct child spawned detached on POSIX. The leader reserves
+ * its group number until it is reaped. Never retry a numeric PGID after exit.
+ */
+export function signalOwnedGroup(child: ChildProcess, signal: NodeJS.Signals): boolean {
+  if (childHasExited(child) || !child.pid || child.pid <= 1) return false;
+  if (process.platform === 'win32') return child.kill(signal);
+  try { return process.kill(-child.pid, signal); }
   catch (error) {
-    if (isErrnoException(error) && error.code === 'ESRCH') return;
+    if (isErrnoException(error) && error.code === 'ESRCH') return false;
     throw error;
   }
+}
+
+/** A bare number from older callers can only be used to observe an exit. */
+export async function stopProcessGroup(owner: ChildProcess | number, graceMs = 0): Promise<void> {
+  const pid = typeof owner === 'number' ? owner : owner.pid;
+  if (pid === undefined) return;
+  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error('Invalid process group');
+  if (graceMs > 0 && await waitForProcessGroupExit(pid, graceMs)) return;
+  if (typeof owner === 'number') {
+    if (!processGroupExists(pid)) return;
+    throw new Error('Stopping a process group requires its original ChildProcess');
+  }
+  if (signalOwnedGroup(owner, 'SIGTERM') && !await waitForExit(owner, 2_000)) {
+    signalOwnedGroup(owner, 'SIGKILL');
+  }
+  if (!await waitForProcessGroupExit(pid, 2_000)) throw new Error('Could not confirm that the original group exited');
 }
 
 export async function waitForProcessGroupExit(pid: number, timeoutMs: number): Promise<boolean> {

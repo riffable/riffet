@@ -31,6 +31,8 @@ verify:
 
 ## 排障
 
+- 进程列表为空或任务恢复时长期占锁，先用 `riffet doctor --json` 看 riffet-process，再核对任务目录的 exit、lifetime 和 cancel。任务宿主和主命令是不同实例，宿主退出或系统查询失败时不能据此释放主命令的锁。源码开发环境用 `pnpm build:process` 刷新原生模块和任务宿主。
+
 - WSL 下 Agent 命中 Windows npm 脚本时，先看 `riffet doctor --json` 的 `environment.pathSource`。自动解析的 PATH 把默认挂载盘排在 Linux 目录后，显式 `RIFFET_PATH` 保留用户顺序。
 - 丢弃尝试后会话已归档、工作树仍在时，查看接口返回的 `warnings`。`git/worktrees.ts#removeWorktree` 用 C locale 区分分支尚未设置上游和上游损坏。未设置上游时与主工作树比较，上游损坏时保留工作树。
 
@@ -53,7 +55,7 @@ verify:
 
 - 新会话没有用上预热的进程：服务日志里出现 `prewarm: a new session did not match the warm one`（`packages/plugin-api/src/kit/warm-pool.ts`），日志里带着持有的键和想要的键，对比二者即可知道哪个字段不同。
 - `riffet start` / `restart` 报启动失败或等得久：服务在监听前写 `server.log` 的 `[riffet] starting: <阶段>`，就绪时写一行 `ready in …`，括号里是各阶段耗时，启动慢先看哪段最长。CLI 跟随这些行等待（`cli/startup.ts#waitForStartup`），只在进程退出或 `SERVER_BUDGET.startupStallMs` 内没有新日志时报错；卡住的进程不结束，`riffet stop` 会结束它。持有 `server.lock` 但还没写 `<stateDir>/daemon.json` 的 `serve` 进程算作启动中（`startingServer`）：`start`、`restart`、`stop`、`status` 都等它或报告它，不再拉起第二个去撞锁。
-- `riffet update` 报 `Could not tell which source CLI process <pid> uses`：`cli/source-update.ts#assertSourceProcessesStopped` 读不到该进程的 cwd，没法判断它命令行里的相对路径 `dist/cli.js` 或 `apps/server/src/cli.ts` 是不是本仓库的入口。看 `ps -p <pid> -o command=` 和 `lsof -a -p <pid> -d cwd`；相对路径从 cwd 解析后不存在的进程不算。
+- `riffet update` 报 `Could not tell which source CLI process <pid> uses`：`cli/source-update.ts#assertSourceProcessesStopped` 读不到该进程的 cwd，没法判断它命令行里的相对路径 `dist/cli.js` 或 `apps/server/src/cli.ts` 是不是本仓库的入口。核对原生模块对该实例的 argv 和 cwd 读取权限，源码没有原生模块时才回退到 ps 和 lsof。相对路径从 cwd 解析后不存在的进程不算。
 - 设备在「设置 › 设备管理」里显示离线，但 App 开着且能用：`DeviceInfo.online` 来自 `riffet-mcp/devices.ts`，要么开着设备流，要么开着以该设备身份认证的 `/api/lists/stream`（`attend`）。两条都没有时，看客户端的列表流是否在后台被关掉；只看设备流的话，没开操作权限的 Android、iPhone 和浏览器永远离线。
 - 环境与依赖问题：`riffet doctor --json` 逐项列出 Node、`riffet-mux` / `tmux`、各 CLI、端口和数据目录。
 - 数据库疑似损坏：服务启动一分钟后在 worker 里对 `workbench.db`、`journal.db` 各跑一次只读 `quick_check`（`storage/integrity.ts`），失败只写一条 `[riffet] <库>.db failed its integrity check` 错误日志，不删不改；`riffet doctor` 的 Storage 一节另做跨库一致性（缺失的大块数据、孤儿块、没有会话的日志、derived 超前于日志）。恢复用 `riffet restore --backup <dir> --state-dir <空目录>`。
