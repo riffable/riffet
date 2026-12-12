@@ -1,6 +1,7 @@
 package riffet.ui.files
 
 import riffet.ui.preview.PlatformHtmlPreview
+import riffet.ui.preview.PreviewDocument
 import riffet.ui.preview.PlatformSitePreview
 import riffet.ui.preview.htmlPreviewDocument
 import riffet.ui.design.LocalInterfaceStyle
@@ -44,7 +45,7 @@ internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, in
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val scheme = if (colors.bg.luminance() < 0.5f) "dark" else "light"
-    var html by remember(api, projectId, path, colors, interactive, generated) { mutableStateOf<String?>(null) }
+    var html by remember(api, projectId, path, colors, interactive, generated) { mutableStateOf<PreviewDocument?>(null) }
     var failure by remember(api, projectId, path, colors, interactive, generated) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(api, projectId, path, colors, interactive, generated, retry) {
@@ -66,7 +67,7 @@ internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, in
             SettingsMessageBanner(error, SettingsNoticeKind.ERROR)
             SettingsButton(stringResource(Res.string.files_retry), onClick = { retry++ })
         }
-        content != null -> PlatformHtmlPreview(content, interactive || generated, modifier, onError = { failure = it }, generated = generated)
+        content != null -> PlatformHtmlPreview(content, modifier, onError = { failure = it })
         else -> Box(modifier, contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
     }
 }
