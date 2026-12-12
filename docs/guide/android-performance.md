@@ -42,7 +42,9 @@
 
 ### 2.3 滚动时暂缓普通刷新和重量级视图创建
 
-WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。公式和图表通过 `SettledPreview` 在真正创建前核对占位是否进入窗口、页面是否活动以及列表是否停稳。文档下载期间可能又开始滑动。视图创建后保留到行释放。生成页收到匹配的主文档提交回调后，在第一次绘制时再读列表状态。加载期间若有人重新拖动，等停稳才画。已画出的图表继续跟随滚动。回调只确认主文档，图表是否完整仍要实测。WebView 在树内时让 Haze 来源停用，保持占位高度与修饰符顺序。
+WebView、视频、地图这类视图的创建和加载都在主线程上有固定开销。在列表里，它们等列表停止滚动（`LocalListSettled`）再创建，之前显示同尺寸的占位；同类视图共用的大资源只取一次。公式和图表通过 `SettledPreview` 在真正创建前核对占位是否进入窗口、页面是否活动以及列表是否停稳。文档下载期间可能又开始滑动。一般网页保留到行释放。生成页收到匹配的主文档提交回调后，在第一次绘制时再读列表状态。加载期间若有人重新拖动，等停稳才画。已画出的图表继续跟随滚动。回调只确认主文档，图表是否完整仍要实测。WebView 在树内时让 Haze 来源停用，保持占位高度与修饰符顺序。
+
+静态 Mermaid 图表在文档内栅格化，成功后释放临时 WebView，点开复用原图片查看器。图片和其他会话图片共享 Coil 内存上限，单图不超过手机解码预算的八分之一。缓存键包含装载身份、显示密度、源码和配色的摘要。过高、动画、交互、失败或超时的图表保留已加载的网页。详见[实测与限制](android/measurement.md#静态图表与启动复测)。
 
 会话列表和转录各自读取 `LazyListState.isScrollInProgress`，与 `LocalListSettled` 的判定一致。手指拖动或惯性滚动期间，列表保留已显示的快照，数据源继续接收更新。停下时即使没有新事件，也要提交最新快照。首次数据、审批和提问的出现或变化、失败与中断，以及用户的发送、停止、筛选和定位都直接更新。会话页的等待提示和交互卡直接订阅会话状态。
 
@@ -93,7 +95,7 @@ debug 构建可调试，代码大多解释执行，帧时是 release 的数倍�
 
 ### 2.11 隐藏的页面不跟着变
 
-标签页和压在下面的页面一直组合着（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
+工作台启动时，页签按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围。预热在工作台可见、窗口获得焦点且横向滚动停止后推进。已预热的标签页和压在下面的页面保持组合（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
 
 - 会话里每 0.25 秒一次列表更新：隐藏的会话列表和新会话页每次都重组，主线程 377 ms / 8 秒；改后 150 ms。列表可见时 1088 ms、32 帧超过 8 ms，改后 538 ms、1 帧。
 
@@ -109,7 +111,7 @@ adb install -r androidApp/build/outputs/apk/benchmark/androidApp-benchmark.apk
 adb shell cmd package compile -m speed -f io.github.riffable.android.benchmark   # 免去 JIT 预热，前后对比时先做
 ```
 
-benchmark 是 release 的代码（R8 收缩、不可调试），用仓库的 debug 签名、单独的包名 `io.github.riffable.android.benchmark`，可以和 debug 包并存；关掉了 R8 的混淆与优化（`benchmark-rules.pro`），并在清单里声明 `profileable`，所以 simpleperf 能看到真实的类名和方法名。
+benchmark 默认沿用 release 的 R8 收缩、优化与混淆，使用调试签名和独立包名 `io.github.riffable.android.benchmark`，清单声明 `profileable`。为 simpleperf 定位真实方法名时，执行 `./gradlew :androidApp:assembleBenchmark -Priffet.benchmark.readableStacks=true`，启用 `benchmark-rules.pro` 关闭混淆与优化。两种构建的包名相同，测量前核对 APK 摘要和构建选项。性能对照两版使用同一配置。
 
 ### 3.2 数据、帧与采样
 
@@ -163,7 +165,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §2.3 首次显示 Mermaid 图表时，创建 WebView 与首次文档绘制已拆开。真机仍观察到 76.99 ms 的主线程等待，其中 72.82 ms 与 WebView Vulkan 绘制重叠。见[渲染线程复测](android/measurement.md#对齐主线程等待和-webview-绘制)。
+- §2.3 静态 Mermaid 成图后释放 WebView，首次使用仍有 Chromium 主线程初始化开销。交互预览与图表回退路径仍会触发 WebView 硬件绘制。低端机冷启动与隐藏页签预热仍超过预算。见[分场景复测](android/measurement.md#静态图表与启动复测)。
 
 - §2.2：斜杠菜单、项目选择面板、助理面板、配置选择器用 `Column + verticalScroll` 一次组合全部条目（`SlashMenu.kt`、`ProjectPickerSheet.kt`、`AssistantSheets.kt`、`ConfigPickers.kt`、`ToolsPicker.kt`）。
 - §2.8：服务端截断 diff 时旧文本先用完 16 KB 预算，新文本被截成空（`apps/server/src/timeline/budget.ts` 的 `clipped`），折叠行上的增删统计在读者打开前是错的；Web 与 iPhone 同样受影响。
