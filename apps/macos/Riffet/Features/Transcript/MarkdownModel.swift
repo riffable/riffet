@@ -21,10 +21,14 @@ enum FileLink {
         return (path, items.first { $0.name == "line" }?.value.flatMap(Int.init))
     }
 
-    /// A Markdown href that names a local file: no scheme (or `file://`), not a directory, with an
+    /// A Markdown href that names a local file: plain path, `file://` or `sandbox:/`, with an
     /// optional `#L12` anchor or `:12` suffix.
     static func target(href: String) -> (path: String, line: Int?)? {
-        let value = href.trimmingCharacters(in: .whitespaces)
+        var value = href.trimmingCharacters(in: .whitespaces)
+        if value.lowercased().hasPrefix("sandbox:") {
+            value = String(value.dropFirst("sandbox:".count))
+            guard value.hasPrefix("/") else { return nil }
+        }
         guard !value.isEmpty, !value.hasPrefix("//"), !value.hasPrefix("/api/"), !value.hasPrefix("#"), !value.hasPrefix("?") else { return nil }
         var anchorLine: Int?
         if let anchor = value.range(of: #"#L(\d+)(?:-L?\d+)?$"#, options: [.regularExpression, .caseInsensitive]) {
@@ -472,7 +476,7 @@ private struct MarkdownConverter {
             if let destination = link.destination {
                 if let target = FileLink.target(href: destination) {
                     value.link = FileLink.url(path: target.path, line: target.line)
-                } else if let url = URL(string: destination) {
+                } else if let url = URL(string: destination), url.scheme?.lowercased() != "sandbox" {
                     value.link = url
                 }
             }

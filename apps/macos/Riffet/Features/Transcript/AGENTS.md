@@ -38,4 +38,5 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 ## 排障
 
+- Mac 和 iPhone 共用 `MarkdownModel.swift#FileLink.target(href:)` 解析 Codex 的 `sandbox:/…` 文件链接。只取绝对文件路径，按原会话的项目预览。
 - macOS 与移动端/Web 工具组汇总不一致：按 `co-change` 对照 `TranscriptLayout.swift#toolRun` 与 `apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#toolRunSummary`。

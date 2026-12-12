@@ -26,13 +26,14 @@ class MarkdownLinkRoutingTest {
     @Test
     fun `artifact destinations emitted by the renderer open the project file`() {
         val path = "/Users/me/workspace/riffet/apps/mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
-        for (destination in listOf(path, "<$path>", "</workspace/My Project/app.apk:12>")) {
+        for (destination in listOf(path, "<$path>", "sandbox:$path", "</workspace/My Project/app.apk:12>")) {
             val emitted = emittedUrl("[下载 APK]($destination)")
             val target = assertIs<MarkdownLinkTarget.File>(markdownLinkTarget(emitted))
             val expected = if (destination.contains("My Project")) LocalFileLink("/workspace/My Project/app.apk", 12)
                 else LocalFileLink(path, null)
             assertEquals(expected, target.link)
         }
+        assertEquals(MarkdownLinkTarget.Text, markdownLinkTarget("sandbox://host/page.html"))
     }
 
     @Test
