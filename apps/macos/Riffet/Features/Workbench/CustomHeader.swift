@@ -474,7 +474,7 @@ struct UnderlineTab: View {
                 }
                 .padding(.vertical, 6)
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(selected ? palette.fg : .clear).frame(height: 2)
+                    Rectangle().fill(palette.fg).modifier(TabUnderline(selected: selected))
                 }
                 .contentShape(Rectangle())
         }

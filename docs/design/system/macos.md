@@ -201,7 +201,7 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 | `Select` | `ChoiceMenu`，经 `popUpStyled` | `Picker` 的菜单样式 |
 | 标题式 `Select` | `ChoiceMenu` 的标题外观（新增参数）：对象名用 `.barTitle`，无边框，后跟下拉箭头 | 同左 |
 | `Switch` | `Toggle` 加 `.switch`，开为 `primary` | 同左；分组列表里用 `.controlSize(.mini)` |
-| `UnderlineTabs` | 胶囊页签 `PillTab`（§3.2） | Agent 与模型提供商页的对象导航，横向滚动 |
+| `UnderlineTabs` | `UnderlineTab` | 首页和 Agent 设置等页签遵循[选中线动效](components/navigation.md#选中线动效)，使用 `Motion.standard`，`accessibilityReduceMotion` 开启时直接到位 |
 
 - 系统的 `.pickerStyle(.segmented)` 只用在设置窗口和工具栏里（[macOS 设计语言](../macos-native.md) §2.1）。
 - 不用 `.radioGroup`。选项需要看描述或预览才能选时，用带缩略图的单选卡片。

@@ -28,6 +28,21 @@ enum Space {
 }
 // END GENERATED space
 
+/// Keep each tab's rule mounted so the old and new selections can animate together.
+struct TabUnderline: ViewModifier {
+    let selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: Space.xxs)
+            .scaleEffect(x: selected ? 1 : 0, y: 1, anchor: .center)
+            .animation(reduceMotion ? nil : Motion.standard, value: selected)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The width the transcript and its composer share, so the input lines up with what it answers.
 @MainActor
 enum Column {

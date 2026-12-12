@@ -1,5 +1,6 @@
 package riffet.ui.design
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -9,11 +10,32 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
+import riffet.ui.theme.rememberReducedMotion
+
+/** Each mark grows from its own centre. Only drawing follows the animation, even during a scroll. */
+@Composable
+internal fun Modifier.tabUnderline(selected: Boolean, color: Color): Modifier {
+    val target = if (selected) 1f else 0f
+    val reduced = rememberReducedMotion()
+    val fraction = animateFloatAsState(target, LocalRiffetMotion.current.medium(), label = "tab-underline")
+    val thickness = LocalInterfaceStyle.current.metrics.focusWidth
+    return drawWithContent {
+        drawContent()
+        val width = size.width * if (reduced) target else fraction.value
+        val height = thickness.roundToPx().toFloat()
+        if (width > 0f) drawRect(color, Offset((size.width - width) / 2f, size.height - height), Size(width, height))
+    }
+}
 
 /**
  * Switching between a page's views (Git's 变更 / 历史 / 检查点 / 工作树): Material's secondary tabs,
@@ -40,12 +62,14 @@ internal fun ViewTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Un
         edgePadding = 0.dp,
         containerColor = Color.Transparent,
         contentColor = colors.accent,
-        indicator = { TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(selected), color = LocalRiffetSurfaces.current.primaryAction) },
+        indicator = {},
         // Where tone separates surfaces the row keeps only its indicator: a rule across the page belongs to no card.
         divider = { if (!style.components.surfaces.softLines) TabRowDefaults.SecondaryIndicator(height = style.metrics.hairlineWidth, color = colors.line) },
     ) {
         labels.forEachIndexed { index, label ->
             Tab(
+                // Keep each mark above the row's divider.
+                modifier = Modifier.zIndex(1f).tabUnderline(index == selected, LocalRiffetSurfaces.current.primaryAction),
                 selected = index == selected,
                 onClick = { onSelect(index) },
                 selectedContentColor = colors.fg,

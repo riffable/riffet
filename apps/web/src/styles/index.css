@@ -3219,6 +3219,19 @@ html[data-settings-transition='pop']::view-transition-new(settings-list) {
   .ui-skeleton::after { animation: none; transform: translateX(-50%); }
 }
 
+/* UnderlineTabs and the editor's closable file tabs share the same selection motion. */
+@layer components {
+  .ui-underline-tab::after {
+    content: "";
+    @apply pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full;
+    transform: scaleX(0);
+    transition: transform var(--duration-base) var(--ease-standard);
+  }
+  .ui-underline-tab[aria-selected="true"]::after {
+    transform: scaleX(1);
+  }
+}
+
 /* Derive selection from the palette without changing its shared colour-role contract. */
 .session-tab-current {
   --tab-current-bg: var(--bg-elevated);

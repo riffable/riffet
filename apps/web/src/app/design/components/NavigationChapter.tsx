@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
+import { MOTION_DURATION } from '@contracts';
 import { IconCpu, IconEllipsis, IconFileText, IconFolder, IconGitBranch, IconGlobe, IconLayers, IconMessageSquareText, IconPanelRight, IconSun, IconTerminal } from '@/components/icons';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Button } from '@/components/ui/button';
@@ -86,7 +87,7 @@ export function NavigationChapter() {
   return (
     <Chapter title={t`导航`} lede={t`在视图和条目之间移动。页签切换一级视图，行进入一个条目。`} source="apps/web/src/components/ui/controls.tsx">
       <Family title="UnderlineTabs">
-        <Specimen name={t`默认`} prop="options" note={t`页面的一级视图；高度由所在栏决定。左右方向键、Home、End 切换。`}>
+        <Specimen name={t`默认`} prop={`scaleX · ${MOTION_DURATION.base} ms`}>
           <div className="h-9"><UnderlineTabs value={tab} onChange={setTab} ariaLabel={t`页签`} options={[{ value: 'changes', label: t`改动` }, { value: 'files', label: t`文件` }, { value: 'terminal', label: t`终端` }]} /></div>
         </Specimen>
         <Specimen name={t`带图标`} prop="option.icon">
