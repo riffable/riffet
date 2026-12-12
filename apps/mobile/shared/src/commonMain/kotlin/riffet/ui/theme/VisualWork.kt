@@ -4,7 +4,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
 import kotlinx.coroutines.delay
@@ -25,6 +31,46 @@ internal val LocalPageActive = compositionLocalOf { true }
 // On screen without being active: a tab sliding in or out under the finger. Its glass stays live, so
 // the bar over it already blurs the page arriving instead of catching up once the pages settle.
 internal val LocalPageInView = compositionLocalOf { false }
+
+/**
+ * Split the first layout of an unseen tab across frames. Once exposed, even during
+ * a cancelled swipe, keep the entire tab so hiding it never changes its scroll range.
+ */
+@Composable
+internal fun rememberTabWarmup(steps: Int, immediate: Boolean): Int {
+    val active = LocalPageActive.current
+    val inView = LocalPageInView.current
+    val showAll = immediate || active || inView
+    // Restore with the scroll state so the first measure cannot clamp its saved position.
+    var ready by rememberSaveable { mutableIntStateOf(if (showAll) steps else 0) }
+    if (ready < steps) {
+        if (showAll) SideEffect { ready = steps }
+        else LaunchedEffect(steps) {
+            while (ready < steps) {
+                withFrameNanos { }
+                ready++
+            }
+        }
+    }
+    return if (showAll) steps else ready.coerceAtMost(steps)
+}
+
+/** Measure a quarter of the unseen lazy list at a time. The item provider, keys and
+ * scroll anchor stay intact. Remove the extra layout once the viewport is ready. */
+@Composable
+internal fun Modifier.warmTabViewport(immediate: Boolean): Modifier {
+    val steps = 4
+    val ready = rememberTabWarmup(steps, immediate)
+    if (ready == steps) return this
+    return layout { measurable, constraints ->
+        val limits = if (!constraints.hasBoundedHeight) constraints else {
+            val height = (constraints.maxHeight / steps * ready).coerceAtLeast(1)
+            constraints.copy(minHeight = height, maxHeight = height)
+        }
+        val child = measurable.measure(limits)
+        layout(child.width, constraints.constrainHeight(child.height)) { child.place(0, 0) }
+    }
+}
 
 private val LocalVisualHostResumed = staticCompositionLocalOf { true }
 

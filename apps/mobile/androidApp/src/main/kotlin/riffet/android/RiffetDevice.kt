@@ -404,8 +404,10 @@ internal object RiffetDevice {
 /** The settings page's view of the capabilities, and the system dialogs that grant them. */
 internal class AndroidDevicePlatform(private val context: Context) : DevicePlatform {
     private val preferences by lazy { createAppPreferences() }
-    private val _state = MutableStateFlow(read())
-    override val state: StateFlow<DevicePlatformState> = _state.asStateFlow()
+    // Register the observer immediately. The settings snapshot needs system queries only
+    // after a reader, the device channel or an active service actually needs it.
+    private val permissions = lazy { MutableStateFlow(read()) }
+    override val state: StateFlow<DevicePlatformState> by lazy { permissions.value.asStateFlow() }
 
     private fun read() = DevicePlatformState(
         DeviceCapabilities.states(context),
@@ -445,9 +447,14 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
     override suspend fun restartAccessibility(): Boolean = AccessibilityControl.restart(context).also { refresh() }
 
     override fun refresh() {
-        val next = read()
-        if (next == _state.value) return
-        _state.value = next
+        val first = !permissions.isInitialized()
+        if (first && !DeviceControl.allowed.value && !RiffetSyncService.active.value) return
+        val current = permissions.value
+        if (!first) {
+            val next = read()
+            if (next == current.value) return
+            current.value = next
+        }
         RiffetDevice.capabilitiesChanged()
         RiffetSyncService.refreshTypes(context)
     }

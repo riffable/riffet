@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -194,7 +195,7 @@ object RiffetHost {
         }
         scope.launch { _installed.collectLatest { if (it != null) watch(it) } }
         scope.launch { RiffetSyncService.active.collect { pokes.trySend(Unit) } }
-        watchNetwork()
+        scope.launch(Dispatchers.IO) { watchNetwork() }
         MetricsReporter.run(scope, inFront) { connection.apiOrNull() }
     }
 
@@ -414,7 +415,8 @@ object RiffetHost {
         val override = serverUrl?.takeIf { it.isNotBlank() }
         if (restoreStarted && override == null) return
         restoreStarted = true
-        scope.launch {
+        // Dispatch the local reads before the first traversal starts.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 // Build the process-wide HTTP client and read the legacy preferences off the UI
                 // thread. Pairing changes, device callbacks and store installation stay on Main.
