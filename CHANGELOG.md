@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Consecutive tool calls such as repeated edits to one file now share a single row while running. Expand it to see each call.
 - File links starting with `sandbox:/` in Codex replies now open in the conversation’s file preview, including in past replies.
 - Claude Code permission cards now show the matching terminal prompt and its choices in order, including the difference between a one-time refusal and blocking future reads.
 - Unified filesystem path canonicalization and symlink boundary checks across the server, built-in backends, first-party plugins, CLI, and Mac app via shared `@riffet/plugin-api/kit` path primitives and a static `pnpm check:paths` guard: machines with a symlinked `$HOME` (such as `/home/<user>` -> `/data00/home/<user>`) now display Codex CLI account quota in the model picker and provider settings, load shared user skills in Extensions, match `~/...` title and conversation rules, uninstall development plugins via symlinked `--path`, abbreviate home paths cleanly in `riffet doctor` and the Mac directory browser, and keep secret-path, worktree, standing-member, and dangling-symlink guardrails enforced across logical and physical spellings.

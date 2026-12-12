@@ -2002,3 +2002,9 @@
 - **否决**：在客户端另存一份本地 `lastApproval`（与设置页形成两套真相源，导致设置页修改不生效）；会话内切换也覆盖全局默认（单次临时提权或临时切只读会污染后续新会话）；工作模式一起自动覆盖默认（`plan` 等更偏向单次任务模式）。
 - **范围**：服务端、Web、macOS、Android、iOS。
 - **规则**：[Cursor 与原生会话指南](../guide/cursor.md)；代码见 `apps/server/src/native/session-input.ts`、`apps/web/src/app/state/settingsStore.ts`、`apps/web/src/app/Workbench.tsx`、`apps/web/src/app/ProjectHome.tsx`、`apps/macos/Riffet/App/Workbench.swift`、`apps/macos/Riffet/Features/Home/HomeView.swift`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ProjectHome.kt`、`apps/mobile/iosApp/Riffet/Features/Home/TaskOptions.swift`、`apps/mobile/iosApp/Riffet/Features/Home/NewTaskView.swift`。
+
+## 2026-12-12 · 连续的同目标工具调用从执行中开始合并
+
+- **决定**　修订 2026-11-22「工具调用统一四槽位语法与 Shell 语义摘要」的合并时机。相邻调用满足原有合并条件时，从第二次调用开始显示一行 `×N`。只要还有调用在执行，行首就显示进度圈。展开后保留每次调用的详情。回合结束仍未收到结果的调用单独显示「未完成」。
+- **原因**　同一文件的多次编辑可能同时发出、依次完成。等各次编辑完成才合并会让列表先撑开，再一行行缩回。
+- **范围**　Web、macOS、Android、iOS 的[会话工具行](system/surfaces.md#14-工具调用与过程)。

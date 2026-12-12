@@ -401,7 +401,7 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
 }) {
   const run = useMemo(() => items.slice(start, end), [items, start, end]);
   const tools = useMemo(() => run.filter(isToolRunItem), [run]);
-  const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root), [run, root]);
+  const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root, !running), [run, root, running]);
   const moreOf = useCallback(
     (entry: Extract<TimelineItem, { kind: 'tool' }>) => truncationControl(entry, onExpandRow),
     [onExpandRow],

@@ -482,7 +482,7 @@ private fun RegularToolRow(
     if (confirming && activity != null && actions != null) StopConfirmation(activityState?.stopWarning, onConfirm = { confirming = false; actions.onStop(activity.id) }, onDismiss = { confirming = false })
 }
 
-/** Adjacent completed tool calls sharing the same `mergeKey`, collapsed into one `×N` row. */
+/** Adjacent tool calls sharing the same `mergeKey`, collapsed into one `×N` row. */
 @Composable
 internal fun MergedToolRow(
     group: ToolRunGroupEntry.Merged,
@@ -494,7 +494,8 @@ internal fun MergedToolRow(
     val environment = rememberResourceEnvironment()
     var open by rememberSaveable(group.key) { mutableStateOf(false) }
     val truncated = LocalTruncatedRows.current
-    LaunchedEffect(open, group.key, truncated) {
+    // A group opened while running may gain calls or receive a truncated result before it settles.
+    LaunchedEffect(open, group.key, group.items.size, group.runningCount, truncated) {
         if (open && truncated != null) {
             val keys = truncated.keys.value
             for (sub in group.items) {
@@ -508,7 +509,7 @@ internal fun MergedToolRow(
         open = open,
         onToggle = { open = !open },
         danger = group.failed,
-        leading = { ToolIcon(toolIcon(group.presentation.icon), tint = if (group.failed) colors.danger else colors.fg4) },
+        leading = { RunningMark(group.running) { ToolIcon(toolIcon(group.presentation.icon), tint = if (group.failed) colors.danger else colors.fg4) } },
         title = { ToolRowHeaderContent(group.presentation, secondaryOverride = secondary) },
         inline = {
             ToolMetaBadges(

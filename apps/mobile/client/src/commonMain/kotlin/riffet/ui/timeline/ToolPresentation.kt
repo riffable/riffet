@@ -453,7 +453,7 @@ fun toolRunSummary(
     )
 }
 
-/** One entry in a `ToolRun` after collapsing adjacent completed calls that share a `mergeKey`. */
+/** One entry in a `ToolRun` after collapsing adjacent calls that share a `mergeKey`. */
 sealed interface ToolRunGroupEntry {
     data class Single(val item: TimelineItem, val index: Int) : ToolRunGroupEntry
 
@@ -464,8 +464,10 @@ sealed interface ToolRunGroupEntry {
         val added: Int,
         val removed: Int,
         val files: Int,
+        val runningCount: Int,
         val failed: Boolean,
     ) : ToolRunGroupEntry {
+        val running: Boolean get() = runningCount > 0
         val showsDiffStats: Boolean get() = !failed && (added > 0 || removed > 0 || files > 1)
     }
 }
@@ -473,21 +475,21 @@ sealed interface ToolRunGroupEntry {
 private fun mergeableRow(
     item: TimelineItem,
     root: String?,
+    stale: Boolean,
     presentationsByKey: Map<String, ToolPresentation>?,
 ): ToolRowPresentation? {
     if (item !is TimelineItem.Tool || item.job != null) return null
     val activity = currentToolActivity(item)
     if (activity?.kind == NativeActivityKind.BACKGROUND_TASK) return null
     if (toolKind(item.event.base) == "agent") return null
-    val rawStatus = text(item.event.data["status"]) ?: text(item.event.data["state"]) ?: "completed"
-    if (rawStatus in activeToolStates) return null
+    if (stale && (text(item.event.data["status"]) ?: text(item.event.data["state"])) in activeToolStates) return null
     val row = presentationsByKey?.get(item.key)?.row ?: describeToolRow(item.event.data, L10n.uiText("core.tool.call"), root)
     return row.takeUnless { it.mergeKey.isNullOrEmpty() }
 }
 
 /**
- * Collapse adjacent completed tool calls inside a `ToolRun` that share the same `mergeKey`
- * (matching the web's `groupAdjacentToolRunEntries`). Never merges across thoughts, jobs, or running/dangling calls.
+ * Group adjacent calls as soon as their targets match. Calls still pending after the turn
+ * ends stay separate so each can show its unfinished state, as on the web.
  */
 fun groupAdjacentToolRunEntries(
     entries: List<TimelineItem>,
@@ -499,7 +501,7 @@ fun groupAdjacentToolRunEntries(
     var index = 0
     while (index < entries.size) {
         val entry = entries[index]
-        val row = mergeableRow(entry, root, presentationsByKey)
+        val row = mergeableRow(entry, root, stale, presentationsByKey)
         if (row == null || entry !is TimelineItem.Tool) {
             out += ToolRunGroupEntry.Single(entry, index)
             index += 1
@@ -510,7 +512,7 @@ fun groupAdjacentToolRunEntries(
         var next = index + 1
         while (next < entries.size) {
             val candidate = entries[next]
-            val nextRow = mergeableRow(candidate, root, presentationsByKey)
+            val nextRow = mergeableRow(candidate, root, stale, presentationsByKey)
             if (candidate !is TimelineItem.Tool || nextRow == null || nextRow.mergeKey != row.mergeKey) break
             group += candidate
             next += 1
@@ -522,10 +524,12 @@ fun groupAdjacentToolRunEntries(
             var removed = 0
             val diffFilePaths = LinkedHashSet<String>()
             var unkeyedDiffs = 0
+            var runningCount = 0
             var failed = false
             for (sub in group) {
                 val pres = presentationsByKey?.get(sub.key)
                 if (pres != null) {
+                    if (pres.running) runningCount++
                     if (pres.failed) failed = true
                     added += pres.added
                     removed += pres.removed
@@ -537,7 +541,8 @@ fun groupAdjacentToolRunEntries(
                     }
                 } else {
                     val view = toolView(sub.event.base, root)
-                    if (view.status == "failed" && view.status !in activeToolStates) failed = true
+                    if (view.status in activeToolStates) runningCount++
+                    if (view.status == "failed") failed = true
                     val stats = toolDiffStats(view)
                     if (stats != null) {
                         added += stats.added
@@ -558,6 +563,7 @@ fun groupAdjacentToolRunEntries(
                 added = added,
                 removed = removed,
                 files = diffFilePaths.size + unkeyedDiffs,
+                runningCount = runningCount,
                 failed = failed,
             )
         }
