@@ -1017,7 +1017,7 @@ struct RowBuilder {
         let secondary = row.mergedSecondary ?? row.secondary
         let inline = toolMetaPieces(row, mergedCount: group.items.count, showDiffStats: group.showsDiffStats, added: group.added, removed: group.removed, files: group.files)
         let header = DisclosureSpec(
-            icon: .symbol(ToolSymbols.symbol(row.icon), size: 12, color: group.failed ? style.color(\.danger) : style.color(\.fg4)),
+            icon: group.running ? .spinner : .symbol(ToolSymbols.symbol(row.icon), size: 12, color: group.failed ? style.color(\.danger) : style.color(\.fg4)),
             title: row.verb,
             titleFont: style.mono(12, .medium),
             titleMinWidth: style.s(48),
@@ -1037,7 +1037,7 @@ struct RowBuilder {
                 cursor += 7
             }
             cursor += textBlock(text.plain("#\(index + 1)", size: 11, color: style.color(\.fg4), mono: true), x: x + lead, y: cursor, width: width - lead - tail, selectable: false) + 4
-            let pres = toolPresentation(item: sub, root: root, stale: true)
+            let pres = toolPresentation(item: sub, root: root, stale: false)
             cursor += toolDetails(pres, sessionId: sub.event.sessionId, x: x + lead, y: cursor, width: width - lead - tail)
         }
         return cursor + 8 - y

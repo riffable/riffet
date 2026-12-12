@@ -473,7 +473,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
     <div className="flex min-w-0 flex-col gap-3">
       {items.map((subItem, idx) => {
         const subView = views[idx]!;
-        const subFailed = !activeToolStates.has(subView.status) && subView.status === 'failed';
+        const running = activeToolStates.has(subView.status);
         const body = toolContents(subView, t`、`, root, onOpenPath, onRevealPath);
         const subMore = moreOf?.(subItem);
         return (
@@ -482,7 +482,8 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
               <div data-item-key={subItem.key} className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex items-center gap-2 font-mono text-2xs tabular-nums text-fg-4">
                   <span>#{idx + 1}</span>
-                  {subFailed && <RowOutcome failed />}
+                  {running && <Spinner />}
+                  {subView.status === 'failed' && <RowOutcome failed />}
                 </div>
                 {body}
                 {subMore}
@@ -496,7 +497,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
 }
 
 /**
- * Adjacent completed tool calls that targeted the same resource or polling endpoint, collapsed to
+ * Adjacent tool calls that target the same resource or polling endpoint, collapsed to
  * one scannable row with `×N`. Expanding reveals every individual call's command, diffs, and output.
  */
 export const MergedToolRow = memo(function MergedToolRow({ items, presentation, onOpenPath, onRevealPath, root, moreOf, reveal }: {
@@ -510,7 +511,8 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
 }) {
   const views = useMemo(() => items.map(item => toolView(item.event, root)), [items, root]);
   const stats = useViewsDiffStats(views);
-  const failed = views.some(view => !activeToolStates.has(view.status) && view.status === 'failed');
+  const running = views.some(view => activeToolStates.has(view.status));
+  const failed = views.some(view => view.status === 'failed');
   const [open, setOpen] = useRemembered('tool', false);
   useLayoutEffect(() => { if (reveal !== undefined) setOpen(true); }, [reveal, setOpen]);
   const Icon = toolIcons[presentation.icon] ?? IconWrench;
@@ -519,7 +521,7 @@ export const MergedToolRow = memo(function MergedToolRow({ items, presentation, 
       touchCompact
       expandable
       failed={failed}
-      icon={<Icon className={cn(failed && 'text-danger')} />}
+      icon={running ? <Spinner className={cn(failed && 'text-danger')} /> : <Icon className={cn(failed && 'text-danger')} />}
       title={<ToolVerbLabel verb={presentation.verb} />}
       detail={<ToolTargetSlot presentation={presentation} merged />}
       inline={<ToolMetaSlot presentation={presentation} stats={stats} mergedCount={items.length} failed={failed} />}

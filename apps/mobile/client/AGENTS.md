@@ -30,6 +30,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 外部行为
 
+- `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
 - 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
 - iOS 与 macOS 以 `RiffetKit.framework` 嵌入使用，Android 作为 Gradle 依赖使用。
 

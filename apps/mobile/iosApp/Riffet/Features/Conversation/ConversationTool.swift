@@ -252,7 +252,7 @@ private struct ConversationToolImage: View {
     }
 }
 
-/// Adjacent completed tool calls sharing the same `mergeKey`, collapsed into one `×N` row.
+/// Adjacent tool calls sharing the same `mergeKey`, collapsed into one `×N` row.
 struct ConversationMergedTool: View {
     let group: ToolRunGroupEntryMerged
     let workbench: Workbench
@@ -276,6 +276,7 @@ struct ConversationMergedTool: View {
                 ConversationToolRowHeader(
                     row: group.presentation,
                     secondaryOverride: group.presentation.mergedSecondary ?? group.presentation.secondary,
+                    running: group.running,
                     failed: group.failed,
                     mergedCount: group.items.count,
                     showsDiffStats: group.showsDiffStats,
@@ -291,7 +292,7 @@ struct ConversationMergedTool: View {
                     ForEach(Array(group.items.enumerated()), id: \.offset) { _, sub in
                         ConversationToolDetails(
                             item: sub,
-                            tool: ConversationToolPresentations.value(item: sub, root: root, stale: true),
+                            tool: ConversationToolPresentations.value(item: sub, root: root, stale: false),
                             workbench: workbench,
                             projectID: projectID
                         )
