@@ -325,12 +325,17 @@ internal fun rememberPageBackState(animateEntrance: Boolean): PageBackState {
  * scrim is drawn outside the shift for the same reason.
  */
 @Composable
-internal fun Modifier.coveredBy(cover: PageBackState?): Modifier {
+internal fun Modifier.coveredBy(cover: PageBackState?, opaqueCover: Boolean = false): Modifier {
     if (cover == null) return this
     val scrim = MaterialTheme.colorScheme.scrim
     return drawWithContent {
+        // Keep the tabs measured for back gestures. Re-read both animation values at draw time
+        // so the underlying page is painted on the very first exposed frame.
+        val revealed = cover.revealed
+        val preview = cover.preview
+        if (opaqueCover && revealed == 0f && preview == 0f) return@drawWithContent
         drawContent()
-        val covered = (1f - cover.revealed) * (1f - cover.preview * 0.5f)
+        val covered = (1f - revealed) * (1f - preview * 0.5f)
         if (covered > 0f) drawRect(scrim, alpha = cover.style.coveredPageDim * covered)
     }.graphicsLayer {
         val sliding = cover.slides && cover.revealed > 0f && cover.preview == 0f

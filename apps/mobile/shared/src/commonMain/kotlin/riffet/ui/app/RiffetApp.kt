@@ -1281,7 +1281,12 @@ internal fun Workbench(
                     // Retain the tabs under a session; covered controls leave the accessibility tree.
                     val tabBounds = if (topHalf != null && active == null) Modifier.fillMaxWidth().height(topHalf).clipToBounds()
                         else Modifier.fillMaxSize()
-                    Box(tabBounds.then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier).coveredBy((sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs })
+                    val opaquePage = pageColor().alpha == 1f
+                    Box(tabBounds.then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier)
+                        .coveredBy(
+                            (sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs },
+                            opaqueCover = covering && !layout.tablet && layout.tabletop == null && opaquePage,
+                        )
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()

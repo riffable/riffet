@@ -3,6 +3,7 @@
 package riffet.ui.design
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -185,13 +186,14 @@ internal fun RiffetMaterialRecordedContent(capture: MaterialCapture, content: @C
 
 /** Shows a platform view only once the sources around it have stopped recording. */
 @Composable
-internal fun RiffetMaterialPlatformView(content: @Composable () -> Unit) {
+internal fun RiffetMaterialPlatformView(placeholder: Modifier, content: @Composable () -> Unit) {
     val capture = LocalMaterial.current.capture ?: return content()
     DisposableEffect(capture) {
         capture.attach()
         onDispose { capture.detach() }
     }
-    if (capture.platformViews > 0) content()
+    // Until the capture is parked, keep the row's reserved height through this apply pass.
+    if (capture.platformViews > 0) content() else Box(placeholder)
 }
 
 /** New Popup/Dialog windows consume their nearest available background, not an inherited shell. */
@@ -222,18 +224,19 @@ internal fun materialContentBackground(background: Color): Color {
  */
 @Composable
 internal fun Modifier.riffetMaterialSource(
-    background: Color = LocalRiffetSurfaces.current.page,
+    background: Color? = LocalRiffetSurfaces.current.page,
     zIndex: Float = 0f,
     key: Any? = null,
     capture: MaterialCapture? = LocalMaterial.current.capture,
     enabled: Boolean = true,
 ): Modifier {
     val environment = LocalMaterial.current
-    return if (environment.material == SurfaceMaterial.SOLID || environment.recorded) this
-    else if (capture != null && capture.platformViews > 0) background(background.copy(alpha = 1f))
-    else then(SourceRegistrationElement(environment.sources, enabled))
-        .hazeSource(if (enabled) environment.sources.state else environment.sources.parkedState, zIndex, key)
-        .background(background.copy(alpha = 1f))
+    if (environment.material == SurfaceMaterial.SOLID || environment.recorded) return this
+    // Never record a WebView's draw functor. Parking removes demand without rebuilding the layout.
+    val recording = enabled && (capture == null || capture.platformViews == 0)
+    val source = then(SourceRegistrationElement(environment.sources, recording))
+        .hazeSource(if (recording) environment.sources.state else environment.sources.parkedState, zIndex, key)
+    return if (background == null) source else source.background(background.copy(alpha = 1f))
 }
 
 /** Count source-node attachment, matching Haze area's node lifetime rather than composition presence. */

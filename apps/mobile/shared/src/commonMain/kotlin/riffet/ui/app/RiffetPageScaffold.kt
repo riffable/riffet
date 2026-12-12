@@ -1,5 +1,7 @@
 package riffet.ui.app
 
+import riffet.ui.design.LocalRiffetSurfaces
+
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.roundToInt
@@ -140,8 +142,10 @@ internal fun RiffetPageScaffold(
     val edgeRow = pageColor()
     val bodyModifier = Modifier.fillMaxSize()
         .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
-        .riffetMaterialSource(zIndex = 1f, capture = capture, enabled = active)
-        .appearancePageBackground(pageColor())
+        // An opaque page already supplies the base inside the source. Keep the matte for translucent themes.
+        .riffetMaterialSource(background = LocalRiffetSurfaces.current.page.takeIf { edgeRow.alpha < 1f },
+            zIndex = 1f, capture = capture, enabled = active)
+        .appearancePageBackground(edgeRow)
         .drawBehind {
             val top = glow?.invoke()?.takeIf { it.isSpecified } ?: return@drawBehind
             val height = GlowHeight.toPx().coerceAtMost(size.height)

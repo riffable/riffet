@@ -132,10 +132,12 @@ internal fun ServerContentPreview(path: String, source: String? = null, language
             "line" to previewColorHex(colors.line), "accent" to previewColorHex(colors.accent))
         try {
             html = if (source != null && language != null) {
-                val fragment = (theme + listOf("source" to source, "language" to language)).joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
-                val encoded = RiffetJson.instance.encodeToString("#" + fragment).replace("<", "\\u003c")
                 val shell = RendererShells.escaped(path)
-                withContext(Dispatchers.Default) { htmlPreviewFrame(htmlAttribute("<script>location.hash=$encoded;</script>") + shell, interactive = true, generated = true) }  // compose-pitfalls: allow the preview box keeps its fixed 320dp while the page is built
+                withContext(Dispatchers.Default) { // compose-pitfalls: allow source encoding and HTML keep the same preview bounds
+                    val fragment = (theme + listOf("source" to source, "language" to language)).joinToString("&") { (key, value) -> "${key.encodeURLParameter()}=${value.encodeURLParameter()}" }
+                    val encoded = RiffetJson.instance.encodeToString("#" + fragment).replace("<", "\\u003c")
+                    htmlPreviewFrame(htmlAttribute("<script>location.hash=$encoded;</script>") + shell, interactive = true, generated = true)
+                }
             } else {
                 val page = fetchServerPreview(path, parameters + theme + ("render" to "preview"))
                 withContext(Dispatchers.Default) { htmlPreviewDocument(page, interactive = true, generated = true) }  // compose-pitfalls: allow the preview box keeps its fixed 320dp while the page is built
