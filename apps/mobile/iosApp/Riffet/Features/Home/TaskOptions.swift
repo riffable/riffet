@@ -47,6 +47,34 @@ enum NativeConfigurationSummary {
         let next = NativeBackendDefaults(profileId: profileID, model: value, mode: old?.mode, approval: old?.approval, profileModels: nil)
         Task { if let saved = try? await api.updateSettings(body: AgentSettingsKt.agentDefaultsUpdate(agent: agent, defaults: next)) { workbench.store.applySavedSettings(settings: saved) } }
     }
+    @MainActor private static var approvalWriteVersion = 0
+    @MainActor private static var approvalWritesPending = 0
+    /// A new task's permission pick: updates the draft immediately and writes through to the
+    /// agent's saved defaults so future new sessions and Settings stay in sync.
+    @MainActor static func pickNewTaskApproval(workbench: Workbench, draft: MessageDraft, agent: String, catalog: NativeBackendCatalogEntry,
+                                               approval: String, remember: Bool) {
+        guard catalog.capabilities.supportsPermissionSelection,
+              catalog.capabilities.permissions.contains(where: { $0.id == approval }) else { return }
+        draft.approval = approval
+        guard remember, let api = workbench.api else { return }
+        let old = workbench.settings?.defaultsFor(agent: agent)
+        if old?.approval == approval, approvalWritesPending == 0 {
+            if draft.approval == approval { draft.approval = nil }
+            return
+        }
+        approvalWriteVersion += 1
+        let version = approvalWriteVersion
+        approvalWritesPending += 1
+        let next = NativeBackendDefaults(profileId: old?.profileId, model: old?.model, mode: old?.mode, approval: approval, profileModels: nil)
+        Task {
+            defer { approvalWritesPending -= 1 }
+            if let saved = try? await api.updateSettings(body: AgentSettingsKt.agentDefaultsUpdate(agent: agent, defaults: next)) {
+                guard version == approvalWriteVersion else { return }
+                workbench.store.applySavedSettings(settings: saved)
+                if draft.approval == approval { draft.approval = nil }
+            }
+        }
+    }
     static func approval(status: NativeStatus?, agent: String, sessionApproval: String?) -> String? {
         if let sessionApproval, !sessionApproval.isEmpty { return sessionApproval }
         if let value = status?.approval, !value.isEmpty { return value }
@@ -94,6 +122,7 @@ struct NewTaskOptions: View {
     var toolAgents = false
     var allowToolServers = false
     var allowTools = true
+    var rememberApproval = false
     var toolGroups: [String] = []
     var onPickTools: ([String]) -> Void = { _ in }
     @Environment(\.palette) private var palette
@@ -127,7 +156,9 @@ struct NewTaskOptions: View {
                 }
                 if catalog.capabilities.supportsPermissionSelection {
                     Section {
-                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, permissionAgent: catalog.agent) { draft.approval = $0 }
+                        ConfigurationOptionPicker(title: String(localized: "权限模式", bundle: .riffet), options: catalog.capabilities.permissions, selection: choice.approval, permissionAgent: catalog.agent) {
+                            NativeConfigurationSummary.pickNewTaskApproval(workbench: workbench, draft: draft, agent: agent, catalog: catalog, approval: $0, remember: rememberApproval)
+                        }
                     } header: { Text("权限模式") }
                 }
                 let riffetSupported = allowTools && catalog.capabilities.supportsRiffetTools && agent != AgentID.chat

@@ -174,6 +174,58 @@ class HomeConfigSettingsTest {
         started.client.close()
     }
 
+    @Test
+    fun rememberingApprovalWritesBackendDefaultsAndYieldsToLaterSettingsChanges() = runTest {
+        val codex = catalog(NativeBackendId.CODEX)
+        var serverSettings = AppSettings(
+            defaultBackendId = NativeBackendId.CODEX,
+            nativeBackendDefaults = mapOf(NativeBackendId.CODEX to NativeBackendDefaults(model = "server-default", mode = "agent", approval = "on-request")),
+        )
+        var patches = 0
+        val client = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = UnconfinedTestDispatcher(testScheduler)
+            addHandler { request ->
+                val headers = headersOf(HttpHeaders.ContentType, "application/json")
+                when (request.url.encodedPath) {
+                    "/api/backends" -> respond(WireJson.encodeToString(listOf(codex)), headers = headers)
+                    "/api/settings" -> {
+                        patches += 1
+                        serverSettings = serverSettings.copy(
+                            nativeBackendDefaults = mapOf(NativeBackendId.CODEX to NativeBackendDefaults(model = "server-default", mode = "agent", approval = "read-only")),
+                        )
+                        respond(WireJson.encodeToString(serverSettings), headers = headers)
+                    }
+                    else -> respond(WireJson.encodeToString(codex), headers = headers)
+                }
+            }
+        }))
+        val config = HomeConfig(RiffetApi(client, "http://127.0.0.1:9", parseContext = UnconfinedTestDispatcher(testScheduler)), CoroutineScope(UnconfinedTestDispatcher(testScheduler)), remembersPicks = true)
+        config.load("p1", serverSettings)
+        advanceUntilIdle()
+        assertEquals("on-request", config.approval)
+
+        var saved: AppSettings? = null
+        config.mode = "plan"
+        config.approval = "read-only"
+        config.rememberApproval("read-only") { saved = it }
+        advanceUntilIdle()
+        assertEquals(1, patches)
+        assertEquals("read-only", saved?.defaultsFor("codex")?.approval)
+        assertEquals("read-only", config.approval)
+
+        config.clearTransientPicks()
+        assertEquals("agent", config.mode, "work mode returns to the saved default for the next session")
+        assertEquals("read-only", config.approval, "remembered permission mode stays active")
+
+        val changedInSettings = serverSettings.copy(
+            nativeBackendDefaults = mapOf(NativeBackendId.CODEX to NativeBackendDefaults(model = "server-default", mode = "agent", approval = "on-request")),
+        )
+        config.load("p1", changedInSettings)
+        advanceUntilIdle()
+        assertEquals("on-request", config.approval, "later Settings updates are not shadowed by a remembered composer pick")
+        client.close()
+    }
+
     private fun entry(models: List<ModelInfo>, defaultModel: String) = catalog(NativeBackendId.CODEX).copy(
         profiles = listOf(
             NativeBackendProfile("local", NativeBackendId.CODEX, "CLI", isDefault = true),

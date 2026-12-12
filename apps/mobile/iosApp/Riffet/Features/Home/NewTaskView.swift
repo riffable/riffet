@@ -588,6 +588,7 @@ struct NewTaskView: View {
                                               toolLinkedStatus: workbench.list.linkedStatus,
                                               toolAgents: callsOffered,
                                               allowToolServers: allowServers,
+                                              rememberApproval: assistant == nil && member == nil && activeServerID.isEmpty,
                                               toolGroups: pickedTools, onPickTools: pickTools, extensions: extensions)) },
                                           close: { modelPanel = false })
                     }
@@ -879,8 +880,8 @@ struct NewTaskView: View {
             loadedCatalog = loaded; loadingCatalog = false
             let choice = NativeConfigurationSummary.choice(catalog: loaded, draft: draft, settings: settings)
             if draft.model != choice.model { draft.model = choice.model }
-            if draft.mode != choice.mode { draft.mode = choice.mode }
-            if draft.approval != choice.approval { draft.approval = choice.approval }
+            if let mode = draft.mode, mode != choice.mode { draft.mode = nil }
+            if let approval = draft.approval, approval != choice.approval || approval == settings?.defaultsFor(agent: agent)?.approval { draft.approval = nil }
         } catch is CancellationError {
             if contextKey == key { loadingCatalog = false }
         } catch {
@@ -927,6 +928,8 @@ struct NewTaskView: View {
             catch { prewarm.sendFailed(); throw error }
             let input = request.body.initialMessage
             let ids = Set(input?.attachments?.map(\.id) ?? [])
+            draft.mode = nil
+            draft.approval = nil
             draft.clear(sentText: input?.text ?? "", sentAttachments: draft.attachments.filter { ids.contains($0.id) }, sentReferences: draft.references)
             draft.save()
             try workbench.store.acknowledgePreparedCreation(id: request.id)

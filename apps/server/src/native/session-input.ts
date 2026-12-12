@@ -99,7 +99,8 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   }else if(mode!=='agent')throw new AppError('NATIVE_MODE_UNSUPPORTED','This backend does not support the requested mode');
   const memberApproval=member?.target?.permissionMode;
   const fallbackApproval=memberApproval&&capabilities.supportsPermissionSelection&&capabilities.permissions.some(item=>item.id===memberApproval)?memberApproval:undefined;
-  const approval=body.approval===undefined?(fallbackApproval??(applyBackendDefaults?defaults?.approval:undefined)??defaultBackendPermission(capabilities)):requireString(body.approval,'approval',100);
+  const savedApproval=defaults?.approval&&capabilities.supportsPermissionSelection&&capabilities.permissions.some(item=>item.id===defaults.approval)?defaults.approval:undefined;
+  const approval=body.approval===undefined?(fallbackApproval??savedApproval??defaultBackendPermission(capabilities)):requireString(body.approval,'approval',100);
   // Internal background runs for standing team members launch with `dontAsk`; drivers that
   // support that internal mode can omit it from the interactive composer picker.
   const standingBackgroundApproval=headers===undefined&&approval==='dontAsk'&&standing;

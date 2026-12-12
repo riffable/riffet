@@ -272,7 +272,12 @@ struct HomeView: View {
                             title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
                             selection: approval ?? defaultApproval,
                             modes: modes, modeSelection: effectiveMode, chooseMode: { mode = $0 }
-                        ) { approval = $0 }
+                        ) { next in
+                            approval = next
+                            guard !quickChat, !workbench.isRemoteProject(project) else { return }
+                            let selectedBackend = backend
+                            Task { await workbench.rememberDefaults(agent: selectedBackend, approval: next) }
+                        }
                             .equatable()
                             .disabled(!catalogCurrent)
                     }

@@ -168,13 +168,14 @@ export function createSettingsStore(initial: AppSettings, hooks: SettingsHooks =
      * A selection made in the composer or the new-session picker: shown at once, saved in the
      * background. Rapid choices coalesce, and the write that survives carries all of them.
      */
-    remember(backendId: NativeBackendId, patch: { profileId?: string; model?: string }, makeDefault = false): void {
+    remember(backendId: NativeBackendId, patch: { profileId?: string; model?: string; approval?: string }, makeDefault = false): void {
       const latest = get();
       const previous = latest.nativeBackendDefaults?.[backendId];
       const requested = { ...previous, ...patch };
       // An empty model means “use this profile’s configured default”. Do not persist it as an
       // override when clearing a selection during a profile switch.
       if (patch.model === '') delete requested.model;
+      if (patch.approval === '') delete requested.approval;
       // As the server will: a provider switched to without a model starts on the one last used there.
       const entry = rememberProfileModel(previous, requested, MODEL_PICKER_BUDGET.rememberedProviders);
       revision += 1;

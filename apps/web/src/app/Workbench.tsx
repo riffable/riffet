@@ -674,6 +674,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     if (assistantHome) { rememberMemberTarget({ backendId: homeBackendId, profileId: homeProfileId ?? null, model: model || null }); return; }
     settingsStore.remember(homeBackendId, { model });
   };
+  const rememberApproval = (approval: string) => {
+    if (remoteHomeServerId || assistantHome || !approval) return;
+    settingsStore.remember(homeBackendId, { approval });
+  };
 
   // The stores, the notification click and the header reach these through the handlers bag.
   useEffect(() => {
@@ -854,6 +858,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     onSelectNoProject: projectlessTasks ? selectNoProject : undefined,
     onError: pushError,
     onRememberModel: rememberModel,
+    onRememberApproval: rememberApproval,
   };
 
   // The 助理's empty state is its page, not the new-session page: its header is the 助理 title row.

@@ -1696,17 +1696,17 @@ final class Workbench {
         }
     }
 
-    func rememberDefaults(agent: String, profileId: String? = nil, model: String? = nil, makeDefault: Bool = false) async {
-        try? await saveDefaults(agent: agent, profileId: profileId, model: model, makeDefault: makeDefault)
+    func rememberDefaults(agent: String, profileId: String? = nil, model: String? = nil, approval: String? = nil, makeDefault: Bool = false) async {
+        try? await saveDefaults(agent: agent, profileId: profileId, model: model, approval: approval, makeDefault: makeDefault)
     }
 
     @ObservationIgnored private var defaultsRevision = 0
     @ObservationIgnored private var defaultsSave: Task<Void, Error>?
 
-    func saveDefaults(agent: String, profileId: String? = nil, model: String? = nil, makeDefault: Bool = false) async throws {
+    func saveDefaults(agent: String, profileId: String? = nil, model: String? = nil, approval: String? = nil, makeDefault: Bool = false) async throws {
         guard agent != AgentDirectory.quickChat else { return }
         if role == .window, let main = AppModel.shared.workbench, main !== self, main.baseURL == baseURL {
-            try await main.saveDefaults(agent: agent, profileId: profileId, model: model, makeDefault: makeDefault)
+            try await main.saveDefaults(agent: agent, profileId: profileId, model: model, approval: approval, makeDefault: makeDefault)
             return
         }
         defaultsRevision += 1
@@ -1714,14 +1714,14 @@ final class Workbench {
         let predecessor = defaultsSave
         let task = Task { @MainActor in
             _ = try? await predecessor?.value
-            try await self.writeDefaults(agent: agent, profileId: profileId, model: model, makeDefault: makeDefault)
+            try await self.writeDefaults(agent: agent, profileId: profileId, model: model, approval: approval, makeDefault: makeDefault)
         }
         defaultsSave = task
         defer { if defaultsRevision == revision { defaultsSave = nil } }
         try await task.value
     }
 
-    private func writeDefaults(agent: String, profileId: String?, model: String?, makeDefault: Bool) async throws {
+    private func writeDefaults(agent: String, profileId: String?, model: String?, approval: String?, makeDefault: Bool) async throws {
         var map = agentDefaults(from: store.list.value.settings)
         let previous = map[agent]
         let nextModel: String?
@@ -1730,11 +1730,17 @@ final class Workbench {
         } else {
             nextModel = previous?.model
         }
+        let nextApproval: String?
+        if let approval {
+            nextApproval = approval.isEmpty ? nil : approval
+        } else {
+            nextApproval = previous?.approval
+        }
         map[agent] = NativeBackendDefaults(
             profileId: profileId ?? previous?.profileId,
             model: nextModel,
             mode: previous?.mode,
-            approval: previous?.approval,
+            approval: nextApproval,
             profileModels: nil
         )
         let patch = SettingsPatch.make(
