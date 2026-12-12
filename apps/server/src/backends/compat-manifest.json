@@ -55,14 +55,14 @@
     },
     "codex": {
       "tier": "A",
-      "testedThrough": "0.173.0",
-      "testedAt": "2026-12-03",
-      "os": "darwin",
+      "testedThrough": "0.177.3",
+      "testedAt": "2026-12-12",
+      "os": "linux",
       "mode": "mock-llm",
       "notes": "Baseline from real CLI + loopback model recordings on 0.172.0; remaining scenarios await unified TCK run.",
       "scenarios": {
-        "probe-basic": { "status": "pass", "note": "version=0.173.0" },
-        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=9046ms" },
+        "probe-basic": { "status": "pass", "note": "version=0.177.3" },
+        "probe-timeout-recovery": { "status": "pass", "note": "elapsed=9030ms" },
         "prewarm-hit-miss": { "status": "pass" },
         "basic-turn": { "status": "pass" },
         "multi-turn": { "status": "pass" },
@@ -99,9 +99,15 @@
         "http-error-recovery": { "status": "pass" },
         "cross-version-resume": { "status": "pass" },
         "skills-discovery": { "status": "pass", "note": "ext=true slash=true" },
-        "mcp-tools-audit": { "status": "pass", "note": "tools=30" },
-        "side-chat": { "status": "pass" }
-      }
+        "mcp-tools-audit": { "status": "pass", "note": "tools=33" },
+        "side-chat": { "status": "pass" },
+        "long-paste": {"status":"pass"},
+        "turn-error-settles": {"status":"pass"},
+        "healthy-stop": {"status":"pass"},
+        "stop-always-releases": {"status":"pass"},
+        "zero-output-disconnect": {"status":"pass"}
+      },
+      "vocabulary": ["item:AgentMessage","item:CommandExecution","item:Reasoning","item:SubAgentActivity","item:UserMessage","row:event_msg:item_completed","row:event_msg:task_complete","row:event_msg:task_started","row:event_msg:thread_settings_applied","row:event_msg:token_count","row:event_msg:turn_aborted","row:inter_agent_communication_metadata","row:response_item:agent_message","row:response_item:function_call","row:response_item:function_call_output","row:response_item:message","row:response_item:reasoning","row:retained_context:verified_answer","row:session_meta","row:token_usage_record","row:turn_context","row:world_state"]
     },
     "traex": {
       "tier": "A",

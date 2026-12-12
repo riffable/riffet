@@ -182,7 +182,9 @@ export class CodexSettings {
       if (standing) return traeStandingPermissions(permission, Boolean(standing.publicStateRoot));
     }
     if (this.ctx.flavor.id === 'traex' && !force && this.nativeApproval === permission.id && !this.ctx.host.getSession(this.ctx.sessionId).configPending) return {};
-    if (this.ctx.thread().standingProfile(permission)) return { approvalPolicy: permission.approvalPolicy };
+    if (this.ctx.thread().standingProfile(permission)) {
+      return { approvalPolicy: permission.approvalPolicy, ...(permission.approvalsReviewer ? { approvalsReviewer: permission.approvalsReviewer } : {}) };
+    }
     return permissionParamsOf(permission, sandboxField);
   }
 

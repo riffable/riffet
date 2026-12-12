@@ -52,7 +52,9 @@ export function normalizePermission(value: string | undefined, flavor: CodexFlav
 export function permissionOf(value: string | undefined, flavor: CodexFlavor['id'] = 'codex'): Permission {
   const id = normalizePermission(value, flavor);
   const permission = CODEX_PERMISSIONS[id === 'auto-review' ? 'on-request' : id];
-  if (flavor !== 'traex') return { ...permission, id };
+  // Eligible OpenAI sessions in Codex 0.177+ default `approvalsReviewer` to `auto_review`;
+  // Riffet's Codex presets all route approvals to the user unless a custom reviewer is chosen.
+  if (flavor !== 'traex') return { ...permission, id, approvalsReviewer: 'user' };
   // TRAE's native workspace profile includes network access. Its Auto Mode uses that same
   // profile with Guardian review; always name the reviewer so leaving Auto Mode clears it.
   return { ...permission, id, approvalsReviewer: id === 'auto-review' ? 'auto_review' : 'user', permissions: {
@@ -266,7 +268,8 @@ export const RIFFET_MCP_EXPOSURE = {
 export function permissionParamsOf(permission: Permission, sandboxField: 'sandbox' | 'sandboxPolicy'): Record<string, unknown> {
   return {
     approvalPolicy: permission.approvalPolicy,
-    ...(permission.permissions ? { permissions: permission.permissions, approvalsReviewer: permission.approvalsReviewer }
+    ...(permission.approvalsReviewer ? { approvalsReviewer: permission.approvalsReviewer } : {}),
+    ...(permission.permissions ? { permissions: permission.permissions }
       : { [sandboxField]: sandboxField === 'sandbox' ? permission.sandbox : sandboxPolicyOf(permission.sandbox) }),
   };
 }

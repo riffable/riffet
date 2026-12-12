@@ -7,7 +7,7 @@ import * as kit from '@riffet/plugin-api/kit';
 import type { Project } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { availabilityOf } from './availability.js';
-import { executableOf, matchesRuntimeFingerprint, probeAppServer, reportedTraePermission, riffetMcpOverride, runtimeFingerprintFor } from './config.js';
+import { executableOf, matchesRuntimeFingerprint, permissionOf, permissionParamsOf, probeAppServer, reportedTraePermission, riffetMcpOverride, runtimeFingerprintFor } from './config.js';
 import { codexFlavor, traexFlavor, type CodexFlavor } from './flavors.js';
 
 const project = { cwd: '/workspace/profile-test' } as Project;
@@ -62,6 +62,19 @@ it.each(['apiEndpoint', 'apiKey'])('does not migrate an old builtin after changi
   const builtin = profile(codexFlavor);
   const changed = { ...builtin, config: { ...builtin.config, [key]: key === 'apiEndpoint' ? 'https://gateway.example/v1' : 'test-only-key' } };
   expect(matchesRuntimeFingerprint(legacyFingerprint(builtin, codexFlavor), project, changed, codexFlavor)).toBe(false);
+});
+
+it('explicitly sends user approvalsReviewer on Codex presets so Codex 0.177+ does not default to auto_review', () => {
+  expect(permissionParamsOf(permissionOf('on-request', 'codex'), 'sandbox')).toEqual({
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    sandbox: 'workspace-write',
+  });
+  expect(permissionParamsOf(permissionOf('read-only', 'codex'), 'sandboxPolicy')).toMatchObject({
+    approvalPolicy: 'on-request',
+    approvalsReviewer: 'user',
+    sandboxPolicy: { type: 'readOnly', networkAccess: false },
+  });
 });
 
 it('recognizes only unmodified TRAE native presets, never custom effective profiles', () => {

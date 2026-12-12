@@ -115,12 +115,12 @@ describe('codexTrustArgs', () => {
   it('supplies project trust without bypassing hook review', async () => {
     const { cwd, key } = await workspace();
     expect(codexTrustArgs(cwd)).toEqual([
-      '-c', `projects.${JSON.stringify(key)}.trust_level="trusted"`,
+      '-c', `projects={${JSON.stringify(key)}={trust_level="trusted"}}`,
     ]);
   });
 
-  it('escapes a path the way TOML does', () => {
-    expect(codexTrustArgs('/not/here/we"ird\\path')[1]).toBe('projects."/not/here/we\\"ird\\\\path".trust_level="trusted"');
+  it('escapes a path the way TOML does and keeps dotted paths inside an inline table', () => {
+    expect(codexTrustArgs('/not/here/.cache/we"ird\\path')[1]).toBe('projects={"/not/here/.cache/we\\"ird\\\\path"={trust_level="trusted"}}');
   });
 });
 
