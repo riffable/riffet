@@ -28,10 +28,11 @@
 
 ### 验收结论
 
-截至 `7a619ffc`，Android 已完成 debug、benchmark 和 release 三种 APK 构建。五个 Kotlin 模块共 473 项 JVM 测试通过，2 项跳过。实测使用独立包名、调试签名的 benchmark 包。
+第三轮图表预览改造后，Android 已完成 debug、benchmark 和 release 三种 APK 构建。五个 Kotlin 模块共 475 项 JVM 测试通过，2 项跳过。实测使用独立包名、调试签名的 benchmark 包。
 
 - [第一轮架构改造](android/measurement.md#已配对真机对照)在单机有缓存时测得 20 次冷启动中位数 97 ms，打开 260 轮会话的最慢帧 28.33 ms。列表滑动最慢帧从 19.17 ms 增到 29.04 ms。
 - [第二轮渲染优化](android/measurement.md#长代码与短距离滚动)以 `fbf66c84` 为对照。打开含 576 行 Kotlin 的会话，三次最慢帧的中位数从 98.18 ms 降至 40.01 ms。长会话滚动整帧 p95 从 17.05 ms 降至 16.22 ms，主线程区间 p95 从 4.60 ms 增至 5.17 ms。[图表首次显示](android/measurement.md#对齐主线程等待和-webview-绘制)仍有长帧，同一位置最慢的 doFrame 从 56.72 ms 增至 77.58 ms。
+- [第三轮图表预览](android/measurement.md#图表加载期间再次拖动)按装载实例共享渲染脚本。WebView 创建后若用户再次拖动，等列表停稳才首次绘制。该场景按住期间的最长主线程帧从 71.60 ms 降至两次复测的 8.29 和 9.42 ms。抬手后仍有超过 60 ms 的主线程帧。
 
 120 Hz 持续交互、低端机、全天稳态和发布构建的实测仍缺达标证据。Apple 消费端需要在对应构建环境复核。
 

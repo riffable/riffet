@@ -110,20 +110,69 @@ from overlaps group by upid,ts,dur order by dur desc;
   console.log(waits.includes('\n') ? 'Longest postAndWait intervals and overlapping render work (ms)\n' + waits : 'No postAndWait intervals recorded');
 }
 
+// Only match complete single-pointer dispatch intervals on the same thread and device.
+// Report the full length of overlapping work, including frames that straddle a boundary.
+if (frames.length) {
+  const touch = query(`
+with
+  events as materialized (
+    select p.upid,t.utid,t.tid=p.pid as main,s.id,s.ts,s.ts+s.dur as end_ts,s.dur,s.name
+    from slice s join thread_track tt on s.track_id=tt.id join thread t using(utid) join process p using(upid)
+    where p.name='${app}' and s.dur>0 and (
+      s.name glob 'dispatchInputEvent MotionEvent ACTION_* deviceId=*'
+      or s.name glob 'WebViewFunctor::draw*'
+      or (s.depth=0 and s.name glob 'Choreographer#doFrame*'))
+  ),
+  input as (
+    select *,substr(name,instr(name,'deviceId=')) as device
+    from events where main and (name glob '* ACTION_DOWN *' or name glob '* ACTION_UP *' or name glob '* ACTION_CANCEL *')
+  ),
+  edges as (
+    select *, lead(ts) over win as next_ts, lead(name) over win as next_name
+    from input
+    window win as (partition by utid,substr(device,1,instr(device||' ',' ')-1) order by ts,id)
+  ),
+  gestures as (
+    select upid,ts,next_ts as end_ts from edges
+    where name glob '* ACTION_DOWN *' and (next_name glob '* ACTION_UP *' or next_name glob '* ACTION_CANCEL *')
+  ),
+  work as (
+    select *, exists(select 1 from gestures g
+      where g.upid=e.upid and g.ts<e.end_ts and e.ts<g.end_ts) as touching
+    from events e where (main and name glob 'Choreographer#doFrame*') or name glob 'WebViewFunctor::draw*'
+  )
+select (select count(*) from gestures) as gestures,
+  (select count(*) from edges) - 2*(select count(*) from gestures) as unmatched_edges,
+  round(max(case when name glob 'Choreographer#doFrame*' and touching then dur end)/1e6,2) as max_touch_frame_ms,
+  round(max(case when name glob 'WebViewFunctor::draw*' then dur end)/1e6,2) as max_webview_ms,
+  round(max(case when name glob 'WebViewFunctor::draw*' and touching then dur end)/1e6,2) as max_touch_webview_ms
+from work;
+`);
+  console.log('Touch dispatch intervals and longest overlapping slices (ms)\n' + touch);
+}
+
+const loss = query(`
+select name, severity, sum(value) as total from stats
+where value > 0 and (severity='data_loss' or name in ('traced_buf_bytes_overwritten','traced_chunks_discarded'))
+group by name, severity order by name;
+`);
+if (loss.includes('\n')) {
+  console.warn('Trace buffer diagnostics\n' + loss);
+  if (loss.includes('data_loss') || loss.includes('traced_buf_bytes_overwritten')) {
+    console.warn('Trace data lost. Shorten the recording before comparing entire gestures.');
+    process.exitCode = 2;
+  }
+}
+
 // A display frame can contain multiple layers. Preserve the layer and reason, avoid a combined rate.
 try {
   const rows = query(`
-select a.layer_name, a.jank_type, count(*) as samples,
-  (select sum(value) from stats where name = 'traced_buf_bytes_overwritten') as overwritten_bytes
+select a.layer_name, a.jank_type, count(*) as samples
 from actual_frame_timeline_slice a join process p using (upid)
 where p.name = '${app}' and a.dur > 0
 group by a.layer_name, a.jank_type order by samples desc;
 `);
   console.log(rows.includes('\n') ? rows : 'FrameTimeline unavailable for this capture');
-  if (rows.split('\n').slice(1).some(row => Number(row.split(',').at(-1)) > 0)) {
-    console.warn('The trace buffer wrapped. Shorten the recording before comparing entire gestures.');
-    process.exitCode = 2;
-  }
 } catch {
   console.warn('FrameTimeline query unavailable. Inspect the saved trace with a current trace processor.');
 }

@@ -68,6 +68,7 @@ function frames(action, label = '') {
   const out = rest.includes('--stdin') ? readFileSync(0, 'utf8') : adb('shell', 'dumpsys', 'gfxinfo', app, 'framestats');
   const intervals = [];
   let incomplete = 0;
+  let skipped = 0;
   let header = null;
   const frames = [];
   for (const line of out.split('\n')) {
@@ -76,6 +77,13 @@ function frames(action, label = '') {
     if (!header || !/^\d+,/.test(line)) continue;
     const row = Object.fromEntries(line.split(',').map((value, index) => [header[index], Number(value)]));
     const valid = value => Number.isSafeInteger(value) && value > 0;
+    // HWUI FrameInfoFlags::SkippedFrame. Completion fields can belong to an older frame.
+    // Keep these in the incomplete count. Do not reject other nonzero flags.
+    if (Number.isSafeInteger(row.Flags) && (row.Flags & 8) !== 0) {
+      skipped++;
+      incomplete++;
+      continue;
+    }
     if (!valid(row.IntendedVsync) || !valid(row.FrameCompleted) || row.FrameCompleted <= row.IntendedVsync) {
       incomplete++;
       continue;
@@ -97,7 +105,7 @@ function frames(action, label = '') {
   const deadlines = frames.filter(frame => frame.late != null);
   const late = deadlines.filter(frame => frame.late).length;
   const summary = {
-    label, frames: frames.length, incomplete, deadlines: deadlines.length,
+    label, frames: frames.length, incomplete, skipped, deadlines: deadlines.length,
     missingDeadlines: frames.length - deadlines.length,
     late: deadlines.length ? late : null,
     latePercent: deadlines.length && deadlines.length === frames.length && !incomplete
@@ -107,7 +115,7 @@ function frames(action, label = '') {
   if (rest.includes('--json')) console.log(JSON.stringify(summary));
   else {
     const format = stats => stats ? Object.entries(stats).map(([key, ms]) => key + ' ' + ms).join(' · ') + ' ms' : 'unavailable';
-    console.log(`${label} | frames ${summary.frames} · incomplete ${incomplete} · whole ${format(summary.wholeMs)}`);
+    console.log(`${label} | frames ${summary.frames} · incomplete ${incomplete} (skipped ${skipped}) · whole ${format(summary.wholeMs)}`);
     console.log(`main thread ${format(summary.mainMs)} · past deadline ${summary.late ?? 'unknown'}/${summary.deadlines} · missing ${summary.missingDeadlines} · late ${summary.latePercent == null ? 'unknown' : summary.latePercent + '%'}`);
   }
   // Missing deadlines are common on older APIs. Report timings, never claim a zero miss rate.
