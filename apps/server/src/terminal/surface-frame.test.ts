@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { ControlClient, tmuxTooOld } from './control.js';
 import { muxExecutable } from './mux-bin.js';
 import { Store } from '../store.js';
+import { buildMuxSurfaceFrame } from './mux-host.js';
 import { TerminalService } from './service.js';
 import { SurfaceFrameCache, type SurfaceSource } from './surface-frame.js';
 
@@ -230,4 +231,54 @@ it('bounds concurrent capture and yields between a burst of 64 independent frame
   expect(frames.every(f => f?.grid.cell(99, 39)?.char === 'a')).toBe(true);
   expect(peak).toBe(4);
   expect(performance.now() - start).toBeLessThan(5_000);
+});
+
+it('serves injected frames from hot cache without capturing and isolates overscan cache keys', async () => {
+  const source: SurfaceSource = { epoch: 1, host: 'mux', key: '1/s1/5/0/1' };
+  const captureMux = vi.fn(async (_id, _src, nextId, options?: { overscanAbove?: number; overscanBelow?: number }) =>
+    buildMuxSurfaceFrame('pane-1', 1, {
+      cols: 20,
+      rows: 2,
+      cursorX: 0,
+      cursorY: 0,
+      cursorVisible: true,
+      alternateScreen: false,
+      paneDead: false,
+      ...(options?.overscanAbove ? { overscanAbove: options.overscanAbove } : {}),
+      rowsData: [
+        ...(options?.overscanAbove ? [{ text: 'above', viewportY: -1 }] : []),
+        { text: options?.overscanAbove ? 'with-overscan' : 'viewport-only', viewportY: 0 },
+        { text: 'row-1', viewportY: 1 },
+      ],
+    }, nextId),
+  );
+  const cache = new SurfaceFrameCache(() => source, vi.fn(async () => ''), captureMux);
+
+  const injected = buildMuxSurfaceFrame('pane-1', 1, {
+    cols: 20,
+    rows: 2,
+    cursorX: 1,
+    cursorY: 0,
+    cursorVisible: true,
+    alternateScreen: false,
+    paneDead: false,
+    rowsData: [{ text: 'pushed-frame', viewportY: 0 }, { text: 'row-1', viewportY: 1 }],
+  }, () => 42)!.frame;
+
+  cache.inject('pane-1', source.key, injected);
+  expect(await cache.read('pane-1', false)).toBe(injected);
+  expect(captureMux).not.toHaveBeenCalled();
+
+  // Requesting overscan does not hit the regular viewport entry and forwards options to captureMux.
+  const withOverscan = await cache.read('pane-1', false, undefined, { overscanAbove: 1 });
+  expect(captureMux).toHaveBeenCalledTimes(1);
+  expect(captureMux).toHaveBeenLastCalledWith('pane-1', source, expect.any(Function), { overscanAbove: 1 });
+  expect(withOverscan?.frameId).toBeGreaterThan(42);
+  expect(withOverscan?.overscanAboveRows).toEqual([{ text: 'above' }]);
+
+  // Subsequent regular read must not reuse the overscan entry.
+  const regular = await cache.read('pane-1', false);
+  expect(captureMux).toHaveBeenCalledTimes(2);
+  expect(regular?.overscanAboveRows).toBeUndefined();
+  expect(regular?.grid.rowText(0)).toBe('viewport-only');
 });

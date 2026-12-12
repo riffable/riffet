@@ -45,6 +45,7 @@ pub trait PtyBackend {
     fn escalate_sigkill(&self);
     fn foreground_command(&self) -> Option<String>;
     fn foreground_cwd(&self) -> Option<String>;
+    fn is_password_input(&self) -> bool;
     fn close_master(&mut self);
 }
 
@@ -465,6 +466,17 @@ impl UnixPty {
         proc_info::process_cwd(fg).or_else(|| proc_info::process_cwd(self.pid))
     }
 
+    pub fn is_password_input(&self) -> bool {
+        if self.closed || self.master_fd < 0 {
+            return false;
+        }
+        let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::tcgetattr(self.master_fd, &mut termios) };
+        rc == 0
+            && (termios.c_lflag & libc::ICANON) != 0
+            && (termios.c_lflag & libc::ECHO) == 0
+    }
+
     pub fn close_master(&mut self) {
         if !self.closed && self.master_fd >= 0 {
             unsafe {
@@ -521,6 +533,10 @@ impl PtyBackend for UnixPty {
 
     fn foreground_cwd(&self) -> Option<String> {
         UnixPty::foreground_cwd(self)
+    }
+
+    fn is_password_input(&self) -> bool {
+        UnixPty::is_password_input(self)
     }
 
     fn close_master(&mut self) {

@@ -2,8 +2,10 @@ import { readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   TerminalAppearance,
+  TerminalCommandBlock,
   TerminalGridDiagnostics,
   TerminalInfo,
+  TerminalProgress,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type {
@@ -77,6 +79,8 @@ export interface MuxStatus {
   paneTitle?: string;
   title?: string;
   commandRunning?: boolean;
+  passwordInput?: boolean;
+  progress?: TerminalProgress | null;
   meta?: Record<string, string>;
 }
 
@@ -89,6 +93,52 @@ export interface MuxSubscribeResult {
   foregroundCommand?: string;
   paneTitle?: string;
   commandRunning?: boolean;
+  passwordInput?: boolean;
+  progress?: TerminalProgress | null;
+}
+
+const COMMAND_BLOCK_STATUSES = new Set<TerminalCommandBlock['status']>([
+  'prompt',
+  'input',
+  'running',
+  'completed',
+  'failed',
+]);
+
+/** Normalizes a `riffet-mux` OSC 9;4 progress payload (`{ state, progress? }`) into a `TerminalProgress` or `undefined` on remove/invalid. */
+export function normalizeMuxProgress(raw: unknown): TerminalProgress | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as { state?: unknown; progress?: unknown; value?: unknown };
+  const state = candidate.state;
+  if (state !== 'set' && state !== 'error' && state !== 'indeterminate' && state !== 'pause') {
+    return undefined;
+  }
+  const rawValue = typeof candidate.progress === 'number' ? candidate.progress : candidate.value;
+  if (typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0) {
+    return { state, value: Math.min(100, Math.round(rawValue)) };
+  }
+  return { state };
+}
+
+/** Normalizes a `riffet-mux` OSC 133 command block payload into a `TerminalCommandBlock`. */
+export function normalizeMuxCommandBlock(raw: unknown): TerminalCommandBlock | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== 'number' || !Number.isFinite(obj.id) || obj.id < 0) return undefined;
+  if (typeof obj.status !== 'string' || !COMMAND_BLOCK_STATUSES.has(obj.status as TerminalCommandBlock['status'])) {
+    return undefined;
+  }
+  if (typeof obj.startedAtMs !== 'number' || !Number.isFinite(obj.startedAtMs)) return undefined;
+  return {
+    id: Math.trunc(obj.id),
+    cwd: typeof obj.cwd === 'string' ? obj.cwd : '',
+    status: obj.status as TerminalCommandBlock['status'],
+    startedAtMs: Math.trunc(obj.startedAtMs),
+    ...(typeof obj.command === 'string' ? { command: obj.command } : {}),
+    ...(typeof obj.finishedAtMs === 'number' && Number.isFinite(obj.finishedAtMs) ? { finishedAtMs: Math.trunc(obj.finishedAtMs) } : {}),
+    ...(typeof obj.durationMs === 'number' && Number.isFinite(obj.durationMs) ? { durationMs: Math.max(0, Math.trunc(obj.durationMs)) } : {}),
+    ...(typeof obj.exitCode === 'number' && Number.isFinite(obj.exitCode) ? { exitCode: Math.trunc(obj.exitCode) } : {}),
+  };
 }
 
 export type MuxReadTextMode = 'plain_trimmed' | 'styled' | 'joined' | 'tail';
@@ -143,6 +193,9 @@ export interface MuxWireRow {
   runs?: readonly MuxWireStyleRun[];
   softWrapped?: boolean;
   geometryUnknown?: boolean;
+  viewportY?: number;
+  rowId?: string;
+  dirty?: boolean;
 }
 
 export interface MuxSurfaceFramePayload {
@@ -162,7 +215,62 @@ export interface MuxSurfaceFramePayload {
   syncActive?: boolean;
   styleAvailable?: boolean;
   truncated?: boolean;
+  dirty?: 'none' | 'partial' | 'full';
+  delta?: boolean;
+  passwordInput?: boolean;
+  cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
+  overscanAbove?: number;
+  overscanBelow?: number;
   rowsData: readonly MuxWireRow[];
+}
+
+export interface MuxSurfaceWatchOptions {
+  mode?: 'sync_or_quiet' | 'sync_only' | 'quiet_only';
+  quietMs?: number;
+  maxIntervalMs?: number;
+  deltaOnly?: boolean;
+  overscanAbove?: number;
+  overscanBelow?: number;
+}
+
+export interface MuxScrollbackRangeOptions {
+  screen?: 'primary' | 'alternate';
+  startRow: number;
+  rowCount: number;
+  mode?: 'vt' | 'plain';
+  unwrap?: boolean;
+  trim?: boolean;
+}
+
+export interface MuxScrollbackRangeResult {
+  screen: string;
+  startRow: number;
+  returnedRows: number;
+  totalScrollbackRows: number;
+  bytes: Buffer;
+}
+
+export interface MuxSearchMatch {
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
+  viewportStartRow?: number | null;
+  viewportEndRow?: number | null;
+}
+
+export interface MuxSearchResult {
+  needle: string;
+  totalMatches: number;
+  activeScreen: string;
+  truncated: boolean;
+  matches: MuxSearchMatch[];
+}
+
+export interface MuxSurfaceCaptureOptions {
+  overscanAbove?: number;
+  overscanBelow?: number;
+  forceFull?: boolean;
 }
 
 const DEFAULT_STYLE: CellStyle = Object.freeze({
@@ -290,7 +398,30 @@ interface StoredMuxRow {
   readonly textColumns: number;
   readonly offsets?: Int32Array;
   readonly runs: readonly CellStyleRun[];
+  readonly softWrapped: boolean;
   readonly geometryUnknown: boolean;
+}
+
+const FROM_STORED_ROWS = Symbol('MuxCellGrid.fromStoredRows');
+
+interface StoredRowsInit {
+  readonly [FROM_STORED_ROWS]: true;
+  readonly cols: number;
+  readonly rows: number;
+  readonly styleAvailable: boolean;
+  readonly truncated: boolean;
+  readonly stored: readonly StoredMuxRow[];
+}
+
+function emptyStoredRow(cols: number): StoredMuxRow {
+  return Object.freeze({
+    text: '',
+    columns: cols,
+    textColumns: 0,
+    runs: NO_RUNS,
+    softWrapped: false,
+    geometryUnknown: false,
+  });
 }
 
 function isPlainAscii(text: string): boolean {
@@ -346,8 +477,48 @@ function buildStoredRow(wire: MuxWireRow, frameCols: number): StoredMuxRow {
     textColumns,
     ...(offsets ? { offsets } : {}),
     runs,
+    softWrapped: Boolean(wire.softWrapped),
     geometryUnknown: Boolean(wire.geometryUnknown),
   });
+}
+
+function partitionMuxRows(
+  payload: Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'rowsData'>,
+): { viewportRows: readonly StoredMuxRow[]; overscanAboveRows?: readonly CellGridRow[] } {
+  const emptyRow = emptyStoredRow(payload.cols);
+  const hasViewportY = payload.rowsData.some(row => typeof row.viewportY === 'number');
+  if (!hasViewportY) {
+    const viewportRows: StoredMuxRow[] = [];
+    for (let y = 0; y < payload.rows; y += 1) {
+      const wireRow = payload.rowsData[y];
+      viewportRows.push(wireRow ? buildStoredRow(wireRow, payload.cols) : emptyRow);
+    }
+    return { viewportRows: Object.freeze(viewportRows) };
+  }
+
+  const viewportRows: StoredMuxRow[] = new Array<StoredMuxRow>(payload.rows).fill(emptyRow);
+  const above: Array<{ vy: number; row: CellGridRow }> = [];
+  for (const wireRow of payload.rowsData) {
+    const vy = wireRow.viewportY;
+    if (typeof vy !== 'number' || !Number.isInteger(vy)) continue;
+    if (vy < 0) {
+      above.push({
+        vy,
+        row: Object.freeze({
+          text: wireRow.text ?? '',
+          ...(wireRow.softWrapped ? { softWrapped: true } : {}),
+          ...(wireRow.geometryUnknown ? { geometryUnknown: true } : {}),
+        }),
+      });
+    } else if (vy < payload.rows) {
+      viewportRows[vy] = buildStoredRow(wireRow, payload.cols);
+    }
+  }
+  above.sort((a, b) => a.vy - b.vy);
+  return {
+    viewportRows: Object.freeze(viewportRows),
+    ...(above.length > 0 ? { overscanAboveRows: Object.freeze(above.map(entry => entry.row)) } : {}),
+  };
 }
 
 /**
@@ -361,26 +532,53 @@ export class MuxCellGrid implements CellGrid {
   readonly truncated: boolean;
   private readonly rowsData: readonly StoredMuxRow[];
 
-  constructor(payload: Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'styleAvailable' | 'truncated' | 'rowsData'>) {
+  constructor(
+    payload:
+      | Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'styleAvailable' | 'truncated' | 'rowsData'>
+      | StoredRowsInit,
+  ) {
     this.cols = payload.cols;
     this.rows = payload.rows;
     this.styleAvailable = payload.styleAvailable ?? true;
     this.truncated = Boolean(payload.truncated);
 
-    const rowsData: StoredMuxRow[] = [];
-    const emptyRow: StoredMuxRow = Object.freeze({
-      text: '',
-      columns: payload.cols,
-      textColumns: 0,
-      runs: NO_RUNS,
-      geometryUnknown: false,
-    });
-    for (let y = 0; y < payload.rows; y += 1) {
-      const wireRow = payload.rowsData[y];
-      rowsData.push(wireRow ? buildStoredRow(wireRow, payload.cols) : emptyRow);
+    if (FROM_STORED_ROWS in payload) {
+      if (payload.stored.length === payload.rows) {
+        this.rowsData = Object.isFrozen(payload.stored) ? payload.stored : Object.freeze([...payload.stored]);
+      } else {
+        const emptyRow = emptyStoredRow(payload.cols);
+        const normalized: StoredMuxRow[] = [];
+        for (let y = 0; y < payload.rows; y += 1) {
+          normalized.push(payload.stored[y] ?? emptyRow);
+        }
+        this.rowsData = Object.freeze(normalized);
+      }
+    } else {
+      this.rowsData = partitionMuxRows(payload).viewportRows;
     }
-    this.rowsData = Object.freeze(rowsData);
     Object.freeze(this);
+  }
+
+  static fromStoredRows(
+    cols: number,
+    rows: number,
+    styleAvailable: boolean,
+    truncated: boolean,
+    rowsData: readonly StoredMuxRow[],
+  ): MuxCellGrid {
+    return new MuxCellGrid({
+      [FROM_STORED_ROWS]: true,
+      cols,
+      rows,
+      styleAvailable,
+      truncated,
+      stored: rowsData,
+    });
+  }
+
+  /** Internal read-only row storage for zero-copy incremental delta merges. */
+  storedRows(): readonly StoredMuxRow[] {
+    return this.rowsData;
   }
 
   row(y: number): CellGridRow | undefined {
@@ -389,6 +587,7 @@ export class MuxCellGrid implements CellGrid {
     if (!stored) return undefined;
     return Object.freeze({
       text: stored.text,
+      ...(stored.softWrapped ? { softWrapped: true } : {}),
       ...(stored.geometryUnknown ? { geometryUnknown: true } : {}),
     });
   }
@@ -449,14 +648,7 @@ export class MuxCellGrid implements CellGrid {
   }
 }
 
-/** Builds a frozen `TerminalSurfaceFrame` directly from a `riffet-mux` payload without reparsing VT. */
-export function buildMuxSurfaceFrame(
-  terminalId: string,
-  epoch: number,
-  payload: MuxSurfaceFramePayload,
-  nextFrameId: () => number,
-  runtime?: TerminalRuntime,
-): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
+function validatePayloadGeometry(payload: MuxSurfaceFramePayload): { cols: number; rows: number; cursorX: number; cursorY: number } | undefined {
   const { cols, rows, cursorY } = payload;
   if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols < 1 || rows < 1) return undefined;
   // Map Ghostty's `(cols - 1, cursorPendingWrap=true)` onto the shared contract's `cursorX === cols`.
@@ -464,8 +656,20 @@ export function buildMuxSurfaceFrame(
   if (!Number.isSafeInteger(cursorX) || cursorX < 0 || cursorX > cols || !Number.isSafeInteger(cursorY) || cursorY < 0 || cursorY >= rows) {
     return undefined;
   }
+  return { cols, rows, cursorX, cursorY };
+}
 
-  const grid = new MuxCellGrid(payload);
+function assembleMuxSurfaceFrame(
+  terminalId: string,
+  epoch: number,
+  payload: MuxSurfaceFramePayload,
+  geometry: { cols: number; rows: number; cursorX: number; cursorY: number },
+  grid: MuxCellGrid,
+  overscanAboveRows: readonly CellGridRow[] | undefined,
+  nextFrameId: () => number,
+  runtime?: TerminalRuntime,
+): { frame: TerminalSurfaceFrame; raw: readonly string[] } {
+  const { cols, rows, cursorX, cursorY } = geometry;
   const hasHostTiming = typeof payload.outputRevision === 'number'
     || typeof payload.capturedAtMs === 'number'
     || typeof payload.lastOutputAtMs === 'number'
@@ -509,10 +713,55 @@ export function buildMuxSurfaceFrame(
     paneInMode: false,
     paneDead: Boolean(payload.paneDead),
     ...(grid.truncated ? { truncated: true } : {}),
+    ...(payload.dirty !== undefined ? { dirty: payload.dirty } : {}),
+    ...(payload.passwordInput !== undefined ? { passwordInput: Boolean(payload.passwordInput) } : {}),
+    ...(payload.cursorVisualStyle !== undefined ? { cursorVisualStyle: payload.cursorVisualStyle } : {}),
+    ...(typeof payload.overscanAbove === 'number' && Number.isFinite(payload.overscanAbove) ? { overscanAbove: payload.overscanAbove } : {}),
+    ...(typeof payload.overscanBelow === 'number' && Number.isFinite(payload.overscanBelow) ? { overscanBelow: payload.overscanBelow } : {}),
+    ...(overscanAboveRows && overscanAboveRows.length > 0 ? { overscanAboveRows } : {}),
     grid,
   });
-  const raw = payload.rowsData.map(row => row.text ?? '');
+  const raw = grid.storedRows().map(row => row.text);
   return { frame, raw };
+}
+
+/** Builds a frozen `TerminalSurfaceFrame` directly from a `riffet-mux` payload without reparsing VT. */
+export function buildMuxSurfaceFrame(
+  terminalId: string,
+  epoch: number,
+  payload: MuxSurfaceFramePayload,
+  nextFrameId: () => number,
+  runtime?: TerminalRuntime,
+): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
+  const geometry = validatePayloadGeometry(payload);
+  if (!geometry) return undefined;
+  const { viewportRows, overscanAboveRows } = partitionMuxRows(payload);
+  const grid = MuxCellGrid.fromStoredRows(
+    geometry.cols,
+    geometry.rows,
+    payload.styleAvailable ?? true,
+    Boolean(payload.truncated),
+    viewportRows,
+  );
+  return assembleMuxSurfaceFrame(terminalId, epoch, payload, geometry, grid, overscanAboveRows, nextFrameId, runtime);
+}
+
+interface CachedMuxSurface {
+  readonly epoch: number;
+  readonly outputRevision?: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly paneId: string;
+  readonly cursorX: number;
+  readonly cursorY: number;
+  readonly cursorVisible: boolean;
+  readonly alternateScreen: boolean;
+  readonly paneDead: boolean;
+  readonly lastOutputAt?: number;
+  readonly styleAvailable: boolean;
+  readonly passwordInput?: boolean;
+  readonly cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
+  readonly grid: MuxCellGrid;
 }
 
 export interface MuxHostDeps {
@@ -526,7 +775,31 @@ export interface MuxHostDeps {
  * Node-side host adapter driving per-terminal `riffet-mux` daemons over Unix domain sockets.
  */
 export class MuxHost {
+  private readonly lastSurface = new Map<string, CachedMuxSurface>();
+
   constructor(private readonly deps: MuxHostDeps) {}
+
+  private getLastSurface(terminalId: string): CachedMuxSurface | undefined {
+    const entry = this.lastSurface.get(terminalId);
+    if (!entry) return undefined;
+    this.lastSurface.delete(terminalId);
+    this.lastSurface.set(terminalId, entry);
+    return entry;
+  }
+
+  private setLastSurface(terminalId: string, entry: CachedMuxSurface): void {
+    this.lastSurface.delete(terminalId);
+    while (this.lastSurface.size >= TERMINAL_BUDGET.surfaceCachedFrames) {
+      const oldest = this.lastSurface.keys().next().value;
+      if (oldest === undefined) break;
+      this.lastSurface.delete(oldest);
+    }
+    this.lastSurface.set(terminalId, entry);
+  }
+
+  invalidateSurfaceCache(terminalId: string): void {
+    this.lastSurface.delete(terminalId);
+  }
 
   socketPath(terminalId: string): string {
     return muxSocketPath(this.deps.socketDirectory, terminalId);
@@ -639,7 +912,13 @@ export class MuxHost {
 
   async subscribe(
     client: MuxSessionClient,
-    options: { wantSeed: boolean; maxScrollbackRows?: number },
+    options: {
+      wantSeed: boolean;
+      maxScrollbackRows?: number;
+      streamMode?: 'raw' | 'sync_paced';
+      paceMs?: number;
+      maxHoldMs?: number;
+    },
     onWireResult?: (result: MuxSubscribeResult) => void,
   ): Promise<MuxSubscribeResult> {
     type SubscribeMeta = {
@@ -652,21 +931,31 @@ export class MuxHost {
       paneTitle?: string;
       title?: string;
       commandRunning?: boolean;
+      passwordInput?: boolean;
+      progress?: unknown;
     };
-    const normalize = ({ meta: res, bytes }: { meta: SubscribeMeta; bytes: Buffer }): MuxSubscribeResult => ({
-      seq: res.seq ?? 0,
-      cols: res.cols ?? 80,
-      rows: res.rows ?? 24,
-      ...(options.wantSeed ? { seed: bytes } : {}),
-      ...(res.cwd ? { cwd: res.cwd } : {}),
-      ...(res.foregroundCommand || res.fgCommand ? { foregroundCommand: res.foregroundCommand ?? res.fgCommand } : {}),
-      ...(res.paneTitle || res.title ? { paneTitle: res.paneTitle ?? res.title } : {}),
-      ...(res.commandRunning !== undefined ? { commandRunning: res.commandRunning } : {}),
-    });
+    const normalize = ({ meta: res, bytes }: { meta: SubscribeMeta; bytes: Buffer }): MuxSubscribeResult => {
+      const progress = normalizeMuxProgress(res.progress);
+      return {
+        seq: res.seq ?? 0,
+        cols: res.cols ?? 80,
+        rows: res.rows ?? 24,
+        ...(options.wantSeed ? { seed: bytes } : {}),
+        ...(res.cwd ? { cwd: res.cwd } : {}),
+        ...(res.foregroundCommand || res.fgCommand ? { foregroundCommand: res.foregroundCommand ?? res.fgCommand } : {}),
+        ...(res.paneTitle || res.title ? { paneTitle: res.paneTitle ?? res.title } : {}),
+        ...(res.commandRunning !== undefined ? { commandRunning: res.commandRunning } : {}),
+        ...(typeof res.passwordInput === 'boolean' ? { passwordInput: res.passwordInput } : {}),
+        ...(res.progress !== undefined ? { progress: progress ?? null } : {}),
+      };
+    };
 
     const raw = await client.requestBytes<SubscribeMeta>('subscribe', {
       wantSeed: options.wantSeed,
       maxScrollbackRows: options.maxScrollbackRows ?? TERMINAL_SCROLLBACK_ROWS,
+      ...(options.streamMode !== undefined ? { streamMode: options.streamMode } : {}),
+      ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}),
+      ...(options.maxHoldMs !== undefined ? { maxHoldMs: options.maxHoldMs } : {}),
     }, 10_000, onWireResult ? frame => onWireResult(normalize(frame)) : undefined);
 
     return normalize(raw);
@@ -675,6 +964,27 @@ export class MuxHost {
   async unsubscribe(client: MuxSessionClient): Promise<void> {
     if (client.isClosed) return;
     await client.requestJson('unsubscribe', {}, 2_000).catch(() => undefined);
+  }
+
+  async watchSurface(
+    client: MuxSessionClient,
+    options: MuxSurfaceWatchOptions = {},
+  ): Promise<{ outputRevision?: number }> {
+    const params: Record<string, unknown> = {
+      ...(options.mode !== undefined ? { mode: options.mode } : {}),
+      ...(options.quietMs !== undefined ? { quietMs: options.quietMs } : {}),
+      ...(options.maxIntervalMs !== undefined ? { maxIntervalMs: options.maxIntervalMs } : {}),
+      ...(options.deltaOnly !== undefined ? { deltaOnly: options.deltaOnly } : {}),
+      ...(options.overscanAbove !== undefined ? { overscanAbove: options.overscanAbove } : {}),
+      ...(options.overscanBelow !== undefined ? { overscanBelow: options.overscanBelow } : {}),
+    };
+    const res = await client.requestJson<{ outputRevision?: number }>('watch_surface', params, 5_000);
+    return typeof res?.outputRevision === 'number' ? { outputRevision: res.outputRevision } : {};
+  }
+
+  async unwatchSurface(client: MuxSessionClient): Promise<void> {
+    if (client.isClosed) return;
+    await client.requestJson('unwatch_surface', {}, 2_000).catch(() => undefined);
   }
 
   writeInput(terminalId: string, bytes: Uint8Array): void {
@@ -695,13 +1005,163 @@ export class MuxHost {
   }
 
   async resize(terminalId: string, cols: number, rows: number): Promise<void> {
-    await this.request(terminalId, 'resize', { cols, rows }, 5_000);
+    this.invalidateSurfaceCache(terminalId);
+    try {
+      await this.request(terminalId, 'resize', { cols, rows }, 5_000);
+    } finally {
+      this.invalidateSurfaceCache(terminalId);
+    }
   }
 
   async setAppearance(terminalId: string, appearance: TerminalAppearance | undefined): Promise<void> {
-    await this.request(terminalId, 'set_appearance', appearance
-      ? { fg: appearance.foreground, bg: appearance.background, scheme: terminalAppearanceTone(appearance) }
-      : { reset: true }, 5_000);
+    this.invalidateSurfaceCache(terminalId);
+    try {
+      await this.request(terminalId, 'set_appearance', appearance
+        ? { fg: appearance.foreground, bg: appearance.background, scheme: terminalAppearanceTone(appearance) }
+        : { reset: true }, 5_000);
+    } finally {
+      this.invalidateSurfaceCache(terminalId);
+    }
+  }
+
+  /**
+   * Applies a full or incremental `riffet-mux` surface payload against this terminal's cached baseline.
+   * Updates `lastSurface` only for regular viewport frames without overscan.
+   */
+  applySurfacePayload(
+    terminalId: string,
+    epoch: number,
+    payload: MuxSurfaceFramePayload,
+    nextFrameId: () => number,
+    runtime?: TerminalRuntime,
+    forceFull?: boolean,
+  ): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
+    const geometry = validatePayloadGeometry(payload);
+    if (!geometry) return undefined;
+    const { cols, rows } = geometry;
+    const hasOverscan = (payload.overscanAbove ?? 0) > 0
+      || (payload.overscanBelow ?? 0) > 0
+      || payload.rowsData.some(row => typeof row.viewportY === 'number' && (row.viewportY < 0 || row.viewportY >= rows));
+    const prev = !hasOverscan && !forceFull ? this.getLastSurface(terminalId) : undefined;
+    const prevMatches = prev !== undefined
+      && prev.epoch === epoch
+      && prev.cols === cols
+      && prev.rows === rows
+      && prev.alternateScreen === Boolean(payload.alternateScreen);
+
+    let grid: MuxCellGrid;
+    let overscanAboveRows: readonly CellGridRow[] | undefined;
+
+    if (payload.delta === true) {
+      if (!prevMatches || hasOverscan) return undefined;
+      if (payload.dirty === 'none' && payload.rowsData.length === 0) {
+        grid = prev.grid;
+      } else {
+        const merged = [...prev.grid.storedRows()];
+        for (const wireRow of payload.rowsData) {
+          const vy = wireRow.viewportY;
+          if (typeof vy === 'number' && Number.isInteger(vy) && vy >= 0 && vy < rows) {
+            merged[vy] = buildStoredRow(wireRow, cols);
+          }
+        }
+        grid = MuxCellGrid.fromStoredRows(
+          cols,
+          rows,
+          payload.styleAvailable ?? prev.styleAvailable,
+          Boolean(payload.truncated),
+          merged,
+        );
+      }
+    } else {
+      const partitioned = partitionMuxRows(payload);
+      overscanAboveRows = partitioned.overscanAboveRows;
+      grid = MuxCellGrid.fromStoredRows(
+        cols,
+        rows,
+        payload.styleAvailable ?? true,
+        Boolean(payload.truncated),
+        partitioned.viewportRows,
+      );
+    }
+
+    const built = assembleMuxSurfaceFrame(
+      terminalId,
+      epoch,
+      payload,
+      geometry,
+      grid,
+      overscanAboveRows,
+      nextFrameId,
+      runtime,
+    );
+
+    if (!hasOverscan) {
+      this.setLastSurface(terminalId, {
+        epoch,
+        ...(built.frame.outputRevision !== undefined ? { outputRevision: built.frame.outputRevision } : {}),
+        cols,
+        rows,
+        paneId: built.frame.paneId,
+        cursorX: built.frame.cursorX,
+        cursorY: built.frame.cursorY,
+        cursorVisible: built.frame.cursorVisible,
+        alternateScreen: built.frame.alternateScreen,
+        paneDead: built.frame.paneDead,
+        ...(built.frame.lastOutputAt !== undefined ? { lastOutputAt: built.frame.lastOutputAt } : {}),
+        styleAvailable: grid.styleAvailable,
+        ...(built.frame.passwordInput !== undefined ? { passwordInput: built.frame.passwordInput } : {}),
+        ...(built.frame.cursorVisualStyle !== undefined ? { cursorVisualStyle: built.frame.cursorVisualStyle } : {}),
+        grid,
+      });
+    }
+
+    return built;
+  }
+
+  private reuseUnchangedSurface(
+    terminalId: string,
+    epoch: number,
+    prev: CachedMuxSurface,
+    outputRevision: number | undefined,
+    quietMs: number | undefined,
+    nextFrameId: () => number,
+    runtime?: TerminalRuntime,
+  ): { frame: TerminalSurfaceFrame; raw: readonly string[] } {
+    const rev = typeof outputRevision === 'number' && Number.isFinite(outputRevision)
+      ? outputRevision
+      : prev.outputRevision;
+    const resolvedQuietMs = typeof quietMs === 'number' && Number.isFinite(quietMs)
+      ? Math.max(0, quietMs)
+      : undefined;
+    const frame: TerminalSurfaceFrame = Object.freeze({
+      terminalId,
+      paneId: prev.paneId,
+      epoch,
+      ...(runtime ? { streamId: runtime.streamId } : {}),
+      frameId: nextFrameId(),
+      capturedAt: Date.now(),
+      ...(rev !== undefined ? { outputRevision: rev } : {}),
+      ...(prev.lastOutputAt !== undefined ? { lastOutputAt: prev.lastOutputAt } : {}),
+      ...(resolvedQuietMs !== undefined ? { quietMs: resolvedQuietMs } : {}),
+      coverage: 'continuous' as const,
+      cols: prev.cols,
+      rows: prev.rows,
+      cursorX: prev.cursorX,
+      cursorY: prev.cursorY,
+      cursorVisible: prev.cursorVisible,
+      alternateScreen: prev.alternateScreen,
+      paneInMode: false,
+      paneDead: prev.paneDead,
+      ...(prev.grid.truncated ? { truncated: true } : {}),
+      dirty: 'none' as const,
+      ...(prev.passwordInput !== undefined ? { passwordInput: prev.passwordInput } : {}),
+      ...(prev.cursorVisualStyle !== undefined ? { cursorVisualStyle: prev.cursorVisualStyle } : {}),
+      grid: prev.grid,
+    });
+    if (this.lastSurface.get(terminalId) === prev) {
+      this.setLastSurface(terminalId, prev);
+    }
+    return { frame, raw: prev.grid.storedRows().map(row => row.text) };
   }
 
   async surfaceFrame(
@@ -709,10 +1169,111 @@ export class MuxHost {
     epoch: number,
     nextFrameId: () => number,
     runtime?: TerminalRuntime,
+    options?: MuxSurfaceCaptureOptions,
   ): Promise<{ frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined> {
-    const res = await this.request<{ frame?: MuxSurfaceFramePayload } | MuxSurfaceFramePayload>(terminalId, 'surface_frame', {}, 5_000);
-    const payload = res && typeof res === 'object' && 'frame' in res && res.frame ? res.frame : (res as MuxSurfaceFramePayload);
-    return buildMuxSurfaceFrame(terminalId, epoch, payload, nextFrameId, runtime);
+    const overscanAbove = options?.overscanAbove && options.overscanAbove > 0 ? options.overscanAbove : 0;
+    const overscanBelow = options?.overscanBelow && options.overscanBelow > 0 ? options.overscanBelow : 0;
+    const hasOverscan = overscanAbove > 0 || overscanBelow > 0;
+    const prev = !hasOverscan && !options?.forceFull ? this.getLastSurface(terminalId) : undefined;
+    const canIncremental = prev !== undefined && prev.epoch === epoch && prev.outputRevision !== undefined;
+
+    const params: Record<string, unknown> = {
+      ...(canIncremental ? { sinceRevision: prev.outputRevision, deltaOnly: true } : {}),
+      ...(overscanAbove > 0 ? { overscanAbove } : {}),
+      ...(overscanBelow > 0 ? { overscanBelow } : {}),
+    };
+
+    type SurfaceFrameResponse =
+      | { unchanged: true; outputRevision?: number; quietMs?: number }
+      | { frame?: MuxSurfaceFramePayload }
+      | MuxSurfaceFramePayload;
+
+    const res = await this.request<SurfaceFrameResponse>(terminalId, 'surface_frame', params, 5_000);
+    if (res && typeof res === 'object' && 'unchanged' in res && res.unchanged === true) {
+      if (canIncremental) {
+        return this.reuseUnchangedSurface(terminalId, epoch, prev, res.outputRevision, res.quietMs, nextFrameId, runtime);
+      }
+      const fullRes = await this.request<{ frame?: MuxSurfaceFramePayload } | MuxSurfaceFramePayload>(terminalId, 'surface_frame', {}, 5_000);
+      const fullPayload = fullRes && typeof fullRes === 'object' && 'frame' in fullRes && fullRes.frame
+        ? fullRes.frame
+        : (fullRes as MuxSurfaceFramePayload);
+      return this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true);
+    }
+
+    const payload = res && typeof res === 'object' && 'frame' in res && res.frame
+      ? res.frame
+      : (res as MuxSurfaceFramePayload);
+    const applied = this.applySurfacePayload(terminalId, epoch, payload, nextFrameId, runtime, options?.forceFull);
+    if (!applied && payload?.delta) {
+      const fullRes = await this.request<{ frame?: MuxSurfaceFramePayload } | MuxSurfaceFramePayload>(
+        terminalId,
+        'surface_frame',
+        {
+          ...(overscanAbove > 0 ? { overscanAbove } : {}),
+          ...(overscanBelow > 0 ? { overscanBelow } : {}),
+        },
+        5_000,
+      );
+      const fullPayload = fullRes && typeof fullRes === 'object' && 'frame' in fullRes && fullRes.frame
+        ? fullRes.frame
+        : (fullRes as MuxSurfaceFramePayload);
+      return this.applySurfacePayload(terminalId, epoch, fullPayload, nextFrameId, runtime, true);
+    }
+    return applied;
+  }
+
+  async readScrollbackRange(
+    terminalId: string,
+    options: MuxScrollbackRangeOptions,
+    timeoutMs = 5_000,
+  ): Promise<MuxScrollbackRangeResult> {
+    type ScrollbackRangeMeta = {
+      screen?: string;
+      startRow?: number;
+      returnedRows?: number;
+      totalScrollbackRows?: number;
+    };
+    const params: Record<string, unknown> = {
+      startRow: options.startRow,
+      rowCount: options.rowCount,
+      ...(options.screen !== undefined ? { screen: options.screen } : {}),
+      ...(options.mode !== undefined ? { mode: options.mode } : {}),
+      ...(options.unwrap !== undefined ? { unwrap: options.unwrap } : {}),
+      ...(options.trim !== undefined ? { trim: options.trim } : {}),
+    };
+    const { meta, bytes } = await this.requestBytes<ScrollbackRangeMeta>(
+      terminalId,
+      'read_scrollback_range',
+      params,
+      timeoutMs,
+    );
+    return {
+      screen: meta.screen ?? options.screen ?? 'primary',
+      startRow: meta.startRow ?? options.startRow,
+      returnedRows: meta.returnedRows ?? 0,
+      totalScrollbackRows: meta.totalScrollbackRows ?? 0,
+      bytes,
+    };
+  }
+
+  async search(
+    terminalId: string,
+    needle: string,
+    maxMatches?: number,
+    timeoutMs = 5_000,
+  ): Promise<MuxSearchResult> {
+    const params: Record<string, unknown> = {
+      needle,
+      ...(maxMatches !== undefined ? { maxMatches } : {}),
+    };
+    const res = await this.request<Partial<MuxSearchResult>>(terminalId, 'search', params, timeoutMs);
+    return {
+      needle: res.needle ?? needle,
+      totalMatches: res.totalMatches ?? 0,
+      activeScreen: res.activeScreen ?? 'primary',
+      truncated: Boolean(res.truncated),
+      matches: Array.isArray(res.matches) ? res.matches : [],
+    };
   }
 
   async readText(terminalId: string, mode: MuxReadTextMode, scrollbackRows?: number, timeoutMs = 5_000): Promise<string | undefined> {
@@ -807,9 +1368,32 @@ export class MuxHost {
     return res.bytes;
   }
 
+  async commandBlocks(terminalId: string, limit = 64, timeoutMs = 5_000): Promise<TerminalCommandBlock[]> {
+    const clamped = Number.isFinite(limit) ? Math.max(1, Math.min(256, Math.trunc(limit))) : 64;
+    const res = await this.request<{ blocks?: unknown[] } | unknown[]>(
+      terminalId,
+      'command_blocks',
+      { limit: clamped },
+      timeoutMs,
+    );
+    const rawBlocks = Array.isArray(res) ? res : Array.isArray(res?.blocks) ? res.blocks : [];
+    const blocks: TerminalCommandBlock[] = [];
+    for (const raw of rawBlocks) {
+      const normalized = normalizeMuxCommandBlock(raw);
+      if (normalized) blocks.push(normalized);
+    }
+    return blocks;
+  }
+
   async status(terminalId: string, timeoutMs = 2_000): Promise<MuxStatus | undefined> {
     try {
-      return await this.request<MuxStatus>(terminalId, 'status', {}, timeoutMs);
+      const raw = await this.request<MuxStatus & { progress?: unknown }>(terminalId, 'status', {}, timeoutMs);
+      if (!raw || typeof raw !== 'object') return raw;
+      const progress = normalizeMuxProgress(raw.progress);
+      return {
+        ...raw,
+        ...(raw.progress !== undefined ? { progress: progress ?? null } : {}),
+      };
     } catch {
       return undefined;
     }
@@ -844,17 +1428,20 @@ export class MuxHost {
   }
 
   async kill(terminalId: string, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM', graceMs = PANE_HANGUP_GRACE_MS): Promise<void> {
+    this.invalidateSurfaceCache(terminalId);
     try {
       await this.request(terminalId, 'kill', { signal, graceMs }, Math.max(3_000, graceMs + 2_000));
       await this.request(terminalId, 'ack_destroy', {}, 2_000).catch(() => undefined);
     } catch (error) {
       if (!muxTargetMissing(error)) throw error;
     } finally {
+      this.invalidateSurfaceCache(terminalId);
       this.cleanupSocketFile(this.socketPath(terminalId));
     }
   }
 
   async ackDestroy(terminalId: string): Promise<void> {
+    this.invalidateSurfaceCache(terminalId);
     try {
       await this.request(terminalId, 'ack_destroy', {}, 2_000);
     } catch (error) {
@@ -862,6 +1449,7 @@ export class MuxHost {
         // Best-effort destruction; do not mask terminal exit completion.
       }
     } finally {
+      this.invalidateSurfaceCache(terminalId);
       this.cleanupSocketFile(this.socketPath(terminalId));
     }
   }
@@ -964,6 +1552,7 @@ export class MuxHost {
 
   /** Terminates every `riffet-mux` daemon inside this service's socket directory (used for ephemeral instances). */
   async killAllInSocketDir(): Promise<void> {
+    this.lastSurface.clear();
     const entries = this.listSocketFiles();
     await Promise.allSettled(entries.map(async file => {
       const sockPath = join(this.deps.socketDirectory, file);

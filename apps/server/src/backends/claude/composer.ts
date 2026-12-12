@@ -94,6 +94,14 @@ function wrappedDraftPrefix(grid: CellGrid, composer: SurfaceComposer, shown: st
       continue;
     }
     const y = input.top + index;
+    const row = grid.row(y);
+    const nextLine = lines[index + 1]!;
+    if (row?.softWrapped === true && input.right === grid.cols && line.length > 0 && nextLine.length > 0) {
+      if (expected[offset] === ' ' && !expected.startsWith(nextLine, offset) && expected.startsWith(nextLine, offset + 1)) {
+        offset++;
+      }
+      continue;
+    }
     const left = index === 0 ? input.left : continuationLeft;
     const end = inputEndColumn(grid, composer, y);
     // Ink leaves two columns beside editable text on 2.1.332. Retain the full-width

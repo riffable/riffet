@@ -54,9 +54,17 @@ export interface MuxOutputEvent {
 }
 
 export type MuxJsonEvent =
-  | { event: 'meta' | 'metaChanged'; cwd?: string; foregroundCommand?: string; paneTitle?: string; fgCommand?: string; title?: string }
+  | { event: 'meta' | 'metaChanged'; cwd?: string; foregroundCommand?: string; paneTitle?: string; fgCommand?: string; title?: string; passwordInput?: boolean }
   | { event: 'command_mark' | 'commandMark'; mark: 'A' | 'B' | 'C' | 'D' | string; exitCode?: number; outputRevision?: number }
   | { event: 'sync_frame'; outputRevision?: number; quietMs?: number }
+  | { event: 'surface_frame'; reason?: 'sync_frame' | 'quiet' | 'max_interval' | string; frame: Record<string, unknown> }
+  | { event: 'output_lagged'; seq?: number; droppedBytes?: number }
+  | { event: 'command_block'; block: Record<string, unknown>; outputRevision?: number }
+  | { event: 'progress'; state: string; progress?: number | null; outputRevision?: number }
+  | { event: 'notification'; title?: string; body?: string; outputRevision?: number }
+  | { event: 'bell'; count?: number; outputRevision?: number }
+  | { event: 'clipboard_write'; location?: string; mime?: string; text?: string; byteLen?: number; truncated?: boolean; outputRevision?: number }
+  | { event: 'unknown_sequence'; kind?: string; content?: string; truncated?: boolean; outputRevision?: number }
   | { event: 'exit'; exitCode?: number | null; signal?: number | string | null; outputRevision?: number }
   | { event: string; [key: string]: unknown };
 

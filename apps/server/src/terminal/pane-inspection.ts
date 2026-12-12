@@ -1,5 +1,5 @@
 import { readFile, readlink, realpath } from 'node:fs/promises';
-import type { Session, TerminalGridDiagnostics, TerminalInfo } from '../../../../packages/contracts/src/index.js';
+import type { Session, TerminalGridDiagnostics, TerminalHostKind, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { exec } from '../exec.js';
 import type { Store } from '../store.js';
@@ -28,6 +28,29 @@ export interface PaneInspectorDeps {
   runTmux(args: string[], timeout?: number, extraEnv?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<string>;
 }
 
+export function surfaceBaseKey(
+  epoch: number,
+  host: TerminalHostKind,
+  runtime: TerminalRuntime | undefined,
+  generation: number,
+): { key: string; bypassCache: boolean } {
+  const muxWatching = host === 'mux' && Boolean(runtime && (runtime.muxSurfaceWatchers ?? 0) > 0);
+  const muxUnsubscribed = host === 'mux' && (!runtime || (runtime.muxSubscribed === false && !muxWatching));
+  const revisionSegment = muxUnsubscribed
+    ? 'unsubscribed'
+    : (host === 'mux' && runtime?.muxSubscribed === false && muxWatching
+      ? `watch:${runtime.outputRevision}`
+      : runtime?.outputRevision);
+  const key = [
+    epoch,
+    runtime?.streamId,
+    revisionSegment,
+    runtime?.coverageRevision,
+    generation,
+  ].join('/');
+  return { key, bypassCache: muxUnsubscribed };
+}
+
 export class PaneInspector {
   private fallbackHost?: TmuxTerminalHost;
 
@@ -41,19 +64,12 @@ export class PaneInspector {
         if (generation === undefined || !info || info.state === 'exited') return undefined;
         const runtime = deps.runtime.get(id);
         const host = hostOf(info);
-        const muxUnsubscribed = host === 'mux' && (!runtime || runtime.muxSubscribed === false);
-        const key = [
-          info.epoch,
-          runtime?.streamId,
-          muxUnsubscribed ? 'unsubscribed' : runtime?.outputRevision,
-          runtime?.coverageRevision,
-          generation,
-        ].join('/');
-        return { epoch: info.epoch, host, runtime, key, ...(muxUnsubscribed ? { bypassCache: true } : {}) };
+        const { key, bypassCache } = surfaceBaseKey(info.epoch, host, runtime, generation);
+        return { epoch: info.epoch, host, runtime, key, ...(bypassCache ? { bypassCache: true } : {}) };
       },
       deps.runTmux,
-      (id, source, nextId) => deps.muxHost
-        ? deps.muxHost.surfaceFrame(id, source.epoch, nextId, source.runtime)
+      (id, source, nextId, options) => deps.muxHost
+        ? deps.muxHost.surfaceFrame(id, source.epoch, nextId, source.runtime, options)
         : Promise.resolve(undefined),
     );
   }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconDownload, IconEllipsis, IconHand, IconOctagonX, IconRefreshCw, IconSearch, IconUnlock, IconX } from '@/components/icons';
+import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconCornerDownLeft, IconDownload, IconEllipsis, IconHand, IconLock, IconOctagonX, IconRefreshCw, IconSearch, IconUnlock, IconX } from '@/components/icons';
 import { Terminal, type IDisposable, type IMarker } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -14,6 +14,7 @@ import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalI
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot, StatusPill } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Progress } from '@/components/ui/progress';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -227,7 +228,18 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     for (const marker of promptMarkersRef.current) marker.dispose();
     promptMarkersRef.current = [];
   }, []);
-  const [lastExitCode, setLastExitCode] = useState<number | null>(null);
+  const [lastExitCode, setLastExitCode] = useState<number | null>(() => terminal.lastExitCode ?? null);
+  const prevTerminalIdRef = useRef(terminal.id);
+  useEffect(() => {
+    if (prevTerminalIdRef.current !== terminal.id) {
+      prevTerminalIdRef.current = terminal.id;
+      setLastExitCode(terminal.lastExitCode ?? null);
+      return;
+    }
+    if (terminal.lastExitCode !== undefined) {
+      setLastExitCode(terminal.lastExitCode);
+    }
+  }, [terminal.id, terminal.lastExitCode]);
   const terminalMetaRef = useRef({ projectId: terminal.projectId, cwd: terminal.cwd });
   terminalMetaRef.current = { projectId: terminal.projectId, cwd: terminal.cwd };
   const epochRef = useRef(terminal.epoch);
@@ -686,6 +698,24 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     fitCallbackRef.current();
   }, [terminalPaddingHorizontal, terminalPaddingVertical]);
 
+  useEffect(() => {
+    const textarea = termRef.current?.textarea;
+    if (!textarea) return;
+    if (terminal.passwordInput) {
+      textarea.setAttribute('autocomplete', 'new-password');
+      textarea.setAttribute('autocorrect', 'off');
+      textarea.setAttribute('autocapitalize', 'off');
+      textarea.setAttribute('spellcheck', 'false');
+      textarea.setAttribute('data-form-type', 'other');
+    } else {
+      textarea.setAttribute('autocomplete', 'off');
+      textarea.setAttribute('autocorrect', 'off');
+      textarea.setAttribute('autocapitalize', 'off');
+      textarea.setAttribute('spellcheck', 'false');
+      textarea.removeAttribute('data-form-type');
+    }
+  }, [terminal.passwordInput, clientId, send, stores]);
+
   /**
    * Attach WebGL only while this terminal and the document are visible, and dispose it when hidden
    * (e.g. inactive keep-alive dock tabs or backgrounded browser tabs) so scrollback and socket state
@@ -1135,6 +1165,44 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           {leading}
           <Tip label={connectionLabel}><span className="grid size-4 place-items-center"><StatusDot tone={tone} pulse={connection === 'reconnecting'} /></span></Tip>
           {uploading && <Spinner className="size-3.5" />}
+          {terminal.passwordInput && (
+            <Tip label={t`密码输入中`}>
+              <span className="inline-flex items-center text-warning" aria-label={t`密码输入中`}>
+                <IconLock className="size-3.5" />
+              </span>
+            </Tip>
+          )}
+          {terminal.progress && (
+            typeof terminal.progress.value === 'number' ? (
+              <Tip label={`${Math.round(terminal.progress.value)}%`}>
+                <span className="inline-flex items-center">
+                  <Progress
+                    value={terminal.progress.value / 100}
+                    tone={terminal.progress.state === 'error' ? 'danger' : terminal.progress.state === 'pause' ? 'warning' : 'accent'}
+                    label={t`终端进度`}
+                    className="w-16 shrink-0"
+                  />
+                </span>
+              </Tip>
+            ) : terminal.progress.state === 'error' || terminal.progress.state === 'pause' ? (
+              <Tip label={terminal.progress.state === 'error' ? t`终端进度出错` : t`终端进度已暂停`}>
+                <span className="inline-flex items-center">
+                  <Progress
+                    value={1}
+                    tone={terminal.progress.state === 'error' ? 'danger' : 'warning'}
+                    label={t`终端进度`}
+                    className="w-16 shrink-0"
+                  />
+                </span>
+              </Tip>
+            ) : (
+              <Tip label={t`运行中`}>
+                <span className="inline-flex items-center" aria-label={t`运行中`}>
+                  <Spinner className="size-3.5" />
+                </span>
+              </Tip>
+            )
+          )}
           {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
           {lastExitCode !== null && lastExitCode !== 0 && (
             <Tip label={t`上一条命令退出码`}>
@@ -1222,9 +1290,18 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           </div>
         </div>
         {/* Without the toolbar, only states that need the reader's patience surface, over the grid. */}
-        {!toolbar && !searchOpen && (connection === 'reconnecting' || uploading) && (
-          <span role="status" className={cn('pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-elevated text-xs text-fg-2 shadow-md', connection === 'reconnecting' ? 'px-3' : 'w-7')}>
-            <Spinner className="size-3.5" />{connection === 'reconnecting' && connectionLabel}
+        {!toolbar && !searchOpen && (connection === 'reconnecting' || uploading || terminal.passwordInput) && (
+          <span
+            role="status"
+            aria-label={connection === 'reconnecting' ? connectionLabel : terminal.passwordInput && !uploading ? t`密码输入中` : undefined}
+            className={cn(
+              'pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-elevated text-xs text-fg-2 shadow-md',
+              connection === 'reconnecting' ? 'px-3' : uploading && terminal.passwordInput ? 'px-2' : 'w-7',
+            )}
+          >
+            {(connection === 'reconnecting' || uploading) && <Spinner className="size-3.5" />}
+            {connection === 'reconnecting' && connectionLabel}
+            {connection !== 'reconnecting' && terminal.passwordInput && <IconLock className="size-3.5 text-warning" />}
           </span>
         )}
         {!atBottom && (

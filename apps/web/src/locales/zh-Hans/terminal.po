@@ -292,6 +292,10 @@ msgstr "完成后会自动发送排队的消息。"
 msgid "完成当前确认后生效"
 msgstr "完成当前确认后生效"
 
+#: src/app/terminal/TerminalView.tsx
+msgid "密码输入中"
+msgstr "密码输入中"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "导出为 PDF…"
 msgstr "导出为 PDF…"
@@ -626,6 +630,18 @@ msgstr "终端输入框仍有未发送内容"
 msgid "终端运行在服务器，关闭浏览器后仍会保留。"
 msgstr "终端运行在服务器，关闭浏览器后仍会保留。"
 
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度"
+msgstr "终端进度"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度出错"
+msgstr "终端进度出错"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度已暂停"
+msgstr "终端进度已暂停"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "终端重连后生效"
 msgstr "终端重连后生效"
@@ -693,6 +709,7 @@ msgid "输入消息…"
 msgstr "输入消息…"
 
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/TerminalView.tsx
 msgid "运行中"
 msgstr "运行中"
 

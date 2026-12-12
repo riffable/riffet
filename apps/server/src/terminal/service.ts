@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type {
-  NativeBackendId, Project, TerminalAppearance, TerminalGridDiagnostics, TerminalHostKind,
-  TerminalInfo, TerminalProfile, TerminalServerMessage,
+  NativeBackendId, Project, TerminalAppearance, TerminalCommandBlock, TerminalGridDiagnostics,
+  TerminalHostKind, TerminalInfo, TerminalProfile, TerminalServerMessage,
 } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
@@ -18,11 +18,17 @@ import { resolveTerminalAppearance, sameTerminalAppearance } from './appearance.
 import { launchArgAccepted } from './launch-args.js';
 import { preferredTerminalHost } from './mux-bin.js';
 import { MAX_UNIX_SOCKET_PATH_BYTES } from './mux-client.js';
-import { MuxHost } from './mux-host.js';
+import {
+  MuxHost,
+  type MuxSearchResult,
+  type MuxSurfaceFramePayload,
+  type MuxSurfaceWatchOptions,
+} from './mux-host.js';
 import { processExists } from './orphans.js';
-import { PaneInspector } from './pane-inspection.js';
+import { PaneInspector, surfaceBaseKey } from './pane-inspection.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { TerminalStream } from './stream.js';
+import { surfaceOptionsKey } from './surface-frame.js';
 import {
   MuxTerminalHost, TmuxTerminalHost, type TerminalHost, type TerminalHostPasteHooks,
 } from './terminal-host.js';
@@ -30,20 +36,21 @@ import { interactionBusyError, TerminalLock } from './terminal-lock.js';
 import {
   BACKGROUND_COLS, BACKGROUND_ROWS, closeRuntimeTransport, defaultShell, HISTORY_LIMIT, hostOf,
   isAgentTerminal, isWarmupTerminal, LAUNCH_MARKER, MAX_INPUT_CHARS, MAX_UNACKED_CHARS,
-  PANE_HANGUP_GRACE_MS, run, SCREEN_CACHE_MS, validDimension, warmupOf,
+  overlayRuntimeTerminalState, PANE_HANGUP_GRACE_MS, run, SCREEN_CACHE_MS, validDimension, warmupOf,
   type InteractionTransaction, type PaneProcess, type ScreenRead, type TerminalBehaviour,
   type TerminalBehaviourSource, type TerminalCreateInput, type TerminalInteractionControl,
   type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
-  type TerminalServiceOptions, type TerminalSubscription, type TerminalWarmupMetadata,
-  type Viewer, type WarmupTerminalInfo,
+  type TerminalServiceOptions, type TerminalSubscribeOptions, type TerminalSubscription,
+  type TerminalSurfaceListener, type TerminalWarmupMetadata, type Viewer, type WarmupTerminalInfo,
 } from './shared.js';
 
 export {
   isAgentTerminal, isWarmupTerminal, MAX_UNACKED_CHARS, SCREEN_CACHE_MS, warmupOf,
-  type PaneProcess, type TerminalBehaviour, type TerminalBehaviourSource, type TerminalCreateInput,
-  type TerminalInteractionControl, type TerminalLaunchEnv, type TerminalObservation,
-  type TerminalObserver, type TerminalServiceOptions, type TerminalSubscription,
-  type TerminalWarmupMetadata, type WarmupTerminalInfo,
+  type MuxSearchResult, type MuxSurfaceWatchOptions, type PaneProcess, type TerminalBehaviour,
+  type TerminalBehaviourSource, type TerminalCreateInput, type TerminalInteractionControl,
+  type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver,
+  type TerminalServiceOptions, type TerminalSubscribeOptions, type TerminalSubscription,
+  type TerminalSurfaceListener, type TerminalWarmupMetadata, type WarmupTerminalInfo,
 };
 
 export class TerminalService {
@@ -60,6 +67,11 @@ export class TerminalService {
   private readonly idleDetachTimers = new Map<string, NodeJS.Timeout>();
   private listeners = new Map<string, Set<Viewer>>();
   private observers = new Map<string, Set<TerminalObserver>>();
+  private readonly surfaceWatchers = new Map<string, {
+    listeners: Set<{ fn: TerminalSurfaceListener }>;
+    options?: MuxSurfaceWatchOptions;
+    rebuildingBaseline?: boolean;
+  }>();
   private readonly liveCreations = new Map<string, Promise<TerminalInfo>>();
   private readonly seenLaunchEnv = { managed: new Set<string>(), secrets: new Set<string>() };
   private readonly screenReads = new Map<string, ScreenRead>();
@@ -155,6 +167,10 @@ export class TerminalService {
       resizeWindow: (id, cols, rows) => this.resizeWindow(id, cols, rows),
       behaviourFor: (kind, sessionId, backendId) => this.behaviourFor(kind, sessionId, backendId),
       notifySessionInputAvailable: terminal => this.notifySessionInputAvailable(terminal),
+      onMuxSurfaceFrame: (id, runtime, payload, reason) => this.handleMuxSurfaceFrame(id, runtime, payload, reason),
+      onMuxAttached: (id, runtime) => this.syncMuxSurfaceWatch(id, runtime),
+      hasSurfaceWatchers: id => Boolean(this.surfaceWatchers.get(id)?.listeners.size),
+      onClearSurfaceWatchers: id => { this.surfaceWatchers.delete(id); },
     });
   }
 
@@ -270,7 +286,7 @@ export class TerminalService {
         });
       }
       await this.streams.attach(info, currentProject);
-      return this.store.getTerminal(terminalId);
+      return this.withRuntime(this.store.getTerminal(terminalId));
     } catch (error) {
       await host.kill(terminalId).catch(() => undefined);
       const stored = this.store.listTerminals().find(item => item.id === terminalId);
@@ -278,7 +294,10 @@ export class TerminalService {
         const updated = this.store.updateTerminal(terminalId, { state: 'exited', ownerId: undefined, epoch: stored.epoch + 1 });
         this.streams.emit(terminalId, { type: 'state', terminal: updated });
         this.streams.clearObservers(terminalId);
+        this.surfaceWatchers.delete(terminalId);
         this.streams.reportLinkedTerminal(updated, false);
+      } else {
+        this.surfaceWatchers.delete(terminalId);
       }
       if (error instanceof AppError) throw error;
       throw new AppError('TERMINAL_CREATE_FAILED', 'Could not create the persistent terminal', 503);
@@ -289,17 +308,23 @@ export class TerminalService {
     await this.ready;
     const terminals = this.listSnapshot();
     await this.restoreMany(terminals.map(item => item.id));
-    return terminals.map(item => this.store.getTerminal(item.id)).filter(item => item.state !== 'exited' && !isWarmupTerminal(item));
+    return terminals
+      .map(item => this.store.getTerminal(item.id))
+      .filter(item => item.state !== 'exited' && !isWarmupTerminal(item))
+      .map(item => overlayRuntimeTerminalState(item, this.runtime.get(item.id)));
   }
 
   /** The hot list of live or detached panes; old records remain readable by id. */
   listSnapshot(): TerminalInfo[] {
-    return this.store.listActiveTerminals().filter(item => !isWarmupTerminal(item));
+    return this.store.listActiveTerminals()
+      .filter(item => !isWarmupTerminal(item))
+      .map(item => overlayRuntimeTerminalState(item, this.runtime.get(item.id)));
   }
 
   async get(id: string): Promise<TerminalInfo> {
     await this.ensureRestored(id);
-    return this.store.getTerminal(id);
+    const info = this.store.getTerminal(id);
+    return overlayRuntimeTerminalState(info, this.runtime.get(info.id));
   }
 
   /** The kind is the launch's (`native` unless given); the reservation is a session's terminal once claimed. */
@@ -382,7 +407,7 @@ export class TerminalService {
     return await this.stopRestored(id, ownerToken);
   }
 
-  subscribe(id: string, callback: (message: TerminalServerMessage) => void, options: { protocol?: number } = {}): TerminalSubscription {
+  subscribe(id: string, callback: (message: TerminalServerMessage) => void, options: TerminalSubscribeOptions = {}): TerminalSubscription {
     return this.streams.subscribe(id, callback, options);
   }
 
@@ -390,8 +415,136 @@ export class TerminalService {
     return this.streams.observe(id, callback);
   }
 
+  /**
+   * Registers a reference-counted event-driven surface watcher for a terminal.
+   * For `riffet-mux` terminals, the first active watcher issues `watch_surface` and the last
+   * unsubscribe issues `unwatch_surface`, keeping `SurfaceFrameCache` warm on every pushed frame.
+   */
+  watchSurface(
+    id: string,
+    listener: TerminalSurfaceListener,
+    options?: MuxSurfaceWatchOptions,
+  ): () => void {
+    let entry = this.surfaceWatchers.get(id);
+    if (!entry) {
+      entry = { listeners: new Set<{ fn: TerminalSurfaceListener }>(), ...(options ? { options } : {}) };
+      this.surfaceWatchers.set(id, entry);
+    } else if (options && !entry.options) {
+      entry.options = options;
+    }
+    const isFirst = entry.listeners.size === 0;
+    const handle = { fn: listener };
+    entry.listeners.add(handle);
+    this.streams.cancelIdleDetach(id);
+
+    const runtime = this.runtime.get(id);
+    if (runtime?.host === 'mux' && runtime.mux && !runtime.mux.isClosed) {
+      runtime.muxSurfaceWatchers = entry.listeners.size;
+      if (isFirst) {
+        void this.muxHost.watchSurface(runtime.mux, this.muxWatchOptions(entry.options)).catch(() => undefined);
+      }
+    } else if (!runtime) {
+      void this.ensureRestored(id).catch(() => undefined);
+    }
+
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      const current = this.surfaceWatchers.get(id);
+      if (!current) return;
+      current.listeners.delete(handle);
+      const liveRuntime = this.runtime.get(id);
+      if (liveRuntime?.host === 'mux') {
+        liveRuntime.muxSurfaceWatchers = current.listeners.size;
+      }
+      if (current.listeners.size === 0) {
+        this.surfaceWatchers.delete(id);
+        if (liveRuntime?.host === 'mux' && liveRuntime.mux && !liveRuntime.mux.isClosed) {
+          void this.muxHost.unwatchSurface(liveRuntime.mux);
+        }
+        this.streams.scheduleIdleDetach(id);
+      }
+    };
+  }
+
+  private muxWatchOptions(options?: MuxSurfaceWatchOptions): MuxSurfaceWatchOptions | undefined {
+    if (!options) return undefined;
+    const hasOverscan = (options.overscanAbove ?? 0) > 0 || (options.overscanBelow ?? 0) > 0;
+    return hasOverscan ? { ...options, deltaOnly: false } : options;
+  }
+
+  private syncMuxSurfaceWatch(id: string, runtime: TerminalRuntime): void {
+    if (runtime.host !== 'mux' || !runtime.mux || runtime.mux.isClosed) return;
+    const entry = this.surfaceWatchers.get(id);
+    if (!entry?.listeners.size) {
+      runtime.muxSurfaceWatchers = 0;
+      return;
+    }
+    runtime.muxSurfaceWatchers = entry.listeners.size;
+    void this.muxHost.watchSurface(runtime.mux, this.muxWatchOptions(entry.options)).catch(() => undefined);
+  }
+
+  private handleMuxSurfaceFrame(
+    id: string,
+    runtime: TerminalRuntime,
+    payload: MuxSurfaceFramePayload,
+    reason?: string,
+  ): void {
+    if (this.shuttingDown || this.runtime.get(id) !== runtime) return;
+    const info = this.store.findTerminal(id);
+    if (!info || info.state === 'exited') return;
+    const isCurrentRevision = payload.outputRevision === undefined
+      || (Number.isFinite(payload.outputRevision) && payload.outputRevision >= runtime.outputRevision);
+    if (typeof payload.outputRevision === 'number' && Number.isFinite(payload.outputRevision)) {
+      runtime.outputRevision = Math.max(runtime.outputRevision, payload.outputRevision);
+    }
+    const built = this.muxHost.applySurfacePayload(
+      id,
+      info.epoch,
+      payload,
+      () => this.inspector.surfaceFrames.nextFrameId(),
+      runtime,
+    );
+    if (!built) {
+      if (payload.delta === true) {
+        const entry = this.surfaceWatchers.get(id);
+        if (entry && !entry.rebuildingBaseline) {
+          entry.rebuildingBaseline = true;
+          this.muxHost.invalidateSurfaceCache(id);
+          void this.surfaceFrame(id, { fresh: true })
+            .catch(() => undefined)
+            .finally(() => { entry.rebuildingBaseline = false; });
+        }
+      }
+      return;
+    }
+    const { frame } = built;
+    const entry = this.surfaceWatchers.get(id);
+    const generation = this.locks.surfaceGeneration(id);
+    if (isCurrentRevision && generation !== undefined) {
+      const { key: baseKey, bypassCache } = surfaceBaseKey(info.epoch, 'mux', runtime, generation);
+      if (!bypassCache) {
+        const key = surfaceOptionsKey(baseKey, entry?.options);
+        this.inspector.surfaceFrames.inject(id, key, frame);
+      }
+    }
+    if (!entry?.listeners.size) return;
+    for (const handle of [...entry.listeners]) {
+      try {
+        handle.fn(frame, reason);
+      } catch {
+        // Surface listeners are advisory; one throwing listener must not interrupt the rest.
+      }
+    }
+  }
+
   private async resizeWindow(id: string, cols: number, rows: number): Promise<void> {
     await this.locks.withSurfaceMutation(id, () => this.hostFor(id).resize(id, cols, rows));
+  }
+
+  private withRuntime(info: TerminalInfo): TerminalInfo {
+    return overlayRuntimeTerminalState(info, this.runtime.get(info.id));
   }
 
   async claim(id: string, clientId: string, takeover = false): Promise<TerminalInfo> {
@@ -401,10 +554,10 @@ export class TerminalService {
     const info = this.store.getTerminal(id);
     if (info.state !== 'running') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
     if (info.ownerId && info.ownerId !== clientId && !takeover) throw new AppError('TERMINAL_CONTROLLED', 'Another browser currently controls this terminal', 409, { ownerId: info.ownerId, epoch: info.epoch });
-    if (info.ownerId === clientId) return info;
+    if (info.ownerId === clientId) return this.withRuntime(info);
     const updated = this.store.updateTerminal(id, { ownerId: clientId, epoch: info.epoch + 1 });
     this.streams.emit(id, { type: 'state', terminal: updated });
-    return updated;
+    return this.withRuntime(updated);
   }
 
   async withInteraction<T>(id: string, task: (control: TerminalInteractionControl) => Promise<T>, options: { authorize?: () => void; beforeWrite?: () => void } = {}): Promise<T> {
@@ -490,14 +643,14 @@ export class TerminalService {
     cols = validDimension(cols, 80);
     rows = validDimension(rows, 24);
     const current = this.store.getTerminal(id);
-    if (current.cols === cols && current.rows === rows) return current;
+    if (current.cols === cols && current.rows === rows) return this.withRuntime(current);
     const attached = this.runtime.get(id);
     if (!attached) throw new AppError('TERMINAL_DETACHED', 'Terminal is reconnecting; resize was not applied', 409);
     await this.resizeWindow(id, cols, rows);
     const updated = this.store.updateTerminal(id, { cols, rows });
     this.streams.emit(id, { type: 'state', terminal: updated });
     this.streams.scheduleSnapshot(id);
-    return updated;
+    return this.withRuntime(updated);
   }
 
   async release(id: string, clientId: string, epoch: number): Promise<TerminalInfo> {
@@ -507,7 +660,7 @@ export class TerminalService {
     const updated = this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     this.streams.emit(id, { type: 'state', terminal: updated });
     this.notifySessionInputAvailable(updated);
-    return updated;
+    return this.withRuntime(updated);
   }
 
   private notifySessionInputAvailable(terminal: TerminalInfo): void {
@@ -605,8 +758,97 @@ export class TerminalService {
   }
 
   /** Observes the visible pane without attaching a viewer. Raw lines require the same fresh capture as the grid. */
-  surfaceFrame(id: string, options: { fresh?: boolean; onRawLines?: (lines: readonly string[]) => void } = {}): Promise<TerminalSurfaceFrame | undefined> {
-    return this.inspector.surfaceFrames.read(id, options.fresh === true || options.onRawLines !== undefined, options.onRawLines);
+  async surfaceFrame(
+    id: string,
+    options: { fresh?: boolean; onRawLines?: (lines: readonly string[]) => void; overscanAbove?: number; overscanBelow?: number } = {},
+  ): Promise<TerminalSurfaceFrame | undefined> {
+    const readOptions = options.overscanAbove !== undefined || options.overscanBelow !== undefined
+      ? {
+          ...(options.overscanAbove !== undefined ? { overscanAbove: options.overscanAbove } : {}),
+          ...(options.overscanBelow !== undefined ? { overscanBelow: options.overscanBelow } : {}),
+        }
+      : undefined;
+    return this.inspector.surfaceFrames.read(
+      id,
+      options.fresh === true || options.onRawLines !== undefined,
+      options.onRawLines,
+      readOptions,
+    );
+  }
+
+  /** Reads a paginated slice of scrollback history directly from `riffet-mux`. */
+  async readScrollbackRange(
+    id: string,
+    options: {
+      screen?: 'primary' | 'alternate';
+      startRow: number;
+      rowCount: number;
+      mode?: 'vt' | 'plain';
+      unwrap?: boolean;
+      trim?: boolean;
+    },
+  ): Promise<{ screen: string; startRow: number; returnedRows: number; totalScrollbackRows: number; data: string }> {
+    const initial = this.store.getTerminal(id);
+    if (isWarmupTerminal(initial)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    await this.ensureRestored(id);
+    const info = this.store.getTerminal(id);
+    if (isWarmupTerminal(info)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+    if (hostOf(info) !== 'mux') {
+      throw new AppError('TERMINAL_FEATURE_UNSUPPORTED', 'Paginated scrollback is only supported on riffet-mux terminals', 501);
+    }
+    const startRow = Number.isInteger(options.startRow) && options.startRow >= 0 ? options.startRow : 0;
+    const rowCount = Number.isInteger(options.rowCount) ? Math.min(Math.max(options.rowCount, 0), 5000) : 0;
+    const res = await this.muxHost.readScrollbackRange(id, {
+      ...(options.screen !== undefined ? { screen: options.screen } : {}),
+      startRow,
+      rowCount,
+      ...(options.mode !== undefined ? { mode: options.mode } : {}),
+      ...(options.unwrap !== undefined ? { unwrap: options.unwrap } : {}),
+      ...(options.trim !== undefined ? { trim: options.trim } : {}),
+    });
+    return {
+      screen: res.screen,
+      startRow: res.startRow,
+      returnedRows: res.returnedRows,
+      totalScrollbackRows: res.totalScrollbackRows,
+      data: res.bytes.toString('utf8'),
+    };
+  }
+
+  /** Searches the full scrollback + viewport history directly inside `riffet-mux`. */
+  async search(id: string, needle: string, maxMatches?: number): Promise<MuxSearchResult> {
+    const initial = this.store.getTerminal(id);
+    if (isWarmupTerminal(initial)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    await this.ensureRestored(id);
+    const info = this.store.getTerminal(id);
+    if (isWarmupTerminal(info)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+    if (typeof needle !== 'string' || !needle.length || needle.length > 512) {
+      throw new AppError('INVALID_SEARCH_QUERY', 'Search query must be a non-empty string up to 512 characters', 400);
+    }
+    if (hostOf(info) !== 'mux') {
+      throw new AppError('TERMINAL_FEATURE_UNSUPPORTED', 'Server-side terminal search is only supported on riffet-mux terminals', 501);
+    }
+    const clampedMax = maxMatches !== undefined && Number.isInteger(maxMatches)
+      ? Math.min(Math.max(maxMatches, 1), 5000)
+      : undefined;
+    return this.muxHost.search(id, needle, clampedMax);
+  }
+
+  /** Lists recent OSC 133 command blocks recorded inside `riffet-mux`. */
+  async commandBlocks(id: string, limit = 64): Promise<TerminalCommandBlock[]> {
+    const initial = this.store.getTerminal(id);
+    if (isWarmupTerminal(initial)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    await this.ensureRestored(id);
+    const info = this.store.getTerminal(id);
+    if (isWarmupTerminal(info)) throw new AppError('TERMINAL_NOT_FOUND', 'Terminal not found', 404);
+    if (info.state === 'exited') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
+    if (hostOf(info) !== 'mux') {
+      throw new AppError('TERMINAL_FEATURE_UNSUPPORTED', 'Command blocks are only supported on riffet-mux terminals', 501);
+    }
+    const clamped = Number.isFinite(limit) ? Math.max(1, Math.min(256, Math.trunc(limit))) : 64;
+    return this.muxHost.commandBlocks(id, clamped);
   }
 
   get surfaceFrameCache() { return this.inspector.surfaceFrames.registration; }
@@ -628,11 +870,11 @@ export class TerminalService {
   async setAppearance(id: string, appearance: TerminalAppearance): Promise<TerminalInfo> {
     await this.ensureRestored(id);
     const info = this.store.getTerminal(id);
-    if (info.state === 'exited' || sameTerminalAppearance(info.appearance, appearance)) return info;
+    if (info.state === 'exited' || sameTerminalAppearance(info.appearance, appearance)) return this.withRuntime(info);
     await this.hosts[hostOf(info)].setAppearance(id, appearance);
     const updated = this.store.updateTerminal(id, { appearance });
     this.streams.emit(id, { type: 'state', terminal: updated });
-    return updated;
+    return this.withRuntime(updated);
   }
 
   async stop(id: string, expectedEpoch?: number): Promise<void> {
@@ -673,6 +915,7 @@ export class TerminalService {
       this.streams.emit(id, { type: 'state', terminal: updated });
       this.streams.emit(id, { type: 'exit', exitCode: 0 });
       this.streams.clearObservers(id);
+      this.surfaceWatchers.delete(id);
       this.screenReads.delete(id);
       this.locks.clear(id);
       this.streams.reportLinkedTerminal(updated, false);
@@ -702,6 +945,7 @@ export class TerminalService {
       this.streams.emit(info.id, { type: 'state', terminal: updated });
     }
     this.observers.clear();
+    this.surfaceWatchers.clear();
     for (const timer of this.snapshotTimers.values()) clearTimeout(timer);
     this.snapshotTimers.clear();
     for (const timer of this.idleDetachTimers.values()) clearTimeout(timer);
@@ -747,6 +991,8 @@ export class TerminalService {
         const updated = this.store.updateTerminal(id, { state: 'exited', ownerId: undefined, epoch: info.epoch + 1 });
         this.streams.emit(id, { type: 'state', terminal: updated });
         this.streams.emit(id, { type: 'exit', exitCode: info.exitCode });
+        this.streams.clearObservers(id);
+        this.surfaceWatchers.delete(id);
         return;
       }
       try {
@@ -759,6 +1005,7 @@ export class TerminalService {
           this.streams.emit(id, { type: 'state', terminal: updated });
           this.streams.emit(id, { type: 'exit', exitCode: info.exitCode });
           this.streams.clearObservers(id);
+          this.surfaceWatchers.delete(id);
           this.streams.reportLinkedTerminal(updated, false);
         }
       } catch {

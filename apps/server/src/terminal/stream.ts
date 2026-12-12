@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import type { NativeBackendId, Project, TerminalInfo, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import type {
+  NativeBackendId, Project, TerminalInfo, TerminalProgress, TerminalServerMessage,
+} from '../../../../packages/contracts/src/index.js';
 import {
+  TERMINAL_BINARY_PROTOCOL,
   TERMINAL_BUDGET,
   TERMINAL_NO_REPLIES_PROTOCOL,
   TERMINAL_SCROLLBACK_ROWS,
@@ -13,7 +16,13 @@ import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { stripTerminalSequences } from '../../../../packages/plugin-api/src/kit/terminal-text.js';
 import { ControlClient } from './control.js';
-import type { MuxHost, MuxStatus } from './mux-host.js';
+import {
+  normalizeMuxCommandBlock,
+  normalizeMuxProgress,
+  type MuxHost,
+  type MuxStatus,
+  type MuxSurfaceFramePayload,
+} from './mux-host.js';
 import { OuterTerminalState } from './protocol-state.js';
 import { QueryStripper } from './query-stripper.js';
 import { assembleSeed, seedCommands, seedLine, SEED_BLOCKS, type Seed } from './seed.js';
@@ -21,15 +30,20 @@ import type { TerminalHost } from './terminal-host.js';
 import {
   appearanceCommands, ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
   closeRuntimeTransport, HISTORY_CAPTURE_BYTES, hostOf, IDLE_DETACH_DEFAULT_MS, isAgentTerminal,
-  isWarmupTerminal, MAX_UNACKED_CHARS, observationFor, OutputTail, PANE_EXIT_FORMAT, parsePaneExitCode,
-  REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS, SEED_RETRY_MAX_MS, SEED_RETRY_MS,
-  setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS, STARTUP_SCAN_LINES, terminalName, warmupOf,
-  type TerminalBehaviour, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
+  isWarmupTerminal, MAX_UNACKED_CHARS, observationFor, OutputTail, overlayRuntimeTerminalState,
+  PANE_EXIT_FORMAT, parsePaneExitCode, REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS,
+  SEED_RETRY_MAX_MS, SEED_RETRY_MS, setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS,
+  STARTUP_SCAN_LINES, terminalName, warmupOf, type TerminalBehaviour, type TerminalObservation,
+  type TerminalObserver, type TerminalRuntime, type TerminalSubscribeOptions,
   type TerminalSubscription, type Viewer,
 } from './shared.js';
 
 function settledPaneTitle(title: string | undefined): string | undefined {
   return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
+}
+
+function sameTerminalProgress(a: TerminalProgress | undefined, b: TerminalProgress | undefined): boolean {
+  return a?.state === b?.state && a?.value === b?.value;
 }
 
 function isMuxStatusDead(status: Pick<MuxStatus, 'paneDead' | 'dead' | 'alive'>): boolean {
@@ -40,6 +54,58 @@ function muxStatusExitCode(status: { exitCode?: unknown; signal?: unknown }): nu
   if (typeof status.exitCode === 'number') return status.exitCode;
   if (typeof status.signal === 'number' && status.signal > 0) return 128 + status.signal;
   return null;
+}
+
+/**
+ * Splits a UTF-8 byte buffer so `complete` never ends mid-character.
+ * Inspects at most the last 3 bytes in O(1) with zero allocation in the common complete case.
+ */
+export function splitCompleteUtf8(buf: Buffer): { complete: Buffer; carry: Buffer | undefined } {
+  const len = buf.length;
+  if (len === 0 || buf[len - 1]! < 0x80) return { complete: buf, carry: undefined };
+  const min = Math.max(0, len - 3);
+  let leadIndex = -1;
+  for (let i = len - 1; i >= min; i -= 1) {
+    const b = buf[i]!;
+    if ((b & 0xc0) !== 0x80) {
+      leadIndex = i;
+      break;
+    }
+  }
+  if (leadIndex < 0) return { complete: buf, carry: undefined };
+  const lead = buf[leadIndex]!;
+  let expectedLen: number;
+  if (lead < 0x80) expectedLen = 1;
+  else if (lead >= 0xc2 && lead <= 0xdf) expectedLen = 2;
+  else if (lead >= 0xe0 && lead <= 0xef) expectedLen = 3;
+  else if (lead >= 0xf0 && lead <= 0xf4) expectedLen = 4;
+  else return { complete: buf, carry: undefined };
+  if (len - leadIndex >= expectedLen) return { complete: buf, carry: undefined };
+  return {
+    complete: buf.subarray(0, leadIndex),
+    carry: Buffer.from(buf.subarray(leadIndex)),
+  };
+}
+
+/** Counts UTF-16 code units represented by a UTF-8 byte buffer in a single allocation-free pass. */
+export function utf8ToUtf16Length(bytes: Uint8Array): number {
+  let units = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i]!;
+    if (b < 0x80) units += 1;
+    else if (b >= 0xc0) units += b >= 0xf0 ? 2 : 1;
+  }
+  return units;
+}
+
+function concatRawChunks(carry: Buffer | undefined, chunks: readonly { seq: number; data: Buffer }[]): Buffer {
+  if (!carry?.length) {
+    if (chunks.length === 0) return Buffer.alloc(0);
+    if (chunks.length === 1) return chunks[0]!.data;
+    return Buffer.concat(chunks.map(chunk => chunk.data));
+  }
+  if (chunks.length === 0) return carry;
+  return Buffer.concat([carry, ...chunks.map(chunk => chunk.data)]);
 }
 
 export interface TerminalStreamDeps {
@@ -68,6 +134,10 @@ export interface TerminalStreamDeps {
   resizeWindow(id: string, cols: number, rows: number): Promise<void>;
   behaviourFor(kind: TerminalInfo['kind'], sessionId: string | undefined, backendId: NativeBackendId | undefined): TerminalBehaviour | undefined;
   notifySessionInputAvailable(terminal: TerminalInfo): void;
+  onMuxSurfaceFrame?: (id: string, runtime: TerminalRuntime, payload: MuxSurfaceFramePayload, reason?: string) => void;
+  onMuxAttached?: (id: string, runtime: TerminalRuntime) => void;
+  hasSurfaceWatchers?: (id: string) => boolean;
+  onClearSurfaceWatchers?: (id: string) => void;
 }
 
 export class TerminalStream {
@@ -79,11 +149,16 @@ export class TerminalStream {
    * dropped to a fresh snapshot instead of being disconnected. Protocol 2 snapshots carry the
    * screen only, because those clients read the scrollback from `history()`.
    */
-  subscribe(id: string, callback: (message: TerminalServerMessage) => void, options: { protocol?: number } = {}): TerminalSubscription {
+  subscribe(id: string, callback: (message: TerminalServerMessage) => void, options: TerminalSubscribeOptions = {}): TerminalSubscription {
     const protocol = options.protocol ?? 2;
     const viewer: Viewer = {
       send: callback,
+      ...(options.sendBinaryOutput ? { sendBinaryOutput: options.sendBinaryOutput } : {}),
+      ...(options.sendBinarySnapshot ? { sendBinarySnapshot: options.sendBinarySnapshot } : {}),
       protocol,
+      ...(options.streamMode ? { streamMode: options.streamMode } : {}),
+      ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}),
+      ...(options.maxScrollbackRows !== undefined ? { maxScrollbackRows: options.maxScrollbackRows } : {}),
       ...(protocol < TERMINAL_NO_REPLIES_PROTOCOL ? { stripper: new QueryStripper() } : {}),
       unacked: 0,
       seedChars: 0,
@@ -114,6 +189,20 @@ export class TerminalStream {
         this.maybePauseMuxOutput(id);
         setTimeout(() => this.restoreBackgroundSize(id), BACKGROUND_RESIZE_DELAY_MS).unref?.();
         this.scheduleIdleDetach(id);
+      } else if (group.size > 0) {
+        const runtime = this.deps.runtime.get(id);
+        if (runtime?.host === 'mux' && runtime.mux && runtime.muxSubscribed && runtime.muxStreamMode !== 'sync_paced') {
+          const { streamMode, paceMs } = this.resolveMuxStreamPacing(id);
+          if (streamMode === 'sync_paced') {
+            runtime.muxStreamMode = streamMode;
+            runtime.muxPaceMs = paceMs;
+            void this.deps.muxHost?.subscribe(runtime.mux, {
+              wantSeed: false,
+              streamMode,
+              ...(paceMs !== undefined ? { paceMs } : {}),
+            }).catch(() => undefined);
+          }
+        }
       }
     };
     return Object.assign(unsubscribe, {
@@ -136,13 +225,19 @@ export class TerminalStream {
     this.cancelIdleDetach(id);
     const runtime = this.deps.runtime.get(id);
     if (runtime?.output.length) this.deliver(id, { type: 'output', terminalId: id, data: runtime.output.text(), sequence: runtime.sequence });
-    if (runtime?.host === 'mux') this.ensureMuxOutputSubscribed(id, runtime);
+    if (runtime?.host === 'mux') {
+      this.ensureMuxOutputSubscribed(id, runtime);
+      this.backfillMuxOutputTail(id, runtime);
+    }
     let closed = false;
     if (!runtime) void this.deps.ensureRestored(id).then(() => {
       if (closed) return;
       const restored = this.deps.runtime.get(id);
       if (restored?.output.length) this.deliver(id, { type: 'output', terminalId: id, data: restored.output.text(), sequence: restored.sequence });
-      if (restored?.host === 'mux') this.ensureMuxOutputSubscribed(id, restored);
+      if (restored?.host === 'mux') {
+        this.ensureMuxOutputSubscribed(id, restored);
+        this.backfillMuxOutputTail(id, restored);
+      }
     }).catch(() => undefined);
     return () => {
       if (closed) return;
@@ -173,6 +268,15 @@ export class TerminalStream {
     const runtime = this.deps.runtime.get(id);
     const targets = [...viewers].filter(viewer => !viewer.closed);
     if (!runtime || !targets.length || this.deps.isShuttingDown()) return;
+    if (runtime.host === 'mux' && runtime.muxStreamMode === 'sync_paced') {
+      const targetSet = new Set(targets);
+      for (const active of this.deps.listeners.get(id) ?? []) {
+        if (!active.closed && !targetSet.has(active)) {
+          targetSet.add(active);
+          targets.push(active);
+        }
+      }
+    }
     const tickets = new Map(targets.map(viewer => { viewer.seeding = true; viewer.seedInFlight = true; return [viewer, ++viewer.seedTicket] as const; }));
     const current = (viewer: Viewer) => !viewer.closed && viewer.seedTicket === tickets.get(viewer);
     const retry = (pending: Viewer[]) => {
@@ -187,9 +291,19 @@ export class TerminalStream {
 
     if (runtime.host === 'mux') {
       if (!runtime.mux || !this.deps.muxHost) { retry(targets); return; }
+      let maxScrollbackRows = 0;
+      for (const viewer of targets) {
+        const requested = viewer.maxScrollbackRows !== undefined
+          ? Math.min(Math.max(0, Math.trunc(viewer.maxScrollbackRows)), TERMINAL_SCROLLBACK_ROWS)
+          : TERMINAL_SCROLLBACK_ROWS;
+        if (requested > maxScrollbackRows) maxScrollbackRows = requested;
+      }
+      const { streamMode, paceMs } = this.resolveMuxStreamPacing(id);
       void this.deps.muxHost.subscribe(runtime.mux, {
         wantSeed: true,
-        maxScrollbackRows: TERMINAL_SCROLLBACK_ROWS,
+        maxScrollbackRows,
+        streamMode,
+        ...(paceMs !== undefined ? { paceMs } : {}),
       }, res => {
         // Runs synchronously at the wire boundary of `RES_BYTES` before any subsequent `EVT_OUTPUT(seq > res.seq)`
         // in the same socket read is queued, so `flushOutput` drains only `<= res.seq` and `targets` seamlessly
@@ -197,12 +311,28 @@ export class TerminalStream {
         if (this.deps.runtime.get(id) !== runtime) return;
         const wasSubscribed = runtime.muxSubscribed;
         runtime.muxSubscribed = true;
+        runtime.muxStreamMode = streamMode;
+        runtime.muxPaceMs = paceMs;
         setContinuousCoverage(runtime, true);
         this.flushOutput(id, runtime);
-        const seedDecoder = new TextDecoder('utf-8');
-        const seedText = res.seed ? seedDecoder.decode(res.seed, { stream: true }) : '';
-        if (!wasSubscribed || runtime.muxLastSeq === undefined || runtime.muxLastSeq < res.seq) {
-          runtime.muxDecoder = seedDecoder;
+        const rawSeedBytes = res.seed ?? Buffer.alloc(0);
+        const liveTargets = targets.filter(current);
+        const freshStream = !wasSubscribed || runtime.muxLastSeq === undefined || runtime.muxLastSeq < res.seq;
+        const activeListeners = [...(this.deps.listeners.get(id) ?? [])].filter(viewer => !viewer.closed);
+        const coversAllActive = activeListeners.every(viewer => liveTargets.includes(viewer));
+        if (freshStream || coversAllActive) {
+          runtime.muxUtf8Carry = undefined;
+        }
+        const needsTextSeed = liveTargets.some(viewer => !(viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot));
+        let seedText = '';
+        if (needsTextSeed) {
+          const seedDecoder = new TextDecoder('utf-8');
+          seedText = rawSeedBytes.length ? seedDecoder.decode(rawSeedBytes, { stream: true }) : '';
+          if (freshStream) {
+            runtime.muxDecoder = seedDecoder;
+          }
+        } else if (freshStream) {
+          runtime.muxDecoder = undefined;
         }
         const seed: Seed = {
           data: seedText,
@@ -212,17 +342,35 @@ export class TerminalStream {
           ...(res.foregroundCommand ? { foregroundCommand: res.foregroundCommand } : {}),
           ...(res.paneTitle ? { paneTitle: res.paneTitle } : {}),
         };
+        let runtimeStateChanged = false;
+        if (res.progress !== undefined) {
+          const nextProgress = normalizeMuxProgress(res.progress);
+          if (!sameTerminalProgress(runtime.progress, nextProgress)) {
+            runtime.progress = nextProgress;
+            runtimeStateChanged = true;
+          }
+        }
+        if (typeof res.passwordInput === 'boolean' && res.passwordInput !== Boolean(runtime.passwordInput)) {
+          runtime.passwordInput = res.passwordInput || undefined;
+          runtimeStateChanged = true;
+        }
+        let metadataEmitted = false;
         if (res.cwd || res.foregroundCommand || res.paneTitle || res.commandRunning !== undefined) {
-          this.updateMetadata(runtime, {
+          metadataEmitted = this.updateMetadata(runtime, {
             ...(res.cwd ? { cwd: res.cwd } : {}),
             ...(res.foregroundCommand ? { foregroundCommand: res.foregroundCommand } : {}),
             ...(res.paneTitle ? { paneTitle: res.paneTitle } : {}),
             ...(res.commandRunning !== undefined ? { commandRunning: res.commandRunning } : {}),
           });
         }
-        for (const viewer of targets) {
-          if (!current(viewer)) continue;
-          this.sendSnapshot(viewer, runtime, seed, res.seq);
+        if (runtimeStateChanged && !metadataEmitted) {
+          const currentTerminal = this.deps.store.findTerminal(id);
+          if (currentTerminal && currentTerminal.state !== 'exited') {
+            this.emit(id, { type: 'state', terminal: this.viewerState(currentTerminal) });
+          }
+        }
+        for (const viewer of liveTargets) {
+          this.sendSnapshot(viewer, runtime, seed, res.seq, rawSeedBytes);
         }
         this.maybePauseMuxOutput(id);
       }).catch(() => retry(targets));
@@ -257,10 +405,23 @@ export class TerminalStream {
   }
 
   /** The seed replaces everything this viewer shows, so it also replaces its debt of unacked output. */
-  sendSnapshot(viewer: Viewer, source: Pick<TerminalRuntime, 'sequence' | 'streamId'>, seed: Seed, seedMuxSeq?: number): void {
+  sendSnapshot(
+    viewer: Viewer,
+    source: Pick<TerminalRuntime, 'sequence' | 'streamId'>,
+    seed: Seed,
+    seedMuxSeq?: number,
+    rawSeedBytes?: Uint8Array,
+  ): void {
     viewer.seeding = false;
     viewer.seedInFlight = false;
     viewer.minMuxSeq = seedMuxSeq;
+    if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot && rawSeedBytes) {
+      viewer.unacked = viewer.seedChars = utf8ToUtf16Length(rawSeedBytes);
+      try {
+        viewer.sendBinarySnapshot(source.sequence, seed.cols, seed.rows, source.streamId, rawSeedBytes);
+      } catch { /* A disconnected browser does not own the terminal process. */ }
+      return;
+    }
     let data = seed.data;
     if (viewer.stripper) {
       viewer.stripper.reset();
@@ -418,8 +579,7 @@ export class TerminalStream {
         runtime.lastReceivedByteMono = performance.now();
         runtime.lastReceivedByteAt = Date.now();
         runtime.muxLastSeq = event.seq;
-        const decoded = (runtime.muxDecoder ??= new TextDecoder('utf-8')).decode(event.data, { stream: true });
-        if (decoded) this.queueOutput(info.id, runtime, decoded);
+        if (event.data.length > 0) this.queueRawOutput(info.id, runtime, event.seq, event.data);
       },
       event: evt => {
         if (!runtime || this.deps.runtime.get(info.id) !== runtime || this.deps.isShuttingDown()) return;
@@ -427,11 +587,68 @@ export class TerminalStream {
           const title = typeof evt.paneTitle === 'string' ? evt.paneTitle : typeof evt.title === 'string' ? evt.title : undefined;
           const fg = typeof evt.foregroundCommand === 'string' ? evt.foregroundCommand : typeof evt.fgCommand === 'string' ? evt.fgCommand : undefined;
           const cwd = typeof evt.cwd === 'string' ? evt.cwd : undefined;
-          this.updateMetadata(runtime, {
+          const passwordInput = typeof evt.passwordInput === 'boolean' ? evt.passwordInput : undefined;
+          const passwordChanged = passwordInput !== undefined && passwordInput !== Boolean(runtime.passwordInput);
+          if (passwordChanged) {
+            runtime.passwordInput = passwordInput || undefined;
+          }
+          const emitted = this.updateMetadata(runtime, {
             ...(cwd ? { cwd } : {}),
             ...(fg ? { foregroundCommand: fg } : {}),
             ...(title ? { paneTitle: title } : {}),
           });
+          if (passwordChanged && !emitted) {
+            const current = this.deps.store.findTerminal(info.id);
+            if (current && current.state !== 'exited') {
+              this.emit(info.id, { type: 'state', terminal: this.viewerState(current) });
+            }
+          }
+          return;
+        }
+        if (evt.event === 'progress') {
+          const next = normalizeMuxProgress(evt);
+          if (!sameTerminalProgress(runtime.progress, next)) {
+            runtime.progress = next;
+            const current = this.deps.store.findTerminal(info.id);
+            if (current && current.state !== 'exited') {
+              this.emit(info.id, { type: 'state', terminal: this.viewerState(current) });
+            }
+          }
+          return;
+        }
+        if (evt.event === 'command_block') {
+          const block = normalizeMuxCommandBlock(evt.block);
+          if (block) {
+            this.emit(info.id, { type: 'commandBlock', block });
+            if ((block.status === 'completed' || block.status === 'failed') && typeof block.exitCode === 'number') {
+              if (runtime.lastExitCode !== block.exitCode) {
+                runtime.lastExitCode = block.exitCode;
+                const current = this.deps.store.findTerminal(info.id);
+                if (current && current.state === 'running') {
+                  this.emit(info.id, { type: 'state', terminal: this.viewerState(current) });
+                }
+              }
+            }
+          }
+          return;
+        }
+        if (evt.event === 'clipboard_write') {
+          const isPlainText = evt.mime === 'text/plain' || (typeof evt.mime === 'string' && evt.mime.startsWith('text/plain;'));
+          if (isPlainText && typeof evt.text === 'string' && evt.text.length > 0) {
+            const location: 'standard' | 'selection' | 'primary' =
+              evt.location === 'selection' || evt.location === 'primary' ? evt.location : 'standard';
+            const byteLen = typeof evt.byteLen === 'number' && Number.isSafeInteger(evt.byteLen) && evt.byteLen >= 0
+              ? evt.byteLen
+              : Buffer.byteLength(evt.text, 'utf8');
+            this.emit(info.id, {
+              type: 'clipboard',
+              location,
+              mime: 'text/plain',
+              text: evt.text,
+              byteLen,
+              ...(evt.truncated ? { truncated: true } : {}),
+            });
+          }
           return;
         }
         if (evt.event === 'command_mark' || evt.event === 'commandMark') {
@@ -443,6 +660,30 @@ export class TerminalStream {
               : '');
           if (mark === 'C') this.updateMetadata(runtime, { commandRunning: true });
           else if (mark === 'A' || mark === 'D') this.updateMetadata(runtime, { commandRunning: false });
+          return;
+        }
+        if (evt.event === 'surface_frame') {
+          const payload = evt.frame && typeof evt.frame === 'object'
+            ? evt.frame as unknown as MuxSurfaceFramePayload
+            : undefined;
+          if (payload) {
+            const reason = typeof evt.reason === 'string' ? evt.reason : undefined;
+            this.deps.onMuxSurfaceFrame?.(info.id, runtime, payload, reason);
+          }
+          return;
+        }
+        if (evt.event === 'output_lagged') {
+          runtime.muxSubscribed = false;
+          setContinuousCoverage(runtime, false);
+          this.flushOutput(info.id, runtime);
+          runtime.muxDecoder = new TextDecoder('utf-8');
+          runtime.muxUtf8Carry = undefined;
+          const activeViewers = [...(this.deps.listeners.get(info.id) ?? [])].filter(viewer => !viewer.closed);
+          if (activeViewers.length) {
+            this.seedViewers(info.id, activeViewers);
+          } else if (this.deps.observers.has(info.id)) {
+            this.ensureMuxOutputSubscribed(info.id, runtime);
+          }
           return;
         }
         if (evt.event === 'exit') {
@@ -466,6 +707,8 @@ export class TerminalStream {
     const now = Date.now();
     const statusTitle = status.paneTitle ?? status.title;
     const statusLastOutputAt = status.lastOutputAtMs ?? status.lastOutputAt;
+    const initialProgress = normalizeMuxProgress(status.progress);
+    const initialPasswordInput = status.passwordInput === true ? true : undefined;
     runtime = {
       terminalId: info.id,
       host: 'mux',
@@ -479,6 +722,7 @@ export class TerminalStream {
       paneTitle: info.kind === 'shell' ? (statusTitle ?? size.paneTitle) : settledPaneTitle(statusTitle ?? size.paneTitle),
       output: new OutputTail(),
       pending: [],
+      pendingRaw: [],
       lastOutputAt: statusLastOutputAt && statusLastOutputAt > 0 ? statusLastOutputAt : now,
       ...(statusLastOutputAt && statusLastOutputAt > 0
         ? {
@@ -493,6 +737,8 @@ export class TerminalStream {
       snapshotGeneration: 0,
       muxDecoder: new TextDecoder('utf-8'),
       muxSubscribed: false,
+      ...(initialProgress !== undefined ? { progress: initialProgress } : {}),
+      ...(initialPasswordInput ? { passwordInput: true } : {}),
     };
     setContinuousCoverage(runtime, true);
     this.deps.runtime.set(info.id, runtime);
@@ -516,6 +762,17 @@ export class TerminalStream {
     }
     attachReady = true;
     const latestStatus = liveStatus ?? status;
+    if (liveStatus) {
+      if (liveStatus.progress !== undefined) {
+        const nextProgress = normalizeMuxProgress(liveStatus.progress);
+        if (!sameTerminalProgress(runtime.progress, nextProgress)) {
+          runtime.progress = nextProgress;
+        }
+      }
+      if (typeof liveStatus.passwordInput === 'boolean' && liveStatus.passwordInput !== Boolean(runtime.passwordInput)) {
+        runtime.passwordInput = liveStatus.passwordInput || undefined;
+      }
+    }
     const latestFg = latestStatus.foregroundCommand ?? latestStatus.fgCommand;
     const updated = this.deps.store.updateTerminal(info.id, {
       state: 'running',
@@ -528,6 +785,7 @@ export class TerminalStream {
     this.reportLinkedTerminal(updated, true);
     this.emit(info.id, { type: 'state', terminal: updated });
     if (current.state === 'detached' || current.ownerId) this.deps.notifySessionInputAvailable(updated);
+    this.deps.onMuxAttached?.(info.id, runtime);
 
     const viewers = this.deps.listeners.get(info.id);
     if (viewers?.size) {
@@ -541,27 +799,47 @@ export class TerminalStream {
     }
   }
 
+  private resolveMuxStreamPacing(id: string): { streamMode: 'raw' | 'sync_paced'; paceMs?: number } {
+    const active = [...(this.deps.listeners.get(id) ?? [])].filter(viewer => !viewer.closed);
+    if (!active.length) return { streamMode: 'raw' };
+    let minPaceMs: number | undefined;
+    for (const viewer of active) {
+      if (viewer.streamMode !== 'sync_paced') return { streamMode: 'raw' };
+      if (viewer.paceMs !== undefined) {
+        minPaceMs = minPaceMs === undefined ? viewer.paceMs : Math.min(minPaceMs, viewer.paceMs);
+      }
+    }
+    return minPaceMs !== undefined ? { streamMode: 'sync_paced', paceMs: minPaceMs } : { streamMode: 'sync_paced' };
+  }
+
   private ensureMuxOutputSubscribed(id: string, runtime: TerminalRuntime): void {
     const muxHost = this.deps.muxHost;
     if (runtime.host !== 'mux' || !runtime.mux || !muxHost || runtime.muxSubscribed) return;
     runtime.muxSubscribed = true;
+    runtime.muxStreamMode = 'raw';
+    runtime.muxPaceMs = undefined;
     setContinuousCoverage(runtime, true);
-    void muxHost.subscribe(runtime.mux, { wantSeed: false }).catch(() => {
+    void muxHost.subscribe(runtime.mux, { wantSeed: false, streamMode: 'raw' }).catch(() => {
       if (this.deps.runtime.get(id) === runtime) {
         runtime.muxSubscribed = false;
+        runtime.muxStreamMode = undefined;
+        runtime.muxPaceMs = undefined;
         setContinuousCoverage(runtime, false);
       }
     });
-    if (!runtime.output.length) {
-      void muxHost.readOutputTail(id).then(buf => {
-        if (!buf.length || this.deps.runtime.get(id) !== runtime || runtime.output.length) return;
-        const text = buf.toString('utf8');
-        runtime.output.append(text);
-        if (this.deps.observers.has(id)) {
-          this.deliver(id, { type: 'output', terminalId: id, data: text, sequence: runtime.sequence });
-        }
-      }).catch(() => undefined);
-    }
+    this.backfillMuxOutputTail(id, runtime);
+  }
+
+  private backfillMuxOutputTail(id: string, runtime: TerminalRuntime): void {
+    if (runtime.host !== 'mux' || !this.deps.muxHost || runtime.output.length) return;
+    void this.deps.muxHost.readOutputTail(id).then(buf => {
+      if (!buf.length || this.deps.runtime.get(id) !== runtime || runtime.output.length) return;
+      const text = buf.toString('utf8');
+      runtime.output.append(text);
+      if (this.deps.observers.has(id)) {
+        this.deliver(id, { type: 'output', terminalId: id, data: text, sequence: runtime.sequence });
+      }
+    }).catch(() => undefined);
   }
 
   private maybePauseMuxOutput(id: string): void {
@@ -569,16 +847,152 @@ export class TerminalStream {
     const runtime = this.deps.runtime.get(id);
     if (!runtime || runtime.host !== 'mux' || !runtime.mux || !runtime.muxSubscribed) return;
     runtime.muxSubscribed = false;
+    runtime.muxStreamMode = undefined;
+    runtime.muxPaceMs = undefined;
     runtime.muxDecoder = new TextDecoder('utf-8');
+    runtime.muxUtf8Carry = undefined;
     setContinuousCoverage(runtime, false);
     void this.deps.muxHost?.unsubscribe(runtime.mux);
   }
 
-  private queueOutput(id: string, runtime: TerminalRuntime, data: string): void {
-    if (runtime.pending.push(data) === 1) queueMicrotask(() => this.flushOutput(id, runtime));
+  private queueRawOutput(id: string, runtime: TerminalRuntime, seq: number, chunk: Buffer): void {
+    const queue = (runtime.pendingRaw ??= []);
+    if (queue.push({ seq, data: chunk }) === 1 && runtime.pending.length === 0) {
+      queueMicrotask(() => this.flushOutput(id, runtime));
+    }
   }
 
-  private flushOutput(id: string, runtime: TerminalRuntime): void {
+  private queueOutput(id: string, runtime: TerminalRuntime, data: string): void {
+    if (runtime.pending.push(data) === 1 && !(runtime.pendingRaw?.length)) {
+      queueMicrotask(() => this.flushOutput(id, runtime));
+    }
+  }
+
+  private flushOutput(id: string, runtime: TerminalRuntime, flushCarry = false): void {
+    const rawChunks = runtime.pendingRaw;
+    const hasCarryToFlush = flushCarry && Boolean(runtime.muxUtf8Carry?.length);
+    if (rawChunks?.length || hasCarryToFlush) {
+      const chunks = rawChunks?.length ? rawChunks.splice(0) : [];
+      if (this.deps.runtime.get(id) !== runtime || this.deps.isShuttingDown()) {
+        runtime.muxUtf8Carry = undefined;
+        return;
+      }
+      const combined = concatRawChunks(runtime.muxUtf8Carry, chunks);
+      let complete: Buffer;
+      if (flushCarry) {
+        runtime.muxUtf8Carry = undefined;
+        complete = combined;
+      } else {
+        const split = splitCompleteUtf8(combined);
+        runtime.muxUtf8Carry = split.carry;
+        complete = split.complete;
+      }
+
+      let minBatchSeq: number | undefined;
+      let maxBatchSeq: number | undefined;
+      if (chunks.length === 1) {
+        minBatchSeq = maxBatchSeq = chunks[0]!.seq;
+      } else if (chunks.length > 1) {
+        minBatchSeq = maxBatchSeq = chunks[0]!.seq;
+        for (let i = 1; i < chunks.length; i += 1) {
+          const s = chunks[i]!.seq;
+          if (s < minBatchSeq) minBatchSeq = s;
+          if (s > maxBatchSeq) maxBatchSeq = s;
+        }
+      } else {
+        minBatchSeq = maxBatchSeq = runtime.muxLastSeq;
+      }
+
+      if (complete.length > 0) {
+        runtime.lastOutputAt = Date.now();
+        runtime.sequence += 1;
+        const seq = runtime.sequence;
+        const streamId = runtime.streamId;
+
+        let fullCharCount: number | undefined;
+        const legacyViewers: Viewer[] = [];
+        const filteredLegacyViewers: Array<{ viewer: Viewer; data: Buffer }> = [];
+
+        for (const viewer of [...(this.deps.listeners.get(id) ?? [])]) {
+          if (viewer.seeding || viewer.closed) continue;
+          const minMuxSeq = viewer.minMuxSeq;
+          const needsFilter = minMuxSeq !== undefined && minBatchSeq !== undefined && minBatchSeq <= minMuxSeq;
+          if (needsFilter) {
+            if (maxBatchSeq !== undefined && maxBatchSeq <= minMuxSeq) continue;
+            const matching = chunks.filter(chunk => chunk.seq > minMuxSeq);
+            if (!matching.length) continue;
+            const filteredRaw = concatRawChunks(undefined, matching);
+            const filteredBytes = flushCarry ? filteredRaw : splitCompleteUtf8(filteredRaw).complete;
+            if (!filteredBytes.length) continue;
+            if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinaryOutput) {
+              const chars = utf8ToUtf16Length(filteredBytes);
+              if ((viewer.unacked += chars) > MAX_UNACKED_CHARS + viewer.seedChars) {
+                this.seedViewers(id, [viewer]);
+                continue;
+              }
+              try { viewer.sendBinaryOutput(seq, streamId, filteredBytes); } catch { /* Disconnected browsers do not own the terminal process. */ }
+              continue;
+            }
+            filteredLegacyViewers.push({ viewer, data: filteredBytes });
+            continue;
+          }
+
+          if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinaryOutput) {
+            fullCharCount ??= utf8ToUtf16Length(complete);
+            if ((viewer.unacked += fullCharCount) > MAX_UNACKED_CHARS + viewer.seedChars) {
+              this.seedViewers(id, [viewer]);
+              continue;
+            }
+            try { viewer.sendBinaryOutput(seq, streamId, complete); } catch { /* Disconnected browsers do not own the terminal process. */ }
+            continue;
+          }
+          legacyViewers.push(viewer);
+        }
+
+        const sendLegacy = (viewer: Viewer, text: string) => {
+          if (viewer.seeding || viewer.closed || !text) return;
+          let outgoingText = text;
+          if (viewer.stripper) {
+            const filtered = viewer.stripper.feed(text);
+            if (!filtered) return;
+            outgoingText = filtered;
+          }
+          if (viewer.protocol >= 3 && (viewer.unacked += outgoingText.length) > MAX_UNACKED_CHARS + viewer.seedChars) {
+            this.seedViewers(id, [viewer]);
+            return;
+          }
+          try { viewer.send({ type: 'output', data: outgoingText, sequence: seq, streamId }); } catch { /* Disconnected browsers do not own the terminal process. */ }
+        };
+
+        for (const item of filteredLegacyViewers) {
+          sendLegacy(item.viewer, new TextDecoder('utf-8').decode(item.data));
+        }
+
+        const hasObservers = Boolean(this.deps.observers.get(id)?.size);
+        const needsBehaviour = Boolean(runtime.behaviour && (!runtime.agentReady || runtime.behaviour.startupError));
+        if (legacyViewers.length > 0 || hasObservers || needsBehaviour) {
+          const data = (runtime.muxDecoder ??= new TextDecoder('utf-8')).decode(complete, { stream: !flushCarry });
+          if (data) {
+            runtime.output.append(data);
+            if (runtime.behaviour?.ready && !runtime.agentReady) {
+              runtime.agentReady = runtime.behaviour.ready(stripTerminalSequences(runtime.output.tail(16 * 1024)));
+            }
+            for (const viewer of legacyViewers) {
+              sendLegacy(viewer, data);
+            }
+            if (hasObservers) {
+              this.deliver(id, { type: 'output', terminalId: id, data, sequence: seq });
+            }
+          }
+        } else {
+          // Pure zero-copy path: avoid keeping a stale OutputTail or partial decoder state if an observer attaches later.
+          if (runtime.output.length) runtime.output = new OutputTail();
+          runtime.muxDecoder = undefined;
+        }
+      }
+      if (!runtime.pending.length) return;
+    }
+
     if (!runtime.pending.length) return;
     const data = runtime.pending.join('');
     runtime.pending.length = 0;
@@ -658,7 +1072,7 @@ export class TerminalStream {
     if (info.state === 'exited' || this.deps.stopping.has(id)) return;
     const isMux = hostOf(info) === 'mux';
     const source = runtime ?? this.deps.runtime.get(id);
-    if (source) this.flushOutput(id, source);
+    if (source) this.flushOutput(id, source, true);
     const viewers = [...(this.deps.listeners.get(id) ?? [])];
     if (viewers.length) {
       const marker = { sequence: source?.sequence ?? 0, streamId: source?.streamId ?? randomUUID() };
@@ -697,6 +1111,7 @@ export class TerminalStream {
     this.emit(id, { type: 'state', terminal: updated });
     this.emit(id, { type: 'exit', exitCode: exitCode ?? undefined });
     this.clearObservers(id);
+    this.deps.onClearSurfaceWatchers?.(id);
     await this.deps.hostFor(id).finalizeDead(id).catch(() => undefined);
   }
 
@@ -748,8 +1163,8 @@ export class TerminalStream {
     } catch { return {}; }
   }
 
-  private updateMetadata(runtime: TerminalRuntime, { paneTitle, cwd, foregroundCommand, commandRunning }: { cwd?: string; foregroundCommand?: string; paneTitle?: string; commandRunning?: boolean }): void {
-    if (this.deps.isShuttingDown()) return;
+  private updateMetadata(runtime: TerminalRuntime, { paneTitle, cwd, foregroundCommand, commandRunning }: { cwd?: string; foregroundCommand?: string; paneTitle?: string; commandRunning?: boolean }): boolean {
+    if (this.deps.isShuttingDown()) return false;
     const id = runtime.terminalId;
     const title = runtime.kind === 'shell' ? paneTitle : settledPaneTitle(paneTitle);
     const titleChanged = Boolean(title && title !== runtime.paneTitle);
@@ -758,18 +1173,20 @@ export class TerminalStream {
       if (runtime.kind === 'shell') this.scheduleShellTitleWrite(runtime);
     }
     const viewerTitleChanged = titleChanged && runtime.kind !== 'shell' && this.hasViewer(id);
-    if (!viewerTitleChanged && !cwd && !foregroundCommand && commandRunning === undefined) return;
+    if (!viewerTitleChanged && !cwd && !foregroundCommand && commandRunning === undefined) return false;
     const current = this.deps.store.findTerminal(id);
-    if (!current || current.state === 'exited') return;
+    if (!current || current.state === 'exited') return false;
     const nextPatch: Partial<TerminalInfo> = {};
     if (cwd && cwd !== current.cwd) nextPatch.cwd = cwd;
     if (foregroundCommand && foregroundCommand !== current.foregroundCommand) nextPatch.foregroundCommand = foregroundCommand;
     if (commandRunning !== undefined && commandRunning !== current.commandRunning) nextPatch.commandRunning = commandRunning;
     if (Object.keys(nextPatch).length) {
       this.emit(id, { type: 'state', terminal: this.deps.store.updateTerminal(id, nextPatch) });
+      return true;
     } else if (viewerTitleChanged) {
       this.emitViewers(id, { type: 'state', terminal: this.viewerState(current) });
     }
+    return false;
   }
 
   private scheduleShellTitleWrite(runtime: TerminalRuntime): void {
@@ -795,11 +1212,11 @@ export class TerminalStream {
     if (!(delay > 0) || this.deps.isShuttingDown()) return;
     const info = this.deps.store.findTerminal(id);
     if (!info || info.kind !== 'shell' || info.state === 'exited') return;
-    if (this.deps.listeners.has(id) || this.deps.observers.has(id)) return;
+    if (this.deps.listeners.has(id) || this.deps.observers.has(id) || this.deps.hasSurfaceWatchers?.(id)) return;
     this.cancelIdleDetach(id);
     const timer = setTimeout(() => {
       this.deps.idleDetachTimers.delete(id);
-      if (this.deps.isShuttingDown() || this.deps.listeners.has(id) || this.deps.observers.has(id) || this.deps.hasExclusiveOperation(id)) return;
+      if (this.deps.isShuttingDown() || this.deps.listeners.has(id) || this.deps.observers.has(id) || this.deps.hasSurfaceWatchers?.(id) || this.deps.hasExclusiveOperation(id)) return;
       const attached = this.deps.runtime.get(id);
       if (!attached || attached.kind !== 'shell') return;
       const current = this.deps.store.findTerminal(id);
@@ -835,13 +1252,16 @@ export class TerminalStream {
   }
 
   private viewerState(terminal: TerminalInfo): TerminalInfo {
-    if (terminal.kind === 'shell') return terminal;
-    const paneTitle = this.deps.runtime.get(terminal.id)?.paneTitle ?? settledPaneTitle(terminal.paneTitle);
-    return { ...terminal, paneTitle };
+    const runtime = this.deps.runtime.get(terminal.id);
+    const overlaid = overlayRuntimeTerminalState(terminal, runtime);
+    if (overlaid.kind === 'shell') return overlaid;
+    const paneTitle = runtime?.paneTitle ?? settledPaneTitle(overlaid.paneTitle);
+    return { ...overlaid, paneTitle };
   }
 
   private emitViewers(id: string, message: TerminalServerMessage, muxSeq?: number): void {
     for (const viewer of [...this.deps.listeners.get(id) ?? []]) {
+      if (viewer.closed) continue;
       if (message.type === 'output') {
         if (viewer.seeding) continue;
         if (viewer.minMuxSeq !== undefined && muxSeq !== undefined && muxSeq <= viewer.minMuxSeq) continue;
@@ -856,6 +1276,11 @@ export class TerminalStream {
           continue;
         }
         try { viewer.send(outgoing); } catch { /* Disconnected browsers do not own the terminal process. */ }
+        continue;
+      }
+      if (message.type === 'commandBlock' || message.type === 'clipboard') {
+        if (viewer.seeding) continue;
+        try { viewer.send(message); } catch { /* Disconnected browsers do not own the terminal process. */ }
         continue;
       }
       try { viewer.send(message); } catch { /* Disconnected browsers do not own the terminal process. */ }

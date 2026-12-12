@@ -2455,3 +2455,121 @@ fn integration_ack_destroy_exits_promptly_with_blocked_client() {
     );
     drop(blocked);
 }
+
+#[test]
+fn integration_pty_password_input_detection_and_progress_status() {
+    let tmp = TempMuxDir::new("pw-progress");
+    let host = SpawnedHost::start(&tmp.path, "pw-term", 30_000);
+    let mut listener = MuxClient::connect(&host.sock).unwrap();
+    let mut ctrl = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty echo icanon
+printf 'PW_INIT\r\n'
+read _step1
+stty -echo icanon
+printf '\033]9;4;1;42\007PW_ON\r\n'
+read _step2
+stty echo icanon
+printf '\033]9;4;0\007PW_OFF\r\n'
+read _step3
+"#;
+
+    let create_res = ctrl
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+
+    wait_for_text(&mut ctrl, "PW_INIT", Duration::from_secs(5));
+
+    let (sub_init, _seed) = listener
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": false }))
+        .unwrap();
+    assert_eq!(sub_init["ok"], true);
+    assert_eq!(sub_init["passwordInput"], false);
+    assert!(sub_init["progress"].is_null());
+
+    let st0 = ctrl.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st0["passwordInput"], false);
+    assert!(st0["progress"].is_null());
+
+    let sf0 = ctrl.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(sf0["frame"]["passwordInput"], false);
+
+    listener
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    // 1. Transition into ICANON && !ECHO + set OSC 9;4 progress 42%
+    ctrl.send_input(b"\n", true).unwrap();
+
+    let meta_on = loop {
+        let f = listener.read_frame().expect("read meta passwordInput=true");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "meta" && v["passwordInput"] == true {
+                break v;
+            }
+        }
+    };
+    assert_eq!(meta_on["passwordInput"], true);
+
+    wait_for_text(&mut ctrl, "PW_ON", Duration::from_secs(5));
+
+    let st_on = ctrl.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st_on["passwordInput"], true);
+    assert_eq!(st_on["progress"]["state"], "set");
+    assert_eq!(st_on["progress"]["progress"], 42);
+
+    let sf_on = ctrl.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(sf_on["frame"]["passwordInput"], true);
+
+    // Fresh subscriber should also observe live passwordInput & progress in subscribe meta
+    let mut sub2 = MuxClient::connect(&host.sock).unwrap();
+    let (sub2_meta, _seed2) = sub2
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": false }))
+        .unwrap();
+    assert_eq!(sub2_meta["passwordInput"], true);
+    assert_eq!(sub2_meta["progress"]["state"], "set");
+    assert_eq!(sub2_meta["progress"]["progress"], 42);
+    drop(sub2);
+
+    // 2. Transition back to echo + remove OSC 9;4 progress
+    ctrl.send_input(b"\n", true).unwrap();
+
+    let meta_off = loop {
+        let f = listener.read_frame().expect("read meta passwordInput=false");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "meta" && v["passwordInput"] == false {
+                break v;
+            }
+        }
+    };
+    assert_eq!(meta_off["passwordInput"], false);
+
+    wait_for_text(&mut ctrl, "PW_OFF", Duration::from_secs(5));
+
+    let st_off = ctrl.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st_off["passwordInput"], false);
+    assert!(
+        st_off["progress"].is_null(),
+        "expected progress to clear after remove, got: {}",
+        st_off["progress"]
+    );
+
+    let sf_off = ctrl.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(sf_off["frame"]["passwordInput"], false);
+
+    let _ = ctrl.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = ctrl.request_json(&json!({ "op": "ack_destroy" }));
+}

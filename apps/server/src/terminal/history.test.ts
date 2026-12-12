@@ -688,7 +688,7 @@ describe.skipIf(!tmuxCapability)('TerminalService history and CLI lifecycle', ()
     const stalledSubscription = service.subscribe(terminal.id, message => stalled.push(message), { protocol: 3 });
     cleanups.push(stalledSubscription);
     const kept: TerminalServerMessage[] = [];
-    const keptSubscription = service.subscribe(terminal.id, message => { kept.push(message); if (message.type !== 'state' && message.type !== 'error' && message.type !== 'exit') keptSubscription.ack(message.data.length); }, { protocol: 3 });
+    const keptSubscription = service.subscribe(terminal.id, message => { kept.push(message); if (message.type === 'output' || message.type === 'snapshot') keptSubscription.ack(message.data.length); }, { protocol: 3 });
     cleanups.push(keptSubscription);
     await vi.waitFor(() => expect(stalled.some(message => message.type === 'snapshot')).toBe(true));
     await service.paste(terminal.id, "awk 'BEGIN { for (i=0; i<60000; i++) printf \"line %d %070d\\n\", i, i; print \"FLOW_DONE\" }'", true);

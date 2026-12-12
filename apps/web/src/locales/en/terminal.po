@@ -292,6 +292,10 @@ msgstr "Queued messages will send automatically when you finish."
 msgid "完成当前确认后生效"
 msgstr "Applies after current prompt"
 
+#: src/app/terminal/TerminalView.tsx
+msgid "密码输入中"
+msgstr "Entering password"
+
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "导出为 PDF…"
 msgstr "Export as PDF…"
@@ -626,6 +630,18 @@ msgstr "Unsent draft in terminal"
 msgid "终端运行在服务器，关闭浏览器后仍会保留。"
 msgstr "Terminals run on the server and stay open after you close the browser."
 
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度"
+msgstr "Terminal progress"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度出错"
+msgstr "Terminal progress error"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端进度已暂停"
+msgstr "Terminal progress paused"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "终端重连后生效"
 msgstr "Applies after terminal reconnects"
@@ -693,6 +709,7 @@ msgid "输入消息…"
 msgstr "Type a message…"
 
 #: src/app/terminal/nativeSessionHeader.tsx
+#: src/app/terminal/TerminalView.tsx
 msgid "运行中"
 msgstr "Running"
 

@@ -559,6 +559,8 @@ struct MuxHost {
     tracked_title: String,
     tracked_cwd: String,
     tracked_fg_command: String,
+    tracked_password_input: bool,
+    tracked_progress: Option<crate::vt::ProgressEvent>,
     child_exited: bool,
     exit_code: Option<i32>,
     exit_signal: Option<i32>,
@@ -605,6 +607,8 @@ impl MuxHost {
             tracked_title: String::new(),
             tracked_cwd: String::new(),
             tracked_fg_command: String::new(),
+            tracked_password_input: false,
+            tracked_progress: None,
             child_exited: false,
             exit_code: None,
             exit_signal: None,
@@ -810,7 +814,7 @@ impl MuxHost {
             overscan_above,
             overscan_below,
         };
-        let result = match self.vt {
+        let mut result = match self.vt {
             Some(ref mut vt) => surface::capture_surface_frame_with_opts(
                 vt,
                 opts,
@@ -822,7 +826,8 @@ impl MuxHost {
             ),
             None => Err("terminal not created".into()),
         };
-        if result.is_ok() {
+        if let Ok(ref mut frame) = result {
+            frame.password_input |= self.tracked_password_input;
             self.last_delta_clean_rev = Some(rev);
             self.last_delta_clean_epoch = self.surface_epoch;
             self.last_delta_overscan = (overscan_above, overscan_below);
@@ -994,7 +999,7 @@ impl MuxHost {
         }
     }
 
-    fn broadcast_vt_events(&mut self) {
+    fn broadcast_vt_events(&mut self, extra_meta_changed: bool) {
         let mut marks = Vec::new();
         let mut block_updates = Vec::new();
         let mut progress_events = Vec::new();
@@ -1003,7 +1008,7 @@ impl MuxHost {
         let mut unknown_sequences = Vec::new();
         let mut bell_count = 0u64;
         let mut sync_closed = false;
-        let mut meta_changed = false;
+        let mut meta_changed = extra_meta_changed;
 
         if let Some(ref mut vt) = self.vt {
             marks = vt.take_command_marks();
@@ -1063,6 +1068,11 @@ impl MuxHost {
         }
 
         for prog in progress_events {
+            if prog.state == "remove" {
+                self.tracked_progress = None;
+            } else {
+                self.tracked_progress = Some(prog.clone());
+            }
             let ev = Frame::evt_json(&json!({
                 "event": "progress",
                 "state": prog.state,
@@ -1130,12 +1140,30 @@ impl MuxHost {
         }
     }
 
+    fn refresh_password_input(&mut self) -> bool {
+        let next = if self.child_exited {
+            false
+        } else {
+            self.pty
+                .as_ref()
+                .map(|p| p.is_password_input())
+                .unwrap_or(false)
+        };
+        if next != self.tracked_password_input {
+            self.tracked_password_input = next;
+            self.bump_surface_epoch();
+            return true;
+        }
+        false
+    }
+
     fn broadcast_meta_event(&mut self) {
         let ev = Frame::evt_json(&json!({
             "event": "meta",
             "title": self.tracked_title,
             "cwd": self.tracked_cwd,
             "fgCommand": self.tracked_fg_command,
+            "passwordInput": self.tracked_password_input,
         }));
         self.broadcast_event(&ev);
     }
@@ -1152,29 +1180,33 @@ impl MuxHost {
         if self.child_exited {
             return;
         }
-        let Some(ref pty) = self.pty else {
-            return;
-        };
         let mut changed = false;
-        if let Some(cmd) = pty.foreground_command() {
-            if cmd != self.tracked_fg_command {
-                self.tracked_fg_command = cmd;
-                changed = true;
-            }
-        }
-        // Only probe OS cwd when OSC 7 has not provided one, or to keep cwd fresh
         let has_osc7 = self
             .vt
             .as_ref()
             .map(|v| !v.pwd().is_empty())
             .unwrap_or(false);
-        if !has_osc7 {
-            if let Some(cwd) = pty.foreground_cwd() {
-                if cwd != self.tracked_cwd {
-                    self.tracked_cwd = cwd;
+        if let Some(ref pty) = self.pty {
+            if let Some(cmd) = pty.foreground_command() {
+                if cmd != self.tracked_fg_command {
+                    self.tracked_fg_command = cmd;
                     changed = true;
                 }
             }
+            // Only probe OS cwd when OSC 7 has not provided one, or to keep cwd fresh
+            if !has_osc7 {
+                if let Some(cwd) = pty.foreground_cwd() {
+                    if cwd != self.tracked_cwd {
+                        self.tracked_cwd = cwd;
+                        changed = true;
+                    }
+                }
+            }
+        } else {
+            return;
+        }
+        if self.refresh_password_input() {
+            changed = true;
         }
         if changed {
             self.broadcast_meta_event();
@@ -1248,6 +1280,8 @@ impl MuxHost {
             }
         }
 
+        let pw_changed = self.refresh_password_input();
+
         if !batch.is_empty() {
             if let Some(ref mut rec) = self.recorder {
                 rec.record_output(&batch);
@@ -1288,7 +1322,9 @@ impl MuxHost {
                 }
             }
 
-            self.broadcast_vt_events();
+            self.broadcast_vt_events(pw_changed);
+        } else if pw_changed {
+            self.broadcast_meta_event();
         }
 
         saw_eof
@@ -1503,6 +1539,8 @@ impl MuxHost {
         self.exit_signal = sig;
         self.exited_at = Some(Instant::now());
         self.next_probe_at = None;
+        self.tracked_password_input = false;
+        self.tracked_progress = None;
         self.bump_surface_epoch();
         if let Some(ref mut pty) = self.pty {
             pty.close_master();
@@ -1559,6 +1597,9 @@ impl MuxHost {
                     }
                     self.flush_pty_writes();
                     self.note_activity();
+                    if self.refresh_password_input() {
+                        self.broadcast_meta_event();
+                    }
                 }
                 if frame.req_id > 0 {
                     let reply = Frame::res_json(frame.req_id, &json!({ "ok": true }));
@@ -1838,6 +1879,9 @@ impl MuxHost {
             }
 
             "status" => {
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
                 let cols = self.vt.as_ref().map(|v| v.cols()).unwrap_or(0);
                 let rows = self.vt.as_ref().map(|v| v.rows()).unwrap_or(0);
                 let alt = self
@@ -1884,6 +1928,8 @@ impl MuxHost {
                         "title": self.tracked_title,
                         "cwd": self.tracked_cwd,
                         "fgCommand": self.tracked_fg_command,
+                        "passwordInput": self.tracked_password_input,
+                        "progress": self.tracked_progress,
                         "subscribers": subscribers,
                         "memoryUsageBytes": memory_usage_bytes,
                         "vtProcessingError": vt_processing_error,
@@ -1936,6 +1982,9 @@ impl MuxHost {
             }
 
             "subscribe" => {
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
                 let want_seed = req
                     .get("wantSeed")
                     .and_then(|v| v.as_bool())
@@ -2032,6 +2081,8 @@ impl MuxHost {
                     "title": self.tracked_title,
                     "cwd": self.tracked_cwd,
                     "fgCommand": self.tracked_fg_command,
+                    "passwordInput": self.tracked_password_input,
+                    "progress": self.tracked_progress,
                 });
                 let reply = Frame::res_bytes(req_id, &meta, &seed_bytes);
                 self.clients[client_idx].enqueue_control(&reply);
@@ -2091,6 +2142,9 @@ impl MuxHost {
                 if n > 0 {
                     self.note_activity();
                 }
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
+                }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
                 self.clients[client_idx].enqueue_control(&reply);
             }
@@ -2148,6 +2202,9 @@ impl MuxHost {
                 self.flush_pty_writes();
                 if n > 0 {
                     self.note_activity();
+                }
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
                 }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
                 self.clients[client_idx].enqueue_control(&reply);
@@ -2243,6 +2300,9 @@ impl MuxHost {
                     );
                     self.clients[client_idx].enqueue_control(&reply);
                     return;
+                }
+                if self.refresh_password_input() {
+                    self.broadcast_meta_event();
                 }
                 let since_revision = req.get("sinceRevision").and_then(|v| v.as_u64());
                 let delta_only = req
