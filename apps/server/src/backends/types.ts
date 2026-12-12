@@ -275,7 +275,9 @@ export interface NativeStandingHost {
   newTopic?(sessionId: string, text: string): boolean;
 }
 
-/** A stdio MCP server for one conversation's CLI: the Riffet shim and its credential file. */
+/** Reserved for the Riffet shim. Omit it from lists of user MCP servers. */
+export const RIFFET_MCP_NAME = 'riffet';
+
 /**
  * How a CLI starts its Riffet MCP shim: `command` with `args` (`<shim> --credential <credentialFile>`). A CLI that cannot
  * be given its own arguments per process (Cursor's shared plugin directory) runs the shim without `--credential` and
@@ -562,7 +564,9 @@ export interface NativeDriverExtensions {
    * The MCP servers and skills a launch in `project` would load, as the CLI reports them (Riffet's own server left out).
    * May start a short-lived probe process; it must send no model request and run no user hook. Behind `/api/backends/:id/loaded-extensions`.
    */
-  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Omit<LoadedExtensions, 'checkedAt'>>;
+  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
+  /** Inspect only the matching online session. No launch, project scan or reload. */
+  sessionMcp?(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<LoadedExtensions['runtimeMcp']>;
   /** Inspect existing connections only. Must not launch a provider, thread, MCP or hook. */
   runtime?(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig): Promise<ExtensionRuntimeReport>;
   /** Read native skill configuration through a short-lived management connection, without opening a conversation. */

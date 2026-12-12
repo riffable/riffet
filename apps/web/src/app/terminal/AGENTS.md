@@ -33,6 +33,8 @@ co-change:
 
 ## 外部行为
 
+- `useConversationCommands.ts` 只在当前 Web 会话执行工作台操作。菜单、提交和定时发送共用 `../session/slashRouting.ts`，同名 Skill 和命令文件优先。无参查询由 `ConversationQueries.tsx` 复用会话读数和目录，保留同名原生命令入口。带参调用仍按驱动目录和透传策略处理。命令分发只读能力和目录声明，禁止按 Agent 名称分支（`pnpm check:layers`）。命令走队列，切换模式后发送任务用切换响应的配置版本。
+
 - 终端流经 WebSocket 与服务端 `apps/server/src/terminal/` 通信；会话流经 `apps/web/src/app/session/useSessionSync.ts` 消费同步协议 v3。
 - `BlockageNotice.tsx` 从 `SessionControlSnapshot.blockage` 展示配置、停止和交还输入权。过期动作刷新会话流；提示带结束会话进程时，未知结果的检查并入提示（核对可继续时在提示内直接切为「继续发送 / 继续对话」，不可继续时弹提示），否则留在消息下方并由 `useNativeQueue.tsx` 保留队列里的「等待上一条消息确认」跳转。配置延后时关闭选择器，`ComposerDock` 按阻塞的 Run 说明排队原因。
 

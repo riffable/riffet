@@ -196,7 +196,20 @@ export interface NativeBackendCapabilities {
   supportsPrewarm?: boolean;
   /** The backend can take a brand-new session's first user message as a launch argument. */
   supportsInitialPromptArgs?: boolean;
-  slashCommands?: Array<{ name: string; description?: string; hint?: string }>;
+  /** The host can run a side discussion through this driver or its profile gateway. */
+  supportsDiscussion?: boolean;
+  /** The selected profile has a quota reader. A reading can still be empty or unavailable. */
+  supportsUsage?: boolean;
+  /** The host can list MCP servers from this session or its launch configuration. */
+  supportsMcpQuery?: boolean;
+  /** Defaults for this provider's leading commands. A listed skill is always a normal turn. */
+  slashPolicy?: {
+    unknown?: 'reject' | 'forward';
+    result?: NativeSlashItem['result'];
+    /** The backend's planning mode id, when it has one. */
+    planMode?: string;
+  };
+  slashCommands?: Array<Omit<NativeSlashItem, 'kind' | 'path'>>;
   /**
    * Leading slash command (without `/`) that triggers manual context compaction
    * (`summarize` for Cursor, `compact` for Claude Code and Codex). Absent when unsupported.
@@ -246,6 +259,10 @@ export interface NativeSlashItem {
   name: string;
   description?: string;
   hint?: string;
+  /** Where this command answers. Omission inherits the provider's policy. */
+  result?: 'terminal' | 'conversation';
+  /** A managed objective with read, edit, pause, resume and clear. Length is in Unicode code points. */
+  goal?: { maxLength: number };
   /** A `command` only works as the message's first token; a `skill` may also be named mid-message. */
   kind: 'command' | 'skill';
   /** The skill's instruction file, when the provider reports one. */
@@ -255,6 +272,8 @@ export interface NativeSlashItem {
 export interface NativeSlashCatalog {
   items: NativeSlashItem[];
   inlineSkills: boolean;
+  /** A composer can fetch commands without fetching the full model catalog. */
+  slashPolicy?: NativeBackendCapabilities['slashPolicy'];
   /** Set when discovery failed and only the built-in commands are listed. */
   reason?: string;
 }

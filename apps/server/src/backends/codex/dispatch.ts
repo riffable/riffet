@@ -19,6 +19,7 @@ import type { CodexHistorySync } from './history-sync.js';
 import { MESSAGE_ID_PREFIX, STEER_ELEMENT_PREFIX } from './message-tag.js';
 import type { CodexInteractions } from './pending.js';
 import type { CodexSettings } from './settings.js';
+import { reportedStandingPermission } from './standing.js';
 import type { CodexSubagents } from './subagents.js';
 import type { CodexTerminal } from './terminal.js';
 import type { CodexThread } from './thread.js';
@@ -31,7 +32,7 @@ export interface PendingNativeCommand {
   commandId: string;
   runId: string;
   config: NativeRunConfig;
-  type: CodexNativeCommand['type'];
+  receiptItem?: string;
   transport: CodexAppServerClient;
   threadId: string;
   acknowledged: boolean;
@@ -212,16 +213,7 @@ export class CodexDispatch {
     }
   }
 
-  async send(input: {
-    runId: string;
-    commandId: string;
-    renderedText: string;
-    input: unknown[];
-    config: NativeRunConfig;
-    nativeSessionId: string;
-    command?: CodexNativeCommand;
-    commitDispatchFence(binding?: NativeDispatchBinding): unknown;
-  }): Promise<{ turnId: string }> {
+  async send(input: SendInput): Promise<{ turnId: string } | { settled: true }> {
     this.ctx.connection.assertWritable();
     if (input.command) return await this.sendCommand(input, input.command);
     const requestedModel = input.config.model ?? str(this.ctx.profileConfig.defaultModel);
@@ -244,10 +236,11 @@ export class CodexDispatch {
     const activeTurnId = this.ctx.turns.unsettledActiveTurnId;
     // The TUI may tighten permissions or resolve a mode decision during preparation. Fence and
     // submit the same effective config, not the adapter's earlier snapshot.
-    if (this.ctx.flavor.id === 'traex') input.config = { ...input.config,
+    if (this.ctx.flavor.liveThreadSettings) input.config = { ...input.config,
       approval: this.ctx.host.getSession(this.ctx.sessionId).approval,
       ...(this.ctx.settings.modeObservation !== modeObservation && this.ctx.settings.nativeMode ? { mode: this.ctx.settings.nativeMode } : {}),
     };
+    const collaborationMode = collaborationModeOf(this.ctx.flavor, transport.serverUserAgent, input.config.mode, modelSelection.model || this.ctx.thread.model, effort);
     const binding = {
       backendId: this.ctx.flavor.id,
       nativeSessionId: input.nativeSessionId,
@@ -266,9 +259,6 @@ export class CodexDispatch {
     const permission = permissionOf(input.config.approval, this.ctx.flavor.id);
     // Codex states the sandbox per turn. TRAE inherits its observed native permissions unless
     // the requested mode changed, preserving profile modifications made in the TUI.
-    const mode = this.ctx.flavor.modes.length ? collaborationModeOf(input.config.mode) : undefined;
-    const modeModel = modelSelection.model || this.ctx.thread.model;
-    const collaborationMode = mode && modeModel ? { mode, settings: { model: modeModel, reasoning_effort: effort === 'default' ? null : effort ?? null } } : undefined;
     const params = {
       threadId: input.nativeSessionId,
       [this.ctx.flavor.messageTag.request]: this.messageTagOf(input.commandId),
@@ -365,10 +355,12 @@ export class CodexDispatch {
     }
   }
 
-  /** Native operations have no user-message echo. Bind their real turn before reporting receipt. */
-  private async sendCommand(input: SendInput, command: CodexNativeCommand): Promise<{ turnId: string }> {
-    if (this.ctx.flavor.id !== 'codex') throw new AppError('NATIVE_COMMAND_UNSUPPORTED', 'This backend does not support this native command.', 400);
+  /** Native operations have no user-message echo. A goal RPC settles on its own response. */
+  private async sendCommand(input: SendInput, command: CodexNativeCommand): Promise<{ turnId: string } | { settled: true }> {
+    if (!this.ctx.flavor.nativeCommands?.reserves(command.name)) throw new AppError('NATIVE_COMMAND_UNSUPPORTED', 'This backend does not support this native command.', 400);
+    const { canStartTurn, receipt } = command;
     const assertIdle = () => {
+      if (!canStartTurn) return;
       if (this.ctx.turns.activeTurnId || this.nativeCommand || this.ctx.interaction() || this.ctx.status().phase === 'busy') {
         throw new AppError('CLI_BUSY', 'Finish or stop the current turn before running this command.', 409);
       }
@@ -378,13 +370,31 @@ export class CodexDispatch {
     const terminal = this.ctx.terminal.id ? await this.ctx.host.terminal.get(this.ctx.terminal.id).catch(() => undefined) : undefined;
     // The setter ACK is not application evidence. Verify the final native snapshot after all
     // other preparation awaits, including on fresh threads, before the irreversible command.
-    const verified = await this.verifyCommandConfig(input.config, input.nativeSessionId);
+    const verified = canStartTurn
+      ? await this.verifyCommandConfig(input.config, input.nativeSessionId, receipt === 'response')
+      : { config: input.config, observation: this.ctx.settings.permissionObservation };
     this.ctx.connection.assertWritable();
     assertIdle();
     if (transport !== this.ctx.connection.transport || input.nativeSessionId !== this.ctx.threadId() || verified.observation !== this.ctx.settings.permissionObservation) {
       throw new AppError('NATIVE_COMMAND_CONFIG_UNVERIFIED', 'Native settings changed before the command could be submitted.', 409);
     }
     input.config = verified.config;
+    input.commitDispatchFence({ backendId: this.ctx.flavor.id, nativeSessionId: input.nativeSessionId,
+      ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
+      baselineSequence: this.ctx.log.headSequence, renderedText: input.renderedText, resolvedConfig: input.config, slashCommand: true });
+    const context = { transport, threadId: input.nativeSessionId, settings: this.ctx.settings };
+    if (receipt === 'response') {
+      // Active goals start their own turns. They have no command id and must not be claimed by this Run.
+      try { await command.execute(context); }
+      catch (error) {
+        if ((error as { rpcError?: boolean })?.rpcError) this.emitCommandRejection(input, input.nativeSessionId, error);
+        throw error;
+      }
+      if (canStartTurn && input.config.mode !== 'plan' && transport === this.ctx.connection.transport && input.nativeSessionId === this.ctx.threadId()) {
+        this.ctx.reader.beginMaterialization();
+      }
+      return { settled: true };
+    }
     const submittedAt = new Date().toISOString();
     const previousTurns = new Set([...this.ctx.turns.knownTurnIds(),
       ...this.ctx.log.events.map(event => event.nativeTurnId).filter((id): id is string => Boolean(id))]);
@@ -392,10 +402,7 @@ export class CodexDispatch {
     let reject!: (error: Error) => void;
     const observed = new Promise<string>((done, fail) => { resolve = done; reject = fail; });
     void observed.catch(() => undefined);
-    const pending: PendingNativeCommand = { commandId: input.commandId, runId: input.runId, config: input.config, type: command.type, transport, threadId: input.nativeSessionId, acknowledged: false, foregroundEndedBeforeSend: this.ctx.turns.foregroundEndedTurnId, previousTurns, startedTurns: new Set(), userTurns: new Set(), resolve, reject };
-    input.commitDispatchFence({ backendId: this.ctx.flavor.id, nativeSessionId: input.nativeSessionId,
-      ...(terminal ? { terminalId: terminal.id, terminalEpoch: terminal.epoch } : {}),
-      baselineSequence: this.ctx.log.headSequence, renderedText: input.renderedText, resolvedConfig: input.config, slashCommand: true });
+    const pending: PendingNativeCommand = { commandId: input.commandId, runId: input.runId, config: input.config, receiptItem: receipt === 'turnId' ? undefined : receipt.item, transport, threadId: input.nativeSessionId, acknowledged: false, foregroundEndedBeforeSend: this.ctx.turns.foregroundEndedTurnId, previousTurns, startedTurns: new Set(), userTurns: new Set(), resolve, reject };
     this.ctx.turns.submitCommand(input.commandId, input.runId, submittedAt);
     this.nativeCommand = pending;
     this.unboundNativeCommand = input.commandId;
@@ -405,17 +412,11 @@ export class CodexDispatch {
       const cancelled = observed.then(() => new Promise<never>(() => undefined));
       // Observe the RPC independently of the local wait: Stop must not discard a definitive
       // rejection or an authoritative review turn id which arrives after it releases the lock.
-      const response = (command.type === 'review'
-        ? transport.request<{ turn?: { id: string }; reviewThreadId: string }>('review/start', { threadId: input.nativeSessionId, delivery: 'inline',
-          target: command.target.type === 'commit' ? { ...command.target, title: command.target.title ?? null } : command.target }).then(result => {
-          if (!result.turn?.id || result.reviewThreadId !== pending.threadId) throw new Error('Codex did not identify the review turn.');
-          pending.acknowledged = true;
-          this.confirmNativeCommand(result.turn.id, pending);
-        })
-        : transport.request('thread/compact/start', { threadId: input.nativeSessionId }).then(() => {
-          pending.acknowledged = true;
-          if (this.nativeCommand === pending && pending.candidate) this.confirmNativeCommand(pending.candidate, pending);
-        })).catch(error => { this.rejectNativeCommand(pending, error); throw error; });
+      const response = command.execute(context).then(turnId => {
+        pending.acknowledged = true;
+        if (turnId) this.confirmNativeCommand(turnId, pending);
+        else if (this.nativeCommand === pending && pending.candidate) this.confirmNativeCommand(pending.candidate, pending);
+      }).catch(error => { this.rejectNativeCommand(pending, error); throw error; });
       await Promise.race([response, cancelled]);
       this.ctx.reader.beginMaterialization();
       // The empty compact ACK means accepted, not completed. A missing start remains uncertain
@@ -435,7 +436,7 @@ export class CodexDispatch {
     }
   }
 
-  private async verifyCommandConfig(config: NativeRunConfig, threadId: string): Promise<{ config: NativeRunConfig; observation: number }> {
+  private async verifyCommandConfig(config: NativeRunConfig, threadId: string, autonomous: boolean): Promise<{ config: NativeRunConfig; observation: number }> {
     const transport = this.ctx.connection.requireTransport();
     const fail = (field: string) => new AppError('NATIVE_COMMAND_CONFIG_UNVERIFIED', `Native command settings were not confirmed (${field}).`, 409);
     if (this.ctx.settings.commandConfigObserver) throw fail('concurrent configuration');
@@ -456,22 +457,28 @@ export class CodexDispatch {
         if (!effort || effort === 'default') throw fail('reasoning effort');
       }
       const tier = fastServiceTier(this.ctx.flavor, selection.model, nativeModelFast(selection));
+      const collaborationMode = autonomous ? collaborationModeOf(this.ctx.flavor, transport.serverUserAgent, config.mode, selection.model, effort) : undefined;
       const permission = permissionOf(config.approval, this.ctx.flavor.id);
       const sandbox = this.ctx.settings.sandboxPolicy(permission.sandbox);
       const cwd = await canonicalPath(this.ctx.project.cwd);
+      const standing = this.ctx.thread.standingProfile(permission);
       const profileId = permission.id === 'on-request' ? ':workspace' : permission.id === 'read-only' ? ':read-only' : ':danger-full-access';
       const matches = (value: Record<string, unknown>): boolean => {
         const profile = asRecord(value.activePermissionProfile);
-        const provenance = value.activePermissionProfile == null || Boolean(profile && profile.id === profileId && profile.extends == null
+        const observedMode = asRecord(value.collaborationMode)?.mode;
+        // An autonomous turn inherits the live mode. Never start it on conflicting or unconfirmed Plan settings.
+        if (collaborationMode && (observedMode != null || collaborationMode.mode === 'plan') && observedMode !== collaborationMode.mode) return false;
+        const provenance = standing ? reportedStandingPermission(value) === permission.id
+          : value.activePermissionProfile == null || Boolean(profile && profile.id === profileId && profile.extends == null
           && (profile.modifications === undefined || Array.isArray(profile.modifications) && profile.modifications.length === 0)
           && Object.keys(profile).every(key => ['id', 'extends', 'modifications'].includes(key)));
         return provenance && value.model === selection.model && [cwd, this.ctx.project.cwd].includes(String(value.cwd))
           && value.approvalPolicy === permission.approvalPolicy && value.approvalsReviewer === 'user'
-          && isDeepStrictEqual(value.sandbox, sandbox) && (effort === undefined || value.reasoningEffort === effort)
+          && isDeepStrictEqual(value.sandboxPolicy ?? value.sandbox, sandbox) && (effort === undefined || (value.effort ?? value.reasoningEffort) === effort)
           && (tier === undefined || value.serviceTier === tier);
       };
       const assertNoConflict = () => {
-        if (overflow || notifications.some(settings => !matches({ ...settings, sandbox: settings.sandboxPolicy, reasoningEffort: settings.effort }))) {
+        if (overflow || notifications.some(settings => !matches(settings))) {
           throw fail('concurrent settings change');
         }
       };
@@ -483,27 +490,40 @@ export class CodexDispatch {
         // Unlike resume overrides, this applies to an already loaded thread. Null effort preserves
         // the old effort, so an explicit default above resolves to the model catalog's actual value.
         await transport.request('thread/settings/update', { threadId, cwd: this.ctx.project.cwd, model: selection.model,
-          approvalPolicy: permission.approvalPolicy, approvalsReviewer: 'user', ...(this.ctx.thread.standingProfile(permission) ? {} : { sandboxPolicy: sandbox }),
+          approvalPolicy: permission.approvalPolicy, approvalsReviewer: 'user', ...(standing ? {} : { sandboxPolicy: sandbox }),
           ...(effort !== undefined ? { effort } : {}), ...(tier !== undefined ? { serviceTier: tier } : {}),
+          ...(collaborationMode ? { collaborationMode } : {}),
         });
         const deadline = Date.now() + 5_000;
         do {
           assertNoConflict();
           if (transport !== this.ctx.connection.transport || !transport.isOnline || this.ctx.threadId() !== threadId) throw fail('connection');
           const observation = this.ctx.settings.permissionObservation;
-          const actual = await transport.request<Record<string, unknown>>('thread/resume', { threadId, excludeTurns: true });
+          // Before the first turn, Codex has no rollout for thread/resume. Verify the fresh
+          // thread against thread/start or its newer settings event and read its live status.
+          const fresh = autonomous && this.ctx.reader.isEmptyNewThread(threadId);
+          const actual: Record<string, unknown> = fresh
+            ? { ...this.ctx.settings.permissionSettings, thread: await this.ctx.reader.readThread(threadId, false) }
+            : await transport.request<Record<string, unknown>>('thread/resume', { threadId, excludeTurns: true });
           assertNoConflict();
           const thread = asRecord(actual.thread);
           if (thread?.id !== threadId) throw fail('thread');
-          if (asRecord(thread.status)?.type === 'active' || this.ctx.turns.activeTurnId) throw new AppError('CLI_BUSY', 'Finish or stop the current turn before running this command.', 409);
-          if (asRecord(thread.status)?.type === 'idle' && observation === this.ctx.settings.permissionObservation && matches(actual)) {
+          if (fresh && thread.model && thread.model !== selection.model) throw fail('model');
+          // Codex 0.177.3 reports a null service tier on resume even after confirming Fast
+          // on this connection. Require the tier from the live settings notification in that case.
+          const snapshot = autonomous && actual.serviceTier === null
+            ? { ...actual, serviceTier: this.ctx.settings.permissionSettings?.serviceTier } : actual;
+          const status = asRecord(thread.status)?.type;
+          if (status === 'active' || this.ctx.turns.activeTurnId) throw new AppError('CLI_BUSY', 'Finish or stop the current turn before running this command.', 409);
+          // After a failed turn the app-server stays in systemError until another turn starts.
+          if ((status === 'idle' || autonomous && status === 'systemError') && observation === this.ctx.settings.permissionObservation && matches(snapshot)) {
             this.ctx.thread.noteThread(thread as unknown as RpcThread, actual);
             const suffix = requested?.trim().slice(parseNativeModelSelection(requested).model.length) ?? '';
             return { config: { ...config, model: selection.model + suffix, approval: permission.id }, observation };
           }
           await new Promise(resolve => setTimeout(resolve, 50));
         } while (Date.now() < deadline);
-        throw fail('model or permissions');
+        throw fail('model, mode or permissions');
       } catch (error) {
         if (error instanceof AppError) throw error;
         throw fail('native protocol');
@@ -515,16 +535,20 @@ export class CodexDispatch {
     if (!(error as { rpcError?: boolean })?.rpcError || pending.turnId || pending.rejected) return;
     pending.rejected = true;
     if (this.unboundNativeCommand === pending.commandId) this.unboundNativeCommand = undefined;
+    this.emitCommandRejection(pending, pending.threadId, error);
+  }
+
+  private emitCommandRejection({ runId, commandId }: Pick<SendInput, 'runId' | 'commandId'>, threadId: string, error: unknown): void {
     this.ctx.host.emitEvent(this.ctx.sessionId, { sequence: this.ctx.log.headSequence + 1, sessionId: this.ctx.sessionId,
-      runId: pending.runId, type: 'native_input_rejected', nativeId: `${pending.threadId}:command:${pending.commandId}:rejected`, createdAt: new Date().toISOString(),
-      data: { commandId: pending.commandId, nativeSessionId: pending.threadId, receiptKind: 'native_command', error: safeProviderError(error, this.ctx.profileConfig) },
+      runId, type: 'native_input_rejected', nativeId: `${threadId}:command:${commandId}:rejected`, createdAt: new Date().toISOString(),
+      data: { commandId, nativeSessionId: threadId, receiptKind: 'native_command', error: safeProviderError(error, this.ctx.profileConfig) },
     });
   }
 
   confirmNativeCommand(turnId: string, pending = this.nativeCommand): void {
-    if (!pending || pending.rejected || pending.cancelled && pending.type !== 'review' || pending.turnId || pending.transport !== this.ctx.connection.transport || pending.threadId !== this.ctx.threadId()
+    if (!pending || pending.rejected || pending.cancelled && pending.receiptItem || pending.turnId || pending.transport !== this.ctx.connection.transport || pending.threadId !== this.ctx.threadId()
       || !pending.transport.isOnline || pending.previousTurns.has(turnId) || pending.userTurns.has(turnId)) return;
-    if (pending.type === 'compact') {
+    if (pending.receiptItem) {
       pending.candidate = turnId;
       if (pending.startedTurns.size !== 1 || !pending.startedTurns.has(turnId)) return;
     }
@@ -559,12 +583,12 @@ export class CodexDispatch {
       && (!run.native.nativeSessionId || run.native.nativeSessionId === this.ctx.threadId())
       && agree('codex/dispatch.interrupt.unresolved', ['dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery)
         && !['completed', 'failed', 'cancelled'].includes(run.state) && run.native.stage !== 'acknowledged', unwritten(run))
-      && /^\s*\/(compact|review)(?=\s|$)/.test(run.native.input.text);
+      && this.ctx.flavor.nativeCommands?.awaitsTurn(run.native.input.text);
     if (this.unboundNativeCommand && runs) {
       const run = runs.find(run => run.commandId === this.unboundNativeCommand);
       if (run && !unresolved(run)) this.unboundNativeCommand = undefined;
     }
-    if (targetThreadId === this.ctx.threadId() && (this.unboundNativeCommand || this.ctx.flavor.id === 'codex' && runs?.some(unresolved))
+    if (targetThreadId === this.ctx.threadId() && (this.unboundNativeCommand || runs?.some(unresolved))
       && (!targetTurnId || targetTurnId !== this.ctx.turns.activeTurnId)) {
       throw new AppError('NATIVE_INTERRUPT_UNCONFIRMED', 'The native command has no confirmed turn yet; stopping it could not be verified.', 409);
     }

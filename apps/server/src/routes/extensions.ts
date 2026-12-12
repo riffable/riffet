@@ -21,7 +21,7 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
     requireBackendVisibleToClient(headers, backend);
     if (!isNativeBackendId(backend) || backend === 'chat') throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const session = query.sessionId ? deps.store.getSession(requireString(query.sessionId, 'sessionId', 100)) : undefined;
-    requireSessionVisibleToClient(headers, session);
+    requireSessionVisibleToClient(headers, session, id => deps.store.getProject(id));
     if (session && session.backendId !== backend) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different native backend', 409);
     if (session && query.profileId && session.backendProfileId && query.profileId !== session.backendProfileId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
     if (session && query.projectId && query.projectId !== session.projectId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation belongs to a different project', 409);
@@ -29,7 +29,7 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
     if (session && query.profileId && query.profileId !== profile.id) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
     const projectId = session?.projectId ?? query.projectId;
     const layout = deps.nativeBackends.registry.require(backend).extensions?.layout?.(profile);
-    return { backendId: backend, profile, ...(layout ? { layout } : {}), ...(projectId ? { project: deps.store.getProject(requireString(projectId, 'projectId', 100)) } : {}) };
+    return { backendId: backend, profile, session, ...(layout ? { layout } : {}), ...(projectId ? { project: deps.store.getProject(requireString(projectId, 'projectId', 100)) } : {}) };
   };
   const skillStates = async (ctx: ReturnType<typeof context>, items: ExtensionItem[]) => {
     const result = await management.skillStates(ctx, deps.nativeBackends.registry.require(ctx.backendId), deps.nativeBackends.host);
@@ -79,7 +79,7 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
   app.get<{ Params: Params; Querystring: Selection }>('/api/backends/:id/loaded-extensions', request => {
     const ctx = context(request.params.id, request.query, request.headers);
     if (!ctx.project) throw new AppError('INVALID_PROJECT', 'projectId is required');
-    return deps.nativeBackends.catalog.loadedExtensions(ctx.backendId, ctx.project, ctx.profile.id);
+    return deps.nativeBackends.catalog.loadedExtensions(ctx.backendId, ctx.project, request.query.profileId, ctx.session);
   });
   app.get<{ Params: Params; Querystring: Selection }>('/api/backends/:id/extensions/capabilities', request => {
     const ctx = context(request.params.id, request.query, request.headers);

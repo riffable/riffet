@@ -33,6 +33,7 @@ co-change:
 
 ## 外部行为
 
+- `AgentBackend.sessionMcp` 只读指定会话已有连接。返回空数组表示读到了空清单，离线或缺少读数时返回 `undefined`。宿主只传会话、项目、档案和原生会话的标识，返回给客户端的字段限名称、状态、启用标记和工具数。
 - 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
 
 ## 排障

@@ -238,10 +238,22 @@ data class NativeBackendModelProbeResponse(
 )
 
 @Serializable
+data class NativeSlashPolicy(
+    val unknown: String? = null,
+    val result: String? = null,
+    val planMode: String? = null,
+)
+
+@Serializable
+data class NativeSlashGoal(val maxLength: Int)
+
+@Serializable
 data class NativeBackendSlashCommand(
     val name: String,
     val description: String? = null,
     val hint: String? = null,
+    val result: String? = null,
+    val goal: NativeSlashGoal? = null,
 )
 
 @Serializable
@@ -303,6 +315,8 @@ data class NativeBackendCapabilities(
     val supportsStandingMember: Boolean? = null,
     /** Advanced launch fields offered by this backend's profile editor; null from an older server -> legacy defaults. */
     val profileFields: NativeBackendProfileFields? = null,
+    val supportsDiscussion: Boolean? = null,
+    val slashPolicy: NativeSlashPolicy? = null,
 ) {
     val agent: String get() = agentId ?: AgentIds.wire(backendId)
 }
@@ -316,6 +330,8 @@ data class NativeSlashItem(
     /** `command` only works as the message's first token; `skill` may also be named mid-message. */
     val kind: String = "command",
     val path: String? = null,
+    val result: String? = null,
+    val goal: NativeSlashGoal? = null,
 ) {
     val isSkill: Boolean get() = kind == "skill"
 }
@@ -326,6 +342,7 @@ data class NativeSlashCatalog(
     val items: List<NativeSlashItem> = emptyList(),
     val inlineSkills: Boolean = false,
     val reason: String? = null,
+    val slashPolicy: NativeSlashPolicy? = null,
 )
 
 @Serializable

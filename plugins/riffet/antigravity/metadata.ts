@@ -36,6 +36,7 @@ export function capabilities(): AgentCapabilities {
     supportsSessionReferences: true,
     consumesProtocols: ['google-generative-ai'],
     profileFields: { executablePlaceholder: 'agy', configDir: false, sourceDir: 'config', disableAutoUpdate: true },
+    slashPolicy: { unknown: 'reject' },
     slashCommands: [],
   };
 }

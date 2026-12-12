@@ -124,9 +124,12 @@ export interface ExtensionInventory {
 /**
  * `GET /api/backends/:id/loaded-extensions?profileId&projectId`: the MCP servers and skills a launch of
  * that backend profile in that project loads, as the CLI reports them. Riffet's own server is left out.
+ * With sessionId the server can instead return a live MCP snapshot. In that case mcp lists those
+ * servers, skills is empty (use the slash catalog), and an empty runtimeMcp is an observed empty list.
  */
 export interface LoadedExtensions {
   mcp: Array<{ name: string; tools?: number }>;
+  runtimeMcp?: Array<{ name: string; state: ExtensionRuntimeState; enabled?: boolean; tools?: number }>;
   skills: Array<{ name: string; description?: string }>;
   checkedAt: string;
 }

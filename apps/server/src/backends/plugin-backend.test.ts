@@ -103,6 +103,38 @@ async function build(plugin: Plugin, workspace: object = {}) {
 }
 
 describe('an Agent backend from a plugin', () => {
+  it('queries one session without granting extension toggles or disclosing private MCP data', async () => {
+    const plugin = memoryPlugin();
+    const read = vi.fn<NonNullable<AgentBackend['sessionMcp']>>();
+    plugin.backend.sessionMcp = read;
+    const { plugins, service, store, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    const caps = await service.catalog.capabilitiesFor('test.agent');
+    expect(caps.supportsMcpQuery).toBe(true);
+    expect(caps.extensionToggles).toBeUndefined();
+    const project = store.getProject(session.projectId);
+    const query = () => service.catalog.loadedExtensions('test.agent', project, 'default', session);
+    const rows = [
+      { name: 'visible', state: 'loaded' as const, tools: 2, config: { private: 'not public' } },
+      { name: 'riffet', state: 'loaded' as const },
+      { name: 'other', state: 'loaded' as const, sessionId: 'elsewhere' },
+    ];
+    read.mockResolvedValueOnce(rows);
+    const report = await query();
+    expect(read).toHaveBeenCalledExactlyOnceWith({ id: session.id, projectId: project.id, backendProfileId: 'default', nativeSessionId: session.nativeSessionId });
+    expect(report.runtimeMcp).toEqual([{ name: 'visible', state: 'loaded', tools: 2 }]);
+    expect(report.mcp).toEqual([{ name: 'visible', tools: 2 }]);
+    await expect(service.catalog.loadedExtensions('test.agent', { ...project, id: 'other' }, 'default', session))
+      .rejects.toMatchObject({ code: 'NATIVE_BACKEND_MISMATCH' });
+    expect(read).toHaveBeenCalledOnce();
+    await expect(query()).rejects.toMatchObject({ code: 'MCP_QUERY_UNAVAILABLE', statusCode: 409 });
+    read.mockImplementationOnce(async () => {
+      store.updateSession(session.id, { nativeSessionId: 'another-thread' });
+      return rows;
+    });
+    await expect(query()).rejects.toMatchObject({ code: 'MCP_QUERY_UNAVAILABLE', statusCode: 409 });
+  });
+
   it('forwards confirmed interrupt evidence through the plugin boundary and accepts legacy stops', async () => {
     const plugin = memoryPlugin({ statusFromJournalTurns: true });
     const { plugins, service, session } = await build(plugin.plugin);

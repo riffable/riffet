@@ -150,6 +150,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
       supportsTerminal: true,
       supportsPrewarm: false,
       supportsSessionReferences: true,
+      slashPolicy: { unknown: 'reject', result: 'conversation' },
       slashCommands: [],
       inlineSkills: false,
     };

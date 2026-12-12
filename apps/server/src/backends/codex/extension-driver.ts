@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import type { ExtensionRuntimeReport, LoadedExtensions, Project } from '../../../../../packages/contracts/src/index.js';
+import type { ExtensionRuntimeReport, LoadedExtensions, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { RIFFET_MCP_NAME } from '../../riffet-mcp/service.js';
 import { queryDirectory } from '../shared/query-directory.js';
@@ -26,7 +26,7 @@ interface ExtensionDriverContext {
 export class CodexExtensionDriver {
   constructor(private readonly ctx: ExtensionDriverContext) {}
 
-  async loaded(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Omit<LoadedExtensions, 'checkedAt'>> {
+  async loaded(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
     const cwd = await queryDirectory(project, profile);
     const standing = this.ctx.standingOf(host, project);
     return await this.ctx.withTransport(project, profile, undefined, async transport => {
@@ -39,6 +39,20 @@ export class CodexExtensionDriver {
         skills: skills.map(skill => ({ name: skill.name, ...(skill.description ? { description: skill.description } : {}) })),
       };
     });
+  }
+
+  async sessionMcp(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<LoadedExtensions['runtimeMcp']> {
+    const runtime = this.ctx.runtimes.get(session.id);
+    const transport = runtime?.transport;
+    const threadId = session.nativeSessionId;
+    if (!runtime || !transport || !threadId || project.id !== session.projectId) return;
+    const current = () => transport.isOnline && this.ctx.runtimes.get(session.id) === runtime
+      && runtime.transport === transport && runtime.nativeSessionId === threadId && runtime.connection.matches(project, profile);
+    if (!current()) return;
+    const entries = await readMcpRuntime(transport, session.id, threadId);
+    if (!current()) return;
+    return entries.filter(row => row.name && row.name !== RIFFET_MCP_NAME).map(({ name, state, enabled, tools }) =>
+      ({ name, state, ...(enabled !== undefined ? { enabled } : {}), ...(tools?.length ? { tools: tools.length } : {}) }));
   }
 
   async runtime(_host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig): Promise<ExtensionRuntimeReport> {

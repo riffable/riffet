@@ -33,6 +33,8 @@ import { Composer, type ComposerProps } from './session/Composer';
 import { useServerAvailability } from './state/serverAvailability';
 import type { ModelProviderChoices } from './session/ModelPicker';
 import { modelUsageAliases, type Choice } from './session/model';
+import { nativeSlashRoutes } from './session/slashRouting';
+import { leadingSlashCommand } from './session/slashMenu';
 import { useSlashCatalog } from './session/useSlashCatalog';
 import { useLingering, WAIT_GRACE_MS } from './session/sessionLayout';
 import { useGitStatus } from './state/gitStatusStore';
@@ -349,6 +351,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     });
   }, [grouped, backend, backendId, settings.nativeBackendDefaults, settings.defaultModel, assistant, label, t]);
   const slash = useSlashCatalog(quickChat || backend?.available === false ? undefined : backendId, { ...(project?.id ? { projectId: project.id } : { scope: 'global' as const }), ...(activeProfileId ? { profileId: activeProfileId } : {}), ...(activeServerId ? { serverId: activeServerId } : {}) });
+  const routes = useMemo(() => nativeSlashRoutes(slash.catalog, capabilities), [slash.catalog, capabilities]);
   const selected = backendSelection(backendId, activeCatalog, selection);
   const effectiveSelection = launchSelection(activeCatalog, selected);
   const selectionNeedsCatalog = Boolean(selection) && (catalogLoading || Boolean(catalogError) || activeCatalog.length === 0);
@@ -636,7 +639,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         onFullscreenChange={onFullscreenChange}
         enterBehavior={settings.composerEnterBehavior}
         placeholder={quickChat || assistant ? t`输入消息…` : t`描述任务…`}
-        commands={(!quickChat ? slash.catalog?.items : undefined) ?? capabilities?.slashCommands ?? []}
+        commands={routes.menu}
+        allowUnknownCommand={() => routes.allowUnknown}
         inlineSkills={!quickChat && (slash.catalog?.inlineSkills ?? capabilities?.inlineSkills)}
         onSlashMenuOpen={quickChat ? undefined : slash.refresh}
         fileMentions={!quickChat && Boolean(project) && !isAssistantProject(project)}
@@ -800,6 +804,12 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         restoreDraft={creationRestore && creationRestore.projectId === project?.id ? creationRestore.draft : undefined}
         onSubmitPersisted={onCreationPersisted}
         onSubmit={(prompt, attachments, context) => {
+          const command = leadingSlashCommand(prompt);
+          if (command && routes.rejects(command.name)) {
+            const { name } = command;
+            onError(t`当前会话无法使用 /${name}`);
+            return Promise.resolve(false);
+          }
           const chatPatch: ModelChatConfigPatch | undefined = quickChat && modelChatConfig ? (() => {
             const patch: ModelChatConfigPatch = { ...modelChatConfig };
             if (modelChatDocs?.length) patch.pinnedDocs = [...modelChatDocs];

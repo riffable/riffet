@@ -17,6 +17,8 @@ struct ConversationDock: View {
     var supportsTargetedStop = false
     var supportsSessionReferences = false
     @Binding var menu: ComposerMenuToken?
+    let slashKey: String
+    @Binding var slash: ComposerSlashCatalog
     let onMenuPicked: () -> Void
 
     private enum Card { case queue, todos, goal, question }
@@ -35,9 +37,9 @@ struct ConversationDock: View {
     var body: some View {
         VStack(spacing: 8) {
             if let menu {
-                ComposerMenuDock(workbench: workbench, source: .session(session, workbench: workbench), draft: draft, token: menu,
+                ComposerMenuDock(workbench: workbench, source: ComposerMenuSource(key: slashKey, projectID: session.projectId, sessionID: session.id), draft: draft, token: menu,
                                  allowsFiles: session.agentID != AgentID.chat, allowsSessions: supportsSessionReferences, picked: onMenuPicked,
-                                 mentions: MentionOptions.make(workbench: workbench, session: session))
+                                 mentions: MentionOptions.make(workbench: workbench, session: session), slash: $slash)
                     .transition(.opacity)
             }
             ForEach(shown, id: \.self) { card in

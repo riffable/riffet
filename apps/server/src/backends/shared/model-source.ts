@@ -9,7 +9,7 @@
 import { type GatewayProtocol, type ModelSourceBackend, type ModelSourceProvider, type ResolvedSource, type SourceCredential, type SourceOverrides } from '@riffet/plugin-api';
 import { protocolBackend, sourceEndpoint, sourceProtocols } from '@riffet/plugin-api/kit';
 import type { ModelInfo, NativeBackendId, NativeBackendUsage, NativeModelSource, PluginDeclarations } from '../../../../../packages/contracts/src/index.js';
-import type { NativeBackendProfileConfig } from '../types.js';
+import type { NativeBackendDriver, NativeBackendProfileConfig } from '../types.js';
 import { configuredGatewayUrl, loopbackHosts } from './configured-gateway.js';
 import { gatewayRootUrl } from './gateway-models.js';
 import { fetchConfiguredGatewayModels } from './local-gateway-catalog.js';
@@ -232,6 +232,20 @@ export async function sourceCatalog(source: NativeModelSource, consumes: readonl
     // The older per-CLI name goes along for sources written before `catalog` took the protocol.
     return await provider.catalog(protocolBackend(protocol), overrides, protocol);
   });
+}
+
+/** Use the same owner for the advertised quota capability and the read. Lazy sources advertise
+ * usage in the manifest before activation. A missing source must never fall back to the CLI account. */
+export function usageRoute(driver: NativeBackendDriver, profile: CatalogProfile) {
+  const source = savedModelSourceOf(profile.config);
+  if (source) {
+    const provider = modelSourceProvider(source);
+    if (!provider) return;
+    if (!driver.traits?.modelSourceCatalogFromCli) {
+      return { source, supported: Boolean(provider.usage || catalogSettings?.declaration(source)?.usage) };
+    }
+  }
+  if (driver.usage) return { source: undefined, supported: true };
 }
 
 /** Quota belongs to the selected source's credentials, independently of the CLI's own login. */

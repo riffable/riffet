@@ -148,8 +148,13 @@ struct AttemptsSheet: View {
             }
         }
         .task(id: slashKey) {
-            guard let first = rows.first?.choice, let backend = first.agent else { slash = nil; return }
-            slash = await workbench.catalogs.slashCatalog(agent: backend, profileId: first.profileId, projectId: projectId)
+            guard !Task.isCancelled else { return }
+            slash = nil
+            guard let first = rows.first?.choice, let backend = first.agent else { return }
+            let request = RequestContext { slashKey }
+            let loaded = await workbench.catalogs.slashCatalog(agent: backend, profileId: first.profileId, projectId: projectId)
+            guard request.isCurrent else { return }
+            slash = loaded
         }
         .onDisappear { composer.flushDraft() }
     }
@@ -162,7 +167,7 @@ struct AttemptsSheet: View {
     }
 
     private func submit() async {
-        guard ready, !busy, let api = workbench.host.api else { return }
+        guard ready, !busy, let api = workbench.host.api, composer.submissionRoute(slash) != .reject else { return }
         busy = true
         error = nil
         defer { busy = false }

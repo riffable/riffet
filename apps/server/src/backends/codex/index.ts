@@ -26,7 +26,7 @@ import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 import {
   normalizePermission, configuredCommand, executableOf, runtimeFingerprintFor, assertSupportedProfile, providerEnv,
-  collaborationModeOf, STEER_MIN_VERSIONS, readCodexOwnerGateway, hasCodexChatgptAuth,
+  STEER_MIN_VERSIONS, readCodexOwnerGateway, hasCodexChatgptAuth,
 } from './config.js';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
 import { streamTraeDiscussion } from './traex-discussion.js';
@@ -42,7 +42,6 @@ import { listModelsOf, usageOf } from './model-list.js';
 import { readContextTranscript, readShareTranscript, usageTranscript } from './stored-reads.js';
 import { readCodexRequests } from './request-records.js';
 import { resumeCommand, terminalLaunch, type TerminalLaunchContext } from './terminal-launch.js';
-import { parseCodexNativeCommand } from './commands.js';
 import { modelSourceOf, prepareSource, resolveSource } from '../shared/model-source.js';
 import { modelFamily } from '../shared/model-selection.js';
 import { safeProviderError } from './errors.js';
@@ -96,6 +95,7 @@ export const CODEX_TRAITS: NativeBackendTraits = {
 export class CodexBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
     loaded: (host, project, profile) => this.extensionDriver.loaded(host, project, profile),
+    sessionMcp: (session, project, profile) => this.extensionDriver.sessionMcp(session, project, profile),
     runtime: (host, project, profile) => this.extensionDriver.runtime(host, project, profile),
     skillStates: (host, project, profile) => this.extensionDriver.skillStates(host, project, profile),
     setSkillEnabled: (host, project, profile, path, enabled) => this.extensionDriver.setSkillEnabled(host, project, profile, path, enabled),
@@ -163,7 +163,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       withManagementTransport: (...args) => this.withManagementTransport(...args),
       ownAddresses: () => [...this.runtimes.values()].flatMap(runtime => runtime.transport?.remoteAddress ?? []),
     });
-    this.skills = new CodexSkills({ withTransport, standingOf: (host, project, session) => this.standingOf(host, project, session) });
+    this.skills = new CodexSkills({ nativeCommands: flavor.nativeCommands, withTransport, standingOf: (host, project, session) => this.standingOf(host, project, session) });
     this.journalFeeds = new CodexJournalFeeds({
       flavor,
       observation: this.observation,
@@ -411,11 +411,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   async send(host: NativeBackendHost, request: NativeBackendSendRequest): Promise<void | { settled: true }> {
     const sourceText = request.sourceText ?? request.input.text;
     if (host.standing?.newTopic?.(request.session.id, sourceText)) return await this.newTopic(host, request);
-    const command = this.flavor.id === 'codex' ? parseCodexNativeCommand(sourceText) : undefined;
-    if (command && (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length)) {
+    const command = this.flavor.nativeCommands?.parse(sourceText);
+    if (command && (request.input.attachmentIds.length || request.input.context.length || request.input.references?.length || request.input.agents?.length)) {
       throw new AppError('NATIVE_COMMAND_ARGUMENTS', 'Remove attachments and context references before running this command.', 400);
     }
-    await host.withSessionLock(request.session.id, async () => {
+    return await host.withSessionLock(request.session.id, async () => {
       if (!await this.applyProfileSwitch(host, request.session.id)) {
         throw new AppError('CLI_BUSY', 'The current task is still running; the provider change will apply when it finishes.', 409);
       }
@@ -441,6 +441,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         ...(command ? { command } : {}),
         commitDispatchFence: request.commitDispatchFence,
       });
+      if ('settled' in result) return result;
       runtime.recordSubmittedTurn(result.turnId, request.runId, request.commandId);
     });
   }
@@ -631,11 +632,11 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   async configure(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, patch: NativeBackendConfigurePatch): Promise<NativeBackendConfigureResult> {
     return await host.withSessionLock(session.id, async () => {
-      if (patch.mode !== undefined && !this.flavor.modes.length) throw new Error(`This ${this.label} app-server version does not expose a mode setter.`);
+      if (patch.mode !== undefined && !this.flavor.modes.some(option => option.id === patch.mode)) throw new AppError('INVALID_MODE', 'Choose a mode supported by this backend');
       const runtime = this.runtimes.get(session.id);
       const resolved: NativeBackendConfigureResult = {};
       if (patch.model !== undefined) resolved.model = patch.model;
-      if (patch.mode !== undefined) resolved.mode = collaborationModeOf(patch.mode) ?? 'default';
+      if (patch.mode !== undefined) resolved.mode = patch.mode;
       if (patch.approval !== undefined) resolved.approval = normalizePermission(patch.approval, this.flavor.id);
       let returningToActiveProfile = false;
       if (this.id === 'codex') {
@@ -667,22 +668,22 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       // Codex defers changes during a turn because it configures through resume. TRAE's dedicated
       // settings setter safely updates subsequent turns and the attached TUI while a turn runs.
       const turnInProgress = Boolean(runtime?.activeTurnId || runtime?.status.phase === 'busy');
-      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.id === 'traex' || !turnInProgress)) {
+      if (runtime?.connection.canRunWith(host.getProject(session.projectId), profile) && runtime.transport?.isOnline && (this.flavor.liveThreadSettings || !turnInProgress)) {
         const current = host.getSession(session.id);
         const effective = await runtime.applyThreadConfig({
           model: patch.model ?? current.model,
           approval: normalizePermission(patch.approval ?? current.approval, this.flavor.id),
-          ...(this.flavor.modes.length ? { mode: resolved.mode ?? current.mode } : {}),
+          mode: resolved.mode ?? current.mode,
         }, patch.approval !== undefined || current.configPending === true);
-        if (this.flavor.id === 'traex') {
+        if (this.flavor.liveThreadSettings) {
           if (effective.approval !== undefined) resolved.approval = effective.approval;
           if (effective.mode !== undefined) resolved.mode = effective.mode;
         }
         if (current.configPending) host.updateSession(session.id, { configPending: false });
         resolved.nativeSessionId = runtime.nativeSessionId;
         if (runtime.terminalId) resolved.terminalId = runtime.terminalId;
-      } else if ((this.flavor.id === 'codex' && turnInProgress && !returningToActiveProfile && Object.entries(resolved).some(([key, value]) => session[key as keyof Session] !== value))
-        || (this.flavor.id === 'traex' && patch.approval !== undefined)) {
+      } else if ((!this.flavor.liveThreadSettings && turnInProgress && !returningToActiveProfile && Object.entries(resolved).some(([key, value]) => session[key as keyof Session] !== value))
+        || (this.flavor.liveThreadSettings && patch.approval !== undefined)) {
         // Codex will apply this at the next turn, while an offline TRAE permission must survive reconnect.
         host.updateSession(session.id, { configPending: true });
       }

@@ -109,13 +109,14 @@ export function useTurnAction({ sessionId, working, serverOffline, actionDisable
   const { t } = useLingui();
   const latestWorking = useRef(working);
   latestWorking.current = working;
-  return useCallback(async (action: TurnAction, runId: string) => {
+  return useCallback(async (action: TurnAction, runId?: string, note?: string) => {
     if (serverOffline) { onError(actionDisabledReason); return; }
     if (action === 'fork') {
-      try { onLaunched?.(await api.forkSession(sessionId, { clientSessionId: newId(), commandId: newId(), runId })); }
+      try { onLaunched?.(await api.forkSession(sessionId, { clientSessionId: newId(), commandId: newId(), runId, note })); return true; }
       catch (error) { onError(errorMessage(error, t`无法另开会话`)); }
       return;
     }
+    if (!runId) return;
     // Restoring under a running turn would race the agent's own writes.
     if (working) { toast.info(t`Agent 正在运行，等它停下后再回退代码`); return; }
     try {

@@ -33,6 +33,41 @@ struct ComposerMenuToken: Equatable {
     }
 }
 
+/// A single result for the draft's scope. The menu may disappear before this result arrives.
+struct ComposerSlashCatalog {
+    var retry = 0
+    var loaded: (key: String, catalog: NativeSlashCatalog?, error: String?)?
+
+    func catalog(for key: String) -> NativeSlashCatalog? { loaded?.key == key ? loaded?.catalog : nil }
+}
+
+/// Typing a space closes the menu but the full command still needs its route. A pasted command
+/// with arguments never opens a menu. Observe the draft here, outside the transcript's body.
+struct ComposerSlashLoader: ViewModifier {
+    let key: String
+    let draft: MessageDraft
+    let token: ComposerMenuToken?
+    @Binding var slash: ComposerSlashCatalog
+    let commands: @MainActor () async throws -> NativeSlashCatalog
+
+    func body(content: Content) -> some View {
+        let needed = token?.kind == .slash || draft.text.first(where: { !$0.isWhitespace }) == "/"
+        let request = needed ? "\(key)|\(slash.retry)" : nil
+        return content.task(id: request) {
+            guard request != nil, !Task.isCancelled else { return }
+            do {
+                let catalog = try await commands()
+                try Task.checkCancellation()
+                slash.loaded = (key, catalog, nil)
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled else { return }
+                slash.loaded = (key, slash.catalog(for: key), error.riffetMessage)
+            }
+        }
+    }
+}
+
 /// Where a docked menu reads its rows: a conversation's, or a new task's agent and project.
 struct ComposerMenuSource {
     /// Changes when the commands would differ (another conversation, agent or provider).
@@ -40,13 +75,6 @@ struct ComposerMenuSource {
     let projectID: String
     /// The conversation the draft belongs to, left out of the sessions it can cite.
     var sessionID: String?
-    let commands: @MainActor () async throws -> [NativeSlashItem]
-
-    @MainActor static func session(_ session: Session, workbench: Workbench) -> ComposerMenuSource {
-        ComposerMenuSource(key: session.id, projectID: session.projectId, sessionID: session.id) {
-            try await workbench.store.slashCatalog(session: session).items
-        }
-    }
 }
 
 /// The docked list for `/` (commands and skills) and `@` (sessions, project files): at most five rows
@@ -61,7 +89,7 @@ struct ComposerMenuDock: View {
     let picked: () -> Void
     /// The members and Agents `@` can name; nil where the server has no team members.
     var mentions: MentionOptions? = nil
-    @State private var slash: [NativeSlashItem]?
+    @Binding var slash: ComposerSlashCatalog
     @State private var files: [FileEntry] = []
     @State private var loading = true
     @State private var error: String?
@@ -85,7 +113,10 @@ struct ComposerMenuDock: View {
     private var rows: [Row] {
         switch token.kind {
         case .slash:
-            return rankSlashItems(items: slash ?? [], query: token.query, limit: 200).map(Row.command)
+            guard let catalog = slash.catalog(for: source.key) else { return [] }
+            let leading = token.remaining(from: draft.text).allSatisfy(\.isWhitespace)
+            let items = slashCandidates(items: catalog.items, leading: leading, inlineSkills: catalog.inlineSkills)
+            return rankSlashItems(items: items, query: token.query, limit: 200).map(Row.command)
         case .mention:
             var result: [Row] = []
             if let mentions {
@@ -106,15 +137,19 @@ struct ComposerMenuDock: View {
 
     var body: some View {
         let rows = rows
+        let listing = slash.loaded?.key == source.key ? slash.loaded : nil
+        let failure = token.kind == .slash ? listing?.error : error
         Group {
-            if let error {
+            if let error = failure {
                 HStack(spacing: 8) {
                     Text(error).riffetFont(.caption).foregroundStyle(palette.danger).lineLimit(2)
                     Spacer(minLength: 0)
-                    Button("重试") { retry += 1 }.riffetFont(.label).foregroundStyle(palette.accent).frame(minHeight: RiffetMetrics.hitTarget)
+                    Button("重试") {
+                        if token.kind == .slash { slash.retry += 1 } else { retry += 1 }
+                    }.riffetFont(.label).foregroundStyle(palette.accent).frame(minHeight: RiffetMetrics.hitTarget)
                 }.padding(.horizontal, RiffetMetrics.groupInset).dockSurface()
             } else if rows.isEmpty {
-                if loading {
+                if token.kind == .slash ? listing == nil : loading {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget).dockSurface()
                 }
             } else {
@@ -123,16 +158,6 @@ struct ComposerMenuDock: View {
                     ScrollView { list(rows) }.frame(maxHeight: RiffetMetrics.hitTarget * 5)
                 }.dockSurface()
             }
-        }
-        .task(id: "\(source.key)|\(token.kind == .slash)|\(retry)") {
-            guard token.kind == .slash else { return }
-            loading = true; error = nil; slash = nil
-            do {
-                let loaded = try await source.commands()
-                try Task.checkCancellation(); slash = loaded
-            } catch is CancellationError { return }
-            catch { self.error = error.riffetMessage }
-            loading = false
         }
         .task(id: "\(source.projectID)|\(token.kind == .mention)|\(allowsFiles)|\(token.kind == .mention ? token.query : "")|\(retry)") {
             guard token.kind == .mention else { return }

@@ -1,5 +1,7 @@
 package riffet.ui.composer
 
+import riffet.contracts.NativeBackendCapabilities
+import riffet.contracts.NativeInteractionTransport
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.NativeSlashItem
 
@@ -11,6 +13,36 @@ import riffet.contracts.NativeSlashItem
 
 /** A live `/` token under the caret: the query after the slash, where the slash sits, and whether it opens the message. */
 data class SlashTrigger(val query: String, val start: Int, val leading: Boolean)
+
+/** Commands go through the normal queue, never into a running turn as steering text. */
+enum class SlashSubmission { MESSAGE, CONVERSATION, TERMINAL, REJECT }
+
+// Same token boundary as the Web composer. A path or inline mention stays ordinary input.
+private val leadingCommand = Regex("""^\s*/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?=\s|$)""")
+
+fun slashSubmission(
+    text: String,
+    catalog: NativeSlashCatalog?,
+    capabilities: NativeBackendCapabilities?,
+): SlashSubmission {
+    val name = leadingCommand.find(text)?.groupValues?.get(1) ?: return SlashSubmission.MESSAGE
+    val item = catalog?.items?.firstOrNull { it.name == name }
+    if (item?.isSkill == true) return SlashSubmission.MESSAGE
+    val builtin = capabilities?.slashCommands?.firstOrNull { it.name.removePrefix("/") == name }
+    val compact = capabilities?.compactCommand?.removePrefix("/")?.trim() == name
+    val policy = catalog?.slashPolicy ?: capabilities?.slashPolicy
+    if (item == null && builtin == null && !compact && policy?.unknown == "reject") {
+        // Queue unclassified tokens for provider verification. Steering could inject a command into a live turn.
+        return if (catalog != null && catalog.reason == null) SlashSubmission.REJECT else SlashSubmission.CONVERSATION
+    }
+    val result = item?.result ?: builtin?.result ?: when {
+        compact -> "conversation"
+        policy?.result != null -> policy.result
+        capabilities?.interactionTransport == NativeInteractionTransport.BOTH -> "terminal"
+        else -> "conversation"
+    }
+    return if (result == "terminal" && capabilities?.supportsTerminal != false) SlashSubmission.TERMINAL else SlashSubmission.CONVERSATION
+}
 
 fun detectSlashTrigger(text: String, caret: Int): SlashTrigger? {
     var index = caret - 1

@@ -226,7 +226,9 @@ export function ApprovalSummary({ mode, options, warningBadge }: { mode: string;
  * where switching restarts the CLI with the flag — hence the note, and hence the same control in
  * both places. The trigger shows the permission alone.
  */
-export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 'top', note, compact, className, options, modes, mode, onModeChange, modeFallback, backendId, requestedApproval, approvalWarning }: {
+export function ApprovalPicker({ open, onOpenChange, value, onChange, disabled, size = 'sm', side = 'top', note, compact, className, options, modes, mode, onModeChange, modeFallback, backendId, requestedApproval, approvalWarning }: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   value: string;
   onChange: (value: string) => void;
   /** The backend's own `capabilities.permissions`, in its words. */
@@ -294,7 +296,7 @@ export function ApprovalPicker({ value, onChange, disabled, size = 'sm', side = 
     </DropdownMenuTrigger>
   );
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <Tip label={tip} disabled={!warningBadge && !modeLine && !compact && name === current.label}>{trigger}</Tip>
       <DropdownMenuContent side={side} align={size === 'xs' ? 'end' : 'start'} className="max-h-[min(70dvh,560px)] w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
         {note && <div className="px-2 pb-1 pt-1.5 text-xs text-fg-3">{note}</div>}

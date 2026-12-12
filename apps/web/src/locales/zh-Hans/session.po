@@ -2080,6 +2080,7 @@ msgid "暂时无法确认是否已发送"
 msgstr "暂时无法确认是否已发送"
 
 #: src/app/session/nativeRunCommands.ts
+#: src/app/session/SideDiscussion.tsx
 msgid "暂时无法确认是否已发送，请先检查状态"
 msgstr "暂时无法确认是否已发送，请先检查状态"
 
@@ -2835,6 +2836,10 @@ msgstr "语音输入"
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
 msgstr "语音输入已关闭"
+
+#: src/app/session/useComposerSubmit.ts
+msgid "请先移除附件和引用"
+msgstr "请先移除附件和引用"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "请在会话所属服务器的 Web 设置中继续。"

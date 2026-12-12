@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { i18n } from '@lingui/core';
+import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { Attachment, DiscussionCreateRequest, DiscussionSource, ModelInfo, Run, Session } from '@contracts';
 import { IconChevronDown, IconEllipsis, IconMaximize, IconMessagesSquare, IconMinimize, IconTrash2, IconX } from '@/components/icons';
@@ -16,7 +18,8 @@ import { AnswerBringBackContext, WorkingIndicator } from './Timeline';
 import { useSessionSync } from './useSessionSync';
 import { useSessionTranscript } from './useSessionTranscript';
 import { isUncertainRequest } from './nativeOutbox';
-import { SessionMarksContext } from './marks';
+import { markTargetOf, SessionMarksContext } from './marks';
+import type { TimelineItem } from './model';
 import { ImageSourceContext, sessionImageSource } from './imageSource';
 import { FileAccessContext } from './fileAccess';
 import { SubagentContext, SubagentStoreContext, NativeJobStoreContext } from './subagents';
@@ -67,6 +70,46 @@ function readPending(parentId: string): DiscussionDraft | undefined {
     const request = value as DiscussionCreateRequest;
     return { id: request.clientSessionId, source: { anchor: request.anchor, quote: request.quote }, request };
   } catch { return undefined; }
+}
+
+/** The first question, from either composer. A lost receipt keeps the original ids for recovery. */
+async function postDiscussion(parentId: string, request: DiscussionCreateRequest) {
+  const result = await api.createDiscussion(parentId, request);
+  removeNativeOutbox(pendingKey(parentId));
+  return result;
+}
+
+/** /btw takes the latest answer as its source. Its snapshot is captured by the server, as for a selection. */
+export async function discussionFromLatest(
+  timeline: readonly TimelineItem[], question: string, parentId: string,
+): Promise<(DiscussionSource & { session?: Session }) | undefined> {
+  const text = question.trim();
+  if (!text) {
+    const draft = readPending(parentId) ?? readSource(parentId);
+    if (draft) return draft.source;
+  }
+  const answer = timeline.findLast(item => item.kind === 'assistant' && /[\p{L}\p{N}]/u.test(item.text));
+  const target = answer && markTargetOf(answer);
+  if (!target) return undefined;
+  const exact = target.text.trim().slice(0, 240);
+  const source = { anchor: target.anchor, quote: { exact, prefix: '', suffix: '' } };
+  if (!text) return source;
+  // A typed question owns a separate id. Any unsent side-panel draft keeps its passage and input.
+  const key = pendingKey(parentId);
+  if (readNativeOutbox([key]).some(item => item.key === key)) {
+    throw new Error(i18n._(msg`暂时无法确认是否已发送，请先检查状态`));
+  }
+  const request = { ...source, clientSessionId: newId(), commandId: newId(), text };
+  writeNativeOutbox(key, JSON.stringify(request));
+  try {
+    const { session } = await postDiscussion(parentId, request);
+    return { ...source, session };
+  } catch (failure) {
+    // Opening the panel picks up the pending request. A definite rejection leaves the main draft intact.
+    if (isUncertainRequest(failure)) return source;
+    removeNativeOutbox(key);
+    throw failure;
+  }
 }
 
 /** Parent-scoped UI state. Closing the panel keeps its target; the server owns sent discussions. */
@@ -120,7 +163,9 @@ export function useSideDiscussion(parent: Session, active: boolean, onSessionCha
     const stored = readSource(parent.id);
     // Before the first send there is one draft per parent. Changing its passage retains its input.
     const draft = pending ?? { id: stored?.id ?? newId(), source };
-    try { sessionStorage.setItem(draftSourceKey(parent.id), JSON.stringify({ id: draft.id, source: draft.source })); } catch { /* Composer reports unavailable draft storage. */ }
+    if (!pending || !stored) {
+      try { sessionStorage.setItem(draftSourceKey(parent.id), JSON.stringify({ id: draft.id, source: draft.source })); } catch { /* Composer reports unavailable draft storage. */ }
+    }
     selectStored(parent.id);
     setTarget({ draft });
   }, [parent.id]);
@@ -294,8 +339,7 @@ function NewDiscussion({ parent, draft, active, enterBehavior, onCreated }: {
     setError('');
     try {
       if (onStored && !onStored()) throw new HttpError(409, t`草稿无法保存到浏览器，刷新后会丢失`, 'CLIENT_DRAFT_NOT_PERSISTED');
-      const result = await api.createDiscussion(parent.id, request);
-      try { removeNativeOutbox(pendingKey(parent.id)); } catch { /* A known receipt must not become an uncertain send. */ }
+      const result = await postDiscussion(parent.id, request);
       onCreated(result);
       return true;
     } catch (failure) {

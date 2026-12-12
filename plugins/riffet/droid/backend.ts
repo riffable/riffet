@@ -111,6 +111,7 @@ export class DroidBackend implements AgentBackend {
       profileFields: { executablePlaceholder: 'droid', configDir: false },
       supportsPrewarm: false,
       supportsSessionReferences: true,
+      slashPolicy: { unknown: 'reject', planMode: 'spec' },
       slashCommands: [],
       inlineSkills: true,
     };

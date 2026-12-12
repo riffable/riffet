@@ -31,6 +31,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- `GET /api/backends/:id/loaded-extensions` 带 `sessionId` 时核对会话的可见性、Agent、项目和配置。响应存在 `runtimeMcp` 时使用该会话的实测清单，空数组也有效。缺省时 `mcp` 只表示当前项目的启动清单。
 - 插件会话的 `PATCH listed: false` 要原样保留 false，其他来源仍按原规则清除显式加入列表的标志。
 - `GET /api/terminals` 和 `/api/bootstrap` 的终端字段共用 `terminal.listSnapshot()`，只列活跃终端，排除预热终端。已退出记录仍可按 id 读取。
 - 外部输入是 Web、Mac、iOS、Android 客户端的 HTTP、SSE 与 WebSocket 请求，以及带 `?features=` 的 EventSource（不能设头）。

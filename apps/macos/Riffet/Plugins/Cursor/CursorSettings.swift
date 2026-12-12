@@ -12,8 +12,7 @@ enum CursorPlugin {
         ),
         "riffet.cursor/cli": PluginAgentRenderer(
             links: { AnyView(CursorCliLink(workbench: $0)) },
-            diagnostics: { await cursorDiagnostics($0) },
-            commandNeedsTerminal: cursorCommandNeedsTerminal
+            diagnostics: { await cursorDiagnostics($0) }
         ),
     ]
 }

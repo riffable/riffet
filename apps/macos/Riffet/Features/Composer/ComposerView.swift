@@ -102,9 +102,10 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 
     private var slashItems: [NativeSlashItem] { slashGroups.flatMap(\.items) }
 
-    /// A typed leading command the catalog does not list is still sendable as text (`Composer.tsx`).
+    /// Only offer forwarding when the provider accepts unlisted commands.
     private var unknownCommand: String? {
-        guard case let .slash(query, _, leading)? = trigger, features.slash != nil, leading, !query.isEmpty, !slashItems.contains(where: { $0.name == query }) else { return nil }
+        guard case let .slash(query, _, leading)? = trigger, let catalog = features.slash, catalog.slashPolicy?.unknown != "reject",
+              leading, !query.isEmpty, !slashItems.contains(where: { $0.name == query }) else { return nil }
         return query
     }
 

@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Project } from '../../../../../packages/contracts/src/index.js';
+import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { CodexBackendAdapter } from './index.js';
 import * as configModule from './config.js';
 import { codexFlavor, readProbe, traexFlavor } from './flavors.js';
 import { mcpRuntimeEntries, readMcpRuntime } from './extensions.js';
+import { CodexExtensionDriver } from './extension-driver.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 
 describe('extension runtime observation', () => {
@@ -23,6 +24,28 @@ describe('extension runtime observation', () => {
     const rows = await readMcpRuntime({ request } as unknown as CodexAppServerClient, 's', 'thread');
     expect(rows.map(row => row.name)).toEqual(['one', 'two']);
     expect(request).toHaveBeenLastCalledWith('mcpServerStatus/list', expect.objectContaining({ cursor: 'two', threadId: 'thread' }), 10_000);
+  });
+  it('reads only the requested live thread and discards replies after its binding changes', async () => {
+    const request = vi.fn().mockResolvedValue({ data: [
+      { name: 'riffet', runtimeStatus: 'connected' },
+      { name: 'project', runtimeStatus: 'connected', tools: { search: {} } },
+      { name: 'disabled', runtimeStatus: 'disabled' },
+    ] });
+    const session = { id: 's', projectId: 'p', nativeSessionId: 'thread' } as Session;
+    const project = { id: 'p' } as Project;
+    const profile = { id: 'local' } as NativeBackendProfileConfig;
+    const runtime = { transport: { isOnline: true, request }, nativeSessionId: 'thread',
+      connection: { matches: (p: Project, config: NativeBackendProfileConfig) => p === project && config === profile } };
+    const driver = new CodexExtensionDriver({ runtimes: new Map([[session.id, runtime]]) } as never);
+    expect(await driver.sessionMcp({ ...session, id: 'other' }, project, profile)).toBeUndefined();
+    expect(await driver.sessionMcp(session, project, { ...profile, id: 'other' })).toBeUndefined();
+    expect(await driver.sessionMcp(session, project, profile)).toEqual([
+      { name: 'project', state: 'loaded', tools: 1 }, { name: 'disabled', state: 'unknown', enabled: false },
+    ]);
+    expect(request).toHaveBeenCalledExactlyOnceWith('mcpServerStatus/list', expect.objectContaining({ threadId: 'thread' }), 10_000);
+    const late = driver.sessionMcp(session, project, profile);
+    runtime.nativeSessionId = 'next';
+    expect(await late).toBeUndefined();
   });
   it('never starts an agent for a status read or reload without an existing runtime', async () => {
     const start = vi.fn();

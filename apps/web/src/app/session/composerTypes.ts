@@ -110,6 +110,10 @@ export interface ComposerProps {
   onTranscriptWheel?: (deltaY: number, deltaMode: number) => boolean;
   /** Shown next to a typed slash command that is not in `commands`. */
   unknownCommandHint?: string;
+  /** Only offer raw submission to backends which accept unlisted commands. */
+  allowUnknownCommand?: (name: string) => boolean;
+  /** An explicit request to reveal the composer's settings, even on a narrow screen. */
+  pickerRequest?: { picker: 'model' | 'permissions' };
   modelParams?: ModelParam[];
   onModelParamChange?: (id: string, value: string) => void;
   /** Context-window usage reported by the agent; omit to render no meter. */

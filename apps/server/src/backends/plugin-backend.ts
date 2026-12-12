@@ -17,6 +17,7 @@ import { hasCompletedLaterRun } from './input-release.js';
 import { PluginLaneSource, PluginTranscriptSource, stamped, writeBatch } from './plugin-transcript.js';
 import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, sourceEndpoint } from './shared/model-source.js';
 import { isWarmupTerminal, warmupOf, type WarmupTerminalInfo } from '../terminal/service.js';
+import { RIFFET_MCP_NAME } from './types.js';
 import type {
   NativeBackendAvailability, NativeBackendDriver, NativeBackendHost, NativeBackendOpenOptions, NativeBackendProfileConfig, NativeBackendSendRequest,
   NativeControlMessage, NativeDispatchBinding, NativeDriverAdmin, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativeInterruptOutcome, NativeShareReadOptions, NativeShareTranscript,
@@ -316,6 +317,21 @@ export class PluginBackendDriver implements NativeBackendDriver {
     const extensions: NativeDriverExtensions = {};
     if (backend.extensionLayout) extensions.layout = profile => backend.extensionLayout!(profileView(profile));
     if (backend.extensionRuntime) extensions.runtime = (host, project, profile) => backend.extensionRuntime!(this.hostFor(host), project && projectView(project), profileView(profile));
+    if (backend.sessionMcp) extensions.sessionMcp = async (session, project, profile) => {
+      if (this.retired || backendIdOf(session) !== this.id || session.projectId !== project.id) return;
+      const { id, projectId, nativeSessionId } = sessionView(session);
+      const rows = await backend.sessionMcp!({ id, projectId, backendProfileId: profile.id, nativeSessionId });
+      if (this.retired || !Array.isArray(rows)) return;
+      // Only expose the query's public fields, even when a JS plugin returns raw provider objects.
+      return rows.flatMap(row => {
+        if (!row || typeof row.name !== 'string' || !row.name.trim() || row.name === RIFFET_MCP_NAME) return [];
+        if ('sessionId' in row && row.sessionId !== id) return [];
+        const { name, state, enabled, tools } = row;
+        if (!['unknown', 'loaded', 'error', 'pending'].includes(state)) return [];
+        return [{ name, state, ...(typeof enabled === 'boolean' ? { enabled } : {}),
+          ...(typeof tools === 'number' && Number.isSafeInteger(tools) && tools >= 0 ? { tools } : {}) }];
+      });
+    };
     if (backend.skillStates) extensions.skillStates = (host, project, profile) => backend.skillStates!(this.hostFor(host), project && projectView(project), profileView(profile));
     if (backend.setSkillEnabled) extensions.setSkillEnabled = (host, project, profile, path, enabled) => backend.setSkillEnabled!(this.hostFor(host), project && projectView(project), profileView(profile), path, enabled);
     if (backend.reloadExtensions) extensions.reload = (host, project, profile) => backend.reloadExtensions!(this.hostFor(host), project && projectView(project), profileView(profile));

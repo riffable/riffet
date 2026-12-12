@@ -86,6 +86,7 @@ export class GrokBackend implements AgentBackend {
       supportsPermissionSelection: true,
       supportsTerminal: true,
       requiresLiveTerminal: true,
+      slashPolicy: { unknown: 'reject' },
       slashCommands: [],
       profileFields: { executablePlaceholder: 'grok', configDir: false, disableAutoUpdate: false },
     };

@@ -20,7 +20,7 @@ import { displayModelLabel, parseSelection } from '@/lib/models';
 import { cn, cleanLabel } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useOverlayState } from '@/lib/overlay-navigation';
-import { backendSelection, hasNativeTerminal, sessionBackend, useBackendLabel } from '@/lib/backends';
+import { backendSelection, launchSelection, hasNativeTerminal, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { isActiveSession } from '@/lib/session-order';
 import { useWakeLock } from '@/lib/wake-lock';
 import type { HeaderSlots } from '../Header';
@@ -29,7 +29,6 @@ import { TerminalHoldBar } from '../session/TerminalHoldBar';
 import { RunnerDock } from '@/components/runner/RunnerDock';
 import { pickerBlockReason } from '../session/pickers';
 import { useSessionTranscript } from '../session/useSessionTranscript';
-import type { SlashCommand } from '../session/model';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { MemberRunDetailDialog, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
@@ -72,6 +71,8 @@ import { useNativeSessionNotices } from './nativeSessionNotices';
 import { useNativeLiveOutputs } from './nativeSessionOutputs';
 import { turnActiveBeforeStatus } from './nativeSessionState';
 import { ComposerSlotContext, SessionComposerSlot, useViewDotsShift } from './nativeSessionViews';
+import { ConversationQueryDialog, type QueryName } from './ConversationQueries';
+import { useConversationCommands } from './useConversationCommands';
 import { useNativeConfigSwitch } from './useNativeConfigSwitch';
 import { useSessionBlockage } from './BlockageNotice';
 import { useNativeQueueDock, type RestoreDraft } from './useNativeQueue';
@@ -79,7 +80,6 @@ import { useNativeSendCommands } from './useNativeSendCommands';
 import { useNativeLifecycle, useTurnAction } from './useNativeSessionActions';
 import { useTerminalDrawer } from './useTerminalDrawer';
 import { holdsUnconfirmed, isInFlight, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
-export { commandNeedsTerminal } from './useNativeSendCommands';
 
 const TerminalView = lazy(() => import('./TerminalView').then((module) => ({ default: module.TerminalView })));
 
@@ -143,7 +143,6 @@ interface Props {
   onViewChange?: (view: SessionView) => void;
 }
 
-const noCommands: SlashCommand[] = [];
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 
 /**
@@ -244,7 +243,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const consumeQuote = useCallback((consumed: { text: string; nonce: number }) => setQuoted((current) => current === consumed ? undefined : current), []);
   // A passage selected in a file preview of the side panel.
   useComposerQuotes(session.id, quote);
-  const [dialog, setDialog] = useState<NativeSessionDialog>();
+  const [dialog, setDialog] = useState<NativeSessionDialog | { name: QueryName; scope: string }>();
   const phase = native.status.phase;
   const blockage = session.archivedAt ? undefined : native.control?.blockage;
   const connectionState = native.status.connection?.state;
@@ -301,8 +300,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
     session, connected: native.connected, runtimeControl, catalog, backendId, onReopen, onSessionChanged, onTerminalChanged, retryConnection: native.retryConnection, onError,
   });
-  const slash = useSlashCatalog(backendId, { sessionId: session.id });
-  const slashCommands: SlashCommand[] = slash.catalog?.items ?? backendCapabilities?.slashCommands ?? noCommands;
+  const serverId = serverOfObject(session.id);
+  const slash = useSlashCatalog(backendId, { sessionId: session.id, serverId, profileId: session.backendProfileId });
+  const queryScope = JSON.stringify([serverId, session.id, session.projectId, backendId, session.backendProfileId ?? session.nativeRuntime?.profileId, session.nativeSessionId]);
+  const query = typeof dialog === 'object' && dialog.scope === queryScope && paneActive ? dialog : undefined;
+  useEffect(() => {
+    if (typeof dialog === 'object' && !query) setDialog(undefined);
+  }, [dialog, query]);
   const supportsTerminal = backendCapabilities ? hasNativeTerminal(backendCapabilities) : Boolean(session.terminalId);
   const terminalLive = Boolean(terminal && terminal.state !== 'exited');
   // Terminal liveness controls terminal actions; durable sends resume the backend on the server.
@@ -501,12 +505,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
    * subtrees sit the frames out; the transcript and the side column's output list are what move.
    */
   const paneAnswers = backendCapabilities?.interactionTransport === 'both';
-  const compactCommand = !archived && !held ? backendCapabilities?.compactCommand?.replace(/^\//, '').trim() || undefined : undefined;
   const latest = useRef({ switchNativeView });
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
-  const { stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    native, submitIntent, steerUnavailable, slashCommands, backendId, paneAnswers, compactCommand, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
+  const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
+    sessionId: session.id, native, submitIntent, steerUnavailable, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
   });
@@ -537,9 +540,19 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const modelsWarning = fallbackActualLabel
     ? (fallbackOriginalLabel ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`)
     : undefined;
-  const { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
+  const { pickerRequest, openPicker, changeModel, approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions } = useNativeComposerControls({
     session, backendCapabilities, backendId, mobileViewport, archived, remoteSession, busy, paneAnswers, approval, requestedApproval, approvalWarning: approval === effective.approval ? effective.approvalWarning : undefined, changeApproval, mode, changeMode, pickersBlocked, pickerBlocked,
     catalog, continuations, profiles, providerLabel, modelFallback, modeFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
+  });
+  const selection = useMemo(() => parseSelection(launchSelection(catalog, backendSelection(backendId, catalog, session.model))), [backendId, catalog, session.model]);
+  const conversationCommands = useConversationCommands({
+    session, selection, capabilities: backendCapabilities, provider,
+    catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
+    openQuery: name => setDialog({ name, scope: queryScope }),
+    openTerminal: supportsTerminal && terminalLive ? () => { changeView('chat'); openTerminal(); } : undefined,
+    openHandoff: !assistant && !session.handedOffTo && onLaunched ? () => setDialog('handoff') : undefined,
+    recipientAlive, openPicker, changeModel, changeMode, fork: note => turnAction('fork', undefined, note || undefined),
+    discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: native.send, submit, sendLater,
   });
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }
@@ -567,8 +580,16 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
   });
+  const compression = !archived && !held && provider.compact ? { onCompact: compactContext, compacting, compactDisabled: compactDisabled || serverOffline } : undefined;
+  const submitDisabled = serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission;
+  const original = query && provider.commands.get(query.name);
   const dialogs = (
     <>
+      {query && <ConversationQueryDialog key={query.scope} name={query.name} session={session}
+        close={() => setDialog(current => current === query ? undefined : current)}
+        menu={conversationCommands.menu} slash={slash} usage={native.context} compression={compression}
+        runNative={!archived && !submitDisabled && original && original.kind !== 'skill' && !original.path
+          ? () => submit(`/${query.name}`, [], []) : undefined} />}
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
       <HandoffDialog open={dialog === 'handoff'} onOpenChange={(open) => setDialog(open ? 'handoff' : undefined)} session={session} backends={backends} working={working} onLaunched={(result) => onLaunched?.(result)} onError={onError} />
       <SaveAutomationDialog open={dialog === 'automation'} onOpenChange={(open) => setDialog(open ? 'automation' : undefined)} session={session} backends={backends} onError={onError} />
@@ -613,9 +634,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     enterBehavior: enterBehavior,
     mobileSettingsPrefix: approvalSummary,
     settingsDismissRevision: waitingForConfig ? settingsRevision ?? 0 : undefined,
-    mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === parseSelection(backendSelection(backendId, catalog, session.model)).model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
+    mobileSettingsLabel: fallbackActualLabel ?? cleanLabel(catalog.find((item) => item.value === selection.model)?.name ?? t({ message: '选择模型', context: 'terminal-model-picker-label' })),
     disabled: archived,
-    submitDisabled: serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
+    submitDisabled,
     placeholder: archived ? t`会话已归档` : busy ? submitIntent === 'steer' ? t`补充当前任务…` : t`输入下一条消息…` : t`输入消息…`,
     pickersDisabled: pickersBlocked,
     ...(pickerBlocked ? { pickersBlockedReason: pickerBlocked } : {}),
@@ -626,8 +647,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     modelsError: catalogError || (!catalogLoading && !catalog.length ? t`没有可用模型` : ''),
     ...(modelsWarning ? { modelsWarning } : {}),
     usage: native.context,
-    ...(compactCommand ? { onCompact: compactContext, compacting, compactDisabled } : {}),
-    commands: slashCommands,
+    ...compression,
+    commands: conversationCommands.menu,
+    allowUnknownCommand: conversationCommands.allowUnknown,
+    pickerRequest,
     inlineSkills: slash.catalog?.inlineSkills ?? backendCapabilities?.inlineSkills,
     onSlashMenuOpen: slash.refresh,
     fileMentions: !assistant && Boolean(root),
@@ -648,8 +671,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     stopping: native.interrupting || stopStatusInDock, stopStatusInDock,
     stopDisabled: archived || held || native.interrupting || (!canStopStartingRun && (!canStopLive || !live && !native.status.activeTurn)),
     submitIntent: submitIntent,
-    onSubmit: submit,
-    ...(sendLaterEnabled && !archived ? { onSendLater: sendLater } : {}),
+    onSubmit: conversationCommands.submit,
+    ...(sendLaterEnabled && !archived ? { onSendLater: conversationCommands.sendLater } : {}),
     onError: onError,
   };
 

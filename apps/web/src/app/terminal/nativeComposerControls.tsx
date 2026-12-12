@@ -94,7 +94,10 @@ export function sessionProviders(
   return entries.sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER));
 }
 
-function NativeModelPicker({ session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, loading, refreshing, catalogError, disabled, blockedReason, onError, onSessionChanged, onSwitchingChange, onRememberModel, refreshCatalog }: {
+function NativeModelPicker({ open, setOpen, changeModel, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, loading, refreshing, catalogError, disabled, blockedReason, onError, onSessionChanged, onSwitchingChange, refreshCatalog }: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  changeModel: (value: string) => Promise<Session | undefined>;
   session: Session;
   serverId?: string;
   catalog: ModelInfo[];
@@ -114,12 +117,10 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   onError: (message: string) => void;
   onSessionChanged: (session: Session) => void;
   onSwitchingChange: (switching: boolean) => void;
-  onRememberModel?: (model: string) => void;
   refreshCatalog?: () => void;
 }) {
   const { t } = useLingui();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string>();
   const errorRef = useRef(onError);
   errorRef.current = onError;
@@ -154,11 +155,10 @@ function NativeModelPicker({ session, serverId, catalog, continuations, profiles
   const apply = (value: string) => {
     if (!value) return;
     setPicked(value);
-    onSwitchingChange(true);
-    void api.nativeSetModel(sessionId, value)
-      .then((updated) => { configured(updated); onRememberModel?.(updated.model ?? value); })
-      .catch((error) => { setPicked(undefined); errorRef.current(errorMessage(error, t`无法切换模型`)); })
-      .finally(() => { onSwitchingChange(false); });
+    void changeModel(value).then(updated => {
+      if (!updated) setPicked(undefined);
+      else if (updated.configPending) setOpen(false);
+    });
   };
 
   const switchProfile = (target: NativeProfileContinuation, value: string) => {
@@ -241,6 +241,23 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
+  const [pickerRequest, setPickerRequest] = useState<{ picker: 'model' | 'permissions' }>();
+  const openPicker = useCallback((picker: 'model' | 'permissions') => setPickerRequest({ picker }), []);
+  const modelOpen = pickerRequest?.picker === 'model';
+  const permissionsOpen = pickerRequest?.picker === 'permissions';
+  const setModelOpen = useCallback((open: boolean) => setPickerRequest(open ? { picker: 'model' } : undefined), []);
+  const changeModel = useCallback(async (value: string) => {
+    onSwitchingModel(true);
+    try {
+      const updated = await api.nativeSetModel(session.id, value);
+      onSessionChanged(updated);
+      onRememberModel?.(updated.model ?? value);
+      return updated;
+    } catch (error) {
+      onError(errorMessage(error, t`无法切换模型`));
+      return undefined;
+    } finally { onSwitchingModel(false); }
+  }, [session.id, onSwitchingModel, onSessionChanged, onRememberModel, onError, t]);
   const warning = approvalWarning ? localizedText(approvalWarning) : undefined;
   const options = backendCapabilities?.permissions;
   const requested = options?.find(item => item.id === requestedApproval);
@@ -249,6 +266,8 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   const approvalSummary = useMemo(() => (backendCapabilities?.permissions.length ? <ApprovalSummary mode={approval} options={backendCapabilities.permissions} warningBadge={warningBadge} /> : undefined), [approval, backendCapabilities, warningBadge]);
   const approvalPicker = useMemo(() => (backendCapabilities?.permissions.length ? (
     <ApprovalPicker
+      open={permissionsOpen}
+      onOpenChange={open => setPickerRequest(open ? { picker: 'permissions' } : undefined)}
       compact={!mobileViewport}
       value={approval}
       requestedApproval={requested?.label}
@@ -261,7 +280,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
       disabled={pickersBlocked || !backendCapabilities.supportsPermissionSelection}
       note={paneAnswers && busy ? t`本轮结束后生效` : undefined}
     />
-  ) : undefined), [backendCapabilities, backendId, modeFallback, requested, warning, mobileViewport, approval, changeApproval, mode, changeMode, pickersBlocked, paneAnswers, busy, t]);
+  ) : undefined), [permissionsOpen, backendCapabilities, backendId, modeFallback, requested, warning, mobileViewport, approval, changeApproval, mode, changeMode, pickersBlocked, paneAnswers, busy, t]);
   const [toolGroupsValue, changeSessionToolGroups] = useSessionPick(session, 'toolGroups', NO_TOOL_GROUPS, onSessionChanged, onError);
   // A linked server picked here is what the project's next conversation starts with too; a conversation opened
   // without a project sits in a system project of its own, so it shares the scope of those.
@@ -323,7 +342,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} ruleFootnote={session.terminalId || session.nativeSessionId ? t`下条消息生效` : undefined} />
     : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, matchedRules.length, extensionPick, rulesPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote, session.terminalId, session.nativeSessionId, t]);
   const modelPicker = useMemo(() => (backendCapabilities?.supportsModelSelection
-    ? <NativeModelPicker session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} modelFallback={modelFallback} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} onRememberModel={onRememberModel} refreshCatalog={onRetryCatalog} />
-    : undefined), [backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRememberModel, onRetryCatalog]);
-  return { approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions };
+    ? <NativeModelPicker open={modelOpen} setOpen={setModelOpen} changeModel={changeModel} session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} modelFallback={modelFallback} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} refreshCatalog={onRetryCatalog} />
+    : undefined), [modelOpen, setModelOpen, changeModel, backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRetryCatalog]);
+  return { pickerRequest, openPicker, changeModel, approvalSummary, approvalPicker, toolsPicker, modelPicker, agentMentions };
 }

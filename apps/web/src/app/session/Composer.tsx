@@ -77,10 +77,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const [scheduledAt, setScheduledAt] = useState<Date | null>(null);
   const [dragging, setDragging] = useState(false);
   const [attachmentsExpanded, setAttachmentsExpanded] = useState(false);
+  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   useEffect(() => {
     setMobileSettingsOpen(false);
   }, [projectId, fileMentions, sessionMentions]);
+  useEffect(() => {
+    if (props.pickerRequest && isMobile) setMobileSettingsOpen(true);
+  }, [props.pickerRequest, isMobile]);
   const settingsDismissRevision = props.settingsDismissRevision;
   useEffect(() => {
     if (settingsDismissRevision !== undefined) setMobileSettingsOpen(false);
@@ -110,7 +114,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const draftGenerationRef = useRef(0);
   const referencesRef = useRef(references);
   const referencesRevisionRef = useRef(0);
-  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const coarsePointer = useMediaQuery('(pointer: coarse)');
   /*
    * Fullscreen is a desktop affordance: the card already spans a phone's screen, and lifting it out
@@ -240,6 +243,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     referenceProjects: props.referenceProjects,
     recipientSessionId: props.recipientSessionId,
     referencesRef,
+    allowUnknownCommand: props.allowUnknownCommand,
     onSlashMenuOpen: props.onSlashMenuOpen,
     updateText,
     updateReferences,
@@ -525,6 +529,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
 
   const { submitting, submit } = useComposerSubmit({
+    commands: props.commands,
     storageKey,
     serverActionDisabled,
     submitDisabled: props.submitDisabled,
@@ -580,7 +585,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const toolsInMenu = !isMobile && Boolean(props.toolsPicker);
   // Hidden parts leave the row; on a phone the permission stays in the settings sheet, its only home there.
   const usage = shows('composerContext') ? props.usage : undefined;
-  const toolbar = isMobile || shows('composerPermission') ? props.toolbar : undefined;
+  const toolbar = isMobile || props.pickerRequest?.picker === 'permissions' || shows('composerPermission') ? props.toolbar : undefined;
   const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
   const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !text.trim()));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.

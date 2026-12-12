@@ -42,43 +42,33 @@ function formatContextShare(tokens: number, base: number): string {
   return tokens > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
-export const ContextMeter = memo(function ContextMeter({ usage, onCompact, compacting = false, compactDisabled = false }: {
+interface ContextMeterProps {
   usage: ContextUsage;
   onCompact?: () => Promise<boolean> | boolean;
   compacting?: boolean;
   compactDisabled?: boolean;
-}) {
-  const { t } = useLingui();
-  const [open, setOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+}
+
+function contextGauge(usage: ContextUsage) {
   const ratio = Math.min(1, Math.max(0, usage.used / usage.size));
   const percent = Math.round(usage.used / usage.size * 100);
+  const color = ratio >= 0.9 ? 'var(--danger)' : ratio >= 0.75 ? 'var(--warning)' : 'currentColor';
+  return { ratio, percent, color };
+}
+
+export const ContextMeter = memo(function ContextMeter(props: ContextMeterProps) {
+  const { t } = useLingui();
+  const [open, setOpen] = useState(false);
+  const { usage } = props;
+  const { ratio, percent, color } = contextGauge(usage);
   const title = t`上下文用量`;
   // The ring alone, in the toolbar's own ink until the window runs short; the figures live in the
   // tooltip and the popover, so the row never carries a number that changes every turn.
-  const color = ratio >= 0.9 ? 'var(--danger)' : ratio >= 0.75 ? 'var(--warning)' : 'currentColor';
   const cost = usage.cost ? ` · ${usage.cost.currency} ${usage.cost.amount.toFixed(2)}` : '';
   const limitLabel = usage.limitKind === 'compaction' ? t`自动压缩阈值` : t`上下文长度`;
   const label = `${title} ${percent}% · ${compactTokens(usage.used)} / ${limitLabel} ${compactTokens(usage.size)} tokens${cost}`;
   // 2πr for r = 6, so the dash length maps directly onto the ratio.
   const circumference = 2 * Math.PI * 6;
-  const parts = usage.breakdown?.filter((item) => item.tokens > 0) ?? [];
-  const breakdownTotal = parts.reduce((total, item) => total + item.tokens, 0);
-  const breakdownBase = usage.breakdownEstimated
-    ? Math.max(1, breakdownTotal)
-    : Math.max(1, usage.size, usage.used, breakdownTotal);
-  const compactBusy = compacting || submitting;
-  const compactBlocked = compactDisabled || usage.used <= 0;
-  const handleCompact = async () => {
-    if (!onCompact || compactBusy || compactBlocked) return;
-    setSubmitting(true);
-    try {
-      const ok = await onCompact();
-      if (ok) setOpen(false);
-    } finally {
-      setSubmitting(false);
-    }
-  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label={`${title} ${percent}%`} side="top">
@@ -103,50 +93,80 @@ export const ContextMeter = memo(function ContextMeter({ usage, onCompact, compa
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
       >
-        <div className="flex items-baseline justify-between text-sm">
-          <span className="font-medium text-fg">{title} <span className="tabular-nums text-fg-3">{percent}%</span></span>
-          <span className="tabular-nums text-fg-3">{compactTokens(usage.used)} / {compactTokens(usage.size)}</span>
-        </div>
-        <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-line">
-          {parts.length && !usage.breakdownEstimated
-            ? parts.map((item, index) => <span key={item.id} className="h-full shrink-0" style={{ width: `${ratio * item.tokens / Math.max(1, usage.used, breakdownTotal) * 100}%`, background: color, opacity: 1 - index * (0.7 / parts.length) }} />)
-            : <span className="h-full" style={{ width: `${ratio * 100}%`, background: color }} />}
-        </div>
-        {usage.limitKind === 'compaction' && <div className="mt-2 text-xs text-fg-3"><Trans>自动压缩阈值：{compactTokens(usage.size)} tokens；按最近一次模型响应计量</Trans></div>}
-        {parts.length > 0 && (
-          <ul className="mt-3 flex flex-col gap-1.5 text-xs">
-            {usage.breakdownEstimated && <li className="text-fg-3"><Trans>内容估算 · ~{compactTokens(breakdownTotal)}</Trans></li>}
-            {parts.map((item) => (
-              <li key={item.id} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-fg-2">{contextPartLabel(item.id, parts) ?? item.label}</span>
-                <span className="tabular-nums text-fg-3">{usage.breakdownEstimated ? '~' : ''}{compactTokens(item.tokens)}</span>
-                <span className="w-10 text-right tabular-nums text-fg-3">{formatContextShare(item.tokens, breakdownBase)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {usage.cost && <div className="mt-2 text-xs text-fg-3"><Trans>费用 {usage.cost.currency} {usage.cost.amount.toFixed(2)}</Trans></div>}
-        {onCompact && (
-          <div className="mt-2.5 border-t border-line pt-1.5">
-            <div className="-mx-1.5 -mb-1 flex">
-              <Button
-                size="xs"
-                variant="ghost"
-                className="h-7 flex-1 justify-start px-1.5 font-normal text-fg-2 hover:text-fg no-hover:min-h-11"
-                busy={compactBusy}
-                disabled={!compactBusy && compactBlocked}
-                onClick={() => void handleCompact()}
-              >
-                <IconCompress className="size-3.5 text-fg-3" />
-                <Trans>压缩上下文</Trans>
-              </Button>
-            </div>
-          </div>
-        )}
+        <ContextUsageDetails {...props} title={title} onCompacted={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   );
 });
+
+export function ContextUsageDetails({ usage, title, onCompact, compacting, compactDisabled, onCompacted }: ContextMeterProps & {
+  title?: string;
+  onCompacted?: () => void;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  const { ratio, percent, color } = contextGauge(usage);
+  const parts = usage.breakdown?.filter((item) => item.tokens > 0) ?? [];
+  const breakdownTotal = parts.reduce((total, item) => total + item.tokens, 0);
+  const breakdownBase = usage.breakdownEstimated
+    ? Math.max(1, breakdownTotal)
+    : Math.max(1, usage.size, usage.used, breakdownTotal);
+  const compactBusy = compacting || submitting;
+  const compactBlocked = compactDisabled || usage.used <= 0;
+  const handleCompact = async () => {
+    if (!onCompact || compactBusy || compactBlocked) return;
+    setSubmitting(true);
+    try {
+      const ok = await onCompact();
+      if (ok) onCompacted?.();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return (
+    <>
+      <div className="flex items-baseline justify-between text-sm">
+        <span className="font-medium text-fg">{title && <>{title} </>}<span className="tabular-nums text-fg-3">{percent}%</span></span>
+        <span className="tabular-nums text-fg-3">{compactTokens(usage.used)} / {compactTokens(usage.size)}</span>
+      </div>
+      <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-line">
+        {parts.length && !usage.breakdownEstimated
+          ? parts.map((item, index) => <span key={item.id} className="h-full shrink-0" style={{ width: `${ratio * item.tokens / Math.max(1, usage.used, breakdownTotal) * 100}%`, background: color, opacity: 1 - index * (0.7 / parts.length) }} />)
+          : <span className="h-full" style={{ width: `${ratio * 100}%`, background: color }} />}
+      </div>
+      {usage.limitKind === 'compaction' && <div className="mt-2 text-xs text-fg-3"><Trans>自动压缩阈值：{compactTokens(usage.size)} tokens；按最近一次模型响应计量</Trans></div>}
+      {parts.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-1.5 text-xs">
+          {usage.breakdownEstimated && <li className="text-fg-3"><Trans>内容估算 · ~{compactTokens(breakdownTotal)}</Trans></li>}
+          {parts.map((item) => (
+            <li key={item.id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-fg-2">{contextPartLabel(item.id, parts) ?? item.label}</span>
+              <span className="tabular-nums text-fg-3">{usage.breakdownEstimated ? '~' : ''}{compactTokens(item.tokens)}</span>
+              <span className="w-10 text-right tabular-nums text-fg-3">{formatContextShare(item.tokens, breakdownBase)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {usage.cost && <div className="mt-2 text-xs text-fg-3"><Trans>费用 {usage.cost.currency} {usage.cost.amount.toFixed(2)}</Trans></div>}
+      {onCompact && (
+        <div className="mt-2.5 border-t border-line pt-1.5">
+          <div className="-mx-1.5 -mb-1 flex">
+            <Button
+              size="xs"
+              variant="ghost"
+              className="h-7 flex-1 justify-start px-1.5 font-normal text-fg-2 hover:text-fg no-hover:min-h-11"
+              busy={compactBusy}
+              disabled={!compactBusy && compactBlocked}
+              onClick={() => void handleCompact()}
+            >
+              <IconCompress className="size-3.5 text-fg-3" />
+              <Trans>压缩上下文</Trans>
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 const fallbackModes: Choice[] = [
   { id: 'agent', label: 'Agent' },

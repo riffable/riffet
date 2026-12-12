@@ -22,7 +22,7 @@
 
 import type {
   Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities,
-  ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, ModelInfo, NativeActivity, NativeBackendCapabilities,
+  ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities,
   NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig,
   NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project,
   RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
@@ -655,6 +655,9 @@ export interface AgentBackend {
   extensionLayout?(profile: AgentProfile): AgentExtensionLayout;
   /** Inspects existing connections only; must not launch the Agent, a thread, MCP or a hook. */
   extensionRuntime?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<ExtensionRuntimeReport>;
+  /** Inspect only this session's existing connection, without starting or reloading anything.
+   * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
+  sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
   skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{ path: string; enabled: boolean }>>;
   setSkillEnabled?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, path: string, enabled: boolean): Promise<void>;
   reloadExtensions?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<number>;

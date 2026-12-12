@@ -15,6 +15,7 @@ struct ConversationComposer: View {
     var focusRequest = 0
     /// The `/` or `@` token being typed; the page docks its menu above this composer.
     @Binding var menu: ComposerMenuToken?
+    let slash: NativeSlashCatalog?
     let onSent: () -> Void
     @State private var files = false
     @State private var photos = false
@@ -38,7 +39,8 @@ struct ConversationComposer: View {
     private var archived: Bool { session.archivedAt != nil }
     private var quickChat: Bool { session.agentID == AgentID.chat }
     private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
-    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() }
+    private var submission: SlashSubmission { slashSubmission(text: draft.text, catalog: slash, capabilities: catalog?.capabilities) }
+    private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() && submission == .message }
     private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
     private var modelName: String { NativeConfigurationSummary.shortModel(catalog: catalog, selection: session.model) }
     /// How full the context window is, once the agent has reported it for this session.
@@ -129,9 +131,9 @@ struct ConversationComposer: View {
         ComposerHoldBar(voice: voice, draft: draft, host: workbench.host, hasContent: hasContent, height: height, unfocus: { focused = false })
     }
     private var supportsSessionReferences: Bool { catalog?.capabilities.supportsSessionReferences == true }
-    /// A quick chat has no project files to cite and no commands or skills; it can still cite sessions.
+    /// Command availability comes from the server. File and session references have their own rules.
     private func updateMenu(_ value: String) {
-        guard let token = ComposerMenuToken.detect(in: value), token.kind == .slash ? !quickChat : (!quickChat || supportsSessionReferences) else {
+        guard let token = ComposerMenuToken.detect(in: value), token.kind == .slash || !quickChat || supportsSessionReferences else {
             dismissedMenu = nil
             if menu != nil { menu = nil }
             return
@@ -272,7 +274,7 @@ struct ConversationComposer: View {
             if catalog?.capabilities.supportsSessionReferences == true {
                 Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
             }
-            if !quickChat { Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") } }
+            Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") }
         } label: {
             toolGlyph("plus")
         }.disabled(draft.uploading).accessibilityLabel("添加附件、引用或命令")
@@ -318,6 +320,13 @@ struct ConversationComposer: View {
     }
     private func send(interrupt: Bool, enqueue: Bool = false) {
         guard acceptsMessages else { return }
+        let action = submission
+        guard action != .reject else {
+            draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
+            return
+        }
+        draft.error = nil
+        let queue = enqueue || (!interrupt && action != .message)
         let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
         draft.save()
         let mentioned = draft.liveMentions()
@@ -330,9 +339,9 @@ struct ConversationComposer: View {
         }
         Task {
             if mentioned.isEmpty {
-                _ = await workbench.send(text, attachments: attachments, interrupt: interrupt, context: references, enqueue: enqueue, onStored: stored)
+                _ = await workbench.send(text, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
             } else {
-                _ = await workbench.sendMentioning(text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: enqueue, onStored: stored)
+                _ = await workbench.sendMentioning(text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
             }
         }
     }

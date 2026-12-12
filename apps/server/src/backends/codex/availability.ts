@@ -2,8 +2,7 @@ import type { NativeBackendCapabilities } from '../../../../../packages/contract
 import { describeSearch, isCliMissing, resolveCliExecutable } from '../shared/cli-resolve.js';
 import { modelSourceOf, resolveSource } from '../shared/model-source.js';
 import type { NativeBackendAvailability, NativeBackendProfileConfig } from '../types.js';
-import { codexNativeSlashItems } from './commands.js';
-import { configuredCommand, executableOf, probeAppServer, supportsSteerVersion, supportsTraeMember } from './config.js';
+import { configuredCommand, executableOf, probeAppServer, supportsCollaborationMode, supportsSteerVersion, supportsTraeMember } from './config.js';
 import type { CodexFlavor } from './flavors.js';
 import type { NativeRuntimeHooks } from './runtime.js';
 
@@ -17,6 +16,7 @@ export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBa
   // test steering by writing to a user's live turn; unrecognized or older builds stay disabled.
   const { version } = await probeAppServer(executableOf(profile, ctx.flavor));
   const supportsSteer = supportsSteerVersion(version, ctx.flavor.id);
+  const modes = supportsCollaborationMode(ctx.flavor, version) ? ctx.flavor.modes : [];
   return {
     supportsSessionReferences: true,
     supportsStandingMember: ctx.flavor.id === 'codex' || supportsTraeMember(version),
@@ -24,19 +24,9 @@ export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBa
     consultPermission: 'read-only',
     backendId: ctx.flavor.id,
     label: ctx.flavor.label,
-    modes: ctx.flavor.modes,
-    ...(ctx.flavor.id === 'traex' ? { defaultMode: 'default', defaultPermission: 'auto-review' } : { defaultPermission: 'on-request' }),
-    permissions: ctx.flavor.id === 'traex' ? [
-      { id: 'on-request', label: 'Workspace Edit' },
-      { id: 'auto-review', label: 'Auto Mode' },
-      { id: 'danger-full-access', label: 'Full Access' },
-      { id: 'read-only', label: 'Read Only' },
-    ] : [
-      { id: 'on-request', label: 'Default', description: 'Edits the workspace freely; asks before going outside it or onto the network' },
-      { id: 'dontAsk', label: 'Deny tools that need permission', shortLabel: 'Deny', description: 'Edits the workspace freely; refuses anything more instead of asking' },
-      { id: 'read-only', label: 'Read only', description: 'Reads anything; asks before every edit or command that needs more' },
-      { id: 'danger-full-access', label: 'Full access', description: 'No sandbox and never asks: edits and network anywhere' },
-    ],
+    modes,
+    ...ctx.flavor.defaults,
+    permissions: ctx.flavor.permissions,
     interactionTransport: 'protocol',
     supportsResume: true,
     supportsInterrupt: true,
@@ -44,12 +34,14 @@ export async function capabilitiesOf(ctx: AvailabilityContext, profile: NativeBa
     supportsSteer,
     supportsHistory: true,
     supportsModelSelection: true,
-    supportsModeSelection: ctx.flavor.modes.length > 0,
+    supportsModeSelection: modes.length > 0,
     supportsPermissionSelection: true,
     supportsTerminal: true,
     // A plugin's sidecar attaches to a process as it is spawned for its conversation, so none is started ahead.
     supportsPrewarm: !ctx.runtimeHooks?.runtimeHooks(ctx.flavor.id).length,
-    slashCommands: ctx.flavor.id === 'codex' ? codexNativeSlashItems() : [], ...(ctx.flavor.id === 'codex' ? { compactCommand: 'compact' } : {}),
+    slashPolicy: { unknown: 'reject', result: 'conversation' },
+    slashCommands: ctx.flavor.nativeCommands?.builtins ?? [],
+    compactCommand: ctx.flavor.nativeCommands?.compactCommand,
     inlineSkills: true,
   };
 }

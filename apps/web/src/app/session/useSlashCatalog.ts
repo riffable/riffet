@@ -33,29 +33,31 @@ function load(key: string, backendId: NativeBackendId, scope: { projectId?: stri
  * conversation opened again shows its menu at once. `refresh` re-reads a listing that has gone
  * stale and is meant for the moment the menu opens.
  */
-export function useSlashCatalog(backendId: NativeBackendId | undefined, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; serverId?: string }): { catalog?: NativeSlashCatalog; refresh: () => void } {
+export function useSlashCatalog(backendId: NativeBackendId | undefined, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; serverId?: string }) {
   const { projectId, profileId, sessionId, scope: globalScope, serverId } = scope;
   const key = backendId && (projectId || sessionId || globalScope) ? JSON.stringify([serverId ?? '', backendId, projectId ?? '', profileId ?? '', sessionId ?? '', globalScope ?? '']) : '';
   // The listing is stored with its scope so a scope change never shows the old scope's menu for a frame.
+  const [failedKey, setFailedKey] = useState<string>();
   const [held, setHeld] = useState<{ key: string; value: NativeSlashCatalog } | undefined>(undefined);
   const catalog = !key ? undefined : held?.key === key ? held.value : catalogs.get(key)?.value;
   // A listing that lands after the scope moved on belongs to the old backend or profile.
   const currentKey = useRef(key);
   currentKey.current = key;
 
-  const fetchIfStale = useCallback(() => {
+  const read = useCallback((force: boolean) => {
     if (!key || !backendId) return;
     const entry = catalogs.get(key);
     if (entry?.value) setHeld({ key, value: entry.value });
-    if (entry?.value && Date.now() - entry.at <= FRESH_MS) return;
-    load(key, backendId, { projectId, profileId, sessionId, scope: globalScope }, Boolean(entry?.value), serverId)
+    if (!force && entry?.value && Date.now() - entry.at <= FRESH_MS) return;
+    setFailedKey(undefined);
+    load(key, backendId, { projectId, profileId, sessionId, scope: globalScope }, force || Boolean(entry?.value), serverId)
       .then((value) => { if (currentKey.current === key) setHeld({ key, value }); })
-      .catch(() => undefined);
+      .catch(() => { if (currentKey.current === key) setFailedKey(key); });
   }, [key, backendId, projectId, profileId, sessionId, globalScope, serverId]);
 
-  useEffect(() => {
-    fetchIfStale();
-  }, [key, fetchIfStale]);
+  const refresh = useCallback(() => read(false), [read]);
+  const retry = useCallback(() => read(true), [read]);
+  useEffect(refresh, [refresh]);
 
-  return { ...(catalog ? { catalog } : {}), refresh: fetchIfStale };
+  return { ...(catalog ? { catalog } : {}), refresh, retry, failed: failedKey === key || !!catalog?.reason };
 }
