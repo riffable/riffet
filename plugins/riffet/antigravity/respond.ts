@@ -52,7 +52,7 @@ export async function respond(
   if (prior) {
     if (prior.fingerprint !== hash) throw host.error('INTERACTION_REQUEST_CONFLICT', 'This response request was already used', 409);
     if (prior.result.status !== 'uncertain') return prior.result;
-    const intent = await readJson(join(sessionRoot(hub, context.session.id), 'responses', `${sha(response.requestId)}.json`));
+    const intent = await readJson(join(sessionRoot(hub, context.session.id), 'responses', `${sha(response.requestId)}.json`), hub.stateDir);
     const runtime = await required(hub, host, context);
     const id = host.view.session(context.session.id)?.nativeSessionId;
     if (intent && id && intent.fingerprint === hash && id === intent.conversationId) {
@@ -94,7 +94,7 @@ export async function respond(
   const responses = join(runtime.launch.root, 'responses');
   await mkdir(responses, { recursive: true, mode: 0o700 });
   const responseFile = `${sha(response.requestId)}.json`;
-  await writeJson(join(responses, responseFile), { fingerprint: hash, conversationId: id, target, answer });
+  await writeJson(join(responses, responseFile), { fingerprint: hash, conversationId: id, target, answer }, runtime.launch.root);
   await pruneResponseFiles(responses, responseFile);
   await host.interactionReceipts.save(context.session.id, response.requestId, receipt);
   try {

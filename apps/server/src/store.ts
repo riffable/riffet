@@ -3,6 +3,7 @@ import { mkdirSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { canonicalPathSync, isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import {
   type Project, type Session, type SessionTitleSource, type Run, type RunMetrics, type NativeBackendId,
   type NativeDeliveryState, type NativeRunConfig, type NativeRunDetails, type NativeRunInput,
@@ -138,8 +139,7 @@ export class Store {
   constructor(readonly path: string, options: { profile?: ServerProfile } = {}) {
     if (process.env.VITEST && path !== ':memory:') {
       const defaultDir = resolve(homedir(), '.local/share/riffet');
-      const rel = relative(defaultDir, resolve(path));
-      if (rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))) {
+      if (isWithinCanonicalSync(defaultDir, path)) {
         throw new Error(`Store refused to open default user state path under Vitest: ${path}`);
       }
     }
@@ -477,23 +477,32 @@ export class Store {
   deleteFolderFavorite(id: string) { workspaceRecords.deleteFolderFavorite(this.port, id); }
 
   configureTitleRules(read: () => { rules?: readonly TitleRule[]; timeZone?: string }): void { this.titleRules = read; }
+  private canonicalTitleRules(rules: readonly TitleRule[]): TitleRule[] {
+    return rules.map(rule => rule.match.directories?.length
+      ? { ...rule, match: { ...rule.match, directories: rule.match.directories.map(dir => canonicalPathSync(dir)) } }
+      : rule);
+  }
   private withDisplayTitle<T extends Session>(session: T): T {
     const { displayTitle: _derived, ...rest } = session;
     const { rules } = this.titleRules();
     if (!rules?.length) return rest as T;
-    const displayTitle = renderDisplayTitle(rules, session, this.titleRuleContext(session));
+    const displayTitle = renderDisplayTitle(this.canonicalTitleRules(rules), session, this.titleRuleContext(session));
     return (displayTitle ? { ...rest, displayTitle } : rest) as T;
   }
   titleRuleFor(session: Session): TitleRule | undefined {
     const { rules } = this.titleRules();
-    return rules?.length ? matchTitleRule(rules, session, this.titleRuleContext(session)) : undefined;
+    return rules?.length ? matchTitleRule(this.canonicalTitleRules(rules), session, this.titleRuleContext(session)) : undefined;
   }
   private titleRuleContext(session: Pick<Session, 'projectId'>): TitleRuleContext {
     const projects = this.allProjects();
     const project = projects.get(session.projectId);
     const originProject = project?.worktree ? projects.get(project.worktree.originProjectId) : undefined;
     const { timeZone } = this.titleRules();
-    return { ...(project ? { project } : {}), ...(originProject ? { originProject } : {}), ...(timeZone ? { timeZone } : {}) };
+    return {
+      ...(project ? { project: { ...project, cwd: canonicalPathSync(project.cwd) } } : {}),
+      ...(originProject ? { originProject: { ...originProject, cwd: canonicalPathSync(originProject.cwd) } } : {}),
+      ...(timeZone ? { timeZone } : {}),
+    };
   }
   refreshDisplayTitles(): number {
     return this.transaction(() => {

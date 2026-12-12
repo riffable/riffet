@@ -1,5 +1,6 @@
 import { relative, isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
 import type { WorkItemCommand, WorkItemEvidence } from '../../../../packages/contracts/src/index.js';
 
 const MAX_COMMANDS = 30;
@@ -104,11 +105,16 @@ export function collectEvidence(db: DatabaseSync, sessionIds: readonly string[],
   }
   const files = new Set<string>();
   const latest = new Map<string, WorkItemCommand>();
+  const canonicalCwd = cwd ? canonicalPathSync(cwd) : undefined;
   for (const call of [...calls.values()].sort((a, b) => a.at.localeCompare(b.at))) {
     const { data } = call;
     if (data.kind === 'edit') {
-      for (const path of editedPaths(data)) {
-        const shown = cwd && isAbsolute(path) && !relative(cwd, path).startsWith('..') ? relative(cwd, path) : path;
+      for (const filePath of editedPaths(data)) {
+        let shown = filePath;
+        if (canonicalCwd && isAbsolute(filePath)) {
+          const canonicalFile = canonicalPathSync(filePath);
+          if (isWithinPath(canonicalCwd, canonicalFile)) shown = relative(canonicalCwd, canonicalFile);
+        }
         if (files.size < MAX_FILES) files.add(shown);
       }
     } else if (data.kind === 'execute') {

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { CURSOR_CHAT_CACHE_BUDGET, type NativeTurnTarget } from '@contracts';
+import { samePathSync } from '@riffet/plugin-api/kit';
 import { ChatReader, dynamicArguments, localShellCommand, taskNotification, userQuery, type ChatMessage, type ChatPart } from '../native/chat-store.js';
 
 /** How far back from the end of the chat a call is looked for: the one a hook reports is the newest the CLI is running. */
@@ -92,7 +93,7 @@ function matchesGeneratedId(call: ModelCall, hookName: string, input: Record<str
   if (hookName === 'Shell') {
     const cwd = args.working_directory ?? args.cwd;
     return typeof input.command === 'string' && Boolean(input.command) && input.command === args.command
-      && (!cwd || cwd === input.cwd);
+      && (!cwd || (typeof cwd === 'string' && typeof input.cwd === 'string' && Boolean(input.cwd) && samePathSync(cwd, input.cwd)));
   }
   if (!hookName.startsWith('MCP:') || !mcpCall(call)) return false;
   const modelInput = args.arguments;

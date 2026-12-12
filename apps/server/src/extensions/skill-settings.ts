@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ExtensionActionResult } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { atomicWriteConfigDocument, hashConfigContent, readConfigDocumentBytes } from '../settings/config-documents.js';
-import { assertWithin } from '../workspace/scope.js';
+import { assertWithin, canonicalPath } from '../workspace/scope.js';
 import type { ExtensionContext } from './types.js';
 
 /** Configuration support only: callers must verify the installed native version before writing. */
@@ -122,10 +122,18 @@ async function rejectSymlinks(root: string, filePath: string): Promise<void> {
   const absoluteRoot = path.resolve(root);
   const absolute = path.resolve(filePath);
   assertWithin(absoluteRoot, absolute, 'EXTENSION_PATH_OUTSIDE_ROOT');
-  let current = absoluteRoot;
-  const segments = ['', ...path.relative(absoluteRoot, absolute).split(path.sep)];
+  const realRoot = await canonicalPath(absoluteRoot);
+  try {
+    const rootInfo = await lstat(realRoot);
+    if (!rootInfo.isDirectory()) throw new AppError('CONFIG_NOT_DIRECTORY', 'A parent of the skill settings file is not a directory', 409);
+  } catch (reason) {
+    if ((reason as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw reason;
+  }
+  const segments = path.relative(absoluteRoot, absolute).split(path.sep).filter(Boolean);
+  let current = realRoot;
   for (let index = 0; index < segments.length; index++) {
-    if (segments[index]) current = path.join(current, segments[index]);
+    current = path.join(current, segments[index]!);
     try {
       const info = await lstat(current);
       if (info.isSymbolicLink()) throw new AppError('CONFIG_SYMLINK_UNSUPPORTED', 'The skill settings path contains a symbolic link and cannot be read or written safely', 409);

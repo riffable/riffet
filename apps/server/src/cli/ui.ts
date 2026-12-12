@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { stripVTControlCharacters, styleText } from 'node:util';
+import { abbreviateHomePath } from '@riffet/plugin-api/kit';
 
 /*
  * How every `riffet` command prints. Results go to stdout, everything addressed to the person at the
@@ -139,9 +140,8 @@ export function fields(rows: Array<[label: string, value: string | undefined]>, 
 }
 
 /** A path under the home directory, as people write it. */
-export function tilde(path: string): string {
-  const home = homedir();
-  return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
+export function tilde(target: string): string {
+  return abbreviateHomePath(target, homedir());
 }
 
 /** `3h 12m`, `45s`, `2d 4h`. */

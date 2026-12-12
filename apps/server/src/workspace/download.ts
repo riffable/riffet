@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { crc32, createDeflateRaw } from 'node:zlib';
 import { AppError } from '../errors.js';
 import { downloadOnlyPreview } from '../previews/formats.js';
+import { isWithin } from './scope.js';
 
 const MAX_ARCHIVE_ENTRIES = 20_000;
 const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024;
@@ -119,7 +120,7 @@ export async function gitArchiveEntries(base: string, top: string): Promise<Arch
   for (const relative of [...new Set(listed.split('\0').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en'))) {
     if (relative.split('/').includes(TASK_WORKSPACE_MARKER)) continue;
     const absolute = path.resolve(base, relative);
-    if (path.relative(base, absolute).startsWith('..')) continue;
+    if (!isWithin(base, absolute)) continue;
     let info;
     try { info = await lstat(absolute); } catch { continue; }
     if (!info.isFile()) continue;

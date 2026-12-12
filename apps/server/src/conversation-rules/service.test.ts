@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import {
   activeConversationRules,
   launchExtensionsOff,
@@ -57,12 +58,52 @@ describe('conversation rules', () => {
       ],
     });
     expect(saved.conversationRules).toHaveLength(1);
-    expect(saved.conversationRules![0]!.match.directories).toEqual([path.join(os.homedir(), 'repo')]);
+    expect(saved.conversationRules![0]!.match.directories).toEqual([canonicalPathSync(path.join(os.homedir(), 'repo'))]);
 
     const off = extensionsOffList(['mcp:docs', 'rule:progress', 'mcp:riffet', 'rule:progress']);
     expect(off).toEqual(['mcp:docs', 'rule:progress']);
     expect(applicableExtensionsOff(off, { mcp: false, skills: false })).toEqual(['rule:progress']);
     expect(launchExtensionsOff(off)).toEqual(['mcp:docs']);
+  });
+
+  it('canonicalizes symlinked rule directories on save and when loading pre-existing settings from disk', () => {
+    const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'riffet-conv-rules-symlink-')));
+    try {
+      const physicalHome = path.join(scratch, 'data00', 'home', 'alice');
+      const logicalHome = path.join(scratch, 'home', 'alice');
+      const physicalRepo = path.join(physicalHome, 'repo');
+      const logicalRepo = path.join(logicalHome, 'repo');
+      mkdirSync(physicalRepo, { recursive: true });
+      mkdirSync(path.dirname(logicalHome), { recursive: true });
+      symlinkSync(physicalHome, logicalHome);
+
+      // Saving a rule with a symlinked directory stores its canonical path.
+      const saved = settings.setSettings({
+        conversationRules: [
+          { id: 'r-link', name: 'Repo Rule', content: 'Follow repo style.', match: { directories: [logicalRepo] } },
+        ],
+      });
+      expect(saved.conversationRules![0]!.match.directories).toEqual([physicalRepo]);
+
+      // Simulate a pre-existing settings.json written before canonicalization (stored with logical /home/... path).
+      writeFileSync(
+        path.join(stateDir, 'settings.json'),
+        JSON.stringify({
+          conversationRules: [
+            { id: 'r-legacy', name: 'Legacy Rule', content: 'Legacy instructions.', match: { directories: [logicalRepo] } },
+          ],
+        }),
+      );
+      const reloaded = new SettingsService({ stateDir });
+      expect(reloaded.getSettings().conversationRules![0]!.match.directories).toEqual([physicalRepo]);
+
+      const reloadedService = new ConversationRulesService({ store, settings: reloaded });
+      const project = store.createProject(physicalRepo, 'repo');
+      const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude' });
+      expect(reloadedService.activeBlock(session.id)).toContain('Legacy instructions.');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it('injects delta rules once per native session, retries failed runs, and updates on model or toggle changes', async () => {

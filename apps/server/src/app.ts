@@ -16,6 +16,7 @@ import { createDiagramAssets, registerDiagramAssets } from './diagram-assets.js'
 import { registerContentPreview } from './previews/content.js';
 import { registerPluginViewFrame } from './plugins/view-frame.js';
 import { applyProcessEnvironment, expandHome } from './environment.js';
+import { isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import { Store } from './store.js';
 import { startWalCheckpoints } from './wal-checkpoint.js';
 import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js';
@@ -209,8 +210,7 @@ export async function createApp(options: AppOptions = {}) {
   const defaultStateDir=resolve(join(homedir(),'.local/share/riffet'));
   if(process.env.VITEST){
     const raw=options.stateDir?.trim();
-    const rel=raw?relative(defaultStateDir,resolve(raw)):'';
-    if(!raw||rel===''||(rel!=='..'&&!rel.startsWith(`..${sep}`)&&!isAbsolute(rel))){
+    if(!raw||isWithinCanonicalSync(defaultStateDir,raw)){
       throw new Error('createApp requires an explicit non-default stateDir under Vitest');
     }
   }

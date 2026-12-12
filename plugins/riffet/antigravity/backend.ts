@@ -1,14 +1,14 @@
-import { realpathSync } from 'node:fs';
-import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
 import {
+  canonicalPathSync,
   isCliMissing,
   parseVersion,
   redactSensitiveText,
   resolveCliExecutable,
   runProcess,
+  samePath,
   scanSkillRoots,
   stripTerminalSequences,
   versionAtLeast,
@@ -52,23 +52,6 @@ function agyStartupError(screen: string): string | undefined {
     );
   if (!line) return undefined;
   return `Antigravity failed to start: ${redactSensitiveText(line).slice(0, 500)}`;
-}
-
-function canonicalStateDir(path: string): string {
-  const abs = resolve(path);
-  const tail: string[] = [];
-  let cursor = abs;
-  for (;;) {
-    try {
-      const resolved = realpathSync(cursor);
-      return tail.length ? join(resolved, ...tail.reverse()) : resolved;
-    } catch {
-      const parent = dirname(cursor);
-      if (parent === cursor) return abs;
-      tail.push(basename(cursor));
-      cursor = parent;
-    }
-  }
 }
 
 export class AntigravityBackend implements AgentBackend {
@@ -123,7 +106,7 @@ export class AntigravityBackend implements AgentBackend {
 
   constructor(options: { stateDir: string }) {
     this.hub = {
-      stateDir: canonicalStateDir(options.stateDir),
+      stateDir: canonicalPathSync(options.stateDir),
       closed: false,
       runtimes: new Map(),
       attaching: new Map(),
@@ -169,7 +152,7 @@ export class AntigravityBackend implements AgentBackend {
   }
 
   continuationKey(profile: AgentProfile): string {
-    return resolve(parseAgyProfile(profile.config).sourceDir);
+    return canonicalPathSync(parseAgyProfile(profile.config).sourceDir);
   }
 
   async available(_host: AgentHost, profile: AgentProfile) {
@@ -425,11 +408,7 @@ export class AntigravityBackend implements AgentBackend {
       const session = host.view.session(sessionId);
       if (!session || session.archivedAt || !session.terminalId || session.terminalId !== runtime.launch.terminalId) return false;
 
-      const [boundRoot, launchRoot] = await Promise.all([
-        realpath(boundary.root).catch(() => boundary.root),
-        realpath(runtime.launch.geminiDir).catch(() => runtime.launch.geminiDir),
-      ]);
-      if (boundRoot !== launchRoot) return false;
+      if (!(await samePath(boundary.root, runtime.launch.geminiDir))) return false;
       if (boundary.id && boundary.id !== session.nativeSessionId) return false;
       if (run.nativeSessionId && run.nativeSessionId !== session.nativeSessionId) return false;
       if (!session.nativeSessionId && typeof boundary.nonce === 'string' && boundary.nonce !== runtime.launch.nonce) return false;

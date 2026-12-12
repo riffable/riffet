@@ -162,4 +162,38 @@ describe('native skill setting persistence', () => {
     await expect(setSkillSetting(context('claude'), user, { name: 'review', content, scope: 'user' }, false, state)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' });
     expect(await json(file)).toEqual({ skillOverrides: { deploy: 'off' }, token: 'new-secret', external: true });
   });
+
+  it('toggles skills cleanly when $HOME, user config root, or project.cwd is a symlink while still rejecting symlinks below them', async () => {
+    const linkHome = path.join(root, 'home-link');
+    const physicalHome = path.join(root, 'physical-home');
+    const physicalUser = path.join(physicalHome, '.claude');
+    const physicalProject = path.join(physicalHome, 'repo');
+    await Promise.all([mkdir(physicalUser, { recursive: true }), mkdir(physicalProject, { recursive: true })]);
+    await symlink(physicalHome, linkHome);
+
+    const linkedUser = path.join(linkHome, '.claude');
+    const linkedProject = path.join(linkHome, 'repo');
+    const directUserLink = path.join(root, 'claude-direct-link');
+    await symlink(physicalUser, directUserLink);
+
+    const ctx: ExtensionContext = {
+      backendId: 'claude',
+      profile: { id: 'test', backendId: 'claude', name: 'Test', config: {} },
+      project: { id: 'project', name: 'Project', cwd: linkedProject, createdAt: '', updatedAt: '' },
+    };
+
+    expect((await setSkillSetting(ctx, linkedUser, { name: 'review', content, scope: 'user' }, false, state)).success).toBe(true);
+    expect((await readSkillSettings(ctx, directUserLink)).enabled('review', content)).toBe(false);
+    expect((await setSkillSetting(ctx, directUserLink, { name: 'review', content, scope: 'project' }, true, state)).success).toBe(true);
+    expect((await readSkillSettings(ctx, linkedUser)).enabled('review', content)).toBe(true);
+    expect(await json(path.join(physicalUser, 'settings.json'))).toEqual({ skillOverrides: { review: 'off' } });
+    expect(await json(path.join(physicalProject, '.claude', 'settings.local.json'))).toEqual({ skillOverrides: { review: 'on' } });
+
+    // Symlinks strictly below the symlinked root remain rejected.
+    const outside = path.join(root, 'outside-secret.json');
+    await put(outside, { skillOverrides: {} });
+    await rm(path.join(physicalUser, 'settings.json'));
+    await symlink(outside, path.join(physicalUser, 'settings.json'));
+    await expect(setSkillSetting(ctx, linkedUser, { name: 'review', content, scope: 'user' }, false, state)).rejects.toMatchObject({ code: 'INVALID_SKILL_SETTINGS' });
+  });
 });

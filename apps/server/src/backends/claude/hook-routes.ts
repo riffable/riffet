@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import type { NativeContext, NativeStatus, NativeTurnTarget, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import type { NativeBackendHost, NativeControlMessage } from '../types.js';
@@ -31,11 +32,6 @@ function editedPath(payload: Record<string, unknown>, fallbackCwd?: string): str
 
 /** A prompt as the CLI echoes it back: without the paste wrapper newer versions add, and trimmed. */
 function shellPrompt(value: string): string { return stripPastedContent(value).replace(/\r\n/g, '\n').trim(); }
-
-function isInside(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
-}
 
 /** One hook as its route sees it: the payload, who posted it, and whether it belongs to the published turn. */
 interface HookCall {
@@ -179,7 +175,7 @@ export class ClaudeHookRoutes {
     const hookSessionId = string(payload.session_id);
     const transcriptPath = string(payload.transcript_path);
     const root = join(configDirOf(this.deps.binding.profile), 'projects');
-    if (hookSessionId === this.deps.nativeSessionId && transcriptPath && basename(transcriptPath) === `${this.deps.nativeSessionId}.jsonl` && isInside(root, transcriptPath)) {
+    if (hookSessionId === this.deps.nativeSessionId && transcriptPath && basename(transcriptPath) === `${this.deps.nativeSessionId}.jsonl` && isWithinCanonicalSync(root, transcriptPath)) {
       // The path is derived from the CLI's working directory. After a worktree switch
       // (EnterWorktree / ExitWorktree) it names the other directory's project folder, where
       // nothing is written: the conversation stays in the file it started in. A path with no file

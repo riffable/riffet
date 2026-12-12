@@ -153,9 +153,42 @@ struct FilesPanel: View {
 
     /// A mentioned path that turned out to be a folder: list it instead of previewing it.
     private func browse(_ folder: String) {
-        let root = project.cwd.hasSuffix("/") ? String(project.cwd.dropLast()) : project.cwd
-        var relative = folder.hasSuffix("/") ? String(folder.dropLast()) : folder
-        if relative == root { relative = "" } else if relative.hasPrefix(root + "/") { relative = String(relative.dropFirst(root.count + 1)) }
+        func stripTrailingSlashes(_ value: String) -> String {
+            var result = value
+            while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
+            return result
+        }
+        func stripRoot(_ target: String, root: String) -> String? {
+            guard !root.isEmpty else { return nil }
+            if target == root { return "" }
+            if root == "/" { return target.hasPrefix("/") ? String(target.dropFirst()) : nil }
+            if target.hasPrefix(root + "/") { return String(target.dropFirst(root.count + 1)) }
+            return nil
+        }
+
+        let rawRoot = stripTrailingSlashes(project.cwd)
+        var roots = [rawRoot]
+        if workbench.local, !rawRoot.isEmpty, FileManager.default.fileExists(atPath: rawRoot) {
+            let resolvedRoot = stripTrailingSlashes(URL(fileURLWithPath: rawRoot).resolvingSymlinksInPath().path)
+            if !resolvedRoot.isEmpty, !roots.contains(resolvedRoot) { roots.append(resolvedRoot) }
+        }
+        roots.sort { $0.count > $1.count }
+
+        let rawFolder = stripTrailingSlashes(folder)
+        var relative = rawFolder
+        var candidates = [rawFolder]
+        if workbench.local, rawFolder.hasPrefix("/"), FileManager.default.fileExists(atPath: rawFolder) {
+            let resolvedFolder = stripTrailingSlashes(URL(fileURLWithPath: rawFolder).resolvingSymlinksInPath().path)
+            if !resolvedFolder.isEmpty, !candidates.contains(resolvedFolder) { candidates.append(resolvedFolder) }
+        }
+        outer: for candidate in candidates {
+            for root in roots {
+                if let stripped = stripRoot(candidate, root: root) {
+                    relative = stripped
+                    break outer
+                }
+            }
+        }
         if relative.hasPrefix("./") { relative = String(relative.dropFirst(2)) }
         searchOpen = false
         preview = nil

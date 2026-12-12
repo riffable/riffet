@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import {
   activeConversationRules,
   CONVERSATION_RULE_INJECT_MAX,
@@ -141,7 +142,11 @@ export class ConversationRulesService {
     const active = activeConversationRules(
       rules,
       { ...session, backendId: backendIdOf(session) },
-      { project, originProject, effectiveModel },
+      {
+        project: { ...project, cwd: canonicalPathSync(project.cwd) },
+        ...(originProject ? { originProject: { ...originProject, cwd: canonicalPathSync(originProject.cwd) } } : {}),
+        effectiveModel,
+      },
     );
     return { session, active };
   }

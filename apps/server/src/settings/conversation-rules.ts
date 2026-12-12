@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import {
   CONVERSATION_RULES_MAX,
   CONVERSATION_RULE_CONTENT_MAX,
@@ -72,11 +73,11 @@ function validateMatch(raw: unknown, index: number): ConversationRuleMatch {
   if (profiles) result.profiles = profiles;
   const directories = strings(match.directories, index, 'directories', 4096);
   if (directories) {
-    result.directories = directories.map((value) => {
+    result.directories = [...new Set(directories.map((value) => {
       const expanded = value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value;
       if (!path.isAbsolute(expanded)) throw invalid(`rule ${index} directory ${value} must be absolute`);
-      return path.resolve(expanded);
-    });
+      return canonicalPathSync(expanded);
+    }))];
   }
   const origins = strings(match.origins, index, 'origins', 32);
   if (origins) {

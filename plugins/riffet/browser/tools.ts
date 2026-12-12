@@ -3,9 +3,9 @@
 
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentToolContext, AgentToolDefinition, AgentToolGroup, AgentToolResult, PluginHost } from '@riffet/plugin-api';
+import { isWithin } from '@riffet/plugin-api/kit';
 import { parseSteps, StepRunner, ACTIONS, MAX_STEPS } from './act.js';
 import { DEFAULT_VIEWPORT, type Browsers, type SessionBrowser, type Tab } from './browsers.js';
 import { withScheme } from './risk.js';
@@ -88,8 +88,7 @@ export function toolGroup(browsers: Browsers, host: PluginHost): AgentToolGroup 
       if (!context.projectPath) throw error('INVALID_ARGUMENT', 'file: URLs need a project directory');
       const root = await realpath(context.projectPath);
       const full = await realpath(fileURLToPath(url)).catch(() => { throw error('INVALID_ARGUMENT', `${raw} does not exist`); });
-      const inside = relative(root, full);
-      if (inside.startsWith('..') || isAbsolute(inside)) throw error('INVALID_ARGUMENT', 'file: URLs must be inside the project directory');
+      if (!isWithin(root, full)) throw error('INVALID_ARGUMENT', 'file: URLs must be inside the project directory');
       return url.href;
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw error('INVALID_ARGUMENT', 'Only http(s), file: inside the project and about:blank can be opened');

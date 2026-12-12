@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { relative, isAbsolute } from 'node:path';
 import { PLUGIN_EGRESS_BUDGET as budget } from '@riffet/contracts';
 import type { PluginHost, ProjectContext, SourceOverrides } from '@riffet/plugin-api';
+import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
 import { AppError } from '../errors.js';
 import { configuredGatewayUrl, matchesConfiguredGateway } from '../backends/shared/configured-gateway.js';
 import { fetchGatewayModels, type GatewayModelsRequest } from '../backends/shared/gateway-models.js';
@@ -139,8 +139,7 @@ export class HostService {
     let real: string;
     try { real = realpathSync(resolved); } catch { throw new AppError('PLUGIN_EXEC_NOT_FOUND', `${command} is not installed on this machine`, 404); }
     for (const root of this.exec.roots) {
-      const path = relative(root, real);
-      if (path === '' || (!path.startsWith('..') && !isAbsolute(path))) throw new AppError('PLUGIN_EXEC_OWN_FILE', `${command} resolves to a file of the package itself`, 403);
+      if (isWithinPath(canonicalPathSync(root), real)) throw new AppError('PLUGIN_EXEC_OWN_FILE', `${command} resolves to a file of the package itself`, 403);
     }
     return resolved;
   }

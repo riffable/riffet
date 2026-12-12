@@ -20,6 +20,7 @@ export * from './gateway.js';
 export * from './hook-server.js';
 export * from './machine.js';
 export * from './model-selection.js';
+export * from './paths.js';
 export * from './process-table.js';
 export * from './query-directory.js';
 // The title policy is the core's; a plugin reads a provider's title through these rules and no more.

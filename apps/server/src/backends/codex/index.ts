@@ -1,4 +1,3 @@
-import { resolve as resolvePath } from 'node:path';
 import { codexGeneratedImageHomes } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { AGENT_CALL_BUDGET } from '../../../../../packages/contracts/src/index.js';
@@ -9,7 +8,7 @@ import type {
 import { hasCompletedLaterRun } from '../input-release.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
 import { str } from './util.js';
-import { listWorkbenchAppServers } from '../shared/app-server-daemons.js';
+import { canonicalAppServerAddress, listWorkbenchAppServers } from '../shared/app-server-daemons.js';
 import { CodexAppServer as CodexAppServerProcess } from '../shared/codex-app-server.js';
 import { codexFlavor, type CodexFlavor } from './flavors.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
@@ -21,7 +20,7 @@ import type {
   NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
   NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, NativePrewarmRequest, NativePrewarmResult,
 } from '../types.js';
-import { WarmPool } from '@riffet/plugin-api/kit';
+import { WarmPool, canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 import { sessionWarmKey, startCodexWarm, startShortLivedServer, warmKey, type CodexWarm } from './launch.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
@@ -56,8 +55,11 @@ import type { TranscriptSource } from '../../journal/ingest.js';
 
 const startNativeAppServer: CodexAppServerFactory = async options => {
   if (!options.remoteAddress || !options.onProcessExit) return CodexAppServerProcess.start(options);
-  const servers = await listWorkbenchAppServers(options.credentialDir ? [options.credentialDir] : []).catch(() => []);
-  const group = servers.find(server => server.address === options.remoteAddress)?.pgid;
+  const [servers, address] = await Promise.all([
+    listWorkbenchAppServers(options.credentialDir ? [options.credentialDir] : []).catch(() => []),
+    canonicalAppServerAddress(options.remoteAddress),
+  ]);
+  const group = servers.find(server => server.address === address)?.pgid;
   return CodexAppServerProcess.start({ ...options, observedProcessGroup: group });
 };
 
@@ -246,16 +248,16 @@ export class CodexBackendAdapter implements NativeBackendDriver {
   }
 
   continuationKey(profile: NativeBackendProfileConfig): string {
-    return resolvePath(this.flavor.stateHome(profile.config));
+    return canonicalPathSync(this.flavor.stateHome(profile.config));
   }
 
   canContinueProfile(from: NativeBackendProfileConfig, to: NativeBackendProfileConfig): boolean {
-    if (this.id === 'traex') return executableOf(from, this.flavor) === executableOf(to, this.flavor);
+    const sameExecutable = samePathSync(executableOf(from, this.flavor), executableOf(to, this.flavor));
+    if (this.id === 'traex') return sameExecutable;
     // Keep the native provider identity as well as the thread. Cross-authentication histories
     // need a separately verified protocol route; merely sharing CODEX_HOME is insufficient.
     const customProvider = (profile: NativeBackendProfileConfig) => this.flavor.args(profile.config).includes('model_provider="riffet"');
-    return customProvider(from) === customProvider(to)
-      && executableOf(from, this.flavor) === executableOf(to, this.flavor);
+    return customProvider(from) === customProvider(to) && sameExecutable;
   }
 
   afterConfigure(host: NativeBackendHost, session: Session): void {

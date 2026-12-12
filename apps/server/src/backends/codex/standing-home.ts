@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import { AppError } from '../../errors.js';
 import { atomicWritePrivateFile } from '../../settings/private-file.js';
@@ -10,7 +11,7 @@ import { traexFlavor } from './flavors.js';
 import { protectedPath, STANDING_PROFILE } from './standing.js';
 
 function traeStandingHomeRoot(launch: StandingLaunch): string {
-  return join(dirname(launch.systemPromptFile), 'traex');
+  return canonicalPathSync(join(dirname(launch.systemPromptFile), 'traex'));
 }
 
 /** Each permission mode keeps the owner's files protected. TRAE reads named profiles again on
@@ -45,7 +46,7 @@ async function readOptional(file: string): Promise<string | undefined> {
 }
 
 function traeConfigHome(profile: NativeBackendProfileConfig): string {
-  return resolve(traexFlavor.env(profile.config).TRAE_HOME || process.env.TRAE_HOME?.trim() || join(homedir(), '.trae'));
+  return canonicalPathSync(traexFlavor.env(profile.config).TRAE_HOME || process.env.TRAE_HOME?.trim() || join(homedir(), '.trae'));
 }
 
 async function readTraeConfig(source: string): Promise<TomlTable> {
@@ -70,8 +71,8 @@ export async function traeStandingProvider(profile: NativeBackendProfileConfig):
  * The TUI and app-server share this root. Only the member's derived configuration is replaced. */
 export async function prepareTraeStandingHome(launch: StandingLaunch, profile: NativeBackendProfileConfig): Promise<{ TRAE_HOME: string; TRAECLI_HOME: string }> {
   const source = traeConfigHome(profile);
-  const state = resolve(traexFlavor.stateHome(profile.config));
-  const id = createHash('sha256').update(JSON.stringify([source, state, profile.id, launch.memoryDir])).digest('hex');
+  const state = canonicalPathSync(traexFlavor.stateHome(profile.config));
+  const id = createHash('sha256').update(JSON.stringify([source, state, profile.id, canonicalPathSync(launch.memoryDir)])).digest('hex');
   const home = join(traeStandingHomeRoot(launch), id);
   const config = await readTraeConfig(source);
   const selected: TomlTable = {

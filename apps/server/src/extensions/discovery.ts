@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionDetail, ExtensionItem, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
 import { codexFlavorOf } from '../backends/codex/flavors.js';
 import { AppError } from '../errors.js';
-import { assertWithin, isWithin } from '../workspace/scope.js';
+import { assertWithin, canonicalPath, isWithin } from '../workspace/scope.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { markdownDescription, markdownSummary } from './discovery-markdown.js';
 import {
@@ -360,7 +360,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
           continue;
         } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       }
-      const canonical = await realpath(file.absolute).catch(() => file.absolute);
+      const canonical = await canonicalPath(file.absolute);
       const visitKey = `${source.scope}:${kind}:${canonical}`;
       if (seenMarkdown.has(visitKey)) continue;
       seenMarkdown.add(visitKey);

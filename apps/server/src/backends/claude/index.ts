@@ -20,7 +20,7 @@ import { materializeNativeInput } from '../attachments.js';
 import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
-import { WarmPool } from '@riffet/plugin-api/kit';
+import { WarmPool, canonicalPathSync } from '@riffet/plugin-api/kit';
 import { warmTerminals } from '../shared/warm-terminals.js';
 import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, type ClaudeWarm } from './warm.js';
 import type { UsageTranscript } from '../../stats/types.js';
@@ -264,7 +264,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   normalizeModel(model: string): string { return normalizeClaudeModel(model); }
 
   /** Profiles sharing a config directory resume each other's conversations: `--resume` reads the same transcript. */
-  continuationKey(profile: NativeBackendProfileConfig): string { return configDirOf(profile); }
+  continuationKey(profile: NativeBackendProfileConfig): string { return canonicalPathSync(configDirOf(profile)); }
 
   private paneProcessProvider(host: NativeBackendHost): ClaudePaneProcessProvider | undefined {
     if (this.paneProcesses) return this.paneProcesses;

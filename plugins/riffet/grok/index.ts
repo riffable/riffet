@@ -1,5 +1,5 @@
 import { PLUGIN_API_VERSION, type DoctorCheck, type Plugin, type PluginHost } from '@riffet/plugin-api';
-import { cliCheck, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
+import { canonicalPath, cliCheck, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import { GrokBackend } from './backend.js';
 import { installHookScript } from './bridge.js';
 
@@ -51,7 +51,7 @@ export const grok: Plugin = {
   },
   detect,
   async activate(host) {
-    const stateDir = await host.stateDir();
+    const stateDir = await canonicalPath(await host.stateDir());
     const backend = new GrokBackend({ stateDir, ...(host.logger ? { logger: host.logger } : {}), hookScript: await installHookScript(stateDir) });
     return {
       agentBackends: [backend],

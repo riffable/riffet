@@ -15,7 +15,7 @@ import { contentPreviewPage } from '../previews/content.js';
 import { escapeHtml } from '../previews/document.js';
 import { renderFilePreview } from '../previews/index.js';
 import { previewKind } from '../previews/formats.js';
-import { isWithin } from '../workspace/scope.js';
+import { canonicalPath, isWithin, samePath } from '../workspace/scope.js';
 import { previewImageData, previewImageMimeType, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES } from '../visualization.js';
 import { optimizeShareImage } from './images.js';
@@ -256,7 +256,10 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
     visualizations.add(reference.path);
     try {
       let local = reference.path;
-      if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
+      if (path.isAbsolute(local)) {
+        const [canonicalCwd, canonicalLocal] = await Promise.all([canonicalPath(project.cwd), canonicalPath(local)]);
+        if (isWithin(canonicalCwd, canonicalLocal)) local = path.relative(canonicalCwd, canonicalLocal);
+      }
       const target = await workspace.worktreeFile(project, local);
       const file = await workspace.rawFile(target.project, target.path, { allowOutside: options.allowOutsideRead === true });
       if (!file.contentType.startsWith('text/html')) throw new Error('Invalid visualization');
@@ -310,15 +313,18 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
             const nativeAttachmentId = path.isAbsolute(local) ? /^([0-9a-f-]{36})\.bin$/i.exec(path.basename(local))?.[1] : undefined;
             if (nativeAttachmentId) {
               const owned = await workspace.readAttachment(nativeAttachmentId).catch(() => undefined);
-              if (owned && path.resolve(owned.attachment.path) === path.resolve(local)) {
+              if (owned && await samePath(owned.attachment.path, local)) {
                 resource = await freeze(owned.data, { name: path.basename(owned.attachment.name), mimeType: owned.attachment.mimeType,
                   ...(owned.attachment.width && owned.attachment.height ? { width: owned.attachment.width, height: owned.attachment.height } : {}) });
               }
             }
             if (!resource) {
-              // macOS's /var -> /private/var alias must not turn a project-local image into
+              // macOS's /var -> /private/var or symlinked $HOME aliases must not turn a project-local image into
               // an outside read. The workspace reader still checks the canonical target.
-              if (path.isAbsolute(local) && isWithin(path.resolve(project.cwd), path.resolve(local))) local = path.relative(project.cwd, local);
+              if (path.isAbsolute(local)) {
+                const [canonicalCwd, canonicalLocal] = await Promise.all([canonicalPath(project.cwd), canonicalPath(local)]);
+                if (isWithin(canonicalCwd, canonicalLocal)) local = path.relative(canonicalCwd, canonicalLocal);
+              }
               const target = await workspace.worktreeFile(project, local);
               const { data, mimeType } = await workspace.readPreviewImage(target.project, target.path, { allowOutside: options.allowOutsideRead === true, ...(options.generatedImageHomes ? { generatedImageHomes: options.generatedImageHomes } : {}) });
               resource = await freeze(data, { name: path.basename(local), mimeType });

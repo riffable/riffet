@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { AgentContext, AgentHost } from '@riffet/plugin-api/experimental/agent';
+import { samePath } from '@riffet/plugin-api/kit';
 import { readJson } from './bridge.js';
 import { AgySurfaceReader } from './composer.js';
 import { agySessionGeminiDir } from './config.js';
@@ -21,7 +22,7 @@ export function attach(hub: Hub, host: AgentHost, context: AgentContext): Promis
 
 /** The persisted launch record, if it still describes this session's live terminal. */
 async function readSavedLaunch(hub: Hub, context: AgentContext): Promise<Launch | undefined> {
-  const saved = await readJson(join(sessionRoot(hub, context.session.id), 'launch.json'));
+  const saved = await readJson(join(sessionRoot(hub, context.session.id), 'launch.json'), hub.stateDir);
   if (
     !saved ||
     saved.terminalId !== context.session.terminalId ||
@@ -33,19 +34,14 @@ async function readSavedLaunch(hub: Hub, context: AgentContext): Promise<Launch 
   }
   const root = await realpath(sessionRoot(hub, context.session.id));
   const expectedGeminiDir = agySessionGeminiDir(dirname(dirname(root)), context.session.id);
-  const [savedGeminiReal, expectedGeminiReal] =
-    typeof saved.geminiDir === 'string' && expectedGeminiDir
-      ? await Promise.all([
-          realpath(saved.geminiDir).catch(() => saved.geminiDir),
-          realpath(expectedGeminiDir).catch(() => expectedGeminiDir),
-        ])
-      : [undefined, undefined];
+  const geminiMatch =
+    typeof saved.geminiDir === 'string' &&
+    Boolean(expectedGeminiDir) &&
+    (await samePath(saved.geminiDir, expectedGeminiDir!));
   if (
     saved.root !== root ||
     // The data root recorded when the session was first prepared, compared after symlink resolution.
-    !savedGeminiReal ||
-    !expectedGeminiReal ||
-    savedGeminiReal !== expectedGeminiReal ||
+    !geminiMatch ||
     saved.bridgeDir !== join(root, 'workspace') ||
     typeof saved.command !== 'string' ||
     typeof saved.nonce !== 'string' ||

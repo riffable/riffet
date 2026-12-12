@@ -157,6 +157,15 @@ describe('chat store', () => {
       tool_use_id: '00000000-0000-4000-8000-000000000000', tool_input: { command: 'ls' } };
     writeChat(path, [begin, { role: 'assistant', content: calls }]);
     expect(resolveSteerToolCall(path, target, hook)).toBe('one');
+    // Symlinked and canonical cwd spellings match the same Shell call.
+    const realWork = join(dir, 'data00-home', 'repo');
+    const linkedHome = join(dir, 'home-link');
+    mkdirSync(realWork, { recursive: true });
+    symlinkSync(join(dir, 'data00-home'), linkedHome);
+    writeChat(path, [begin, { role: 'assistant', content: [
+      { type: 'tool-call', toolName: 'Shell', toolCallId: 'linked-cwd', args: { command: 'ls', working_directory: join(linkedHome, 'repo') } },
+    ] }]);
+    expect(resolveSteerToolCall(path, target, { ...hook, tool_input: { command: 'ls', cwd: realWork } })).toBe('linked-cwd');
     writeChat(path, [begin, { role: 'assistant', content: [
       ...calls, { type: 'tool-call', toolName: 'Shell', toolCallId: 'three', args: { command: 'ls' } },
     ] }]);

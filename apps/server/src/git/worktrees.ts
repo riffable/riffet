@@ -3,7 +3,7 @@ import { lstat, mkdir, realpath, rename, rm, stat, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import type { MergeResult, WorktreeComparison, WorktreeInfo } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
-import { isWithin, projectRoot, type ProjectRef } from '../workspace/scope.js';
+import { canonicalPath, isWithin, projectRoot, type ProjectRef } from '../workspace/scope.js';
 import { branchBase, branchOf, changedFiles, numstat } from './branches.js';
 import { atomicWorktreeImage, checkpointPath, readManifest, setIndexImage } from './checkpoints.js';
 import { runProcess } from './exec.js';
@@ -45,7 +45,8 @@ async function shadowRepo(host: GitHost, project: ProjectRef, create: boolean): 
       if (configured.code !== 0) throw gitError(configured, 'configure shadow repository');
     }
     const excludes = [...SHADOW_EXCLUDES];
-    if (isWithin(root, host.stateDir)) excludes.push(`/${path.relative(root, host.stateDir).split(path.sep).join('/')}/`);
+    const canonicalStateDir = await canonicalPath(host.stateDir);
+    if (isWithin(root, canonicalStateDir)) excludes.push(`/${path.relative(root, canonicalStateDir).split(path.sep).join('/')}/`);
     await mkdir(path.join(pending, 'info'), { recursive: true });
     await writeFile(path.join(pending, 'info', 'exclude'), `${excludes.join('\n')}\n`);
     await rename(pending, gitDir).catch(async (error: NodeJS.ErrnoException) => { if (!(await exists())) throw error; });
@@ -141,7 +142,7 @@ async function listWorktrees(host: GitHost, repo: Repo): Promise<WorktreeInfo[]>
   if (current?.path) records.push(current as WorktreeInfo);
   return Promise.all(records.map(async item => ({
     ...item,
-    current: (await realpath(item.path).catch(() => path.resolve(item.path))) === repo.root,
+    current: (await canonicalPath(item.path)) === repo.root,
   })));
 }
 
@@ -179,8 +180,12 @@ export async function createWorktree(host: GitHost, project: ProjectRef, input: 
     }
     const result = await host.git(repo, args, { timeoutMs: 120_000, maxOutputBytes: 2 * MB });
     if (result.code !== 0) throw gitError(result, 'worktree add');
-    const canonicalTarget = await realpath(target);
-    const created = (await listWorktrees(host, repo)).find(item => path.resolve(item.path) === canonicalTarget || path.resolve(item.path) === path.resolve(target));
+    const canonicalTarget = await canonicalPath(target);
+    const listed = await listWorktrees(host, repo);
+    let created: WorktreeInfo | undefined;
+    for (const item of listed) {
+      if (await canonicalPath(item.path) === canonicalTarget) { created = item; break; }
+    }
     if (!created) throw new AppError('WORKTREE_CREATE_FAILED', 'Git created the worktree but it could not be listed', 500, { path: target });
     return created;
   });
@@ -219,7 +224,7 @@ export async function createWorktreeFromCheckpoint(host: GitHost, project: Proje
   const targetProjectRoot = originSubpath ? path.join(canonicalRoot, originSubpath) : canonicalRoot;
   const targetRepo: Repo = {
     root: canonicalRoot,
-    projectRoot: await realpath(targetProjectRoot).catch(() => targetProjectRoot),
+    projectRoot: await canonicalPath(targetProjectRoot),
     projectId: originRepo.projectId,
   };
   const folder = checkpointPath(host, originRepo, manifest.checkpoint.id);

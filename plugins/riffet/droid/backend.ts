@@ -1,4 +1,3 @@
-import { resolve } from 'node:path';
 import { AGENT_CALL_BUDGET, type ModelInfo, type NativeSlashItem, type NativeStatus } from '@contracts';
 import {
   AGENT_PROTOCOL_VERSION, type AgentAvailability, type AgentBackend, type AgentCapabilities,
@@ -6,7 +5,7 @@ import {
   type AgentModelQuery, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef,
   type AgentSendRequest,
 } from '@riffet/plugin-api/experimental/agent';
-import { AppError, parseNativeModelSelection, queryDirectory, type CliVersionRange } from '@riffet/plugin-api/kit';
+import { AppError, canonicalPathSync, parseNativeModelSelection, queryDirectory, type CliVersionRange } from '@riffet/plugin-api/kit';
 import { streamDroidDiscussion } from './discussion.js';
 import { DroidExternalSessions } from './external.js';
 import { readDroidContext, readDroidShare } from './share-read.js';
@@ -83,7 +82,7 @@ export class DroidBackend implements AgentBackend {
 
   profiles(): AgentProfile[] { return [defaultProfile()]; }
 
-  continuationKey(): string { return resolve(droidSessionsRoot()); }
+  continuationKey(): string { return canonicalPathSync(droidSessionsRoot()); }
 
   capabilities(): AgentCapabilities {
     return {

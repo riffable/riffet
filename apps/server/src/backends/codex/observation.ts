@@ -4,6 +4,7 @@ import { chmod, copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { NativeHookServer } from '../shared/hook-server.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
@@ -124,9 +125,15 @@ export class CodexObservation {
   private async listed(transport: CodexAppServerClient, cwd: string): Promise<Array<{ key: string; currentHash: string; trustStatus: string }>> {
     const answer = asRecord(await transport.request('hooks/list', { cwds: [cwd] }, 10_000));
     const entry = asArray<Record<string, unknown>>(answer?.data)[0];
-    const marker = join(this.scriptDir, 'hook-cli.mjs');
+    const logicalMarker = join(this.scriptDir, 'hook-cli.mjs');
+    const canonicalMarker = canonicalPathSync(logicalMarker);
+    const markers = canonicalMarker === logicalMarker ? [logicalMarker] : [logicalMarker, canonicalMarker];
     return asArray<Record<string, unknown>>(entry?.hooks)
-      .filter(hook => hook.source === 'sessionFlags' && str(hook.command)?.includes(marker))
+      .filter(hook => {
+        if (hook.source !== 'sessionFlags') return false;
+        const command = str(hook.command);
+        return Boolean(command && markers.some(marker => command.includes(marker)));
+      })
       .flatMap(hook => {
         const key = str(hook.key); const currentHash = str(hook.currentHash);
         return key && currentHash ? [{ key, currentHash, trustStatus: String(hook.trustStatus) }] : [];
@@ -156,7 +163,7 @@ export class CodexObservation {
       for (const change of changes) {
         const path = str(change.path);
         if (!path) continue;
-        const editKey = itemId ? `codex:${threadId}\0${itemId}\0${resolve(path)}` : undefined;
+        const editKey = itemId ? `codex:${threadId}\0${itemId}\0${canonicalPathSync(path)}` : undefined;
         if (method === 'item/started') {
           this.observer.beginEdit(path, editKey);
           if (editKey) {

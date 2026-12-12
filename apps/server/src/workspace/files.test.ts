@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceService } from './index.js';
+import { isSecretPath } from './scope.js';
 
 const finder = vi.hoisted(() => ({ execFile: vi.fn() }));
 const testHome = vi.hoisted(() => ({ value: undefined as string | undefined }));
@@ -291,6 +292,65 @@ describe('Agent session artifact reads', () => {
     } finally {
       testHome.value = undefined;
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('blocks nonexistent secret home paths under symlinked $HOME', async () => {
+    const base = await realpath(await mkdtemp(path.join(tmpdir(), 'riffet-symlink-home-secret-')));
+    const physicalHome = path.join(base, 'data00', 'home', 'alice');
+    const logicalHome = path.join(base, 'home', 'alice');
+    const stateDir = path.join(physicalHome, '.local', 'share', 'riffet');
+    await Promise.all([mkdir(stateDir, { recursive: true }), mkdir(path.dirname(logicalHome), { recursive: true })]);
+    await symlink(physicalHome, logicalHome);
+    testHome.value = logicalHome;
+    try {
+      // Neither ~/.ssh nor ~/.npmrc exist on disk yet; both must still be blocked under canonical $HOME.
+      await expect(isSecretPath(path.join(physicalHome, '.ssh', 'authorized_keys'), [stateDir], false)).resolves.toBe(true);
+      await expect(isSecretPath(path.join(logicalHome, '.ssh', 'authorized_keys'), [stateDir], false)).resolves.toBe(true);
+      await expect(isSecretPath(path.join(physicalHome, '.npmrc'), [stateDir], false)).resolves.toBe(true);
+      await expect(isSecretPath(path.join(logicalHome, '.npmrc'), [stateDir], false)).resolves.toBe(true);
+
+      const workspace = new WorkspaceService({ stateDir });
+      await expect(workspace.writes.create(physicalHome, { path: '.ssh/authorized_keys', kind: 'file' })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      await expect(workspace.writes.create(physicalHome, { path: '.npmrc', kind: 'file' })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+    } finally {
+      testHome.value = undefined;
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('reads attachments and preview images across logical and physical stateDir spellings', async () => {
+    const base = await realpath(await mkdtemp(path.join(tmpdir(), 'riffet-attachment-symlink-')));
+    const physicalHome = path.join(base, 'data00', 'home', 'alice');
+    const logicalHome = path.join(base, 'home', 'alice');
+    const project = path.join(physicalHome, 'project');
+    const physicalState = path.join(physicalHome, '.local', 'share', 'riffet');
+    const logicalState = path.join(logicalHome, '.local', 'share', 'riffet');
+    await Promise.all([
+      mkdir(project, { recursive: true }),
+      mkdir(physicalState, { recursive: true }),
+      mkdir(path.dirname(logicalHome), { recursive: true }),
+    ]);
+    await symlink(physicalHome, logicalHome);
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    try {
+      const logicalWorkspace = new WorkspaceService({ stateDir: logicalState });
+      const physicalWorkspace = new WorkspaceService({ stateDir: physicalState });
+
+      // Uploaded under logical stateDir -> readable from physical stateDir and via both path spellings.
+      const uploaded = await logicalWorkspace.upload(project, { name: 'dot.png', mimeType: 'image/png', dataBase64: pngBase64 });
+      expect(uploaded.path).toBe(path.join(logicalState, 'attachments', `${uploaded.id}.bin`));
+
+      await expect(physicalWorkspace.readAttachmentMetadata(uploaded.id)).resolves.toMatchObject({ id: uploaded.id, name: 'dot.png' });
+      const read = await physicalWorkspace.readAttachment(uploaded.id);
+      expect(read.data.toString('base64')).toBe(pngBase64);
+
+      const physicalBin = path.join(physicalState, 'attachments', `${uploaded.id}.bin`);
+      await expect(physicalWorkspace.readPreviewImage(project, uploaded.path)).resolves.toMatchObject({ mimeType: 'image/png' });
+      await expect(physicalWorkspace.readPreviewImage(project, physicalBin)).resolves.toMatchObject({ mimeType: 'image/png' });
+      await expect(logicalWorkspace.readPreviewImage(project, physicalBin)).resolves.toMatchObject({ mimeType: 'image/png' });
+    } finally {
+      await rm(base, { recursive: true, force: true });
     }
   });
 });

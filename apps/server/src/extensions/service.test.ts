@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Project } from '../../../../packages/contracts/src/index.js';
@@ -67,7 +67,7 @@ async function put(root: string, relative: string, content: string): Promise<str
 
 describe('ExtensionService static discovery and documents', () => {
   beforeEach(async () => { tempRoot = await makeRoot(); });
-  afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+  afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
   it('scans only the selected backend layout and keeps runtime state unknown', async () => {
     const user = path.join(tempRoot, 'claude-user');
@@ -534,5 +534,71 @@ describe('ExtensionService static discovery and documents', () => {
       expect.objectContaining({ name: 'AGENTS.override.md', scope: 'project', description: 'AGENTS.override.md · 优先覆盖 AGENTS.md · Local Override · Prefer local rules.' }),
       expect.objectContaining({ name: 'AGENTS.md', scope: 'project', enabled: false, description: 'AGENTS.md · 已被 AGENTS.override.md 覆盖 · Repo Guide · Follow workspace conventions.' }),
     ]));
+  });
+
+  it('discovers shared skills, displays ~ paths, and matches runtime/state paths under symlinked $HOME', async () => {
+    const base = await realpath(tempRoot);
+    const physicalHome = path.join(base, 'data00', 'home', 'alice');
+    const logicalHome = path.join(base, 'home', 'alice');
+    await Promise.all([mkdir(physicalHome, { recursive: true }), mkdir(path.dirname(logicalHome), { recursive: true })]);
+    await symlink(physicalHome, logicalHome);
+    vi.spyOn(os, 'homedir').mockReturnValue(logicalHome);
+
+    await put(physicalHome, '.agents/skills/shared-review/SKILL.md', '---\nname: shared-review\ndescription: Shared skill\n---\nReview.\n');
+    await put(physicalHome, '.codex/skills/codex-only/SKILL.md', '---\nname: codex-only\n---\nCodex.\n');
+    await put(physicalHome, '.claude/skills/claude-only/SKILL.md', '---\nname: claude-only\n---\nClaude.\n');
+    await put(physicalHome, '.pi/agent/skills/pi-only/SKILL.md', '---\nname: pi-only\n---\nPi.\n');
+    await mkdir(path.join(physicalHome, '.cursor'), { recursive: true });
+
+    const service = new ExtensionService(path.join(base, 'state'));
+
+    // Codex discovers both ~/.codex/skills and ~/.agents/skills (codex-shared-skills) without 403 drops.
+    const codexCtx: ExtensionContext = {
+      backendId: 'codex',
+      profile: { id: 'default', backendId: 'codex', name: 'Codex', config: { configDir: path.join(logicalHome, '.codex') } },
+    };
+    const codexInv = await service.list(codexCtx);
+    const codexShared = codexInv.items.find(item => item.kind === 'skill' && item.name === 'shared-review');
+    expect(codexShared).toBeDefined();
+    expect(codexShared?.sourcePath).toBe('~/.agents/skills/shared-review/SKILL.md');
+    expect(codexInv.items.find(item => item.name === 'codex-only')?.sourcePath).toBe('~/.codex/skills/codex-only/SKILL.md');
+    expect(codexInv.diagnostics).toEqual([]);
+    const sharedDoc = await service.readDocument(codexCtx, codexShared!.documentId!);
+    expect(sharedDoc.content).toContain('Shared skill');
+
+    // applySkillStates and normalizeRuntimeReport match logical symlinked paths against canonical descriptors.
+    const logicalSharedPath = path.join(logicalHome, '.agents/skills/shared-review/SKILL.md');
+    const enriched = await service.applySkillStates(codexCtx, codexInv.items, [{ path: logicalSharedPath, enabled: false }]);
+    expect(enriched.find(item => item.name === 'shared-review')?.enabled).toBe(false);
+    const normalized = await service.normalizeRuntimeReport(codexCtx, {
+      checkedAt: new Date().toISOString(),
+      diagnostics: [],
+      entries: [{ kind: 'skill', name: 'shared-review', state: 'loaded', sessionId: 's1', sourcePath: logicalSharedPath }],
+    });
+    expect(normalized.entries[0]?.sourcePath).toBe('~/.agents/skills/shared-review/SKILL.md');
+
+    // Cursor (declared-shared-skills) and pi (pi-shared-skills) also discover shared skills under symlinked $HOME.
+    const cursorCtx: ExtensionContext = {
+      backendId: 'cursor',
+      profile: { id: 'default', backendId: 'cursor', name: 'Cursor', config: { configDir: path.join(logicalHome, '.cursor') } },
+      layout: CURSOR_EXTENSION_LAYOUT,
+    };
+    const cursorInv = await service.list(cursorCtx);
+    expect(cursorInv.items.find(item => item.name === 'shared-review')?.sourcePath).toBe('~/.agents/skills/shared-review/SKILL.md');
+
+    const piCtx: ExtensionContext = {
+      backendId: 'pi',
+      profile: { id: 'default', backendId: 'pi', name: 'pi', config: { configDir: path.join(logicalHome, '.pi', 'agent') } },
+    };
+    const piInv = await service.list(piCtx);
+    expect(piInv.items.find(item => item.name === 'shared-review')?.sourcePath).toBe('~/.agents/skills/shared-review/SKILL.md');
+
+    // Claude displays ~/.claude rather than "profile" when $HOME is symlinked.
+    const claudeCtx: ExtensionContext = {
+      backendId: 'claude',
+      profile: { id: 'default', backendId: 'claude', name: 'Claude', config: { configDir: path.join(logicalHome, '.claude') } },
+    };
+    const claudeInv = await service.list(claudeCtx);
+    expect(claudeInv.items.find(item => item.name === 'claude-only')?.sourcePath).toBe('~/.claude/skills/claude-only/SKILL.md');
   });
 });

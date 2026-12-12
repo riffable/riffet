@@ -2,10 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseColor, parseSelection, relativeLuminance, type TerminalAppearance } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { AppError, isVerifiedCliVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
+import {
+  AppError,
+  canonicalPath,
+  canonicalPathSync,
+  ensureSafeDirectoryBelow,
+  isVerifiedCliVersion,
+  isWithinPath,
+  resolveCliExecutable,
+  runProcess,
+  samePath,
+} from '@riffet/plugin-api/kit';
 import { AGY_TESTED_VERSION, agyRecord } from './protocol.js';
 
 export interface AgyProfile {
@@ -66,7 +76,7 @@ function absolute(value: string, field: string): string {
 export function parseAgyProfile(config: Record<string, unknown>): AgyProfile {
   const command = text(config.executable ?? config.cliPath, 'executable') ?? 'agy';
   if (command.startsWith('shell:')) invalid('Antigravity requires a directly executable CLI');
-  const sourceDir = absolute(text(config.sourceDir, 'sourceDir') ?? join(homedir(), '.gemini'), 'sourceDir');
+  const sourceDir = canonicalPathSync(absolute(text(config.sourceDir, 'sourceDir') ?? join(homedir(), '.gemini'), 'sourceDir'));
   const endpoint = text(config.apiEndpoint, 'apiEndpoint');
   let apiEndpoint: string | undefined;
   if (endpoint) {
@@ -180,10 +190,6 @@ export function agyColorSchemeForAppearance(saved: unknown, appearance?: Termina
         : undefined;
   return wanted && wanted !== raw ? wanted : undefined;
 }
-function contained(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
-}
 async function stat(path: string) {
   try {
     return await lstat(path);
@@ -192,15 +198,30 @@ async function stat(path: string) {
     throw error;
   }
 }
-async function privateDirectory(path: string): Promise<void> {
-  const parent = dirname(path);
-  // The host state root may pass through platform aliases such as /var -> /private/var.
-  // Existing ancestors are resolved by the caller; only newly owned directories are chmod'ed.
-  if (parent !== path && !(await stat(parent))) await privateDirectory(parent);
-  const current = await stat(path);
-  if (current?.isSymbolicLink() || (current && !current.isDirectory())) throw new Error('Antigravity private state path is unsafe');
-  if (!current) await mkdir(path, { mode: 0o700 });
-  await chmod(path, 0o700);
+async function privateDirectory(path: string, trustedRoot: string): Promise<string> {
+  const realRoot = await canonicalPath(trustedRoot);
+  const resolvedTarget = resolve(path);
+  let rel: string;
+  if (isWithinPath(realRoot, resolvedTarget)) {
+    rel = relative(realRoot, resolvedTarget);
+  } else if (isWithinPath(resolve(trustedRoot), resolvedTarget)) {
+    rel = relative(resolve(trustedRoot), resolvedTarget);
+  } else {
+    throw new Error('Antigravity private state path is unsafe');
+  }
+  const segments = rel ? rel.split(sep).filter(Boolean) : [];
+  const dir = await ensureSafeDirectoryBelow(realRoot, segments, {
+    create: true,
+    createRoot: true,
+    mode: 0o700,
+    onUnsafe: () => new Error('Antigravity private state path is unsafe'),
+  });
+  let current = realRoot;
+  for (const segment of segments) {
+    current = join(current, segment);
+    await chmod(current, 0o700);
+  }
+  return dir;
 }
 async function fileBytes(path: string): Promise<Buffer> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -230,10 +251,11 @@ async function json(path: string): Promise<Record<string, unknown> | undefined> 
   }
   throw new Error('Antigravity configuration JSON must be an object');
 }
-async function write(path: string, value: unknown): Promise<void> {
-  await privateDirectory(dirname(path));
-  if ((await stat(path))?.isSymbolicLink()) throw new Error('Antigravity private configuration path is unsafe');
-  const temporary = `${path}.${randomUUID()}.tmp`;
+async function write(path: string, value: unknown, trustedRoot: string): Promise<void> {
+  const safeDir = await privateDirectory(dirname(path), trustedRoot);
+  const target = join(safeDir, basename(path));
+  if ((await stat(target))?.isSymbolicLink()) throw new Error('Antigravity private configuration path is unsafe');
+  const temporary = `${target}.${randomUUID()}.tmp`;
   try {
     const handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
     try {
@@ -241,7 +263,7 @@ async function write(path: string, value: unknown): Promise<void> {
     } finally {
       await handle.close();
     }
-    await rename(temporary, path);
+    await rename(temporary, target);
   } finally {
     await rm(temporary, { force: true });
   }
@@ -254,7 +276,7 @@ async function write(path: string, value: unknown): Promise<void> {
  */
 export async function rememberPermission(geminiDir: string, grant: string): Promise<void> {
   const link = join(geminiDir, 'antigravity-cli', 'settings.json');
-  const path = await realpath(link).catch(() => link);
+  const path = await canonicalPath(link);
   const info = await stat(path);
   let saved: Record<string, unknown> = {};
   if (info) {
@@ -320,8 +342,8 @@ async function ensureOnboarding(
   cwd: string,
   canInherit?: () => boolean,
 ): Promise<void> {
-  const sourceDir = await realpath(profile.sourceDir).catch(() => profile.sourceDir);
-  const targetDir = await realpath(geminiDir).catch(() => geminiDir);
+  const sourceDir = await canonicalPath(profile.sourceDir);
+  const targetDir = await canonicalPath(geminiDir);
   const file = join('antigravity-cli', 'cache', 'onboarding.json');
   for (const dir of [join(targetDir, 'antigravity-cli'), join(targetDir, 'antigravity-cli', 'cache')]) {
     const state = await stat(dir);
@@ -355,7 +377,7 @@ async function ensureOnboarding(
   const current = await json(target);
   if (current && (!knownOnboarding(current) || ONBOARDING_FIELDS.some(key => current[key]))) return;
   if (canInherit && !canInherit()) return;
-  await write(target, desired);
+  await write(target, desired, targetDir);
 }
 /** The reader's own custom models stay; the launch's model is added under its id unless they already define it. */
 function withCustomModel(value: unknown, id: string): Record<string, unknown> {
@@ -477,7 +499,7 @@ async function pruneOldLaunches(launchesDir: string, keepLaunchId: string): Prom
 
 const trustedList = (value: unknown) => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []);
 async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySession> {
-  const state = absolute(input.stateDir, 'stateDir');
+  const state = await canonicalPath(absolute(input.stateDir, 'stateDir'));
   if (!SESSION_ID.test(input.sessionId)) throw new Error('Invalid Antigravity session identity');
   const project = await realpath(absolute(input.projectCwd, 'projectCwd'));
   if (!(await lstat(project)).isDirectory()) throw new Error('Antigravity project is not a directory');
@@ -485,24 +507,39 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   const permission = agyToolPermission(input.approval);
   agySelection(input.model);
   // Resolve the trusted host-provided state root; session-owned descendants must never be links.
-  await privateDirectory(state);
+  await mkdir(state, { recursive: true, mode: 0o700 });
+  await chmod(state, 0o700);
   const stateRoot = await realpath(state);
+  const stateInfo = await lstat(stateRoot);
+  if (stateInfo.isSymbolicLink() || !stateInfo.isDirectory()) throw new Error('Antigravity private state path is unsafe');
   const launchId = randomUUID();
   const base = agySessionPaths(stateRoot, input.sessionId, launchId);
   const { root } = base;
-  if (contained(project, root)) throw new Error('Antigravity private state must be outside the project workspace');
-  await privateDirectory(dirname(root));
-  await privateDirectory(root);
+  if (isWithinPath(project, root)) throw new Error('Antigravity private state must be outside the project workspace');
+  await privateDirectory(dirname(root), stateRoot);
+  await privateDirectory(root, stateRoot);
   const marker = join(root, 'initialized.json');
   const initialized = await json(marker);
   const sourceDir = input.profile.sourceDir;
   const targetGeminiDir = input.geminiDirOverride
-    ? await realpath(absolute(input.geminiDirOverride, 'geminiDirOverride')).catch(() => absolute(input.geminiDirOverride!, 'geminiDirOverride'))
+    ? await canonicalPath(absolute(input.geminiDirOverride, 'geminiDirOverride'))
     : sourceDir;
-  if (initialized && (initialized.projectCwd !== project || initialized.sourceDir !== sourceDir))
+  if (
+    initialized &&
+    (
+      typeof initialized.projectCwd !== 'string' ||
+      typeof initialized.sourceDir !== 'string' ||
+      !(await samePath(initialized.projectCwd, project)) ||
+      !(await samePath(initialized.sourceDir, sourceDir))
+    )
+  )
     throw new Error('Antigravity session state belongs to another launch profile or workspace');
   const legacy = initialized?.version === 1;
-  if (initialized && !legacy && (initialized.version !== 2 || initialized.geminiDir !== targetGeminiDir))
+  if (
+    initialized &&
+    !legacy &&
+    (initialized.version !== 2 || typeof initialized.geminiDir !== 'string' || !(await samePath(initialized.geminiDir, targetGeminiDir)))
+  )
     throw new Error('Antigravity session state is unsupported');
   const paths = legacy ? base : { ...base, geminiDir: targetGeminiDir };
   const { geminiDir, bridgeDir, settingsPath, logPath } = paths;
@@ -512,7 +549,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   } else if (!initialized) {
     if (await stat(join(root, 'native'))) throw new Error('Antigravity private state initialization is incomplete');
     // History goes where the CLI keeps it (or the standing member's isolated root when overridden).
-    await write(marker, { version: 2, projectCwd: project, sourceDir, geminiDir: targetGeminiDir });
+    await write(marker, { version: 2, projectCwd: project, sourceDir, geminiDir: targetGeminiDir }, stateRoot);
   }
   if (!legacy && input.geminiDirOverride && input.canInheritMemberOnboarding
     && dirname(geminiDir) === join(stateRoot, 'standing')) {
@@ -521,10 +558,10 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   } else if (!legacy && !input.geminiDirOverride && input.profile.hasApiKey) {
     await ensureOnboarding(input.profile, geminiDir, project).catch(() => undefined);
   }
-  await privateDirectory(bridgeDir);
+  await privateDirectory(bridgeDir, stateRoot);
   const launchesDir = join(root, 'launches');
-  await privateDirectory(launchesDir);
-  await privateDirectory(dirname(settingsPath));
+  await privateDirectory(launchesDir, stateRoot);
+  await privateDirectory(dirname(settingsPath), stateRoot);
   const nativeSettingsPath = join(geminiDir, 'antigravity-cli', 'settings.json');
   // Layout 1 starts from the whole private copy; layout 2 overlays only what Riffet decides on the user's own
   // settings (or the standing member's own settings when isolated), which agy keeps reading.
@@ -566,7 +603,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
   // Claude Code). It goes into this launch's settings only; a legacy private root also keeps it in its own file.
   const trusted = trustedList(settings.trustedWorkspaces);
   const trustedWorkspaces = [...new Set([...trusted, resolve(input.projectCwd), project])];
-  if (legacy && !trusted.includes(project)) await write(nativeSettingsPath, { ...saved, trustedWorkspaces });
+  if (legacy && !trusted.includes(project)) await write(nativeSettingsPath, { ...saved, trustedWorkspaces }, root);
   // Model selection is a native --model argument; labels saved by /model remain untouched. A custom model goes into
   // this launch's own settings, never a native file, so it lasts exactly as long as the selection.
   Object.assign(
@@ -580,7 +617,7 @@ async function prepare(input: PrepareAgySessionInput): Promise<PreparedAgySessio
     // agy requires both the approval policy and the terminal sandbox setting to let sandboxed commands proceed.
     permission === 'proceed-in-sandbox' ? { enableTerminalSandbox: true } : {},
   );
-  await write(settingsPath, settings);
+  await write(settingsPath, settings, stateRoot);
   await pruneOldLaunches(launchesDir, launchId);
   return { root, geminiDir, bridgeDir, settingsPath, logPath };
 }
@@ -588,8 +625,8 @@ export async function prepareAgySession(input: PrepareAgySessionInput): Promise<
   // Standing conversations share one native cache. Finish seeding it before another topic
   // can start agy against that directory.
   const key = input.geminiDirOverride
-    ? await realpath(input.geminiDirOverride).catch(() => resolve(input.geminiDirOverride!))
-    : join(resolve(input.stateDir), 'sessions', input.sessionId);
+    ? await canonicalPath(input.geminiDirOverride)
+    : join(await canonicalPath(input.stateDir), 'sessions', input.sessionId);
   const existing = preparing.get(key);
   const result = existing ? existing.catch(() => undefined).then(() => prepare(input)) : prepare(input);
   preparing.set(key, result);

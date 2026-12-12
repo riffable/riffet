@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { mkdir, lstat, readdir, readlink, rename, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseSelection } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { AppError, resolveCliExecutable } from '@riffet/plugin-api/kit';
+import { AppError, canonicalPathSync, resolveCliExecutable } from '@riffet/plugin-api/kit';
 import { tomlTable } from './toml.js';
 
 export const GROK_TESTED_VERSION = '2.0.15';
@@ -272,10 +271,5 @@ export async function prepareGrokHome(stateDir: string, profileId: string, input
 
 /** Where conversations of this provider live: the shared sessions directory, resolved. */
 export function grokContinuationKey(): string {
-  const { sessions } = sharedGrokData();
-  try {
-    return realpathSync(sessions);
-  } catch {
-    return sessions;
-  }
+  return canonicalPathSync(sharedGrokData().sessions);
 }

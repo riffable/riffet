@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -14,7 +14,7 @@ import type {
   AgentProfile,
   AgentSessionView,
 } from '@riffet/plugin-api/experimental/agent';
-import { AppError, isDescendantOf, listProcesses, tokenizeArgs, type ProcessEntry } from '@riffet/plugin-api/kit';
+import { AppError, canonicalPathSync, isDescendantOf, listProcesses, samePathSync, tokenizeArgs, type ProcessEntry } from '@riffet/plugin-api/kit';
 import { agyLaunchConfig, agyProfileEnvironment, parseAgyProfile } from './config.js';
 import { AGY_ID } from './protocol.js';
 
@@ -285,7 +285,7 @@ async function collectOwnPanePids(host: AgentHost): Promise<Set<number>> {
 }
 
 function defaultAgySourceDir(): string {
-  return resolve(join(homedir(), '.gemini'));
+  return canonicalPathSync(join(homedir(), '.gemini'));
 }
 
 function conversationDbPath(sourceDir: string, conversationId: string): string {
@@ -386,7 +386,7 @@ export class AntigravityExternalSessions {
       : typeof profile.config.cliPath === 'string' && profile.config.cliPath.trim()
         ? profile.config.cliPath.trim()
         : 'agy';
-    const nonDefaultDir = resolve(parsed.sourceDir) !== defaultAgySourceDir();
+    const nonDefaultDir = !samePathSync(parsed.sourceDir, defaultAgySourceDir());
     return {
       argv: [
         command,
@@ -407,7 +407,7 @@ export class AntigravityExternalSessions {
       throw new AppError('AGY_SESSION_NOT_FOUND', 'The saved Antigravity session could not be found in this profile', 404);
     }
     const { env, secretEnv } = agyProfileEnvironment(parsed);
-    const nonDefaultDir = resolve(parsed.sourceDir) !== defaultAgySourceDir();
+    const nonDefaultDir = !samePathSync(parsed.sourceDir, defaultAgySourceDir());
     return {
       spec: {
         command: parsed.executable,

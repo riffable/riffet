@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, opendir, realpath, rename, rm, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, open, opendir, rename, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { canonicalPath } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { transcriptLines } from '../shared/transcript-file.js';
 import { INTERRUPTED_MARKER, isTranscriptOnly, promptIdOf, record, rowText, type ClaudeRow } from './rows.js';
@@ -15,8 +16,16 @@ export async function findClaudeTranscript(configDir: string, nativeSessionId: s
     return stat(path).then(info => info.isFile() ? path : undefined, () => undefined);
   };
   // Imported conversations can live under another cwd.
-  const local = cwd && await fileIn(claudeProjectSlug(cwd));
-  if (local) return local;
+  if (cwd) {
+    const canonicalSlug = claudeProjectSlug(await canonicalPath(cwd));
+    const local = await fileIn(canonicalSlug);
+    if (local) return local;
+    const rawSlug = claudeProjectSlug(cwd);
+    if (rawSlug !== canonicalSlug) {
+      const rawLocal = await fileIn(rawSlug);
+      if (rawLocal) return rawLocal;
+    }
+  }
   const directories = await opendir(projectRoot).catch(() => undefined);
   if (!directories) return undefined;
   for await (const entry of directories) {
@@ -74,8 +83,8 @@ export async function forkClaudeTranscript(
 ): Promise<{ nativeSessionId: string; path: string; bytes: number } | undefined> {
   const sourcePath = await findClaudeTranscript(configDir, sourceNativeSessionId, undefined, options.signal);
   if (!sourcePath) return undefined;
-  const canonicalSource = await realpath(sourceCwd).catch(() => resolve(sourceCwd));
-  const canonicalTarget = await realpath(targetCwd).catch(() => resolve(targetCwd));
+  const canonicalSource = await canonicalPath(sourceCwd);
+  const canonicalTarget = await canonicalPath(targetCwd);
   const targetDir = canonicalSource === canonicalTarget ? dirname(sourcePath) : join(configDir, 'projects', claudeProjectSlug(canonicalTarget));
   const newSessionId = randomUUID();
   const destPath = join(targetDir, `${newSessionId}.jsonl`);
