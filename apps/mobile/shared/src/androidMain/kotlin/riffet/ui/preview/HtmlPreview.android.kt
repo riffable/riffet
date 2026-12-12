@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.viewinterop.AndroidView
 import riffet.ui.design.RiffetMaterialPlatformView
 import java.io.ByteArrayInputStream
+import java.io.SequenceInputStream
 import riffet.ui.composer.newClientId
 
 internal actual val htmlPreviewSupported: Boolean = true
@@ -91,32 +93,42 @@ internal fun SettledPreview(placeholder: Modifier, unavailable: @Composable () -
 private val previewHosts = setOf("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "esm.sh", "fonts.bunny.net", "fonts.googleapis.com", "fonts.gstatic.com", "unpkg.com")
 
 /**
- * Pass a short, view-local URL to Chromium. The WebView request thread encodes the large
- * renderer document. Only this exact main-frame navigation can read it. The untrusted body
+ * Pass a short, view-local URL to Chromium. Each request gets its own stream over the
+ * immutable document bytes. Only this exact main-frame navigation can read it. The untrusted body
  * remains inside the existing sandboxed srcdoc, with its own opaque origin and CSP.
  */
-private class GeneratedPreview(private val document: String) {
+private class GeneratedPreview(private val document: PreviewDocument.Generated) {
     val url = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/preview/${newClientId()}.html"
+
+    var committed by mutableStateOf(false)
+
+    // UI thread only. A new drag may begin while Chromium loads the page. Observe scrolling
+    // only until the first draw, then leave the diagram painted for subsequent gestures.
+    private var drawn = false
+
+    fun canDraw(settled: State<Boolean>): Boolean {
+        if (!drawn && committed && settled.value) drawn = true
+        return drawn
+    }
 
     fun response(): WebResourceResponse = WebResourceResponse(
         "text/html", "utf-8", 200, "OK",
         mapOf("Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer"),
-        ByteArrayInputStream(document.encodeToByteArray()),
+        document.renderer?.let { SequenceInputStream(document.prefix.inputStream(), it.bytes.inputStream()) }
+            ?: document.prefix.inputStream(),
     )
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, modifier: Modifier, onError: (String) -> Unit, generated: Boolean) {
+internal actual fun PlatformHtmlPreview(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit) {
     val reportError by rememberUpdatedState(onError)
-    val page = remember(generated, document) { if (generated) GeneratedPreview(document) else null }
+    val page = remember(document) { (document as? PreviewDocument.Generated)?.let(::GeneratedPreview) }
     val currentPage by rememberUpdatedState(page)
-    // WebView's first blank draw can synchronously initialise the graphics driver. Lay it
-    // out at its final size immediately, but only draw the matching committed document.
-    var committed by remember { mutableStateOf<String?>(null) }
+    val settled = LocalListSettled.current
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = if (page == null) modifier else modifier.drawWithContent {
-            if (committed == page.url) drawContent()
+            if (page.canDraw(settled)) drawContent()
         },
         factory = { context ->
             WebView(context).apply {
@@ -132,7 +144,7 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                 webViewClient = object : WebViewClient() {
                     override fun onPageCommitVisible(view: WebView, url: String) {
-                        if (url == currentPage?.url) committed = url
+                        currentPage?.takeIf { it.url == url }?.committed = true
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -150,18 +162,21 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) reportError(error.description.toString())
+                        if (request.isForMainFrame && (currentPage == null || request.url.toString() == currentPage?.url)) {
+                            reportError(error.description.toString())
+                        }
                     }
                 }
             }
         },
         update = { view ->
-            val key = page?.url ?: document
-            if (view.tag != key) {
-                view.tag = key
-                view.settings.javaScriptEnabled = interactive
-                if (page != null) view.loadUrl(page.url)
-                else view.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
+            if (view.tag !== document) {
+                view.tag = document
+                view.settings.javaScriptEnabled = document.interactive
+                when (document) {
+                    is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
+                    is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
+                }
             }
         },
         onRelease = { view ->

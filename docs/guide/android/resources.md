@@ -2,7 +2,7 @@
 
 [返回 Android 架构](../android-architecture.md) · 调研基线 `e9828f8f` · 2026-12-12
 
-**实施结果**　应用 `CLIENT_WORK_BUDGET` 和已有流预算。终端输入、日志、文件缓存及下载受限，快照暂存和消费者共享流额度。图片按装载隔离，只复用内存缓存，进程重启后部分图片需联网重取。下载拒绝用当前入口重试归属未知的旧记录。 下文保留重构前的证据和后续验收条件。
+**实施结果**　应用 `CLIENT_WORK_BUDGET` 和已有流预算。终端输入、日志、文件缓存及下载受限，快照暂存和消费者共享流额度。图片按装载隔离，只复用内存缓存，进程重启后部分图片需联网重取。下载拒绝用当前入口重试归属未知的旧记录。预览脚本按装载实例共享转义后的字节。下文保留重构前的证据和后续验收条件。
 
 **先限制能排队的工作量，再决定并行度。** 暂缓上一轮设想的全局五级优先队列。终端按键、最新尺寸、可重建的索引、不可丢的提交各有不同的处理方式。让已有所有者决定满载时怎么办，只有竞争同一种稀缺资源的任务才共用额度。
 
@@ -44,7 +44,9 @@
 
 [MetricsReporter](../../../apps/mobile/androidApp/src/main/kotlin/riffet/android/MetricsReporter.kt) 读取总 PSS、Java 堆和 [CacheRegistry](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/platform/CacheRegistry.kt)。已登记图片、渲染页、文件缓存和 Markdown 解析结果。文件和解析树按字符串长度及节点数估算。缓存总和无法代替 PSS。
 
-[RendererShells](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/ServerContentPreview.kt) 在互斥区内联网、转义，清理时 tryLock 失败便返回。改为锁内检查缓存并登记共享请求，锁外加载，提交前核对清理版本。清理先让旧任务失效再释放内存。单项超过预算时只供当前显示。文本额度与[渲染设计](rendering.md)共用。登记表不捕获旧 Activity 或旧 store。
+[RendererShells](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/ServerContentPreview.kt) 在锁内检查缓存并登记共享请求，锁外联网、转义和编码。键由装载实例的 `LocalImageScope` 和渲染路径组成。切回同一地址会得到新身份，缺少身份时跳过缓存。缓存只保存渲染脚本与固定结束标记，每条消息的正文和主题留在自己的前缀里。WebView 每次请求新建独立的读取流。
+
+最后一位读者离开时，在同一把锁下移除请求并取消任务。后台编码结束回到锁内，核对任务仍活动以及缓存清理版本。清理后旧读者可读到已请求的结果，旧结果不能再填入缓存。缓存按 UTF-8 数组实际长度计费，使用手机文本预算的一半，与[转录解析](rendering.md)分摊总额。超限的单页只供当前读者使用，已打开的预览持有的字节随视图释放。登记表不捕获旧 Activity 或旧 store。
 
 ## 5. 分批验证
 

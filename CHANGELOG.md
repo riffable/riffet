@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Android reuses the diagram renderer when switching between source and preview in a conversation. If you start scrolling while a diagram loads, it waits until scrolling stops before drawing for the first time.
 - Android keeps space for diagrams while they load, so nearby messages stay in place.
 - Long code blocks open faster on Android. Syntax colors appear as you scroll, and the full code is available to copy immediately.
 - On Android, scrolling to a diagram in a long conversation pauses less when the diagram first appears.
