@@ -1,11 +1,15 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cursorChatsKey, cursorNativeSteerEnabled, shareCursorChats } from './profiles.js';
+import { CursorProjectConfigs } from './project-configs.js';
 
 const roots: string[] = [];
-afterEach(() => { while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.unstubAllEnvs();
+  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+});
 
 function dirs() {
   const root = mkdtempSync(join(tmpdir(), 'riffet-cursor-chats-'));
@@ -65,5 +69,39 @@ describe('shareCursorChats', () => {
     expect(readFileSync(join(gateway, 'chats', 'w1', 'same', 'store.db'), 'utf8')).toBe('gateway');
     expect(readFileSync(join(login, 'chats', 'w1', 'same', 'store.db'), 'utf8')).toBe('login');
     expect(cursorChatsKey(gateway)).not.toBe(cursorChatsKey(login));
+  });
+
+  it('produces identical cursorChatsKey across symlinked home spellings even before chats/ exists', () => {
+    const root = mkdtempSync(join(tmpdir(), 'riffet-cursor-chats-link-'));
+    roots.push(root);
+    const realHome = join(root, 'data00-home');
+    const linkedHome = join(root, 'home-link');
+    mkdirSync(join(realHome, '.cursor'), { recursive: true });
+    symlinkSync(realHome, linkedHome);
+
+    expect(cursorChatsKey(join(linkedHome, '.cursor'))).toBe(cursorChatsKey(join(realHome, '.cursor')));
+  });
+
+  it('abbreviates user config paths consistently when userRoot is canonical and HOME is symlinked', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'riffet-cursor-configs-link-'));
+    roots.push(root);
+    const realHome = join(root, 'data00-home');
+    const linkedHome = join(root, 'home-link');
+    const projectDir = join(root, 'repo');
+    const stateDir = join(root, 'state');
+    mkdirSync(join(realHome, '.cursor'), { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(realHome, '.cursor', 'mcp.json'), '{"mcpServers":{}}\n');
+    symlinkSync(realHome, linkedHome);
+    vi.stubEnv('HOME', linkedHome);
+
+    const fromCanonical = new CursorProjectConfigs(stateDir, join(realHome, '.cursor'));
+    const fromLogical = new CursorProjectConfigs(stateDir, join(linkedHome, '.cursor'));
+    const canonicalUserMcp = (await fromCanonical.list({ cwd: projectDir })).find(item => item.scope === 'user' && item.kind === 'mcp');
+    const logicalUserMcp = (await fromLogical.list({ cwd: projectDir })).find(item => item.scope === 'user' && item.kind === 'mcp');
+    expect(canonicalUserMcp?.path).toBe('~/.cursor/mcp.json');
+    expect(logicalUserMcp?.path).toBe('~/.cursor/mcp.json');
+    expect(canonicalUserMcp?.id).toBe(logicalUserMcp?.id);
   });
 });

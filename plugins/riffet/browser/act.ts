@@ -2,10 +2,11 @@
 // at the same time; a step that would send, submit, delete or order waits for the user's answer.
 
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from 'playwright-core';
 import type { AgentToolContext, PluginHost } from '@riffet/plugin-api';
+import { isWithin } from '@riffet/plugin-api/kit';
 import type { Browsers, SessionBrowser } from './browsers.js';
 import type { BrowserRiskCategory } from './protocol.js';
 import { hostMatches, isLocalHost, ofClick, ofEnter, sitePatterns, type TargetInfo } from './risk.js';
@@ -93,8 +94,7 @@ async function projectFile(path: string, projectPath: string | undefined, error:
   if (!projectPath) throw error('BROWSER_FAILED', 'This conversation has no project directory to upload from', 400);
   const root = await realpath(projectPath);
   const full = await realpath(isAbsolute(path) ? path : resolve(root, path)).catch(() => { throw error('INVALID_ARGUMENT', `${path} does not exist`); });
-  const inside = relative(root, full);
-  if (!inside || inside.startsWith('..') || isAbsolute(inside)) throw error('INVALID_ARGUMENT', `${path} is outside the project directory`);
+  if (full === root || !isWithin(root, full)) throw error('INVALID_ARGUMENT', `${path} is outside the project directory`);
   return full;
 }
 

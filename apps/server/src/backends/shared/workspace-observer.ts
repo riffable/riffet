@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { OUTPUT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
 import { exec, ExecError } from '../../exec.js';
@@ -184,7 +185,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 /** Whether `text` names `name` as a whole path: not as part of a longer word, nor, with `asDir`, of a longer path. */
 function names(text: string, name: string, asDir = false): boolean {
-  if (!name || name === '.' || name.startsWith('..')) return false;
+  if (!name || name === '.' || name === '..' || name.startsWith('../') || name.startsWith('..\\')) return false;
   return new RegExp(`(?:^|[^\\w.\\-${asDir ? '/' : ''}])${escapeRegExp(name)}(?![\\w.\\-/])`).test(text);
 }
 
@@ -402,7 +403,7 @@ export class WorkspaceObserver {
 
   /** An edit tool changed `path` (as the tool names it): a command's window open meanwhile leaves the file to the tool. */
   noteEdit(path: string): void {
-    const normalized = resolve(path);
+    const normalized = canonicalPathSync(path);
     this.edits.delete(normalized);
     this.edits.set(normalized, Date.now());
     while (this.edits.size > MAX_EDITS) this.edits.delete(this.edits.keys().next().value!);
@@ -410,7 +411,7 @@ export class WorkspaceObserver {
 
   /** Marks an edit tool as in progress for `path`, suppressing attribution to concurrent shell windows until `endEdit`. */
   beginEdit(path: string, key?: string): void {
-    const normalized = resolve(path);
+    const normalized = canonicalPathSync(path);
     const editKey = key ?? `anon:${++this.activeEditSeq}`;
     this.activeEdits.delete(editKey);
     this.activeEdits.set(editKey, { path: normalized, startedAt: Date.now() });
@@ -419,7 +420,7 @@ export class WorkspaceObserver {
 
   /** Marks an in-progress edit tool as finished and records its completion timestamp. */
   endEdit(path: string, key?: string): void {
-    const normalized = resolve(path);
+    const normalized = canonicalPathSync(path);
     if (key) {
       this.activeEdits.delete(key);
     } else {
@@ -438,7 +439,7 @@ export class WorkspaceObserver {
   private isEdited(candidatePaths: readonly string[], since: number): boolean {
     const now = Date.now();
     const stale = now - EDIT_STALE_MS;
-    const normalized = new Set(candidatePaths.map(path => resolve(path)));
+    const normalized = new Set(candidatePaths.map(path => canonicalPathSync(path)));
     for (const path of normalized) {
       if ((this.edits.get(path) ?? 0) >= since - EDIT_CLOCK_SKEW_MS) return true;
     }

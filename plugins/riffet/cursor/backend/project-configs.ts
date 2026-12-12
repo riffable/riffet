@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ConfigFile } from '@contracts';
 import {
-  AppError, MAX_CONFIG_DOCUMENT_BYTES, assertWithin, atomicWriteConfigDocument, hashConfigContent as hash, isWithin, projectDirectory as projectRoot,
+  AppError, MAX_CONFIG_DOCUMENT_BYTES, abbreviateHomePath, assertWithin, atomicWriteConfigDocument, canonicalPathSync,
+  hashConfigContent as hash, isWithinCanonicalSync, projectDirectory as projectRoot,
   readConfigDocumentBytes as readConfigBytes, redactConfigDocument as redactConfig, resolveScopedPath, restoreConfigDocumentSecrets as mergeRedactedContent,
 } from '@riffet/plugin-api/kit';
 
@@ -29,8 +30,13 @@ export class CursorProjectConfigs {
 
   private makeDescriptor(scope: ConfigFile['scope'], kind: ConfigFile['kind'], root: string, relativePath: string, writable: boolean): ConfigDescriptor {
     const absolutePath = path.resolve(root, relativePath);
-    const relativeToHome = path.relative(path.resolve(os.homedir()), absolutePath);
-    const userPath = isWithin(path.resolve(os.homedir()), absolutePath) ? `~/${relativeToHome.split(path.sep).join('/')}` : absolutePath;
+    const home = os.homedir();
+    const abbreviated = abbreviateHomePath(absolutePath, home);
+    const userPath = abbreviated === '~' || abbreviated.startsWith(`~${path.sep}`) || abbreviated.startsWith('~/')
+      ? abbreviated.split(path.sep).join('/')
+      : isWithinCanonicalSync(home, absolutePath)
+        ? abbreviateHomePath(canonicalPathSync(absolutePath), home).split(path.sep).join('/')
+        : absolutePath;
     const visiblePath = scope === 'project' ? relativePath.split(path.sep).join('/') : userPath;
     return {
       id: configId(scope, kind, visiblePath),

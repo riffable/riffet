@@ -39,6 +39,7 @@
     "check:design": "node scripts/check-design-rules.mjs",
     "check:a11y": "node scripts/check-a11y.mjs",
     "check:perf": "node scripts/check-perf-rules.mjs",
+    "check:paths": "node scripts/check-path-rules.mjs",
     "check:servers": "node scripts/check-servers.mjs",
     "trace:android": "node scripts/android-frame-trace.mjs",
     "perf:android": "node scripts/android-perf.mjs",

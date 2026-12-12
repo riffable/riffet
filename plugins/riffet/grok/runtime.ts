@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import type { NativeStatus } from '@contracts';
 import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
+import { samePathSync } from '@riffet/plugin-api/kit';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
 import { grokComposerEmpty, GrokSurfaceReader, idleScreen, normalizeGrokDraft, type GrokScreen, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
@@ -92,8 +93,8 @@ async function readLaunch(hub: Hub, sessionId: string): Promise<Launch | undefin
   try {
     const value = JSON.parse(await readFile(join(sessionRoot(hub, sessionId), 'launch.json'), 'utf8')) as Partial<Launch>;
     const ok = typeof value.terminalId === 'string' && typeof value.nonce === 'string' && /^[a-f0-9]{48}$/.test(value.nonce)
-      && typeof value.nativeSessionId === 'string' && typeof value.dropDir === 'string' && typeof value.home === 'string'
-      && value.dropDir === join(sessionRoot(hub, sessionId), 'hooks');
+      && typeof value.nativeSessionId === 'string' && typeof value.dropDir === 'string' && Boolean(value.dropDir) && typeof value.home === 'string'
+      && samePathSync(value.dropDir, join(sessionRoot(hub, sessionId), 'hooks'));
     return ok ? (value as Launch) : undefined;
   } catch {
     return undefined;

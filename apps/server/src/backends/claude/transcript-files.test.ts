@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -50,5 +50,32 @@ describe('Claude transcript files', () => {
     expect(byPersistedIds).toBeDefined();
     const copiedByPersisted = readFileSync(byPersistedIds!.path, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
     expect(copiedByPersisted.map(item => item.uuid)).toEqual(['u1', 'a1', 'r1', 'a2']);
+  });
+
+  it('hits the canonical cwd slug fast-path before scanning when cwd crosses a symlinked home', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-slug-'));
+    dirs.push(dir);
+    const configDir = join(dir, 'claude-config');
+    const physicalHome = join(dir, 'data00', 'home', 'alice');
+    const logicalHome = join(dir, 'home', 'alice');
+    const physicalRepo = join(physicalHome, 'repo');
+    mkdirSync(physicalRepo, { recursive: true });
+    mkdirSync(join(dir, 'home'), { recursive: true });
+    symlinkSync(physicalHome, logicalHome);
+
+    const realRepo = realpathSync(physicalRepo);
+    const canonicalSlug = realRepo.replace(/[^A-Za-z0-9-]/g, '-');
+    const sessionId = '33333333-3333-4333-8333-333333333333';
+
+    // Put a competing decoy in an alphabetically earlier directory; canonical slug fast-path must win.
+    const decoyDir = join(configDir, 'projects', '000-decoy');
+    const canonicalDir = join(configDir, 'projects', canonicalSlug);
+    mkdirSync(decoyDir, { recursive: true });
+    mkdirSync(canonicalDir, { recursive: true });
+    writeFileSync(join(decoyDir, `${sessionId}.jsonl`), '{}\n');
+    const canonicalFile = join(canonicalDir, `${sessionId}.jsonl`);
+    writeFileSync(canonicalFile, '{}\n');
+
+    await expect(findClaudeTranscript(configDir, sessionId, join(logicalHome, 'repo'))).resolves.toBe(canonicalFile);
   });
 });

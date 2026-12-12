@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readlink, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readlink, realpath, rm, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GROK_HOOK_EVENTS, GROK_KEY_ENV, grokConfigToml, modelKeys, parseGrokProfile, prepareGrokHome, grokBaseUrl } from './config.js';
+import { GROK_HOOK_EVENTS, GROK_KEY_ENV, grokConfigToml, grokContinuationKey, modelKeys, parseGrokProfile, prepareGrokHome, grokBaseUrl } from './config.js';
 import { tomlString } from './toml.js';
 import { grokDraftOwnedPrefix, grokPasteMatches, inspectGrokSurface, readGrokScreen, idleScreen } from './screen.js';
 import { surfaceFrameFromString } from '@riffet/plugin-api/kit';
@@ -71,6 +71,17 @@ describe('grok config.toml', () => {
     await mkdir(other, { recursive: true });
     await writeFile(join(other, 'x'), '1');
     expect((await prepareGrokHome(join(root, 'state'), 'p2', { profile: profile(), models: ['m1'], hook })).unshared).toEqual(['sessions']);
+  });
+
+  it('canonicalizes grokContinuationKey across symlinked HOME even before sessions dir exists', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'grok-key-link-'));
+    dirs.push(root);
+    const realHome = join(root, 'data00-home');
+    const linkedHome = join(root, 'home-link');
+    await mkdir(realHome, { recursive: true });
+    await symlink(realHome, linkedHome);
+    vi.stubEnv('HOME', linkedHome);
+    expect(grokContinuationKey()).toBe(join(await realpath(realHome), '.grok', 'agent-host', 'sessions'));
   });
 });
 

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { realpath } from 'node:fs/promises';
+import { canonicalPath } from '@riffet/plugin-api/kit';
 import type { NativeInteraction, NativeRunConfig, NativeStatus, NativeTurnTarget, Project, Run } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
@@ -458,7 +458,7 @@ export class CodexDispatch {
       const tier = fastServiceTier(this.ctx.flavor, selection.model, nativeModelFast(selection));
       const permission = permissionOf(config.approval, this.ctx.flavor.id);
       const sandbox = this.ctx.settings.sandboxPolicy(permission.sandbox);
-      const cwd = await realpath(this.ctx.project.cwd).catch(() => this.ctx.project.cwd);
+      const cwd = await canonicalPath(this.ctx.project.cwd);
       const profileId = permission.id === 'on-request' ? ':workspace' : permission.id === 'read-only' ? ':read-only' : ':danger-full-access';
       const matches = (value: Record<string, unknown>): boolean => {
         const profile = asRecord(value.activePermissionProfile);

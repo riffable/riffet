@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -110,9 +110,21 @@ describe('session outputs & snapshot ledger', () => {
     expect(diff?.externalEdits).toBe(true);
   });
 
-  it('normalizes path aliases and flags outside-project paths', () => {
+  it('normalizes path aliases and flags outside-project paths', async () => {
     expect(normalizeOutputPath('/private/tmp/repo/./src//a.ts', '/tmp/repo')).toEqual({ path: 'src/a.ts', outsideProject: false });
     expect(normalizeOutputPath('/var/other/out.txt', '/tmp/repo')).toEqual({ path: '/var/other/out.txt', outsideProject: true });
+
+    const base = await realpath(dir);
+    const physicalHome = join(base, 'data00', 'home', 'alice');
+    const logicalHome = join(base, 'home', 'alice');
+    const physicalRepo = join(physicalHome, 'repo');
+    await Promise.all([mkdir(physicalRepo, { recursive: true }), mkdir(join(base, 'home'), { recursive: true })]);
+    await symlink(physicalHome, logicalHome);
+    // Deleted or uncreated files referenced via symlinked $HOME must stay inside the canonical root.
+    expect(normalizeOutputPath(join(logicalHome, 'repo', 'src', 'deleted.ts'), physicalRepo)).toEqual({
+      path: 'src/deleted.ts',
+      outsideProject: false,
+    });
   });
 
   it('aggregates pre-truncation diffs across nested subagents and excludes unsettled edits in TimelineService', async () => {

@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { NativeRuntimeNotice, NativeStatus } from '@contracts';
@@ -7,7 +6,7 @@ import { readJson } from './bridge.js';
 import { sha, type AgySurfaceReader } from './composer.js';
 import type { PreparedAgySession } from './config.js';
 import { agyRecord, type AgyRecord, type AgySnapshot } from './protocol.js';
-import type { DeferredSteerInputs } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, type DeferredSteerInputs } from '@riffet/plugin-api/kit';
 import type { AgySteerHookServer } from './steer-hooks.js';
 import type { AgyModel } from './models.js';
 import type { AgyRpc } from './rpc.js';
@@ -196,7 +195,7 @@ export function changed(hub: Hub, runtime: Runtime): void {
 }
 
 export async function nativeStatus(runtime: Runtime): Promise<AgyRecord | undefined> {
-  const record = await readJson(join(runtime.launch.root, 'bridge', 'status.json'));
+  const record = await readJson(join(runtime.launch.root, 'bridge', 'status.json'), runtime.launch.root);
   if (record?.nonce !== runtime.launch.nonce || !(record.at >= runtime.launch.startedAt) || !agyRecord(record.payload)) return undefined;
   runtime.statusAt = record.at;
   return record.payload;
@@ -224,15 +223,15 @@ function launchAddedDirs(args: readonly unknown[]): string[] {
  * attached to this launch via `--add-dir` (which agy may report as `cwd` when sorting workspace paths).
  */
 export async function matchesLaunchWorkspace(runtime: Runtime, payload: AgyRecord | undefined): Promise<boolean> {
-  if (!Array.isArray(payload?.workspacePaths) || typeof payload.cwd !== 'string') return false;
-  const cwd = runtime.context.project.cwd;
-  const project = [cwd, await realpath(cwd).catch(() => cwd)];
-  if (!project.some(path => payload.workspacePaths.includes(path))) return false;
+  if (!Array.isArray(payload?.workspacePaths) || typeof payload.cwd !== 'string' || !payload.cwd) return false;
+  const project = canonicalPathSync(runtime.context.project.cwd);
+  const workspacePaths = payload.workspacePaths
+    .filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    .map(entry => canonicalPathSync(entry));
+  if (!workspacePaths.includes(project)) return false;
   const added = Array.isArray(runtime.launch.args) ? launchAddedDirs(runtime.launch.args) : [];
-  const unique = [...new Set([runtime.launch.bridgeDir, ...project, ...added])];
-  if (unique.includes(payload.cwd)) return true;
-  const resolved = await Promise.all(unique.map(dir => realpath(dir).catch(() => dir)));
-  return resolved.includes(payload.cwd);
+  const allowed = new Set([runtime.launch.bridgeDir, runtime.context.project.cwd, ...added].map(dir => canonicalPathSync(dir)));
+  return allowed.has(canonicalPathSync(payload.cwd));
 }
 
 /**

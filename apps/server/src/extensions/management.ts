@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { samePathSync } from '@riffet/plugin-api/kit';
 import type { ExtensionAction, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { runProcess, type ProcessResult } from '../git/exec.js';
@@ -29,7 +30,7 @@ export function extensionCommand(context: ExtensionContext, args: string[]): { c
   if (context.layout?.command) return context.layout.command(config, args);
   const env = { ...process.env };
   const configDir = string(config.configDir);
-  if (context.backendId === 'droid' && configDir && path.resolve(configDir.replace(/^~(?=\/|$)/, homedir())) !== path.join(homedir(), '.factory')) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
+  if (context.backendId === 'droid' && configDir && !samePathSync(configDir.replace(/^~(?=\/|$)/, homedir()), path.join(homedir(), '.factory'))) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
   if (context.backendId === 'claude' && configDir) env.CLAUDE_CONFIG_DIR = configDir;
   if (context.backendId === 'pi' && configDir) env.PI_CODING_AGENT_DIR = path.resolve(configDir.replace(/^~(?=\/|$)/, homedir()));
   const flavor = codexFlavorOf(context.backendId);

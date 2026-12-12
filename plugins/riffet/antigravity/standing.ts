@@ -6,7 +6,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -15,7 +14,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { NativeSlashItem } from '@contracts';
 import type { AgentProjectView, AgentSessionView, AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
-import { scanSkillRoots } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, isWithinPath, samePathSync, scanSkillRoots } from '@riffet/plugin-api/kit';
 
 /*
  * Standing team members on Antigravity (docs/ASSISTANT.md §4, docs/TEAM.md §3.3, docs/ANTIGRAVITY.md §25.5).
@@ -120,7 +119,8 @@ export function memberHomeDir(launch: Pick<AgentStandingLaunch, 'memoryDir'> | u
 
 /** Stable directory-safe key isolating each standing member's `--gemini_dir` under `<stateDir>/standing/`. */
 export function standingMemberKey(launch: Pick<AgentStandingLaunch, 'memoryDir'>): string {
-  const dir = memberHomeDir(launch, '');
+  const raw = memberHomeDir(launch, '');
+  const dir = raw ? canonicalPathSync(raw) : '';
   const base = basename(dir).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+|-+$/g, '');
   const hash = createHash('sha256').update(dir).digest('hex').slice(0, 8);
   return base ? `${base.slice(0, 40)}-${hash}` : hash;
@@ -131,36 +131,10 @@ export function agyStandingDir(stateDir: string, launch: Pick<AgentStandingLaunc
   return join(resolve(stateDir), 'standing', standingMemberKey(launch));
 }
 
-function real(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
-/** Resolves symlinks on [path] itself when it exists, or on the nearest existing ancestor when creating nested children. */
-function canonicalPath(path: string): string {
-  const abs = resolve(path);
-  const tail: string[] = [];
-  let cursor = abs;
-  for (;;) {
-    try {
-      const resolved = realpathSync(cursor);
-      return tail.length ? join(resolved, ...tail.reverse()) : resolved;
-    } catch {
-      const parent = dirname(cursor);
-      if (parent === cursor) return abs;
-      tail.push(basename(cursor));
-      cursor = parent;
-    }
-  }
-}
-
 function normalizedTargetPath(path: string): string {
   const folder = path.endsWith(`${sep}**`) ? path.slice(0, -3) : undefined;
-  if (folder) return `${canonicalPath(folder)}${sep}**`;
-  return canonicalPath(path);
+  if (folder) return `${canonicalPathSync(folder)}${sep}**`;
+  return canonicalPathSync(path);
 }
 
 function writeAtomicSync(file: string, content: string, mode = 0o600): void {
@@ -218,12 +192,12 @@ function expandEnvValue(value: unknown, pluginRoot?: string): unknown {
 /** Builds the member instruction document written to `<standingDir>/config/rules/riffet-member.md`. */
 export function buildStandingInstructions(cwd: string, launch: AgentStandingLaunch, maxChars = STANDING_INSTRUCTIONS_MAX_CHARS): string {
   const memberDir = memberHomeDir(launch, cwd);
-  const sameDir = real(memberDir) === real(cwd);
-  const cwdAgentsReal = real(join(cwd, 'AGENTS.md'));
+  const sameDir = samePathSync(memberDir, cwd);
+  const cwdAgentsReal = canonicalPathSync(join(cwd, 'AGENTS.md'));
 
   const orderedFiles: Array<{ label: string; path: string; text: string }> = [];
   for (const file of launch.instructionFiles) {
-    if (sameDir && real(file) === cwdAgentsReal) continue;
+    if (sameDir && canonicalPathSync(file) === cwdAgentsReal) continue;
     let text: string;
     try {
       text = readFileSync(file, 'utf8').trim();
@@ -231,8 +205,10 @@ export function buildStandingInstructions(cwd: string, launch: AgentStandingLaun
       continue;
     }
     if (!text) continue;
-    const rel = relative(memberDir, file).split(sep).join('/');
-    const heading = rel && !rel.startsWith('..') ? rel : basename(file);
+    const memberReal = canonicalPathSync(memberDir);
+    const fileReal = canonicalPathSync(file);
+    const rel = relative(memberReal, fileReal).split(sep).join('/');
+    const heading = rel && isWithinPath(memberReal, fileReal) ? rel : basename(file);
     const clipped = text.length > INSTRUCTION_FILE_CHARS ? `${text.slice(0, INSTRUCTION_FILE_CHARS)}\n[…]` : text;
     orderedFiles.push({ label: heading, path: file, text: clipped });
   }
@@ -440,9 +416,9 @@ export function prepareStandingGeminiDir(options: {
   ]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const standingDir = real(rawStandingDir);
+  const standingDir = canonicalPathSync(rawStandingDir);
   const memberDir = memberHomeDir(options.launch, options.cwd);
-  const realCwd = real(options.cwd);
+  const realCwd = canonicalPathSync(options.cwd);
 
   const instructions = buildStandingInstructions(options.cwd, options.launch);
   const rulesFile = join(standingDir, 'config', 'rules', 'riffet-member.md');
@@ -467,16 +443,16 @@ export function prepareStandingGeminiDir(options: {
   const seenDirs = new Set<string>([realCwd]);
   const maybeAdd = (dir: string) => {
     if (!dir || !existsSync(dir)) return;
-    const canonical = real(dir);
+    const canonical = canonicalPathSync(dir);
     if (seenDirs.has(canonical)) return;
     seenDirs.add(canonical);
     extraDirs.push(dir);
   };
-  if (real(memberDir) !== realCwd) maybeAdd(memberDir);
+  if (canonicalPathSync(memberDir) !== realCwd) maybeAdd(memberDir);
   for (const pluginDir of options.launch.pluginDirs) maybeAdd(pluginDir);
 
   const guard: StandingGuardPolicy = {
-    memberDir: real(memberDir),
+    memberDir: canonicalPathSync(memberDir),
     cwd: realCwd,
     protectedFiles: [...options.launch.protectedFiles],
     isBackgroundRun: Boolean(options.isBackgroundRun ?? options.launch.allow),

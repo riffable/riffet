@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentCapabilities, AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
+import { samePathSync } from '@riffet/plugin-api/kit';
 
 export const COMMANDS = ['model', 'mode', 'mcp', 'skills', 'plugins', 'hooks', 'clear', 'resume', 'rewind', 'help'];
 
@@ -62,6 +63,6 @@ export function extensionLayout(sourceDir: string): AgentExtensionLayout {
     },
     ruleFiles: { user: ['AGENTS.md', 'GEMINI.md'], project: ['AGENTS.md', 'GEMINI.md'] },
     create: { user: [], project: [] },
-    ...(sourceDir === join(homedir(), '.gemini') ? { sharedRoot: { directories: { skill: ['.agents/skills'], command: [] }, create: [] } } : {}),
+    ...(samePathSync(sourceDir, join(homedir(), '.gemini')) ? { sharedRoot: { directories: { skill: ['.agents/skills'], command: [] }, create: [] } } : {}),
   };
 }

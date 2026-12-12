@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AGENT_CALL_BUDGET } from '@contracts';
 import type { AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
-import { parseVersion, runProcess, versionAtLeast } from '@riffet/plugin-api/kit';
+import { canonicalPath, isWithinPath, parseVersion, runProcess, samePathSync, versionAtLeast } from '@riffet/plugin-api/kit';
 import { prepareBridge, readJson, writeJson } from './bridge.js';
 import { sha } from './composer.js';
 import { agyAppearanceTone, agyLaunchConfig, agyProfileEnvironment, agySelection, agySessionGeminiDir, agySessionLayout, parseAgyProfile, prepareAgySession, type AgyProfile, type PreparedAgySession } from './config.js';
@@ -32,8 +32,9 @@ export function open(hub: Hub, host: AgentHost, context: AgentContext): Promise<
 async function writeMcpConfig(host: AgentHost, sessionId: string, paths: PreparedAgySession): Promise<void> {
   const mcp = await host.riffetMcp(sessionId);
   const mcpPath = mcpConfigPath(paths);
+  const trustedRoot = isWithinPath(resolve(paths.root), resolve(mcpPath)) ? paths.root : paths.bridgeDir;
   await mkdir(dirname(mcpPath), { recursive: true, mode: 0o700 });
-  const mcpConfig = (await readJson(mcpPath)) ?? {};
+  const mcpConfig = (await readJson(mcpPath, trustedRoot)) ?? {};
   const servers = agyRecord(mcpConfig.mcpServers) ? mcpConfig.mcpServers : {};
   const mcpName = mcpServerName(sessionId);
   if (mcp) {
@@ -44,7 +45,7 @@ async function writeMcpConfig(host: AgentHost, sessionId: string, paths: Prepare
       timeoutSeconds: RIFFET_MCP_TIMEOUT_SECONDS,
     };
   } else delete servers[mcpName];
-  await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers });
+  await writeJson(mcpPath, { ...mcpConfig, mcpServers: servers }, trustedRoot);
 }
 
 /**
@@ -52,7 +53,7 @@ async function writeMcpConfig(host: AgentHost, sessionId: string, paths: Prepare
  * another live process was still running, which then ended as cancelled with a rewritten history.
  */
 async function assertSharedRootSafe(hub: Hub, host: AgentHost, context: AgentContext, profile: AgyProfile, geminiDir: string): Promise<void> {
-  const root = await realpath(geminiDir).catch(() => geminiDir);
+  const root = await canonicalPath(geminiDir);
   let shared = false;
   for (const session of host.view.sessions()) {
     if (session.id === context.session.id || !session.terminalId || host.view.terminal(session.terminalId)?.state === 'exited') continue;
@@ -62,7 +63,7 @@ async function assertSharedRootSafe(hub: Hub, host: AgentHost, context: AgentCon
     } catch {
       continue;
     }
-    if (other && (await realpath(other).catch(() => other)) === root) {
+    if (other && (await canonicalPath(other)) === root) {
       shared = true;
       break;
     }
@@ -86,8 +87,10 @@ function canInheritMemberOnboarding(hub: Hub, host: AgentHost, context: AgentCon
       !memberId || (session.agentMemberId ?? host.view.project(session.projectId)?.agentMemberId) !== memberId
     )) return false;
     const layout = agySessionLayout(hub.stateDir, session.id);
-    if (layout?.geminiDir !== memberRoot) return false;
-    return (session.backendProfileId ?? 'default') !== context.profile.id || layout.sourceDir !== sourceDir
+    if (!layout || !samePathSync(layout.geminiDir, memberRoot)) return false;
+    return (session.backendProfileId ?? 'default') !== context.profile.id
+      || !layout.sourceDir
+      || !samePathSync(layout.sourceDir, sourceDir)
       || Boolean(session.terminalId && host.view.terminal(session.terminalId)?.state !== 'exited');
   });
 }
@@ -202,7 +205,7 @@ async function openOnce(hub: Hub, host: AgentHost, context: AgentContext): Promi
         epoch: terminal.epoch,
         startedAt: Date.now() - 1000,
       };
-      await writeJson(join(paths.root, 'launch.json'), launch);
+      await writeJson(join(paths.root, 'launch.json'), launch, paths.root);
       assertCurrent(hub, context.session.id, epoch);
       await host.updateSession(context.session.id, { terminalId: terminal.id });
     } catch (error) {

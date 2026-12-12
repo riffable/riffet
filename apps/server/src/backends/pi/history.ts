@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { canonicalPathSync, isWithinCanonicalSync, samePathSync } from '@riffet/plugin-api/kit';
 import { AppError } from '../../errors.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/index.js';
 import { captureTranscriptFile, transcriptChunks, transcriptLines, type TranscriptFileStamp, type TranscriptLine } from '../shared/transcript-file.js';
@@ -103,21 +104,6 @@ function projectDirectory(cwd: string): string {
   return safe;
 }
 
-function samePath(left: string, right: string): boolean {
-  return resolve(left) === resolve(right);
-}
-
-async function canonical(path: string): Promise<string> {
-  try { return await realpath(path); } catch { return resolve(path); }
-}
-
-/** A candidate is only read from under the roots the profile names. */
-async function inside(root: string, path: string): Promise<boolean> {
-  const base = await canonical(root);
-  const real = await canonical(path);
-  return real === base || real.startsWith(`${base}${sep}`);
-}
-
 async function exists(path: string): Promise<boolean> {
   try { return (await stat(path)).isFile(); } catch { return false; }
 }
@@ -163,7 +149,7 @@ async function verify(path: string, nativeSessionId: string, cwd: string): Promi
   const header = await readHeader(path);
   if (!header || header.id !== nativeSessionId) return false;
   // Old sessions may carry no cwd; a header that names one must name this project.
-  return !header.cwd || samePath(header.cwd, cwd) || (await canonical(header.cwd)) === (await canonical(cwd));
+  return !header.cwd || samePathSync(header.cwd, cwd);
 }
 
 const located = new Map<string, string>();
@@ -190,10 +176,11 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
   addRoot(join(agentDir, 'sessions'));
 
   // A profile root is part of the cache key: the same conversation under another root is another file.
-  const cacheKey = JSON.stringify([roots, resolve(cwd), nativeSessionId]);
+  const canonicalCwd = canonicalPathSync(cwd);
+  const cacheKey = JSON.stringify([roots, canonicalCwd, nativeSessionId]);
   const remembered = located.get(cacheKey);
   if (remembered && await exists(remembered) && await verify(remembered, nativeSessionId, cwd)
-    && (await Promise.all(roots.map(root => inside(root, remembered)))).some(Boolean)) {
+    && roots.some(root => isWithinCanonicalSync(root, remembered))) {
     signal?.throwIfAborted();
     return remembered;
   }
@@ -211,18 +198,23 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
     try {
       for (const name of await readdir(root)) if (matches(name)) add(join(root, name));
     } catch { /* unreadable session directory */ }
-    const preferred = join(root, projectDirectory(cwd));
-    if (await directoryExists(preferred)) {
-      try {
-        for (const name of await readdir(preferred)) if (matches(name)) add(join(preferred, name));
-      } catch { /* a vanished project directory */ }
+    const preferredDirs = [...new Set([
+      join(root, projectDirectory(canonicalCwd)),
+      join(root, projectDirectory(cwd)),
+    ])];
+    for (const preferred of preferredDirs) {
+      if (await directoryExists(preferred)) {
+        try {
+          for (const name of await readdir(preferred)) if (matches(name)) add(join(preferred, name));
+        } catch { /* a vanished project directory */ }
+      }
     }
     try {
       for (const entry of await readdir(root, { withFileTypes: true })) {
         signal?.throwIfAborted();
         if (!entry.isDirectory()) continue;
         const directory = join(root, entry.name);
-        if (directory === preferred) continue;
+        if (preferredDirs.includes(directory)) continue;
         try {
           for (const name of await readdir(directory)) if (matches(name)) add(join(directory, name));
         } catch { /* unreadable project directory */ }
@@ -235,7 +227,7 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
     if (!await exists(candidate)) continue;
     if (!await verify(candidate, nativeSessionId, cwd)) continue;
     // A symlink inside the sessions root may still point elsewhere; only the real file is read.
-    if (!(await Promise.all(roots.map(root => inside(root, candidate)))).some(Boolean)) continue;
+    if (!roots.some(root => isWithinCanonicalSync(root, candidate))) continue;
     signal?.throwIfAborted();
     located.set(cacheKey, candidate);
     return candidate;
@@ -532,7 +524,7 @@ export function parsePiEntries(records: Iterable<unknown>, path: string, nativeS
 async function piSessionDirectory(cwd: string, sessionDir?: string): Promise<string> {
   const agentDir = resolve(expandHome(sessionDir?.trim() || piAgentDir()));
   return piSessionEnvOverride(cwd) ?? await configuredSessionDirectory(cwd, agentDir)
-    ?? join(agentDir, 'sessions', projectDirectory(await canonical(cwd)));
+    ?? join(agentDir, 'sessions', projectDirectory(canonicalPathSync(cwd)));
 }
 
 export async function createPiTranscript(
@@ -545,7 +537,7 @@ export async function createPiTranscript(
   signal?.throwIfAborted();
   const nativeSessionId = randomUUID();
   const timestamp = new Date().toISOString();
-  const resolvedCwd = await canonical(cwd);
+  const resolvedCwd = canonicalPathSync(cwd);
   const header: PiSessionHeader = {
     type: 'session', version: 3, id: nativeSessionId, timestamp, cwd: resolvedCwd,
     ...(parentSession ? { parentSession } : {}),

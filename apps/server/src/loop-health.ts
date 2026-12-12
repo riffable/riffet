@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { Profiler, Session } from 'node:inspector/promises';
 import { SourceMap } from 'node:module';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { monitorEventLoopDelay, performance, type EventLoopUtilization } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -190,7 +190,7 @@ async function place(frame: Frame, maps: Map<string, Promise<SourceMap | undefin
   const origin = (await maps.get(file))?.findEntry(frame.lineNumber, frame.columnNumber);
   if (origin && 'originalSource' in origin) { file = resolve(dirname(file), origin.originalSource); line = origin.originalLine + 1; }
   const path = relative(ROOT, file);
-  const shown = path.includes('node_modules/') ? path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length) : path.startsWith('..') ? file : path;
+  const shown = path.includes('node_modules/') ? path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length) : path === '..' || path.startsWith(`..${sep}`) ? file : path;
   return `${name} ${shown}:${line}`;
 }
 

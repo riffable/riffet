@@ -1,5 +1,5 @@
-import { join } from 'node:path';
-import { waitFor } from '@riffet/plugin-api/kit';
+import { join, resolve } from 'node:path';
+import { isWithinPath, samePathSync, waitFor } from '@riffet/plugin-api/kit';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { BRIDGE_PLUGIN, bridgePluginDir, readJson } from './bridge.js';
 import { editableComposer, eraseOwnedPaste, readyComposer, sha, wipeComposer } from './composer.js';
@@ -12,7 +12,7 @@ import { mapAgySnapshot, mapLiveSnapshot } from './transcript.js';
 export const mcpServerName = (sessionId: string) => `riffet_${sha(sessionId).slice(0, 16)}`;
 
 /** Sessions from before native history keep their own data root under the session, with MCP in its config. */
-const privateRoot = (paths: Pick<PreparedAgySession, 'root' | 'geminiDir'>) => paths.geminiDir === join(paths.root, 'native');
+const privateRoot = (paths: Pick<PreparedAgySession, 'root' | 'geminiDir'>) => samePathSync(paths.geminiDir, join(paths.root, 'native'));
 
 /**
  * Where this launch's Riffet MCP server is declared: the session's own bridge plugin, so only this agy process
@@ -82,7 +82,9 @@ async function startPluginServers(runtime: Runtime, control: Control): Promise<v
 /** Riffet's MCP tools must be loaded in agy before input is pasted, or the turn starts without them. */
 export async function mcpReady(runtime: Runtime, control: Control): Promise<void> {
   const name = mcpServerName(runtime.context.session.id);
-  const config = await readJson(mcpConfigPath(runtime.launch));
+  const mcpPath = mcpConfigPath(runtime.launch);
+  const mcpRoot = isWithinPath(resolve(runtime.launch.root), resolve(mcpPath)) ? runtime.launch.root : runtime.launch.bridgeDir;
+  const config = await readJson(mcpPath, mcpRoot);
   if (!config?.mcpServers?.[name] || config.mcpServers[name].disabled === true) return;
   const served = privateRoot(runtime.launch) ? name : `${BRIDGE_PLUGIN}_${name}`;
   const states = async () => {
@@ -164,7 +166,7 @@ export async function validateMcp(hub: Hub, runtime: Runtime, metadata: Record<s
   } else if (metadata['antigravity.google/parent_conversation_id']) {
     throw new Error('Antigravity parent scope is inconsistent');
   }
-  const hook = await readJson(join(runtime.launch.root, 'bridge', `${id}.json`));
+  const hook = await readJson(join(runtime.launch.root, 'bridge', `${id}.json`), runtime.launch.root);
   if (
     hook?.nonce !== runtime.launch.nonce ||
     hook.at < runtime.launch.startedAt ||
@@ -174,7 +176,7 @@ export async function validateMcp(hub: Hub, runtime: Runtime, metadata: Record<s
     throw new Error('Antigravity workspace identity is unavailable');
   }
   const artifact = typeof metadata['antigravity.google/artifacts_dir'] === 'string' ? metadata['antigravity.google/artifacts_dir'] : '';
-  if (artifact !== join(runtime.launch.geminiDir, 'antigravity-cli', 'brain', current)) {
+  if (!artifact || !samePathSync(artifact, join(runtime.launch.geminiDir, 'antigravity-cli', 'brain', current))) {
     throw new Error('Antigravity tool artifacts are outside the session');
   }
 }

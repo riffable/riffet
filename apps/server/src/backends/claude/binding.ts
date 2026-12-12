@@ -9,7 +9,7 @@ import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessag
 import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { findClaudeTranscript } from './transcript-files.js';
-import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, isWithinPath, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
@@ -450,8 +450,10 @@ export class ClaudeTerminalBinding {
         let text: string;
         try { text = readFileSync(file, 'utf8').trim(); } catch { continue; }
         if (!text) continue;
-        const rel = relative(memberDir, file).split(sep).join('/');
-        const heading = rel && !rel.startsWith('..') ? rel : basename(file);
+        const memberReal = canonicalPathSync(memberDir);
+        const fileReal = canonicalPathSync(file);
+        const rel = relative(memberReal, fileReal).split(sep).join('/');
+        const heading = rel && isWithinPath(memberReal, fileReal) ? rel : basename(file);
         sections.push(`# ${heading}\n\n${text}`);
       }
       if (sections.length) {

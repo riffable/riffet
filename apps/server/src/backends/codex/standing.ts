@@ -1,6 +1,7 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import type { CodexFlavor } from './flavors.js';
 import type { permissionOf } from './config.js';
@@ -100,8 +101,6 @@ export async function useStandingSkillRoots(transport: CodexAppServerClient, sta
   await transport.request('skills/extraRoots/set', { extraRoots: standing.skillRoots }, 10_000);
 }
 
-function real(path: string): string { try { return realpathSync(path); } catch { return path; } }
-
 /** The permission profile of the 助理's thread: the workspace-write preset with the owner's files read-only. */
 export const STANDING_PROFILE = 'riffet_assistant';
 
@@ -140,8 +139,8 @@ export function reportedStandingPermission(settings: Record<string, unknown> | u
 /** A protected path as Codex compares it, resolved through links (macOS's temp and state folders often are one). */
 export function protectedPath(path: string): string {
   const folder = path.endsWith(`${sep}**`) ? path.slice(0, -3) : undefined;
-  if (folder) return `${real(folder)}${sep}**`;
-  return join(real(dirname(path)), basename(path));
+  if (folder) return `${canonicalPathSync(folder)}${sep}**`;
+  return canonicalPathSync(path);
 }
 
 /** Whether a write to [path] is one the 助理 must not make: one of the owner's files (docs/ASSISTANT.md §2). */
@@ -152,8 +151,8 @@ export function standingProtects(path: string, standing: CodexStanding): boolean
 
 /** Whether a skill file belongs to the 助理: under one of its roots. */
 export function standingSkill(path: string, standing: CodexStanding): boolean {
-  const file = real(path);
-  return standing.skillRoots.some(root => file.startsWith(`${real(root)}${sep}`));
+  const file = canonicalPathSync(path);
+  return standing.skillRoots.some(root => file.startsWith(`${canonicalPathSync(root)}${sep}`));
 }
 
 /**
@@ -170,7 +169,7 @@ export async function standingThreadConfig(transport: CodexAppServerClient, cwd:
     .map(skill => str(asRecord(skill)?.path)).filter((path): path is string => Boolean(path) && !standingSkill(path!, standing));
   const own = Object.keys(standing.mcpServers);
   if (flavor.id === 'traex' && [...servers].some(name => !/^[\w-]+$/.test(name))) throw new Error('Could not isolate the member from the configured MCP servers.');
-  const sameDir = real(standing.memberDir) === real(cwd);
+  const sameDir = samePathSync(standing.memberDir, cwd);
   return {
     // Only suppress `<cwd>/AGENTS.md` when cwd IS the member directory (already passed in developerInstructions);
     // project-scoped members still read the bound code repository's `AGENTS.md` (docs/TEAM.md §3.3).

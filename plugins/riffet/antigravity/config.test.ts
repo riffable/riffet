@@ -122,7 +122,8 @@ describe('Antigravity launch configuration', () => {
     });
     const original = await readFile(join(f.source, 'antigravity-cli/settings.json'), 'utf8');
     const first = await prepareAgySession({ ...f.input(), mode: 'plan', approval: 'allowlist', customModel: 'gateway-model' });
-    expect(first.geminiDir).toBe(f.source);
+    const canonicalSource = await realpath(f.source);
+    expect(first.geminiDir).toBe(canonicalSource);
     const overlay = JSON.parse(await readFile(first.settingsPath, 'utf8'));
     // Only Riffet's own choices: everything else, including a model saved by /model, stays agy's to read.
     expect(overlay).toEqual({
@@ -138,10 +139,10 @@ describe('Antigravity launch configuration', () => {
     expect(await readFile(join(f.source, 'antigravity-cli', 'settings.json'), 'utf8')).toBe(original);
     await expect(stat(join(first.root, 'native'))).rejects.toMatchObject({ code: 'ENOENT' });
     const second = await prepareAgySession(f.input());
-    expect(second.geminiDir).toBe(f.source);
+    expect(second.geminiDir).toBe(canonicalSource);
     expect(second.bridgeDir).toBe(first.bridgeDir);
     expect(second.settingsPath).not.toBe(first.settingsPath);
-    expect(agySessionGeminiDir(f.input().stateDir, 'session-1')).toBe(f.source);
+    expect(agySessionGeminiDir(f.input().stateDir, 'session-1')).toBe(canonicalSource);
   });
   it('aligns a conflicting user colorScheme to the terminal appearance without modifying user settings', async () => {
     const f = await fixture();
@@ -358,5 +359,51 @@ describe('Antigravity launch configuration', () => {
       profile: parseAgyProfile({ executable, sourceDir: futureSource, apiKey: 'test-key' }),
     });
     await expect(readFile(join(futureSource, cache), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('canonicalizes symlinked stateDir, sourceDir, and geminiDirOverride while still rejecting symlinks below stateRoot', async () => {
+    const f = await fixture();
+    const realHome = join(f.root, 'data00-home');
+    const linkedHome = join(f.root, 'home-link');
+    const realSource = join(realHome, '.gemini');
+    const linkedSource = join(linkedHome, '.gemini');
+    const linkedState = join(linkedHome, 'state');
+    const linkedStanding = join(linkedState, 'standing', 'member-1');
+    await mkdir(realSource, { recursive: true });
+    await symlink(realHome, linkedHome);
+
+    const profile = parseAgyProfile({ sourceDir: linkedSource });
+    expect(profile.sourceDir).toBe(await realpath(realSource));
+
+    // Pre-existing initialized.json saved with logical paths before canonicalization still matches.
+    const sessionDir = join(realHome, 'state', 'sessions', 'symlink-session');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(join(sessionDir, 'initialized.json'), JSON.stringify({
+      version: 2,
+      projectCwd: f.project,
+      sourceDir: linkedSource,
+      geminiDir: linkedStanding,
+    }));
+
+    const prepared = await prepareAgySession({
+      stateDir: linkedState,
+      projectCwd: f.project,
+      sessionId: 'symlink-session',
+      profile,
+      geminiDirOverride: linkedStanding,
+    });
+    const canonicalHome = await realpath(realHome);
+    expect(prepared.root).toBe(join(canonicalHome, 'state', 'sessions', 'symlink-session'));
+    expect(prepared.geminiDir).toBe(join(canonicalHome, 'state', 'standing', 'member-1'));
+
+    // A symlink inside managed stateDir is still rejected even when stateDir sits under a symlinked ancestor.
+    const linkedSessionDir = join(realHome, 'state', 'sessions', 'linked-session');
+    await symlink(f.project, linkedSessionDir);
+    await expect(prepareAgySession({
+      stateDir: linkedState,
+      projectCwd: f.project,
+      sessionId: 'linked-session',
+      profile,
+    })).rejects.toThrow('unsafe');
   });
 });

@@ -9,6 +9,7 @@ import { runtimeSettings as dshRuntimeSettings } from '../backends/dsh/settings.
 import { assertWithin, isWithin, projectRoot } from '../workspace/scope.js';
 import { MAX_CONFIG_DOCUMENT_BYTES, readConfigDocumentBytes, redactSensitiveText } from '../settings/config-documents.js';
 import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
+import { abbreviateHomePath, canonicalPath, hasSymlinkBelow, samePathSync } from '@riffet/plugin-api/kit';
 import { standingCodexProject } from './riffet-skills.js';
 import type { ExtensionContext, ExtensionDocumentDescriptor } from './types.js';
 
@@ -45,7 +46,7 @@ export function userRootFor(ctx: ExtensionContext): string {
     case 'claude': return path.resolve(configured ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? path.join(home, '.claude'));
     case 'droid': {
       const factory = path.resolve(process.env.FACTORY_HOME_OVERRIDE || home, '.factory');
-      if (configured && configured !== factory) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
+      if (configured && !samePathSync(configured, factory)) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
       return factory;
     }
     case 'dsh': return path.resolve(dshRuntimeSettings(profile).profileDir);
@@ -62,33 +63,20 @@ export function sourceRoots(ctx: ExtensionContext, diagnostics: string[]): Promi
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         diagnostics.push(`User extension config directory is missing: ${userRootDisplay(userPath)}`);
-        const missingParts: string[] = [];
-        let ancestor = userPath;
-        while (true) {
-          try { userPath = path.join(await realpath(ancestor), ...missingParts.reverse()); break; }
-          catch (nested) {
-            if ((nested as NodeJS.ErrnoException).code !== 'ENOENT') break;
-            const parent = path.dirname(ancestor);
-            if (parent === ancestor) break;
-            missingParts.push(path.basename(ancestor));
-            ancestor = parent;
-          }
-        }
+        userPath = await canonicalPath(userPath);
       } else diagnostics.push(`User config directory could not be resolved (${userRootDisplay(userPath)}): ${errMessage(error)}`);
     }
     const roots: SourceRoot[] = [{ scope: 'user', root: userPath, displayRoot: userRootDisplay(userPath), role: 'agent' }];
-    const home = path.resolve(os.homedir());
+    const home = await canonicalPath(os.homedir());
     if (ctx.backendId === 'claude') {
       const globalRoot = path.resolve(configuredPath(ctx.profile, 'configDir') ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? home);
-      let canonical = globalRoot;
-      try { canonical = await realpath(globalRoot); }
-      catch { /* the single-file target may not exist yet */ }
+      const canonical = await canonicalPath(globalRoot);
       roots.push({ scope: 'user', root: canonical, displayRoot: userRootDisplay(canonical), role: 'claude-global' });
     }
     if (ctx.layout?.sharedRoot) roots.push({ scope: 'user', root: home, displayRoot: userRootDisplay(home), role: 'declared-shared-skills', shared: ctx.layout.sharedRoot });
     if (ctx.backendId === 'codex') roots.push({ scope: 'user', root: home, displayRoot: userRootDisplay(home), role: 'codex-shared-skills' });
     const addUserSkills = async (directory: string, skill: string[]) => {
-      const root = await realpath(directory).catch(() => directory);
+      const root = await canonicalPath(directory);
       roots.push({ scope: 'user', root, displayRoot: userRootDisplay(root), role: 'declared-shared-skills',
         shared: { directories: { skill, command: [] }, create: [] } });
     };
@@ -107,8 +95,10 @@ export function sourceRoots(ctx: ExtensionContext, diagnostics: string[]): Promi
 }
 
 export function userRootDisplay(root: string): string {
-  const home = path.resolve(os.homedir());
-  return isWithin(home, root) ? `~/${path.relative(home, root).split(path.sep).join('/')}` : 'profile';
+  const abbreviated = abbreviateHomePath(path.resolve(root), os.homedir());
+  if (abbreviated === '~') return '~';
+  if (abbreviated.startsWith('~/') || abbreviated.startsWith(`~${path.sep}`)) return abbreviated.split(path.sep).join('/');
+  return 'profile';
 }
 
 export function displayPath(source: SourceRoot['root'], absolute: string, scope: ExtensionScope): string {
@@ -119,15 +109,7 @@ export function displayPath(source: SourceRoot['root'], absolute: string, scope:
 }
 
 export async function hasSymlinkAncestor(root: string, target: string): Promise<boolean> {
-  const relative = path.relative(root, target);
-  if (!isWithin(root, target)) return true;
-  let current = root;
-  for (const part of relative.split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    try { if ((await lstat(current)).isSymbolicLink()) return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR') return false; throw error; }
-  }
-  return false;
+  return hasSymlinkBelow(root, target);
 }
 
 export function createTargetDocumentDescriptor(ctx: ExtensionContext, root: string, scope: 'user' | 'project', relativePath: string, kind: ExtensionKind, projection?: ExtensionDocumentDescriptor['projection']): ExtensionDocumentDescriptor {
@@ -215,8 +197,8 @@ export async function scanFiles(source: SourceRoot, relativeDir: string, matches
 export async function readCandidate(filePath: string, root: string, realRoot?: string, knownRegularFile = false): Promise<{ content: string; raw: Buffer; symlink: boolean }> {
   const info = knownRegularFile ? undefined : await lstat(filePath);
   const symlink = info ? info.isSymbolicLink() : false;
-  const resolvedRoot = realRoot ?? await realpath(root);
-  const target = symlink || !knownRegularFile ? await realpath(filePath) : filePath;
+  const resolvedRoot = realRoot ?? await canonicalPath(root);
+  const target = symlink || !knownRegularFile ? await realpath(filePath) : await canonicalPath(filePath);
   assertWithin(resolvedRoot, target, 'EXTENSION_PATH_OUTSIDE_ROOT');
   if (symlink) {
     const targetInfo = await stat(target);

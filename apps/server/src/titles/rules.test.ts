@@ -1,5 +1,9 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TitleRule } from '../../../../packages/contracts/src/index.js';
+import { SettingsService } from '../settings/index.js';
 import { Store } from '../store.js';
 
 const stores: Store[] = [];
@@ -51,5 +55,42 @@ describe('session title rules', () => {
     const project = store.createProject('/srv/assistant', 'assistant');
     store.updateProject(project.id, { system: 'assistant' });
     expect(store.createSession({ projectId: project.id, kind: 'native' }).displayTitle).toBeUndefined();
+  });
+
+  it('canonicalizes symlinked title rule directories on write and when loading pre-existing settings from disk', () => {
+    const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'riffet-title-rules-symlink-')));
+    try {
+      const stateDir = path.join(scratch, 'state');
+      const physicalHome = path.join(scratch, 'data00', 'home', 'alice');
+      const logicalHome = path.join(scratch, 'home', 'alice');
+      const physicalRepo = path.join(physicalHome, 'work', 'api');
+      const logicalWork = path.join(logicalHome, 'work');
+      mkdirSync(stateDir, { recursive: true });
+      mkdirSync(physicalRepo, { recursive: true });
+      mkdirSync(path.dirname(logicalHome), { recursive: true });
+      symlinkSync(physicalHome, logicalHome);
+
+      const settings = new SettingsService({ stateDir });
+      const saved = settings.setSettings({
+        titleRules: [{ id: 'work', match: { directories: [logicalWork] }, template: '[{{project}}] {{title}}' }],
+      });
+      expect(saved.titleRules![0]!.match.directories).toEqual([path.join(physicalHome, 'work')]);
+
+      // Pre-existing settings.json with logical symlink path must immediately match canonical projects on load.
+      writeFileSync(
+        path.join(stateDir, 'settings.json'),
+        JSON.stringify({
+          titleRules: [{ id: 'legacy', match: { directories: [logicalWork] }, template: '({{project}}) {{title}}' }],
+        }),
+      );
+      const reloaded = new SettingsService({ stateDir });
+      expect(reloaded.getSettings().titleRules![0]!.match.directories).toEqual([path.join(physicalHome, 'work')]);
+
+      const { store } = setup(reloaded.getSettings().titleRules!);
+      const project = store.createProject(physicalRepo, 'api');
+      expect(store.createSession({ projectId: project.id, kind: 'native' }).displayTitle).toBe('(api) New conversation');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });

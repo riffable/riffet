@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { AntigravityExternalSessions, agyHoldersFromProcesses, parsePsOutput } from './external.js';
 
 function varint(value: number): number[] {
@@ -152,7 +153,7 @@ describe('AntigravityExternalSessions', () => {
     };
     const session = { id: 's1', projectId: 'p1', title: 'Test', mode: 'agent', state: 'idle' as const, nativeSessionId: id };
     const cmd = scanner.resumeCommand(session, profile);
-    expect(cmd.argv).toEqual(['agy', `--gemini_dir=${sourceDir}`, '--conversation', id]);
+    expect(cmd.argv).toEqual(['agy', `--gemini_dir=${canonicalPathSync(sourceDir)}`, '--conversation', id]);
     expect(cmd.env).toEqual({ GOOGLE_GEMINI_BASE_URL: 'https://gemini.example.com' });
     expect(cmd.credentialsOmitted).toBe(true);
     expect(JSON.stringify(cmd)).not.toContain('secret-gemini-key');

@@ -7,6 +7,7 @@ import { AppError } from './errors.js';
 import { externalBlobPath, type BlobCodec } from './journal/blob-store.js';
 import type { Store } from './store.js';
 import { detectTailscale } from '../../../packages/plugin-api/src/kit/machine.js';
+import { canonicalPath, isWithinPath } from '../../../packages/plugin-api/src/kit/paths.js';
 
 interface BackupManifest { format: 'riffet-backup-v1'; createdAt: string; files: Array<{path:string;sha256:string;size:number}>; }
 /** State a backup captures (`derived.db` is omitted because it is a rebuildable cache; `blobs/` is copied from the journal snapshot). */
@@ -212,8 +213,8 @@ export async function createBackup(store:Store, stateDir:string) {
 
 /** `onProgress` hears each file as it is verified and copied, out of the manifest's count. */
 export async function restoreBackup(backupDir:string, destinationDir:string, onProgress?:(done:number,total:number)=>void) {
-  const source=resolve(backupDir),destination=resolve(destinationDir);
-  if(source===destination||destination.startsWith(source+sep))throw new AppError('INVALID_RESTORE_PATH','Choose a separate empty destination');
+  const source=await canonicalPath(backupDir),destination=await canonicalPath(destinationDir);
+  if(isWithinPath(source,destination)||isWithinPath(destination,source))throw new AppError('INVALID_RESTORE_PATH','Choose a separate empty destination');
   const existing=await readdir(destination).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return [];throw error;});
   if(existing.length)throw new AppError('RESTORE_NOT_EMPTY','Restore requires an empty state directory',409);
   let manifest:BackupManifest;

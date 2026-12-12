@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync } from 'node:fs';
 import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { OUTPUT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
 import { textLineDelta } from '../../../../../packages/timeline/src/lineDiff.js';
@@ -58,11 +59,6 @@ export function isBinaryBuffer(bytes: Buffer): boolean {
     if (bytes[index] === 0) return true;
   }
   return false;
-}
-
-function canonicalKey(path: string): string {
-  const abs = resolve(path);
-  try { return realpathSync(abs); } catch { return abs; }
 }
 
 function endsInNewline(file: string): boolean {
@@ -143,7 +139,7 @@ export class SessionFileSnapshots {
   async beginEdit(sessionId: string, toolCallId: string, rawPath: string): Promise<void> {
     if (!sessionId || !toolCallId || !rawPath) return;
     this.sweepPending();
-    const canonical = canonicalKey(rawPath);
+    const canonical = canonicalPathSync(rawPath);
     const before = await readFileSnapshot(rawPath, this.maxFileBytes);
     const sensitive = isSensitivePath(canonical);
     if (sensitive) {
@@ -182,7 +178,7 @@ export class SessionFileSnapshots {
     if (!options.applied) return undefined;
     const path = options.rawPath ?? held?.path;
     if (!path) return undefined;
-    const canonical = held?.canonical ?? canonicalKey(path);
+    const canonical = canonicalPathSync(path);
     const before = held?.before;
     const after = await readFileSnapshot(path, this.maxFileBytes);
     const sensitive = isSensitivePath(canonical);
@@ -233,7 +229,7 @@ export class SessionFileSnapshots {
     if (!records.length) return;
     const state = this.sessionState(scope);
     for (const item of records) {
-      if (item.postHash !== undefined) state.lastPostHash.set(canonicalKey(item.path), item.postHash);
+      if (item.postHash !== undefined) state.lastPostHash.set(canonicalPathSync(item.path), item.postHash);
     }
     const file = this.logFile(scope);
     try {

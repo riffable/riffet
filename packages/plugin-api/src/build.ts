@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { watch } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { canonicalPath, isWithinPath } from './kit/paths.js';
 import { manifestSchema } from './manifest.js';
 import { packPlugin, validatePackage, type ArchiveFormat, type Packed, type PluginPackageManifest } from './tooling.js';
 
@@ -128,9 +129,8 @@ export async function packSource(sourceDir = '.', options: PluginPackOptions = {
   const built = await buildPlugin(sourceDir, options);
   const packed = await packPlugin(built.directory, { format: requested });
   const outputDir = built.directory === built.sourceDirectory && basename(built.directory) === 'package' && basename(dirname(built.directory)) === 'dist' ? dirname(built.directory) : join(built.sourceDirectory, 'dist');
-  const file = resolve(options.out ?? join(outputDir, `${packed.id}-${packed.version}.${requested}`));
-  const archivePath = relative(built.directory, file);
-  if (!archivePath.startsWith('..' + sep) && archivePath !== '..' && !archivePath.startsWith(sep)) throw new Error('Archive output must be outside the built package');
+  const file = await canonicalPath(options.out ?? join(outputDir, `${packed.id}-${packed.version}.${requested}`));
+  if (isWithinPath(await canonicalPath(built.directory), file)) throw new Error('Archive output must be outside the built package');
   await mkdir(dirname(file), { recursive: true });
   const temporary = await mkdtemp(join(dirname(file), '.archive-'));
   try {

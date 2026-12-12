@@ -724,7 +724,7 @@ const TS_EXTENSIONS = ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs'];
 async function resolveTsSpec(nav: CodeNav, from: string, spec: string): Promise<string | undefined> {
   if (!spec.startsWith('.')) return undefined;
   const base = path.posix.join(dirOf(from), spec);
-  if (base.startsWith('..')) return undefined;
+  if (base === '..' || base.startsWith('../')) return undefined;
   const candidates: string[] = [];
   const emitted = /\.(?:js|jsx|mjs|cjs)$/.exec(base);
   // TypeScript's ESM imports name the emitted `.js` file; the source is the `.ts` beside it.

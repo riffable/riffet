@@ -1,7 +1,7 @@
 import { AGENT_CALL_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { captureTranscriptFile, inheritedBytes, transcriptChunks } from '../shared/transcript-file.js';
-import { resolve } from 'node:path';
 import { rm } from 'node:fs/promises';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { contextTranscriptRows, projectTranscript, type Projection } from '../shared/context-transcript.js';
 import { NATIVE_MODEL_API_PROTOCOLS } from '../../../../../packages/contracts/src/index.js';
 import type {
@@ -131,7 +131,7 @@ export class PiBackendAdapter implements NativeBackendDriver {
 
   profiles(_host: NativeBackendHost): NativeBackendProfileConfig[] { return [defaultProfile()]; }
 
-  continuationKey(profile: NativeBackendProfileConfig): string { return resolve(piProfileAgentDir(profile)); }
+  continuationKey(profile: NativeBackendProfileConfig): string { return canonicalPathSync(piProfileAgentDir(profile)); }
 
   capabilities(_host: NativeBackendHost, _profile: NativeBackendProfileConfig): NativeBackendCapabilities {
     return {

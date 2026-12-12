@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
+import { canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 
 /*
  * Cursor profiles beyond the built-in one (docs: plugins/riffet/cursor/README.md「提供商」).
@@ -93,8 +94,7 @@ export function prepareCursorProfileDir(dir: string, sourceDir: string): void {
 
 /** Where `configDir` keeps its conversations, links resolved: the same for profiles that share them (`continuationKey`). */
 export function cursorChatsKey(configDir: string): string {
-  const chats = join(configDir, 'chats');
-  try { return realpathSync(chats); } catch { return resolve(chats); }
+  return canonicalPathSync(join(configDir, 'chats'));
 }
 
 const present = (path: string): boolean => { try { lstatSync(path); return true; } catch { return false; } };
@@ -110,7 +110,7 @@ const present = (path: string): boolean => { try { lstatSync(path); return true;
 export function shareCursorChats(dir: string, sharedDir: string): void {
   const shared = join(sharedDir, 'chats');
   const own = join(dir, 'chats');
-  if (resolve(own) === resolve(shared)) return;
+  if (samePathSync(own, shared)) return;
   try {
     mkdirSync(shared, { recursive: true, mode: 0o700 });
     if (!present(own)) {
@@ -118,7 +118,7 @@ export function shareCursorChats(dir: string, sharedDir: string): void {
       symlinkSync(shared, own, 'dir');
       return;
     }
-    if (!lstatSync(own).isDirectory() || realpathSync(own) === realpathSync(shared)) return;
+    if (!lstatSync(own).isDirectory() || samePathSync(own, shared)) return;
     let kept = false;
     for (const workspace of readdirSync(own)) {
       const from = join(own, workspace);

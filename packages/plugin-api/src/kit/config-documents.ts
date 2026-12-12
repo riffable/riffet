@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmod, link, lstat, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from './errors.js';
+import { pathKey } from './paths.js';
 import { assertWithin } from './workspace.js';
 
 const REDACTED = '[REDACTED]';
@@ -10,7 +11,7 @@ const SECRET_KEY = /(?:secret|token|password|passwd|credential|authorization|api
 const fileWriteLocks = new Map<string, Promise<void>>();
 
 export async function withConfigFileLock<T>(filePath: string, operation: () => Promise<T>): Promise<T> {
-  const resolved = path.resolve(filePath);
+  const resolved = pathKey(filePath);
   const key = path.basename(resolved) === 'SKILL.md.riffet-disabled' ? path.join(path.dirname(resolved), 'SKILL.md') : resolved;
   const previous = fileWriteLocks.get(key) ?? Promise.resolve();
   let release!: () => void;
@@ -200,7 +201,7 @@ export async function atomicWriteConfigDocument(input: {
       const actualHash = hashConfigContent(current ?? Buffer.alloc(0));
       if ((current === undefined) !== (input.previous === undefined) || actualHash !== input.expectedHash) throw new AppError('CONFIG_CONFLICT', 'Config changed while saving; reload before editing', 409, { expectedHash: input.expectedHash, actualHash });
       if (input.previous) {
-        const backupFolder = path.join(input.stateDir, 'config-backups', hashConfigContent(input.filePath).slice(0, 32));
+        const backupFolder = path.join(input.stateDir, 'config-backups', hashConfigContent(pathKey(targetInside)).slice(0, 32));
         await mkdir(backupFolder, { recursive: true, mode: 0o700 });
         const backupPath = path.join(backupFolder, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}.bak`);
         await writeFile(backupPath, input.previous, { mode: 0o600, flag: 'wx' });

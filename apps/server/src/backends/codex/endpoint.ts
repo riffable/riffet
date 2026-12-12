@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
+import { samePathSync } from '@riffet/plugin-api/kit';
 import type { NativeBackendHost } from '../types.js';
 
 /** Backends whose TUI joins a shared app-server with `--remote <endpoint> … resume <thread>`. */
@@ -44,7 +45,8 @@ export function codexInvocation(argv: readonly string[], cwd: string, threadId: 
 
   if (remoteValues.length !== 1 || cdValues.length !== 1 || resumes.length !== 1) return undefined;
   const endpoint = remoteValues[0]!;
-  if (!isAppServerEndpoint(endpoint) || cdValues[0] !== cwd || resumes[0] !== threadId) return undefined;
+  const cd = cdValues[0]!;
+  if (!isAppServerEndpoint(endpoint) || !cd || (isAbsolute(cwd) && !isAbsolute(cd)) || !samePathSync(cd, cwd) || resumes[0] !== threadId) return undefined;
   return { cwd, threadId, endpoint };
 }
 
@@ -77,7 +79,7 @@ export async function codexTerminalEndpoint(
   };
   if (expected && isAppServerEndpoint(expected) && host.terminal.paneLaunchMarker) {
     try {
-      if (linked() && resolve(cwd) === resolve(host.getProject(host.getSession(sessionId).projectId).cwd)) {
+      if (linked() && samePathSync(cwd, host.getProject(host.getSession(sessionId).projectId).cwd)) {
         const marker = await host.terminal.paneLaunchMarker(terminalId, sessionId);
         if (marker && marker === codexInvocationFingerprint({ cwd, threadId, endpoint: expected }) && linked()) return expected;
       }
@@ -88,7 +90,7 @@ export async function codexTerminalEndpoint(
   if (!inspect) return undefined;
   let timer: NodeJS.Timeout | undefined;
   try {
-    if (!linked() || resolve(cwd) !== resolve(host.getProject(host.getSession(sessionId).projectId).cwd)) return undefined;
+    if (!linked() || !samePathSync(cwd, host.getProject(host.getSession(sessionId).projectId).cwd)) return undefined;
     const processes = await Promise.race([
       inspect.call(host.terminal, terminalId, sessionId, {
         deadline,

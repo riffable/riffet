@@ -960,10 +960,26 @@ struct QuickAction: View {
     }
 }
 
-/// A path with the home directory written as `~`.
-func abbreviateHome(_ path: String) -> String {
-    let home = NSHomeDirectory()
-    return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+/// A path with the home directory written as `~`, enforcing path-separator boundaries and
+/// checking both raw and symlink-resolved spellings of `home` (longest first).
+func abbreviateHome(_ path: String, home: String = NSHomeDirectory()) -> String {
+    guard !home.isEmpty else { return path }
+    func stripTrailingSlashes(_ value: String) -> String {
+        var result = value
+        while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
+        return result
+    }
+    let raw = stripTrailingSlashes(home)
+    var candidates: [String] = []
+    if !raw.isEmpty && raw != "/" { candidates.append(raw) }
+    let resolved = stripTrailingSlashes(URL(fileURLWithPath: raw).resolvingSymlinksInPath().path)
+    if !resolved.isEmpty && resolved != "/" && !candidates.contains(resolved) { candidates.append(resolved) }
+    candidates.sort { $0.count > $1.count }
+    for candidate in candidates {
+        if path == candidate { return "~" }
+        if path.hasPrefix(candidate + "/") { return "~" + path.dropFirst(candidate.count) }
+    }
+    return path
 }
 
 /// Browses the server's filesystem (`POST /api/browse`) for a remote server, whose folders the
@@ -1044,7 +1060,7 @@ struct DirectoryBrowser: View {
 
     private var displayPath: String {
         guard let result else { return "" }
-        return result.path.hasPrefix(result.home) ? "~" + result.path.dropFirst(result.home.count) : result.path
+        return abbreviateHome(result.path, home: result.home)
     }
 
     private func load(_ path: String?) {

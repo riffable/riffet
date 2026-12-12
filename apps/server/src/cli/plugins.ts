@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { abbreviateHomeInText, canonicalPathSync } from '@riffet/plugin-api/kit';
 import { validatePackage, watchPlugin, type PluginBuildResult } from '../../../../packages/plugin-api/src/tooling.js';
 import { claimStateDirectory } from '../compat.js';
 import { PluginStore } from '../plugins/store.js';
@@ -271,7 +272,7 @@ function renderPlugins(items: Listed[]): string[] {
   let row = 0;
   for (const item of items) {
     const marker = item.state === undefined ? out.dim(MARK.dot) : item.state === 'off' ? out.dim(MARK.stopped) : item.state === 'ok' ? out.ok(MARK.running) : item.state === 'warn' ? out.warn(MARK.running) : out.fail(MARK.running);
-    const message = item.message ? item.message.split(homedir()).join('~') : '';
+    const message = item.message ? abbreviateHomeInText(item.message, homedir()) : '';
     lines.push(`${marker} ${out.bold(item.id)}${message ? '  ' + (item.state === 'fail' ? out.fail(message) : out.dim(message)) : ''}`);
     for (let index = 0; index < item.versions.length; index++) lines.push(aligned[row++]!);
   }
@@ -313,7 +314,7 @@ export async function uninstallPlugin(context: PluginCliContext, id: string, ver
   if (target.path !== undefined && target.source !== 'development') throw new Error('--path requires --source development.');
   if (version !== undefined && (target.source === 'development' || target.path !== undefined)) throw new Error('A development package has no installed versions.');
   if (context.daemon) {
-    const query = new URLSearchParams({ ...(target.source ? { source: target.source } : {}), ...(target.path ? { path: resolve(target.path) } : {}) });
+    const query = new URLSearchParams({ ...(target.source ? { source: target.source } : {}), ...(target.path ? { path: canonicalPathSync(target.path) } : {}) });
     const reply = await (await connect(context.daemon, context.token()))('DELETE', `/api/integrations/${encodeURIComponent(id)}${version ? `/versions/${encodeURIComponent(version)}` : query.size ? '?' + query.toString() : ''}`);
     if (reply.status !== 200) fail(reply);
     return [done(`Removed ${out.bold(id)}${version ? ` ${version}` : ''} ${out.dim('· settings and data are kept')}`)];
@@ -330,14 +331,13 @@ export async function uninstallPlugin(context: PluginCliContext, id: string, ver
       const read = await readPackage(directory);
       const owner = linked[id] === directory ? id : 'reason' in read ? read.id : read.manifest.id;
       if (owner !== id) continue;
-      let root: string;
-      try { root = realpathSync(directory); } catch { root = resolve(directory); }
+      const root = canonicalPathSync(directory);
       if (!settings.excludedDevelopmentDirectories().includes(root)) roots.add(root);
     }
     if (!version && !target.source && (roots.size > 1 || roots.size > 0 && record)) throw new AppError('PLUGIN_TARGET_AMBIGUOUS', 'Several plugin sources have this id; use --source and --path to select one', 409);
     const source = version ? 'installed' : target.source ?? (roots.size ? 'development' : 'installed');
     if (source === 'development') {
-      const root = target.path === undefined ? roots.size === 1 ? [...roots][0] : undefined : resolve(target.path);
+      const root = target.path === undefined ? roots.size === 1 ? [...roots][0] : undefined : canonicalPathSync(target.path);
       if (!root || !roots.has(root)) throw new AppError('INTEGRATION_NOT_FOUND', 'Choose a known development package directory', 404);
       settings.removeDevelopmentPackage(id, root);
     } else {

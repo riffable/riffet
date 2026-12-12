@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { canonicalAppServerAddress } from './app-server-daemons.js';
+import { SessionFileSnapshots } from './file-snapshots.js';
 import { readsOnly, WorkspaceObserver } from './workspace-observer.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' });
@@ -128,6 +131,71 @@ describe('WorkspaceObserver', () => {
     await observer.begin('fail-named', project, "sed -i '' 's/OTHER/NAMED/' a.txt && false", 'session-a');
     await writeFile(join(project, 'a.txt'), 'one\nNAMED-SESSION\nthree\n');
     expect((await observer.end('fail-named', 'session-a', { failed: true }))?.map(diff => diff.path)).toEqual([join(project, 'a.txt')]);
+  });
+
+  it('suppresses edit-tool files across symlinked vs physical workspace spellings, including newly created files', async () => {
+    const symlinkProject = join(base, 'project-link');
+    await symlink(project, symlinkProject);
+    const observer = new WorkspaceObserver(state);
+
+    // Edit tool starts creating a brand-new file using the logical symlink path while shell runs in physical path.
+    const logicalNew = join(symlinkProject, 'fresh-by-edit.txt');
+    observer.beginEdit(logicalNew, 'session-b\0edit-new');
+    await observer.begin('call-shell-sym', await realpath(project), 'python3 -c "print(1)"', 'session-a');
+    await writeFile(logicalNew, 'created by edit tool\n');
+    expect(await observer.end('call-shell-sym', 'session-a')).toEqual([]);
+    observer.endEdit(logicalNew, 'session-b\0edit-new');
+
+    // Completed edit timestamp also suppresses subsequent overlap across logical/physical spellings,
+    // while an unrelated file written during the same shell command is still attributed.
+    await observer.begin('call-shell-sym-2', symlinkProject, 'python3 -c "print(2)"', 'session-a');
+    await writeFile(join(await realpath(project), 'fresh-by-edit.txt'), 'updated again\n');
+    await writeFile(join(await realpath(project), 'shell-owned.txt'), 'from shell\n');
+    expect((await observer.end('call-shell-sym-2', 'session-a'))?.map(diff => diff.path)).toEqual([join(symlinkProject, 'shell-owned.txt')]);
+  });
+
+  it('canonicalizes SessionFileSnapshots keys before and after creation across symlinks', async () => {
+    const symlinkProject = join(base, 'snap-link');
+    await symlink(project, symlinkProject);
+    const snaps = new SessionFileSnapshots(join(state, 'snapshots-test'));
+    let persistedCalls = 0;
+    snaps.configure({
+      putBlob: (_sessionId, bytes) => {
+        persistedCalls += 1;
+        return createHash('sha256').update(bytes).digest('hex');
+      },
+    });
+
+    const logicalFile = join(symlinkProject, 'brand-new.txt');
+    const physicalFile = join(await realpath(project), 'brand-new.txt');
+
+    // First edit creates brand-new.txt via the logical symlink path.
+    await snaps.beginEdit('s1', 'call-1', logicalFile);
+    await writeFile(logicalFile, 'hello world\n');
+    const created = await snaps.finishEdit('s1', 'call-1', { applied: true, rawPath: logicalFile });
+    expect(created).toHaveLength(1);
+    expect(created![0]!.status).toBe('created');
+    expect(persistedCalls).toBe(1);
+
+    // Second edit references the physical path; beginEdit must recognize lastPostHash without re-persisting before-blob.
+    await snaps.beginEdit('s1', 'call-2', physicalFile);
+    expect(persistedCalls).toBe(1);
+    await writeFile(physicalFile, 'hello world 2\n');
+    const modified = await snaps.finishEdit('s1', 'call-2', { applied: true, rawPath: physicalFile });
+    expect(modified).toHaveLength(1);
+    expect(modified![0]!.status).toBe('modified');
+    expect(modified![0]!.preHash).toBe(created![0]!.postHash);
+  });
+
+  it('canonicalizes unix:// app-server addresses through symlinked directories', async () => {
+    const physicalSocketDir = join(base, 'real-sock-dir');
+    const logicalSocketDir = join(base, 'link-sock-dir');
+    execFileSync('mkdir', ['-p', physicalSocketDir]);
+    await symlink(physicalSocketDir, logicalSocketDir);
+
+    const expected = `unix://${join(await realpath(physicalSocketDir), 's')}`;
+    await expect(canonicalAppServerAddress(`unix://${join(logicalSocketDir, 's')}`)).resolves.toBe(expected);
+    await expect(canonicalAppServerAddress('ws://127.0.0.1:43123')).resolves.toBe('ws://127.0.0.1:43123');
   });
 });
 

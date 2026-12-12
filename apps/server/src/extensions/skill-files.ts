@@ -3,7 +3,7 @@ import { link, lstat, mkdir, readdir, realpath, rename, rm, unlink, writeFile } 
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { hashConfigContent, MAX_CONFIG_DOCUMENT_BYTES, readConfigDocumentBytes, withConfigFileLock } from '../settings/config-documents.js';
-import { assertWithin, isWithin } from '../workspace/scope.js';
+import { assertWithin, canonicalPath, isWithin } from '../workspace/scope.js';
 import { rejectSymlinkPath } from './files.js';
 import type { ExtensionDocumentDescriptor } from './types.js';
 
@@ -63,16 +63,7 @@ async function checkedManifest(manifest: string, expectedHash: string): Promise<
 
 /** Resolve existing ancestors too, so a nonexistent state directory cannot hide a symlink into skills. */
 async function resolveFuturePath(target: string): Promise<string> {
-  let ancestor = path.resolve(target);
-  while (true) {
-    try { return path.resolve(await realpath(ancestor), path.relative(ancestor, target)); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) throw error;
-      ancestor = parent;
-    }
-  }
+  return canonicalPath(target, { strict: true });
 }
 
 async function backupRoot(stateDir: string, skillsRoot: string, folder: string): Promise<string> {

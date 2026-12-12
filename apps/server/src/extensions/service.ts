@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { realpath } from 'node:fs/promises';
+import { pathKey } from '@riffet/plugin-api/kit';
 import type { ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionDetail, ExtensionDocument, ExtensionInventory, ExtensionItem, ExtensionRuntimeReport } from '../../../../packages/contracts/src/extensions.js';
 import { AppError } from '../errors.js';
 import { createExtensionFile, readExtensionFile, writeExtensionFile } from './files.js';
@@ -124,24 +124,18 @@ export class ExtensionService {
     this.assertContext(ctx);
     const snapshot = await this.snapshot(ctx);
     const statePaths = new Map<string, boolean>();
-    // Native discovery can report aliases of canonical roots (e.g. /var on macOS).
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(states.length, 8) }, async () => {
-      while (next < states.length) {
-        const value = states[next++];
-        if (!path.isAbsolute(value.path)) continue;
-        statePaths.set(path.resolve(value.path), value.enabled);
-        const canonical = await realpath(value.path).catch(() => path.resolve(value.path));
-        statePaths.set(canonical, value.enabled);
-      }
-    }));
+    // Native discovery can report aliases of canonical roots (e.g. /var on macOS or symlinked $HOME).
+    for (const value of states) {
+      if (!path.isAbsolute(value.path)) continue;
+      statePaths.set(pathKey(value.path), value.enabled);
+    }
     // Enrich this response, never the mutable cache: concurrent list/detail requests
     // can hold different snapshots while sharing the same native state read.
     return items.map(item => {
       if (item.kind !== 'skill' || !item.documentId || item.scope === 'builtin' || item.scope === 'riffet') return item;
       const descriptor = snapshot.documents.get(item.documentId);
       if (!descriptor || descriptor.path !== item.sourcePath || descriptor.absolutePath.endsWith('.riffet-disabled')) return item;
-      const enabled = statePaths.get(descriptor.absolutePath);
+      const enabled = statePaths.get(pathKey(descriptor.absolutePath));
       if (enabled === undefined) return item;
       return { ...item, enabled, actions: ['enable', 'disable', ...(item.actions?.includes('uninstall') ? ['uninstall' as const] : [])],
         managementNote: '开关写入当前 Agent 的用户配置，不改动 Skill 文件；同一配置的其他项目也会受影响。'
@@ -185,24 +179,14 @@ export class ExtensionService {
     const snapshot = await this.snapshot(ctx);
     const paths = new Map<string, Set<string>>();
     for (const document of snapshot.documents.values()) {
-      const absolute = path.resolve(document.absolutePath);
+      const absolute = pathKey(document.absolutePath);
       const candidates = paths.get(absolute) ?? new Set<string>();
       candidates.add(document.path);
       paths.set(absolute, candidates);
     }
-    const reportedPaths = [...new Set(report.entries.flatMap(entry => entry.sourcePath && path.isAbsolute(entry.sourcePath) ? [entry.sourcePath] : []))];
-    const canonicalPaths = new Map<string, string>();
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(8, reportedPaths.length) }, async () => {
-      while (next < reportedPaths.length) {
-        const source = reportedPaths[next++];
-        // Canonical roots in discovery may differ from CLI paths (e.g. /var vs /private/var).
-        canonicalPaths.set(source, await realpath(source).catch(() => path.resolve(source)));
-      }
-    }));
     return { ...report, entries: report.entries.map(entry => {
       if (!entry.sourcePath || !path.isAbsolute(entry.sourcePath)) return entry;
-      const candidates = paths.get(canonicalPaths.get(entry.sourcePath)!) ?? paths.get(path.resolve(entry.sourcePath));
+      const candidates = paths.get(pathKey(entry.sourcePath));
       // A name/suffix match cannot establish file identity, nor can ambiguous overlapping roots.
       return candidates?.size === 1 ? { ...entry, sourcePath: [...candidates][0] } : entry;
     }) };
@@ -266,7 +250,7 @@ export class ExtensionService {
     // Re-discover the canonical item descriptor. Some providers share one JSON file for MCP and
     // hooks, so its document kind can be broader than the create target kind.
     const after = await this.snapshot(ctx, true);
-    const matching = [...after.documents.values()].find(item => item.absolutePath === descriptor.absolutePath);
+    const matching = [...after.documents.values()].find(item => pathKey(item.absolutePath) === pathKey(descriptor.absolutePath));
     if (!matching) return created;
     return readExtensionFile(matching);
   }

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { ModelInfo, NativeStatus } from '@contracts';
 import { parseSelection } from '@contracts';
-import { isCliMissing, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, isCliMissing, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentContext, type AgentDispatchHold, type AgentHistoryOptions, type AgentHost,
   type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentStopOptions,
@@ -44,7 +44,7 @@ export class GrokBackend implements AgentBackend {
 
   constructor(options: { stateDir: string; logger?: Hub['logger']; hookScript?: string }) {
     this.hub = {
-      stateDir: options.stateDir, closed: false, runtimes: new Map(), attaching: new Map(), opening: new Map(), logs: new Map(), watchers: new Map(),
+      stateDir: canonicalPathSync(options.stateDir), closed: false, runtimes: new Map(), attaching: new Map(), opening: new Map(), logs: new Map(), watchers: new Map(),
       ...(options.logger ? { logger: options.logger } : {}), ...(options.hookScript ? { hookScript: options.hookScript } : {}),
     };
   }

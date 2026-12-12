@@ -8,7 +8,7 @@ import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, Project, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
+import { canonicalPath, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef } from './scope.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
@@ -560,7 +560,7 @@ export class WorkspaceService {
     const inside = isWithin(root, target);
     // What `write.ts#FileWrites.save` accepts: the whole file, UTF-8, inside the project, outside `.git` and writable under state/secret policy.
     const editable = inside && !binary && data.byteLength <= MAX_PREVIEW_BYTES && !path.split('/').includes('.git') && editableText(data) !== undefined
-      && !(await isSecretPath(await realpath(target).catch(() => target), [this.stateDir], false, [], undefined, [], await worktreeProjectRoot(root, [this.stateDir])));
+      && !(await isSecretPath(await canonicalPath(target), [this.stateDir], false, [], undefined, [], await worktreeProjectRoot(root, [this.stateDir])));
     return {
       // Outside files keep their absolute path: there is no project-relative form for them,
       // and the UI echoes this value back when referencing a line or opening the editor.
@@ -588,7 +588,7 @@ export class WorkspaceService {
     const requested = path.resolve(root, expandHomePath(filePath));
     const attachmentId = path.basename(requested, '.bin');
     let data: Buffer;
-    if (options.storedAttachments !== false && validId(attachmentId) && requested === path.join(this.stateDir, 'attachments', `${attachmentId}.bin`)) {
+    if (options.storedAttachments !== false && validId(attachmentId) && await samePath(requested, path.join(this.stateDir, 'attachments', `${attachmentId}.bin`))) {
       // Tools can return an uploaded attachment's local path rather than its id. Resolve only
       // registered objects through the same metadata, size and symlink checks as /attachments/:id.
       ({ data } = await this.readAttachment(attachmentId));
@@ -796,7 +796,7 @@ export class WorkspaceService {
       if (metadataInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.size > 16 * 1024 || bytesInfo.isSymbolicLink() || !bytesInfo.isFile() || bytesInfo.size > MAX_ATTACHMENT_BYTES || realFolder !== path.join(realStateDir, 'attachments') || realBytes !== path.join(realFolder, path.basename(bytesPath))) throw new Error('invalid attachment');
       const metadataText = (await readFileBounded(metadataPath, 16 * 1024)).toString('utf8');
       const metadata = JSON.parse(metadataText) as Attachment;
-      if (!metadata || metadata.id !== id || metadata.path !== bytesPath || typeof metadata.name !== 'string' || metadata.name.length > 240 || typeof metadata.mimeType !== 'string' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(metadata.mimeType) || !Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size !== bytesInfo.size) throw new Error('invalid attachment');
+      if (!metadata || metadata.id !== id || typeof metadata.path !== 'string' || !await samePath(metadata.path, bytesPath) || typeof metadata.name !== 'string' || metadata.name.length > 240 || typeof metadata.mimeType !== 'string' || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(metadata.mimeType) || !Number.isSafeInteger(metadata.size) || metadata.size < 0 || metadata.size !== bytesInfo.size) throw new Error('invalid attachment');
       // A declared size is optional, but a tampered one must not survive: strip whatever is on disk
       // and re-add only what the normalizer accepts.
       const { width, height, ...rest } = metadata;

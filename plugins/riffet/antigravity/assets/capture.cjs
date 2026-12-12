@@ -53,22 +53,44 @@ function pick(v, keys) {
     : undefined;
 }
 
-function safe(file) {
-  for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
-    const stat = fs.lstatSync(dir);
+function within(base, target) {
+  const rel = path.relative(base, target);
+  return rel !== '' && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) ? rel : undefined;
+}
+
+function safeBelow(base, file) {
+  const baseStat = fs.lstatSync(base);
+  if (!baseStat.isDirectory() || baseStat.isSymbolicLink()) throw Error();
+  const rel = within(base, file);
+  if (!rel) throw Error();
+  const parts = rel.split(path.sep).filter(Boolean);
+  let cur = base;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    cur = path.join(cur, parts[i]);
+    const stat = fs.lstatSync(cur);
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error();
-    if (path.dirname(dir) === dir) break;
   }
+  cur = path.join(cur, parts[parts.length - 1]);
   try {
-    const stat = fs.lstatSync(file);
+    const stat = fs.lstatSync(cur);
     if (!stat.isFile() || stat.isSymbolicLink()) throw Error();
   } catch (e) {
     if (e.code !== 'ENOENT') throw e;
   }
 }
 
-function read(file) {
-  safe(file);
+function safe(file, boundary = root) {
+  const resolved = path.resolve(file);
+  if (boundary !== null) {
+    safeBelow(path.resolve(boundary), resolved);
+    return;
+  }
+  const stat = fs.lstatSync(resolved);
+  if (!stat.isFile() || stat.isSymbolicLink()) throw Error();
+}
+
+function read(file, boundary = root) {
+  safe(file, boundary);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
@@ -90,11 +112,11 @@ function read(file) {
 }
 
 function write(file, payload) {
-  safe(file);
+  safe(file, root);
   const tmp = file + '.' + process.pid + '.' + require('node:crypto').randomUUID() + '.tmp';
   try {
     fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), nonce, payload }) + '\n', { mode: 0o600, flag: 'wx' });
-    safe(file);
+    safe(file, root);
     fs.renameSync(tmp, file);
   } finally {
     try {
@@ -153,19 +175,38 @@ const PATH_KEYS = [
 ];
 
 function canon(p) {
-  const abs = path.resolve(p);
+  let cur = path.resolve(p);
   const tail = [];
-  let cur = abs;
+  let hops = 0;
   for (;;) {
     try {
       const r = fs.realpathSync(cur);
       return tail.length ? path.join(r, ...tail.reverse()) : r;
-    } catch {
-      const par = path.dirname(cur);
-      if (par === cur) return abs;
-      tail.push(path.basename(cur));
-      cur = par;
+    } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        return tail.length ? path.join(cur, ...tail.reverse()) : cur;
+      }
     }
+    let linkTarget;
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) linkTarget = fs.readlinkSync(cur);
+    } catch {}
+    if (linkTarget !== undefined) {
+      hops += 1;
+      if (hops > 40) return tail.length ? path.join(cur, ...tail.reverse()) : cur;
+      const par = path.dirname(cur);
+      let linkDir = par;
+      try {
+        linkDir = fs.realpathSync(par);
+      } catch {}
+      cur = path.resolve(linkDir, linkTarget);
+      continue;
+    }
+    const par = path.dirname(cur);
+    if (par === cur) return tail.length ? path.join(cur, ...tail.reverse()) : cur;
+    tail.push(path.basename(cur));
+    cur = par;
   }
 }
 
@@ -312,7 +353,8 @@ function handleHook(p) {
   }
   if (!Number.isSafeInteger(p.initialNumSteps) || p.initialNumSteps < 0) return finish();
 
-  const endpoint = read(endpointPath);
+  const sessionRoot = path.dirname(path.resolve(root));
+  const endpoint = read(endpointPath, within(sessionRoot, path.resolve(endpointPath)) ? sessionRoot : null);
   if (endpoint.nonce !== nonce || typeof endpoint.url !== 'string') return finish();
   const target = new URL(endpoint.url);
   if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port || target.origin !== endpoint.url) {

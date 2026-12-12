@@ -1,8 +1,17 @@
 import { readdir, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { canonicalPath } from '@riffet/plugin-api/kit';
 import { runProcess } from '../../git/exec.js';
 import { loopbackPort, stopProcessGroup } from './codex-app-server.js';
+
+/** Normalizes `unix://` app-server socket endpoints through symlinks so stored addresses match `listWorkbenchAppServers`. */
+export async function canonicalAppServerAddress(address: string): Promise<string> {
+  if (!address.startsWith('unix://')) return address;
+  const socketPath = address.slice('unix://'.length);
+  if (!socketPath) return address;
+  return `unix://${await canonicalPath(socketPath)}`;
+}
 
 /** Where loopback app-servers of the Codex flavor `id` keep their token files: private to this user, outside any project. */
 export function appServerCredentialDir(id: string): string {
@@ -57,7 +66,8 @@ export async function listWorkbenchAppServers(credentialDirs: readonly string[])
  * listens there any more.
  */
 export async function stopWorkbenchAppServerAt(address: string, credentialDirs: readonly string[]): Promise<boolean> {
-  const target = (await listWorkbenchAppServers(credentialDirs)).find(server => server.address === address);
+  const targetAddress = await canonicalAppServerAddress(address);
+  const target = (await listWorkbenchAppServers(credentialDirs)).find(server => server.address === targetAddress);
   if (!target) return false;
   await stopWorkbenchAppServer(target);
   return true;
@@ -94,11 +104,13 @@ export async function sweepWorkbenchAppServers(scope: AppServerSweepScope, crede
   if (!table) return { stopped: [], live: [], removedArtifacts: 0 };
   const servers = await appServersIn(table.rows, credentialDirs);
   const remotes = await remoteAddresses(table.rows);
+  const bound = new Set(await Promise.all([...scope.bound].map(canonicalAppServerAddress)));
+  const archived = new Set(await Promise.all([...scope.archived].map(canonicalAppServerAddress)));
   const stopped: WorkbenchAppServer[] = [];
   for (const server of servers) {
     if (server.ppid !== 1) continue;
-    if (server.address && (scope.bound.has(server.address) || remotes.has(server.address))) continue;
-    const ours = (scope.owner !== undefined && server.owner === scope.owner) || Boolean(server.address && scope.archived.has(server.address));
+    if (server.address && (bound.has(server.address) || remotes.has(server.address))) continue;
+    const ours = (scope.owner !== undefined && server.owner === scope.owner) || Boolean(server.address && archived.has(server.address));
     if (!ours) continue;
     try { await stopWorkbenchAppServer(server); stopped.push(server); }
     catch { /* the next sweep retries */ }
@@ -196,7 +208,7 @@ function flag(command: string, name: string): string | undefined {
 /** `tmpdir()` as spawned (`/var/folders/…`) and resolved (`/private/var/folders/…`). */
 async function tempRoots(): Promise<string[]> {
   const root = tmpdir();
-  return [...new Set([root, await realpath(root).catch(() => root)])];
+  return [...new Set([root, await canonicalPath(root)])];
 }
 
 async function credentialRoots(credentialDirs: readonly string[]): Promise<string[]> {

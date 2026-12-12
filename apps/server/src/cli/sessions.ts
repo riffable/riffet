@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { canonicalPathSync, samePathSync } from '@riffet/plugin-api/kit';
 import type { Project, Session } from '../../../../packages/contracts/src/index.js';
 import { Api } from './api.js';
 import { accessToken, requireActive, stateDir, type DaemonRecord } from './context.js';
@@ -7,7 +7,7 @@ import { Cancelled, CliError, MARK, UsageError, ago, columns, err, interactive, 
 
 interface Launch { command: string; args: string[]; env?: Record<string, string>; secretEnv?: Record<string, string>; cwd: string }
 
-const here = () => { try { return realpathSync(process.cwd()); } catch { return process.cwd(); } };
+const here = () => canonicalPathSync(process.cwd());
 const activityOf = (session: Session) => Date.parse(session.lastActivityAt ?? session.updatedAt);
 
 interface Listing { api: Api; sessions: Session[]; projects: Map<string, Project>; scoped: boolean }
@@ -23,7 +23,10 @@ async function load(record: DaemonRecord, token: string, all: boolean): Promise<
   const byId = new Map(projects.map(project => [project.id, project]));
   if (all) return { api, sessions: usable, projects: byId, scoped: false };
   const cwd = here();
-  const local = usable.filter(session => byId.get(session.projectId)?.cwd === cwd);
+  const local = usable.filter(session => {
+    const projectCwd = byId.get(session.projectId)?.cwd;
+    return projectCwd !== undefined && samePathSync(projectCwd, cwd);
+  });
   return local.length ? { api, sessions: local, projects: byId, scoped: true } : { api, sessions: usable, projects: byId, scoped: false };
 }
 

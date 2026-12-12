@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -103,5 +103,37 @@ describe('turn outcomes and receipts', () => {
     expect(runtime.log.outcome(SID, 'p2')).toMatchObject({ end: 'failed', error: 'authentication_failed: 401' });
     // Durable: a new server reads the same outcomes back.
     expect(new TurnLog(join(root, 'sessions', 's1', 'turns.jsonl')).outcome(SID, 'p1')?.end).toBe('cancelled');
+  });
+
+  it('attaches saved launches across symlinked stateDir and dropDir spellings', async () => {
+    const root = await temp();
+    const realHome = join(root, 'data00-home');
+    const linkedHome = join(root, 'home-link');
+    const realState = join(realHome, 'state');
+    const linkedState = join(linkedHome, 'state');
+    await mkdir(join(realState, 'sessions', 's1', 'hooks'), { recursive: true });
+    await symlink(realHome, linkedHome);
+    await writeFile(join(realState, 'sessions', 's1', 'launch.json'), JSON.stringify({
+      terminalId: 't1',
+      epoch: 1,
+      nonce: NONCE,
+      marker: 'm',
+      nativeSessionId: SID,
+      home: linkedState,
+      dropDir: join(linkedState, 'sessions', 's1', 'hooks'),
+      startedAt: 0,
+    }));
+    const host = {
+      view: { session: () => ({ id: 's1', nativeSessionId: SID, terminalId: 't1' }), terminal: () => ({ state: 'running' }) },
+      runs: { find: async () => [] },
+      emitEvent: () => {},
+      emit: () => {},
+      transcript: { wake: () => {}, endTurn: async () => {} },
+      terminals: { get: async () => ({ state: 'running', epoch: 1 }), screen: async () => undefined },
+    };
+    const hub: Hub = { stateDir: realState, closed: false, runtimes: new Map(), attaching: new Map(), opening: new Map(), logs: new Map(), watchers: new Map() };
+    const runtime = await attach(hub, host as never, 's1');
+    expect(runtime).toBeDefined();
+    clearTimeout(runtime!.timer);
   });
 });
