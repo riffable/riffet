@@ -20,6 +20,9 @@ struct SessionShareSheet: View {
     @State private var appearanceInitialized = false
     @State private var refreshing = false
     @State private var printer = SessionSharePrinter()
+    /// The form the draft was made from. Return in the count field can press the primary button
+    /// before the edit clears the draft, so publishing checks it as well.
+    @State private var draftKey: String?
 
     private var isPDF: Bool { purpose == .pdf }
     private var connection: ObjectIdentifier? { workbench.host.api.map(ObjectIdentifier.init) }
@@ -45,26 +48,36 @@ struct SessionShareSheet: View {
         return nil
     }
 
+    private var primaryTitle: LocalizedStringResource {
+        if isPDF { return "打印 / 保存为 PDF…" }
+        return model.status?.share?.state == "published" ? "更新分享" : "创建链接"
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(isPDF ? String(localized: "导出为 PDF") : String(localized: "分享会话")).font(RiffetFont.body.weight(.semibold))
-                Spacer()
-                Button { dismiss() } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle())
-                    .disabled(printer.printing)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("关闭")
-                    .help("关闭")
-            }
-            .padding(Space.lg)
-            Divider()
+        SheetScaffold(
+            isPDF ? "导出为 PDF" : "分享会话",
+            width: .workspace,
+            surface: .flush,
+            primary: SheetAction(primaryTitle, isEnabled: !controlsDisabled && model.previewReady && draftKey == formKey && (isPDF || model.status?.actions.publish == true)) {
+                guard draftKey == formKey else { return }
+                if isPDF {
+                    printer.printDocument(title: session.shownTitle) {
+                        model.previewReady = false
+                        model.previewFailed = true
+                    }
+                } else {
+                    model.publish(days: expiryDays)
+                }
+            },
+            cancelTitle: "关闭",
+            busy: printer.printing,
+            content: {
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.lg) {
                         statusRow
                         rangeControls
-                        Divider()
+                        PanelRule()
                         themeControls
                         if isPDF {
                             Text("在系统打印窗口中选择“存储为 PDF”。")
@@ -78,7 +91,7 @@ struct SessionShareSheet: View {
                             }
                         }
                         if !isPDF {
-                            Divider()
+                            PanelRule()
                             field("有效期") {
                                 choice("有效期", selection: $expiryDays,
                                        options: [7, 30, 90, 365].map { ($0, String(localized: "\($0) 天")) })
@@ -107,43 +120,26 @@ struct SessionShareSheet: View {
                     .padding(Space.lg)
                 }
                 .frame(width: 280)
-                Divider()
+                Rectangle().fill(palette.line).frame(width: 1)
                 preview
             }
-            Divider()
-            HStack {
+            .frame(minHeight: 400, idealHeight: 560)
+            },
+            leading: {
                 if !isPDF, model.status?.share != nil, model.status?.actions.remove == true {
-                    Button("取消分享", role: .destructive) { removeConfirmation = true }
-                        .buttonStyle(ChipButtonStyle())
+                    Button(role: .destructive) { removeConfirmation = true } label: {
+                        Text("取消分享").foregroundStyle(palette.danger)
+                    }
+                    .buttonStyle(SolidButtonStyle(kind: .quiet))
                         .disabled(controlsDisabled)
                 }
-                Spacer()
                 Button(model.draft == nil ? String(localized: "生成预览") : String(localized: "重新生成")) {
-                    model.generate(selection: selection, appearance: appearance, author: hasOwner && showAuthor)
+                    generate()
                 }
-                    .buttonStyle(SolidButtonStyle())
-                    .disabled(controlsDisabled || !validSelection || !model.canPreview)
-                if isPDF {
-                    Button("打印 / 保存为 PDF…") {
-                        printer.printDocument(title: session.shownTitle) {
-                            model.previewReady = false
-                            model.previewFailed = true
-                        }
-                    }
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .disabled(controlsDisabled || !model.previewReady)
-                } else {
-                    Button(model.status?.share?.state == "published" ? String(localized: "更新分享") : String(localized: "创建链接")) {
-                        model.publish(days: expiryDays)
-                    }
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .disabled(controlsDisabled || !model.previewReady || model.status?.actions.publish != true)
-                }
+                .buttonStyle(SolidButtonStyle())
+                .disabled(controlsDisabled || !validSelection || !model.canPreview)
             }
-            .padding(Space.lg)
-        }
-        .frame(minWidth: 920, idealWidth: 1060, minHeight: 640, idealHeight: 760)
-        .background(palette.bg)
+        )
         .interactiveDismissDisabled(printer.printing)
         .task(id: [connection.map { String(describing: $0) } ?? "", session.id]) {
             appearanceInitialized = false
@@ -170,12 +166,12 @@ struct SessionShareSheet: View {
         .onChange(of: model.turns?.turns.map(\.id)) { _, _ in
             selected.formIntersection(Set(model.turns?.turns.map(\.id) ?? []))
         }
-        .confirmationDialog("取消分享？", isPresented: $removeConfirmation, titleVisibility: .visible) {
-            Button("取消分享", role: .destructive) { model.remove() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("链接将失效。")
-        }
+        .confirmSheet(
+            "取消分享？",
+            isPresented: $removeConfirmation,
+            message: Text("链接将失效。"),
+            action: SheetAction("取消分享", kind: .danger) { model.remove() }
+        )
     }
 
     private var rangeControls: some View {
@@ -188,13 +184,21 @@ struct SessionShareSheet: View {
                 ])
             }
             if selectionMode == "recent" {
-                Stepper(value: $recentCount, in: 1...1000) { Text("\(recentCount)").monospacedDigit() }
+                TextField("", value: $recentCount, format: .number)
+                    .accessibilityLabel("最近几轮")
+                    .textFieldStyle(RiffetFieldStyle())
+                    .monospacedDigit()
+                    .labelsHidden()
+                    .onChange(of: recentCount) { _, count in
+                        let clamped = min(max(count, 1), 1000)
+                        if clamped != count { recentCount = clamped }
+                    }
             }
             if selectionMode == "selected" {
                 if model.loadingTurns { Spinner() }
                 if !model.turnsError.isEmpty {
                     Text(model.turnsError).font(RiffetFont.caption).foregroundStyle(palette.danger)
-                    Button("重试") { model.loadTurns() }
+                    Button("重试") { model.loadTurns() }.buttonStyle(SolidButtonStyle(kind: .secondary))
                 }
                 if let turns = model.turns?.turns {
                     if turns.isEmpty { Text("暂无内容").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
@@ -204,7 +208,7 @@ struct SessionShareSheet: View {
                         })) {
                             Text(turn.text).font(RiffetFont.caption).lineLimit(3)
                         }
-                        .toggleStyle(.checkbox)
+                        .toggleStyle(.riffetCheckbox)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -227,7 +231,7 @@ struct SessionShareSheet: View {
             }
             if hasOwner {
                 Toggle("显示分享者", isOn: $showAuthor)
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .controlSize(.small)
             }
         }
@@ -292,7 +296,7 @@ struct SessionShareSheet: View {
                 } label: { Image(icon: "arrow.clockwise") }
                 .buttonStyle(IconButtonStyle())
                 .accessibilityLabel("刷新状态")
-                .help("刷新状态")
+                .tip("刷新状态")
                 .disabled(controlsDisabled)
             }
         }
@@ -307,7 +311,7 @@ struct SessionShareSheet: View {
                 Link(destination: url) { Image(icon: "arrow.up.right.square") }
                 Text(link).font(RiffetFont.caption).lineLimit(1).truncationMode(.middle)
                 Button { copyToPasteboard(link) } label: { Image(icon: "doc.on.doc") }
-                    .buttonStyle(IconButtonStyle()).accessibilityLabel("复制链接").help("复制链接")
+                    .buttonStyle(IconButtonStyle()).accessibilityLabel("复制链接").tip("复制链接")
             }
             if let expiry = ServerTime.date(share.expiresAt) {
                 Text("到期时间：\(expiry.formatted(date: .abbreviated, time: .shortened))")
@@ -321,6 +325,11 @@ struct SessionShareSheet: View {
             }
             .buttonStyle(SolidButtonStyle())
         }
+    }
+
+    private func generate() {
+        draftKey = formKey
+        model.generate(selection: selection, appearance: appearance, author: hasOwner && showAuthor)
     }
 
     private var preview: some View {
@@ -346,7 +355,7 @@ struct SessionShareSheet: View {
                                 .font(RiffetFont.caption).foregroundStyle(palette.danger)
                             Button(model.previewExpired ? String(localized: "重新生成") : String(localized: "重新加载")) {
                                 if model.previewExpired {
-                                    model.generate(selection: selection, appearance: appearance, author: hasOwner && showAuthor)
+                                    generate()
                                 } else {
                                     model.previewFailed = false
                                     model.previewRevision += 1

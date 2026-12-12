@@ -41,6 +41,9 @@ final class ComposerModel {
     private(set) var caretRequest: ComposerTextView.CaretRequest?
     /// Bumped to pull focus into the text view.
     private(set) var focusToken = 0
+    /// The last request a text view answered. One built later for the same draft (the conversation
+    /// opened again) takes the keyboard only for a request made since; it never does on its own.
+    @ObservationIgnored var focusAnswered = 0
     private var draftKey: String?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
 

@@ -54,7 +54,7 @@ struct CanvasActionBar: View {
                 }
                 .buttonStyle(IconButtonStyle(size: 24))
                 .disabled(forking)
-                .help(strings["forkFromHere"] ?? "")
+                .tip(strings["forkFromHere"] ?? "")
             }
             button("info.circle", "details", onDetails)
         }
@@ -69,7 +69,7 @@ struct CanvasActionBar: View {
     private func button(_ icon: String, _ key: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(icon: icon) }
             .buttonStyle(IconButtonStyle(size: 24))
-            .help(strings[key] ?? "")
+            .tip(strings[key] ?? "")
     }
 }
 
@@ -204,7 +204,7 @@ struct CanvasZoomControls: View {
         Button(action: action) { Image(icon: icon) }
             .buttonStyle(IconButtonStyle(size: 26))
             .disabled(!enabled)
-            .help(strings[key] ?? "")
+            .tip(strings[key] ?? "")
     }
 }
 
@@ -223,14 +223,14 @@ struct CanvasReplayBar: View {
         HStack(spacing: 8) {
             Button(action: onToggle) { Image(icon: playing ? "pause.fill" : "play.fill") }
                 .buttonStyle(IconButtonStyle(size: 26))
-                .help(strings[playing ? "pause" : "play"] ?? "")
+                .tip(strings[playing ? "pause" : "play"] ?? "")
             Slider(value: Binding(get: { Double(min(index, count - 1)) }, set: { index = Int($0.rounded()) }), in: 0...Double(max(count - 1, 1)))
                 .controlSize(.small)
                 .accessibilityLabel(strings["replayPosition"] ?? "")
             Text(verbatim: stamp).font(.riffet(size: S(11)).monospacedDigit()).foregroundStyle(palette.fg3).frame(width: 96, alignment: .trailing)
             Button(action: onEnd) { Image(icon: "xmark") }
                 .buttonStyle(IconButtonStyle(size: 26))
-                .help(strings["endReplay"] ?? "")
+                .tip(strings["endReplay"] ?? "")
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .frame(maxWidth: 520)

@@ -194,14 +194,15 @@ struct HomeView: View {
                     AttemptsSheet(workbench: workbench, projectId: project.id, initial: LaunchChoice(agent: backend, profileId: profileId, model: nonEmpty(model)))
                 }
             }
-            .alert("新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), presenting: worktreeSource) { source in
-                TextField("名称", text: $worktreeName, prompt: Text("留空自动生成"))
-                Button("取消", role: .cancel) {}
-                Button("创建") {
+            .promptSheet(
+                "新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), text: $worktreeName, placeholder: "留空自动生成",
+                action: SheetAction("创建") {
                     let name = worktreeName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task { await isolate(project: source, name: name.isEmpty ? nil : name) }
-                }
-            }
+                    if let source = worktreeSource { Task { await isolate(project: source, name: name.isEmpty ? nil : name) } }
+                    worktreeSource = nil
+                },
+                onCancel: { worktreeSource = nil }
+            )
     }
 
     /// The project menu's data and actions, for the chip above the composer.
@@ -890,7 +891,7 @@ private struct DirectoryMenu: View {
         .buttonStyle(ChipButtonStyle())
         .background(MenuAnchorView(anchor: anchor))
         .fixedSize()
-        .help(selected?.cwd ?? String(localized: "选择项目"))
+        .tip(selected?.cwd ?? String(localized: "选择项目"))
     }
 }
 
@@ -1002,61 +1003,65 @@ struct DirectoryBrowser: View {
     @State private var favorites = FolderFavoritesModel()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
-                Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
-                Spacer()
-                if let path = result?.path {
-                    let starred = favorites.favorite(at: path) != nil
-                    Button { Task { await favorites.toggle(path) } } label: {
-                        Image(icon: starred ? "star.fill" : "star").foregroundStyle(starred ? palette.warning : palette.fg3)
+        SheetScaffold(
+            "选择目录",
+            surface: .flush,
+            primary: SheetAction("在此新建会话", isEnabled: result != nil) {
+                if let path = result?.path { choose(path) }
+                dismiss()
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
+                    Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
+                    Spacer()
+                    if let path = result?.path {
+                        let starred = favorites.favorite(at: path) != nil
+                        Button { Task { await favorites.toggle(path) } } label: {
+                            Image(icon: starred ? "star.fill" : "star").foregroundStyle(starred ? palette.warning : palette.fg3)
+                        }
+                        .buttonStyle(IconButtonStyle())
+                        .tip(starred ? "取消收藏此目录" : "收藏此目录")
                     }
-                    .buttonStyle(.borderless)
-                    .help(starred ? "取消收藏此目录" : "收藏此目录")
+                    Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.riffetCheckbox)
                 }
-                Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.checkbox)
-            }
-            .padding(12)
-            if !favorites.favorites.isEmpty {
-                FolderFavoriteStrip(model: favorites, currentPath: result?.path) { load($0.path) }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-            }
-            Divider()
-            List(entries, id: \.name) { entry in
-                let path = ((result?.path ?? "") as NSString).appendingPathComponent(entry.name)
-                // The listing marks a symlinked favorite by its target; the model knows the rest.
-                let favorite = favorites.favorite(at: path) ?? entry.favoriteId.flatMap { id in favorites.favorites.first { $0.id == id } }
-                HStack(spacing: 4) {
-                    Button { load(path) } label: {
-                        Label(entry.name, icon: "folder").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .padding(.horizontal, Space.lg + Space.xs)
+                .padding(.bottom, Space.sm)
+                if !favorites.favorites.isEmpty {
+                    FolderFavoriteStrip(model: favorites, currentPath: result?.path) { load($0.path) }
+                        .padding(.horizontal, Space.lg + Space.xs)
+                        .padding(.bottom, Space.sm)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(entries, id: \.name) { entry in
+                            let path = ((result?.path ?? "") as NSString).appendingPathComponent(entry.name)
+                            // The listing marks a symlinked favorite by its target; the model knows the rest.
+                            let favorite = favorites.favorite(at: path) ?? entry.favoriteId.flatMap { id in favorites.favorites.first { $0.id == id } }
+                            HStack(spacing: Space.xs) {
+                                Button { load(path) } label: {
+                                    Label(entry.name, icon: "folder").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    Task { if let favorite { await favorites.remove(favorite) } else { await favorites.add(path) } }
+                                } label: {
+                                    Image(icon: favorite == nil ? "star" : "star.fill").foregroundStyle(favorite == nil ? palette.fg4 : palette.warning)
+                                }
+                                .buttonStyle(IconButtonStyle())
+                                .tip(favorite == nil ? "收藏" : "取消收藏")
+                            }
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xxs)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    Button {
-                        Task { if let favorite { await favorites.remove(favorite) } else { await favorites.add(path) } }
-                    } label: {
-                        Image(icon: favorite == nil ? "star" : "star.fill").foregroundStyle(favorite == nil ? palette.fg4 : palette.warning)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(favorite == nil ? "收藏" : "取消收藏")
+                    .padding(.horizontal, Space.lg)
                 }
+                .frame(height: 300)
+                if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(Space.sm) }
             }
-            if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(8) }
-            Divider()
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("在此新建会话") {
-                    if let path = result?.path { choose(path) }
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(result == nil)
-            }
-            .padding(12)
         }
-        .frame(width: 520, height: 480)
         .task {
             load(nil)
             await favorites.load(workbench.host.api)

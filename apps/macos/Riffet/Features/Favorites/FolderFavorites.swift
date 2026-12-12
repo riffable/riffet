@@ -73,18 +73,10 @@ final class FolderFavoritesModel {
     func rename(_ favorite: FolderFavorite) async {
         guard let api else { return }
         let folder = folderName(favorite.path)
-        let alert = NSAlert()
-        alert.messageText = String(localized: "重命名收藏")
-        alert.informativeText = String(localized: "留空则显示目录名")
-        let field = NSTextField(string: favorite.label ?? folder)
-        field.placeholderString = folder
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: String(localized: "保存"))
-        alert.addButton(withTitle: String(localized: "取消"))
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = DrawnDialog.prompt(
+            String(localized: "重命名收藏"), message: String(localized: "留空则显示目录名"), text: favorite.label ?? folder,
+            placeholder: folder, action: String(localized: "保存")
+        ) else { return }
         let label = value.isEmpty || value == folder ? "" : value
         guard label != (favorite.label ?? "") else { return }
         do {
@@ -111,10 +103,7 @@ final class FolderFavoritesModel {
     }
 
     private func alert(_ title: String, _ message: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.runModal()
+        DrawnDialog.notice(title, message: message)
     }
 }
 
@@ -167,10 +156,10 @@ struct FolderFavoriteChip: View {
             if !favorite.exists {
                 Button { Task { await model.remove(favorite) } } label: { Image(icon: "xmark").font(.riffet(size: S(8.5), weight: .bold)) }
                     .buttonStyle(IconButtonStyle(size: 20))
-                    .help("移除收藏")
+                    .tip("移除收藏")
             }
         }
-        .help(favorite.path)
+        .tip(favorite.path)
         .contextMenu { FolderFavoriteMenuItems(model: model, favorite: favorite) }
     }
 }

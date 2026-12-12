@@ -75,9 +75,12 @@ struct TranscriptText {
         let lineHeight = lineHeight ?? style.bodyLineHeight
         var paragraphs: [Paragraph] = []
         let body = color ?? (muted || quoted ? style.color(\.fg2) : style.color(\.fg))
+        var previous: MarkdownBlock?
         for block in blocks {
             let start = paragraphs.count
-            emit(block, into: &paragraphs, indent: 0, gap: gap, body: body, size: size, lineHeight: lineHeight)
+            let afterHeading = if case .heading? = previous { true } else { false }
+            emit(block, into: &paragraphs, indent: 0, gap: Self.gap(before: block, after: previous, base: gap), afterHeading: afterHeading, body: body, size: size, lineHeight: lineHeight)
+            previous = block
             if headings, case let .heading(level, _) = block, start < paragraphs.count {
                 let value = paragraphs[start].text
                 value.addAttribute(.riffetHeading, value: level, range: NSRange(location: 0, length: value.length))
@@ -102,7 +105,17 @@ struct TranscriptText {
         return result
     }
 
-    private mutating func emit(_ block: MarkdownBlock, into paragraphs: inout [Paragraph], indent: CGFloat, gap: CGFloat, body: NSColor, size: CGFloat = MarkdownStyle.bodySize, lineHeight: CGFloat? = nil) {
+    /// The space above [block] in a prose run: a list hugs the sentence that introduces it, and what
+    /// follows a heading hugs the heading. [base] is the run's paragraph gap.
+    static func gap(before block: MarkdownBlock, after previous: MarkdownBlock?, base: CGFloat) -> CGFloat {
+        switch (previous, block) {
+        case (.heading?, _): MarkdownStyle.headingGapBelow
+        case (.paragraph?, .list): min(base, MarkdownStyle.listLeadGap)
+        default: base
+        }
+    }
+
+    private mutating func emit(_ block: MarkdownBlock, into paragraphs: inout [Paragraph], indent: CGFloat, gap: CGFloat, afterHeading: Bool = false, body: NSColor, size: CGFloat = MarkdownStyle.bodySize, lineHeight: CGFloat? = nil) {
         let lineHeight = lineHeight ?? style.bodyLineHeight
         switch block {
         case let .paragraph(text):
@@ -114,25 +127,30 @@ struct TranscriptText {
             let metrics = MarkdownStyle.heading(level)
             // Medium: PingFang's semibold is near black, and size plus the space above already rank a heading.
             let content = inline(text, size: metrics.0, weight: .medium, color: style.color(\.fg))
-            content.addAttribute(.kern, value: -0.07, range: NSRange(location: 0, length: content.length))
-            var paragraph = Paragraph(text: content, lineGap: style.lineGap(size: metrics.0, lineHeight: metrics.1), gapBefore: gap + MarkdownStyle.headingGapExtra)
+            // Tightened on top of the kern inline set (the room beside code, full-width punctuation).
+            content.enumerateAttribute(.kern, in: NSRange(location: 0, length: content.length)) { value, range, _ in
+                content.addAttribute(.kern, value: ((value as? NSNumber)?.doubleValue ?? 0) - 0.07, range: range)
+            }
+            // The extra room above belongs to a heading that follows something; a heading that
+            // follows a heading keeps the gap it was given.
+            var paragraph = Paragraph(text: content, lineGap: style.lineGap(size: metrics.0, lineHeight: metrics.1), gapBefore: afterHeading ? gap : gap + MarkdownStyle.headingGapExtra)
             paragraph.firstIndent = indent
             paragraph.indent = indent
             paragraphs.append(paragraph)
         case let .list(ordered, start, items):
             for (index, item) in items.enumerated() {
-                list(item, marker: marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size), ordered: ordered, into: &paragraphs, indent: indent, gap: index == 0 ? gap : MarkdownStyle.listItemGap, body: body, size: size, lineHeight: lineHeight)
+                list(item, marker: marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size, nested: indent > 0), ordered: ordered, into: &paragraphs, indent: indent, gap: index == 0 ? gap : MarkdownStyle.listItemGap, body: body, size: size, lineHeight: lineHeight)
             }
         default:
             break
         }
     }
 
-    /// One list item: the marker in its own column (16pt, or 20pt right-aligned for a number), the
-    /// text 6pt after it, and every further line and block hanging at the text.
+    /// One list item: the marker in its own column (a bullet centred at 14pt, a number ending at
+    /// 18pt), the text at 24pt, and every further line and block hanging at the text.
     private mutating func list(_ item: MarkdownListItem, marker: NSAttributedString, ordered: Bool, into paragraphs: inout [Paragraph], indent: CGFloat, gap: CGFloat, body: NSColor, size: CGFloat = MarkdownStyle.bodySize, lineHeight: CGFloat? = nil) {
         let lineHeight = lineHeight ?? style.bodyLineHeight
-        let content = indent + (ordered ? MarkdownStyle.orderedContent : MarkdownStyle.unorderedContent)
+        let content = indent + MarkdownStyle.listContent
         let tabs = [
             NSTextTab(textAlignment: ordered ? .right : .center, location: indent + (ordered ? MarkdownStyle.orderedMarkerRight : MarkdownStyle.unorderedMarkerCentre)),
             NSTextTab(textAlignment: .left, location: content),
@@ -142,7 +160,9 @@ struct TranscriptText {
         lead.append(NSAttributedString(string: "\t", attributes: [.font: style.font(size)]))
         let first = paragraphs.count
         for (index, block) in item.blocks.enumerated() {
-            emit(block, into: &paragraphs, indent: content, gap: index == 0 ? gap : MarkdownStyle.listBlockGap, body: body, size: size, lineHeight: lineHeight)
+            // A list nested in the item sits as close as the next item would.
+            let inner: CGFloat = if case .list = block { MarkdownStyle.listItemGap } else { MarkdownStyle.listBlockGap }
+            emit(block, into: &paragraphs, indent: content, gap: index == 0 ? gap : inner, body: body, size: size, lineHeight: lineHeight)
         }
         let opensWithText: Bool
         if first < paragraphs.count, case .list = item.blocks.first { opensWithText = false } else { opensWithText = first < paragraphs.count }
@@ -159,19 +179,43 @@ struct TranscriptText {
         }
     }
 
-    func marker(ordered: Bool, number: Int, checkbox: Bool?, size: CGFloat = MarkdownStyle.bodySize) -> NSAttributedString {
+    /// A list item's marker. A number is in the body face with even-width figures, so it shares
+    /// the text's baseline and a column of numbers lines up; a bullet is a drawn dot centred on the
+    /// cap height (a hollow one in a nested list), the same size in every font.
+    func marker(ordered: Bool, number: Int, checkbox: Bool?, size: CGFloat = MarkdownStyle.bodySize, nested: Bool = false) -> NSAttributedString {
         if let checked = checkbox {
             return symbol(checked ? "checkmark.square.fill" : "square", size: 13, color: checked ? style.color(style.mark) : style.color(\.fg4), plain: checked ? "[x] " : "[ ] ")
         }
-        let font = ordered ? NSFont.riffetDigits(size: style.s(size)) : style.font(size)
-        return NSAttributedString(string: ordered ? "\(number)." : "•", attributes: [.font: font, .foregroundColor: style.color(\.fg3)])
+        let font = style.font(size)
+        if ordered {
+            let feature: [NSFontDescriptor.FeatureKey: Int] = [.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]
+            let digits = NSFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [feature]]), size: font.pointSize) ?? font
+            return NSAttributedString(string: "\(number).", attributes: [.font: digits, .foregroundColor: style.color(\.fg3)])
+        }
+        let side = max(4, (font.pointSize * 0.36 * 2).rounded() / 2)
+        let color = style.color(\.fg3)
+        let attachment = NSTextAttachment()
+        attachment.image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            color.set()
+            if nested {
+                NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
+            } else {
+                NSBezierPath(ovalIn: rect).fill()
+            }
+            return true
+        }
+        attachment.bounds = CGRect(x: 0, y: (font.capHeight - side) / 2, width: side, height: side)
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttributes([.font: font, .riffetPlain: nested ? "◦" : "•"], range: NSRange(location: 0, length: result.length))
+        return result
     }
 
     /// Emphasis at the web's weights, inline code in the code face, links and file mentions, and
     /// formulas as their rendered images.
     mutating func inline(_ text: AttributedString, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSMutableAttributedString {
         let result = NSMutableAttributedString()
-        // The code face alone marks inline code, a step smaller, with a narrow space each side.
+        // The code face marks inline code, a step smaller and a step lighter than the prose.
+        var codeRanges: [NSRange] = []
         for run in text.runs {
             let piece = String(text[run.range].characters)
             if let link = run.link, let tex = MathText.tex(link) {
@@ -189,7 +233,10 @@ struct TranscriptText {
                 attributes[.font] = intent.contains(.emphasized) ? style.italic(font) : font
                 attributes[.baselineOffset] = inlineTag == .sup ? size * 0.35 : -size * 0.18
             } else if code {
+                // In the prose's own ink on a faint chip (DECISIONS 2026-12-12); the chip, not a
+                // lighter ink, sets it apart.
                 attributes[.font] = style.mono(MarkdownStyle.inlineCodeSize * size / MarkdownStyle.bodySize, strong ? .semibold : .regular)
+                attributes[.riffetCodeChip] = style.color(\.fg, MarkdownStyle.inlineCodeChip)
             } else {
                 // Medium, not semibold: PingFang's semibold turns a bolded sentence into a black bar.
                 // Text that is already heavier (headings) keeps its weight.
@@ -213,13 +260,70 @@ struct TranscriptText {
                     attributes[.underlineColor] = style.color(\.lineStrong)
                 }
             }
-            // A narrow no-break space each side cannot wrap away from the code.
-            let pad = code ? NSAttributedString(string: "\u{202F}", attributes: [.font: style.font(MarkdownStyle.bodySize)]) : nil
-            if let pad { result.append(pad) }
+            if code { codeRanges.append(NSRange(location: result.length, length: (piece as NSString).length)) }
             result.append(NSAttributedString(string: piece, attributes: attributes))
-            if let pad { result.append(pad) }
         }
+        spaceCode(in: result, codeRanges, size: size)
+        autospace(result, codeRanges, size: size)
         return result
+    }
+
+    /// Room for each inline code chip: its padding and a sliver of margin on both sides, as kern on
+    /// the character before the code and on the code's last character. Text that already leaves room
+    /// gives less: a space, or the blank half of a full-width mark (the right half of ，。」）, the
+    /// left half of 「（). Full-width punctuation touching code also gets an explicit zero kern: left
+    /// alone, the text system squeezes it to half width (`了：`code`` reads `了:code`). The chip is
+    /// drawn by `CodeChipLayoutManager`.
+    private func spaceCode(in result: NSMutableAttributedString, _ ranges: [NSRange], size: CGFloat) {
+        let characters = result.mutableString
+        let room = MarkdownStyle.inlineCodePad + MarkdownStyle.inlineCodeMargin
+        let space = style.font(size).advancement(forGlyph: style.font(size).glyph(withName: "space")).width
+        func blankRight(_ unit: unichar) -> Bool { "，。、；：！？」』）】》〉”’".utf16.contains(unit) } // i18n-ignore punctuation classes, not text
+        func blankLeft(_ unit: unichar) -> Bool { "「『（【《〈“‘".utf16.contains(unit) } // i18n-ignore punctuation classes, not text
+        func whitespace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0xA0 || unit == 0x202F }
+        func punctuation(_ unit: unichar) -> Bool { (0x3000...0x303F).contains(unit) || (0xFF00...0xFF60).contains(unit) || (0x2018...0x201D).contains(unit) }
+        func hold(_ index: Int) {
+            guard punctuation(characters.character(at: index)), result.attribute(.kern, at: index, effectiveRange: nil) == nil else { return }
+            result.addAttribute(.kern, value: 0, range: NSRange(location: index, length: 1))
+        }
+        func add(_ value: CGFloat, at index: Int) {
+            guard value > 0 else { return }
+            let current = result.attribute(.kern, at: index, effectiveRange: nil) as? CGFloat ?? 0
+            result.addAttribute(.kern, value: current + value, range: NSRange(location: index, length: 1))
+        }
+        for range in ranges where range.length > 0 {
+            if range.location > 0 {
+                let unit = characters.character(at: range.location - 1)
+                hold(range.location - 1)
+                add(blankRight(unit) ? 0 : whitespace(unit) ? room - space : room, at: range.location - 1)
+            }
+            let after = NSMaxRange(range)
+            let next = after < characters.length ? characters.character(at: after) : nil
+            if next != nil { hold(after) }
+            add(next.map { blankLeft($0) ? 0 : whitespace($0) ? room - space : room } ?? room, at: after - 1)
+        }
+    }
+
+    /// An eighth of the body between a Chinese, Japanese or Korean character and a Latin letter or
+    /// digit written against it, as the web's `text-autospace`; a space already there, punctuation
+    /// and inline code (which has its chip) get nothing.
+    private func autospace(_ result: NSMutableAttributedString, _ codeRanges: [NSRange], size: CGFloat) {
+        let characters = result.mutableString
+        guard characters.length > 1 else { return }
+        func ideograph(_ unit: unichar) -> Bool {
+            (0x3040...0x30FF).contains(unit) || (0x3400...0x4DBF).contains(unit) || (0x4E00...0x9FFF).contains(unit)
+                || (0xAC00...0xD7AF).contains(unit) || (0xF900...0xFAFF).contains(unit)
+        }
+        func latin(_ unit: unichar) -> Bool { (0x30...0x39).contains(unit) || (0x41...0x5A).contains(unit) || (0x61...0x7A).contains(unit) }
+        func code(_ index: Int) -> Bool { codeRanges.contains { NSLocationInRange(index, $0) } }
+        let gap = style.s(size) / 8
+        for index in 0..<(characters.length - 1) {
+            let a = characters.character(at: index), b = characters.character(at: index + 1)
+            guard (ideograph(a) && latin(b)) || (latin(a) && ideograph(b)), !code(index), !code(index + 1) else { continue }
+            guard result.attribute(.attachment, at: index, effectiveRange: nil) == nil else { continue }
+            let current = result.attribute(.kern, at: index, effectiveRange: nil) as? CGFloat ?? 0
+            result.addAttribute(.kern, value: current + gap, range: NSRange(location: index, length: 1))
+        }
     }
 
     private mutating func formula(_ tex: String, size: CGFloat) -> NSAttributedString {

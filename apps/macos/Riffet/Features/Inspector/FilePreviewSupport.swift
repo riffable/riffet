@@ -52,7 +52,7 @@ struct SystemFilePreview: View {
             } else if let failure {
                 ContentUnavailableView("无法预览", icon: "doc", description: Text(failure))
             } else {
-                ProgressView()
+                Spinner(size: .regular)
             }
         }
         .task(id: url) {
@@ -155,14 +155,13 @@ private struct AttachmentPreviewPage: View {
                 Button {
                     Task { notice = await ProjectDownloads.saveAttachment(id: id, name: name) }
                 } label: { Image(icon: "arrow.down.circle") }
-                    .help("下载")
+                    .tip("下载")
                 Button(action: close) { Image(icon: "xmark") }
-                    .help("关闭")
+                    .tip("关闭")
             }
             .buttonStyle(IconButtonStyle())
             .padding(.horizontal, Space.sm)
             .frame(height: InspectorMetrics.headerHeight)
-            PanelRule()
             if (name as NSString).pathExtension.lowercased() == "pdf" {
                 SystemFilePreview(url: url, name: name)
             } else if let rendered = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(url) {

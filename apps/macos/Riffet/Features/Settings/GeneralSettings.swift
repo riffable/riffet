@@ -43,7 +43,7 @@ struct GeneralSettings: View {
                 SettingsRow("登录时打开 Riffet") {
                     Toggle("登录时打开 Riffet", isOn: $launchAtLogin)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .onChange(of: launchAtLogin) { _, on in updateLoginItem(on) }
                 }
                 if let loginError {
@@ -52,13 +52,13 @@ struct GeneralSettings: View {
                 SettingsRow("关闭窗口后只保留菜单栏图标") {
                     Toggle("关闭窗口后只保留菜单栏图标", isOn: $menuBarOnly)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .onChange(of: menuBarOnly) { _, _ in AppPresence.apply() }
                 }
                 SettingsRow("在菜单栏显示运行进度") {
                     Toggle("在菜单栏显示运行进度", isOn: $menuBarProgress)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
             }
 
@@ -66,7 +66,7 @@ struct GeneralSettings: View {
                 SettingsRow(String(localized: "审批前验证 Touch ID"), detail: String(localized: "未通过时 Agent 继续等待。")) {
                     Toggle("审批前验证 Touch ID", isOn: $touchID)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
             }
 
@@ -132,7 +132,7 @@ struct NotificationSettings: View {
                 SettingsRow("会话完成、失败或等待确认时通知我") {
                     Toggle("会话完成、失败或等待确认时通知我", isOn: $notifications)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 // Only a permission that is missing is shown; an allowed one needs nothing.
@@ -158,7 +158,7 @@ struct NotificationSettings: View {
                     LabeledContent {
                         Toggle("网页端会话提醒", isOn: serverNotifications)
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .toggleStyle(.riffetSwitch)
                             .disabled(serverBusy)
                     } label: {
                         HStack(spacing: Space.sm) {

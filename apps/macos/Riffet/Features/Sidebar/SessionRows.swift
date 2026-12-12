@@ -109,14 +109,14 @@ struct SessionRow: View, Equatable {
             if SessionStatePill.shows(session.state, unread: unread) {
                 SessionStatePill(state: session.state)
             } else if SessionStatePill.running(session.state) {
-                Spinner(size: .mini).help("运行中").accessibilityLabel("运行中")
+                Spinner(size: .mini).tip("运行中").accessibilityLabel("运行中")
             } else if unread {
                 Circle().fill(palette.fg).frame(width: 6, height: 6).accessibilityLabel("未读")
             } else if session.terminalHold != nil {
                 Image(icon: "terminal")
                     .font(.riffet(size: S(10)))
                     .foregroundStyle(palette.fg4)
-                    .help("在终端中")
+                    .tip("在终端中")
             } else if marked {
                 Image(icon: "bookmark.fill")
                     .font(.riffet(size: S(10)))
@@ -197,11 +197,11 @@ struct SessionLeadingMark: View {
                 Image(icon: "terminal")
                     .font(.riffet(size: S(DisplayPreferences.shared.style.text.label - 1)))
                     .foregroundStyle(palette.fg3)
-                    .help("在终端中")
+                    .tip("在终端中")
             } else if running, let taskStatus {
                 WorkItemStatusIcon(status: taskStatus, running: true)
             } else if running {
-                Spinner(size: .mini).help("运行中").accessibilityLabel("运行中")
+                Spinner(size: .mini).tip("运行中").accessibilityLabel("运行中")
             } else if session.state == .waiting {
                 dot(palette.warning, halo: true)
             } else if unread {
@@ -261,7 +261,7 @@ struct WorkItemStatusIcon: View {
         .frame(width: 14, height: 14)
         .accessibilityElement()
         .accessibilityLabel(running ? "\(label) · \(String(localized: "运行中"))" : label)
-        .help(label)
+        .tip(label)
     }
 
     /// The fill from twelve o'clock clockwise to [degrees] past three o'clock: half for 进行中, three quarters for 待验收.

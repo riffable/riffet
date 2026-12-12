@@ -1,6 +1,116 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "选择目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Folder"
+          }
+        }
+      }
+    },
+    "新标签页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Tab"
+          }
+        }
+      }
+    },
+    "停靠在右侧": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock on the Right"
+          }
+        }
+      }
+    },
+    "停靠在下方": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock at the Bottom"
+          }
+        }
+      }
+    },
+    "运行中的终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running Terminals"
+          }
+        }
+      }
+    },
+    "结束终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Terminal"
+          }
+        }
+      }
+    },
+    "面板位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel Position"
+          }
+        }
+      }
+    },
+    "面板高度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel Height"
+          }
+        }
+      }
+    },
+    "终端在对话页中显示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown in the conversation"
+          }
+        }
+      }
+    },
+    "最近": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent"
+          }
+        }
+      }
+    },
+    "排查": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Troubleshoot"
+          }
+        }
+      }
+    },
     "输入框": {
       "localizations": {
         "en": {
@@ -7409,16 +7519,6 @@
         }
       }
     },
-    "停靠到侧边": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock to Side"
-          }
-        }
-      }
-    },
     "全屏编辑": {
       "localizations": {
         "en": {
@@ -8713,12 +8813,22 @@
         }
       }
     },
-    "变更与文件 (⌥⌘I)": {
+    "打开侧板 (⌥⌘I)": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Changes and Files (⌥⌘I)"
+            "value": "Open Side Panel (⌥⌘I)"
+          }
+        }
+      }
+    },
+    "收起侧板 (⌥⌘I)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Side Panel (⌥⌘I)"
           }
         }
       }
@@ -13308,26 +13418,6 @@
         }
       }
     },
-    "收起终端面板": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse terminal panel"
-          }
-        }
-      }
-    },
-    "收起终端面板（进程继续运行）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse terminal panel (process keeps running)"
-          }
-        }
-      }
-    },
     "收起这一会话的轮次": {
       "localizations": {
         "en": {
@@ -13954,6 +14044,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can't disable “Open at login”: %@"
+          }
+        }
+      }
+    },
+    "无法关闭 Shell": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't close Shell"
           }
         }
       }
@@ -16528,16 +16628,6 @@
         }
       }
     },
-    "没有终端": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No terminal"
-          }
-        }
-      }
-    },
     "没有读到进程信息。": {
       "localizations": {
         "en": {
@@ -17920,6 +18010,26 @@
         }
       }
     },
+    "已处理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processed"
+          }
+        }
+      }
+    },
+    "已停止": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped"
+          }
+        }
+      }
+    },
     "处理中": {
       "localizations": {
         "en": {
@@ -18053,16 +18163,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminal colors (16 colors)"
-          }
-        }
-      }
-    },
-    "终端高度": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal height"
           }
         }
       }
@@ -25171,6 +25271,176 @@
           "stringUnit": {
             "state": "translated",
             "value": "Too large; content not kept"
+          }
+        }
+      }
+    },
+    "尝试完成进度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attempts completed"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "已展开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        }
+      }
+    },
+    "已收起": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
+          }
+        }
+      }
+    },
+    "日历": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar"
+          }
+        }
+      }
+    },
+    "Branch name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Branch name"
+          }
+        }
+      }
+    },
+    "隐藏侧栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Sidebar"
+          }
+        }
+      }
+    },
+    "显示侧栏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Sidebar"
+          }
+        }
+      }
+    },
+    "收起侧板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Side Panel"
+          }
+        }
+      }
+    },
+    "打开侧板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Side Panel"
+          }
+        }
+      }
+    },
+    "退出侧板全屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exit Side Panel Full Screen"
+          }
+        }
+      }
+    },
+    "侧板全屏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side Panel Full Screen"
+          }
+        }
+      }
+    },
+    "显示变更": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Changes"
+          }
+        }
+      }
+    },
+    "显示文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Files"
+          }
+        }
+      }
+    },
+    "收起终端": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Terminal"
+          }
+        }
+      }
+    },
+    "切换到对话视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Conversation View"
+          }
+        }
+      }
+    },
+    "切换到终端视图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Terminal View"
           }
         }
       }

@@ -326,6 +326,14 @@ struct Palette: Sendable {
     }
 }
 
+extension RiffetPaletteValues {
+    /// The grouped surface under settings cards (DECISIONS 2026-12-05): `bgSubtle` in a light palette,
+    /// `bg` in a dark one, where `bgSubtle` is barely off `bgElevated` and the cards would not stand out.
+    var bgGrouped: RiffetRGBA {
+        0.2126 * bg.red + 0.7152 * bg.green + 0.0722 * bg.blue < 0.5 ? bg : bgSubtle
+    }
+}
+
 private final class PaletteCache: @unchecked Sendable {
     static let shared = PaletteCache()
 

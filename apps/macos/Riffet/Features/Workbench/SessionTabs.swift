@@ -310,8 +310,8 @@ final class SessionTabs {
     }
 
     /// Shows [id], as a click on its tab does.
-    func activate(_ id: String, clicked: Bool = true) {
-        workbench?.sidebar.pick(id, clicked: clicked)
+    func activate(_ id: String) {
+        workbench?.sidebar.pick(id)
     }
 
     // MARK: Closing
@@ -385,7 +385,7 @@ final class SessionTabs {
             if !hasTab(last.sessionId) {
                 insertNormal(SessionTabEntry(sessionId: last.sessionId, preview: false), at: min(last.index, zones.normal.count))
             }
-            activate(last.sessionId, clicked: false)
+            activate(last.sessionId)
             return
         }
     }
@@ -399,7 +399,7 @@ final class SessionTabs {
         guard !order.isEmpty else { return }
         let at = current.flatMap { order.firstIndex(of: $0) }
         let target = at.map { ($0 + delta + order.count) % order.count } ?? (delta > 0 ? 0 : order.count - 1)
-        activate(order[target], clicked: false)
+        activate(order[target])
     }
 
     /// 1–8 are the nth tab; 9 is the last.
@@ -407,7 +407,7 @@ final class SessionTabs {
         let zones = self.zones
         let order = (zones.pinned + zones.normal).map(\.id)
         let id = position >= 9 ? order.last : (order.indices.contains(position - 1) ? order[position - 1] : nil)
-        if let id { activate(id, clicked: false) }
+        if let id { activate(id) }
     }
 
     var commands: SessionTabCommands {

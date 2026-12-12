@@ -78,14 +78,12 @@ struct PluginPageForm: View {
             do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             await model.load(api, plugin: plugin.id, quiet: true)
         }
-        .confirmationDialog(confirming?.confirm ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
-            if let button = confirming {
-                Button(button.label, role: button.destructive ? .destructive : nil) { confirming = nil; run(button) }
-            }
-            Button("取消", role: .cancel) { confirming = nil }
-        } message: {
-            if let detail = confirming?.confirmDetail { Text(detail) }
-        }
+        .confirmSheet(
+            item: $confirming,
+            title: { Text(verbatim: $0.confirm ?? "") },
+            message: { item in item.confirmDetail.map { Text(verbatim: $0) } },
+            action: { button in SheetAction(verbatim: button.label, kind: button.destructive ? .danger : .primary) { run(button) } }
+        )
     }
 
     private func set(_ change: PluginPageValue) {
@@ -135,7 +133,7 @@ private struct PluginPageRow: View {
         case "toggle":
             SettingsRow(item.label, detail: item.detail) {
                 Toggle(item.label, isOn: Binding(get: { item.on }, set: { on in set(.toggle(item.key ?? "", on)) }))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(locked)
+                    .labelsHidden().toggleStyle(.riffetSwitch).controlSize(.small).disabled(locked)
             }
         case "text": PluginPageTextRow(item: item, locked: locked, set: set)
         case "list": PluginPageListRow(item: item, locked: locked, set: set)
@@ -203,7 +201,7 @@ private struct PluginPageTextRow: View {
                         TextField(item.placeholder ?? "", text: $draft)
                     }
                 }
-                .textFieldStyle(.roundedBorder).labelsHidden().frame(maxWidth: 320)
+                .textFieldStyle(RiffetFieldStyle()).labelsHidden().frame(maxWidth: 320)
                 .focused($focused).onSubmit(commit).disabled(locked)
                 if item.secret && item.set { Button("清除") { set(.text(item.key ?? "", nil)) }.controlSize(.small).disabled(locked) }
             }
@@ -241,11 +239,11 @@ private struct PluginPageListRow: View {
                             Image(icon: "xmark").font(.riffet(size: S(10), weight: .semibold))
                         }
                         .buttonStyle(IconButtonStyle(size: 20)).disabled(locked)
-                        .help(String(localized: "移除 \(value)")).accessibilityLabel(String(localized: "移除 \(value)"))
+                        .tip(String(localized: "移除 \(value)")).accessibilityLabel(String(localized: "移除 \(value)"))
                     }
                 }
                 TextField(item.placeholder ?? "", text: $draft)
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    .textFieldStyle(RiffetFieldStyle()).frame(maxWidth: 320)
                     .focused($focused).onSubmit(add).disabled(locked)
             }
         }

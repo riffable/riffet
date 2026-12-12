@@ -139,7 +139,7 @@ struct PublishSection: View {
             if let branch {
                 Button { expanded.toggle() } label: { headerLabel(branch) }
                     .buttonStyle(HoverRowStyle())
-                    .help(expanded ? plain("Collapse") : plain("Push, PR and merge"))
+                    .tip(expanded ? plain("Collapse") : plain("Push, PR and merge"))
             } else {
                 HStack(spacing: Space.sm) {
                     Image(icon: "arrow.triangle.branch").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
@@ -214,7 +214,7 @@ struct PublishSection: View {
     private var worktreeBadge: some View {
         if project.worktree != nil {
             GitMetaBadge(text: "Worktree", tint: palette.accent)
-                .help("\(worktreeBranchLabel(project.worktree?.branch))\n\(tildePath(path: project.cwd))")
+                .tip("\(worktreeBranchLabel(project.worktree?.branch))\n\(tildePath(path: project.cwd))")
                 .fixedSize()
         }
     }
@@ -264,7 +264,7 @@ struct PublishSection: View {
                         if pullLoading { Spinner(size: .mini) } else { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
                     }
                     .buttonStyle(IconButtonStyle())
-                    .help(plain("Refresh PR status"))
+                    .tip(plain("Refresh PR status"))
                     .disabled(pullLoading)
                 }
             }
@@ -314,7 +314,7 @@ struct PublishSection: View {
             Button { Task { await push(nil) } } label: { pushLabel(branch.upstream != nil ? GitCopy.push : "Publish Branch") }
                 .buttonStyle(SolidButtonStyle(kind: .secondary))
                 .disabled(busy != nil || branch.head == nil || (branch.upstream != nil && branch.ahead == 0))
-                .help(branch.upstream != nil && branch.ahead == 0 ? plain("Nothing to push") : plain("Push the current branch"))
+                .tip(branch.upstream != nil && branch.ahead == 0 ? plain("Nothing to push") : plain("Push the current branch"))
         }
     }
 
@@ -340,7 +340,7 @@ struct PublishSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .help(pr.url)
+            .tip(pr.url)
             FlowLayout(spacing: 5) {
                 switch pr.state {
                 case "MERGED": GitMetaBadge(text: "Merged", tint: palette.accent)
@@ -383,7 +383,7 @@ struct PublishSection: View {
                                 if let url = item.url, !url.isEmpty {
                                     Button { openLink(url) } label: { Text(item.name).lineLimit(1).truncationMode(.tail) }
                                         .buttonStyle(.plain)
-                                        .help(url)
+                                        .tip(url)
                                 } else {
                                     Text(item.name).lineLimit(1).truncationMode(.tail)
                                 }
@@ -409,7 +409,7 @@ struct PublishSection: View {
                 }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(sessionId == nil || busy != nil)
-                .help(sessionId == nil ? plain("Open a conversation of this project first") : plain("Send the failed checks to the current conversation"))
+                .tip(sessionId == nil ? plain("Open a conversation of this project first") : plain("Send the failed checks to the current conversation"))
             }
         }
         .padding(Space.sm + 2)
@@ -580,7 +580,7 @@ private struct PullRequestSheet: View {
             field("Description") { GitTextArea(placeholder: trimmedTitle.isEmpty ? "Add a title first" : "Optional", text: $text, lines: 3...8).disabled(trimmedTitle.isEmpty) }
             HStack(alignment: .bottom, spacing: Space.md) {
                 field("Base") { GitField(placeholder: "Default branch", text: $base) }
-                Toggle(isOn: $draft) { Text(verbatim: "Draft") }.toggleStyle(.switch).controlSize(.small).fixedSize().padding(.bottom, 4)
+                Toggle(isOn: $draft) { Text(verbatim: "Draft") }.toggleStyle(.riffetSwitch).controlSize(.small).fixedSize().padding(.bottom, 4)
             }
             if let error { GitInlineError(message: error, summary: errorSummary).clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)) }
             HStack {
@@ -693,7 +693,7 @@ private struct MergeWorktreeSheet: View {
                     Text(verbatim: "The branch is kept; the project of this directory is archived.").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
                 }
             }
-            .toggleStyle(.switch)
+            .toggleStyle(.riffetSwitch)
             .controlSize(.small)
             if let conflicts {
                 VStack(alignment: .leading, spacing: 4) {

@@ -139,7 +139,7 @@ struct WebHandoffButton: View {
             let title = String(localized: "在 Web 中打开")
             Button { WebHandoff.open(page, in: workbench) } label: { Image(icon: "arrow.up.right.square") }
                 .buttonStyle(IconButtonStyle())
-                .help(title)
+                .tip(title)
                 .accessibilityLabel(title)
         }
     }

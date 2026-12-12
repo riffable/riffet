@@ -19,6 +19,7 @@ import type { NavPage } from './state/navStore';
 import { useStores } from './state/stores';
 import { togglePanelTab } from './WorkbenchHeader';
 import { resolveSplitOrientation } from './workspace/workspaceStore';
+import { focusNewSessionComposer } from './use-global-shortcuts';
 
 export interface WorkbenchPaletteContext {
   desktop: boolean;
@@ -37,7 +38,7 @@ export interface WorkbenchPaletteContext {
   mainViews: ViewEntry[];
   sidebarViews: ViewEntry[];
   pluginActions: () => PaletteAction[];
-  newSession: () => void;
+  newSession: () => Promise<boolean>;
   openAssistant: () => void;
   openPage: (page: NavPage) => void;
   openMainView: (viewId: string) => void;
@@ -55,7 +56,7 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
     const panelShows = (tab: string) => ui.get().panelOpen && ui.get().panelTab === tab;
     const composerShown = !attemptsGroupId && !pageOpen && Boolean(project) && !session?.archivedAt;
     return [
-      { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, run: newSession },
+      { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => focusNewSessionComposer(newSession()) },
       ...(assistantProject ? [{ id: 'open-assistant', label: t`打开个人助理`, keywords: 'assistant', icon: <IconBot className="size-4 shrink-0 text-fg-3" />, run: openAssistant }] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-stats', label: t`打开统计`, keywords: 'stats statistics 统计 用量', icon: <IconChartColumn className="size-4 shrink-0 text-fg-3" />, run: () => openPage('stats') },

@@ -16,13 +16,16 @@ struct WorkbenchView: View {
     /// The conversation last on screen, kept built while the home page or a page covers it.
     @State private var shownSessionId: String?
     @State private var width: CGFloat = 1360
-    @State private var detailHeight: CGFloat = 800
+    @State private var windowHeight: CGFloat = 900
     /// The side panel's width as the reader dragged it; 0 until then, when the style's own applies.
     @AppStorage("riffet.inspector-width") private var storedInspectorWidth: Double = 0
-    @AppStorage("riffet.terminal-height") private var terminalHeight: Double = 240
-    /// The side panel floats over the conversation instead of taking room beside it.
-    @AppStorage(InspectorFloat.floatingKey) private var floating = false
+    /// The panel's height when it docks under the conversation, as the reader dragged it.
+    @AppStorage(PanelLayout.heightKey) private var storedPanelHeight: Double = PanelLayout.defaultHeight
+    /// Where the reader put the panel, per window orientation, on this Mac; read through `PanelOrientation.stored`.
+    @AppStorage(PanelOrientation.landscape.storageKey) private var landscapePlacement = ""
+    @AppStorage(PanelOrientation.portrait.storageKey) private var portraitPlacement = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     /// The drawn sidebar's width, which the panel's room is reckoned against there.
     @AppStorage(CustomChrome.sidebarWidthKey) private var customSidebarWidth: Double = 0
     /// The side panel's space beside the conversation. It follows `inspectorShown` in the same update
@@ -31,19 +34,24 @@ struct WorkbenchView: View {
     /// The panel's last change came from its own toggle, not from a page or conversation covering
     /// or uncovering it: only that one slides.
     @State private var panelSlides = false
-    /// The terminal dock's space below the conversation, following `terminalProject` the same way.
-    @State private var terminalReserved = false
-    @State private var terminalSlides = false
+    /// The panel's space below the conversation when it docks there, following the panel the same way.
+    @State private var bottomReserved: Bool
+    @State private var bottomSlides = false
     /// The service alert's height above the content, which a page rising over the header passes.
     @State private var bannerHeight: CGFloat = 0
+    /// Where a floating panel rests; only the panel reads it.
+    @State private var floatArea = FloatArea()
 
     init(workbench: Workbench) {
         _workbench = Bindable(workbench)
         // A conversation window has no sidebar: its layout stays on the detail column.
         let visible = workbench.role == .main && (UserDefaults.standard.object(forKey: "riffet.sidebar-visible") as? Bool ?? true)
         _sidebarState = State(initialValue: SidebarState(shown: visible))
-        _panelReserved = State(initialValue: Self.panelShown(in: workbench) && !UserDefaults.standard.bool(forKey: InspectorFloat.floatingKey))
-        _terminalReserved = State(initialValue: Self.terminalProject(in: workbench) != nil)
+        PanelLayout.migrateRetiredFloating()
+        let placement = PanelLayout.resolve(PanelOrientation.landscape, canDockRight: true)
+        let shown = Self.panelShown(in: workbench)
+        _panelReserved = State(initialValue: shown && placement == .right)
+        _bottomReserved = State(initialValue: shown && placement == .bottom)
     }
 
     /// The view is a conversation window (`Workbench.Role.window`): the conversation, its panel and
@@ -62,41 +70,63 @@ struct WorkbenchView: View {
         workbench.page == nil && workbench.attemptGroupSelection == nil && workbench.inspector.open && !workbench.inspectorUnavailable
     }
 
-    /// Whether the panel shows, with what besides its own toggle decides it.
-    private struct PanelPlacement: Equatable {
+    /// Whether the panel takes room at one of the conversation's sides, with what besides its own
+    /// toggle decides it. A change of place is not the reader's toggle, so it does not slide.
+    private struct PanelRoom: Equatable {
         var shown: Bool
         var page: WorkbenchPage?
         var attempts: Bool
         var quickChat: Bool
         var key: String
-        var floating = false
+        var place: PanelPlacement
     }
 
-    /// Whether the terminal dock shows, with what besides its own toggle decides it.
-    private struct TerminalPlacement: Equatable {
-        var shown: Bool
-        var page: WorkbenchPage?
-        var terminalPage: Bool
-        var project: String?
-    }
+    private var rightState: PanelRoom { room(for: .right) }
+    private var bottomState: PanelRoom { room(for: .bottom) }
 
-    private var terminalPlacement: TerminalPlacement {
-        TerminalPlacement(
-            shown: terminalProject != nil, page: workbench.page, terminalPage: workbench.showsTerminalPage,
-            project: workbench.currentProject?.id
+    private func room(for side: PanelPlacement) -> PanelRoom {
+        PanelRoom(
+            shown: inspectorShown && placement == side, page: workbench.page, attempts: workbench.attemptGroupSelection != nil,
+            quickChat: workbench.quickChatContext, key: workbench.inspectorKey, place: placement
         )
     }
 
-    private var panelPlacement: PanelPlacement {
-        PanelPlacement(
-            shown: inspectorShown && !floating, page: workbench.page, attempts: workbench.attemptGroupSelection != nil,
-            quickChat: workbench.quickChatContext, key: workbench.inspectorKey, floating: floating
-        )
+    // MARK: Placement
+
+    private var orientation: PanelOrientation { PanelOrientation(size: CGSize(width: width, height: windowHeight)) }
+
+    /// A window too narrow to leave the conversation its column beside the panel docks it below.
+    /// Whether even the narrowest panel leaves the conversation its column: the same bound the width drag
+    /// stops at, so dragging the panel wide never moves it below.
+    private var canDockRight: Bool { width - Self.minPanelWidth - Space.sm >= PanelLayout.conversationMinWidth }
+
+    private static let minPanelWidth: CGFloat = 300
+
+    private var placement: PanelPlacement {
+        // The stored choices are read through the properties above, so a change re-renders.
+        let chosen = (orientation == .portrait ? portraitPlacement : landscapePlacement)
+        let stored = PanelPlacement(rawValue: chosen) ?? orientation.fallback
+        return stored == .right && !canDockRight ? .bottom : stored
+    }
+
+    private func setPlacement(_ next: PanelPlacement) {
+        if orientation == .portrait { portraitPlacement = next.rawValue } else { landscapePlacement = next.rawValue }
+        workbench.exitInspectorMaximized()
     }
 
     private var inspectorTab: Binding<InspectorTab> {
         Binding(get: { workbench.inspector.tab }, set: { tab in workbench.setInspector { $0.tab = tab } })
     }
+
+    private var chrome: PanelChrome {
+        PanelChrome(
+            placement: placement, canDockRight: canDockRight, setPlacement: { setPlacement($0) },
+            maximized: maximized, toggleMaximized: { workbench.toggleInspectorMaximized() },
+            close: { workbench.setInspectorOpen(false) }
+        )
+    }
+
+    private var floating: Bool { placement == .float }
 
     var body: some View {
         Group {
@@ -108,6 +138,9 @@ struct WorkbenchView: View {
                 }
             }
         }
+        // Over the whole window, the sidebar too: the panel rests in the conversation's area but goes anywhere.
+        .coordinateSpace(.named(FloatArea.space))
+        .overlay { floatingPanel }
         .environment(\.workbenchScope, workbench)
         .pluginCommandPresenter(workbench)
         .sessionDeletionDialog(workbench)
@@ -123,14 +156,15 @@ struct WorkbenchView: View {
         }
         .background(WorkbenchWindowBinder(workbench: workbench))
         .background(WindowTitleBarBinder(
-            lightsDrop: drawn ? CustomChrome.trafficLightsDrop(DisplayPreferences.shared.style) : 0
+            lightsDrop: drawn ? CustomChrome.trafficLightsDrop(DisplayPreferences.shared.style) : 0,
+            drawn: drawn
         ))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; windowHeight = $0.height }
         // A running benchmark labels its own pages.
         .onChange(of: perfPage, initial: true) { _, page in if !isWindow, !PerfBenchmark.shared.running { PerfMonitor.shared.page = page } }
         .overlay { AppearanceBackdrop(placement: .overlay) }
         .overlay { ImageViewerOverlay() }
-        .onChange(of: panelPlacement) { old, new in
+        .onChange(of: rightState) { old, new in
             guard old.shown != new.shown else { return }
             let shown = new.shown
             // Sidebar, transcript and inspector do not all fit a narrow window; the sidebar yields,
@@ -154,13 +188,13 @@ struct WorkbenchView: View {
             }
             if slides, !reduceMotion { slide(change) } else { change() }
         }
-        .onChange(of: terminalPlacement) { old, new in
+        .onChange(of: bottomState) { old, new in
             guard old.shown != new.shown else { return }
             var toggled = old
             toggled.shown = new.shown
             let slides = toggled == new
-            if slides != terminalSlides { terminalSlides = slides }
-            if slides, !reduceMotion { slide { terminalReserved = new.shown } } else { terminalReserved = new.shown }
+            if slides != bottomSlides { bottomSlides = slides }
+            if slides, !reduceMotion { slide { bottomReserved = new.shown } } else { bottomReserved = new.shown }
         }
         .disabled(searchPresented || importRequest != nil)
         .accessibilityHidden(searchPresented || importRequest != nil)
@@ -168,7 +202,7 @@ struct WorkbenchView: View {
             if let request = importRequest {
                 GeometryReader { geometry in
                     ZStack(alignment: .top) {
-                        Color.black.opacity(0.14)
+                        Color.black.opacity(scheme == .dark ? 0.35 : 0.25)
                             .ignoresSafeArea()
                             .onTapGesture { importRequest = nil }
                         ExternalImportDialog(workbench: workbench, projectId: request.projectId, listHeight: min(680, geometry.size.height * 0.72), dismiss: { importRequest = nil })
@@ -184,13 +218,11 @@ struct WorkbenchView: View {
                 // reaches the panel coming and going and nothing else in the window.
                 ZStack {
                     if searchPresented {
-                        Color.black.opacity(0.14)
+                        Color.black.opacity(scheme == .dark ? 0.35 : 0.25)
                             .ignoresSafeArea()
                             .onTapGesture { searchPresented = false }
                             .transition(.opacity)
                         SearchDialog(workbench: workbench, dismiss: { searchPresented = false })
-                            .clipShape(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
-                            .elevation(.pop)
                             .padding(Space.xl)
                             .transition(.opacity.combined(with: .offset(y: -8)))
                     }
@@ -198,14 +230,23 @@ struct WorkbenchView: View {
                 .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchPresented) // perf-lint: allow only the overlay's own panel and scrim move; the window's layout is untouched
             }
         }
-        .alert("无法打开终端", isPresented: Binding(
-            get: { workbench.terminalDock.error != nil },
-            set: { if !$0 { workbench.terminalDock.error = nil } }
-        )) {
-            Button("好", role: .cancel) { workbench.terminalDock.error = nil }
-        } message: {
-            Text(workbench.terminalDock.error ?? "")
-        }
+        .noticeSheet("无法打开终端", message: Binding(
+            get: { workbench.terminalDock.error },
+            set: { workbench.terminalDock.error = $0 }
+        ))
+        .noticeSheet("无法关闭 Shell", message: Binding(
+            get: { workbench.terminalDock.endError },
+            set: { workbench.terminalDock.endError = $0 }
+        ))
+        // Here rather than in the panel: the question outlives a panel closed or left while it was read.
+        .confirmSheet(
+            item: Binding(get: { workbench.terminalDock.pendingEnd }, set: { workbench.terminalDock.pendingEnd = $0 }),
+            title: { _ in Text("关闭当前 Shell？") },
+            message: { _ in Text("这个 Shell 及其中运行的进程将结束。") },
+            action: { pending in
+                SheetAction("关闭 Shell", kind: .danger) { workbench.terminalDock.pendingEnd = pending; workbench.terminalDock.confirmEnd() }
+            }
+        )
         .onReceive(NotificationCenter.default.publisher(for: .riffetToggleSidebar)) { note in
             if note.targets(workbench) { toggleSidebar() }
         }
@@ -238,7 +279,7 @@ struct WorkbenchView: View {
         }
         .modifier(QuickOpenOverlay(workbench: workbench))
         .focusedSceneValue(\.workbenchActions, WorkbenchActions(
-            newSession: { workbench.showHome() },
+            newSession: { workbench.newSessionToWrite() },
             toggleInspector: { workbench.toggleInspector() },
             showInspector: { tab in workbench.showInspector(tab) },
             toggleInspectorMaximized: { workbench.toggleInspectorMaximized() },
@@ -271,7 +312,17 @@ struct WorkbenchView: View {
             openInWindow: isWindow ? nil : {
                 if !workbench.showingHome, let id = workbench.selected?.id { WindowRouter.shared.openConversation(id) }
             },
-            pluginCommands: Dictionary(workbench.pluginCommandList.map { command in (command.id, { workbench.pluginCommands.run(command, in: workbench) }) }, uniquingKeysWith: { first, _ in first })
+            pluginCommands: Dictionary(workbench.pluginCommandList.map { command in (command.id, { workbench.pluginCommands.run(command, in: workbench) }) }, uniquingKeysWith: { first, _ in first }),
+            menuState: { [sidebarState, isWindow] in
+                let inspector = workbench.inspector
+                return WorkbenchMenuState(
+                    sidebar: !isWindow && sidebarState.shown,
+                    panel: workbench.inspectorButtonActive,
+                    panelMaximized: workbench.inspectorMaximized,
+                    shell: inspector.open && !workbench.showsTerminalPage && inspector.tab.terminalId.map(workbench.terminalDock.isPlainShell) == true,
+                    terminalPage: workbench.showsTerminalPage
+                )
+            }
         ))
     }
 
@@ -280,50 +331,51 @@ struct WorkbenchView: View {
     /// conversation's column gives them room, on the sidebar's curve: while the reading column keeps
     /// its width the transcript only moves its rows, and a narrower one is laid out off the main thread.
     private var workspace: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                // A drawn header of the conversation's own column; a conversation window's is the toolbar.
-                if !isWindow {
-                    customHeader
-                    // Its own row under the tabs, as on the web, so the tabs keep the header's width.
-                    if homeShown {
-                        HomeModeTabs(workbench: workbench, style: DisplayPreferences.shared.style)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: DisplayPreferences.shared.style.layout.header)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    // A drawn header of the conversation's own column; a conversation window's is the toolbar.
+                    if !isWindow {
+                        customHeader
+                        // Its own row under the tabs, as on the web, so the tabs keep the header's width.
+                        if homeShown {
+                            HomeModeTabs(workbench: workbench, style: DisplayPreferences.shared.style)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: DisplayPreferences.shared.style.layout.header)
+                        }
                     }
+                    // Over the content, not the window: the sidebar's fixed rows would sit under it. A page
+                    // that rises over the header carries it in its own bar instead (`CustomPageBar`).
+                    ServiceAlertBanner()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
+                        .opacity(coverRise > 0 ? 0 : 1)
+                        .allowsHitTesting(coverRise == 0)
+                        .accessibilityHidden(coverRise > 0)
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(FloatArea.space)) } action: { [floatArea] in
+                            if floatArea.container != $0 { floatArea.container = $0 }
+                        }
                 }
-                // Over the content, not the window: the sidebar's fixed rows would sit under it. A page
-                // that rises over the header carries it in its own bar instead (`CustomPageBar`).
-                ServiceAlertBanner()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
-                    .opacity(coverRise > 0 ? 0 : 1)
-                    .allowsHitTesting(coverRise == 0)
-                    .accessibilityHidden(coverRise > 0)
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { floatingPanel }
-                if terminalReserved {
-                    PanelResizeHandle(size: $terminalHeight, limit: { terminalHeightLimit }, minimum: 140, axis: .vertical)
-                }
-                Color.clear.frame(height: terminalReserved ? terminalPanelHeight : 0)
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    .background { if !drawn { canvasBackdrop } }
+                    .modifier(CustomCard(drawn: drawn))
+                    // Maximized, the conversation keeps its width under the panel: no re-layout of
+                    // the transcript on the way in or out, and its scroll position stays.
+                    .opacity(coversConversation ? 0 : 1)
+                    .allowsHitTesting(!coversConversation)
+                    .accessibilityHidden(coversConversation)
+                // Painted up under the toolbar like the conversation's own canvas: otherwise the
+                // window's glass shows there until the panel has slid in over it.
+                Color.clear
+                    .frame(width: panelReserved ? panelRoom : 0)
+                    .background { if !drawn && panelReserved { canvasBackdrop } }
             }
-                .overlay(alignment: .bottom) { terminalDock }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailHeight = $0 }
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                .background { if !drawn { canvasBackdrop } }
-                .modifier(CustomCard(drawn: drawn))
-                // Maximized, the conversation keeps its width under the panel: no re-layout of
-                // the transcript on the way in or out, and its scroll position stays.
-                .opacity(maximized ? 0 : 1)
-                .allowsHitTesting(!maximized)
-                .accessibilityHidden(maximized)
-            // Painted up under the toolbar like the conversation's own canvas: otherwise the
-            // window's glass shows there until the panel has slid in over it.
-            Color.clear
-                .frame(width: panelReserved ? panelRoom : 0)
-                .background { if !drawn && panelReserved { canvasBackdrop } }
+            .overlay(alignment: .trailing) { sidePanel }
+            .frame(maxHeight: .infinity)
+            Color.clear.frame(height: bottomReserved ? bottomRoomHeight : 0)
         }
-        .overlay(alignment: .trailing) { sidePanel }
+        .overlay(alignment: .bottom) { bottomPanel }
     }
 
     /// The drawn sidebar's width.
@@ -333,7 +385,7 @@ struct WorkbenchView: View {
 
     /// The drawn title bar over the conversation's column.
     private var customHeader: some View {
-        CustomHeader(workbench: workbench) { runtimeNotice }
+        CustomHeader(workbench: workbench, panelSymbol: placement.symbol) { runtimeNotice }
     }
 
     /// A clear window gets a separate titlebar fill from the system; hiding it lets the canvas run up
@@ -367,29 +419,28 @@ struct WorkbenchView: View {
     private var drawn: Bool { !isWindow }
 
 
-    /// The panel over the conversation, in the detail area; the conversation keeps its width.
+    /// The panel over the window, resting in the conversation's area; the conversation keeps its width.
     @ViewBuilder
     private var floatingPanel: some View {
-        if floating && inspectorShown {
-            FloatingPanel(defaultWidth: panelWidth) {
-                InspectorView(workbench: workbench, tab: inspectorTab, floating: true, toggleFloating: { floating = false }) { workbench.toggleInspectorMaximized() }
+        if floating && inspectorShown && !maximized {
+            FloatingPanel(area: floatArea, defaultWidth: panelWidth) {
+                InspectorView(workbench: workbench, chrome: chrome, floating: true)
             }
         }
     }
 
+    /// The panel beside the conversation.
     private var sidePanel: some View {
         let animation = panelSlides ? panelAnimation : nil
         return ZStack(alignment: .trailing) {
-            if panelReserved {
+            // A floating panel in full screen covers what a docked one does.
+            if panelReserved || (floating && maximized && inspectorShown) {
                 HStack(spacing: 0) {
                     if !maximized {
-                        PanelResizeHandle(size: Binding(get: { inspectorWidth }, set: { storedInspectorWidth = $0 }), limit: { [sidebarState] in max(300, width - 420 - (sidebarState.shown ? sidebarColumnWidth : 0)) }, drawn: !drawn)
+                        PanelResizeHandle(size: Binding(get: { inspectorWidth }, set: { storedInspectorWidth = $0 }), limit: { [sidebarState] in max(Self.minPanelWidth, width - PanelLayout.conversationMinWidth - (sidebarState.shown ? sidebarColumnWidth : 0)) }, drawn: !drawn)
                             .frame(width: drawn ? Space.sm : 1)
                     }
-                    InspectorView(workbench: workbench, tab: inspectorTab, maximized: maximized, toggleFloating: {
-                        floating = true
-                        workbench.exitInspectorMaximized()
-                    }) { workbench.toggleInspectorMaximized() }
+                    InspectorView(workbench: workbench, chrome: chrome)
                         .frame(minWidth: maximized ? 0 : panelWidth, maxWidth: maximized ? .infinity : panelWidth)
                         .background { if !drawn { canvasBackdrop } }
                         .modifier(CustomCard(drawn: drawn))
@@ -403,33 +454,35 @@ struct WorkbenchView: View {
         .transaction(value: panelReserved) { $0.animation = animation }
     }
 
-    /// The bottom terminal of the current project, when it is on screen.
-    private var terminalProject: Project? { Self.terminalProject(in: workbench) }
-
-    private static func terminalProject(in workbench: Workbench) -> Project? {
-        guard workbench.terminalDock.shown, workbench.page == nil, !workbench.showsTerminalPage else { return nil }
-        return workbench.currentProject
-    }
-
-    private var terminalPanelHeight: CGFloat { min(max(terminalHeight, 140), terminalHeightLimit) }
-
-    private var terminalDock: some View {
-        // Closing, it keeps its project until its room goes, so that it leaves on the same curve.
-        let project = terminalReserved ? terminalProject ?? workbench.currentProject : nil
-        let animation = terminalSlides ? panelAnimation : nil
+    /// The panel under the conversation, across everything to the right of the sidebar; its top edge resizes it.
+    private var bottomPanel: some View {
+        let animation = bottomSlides ? panelAnimation : nil
         return ZStack(alignment: .bottom) {
-            if let project {
-                TerminalPanel(workbench: workbench, project: project, session: workbench.showingHome ? nil : workbench.selected)
-                    .frame(height: terminalPanelHeight)
-                    .background(palette.bg)
-                    .id(project.id)
-                    .transition(panelTransition(.bottom))
+            if bottomReserved {
+                VStack(spacing: 0) {
+                    if !maximized {
+                        PanelResizeHandle(size: $storedPanelHeight, limit: { PanelLayout.maxHeight(in: windowHeight) }, minimum: PanelLayout.heightRange.lowerBound, axis: .vertical, drawn: !drawn)
+                            .frame(height: drawn ? Space.sm : 1)
+                    }
+                    InspectorView(workbench: workbench, chrome: chrome)
+                        .frame(height: maximized ? nil : panelHeight)
+                        .frame(maxHeight: maximized ? .infinity : nil)
+                        .background { if !drawn { canvasBackdrop } }
+                        .modifier(CustomCard(drawn: drawn))
+                }
+                .transition(panelTransition(.bottom))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        // Opening and closing slide; another project's terminal replaces the old one in place.
-        .transaction(value: project != nil) { $0.animation = animation }
+        .transaction(value: bottomReserved) { $0.animation = animation }
     }
+
+    private var panelHeight: CGFloat {
+        min(max(CGFloat(storedPanelHeight), CGFloat(PanelLayout.heightRange.lowerBound)), PanelLayout.maxHeight(in: windowHeight))
+    }
+
+    /// What the panel takes under the conversation: the panel and its gap above.
+    private var bottomRoomHeight: CGFloat { (drawn ? Space.sm : 1) + panelHeight }
 
     private func panelTransition(_ edge: Edge) -> AnyTransition {
         reduceMotion ? .opacity : .move(edge: edge)
@@ -437,7 +490,9 @@ struct WorkbenchView: View {
 
     private var panelAnimation: Animation { reduceMotion ? Motion.fast : CustomChrome.sidebarMotion }
 
-    private var maximized: Bool { workbench.inspectorMaximized && !floating }
+    private var maximized: Bool { workbench.inspectorMaximized }
+
+    private var coversConversation: Bool { maximized }
 
     private var inspectorWidth: Double {
         storedInspectorWidth > 0 ? storedInspectorWidth : Double(DisplayPreferences.shared.style.layout.rightPanel)
@@ -447,8 +502,6 @@ struct WorkbenchView: View {
 
     /// What the panel takes from the conversation's column: the panel and its divider or gap.
     private var panelRoom: CGFloat { (drawn ? Space.sm : 1) + panelWidth }
-
-    private var terminalHeightLimit: CGFloat { max(140, min(detailHeight * 0.6, detailHeight - 240)) }
 
     /// The page the performance monitor files frames under.
     private var perfPage: String {
@@ -637,10 +690,10 @@ struct WorkbenchView: View {
             }
             if !workbench.inspectorUnavailable {
                 Button { workbench.toggleInspector() } label: {
-                    Image(icon: "sidebar.right").font(.riffet(size: S(13)))
+                    Image(icon: placement.symbol).font(.riffet(size: S(13)))
                 }
-                .buttonStyle(IconButtonStyle(size: 28))
-                .help("变更与文件 (⌥⌘I)")
+                .buttonStyle(IconButtonStyle(size: 28, active: workbench.inspectorButtonActive))
+                .tip(workbench.inspectorButtonLabel)
             }
             if let conversation {
                 SessionMenu(workbench: workbench, session: conversation, inspectorTab: inspectorTab, inspectorOpen: Binding(
@@ -676,7 +729,7 @@ struct WorkbenchView: View {
                     }
                 }
                 .font(.riffet(size: S(11)))
-                .help(notice.detail ?? "")
+                .tip(notice.detail ?? "")
                 .padding(.horizontal, 4)
                 .fadesIn()
             }
@@ -744,7 +797,7 @@ struct PageActionButton: View {
     var body: some View {
         Button(action: action) { ChipLabel(text: title, symbol: symbol, chevron: false) }
             .buttonStyle(ChipButtonStyle())
-            .help(title)
+            .tip(title)
     }
 }
 
@@ -759,7 +812,7 @@ struct PageMenuButton: View {
         MenuLabelButton(label: AnyView(
             Image(icon: symbol).font(.riffet(size: S(13))).foregroundStyle(palette.fg3).frame(width: 26, height: 26)
         ), build: build)
-        .help(help)
+        .tip(help)
     }
 }
 
@@ -779,7 +832,7 @@ private struct PageSearchField: View {
                     Image(icon: "xmark.circle.fill").font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4)
                 }
                 .buttonStyle(.plain)
-                .help("清除搜索")
+                .tip("清除搜索")
             }
         }
         .padding(.horizontal, Space.sm)
@@ -860,7 +913,7 @@ struct SessionTitleView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(HoverRowStyle())
-                    .help("重命名会话")
+                    .tip("重命名会话")
                 }
                 HStack(spacing: 6) {
                     status
@@ -869,7 +922,7 @@ struct SessionTitleView: View {
                         .fixedSize()
                     if workbench.control?.blockage == nil, let notice = workbench.status?.profilePending?.boolValue == true ? String(localized: "新配置将在后端重启后生效") : (workbench.status?.noticeLevel == "info" ? workbench.status?.notice : nil) {
                         Button { showingNotice.toggle() } label: { Image(icon: "info.circle") }
-                            .buttonStyle(IconButtonStyle(size: 20)).help(notice).accessibilityLabel(notice)
+                            .buttonStyle(IconButtonStyle(size: 20)).tip(notice).accessibilityLabel(notice)
                             .stylePopover(isPresented: $showingNotice) {
                                 ScrollView { Text(notice).font(RiffetFont.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(Space.md) }
                                     .frame(width: 360).frame(maxHeight: 200)
@@ -888,7 +941,7 @@ struct SessionTitleView: View {
                         AgentIcon(id: backend, size: 13, color: agentMarkColor(backend, palette))
                     }
                     .labelStyle(.iconOnly)
-                    .help(backendLabel(backend))
+                    .tip(backendLabel(backend))
                 }
             }
             .font(.riffet(size: S(11)))
@@ -898,14 +951,10 @@ struct SessionTitleView: View {
         .frame(maxWidth: 440)
         .onChange(of: session.id) { _, _ in showingNotice = false }
         .onChange(of: workbench.status?.noticeLevel) { _, level in if level != "info" { showingNotice = false } }
-        .alert("重命名会话", isPresented: $renaming) {
-            TextField("标题", text: $draft)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
-                let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !title.isEmpty, title != session.title { Task { await workbench.update(session, title: title) } }
-            }
-        }
+        .promptSheet("重命名会话", isPresented: $renaming, text: $draft, placeholder: "标题", action: SheetAction("保存") {
+            let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty, title != session.title { Task { await workbench.update(session, title: title) } }
+        })
     }
 
     /// One status, not two: the live badge replaces the session state while it says more.
@@ -915,7 +964,7 @@ struct SessionTitleView: View {
         if let badge = state.badge {
             // Work in progress is the spinner alone; its words are in the tooltip.
             if badge.loading {
-                Spinner(size: .mini).help(badge.text).accessibilityLabel(badge.text).fadesIn()
+                Spinner(size: .mini).tip(badge.text).accessibilityLabel(badge.text).fadesIn()
             } else {
                 Text(badge.text).foregroundStyle(badge.warning ? palette.warning : palette.fg3).fadesIn()
             }
@@ -929,11 +978,11 @@ struct SessionTitleView: View {
             .buttonStyle(IconButtonStyle(size: 20))
             .disabled(disabled)
             .onHover { resumeHovered = $0 }
-            .help("恢复会话")
+            .tip("恢复会话")
             .accessibilityLabel("恢复会话")
             .fadesIn()
         } else if session.state == .running {
-            Spinner(size: .mini).help("运行中").accessibilityLabel("运行中").fadesIn()
+            Spinner(size: .mini).tip("运行中").accessibilityLabel("运行中").fadesIn()
         } else if session.state == .failed {
             Text("出错").foregroundStyle(palette.danger).fadesIn()
         }
@@ -961,10 +1010,12 @@ struct SessionWorkActions: View {
         let tasks = workbench.dock.tasks.filter { $0.toolCallId.map { !known.contains($0) } ?? true }
         let taskCount = tasks.count + jobs.count
         sections(subagents: subagents, tasks: tasks, jobs: jobs, taskCount: taskCount)
-        .alert("停止后台任务？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-            Button("停止", role: .destructive) { if let id = confirming?.id { Task { _ = await workbench.stop(activity: id) } }; confirming = nil }
-            Button("取消", role: .cancel) { confirming = nil }
-        } message: { Text(confirming.map { activityView(activity: $0, stopping: false, nowMillis: 0).stopWarning ?? "" } ?? "") }
+        .confirmSheet(
+            item: $confirming,
+            title: { _ in Text("停止后台任务？") },
+            message: { Text(activityView(activity: $0, stopping: false, nowMillis: 0).stopWarning ?? "") },
+            action: { activity in SheetAction("停止", kind: .danger) { Task { _ = await workbench.stop(activity: activity.id) } } }
+        )
     }
 
     private func subagentRows(_ subagents: [SubagentEntry]) -> some View {
@@ -1173,41 +1224,33 @@ struct SessionMenu: View {
                     Task { await workbench.update(session, tags: tags) }
                 }
             }
-            .alert("重启并应用？", isPresented: Binding(get: { restartBinding != nil }, set: { if !$0 { restartBinding = nil } })) {
-                Button("取消", role: .cancel) { restartBinding = nil }
-                Button("重启并应用", role: .destructive) {
-                    let binding = restartBinding
-                    restartBinding = nil
-                    Task {
-                        if let error = await workbench.reopen(session, restartBinding: binding) {
-                            workbench.notice = SessionNotice(sessionId: session.id, text: error)
+            .confirmSheet(
+                item: $restartBinding,
+                title: { _ in Text("重启并应用？") },
+                message: { _ in Text("运行中的任务会中断，对话记录保留") },
+                action: { binding in
+                    SheetAction("重启并应用", kind: .danger) {
+                        Task {
+                            if let error = await workbench.reopen(session, restartBinding: binding) {
+                                workbench.notice = SessionNotice(sessionId: session.id, text: error)
+                            }
                         }
                     }
                 }
-            } message: { Text("运行中的任务会中断，对话记录保留") }
-            .alert("保存为项目", isPresented: $savingAsProject) {
-                TextField("名称", text: $projectName)
-                Button("取消", role: .cancel) {}
-                Button("保存") {
-                    let name = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty, let project = workbench.project(session.projectId) else { return }
-                    Task {
-                        do { try await workbench.promoteProject(project, name: name) }
-                        catch { projectError = error.riffetMessage }
-                    }
+            )
+            .promptSheet("保存为项目", isPresented: $savingAsProject, text: $projectName, placeholder: "名称", action: SheetAction("保存") {
+                let name = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, let project = workbench.project(session.projectId) else { return }
+                Task {
+                    do { try await workbench.promoteProject(project, name: name) }
+                    catch { projectError = error.riffetMessage }
                 }
-            }
-            .alert("操作失败", isPresented: Binding(get: { projectError != nil }, set: { if !$0 { projectError = nil } })) {
-                Button("好") {}
-            } message: { Text(projectError ?? "") }
-            .alert("重命名会话", isPresented: $renaming) {
-                TextField("标题", text: $draft)
-                Button("取消", role: .cancel) {}
-                Button("保存") {
-                    let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !title.isEmpty { Task { await workbench.update(session, title: title) } }
-                }
-            }
+            })
+            .noticeSheet("操作失败", message: $projectError)
+            .promptSheet("重命名会话", isPresented: $renaming, text: $draft, placeholder: "标题", action: SheetAction("保存") {
+                let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty { Task { await workbench.update(session, title: title) } }
+            })
     }
 
     @ViewBuilder
@@ -1357,7 +1400,7 @@ struct ToolbarMenuButton: NSViewRepresentable {
         button.isBordered = false
         button.bezelStyle = .toolbar
         button.imagePosition = .imageOnly
-        button.toolTip = help
+        button.setTip(help)
         button.setAccessibilityLabel(help)
         return button
     }
@@ -1366,8 +1409,8 @@ struct ToolbarMenuButton: NSViewRepresentable {
         context.coordinator.build = build
         button.isEnabled = context.environment.isEnabled
         // The help can change with what the menu offers (the export's time, say).
-        if button.toolTip != help {
-            button.toolTip = help
+        if button.accessibilityLabel() != help {
+            button.setTip(help)
             button.setAccessibilityLabel(help)
         }
         if context.coordinator.symbol != symbol {
@@ -1409,7 +1452,7 @@ struct TagEditor: View {
                 if current.isEmpty { Text("还没有标签").font(.riffet(size: S(12))).foregroundStyle(palette.fg4) }
             }
             TextField("输入标签后按回车", text: $input)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(RiffetFieldStyle())
                 .onSubmit(add)
             let unused = suggestions.filter { !current.contains($0) }
             if !unused.isEmpty {
@@ -1471,6 +1514,19 @@ struct WorkbenchActions {
     let openInWindow: (() -> Void)?
     /// The plugin commands on offer, by id (`PluginKeybindingMenu`).
     let pluginCommands: [String: () -> Void]
+    /// What the menu bar's toggles say. Read while the menus are built, so a change rebuilds only them.
+    let menuState: () -> WorkbenchMenuState
+}
+
+/// The state behind the menu bar's toggles: each names what it will do (隐藏侧栏, 显示侧栏).
+struct WorkbenchMenuState {
+    var sidebar = true
+    var panel = false
+    var panelMaximized = false
+    /// A plain shell is on in the side panel.
+    var shell = false
+    /// The conversation shows its terminal page.
+    var terminalPage = false
 }
 
 struct WorkbenchActionsKey: FocusedValueKey {
@@ -1489,43 +1545,52 @@ struct RiffetCommands: Commands {
     @FocusedValue(\.workbenchActions) private var actions
 
     var body: some Commands {
+        let state = actions?.menuState() ?? WorkbenchMenuState()
         CommandGroup(after: .appInfo) {
-            Button("检查更新…") { Updater.shared.checkForUpdates() }
+            Button("检查更新…", systemImage: "arrow.down.circle") { Updater.shared.checkForUpdates() }
                 .disabled(!Updater.shared.available)
         }
         CommandGroup(replacing: .help) {
-            Button("Riffet 文档") {
+            Button("Riffet 文档", systemImage: "book") {
                 if let url = URL(string: "https://github.com/riffable/riffet#readme") { NSWorkspace.shared.open(url) }
             }
-            Button("诊断…") {
+            Button("诊断…", systemImage: "stethoscope") {
                 UserDefaults.standard.set(SettingsSection.diagnostics.rawValue, forKey: PreferenceKey.settingsSection)
                 WindowRouter.shared.showSettings()
             }
         }
-        // 显示: what is on screen — the sidebar, the inspector and its panels, the terminal — then
-        // the appearance and the text size.
+        // 显示: the window's parts (sidebar, side panel, terminal), then how it reads (appearance, text size).
+        // Each toggle names what it will do, as the system's own 显示/隐藏工具栏 does.
         CommandGroup(after: .toolbar) {
             Divider()
-            Button("显示/隐藏侧栏") { actions?.toggleSidebar() }.shortcut(.toggleSidebar)
-            Button("显示/隐藏检查器") { actions?.toggleInspector() }.shortcut(.toggleInspector)
-            Button("变更") { actions?.showInspector(.changes) }.shortcut(.showChanges)
-            Button("文件") { actions?.showInspector(.files) }.shortcut(.showFiles)
-            Button("检查器全屏") { actions?.toggleInspectorMaximized() }.shortcut(.inspectorFullscreen)
+            item(Self.either(state.sidebar, "隐藏侧栏", "显示侧栏"), "sidebar.left") { actions?.toggleSidebar() }
+                .shortcut(.toggleSidebar)
+            item(Self.either(state.panel, "收起侧板", "打开侧板"), "sidebar.right") { actions?.toggleInspector() }
+                .shortcut(.toggleInspector)
+            item(Self.either(state.panelMaximized, "退出侧板全屏", "侧板全屏"), state.panelMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                actions?.toggleInspectorMaximized()
+            }
+            .shortcut(.inspectorFullscreen)
+            Button("显示变更", systemImage: "plusminus") { actions?.showInspector(.changes) }.shortcut(.showChanges)
+            Button("显示文件", systemImage: "folder") { actions?.showInspector(.files) }.shortcut(.showFiles)
             Divider()
-            Button("显示/隐藏终端") { actions?.toggleTerminal() }.shortcut(.toggleTerminal)
-            Button("切换对话/终端视图") { actions?.toggleTerminalView() }.shortcut(.toggleChatTerminal)
+            item(Self.either(state.shell, "收起终端", "打开终端"), "terminal") { actions?.toggleTerminal() }
+                .shortcut(.toggleTerminal)
+            item(Self.either(state.terminalPage, "切换到对话视图", "切换到终端视图"), state.terminalPage ? "text.bubble" : "apple.terminal") {
+                actions?.toggleTerminalView()
+            }
+            .shortcut(.toggleChatTerminal)
             Divider()
-            Button("刷新") { actions?.refresh() }.shortcut(.refresh)
+            Button("刷新", systemImage: "arrow.clockwise") { actions?.refresh() }.shortcut(.refresh)
             Divider()
-            Menu("外观") { AppearanceMenuItems() }
-            Divider()
-            Button("放大") { DisplayPreferences.shared.stepTextScale(1) }
+            Menu("外观", systemImage: "circle.lefthalf.filled") { AppearanceMenuItems() }
+            Button("放大", systemImage: "plus.magnifyingglass") { DisplayPreferences.shared.stepTextScale(1) }
                 .shortcut(.textBigger)
                 .disabled(DisplayPreferences.shared.textScale >= DisplayPreferences.textScales.last ?? 1.2)
-            Button("缩小") { DisplayPreferences.shared.stepTextScale(-1) }
+            Button("缩小", systemImage: "minus.magnifyingglass") { DisplayPreferences.shared.stepTextScale(-1) }
                 .shortcut(.textSmaller)
                 .disabled(DisplayPreferences.shared.textScale <= DisplayPreferences.textScales.first ?? 0.9)
-            Button("实际大小") { DisplayPreferences.shared.textScale = 1.0 }
+            Button("实际大小", systemImage: "1.magnifyingglass") { DisplayPreferences.shared.textScale = 1.0 }
                 .shortcut(.textReset)
                 .disabled(DisplayPreferences.shared.textScale == 1.0)
         }
@@ -1533,60 +1598,74 @@ struct RiffetCommands: Commands {
         // disk, on each key press while a text view has focus; the app has no use for it.
         CommandGroup(replacing: .systemServices) {}
         CommandGroup(replacing: .newItem) {
-            Button("新会话") { WindowRouter.shared.showMain(); actions?.newSession() }
+            Button("新会话", systemImage: "square.and.pencil") { WindowRouter.shared.showMain(); actions?.newSession() }
                 .shortcut(.newSession)
+            Button("在新窗口中打开", systemImage: "macwindow") { actions?.openInWindow?() }
+                .shortcut(.openInNewWindow)
+                .disabled(actions?.openInWindow == nil)
         }
         // ⌘W closes the tab on screen, else the window.
         CommandGroup(replacing: .saveItem) {
-            Button("关闭") {
-                // A sheet over the window takes the key, not the tab under it.
-                let sheet = NSApp.keyWindow?.attachedSheet != nil
-                if sheet || actions?.tabs?.closeCurrent() != true { NSApp.keyWindow?.performClose(nil) }
+            Button("关闭", systemImage: "xmark") {
+                // A sheet is the key window while it is up: ⌘W does not reach the tab under it.
+                guard NSApp.keyWindow?.sheetParent == nil else { return }
+                if NSApp.keyWindow?.attachedSheet != nil || actions?.tabs?.closeCurrent() != true { NSApp.keyWindow?.performClose(nil) }
             }
             .shortcut(.tabClose)
         }
-        // 前往: the palette, the pages, and moving between conversations.
+        // 前往: finding things, the pages, and moving between conversations.
         CommandMenu("前往") {
-            Button("搜索…") { actions?.search() }.shortcut(.search)
-            Button("搜索内容…") { actions?.searchContent() }.shortcut(.searchContent)
-            Button("在会话中查找") { actions?.find() }.shortcut(.find)
-            Button("下一个") { actions?.findNext() }.shortcut(.findNext)
-            Button("上一个") { actions?.findPrevious() }.shortcut(.findPrevious)
-            Button("命令…") { actions?.openPalette() }.shortcut(.commandPalette)
-            Button("快速打开…") { actions?.quickOpen() }.shortcut(.quickOpen)
+            Button("搜索…", systemImage: "magnifyingglass") { actions?.search() }.shortcut(.search)
+            Button("搜索内容…", systemImage: "text.magnifyingglass") { actions?.searchContent() }.shortcut(.searchContent)
+            Button("快速打开…", systemImage: "doc") { actions?.quickOpen() }.shortcut(.quickOpen)
+            Button("命令…", systemImage: "command") { actions?.openPalette() }.shortcut(.commandPalette)
             Divider()
-            Button(WorkbenchPage.marks.title) { actions?.openPage(.marks) }.shortcut(.openMarks)
-            Button(WorkbenchPage.tasks.title) { actions?.openPage(.tasks) }.shortcut(.openTasks)
-            Button(WorkbenchPage.extensions.title) { actions?.openPage(.extensions) }.shortcut(.openExtensions)
-            Button(WorkbenchPage.stats.title) { actions?.openPage(.stats) }.shortcut(.openStats)
-            Button(WorkbenchPage.activity.title) { actions?.openPage(.activity) }
+            Button(WorkbenchPage.marks.title, systemImage: WorkbenchPage.marks.symbol) { actions?.openPage(.marks) }.shortcut(.openMarks)
+            Button(WorkbenchPage.tasks.title, systemImage: WorkbenchPage.tasks.symbol) { actions?.openPage(.tasks) }.shortcut(.openTasks)
+            Button(WorkbenchPage.extensions.title, systemImage: WorkbenchPage.extensions.symbol) { actions?.openPage(.extensions) }.shortcut(.openExtensions)
+            Button(WorkbenchPage.stats.title, systemImage: WorkbenchPage.stats.symbol) { actions?.openPage(.stats) }.shortcut(.openStats)
+            Button(WorkbenchPage.activity.title, systemImage: WorkbenchPage.activity.symbol) { actions?.openPage(.activity) }
             Divider()
-            Button("上一个会话") { actions?.previousSession() }.shortcut(.previousSession)
-            Button("下一个会话") { actions?.nextSession() }.shortcut(.nextSession)
+            Button("上一个会话", systemImage: "chevron.up") { actions?.previousSession() }.shortcut(.previousSession)
+            Button("下一个会话", systemImage: "chevron.down") { actions?.nextSession() }.shortcut(.nextSession)
             if let tabs = actions?.tabs {
-                Button("下一个标签") { tabs.step(1) }.shortcut(.tabNext)
-                Button("上一个标签") { tabs.step(-1) }.shortcut(.tabPrevious)
-                Button("重新打开关闭的标签") { tabs.reopen() }.shortcut(.tabReopen)
+                Button("上一个标签", systemImage: "chevron.left") { tabs.step(-1) }.shortcut(.tabPrevious)
+                Button("下一个标签", systemImage: "chevron.right") { tabs.step(1) }.shortcut(.tabNext)
+                Button("重新打开关闭的标签", systemImage: "arrow.uturn.backward") { tabs.reopen() }.shortcut(.tabReopen)
             }
-            Menu(actions?.tabs == nil ? "侧栏会话" : "标签页") {
+            Menu { // perf-lint: allow a submenu of the menu bar's own menu, built once, not a toolbar menu
                 ForEach(1...9, id: \.self) { number in
                     Button("第 \(number) 个") {
                         if let tabs = actions?.tabs { tabs.goTo(number) } else { actions?.openSession(number - 1) }
                     }
                     .keyboardShortcut(KeyEquivalent(Character(String(number))))
                 }
+            } label: {
+                Label { Text(Self.either(actions?.tabs == nil, "侧栏会话", "标签页")) } icon: { Image(systemName: "number") }
             }
         }
         PluginKeybindingMenu(run: actions?.pluginCommands)
-        // 会话: actions on the open conversation only.
+        // 会话: what acts on the open conversation: finding in it, and stopping it.
         CommandMenu("会话") {
-            Button("中断") { actions?.interrupt?() }.shortcut(.interrupt)
-                .disabled(actions?.interrupt == nil)
+            Button("在会话中查找", systemImage: "doc.text.magnifyingglass") { actions?.find() }.shortcut(.find)
+            Button("查找下一个") { actions?.findNext() }.shortcut(.findNext)
+            Button("查找上一个") { actions?.findPrevious() }.shortcut(.findPrevious)
             Divider()
-            Button("在新窗口中打开") { actions?.openInWindow?() }
-                .shortcut(.openInNewWindow)
-                .disabled(actions?.openInWindow == nil)
+            Button("中断", systemImage: "stop.circle") { actions?.interrupt?() }.shortcut(.interrupt)
+                .disabled(actions?.interrupt == nil)
         }
+    }
+}
+
+extension RiffetCommands {
+    /// A menu item whose title changes with the state it toggles.
+    private func item(_ title: LocalizedStringResource, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label { Text(title) } icon: { Image(systemName: symbol) } }
+    }
+
+    /// One of two titles, each a literal the string catalog picks up.
+    private static func either(_ condition: Bool, _ yes: LocalizedStringResource, _ no: LocalizedStringResource) -> LocalizedStringResource {
+        condition ? yes : no
     }
 }
 
@@ -1600,7 +1679,7 @@ extension DisplayPreferences {
     }
 }
 
-/// The divider for the side inspector or bottom terminal dock.
+/// The divider for the side panel docked beside or under the conversation.
 struct PanelResizeHandle: View {
     @Binding var size: Double
     /// The largest size, read as the drag starts and moves rather than when the view is built.
@@ -1636,7 +1715,7 @@ struct PanelResizeHandle: View {
                     .onEnded { _ in start = nil }
             )
             .accessibilityElement()
-            .accessibilityLabel(axis == .horizontal ? "检查器宽度" : "终端高度")
+            .accessibilityLabel(axis == .horizontal ? "检查器宽度" : "面板高度")
             .accessibilityAdjustableAction { direction in
                 size = min(max(size + (direction == .increment ? 20 : -20), minimum), Double(limit()))
             }

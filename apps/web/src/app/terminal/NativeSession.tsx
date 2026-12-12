@@ -901,7 +901,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
         <div className={held ? 'hidden' : 'contents'} inert={held}>
           <Composer
             {...composerProps}
-            autoFocus={!discussionOpen && !held}
             fullscreen={composerFullscreen && !held}
             onFullscreenChange={setComposerFullscreen}
             onTranscriptWheel={forwardTranscriptWheel}

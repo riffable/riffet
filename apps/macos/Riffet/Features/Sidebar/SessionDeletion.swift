@@ -26,9 +26,7 @@ private struct SessionDeletionDialog: ViewModifier {
             .sheet(item: Binding(get: { workbench.deletion }, set: { workbench.deletion = $0 })) { request in
                 SessionDeletionSheet(workbench: workbench, request: request)
             }
-            .alert("操作失败", isPresented: Binding(get: { workbench.deletionError != nil }, set: { if !$0 { workbench.deletionError = nil } })) {
-                Button("好") {}
-            } message: { Text(workbench.deletionError ?? "") }
+            .noticeSheet("操作失败", message: Binding(get: { workbench.deletionError }, set: { workbench.deletionError = $0 }))
     }
 }
 
@@ -46,31 +44,25 @@ private struct SessionDeletionSheet: View {
 
     var body: some View {
         let effects = request.preview.effects
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text("删除会话？").font(.riffet(size: S(16), weight: .semibold))
+        SheetScaffold(
+            "删除会话？",
+            width: .confirm,
+            primary: SheetAction("删除", kind: .danger, isEnabled: !request.submitting) {
+                Task { await workbench.confirmDeletion(request) }
+            },
+            busy: request.submitting
+        ) {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("所有设备都会移除，无法恢复。项目文件和 CLI 历史保留。")
                 if effects.discussions > 0 { Text("同时删除 \(Int(effects.discussions)) 个侧边聊天。") }
                 if effects.schedules > 0 { Text("\(Int(effects.schedules)) 个定时计划继续运行。") }
+                if let error = request.error {
+                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger)
+                }
             }
             .font(.riffet(size: S(13)))
             .foregroundStyle(palette.fg2)
             .fixedSize(horizontal: false, vertical: true)
-            if let error = request.error {
-                Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }
-                    .disabled(request.submitting)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(SolidButtonStyle(kind: .secondary))
-                Button("删除") { Task { await workbench.confirmDeletion(request) } }
-                    .buttonStyle(SolidButtonStyle(kind: .danger))
-                    .disabled(request.submitting)
-            }
         }
-        .padding(Space.xl)
-        .frame(width: 420)
     }
 }

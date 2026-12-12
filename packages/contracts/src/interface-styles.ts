@@ -30,11 +30,13 @@ export const DESKTOP_STYLE: DesktopStyle = {
   radii: { control: '--radius-md', container: '--radius-lg', card: '--radius-xl', floating: '--radius-2xl', menu: '--radius-xl' },
   layout: { sidebarWidth: 244, sidebarRow: 30, sidebarGap: 8, header: 44, rightPanel: 320 },
   // Three sizes for the chrome (docs/design/macos-craft-spec.md): rows and controls, then
-  // secondary text and section labels a step below; prose (14pt) on an editorial 24pt line.
-  text: { body: '--text-sm', secondary: '--text-xs', label: '--text-xs', sidebar: '--text-sm', readingLine: 24 },
-  // Native macOS optical typefaces (SF Pro / SF Mono + PingFang SC) and SF Symbols by default.
+  // secondary text and section labels a step below; conversation prose (15pt) on a 25pt line.
+  text: { body: '--text-sm', secondary: '--text-xs', label: '--text-xs', sidebar: '--text-sm', readingLine: 25 },
+  // SF Pro with PingFang SC for the interface and SF Symbols; code alone in JetBrains Mono, the face
+  // every client sets code in (DECISIONS 2026-12-09): SF Mono's open spacing reads like a typewriter
+  // among Chinese characters.
   icons: 'sf-symbols',
-  fonts: { ui: 'system', mono: 'system' },
+  fonts: { ui: 'system', mono: 'JetBrains Mono' },
 };
 
 /**

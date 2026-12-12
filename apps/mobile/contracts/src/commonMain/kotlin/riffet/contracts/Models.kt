@@ -635,6 +635,8 @@ data class TerminalInfo(
     val foregroundCommand: String? = null,
     val paneTitle: String? = null,
     val host: String? = null,
+    /** A shell's integration reports a command started at the prompt that has not finished; absent while unknown. */
+    val commandRunning: Boolean? = null,
 )
 
 /**

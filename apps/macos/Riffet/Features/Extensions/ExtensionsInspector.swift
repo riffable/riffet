@@ -67,7 +67,6 @@ struct ExtensionsInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(palette.line)
             content
         }
         .background(palette.bg)
@@ -82,42 +81,39 @@ struct ExtensionsInspector: View {
             previewSheet
                 .background(SheetOutsideClick { if !busy { showPreview = false } })
         }
-        .confirmationDialog("放弃未保存的更改？", isPresented: $confirmDiscardBack, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { leaveFile() }
-            Button("继续编辑", role: .cancel) {}
-        } message: { Text("当前文档中的内容尚未保存。") }
-        .confirmationDialog(
+        .confirmSheet(
             "放弃未保存的更改？",
-            isPresented: Binding(get: { pendingTargetId != nil }, set: { if !$0 { pendingTargetId = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingTargetId
-        ) { id in
-            Button("放弃更改", role: .destructive) {
-                changeTarget(id, discardingChanges: true)
-                pendingTargetId = nil
-            }
-            .disabled(busy)
-            Button("继续编辑", role: .cancel) { pendingTargetId = nil }
-        } message: { _ in Text("当前文档中的内容尚未保存。") }
-        .confirmationDialog("重新读取文件？", isPresented: $confirmReread, titleVisibility: .visible) {
-            Button("重新读取", role: .destructive) {
+            isPresented: $confirmDiscardBack,
+            message: Text("当前文档中的内容尚未保存。"),
+            action: SheetAction("放弃更改", kind: .danger) { leaveFile() },
+            cancelTitle: "继续编辑"
+        )
+        .confirmSheet(
+            item: $pendingTargetId,
+            title: { _ in Text("放弃未保存的更改？") },
+            message: { _ in Text("当前文档中的内容尚未保存。") },
+            action: { id in SheetAction("放弃更改", kind: .danger, isEnabled: !busy) { changeTarget(id, discardingChanges: true) } },
+            cancelTitle: "继续编辑"
+        )
+        .confirmSheet(
+            "重新读取文件？",
+            isPresented: $confirmReread,
+            message: Text("当前未保存的修改会被替换。"),
+            action: SheetAction("重新读取", kind: .danger) {
                 if let document { Task { await openDocument(document.id) } }
+            },
+            cancelTitle: "继续编辑"
+        )
+        .confirmSheet(
+            item: $pendingAction,
+            title: { Text(verbatim: actionConfirmTitle($0)) },
+            message: { action in let text = actionConfirmMessage(action); return text.isEmpty ? nil : Text(verbatim: text) },
+            action: { action in
+                SheetAction(verbatim: actionConfirmTitle(action).replacingOccurrences(of: String(localized: "？"), with: ""), kind: action == "uninstall" ? .danger : .primary) {
+                    Task { await perform(action, target: nil) }
+                }
             }
-            Button("继续编辑", role: .cancel) {}
-        } message: { Text("当前未保存的修改会被替换。") }
-        .confirmationDialog(
-            pendingAction.map { actionConfirmTitle($0) } ?? "",
-            isPresented: Binding(get: { pendingAction != nil }, set: { if !$0 { pendingAction = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingAction
-        ) { action in
-            Button(actionConfirmTitle(action).replacingOccurrences(of: String(localized: "？"), with: ""), role: action == "uninstall" ? .destructive : nil) {
-                Task { await perform(action, target: nil) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { action in
-            Text(actionConfirmMessage(action))
-        }
+        )
     }
 
     // MARK: Header
@@ -129,15 +125,15 @@ struct ExtensionsInspector: View {
                     .font(.riffet(size: S(16))).foregroundStyle(palette.fg3)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(title).font(.riffet(size: S(18), weight: .semibold)).foregroundStyle(palette.fg)
-                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(title)
+                    Text(title).font(RiffetFont.dialogTitle).foregroundStyle(palette.fg)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).tip(title)
                     Text(headerContext)
                         .font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
                 }
                 .layoutPriority(1)
                 if let reason = item?.readOnlyReason ?? document?.reason, !reason.isEmpty {
                     Image(icon: "lock").font(.riffet(size: S(11)))
-                        .foregroundStyle(palette.fg3).help(reason)
+                        .foregroundStyle(palette.fg3).tip(reason)
                 }
                 Spacer(minLength: Space.md)
                 if dirty {
@@ -149,15 +145,16 @@ struct ExtensionsInspector: View {
                 Button(action: onClose) { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
                     .buttonStyle(IconButtonStyle(size: 26))
                     .disabled(saving || actionBusy)
-                    .help("关闭详情")
+                    .tip("关闭详情")
             }
             if missing {
                 Text("当前目录不再包含此扩展，请刷新目录后重试管理操作。")
                     .font(.riffet(size: S(11.5))).foregroundStyle(palette.warning)
             }
         }
-        .padding(.horizontal, Space.xl)
-        .padding(.vertical, Space.lg)
+        .padding(.horizontal, Space.lg + Space.xs)
+        .padding(.top, Space.lg + Space.xs)
+        .padding(.bottom, Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -167,7 +164,7 @@ struct ExtensionsInspector: View {
                 Button(action.title) { request(action.id) }
                     .buttonStyle(ChipButtonStyle())
                     .disabled(busy || dirty || missing || !action.enabled)
-                    .help(action.help ?? action.title)
+                    .tip(action.help ?? action.title)
             }
             if let document, document.editable {
                 Button { mode = .file } label: { Label("编辑", icon: "square.and.pencil") }
@@ -185,7 +182,7 @@ struct ExtensionsInspector: View {
                 }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(busy || dirty || missing)
-                .help("更多操作")
+                .tip("更多操作")
             }
         }
         .fixedSize()
@@ -391,10 +388,10 @@ struct ExtensionsInspector: View {
             Text((document.path as NSString).lastPathComponent)
                 .font(.riffet(size: S(11), design: .monospaced))
                 .foregroundStyle(palette.fg3)
-                .lineLimit(1).truncationMode(.middle).help(document.path)
+                .lineLimit(1).truncationMode(.middle).tip(document.path)
             if !document.editable {
                 Image(icon: "lock").font(.riffet(size: S(10)))
-                    .foregroundStyle(palette.fg3).help(document.reason ?? String(localized: "只读"))
+                    .foregroundStyle(palette.fg3).tip(document.reason ?? String(localized: "只读"))
             }
             if document.language == "markdown" {
                 HStack(spacing: Space.xxs) {
@@ -407,7 +404,7 @@ struct ExtensionsInspector: View {
             Button { Task { await openDocument(document.id) } } label: {
                 Image(icon: "arrow.clockwise").font(.riffet(size: S(11)))
             }
-            .buttonStyle(IconButtonStyle(size: 26)).disabled(busy).help("重新读取文件")
+            .buttonStyle(IconButtonStyle(size: 26)).disabled(busy).tip("重新读取文件")
         }
     }
 
@@ -432,7 +429,7 @@ struct ExtensionsInspector: View {
                     Button { onOpenOwner(key) } label: {
                         Label(owner, icon: "puzzlepiece.extension")
                     }
-                    .buttonStyle(ChipButtonStyle()).disabled(busy).help("所属插件")
+                    .buttonStyle(ChipButtonStyle()).disabled(busy).tip("所属插件")
                 } else {
                     Label(owner, icon: "puzzlepiece.extension").foregroundStyle(palette.fg3)
                 }
@@ -478,8 +475,8 @@ struct ExtensionsInspector: View {
                             .padding(.vertical, Space.md)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).disabled(busy).help(file.reason ?? file.path)
-                        Divider().overlay(palette.lineSoft)
+                        .buttonStyle(.plain).disabled(busy).tip(file.reason ?? file.path)
+                        PanelRule()
                     }
                 }
             }

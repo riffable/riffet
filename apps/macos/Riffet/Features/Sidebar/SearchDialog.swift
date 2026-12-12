@@ -83,8 +83,9 @@ struct SearchDialog: View {
             }
         }
         .frame(maxWidth: 720, maxHeight: 600)
-        .background(palette.bg)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
+        // The popover surface, a step off the page it covers: on the page's own fill the panel
+        // had no edge in dark mode and read as part of the conversation behind it.
+        .floatingSurface(cornerRadius: Radius.floating)
         .background(SearchDismissalAnchor(dismiss: dismiss).allowsHitTesting(false))
         .onAppear {
             selectedId = items.first?.id
@@ -135,7 +136,7 @@ struct SearchDialog: View {
                         .foregroundStyle(palette.fg3)
                         .frame(height: 28)
                     }
-                    .help(scopeTitle)
+                    .tip(scopeTitle)
                     .transition(.opacity)
                 }
                 SegmentedTrack(selection: Binding(

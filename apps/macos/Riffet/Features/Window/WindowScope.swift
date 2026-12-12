@@ -109,21 +109,36 @@ struct WorkbenchWindowBinder: NSViewRepresentable {
 }
 
 /// Moves the window's traffic lights [lightsDrop] points down from where the unified title bar puts
-/// them (`CustomChrome.trafficLightsDrop`).
+/// them (`CustomChrome.trafficLightsDrop`). [drawn]: the window draws its own title band, so the
+/// system toolbar's safe area is taken away (`DrawnTitleBand`).
 struct WindowTitleBarBinder: NSViewRepresentable {
     var lightsDrop: CGFloat = 0
+    var drawn = false
 
     final class Anchor: NSView {
         var drop: CGFloat = 0
+        var drawn = false
+        private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            if let window {
+                // The toolbar's height changes with full screen and a resize can relayout the title bar.
+                for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                    observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.apply() }
+                    })
+                }
+            }
             apply()
         }
 
         func apply() {
             guard let window else { return }
             TrafficLights.of(window).hold(drop)
+            DrawnTitleBand.apply(drawn, to: window)
         }
     }
 
@@ -131,7 +146,28 @@ struct WindowTitleBarBinder: NSViewRepresentable {
 
     func updateNSView(_ anchor: Anchor, context: Context) {
         anchor.drop = lightsDrop
+        anchor.drawn = drawn
         anchor.apply()
+    }
+}
+
+/// A drawn window has no system safe area at the top. The empty toolbar is kept only for the traffic
+/// lights, and the drawn chrome lays itself out under it (`CustomWorkbench` ignores the safe area).
+/// Left in place, the toolbar's safe area makes a SwiftUI `ScrollView` whose top meets it (the content
+/// under a 44pt bar after the 8pt margin) reach up under the title band, where macOS 26 puts its
+/// scroll-edge backdrop over the bar: the bar's buttons stop taking clicks.
+@MainActor
+enum DrawnTitleBand {
+    static func apply(_ drawn: Bool, to window: NSWindow) {
+        guard let content = window.contentView else { return }
+        var extra = content.additionalSafeAreaInsets
+        // What the title bar and toolbar cover, read from the window: the content's own safe area
+        // already has this correction in it.
+        let system = max(0, content.frame.maxY - window.contentLayoutRect.maxY)
+        let wanted: CGFloat = drawn ? -system : 0
+        guard abs(extra.top - wanted) > 0.5 else { return }
+        extra.top = wanted
+        content.additionalSafeAreaInsets = extra
     }
 }
 

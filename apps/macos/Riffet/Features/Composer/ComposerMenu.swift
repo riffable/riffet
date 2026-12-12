@@ -101,7 +101,7 @@ struct ComposerMenuView: View {
                 ForEach(Array(groups[groupIndex].items.enumerated()), id: \.offset) { itemIndex, item in
                     let index = offsets[groupIndex] + itemIndex
                     row(index, symbol: groups[groupIndex].skills ? "sparkles" : "command", title: "/\(item.name)", detail: item.description_ ?? item.hint)
-                        .help(item.description_ ?? "")
+                        .tip(item.description_ ?? "")
                 }
             }
             if let unknownCommand {
@@ -194,7 +194,7 @@ struct ReferenceChip: View {
         .padding(.horizontal, Space.sm)
         .frame(height: 28)
         .background(palette.markSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .help(reference.path + (reference.line.map { ":\($0.int64Value)" } ?? ""))
+        .tip(reference.path + (reference.line.map { ":\($0.int64Value)" } ?? ""))
         .onHover { hovering = $0 }
         .onTapGesture { open?() }
     }

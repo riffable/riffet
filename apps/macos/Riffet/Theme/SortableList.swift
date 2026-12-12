@@ -16,6 +16,7 @@ struct SortableList<Item, ID: Hashable, Row: View>: View {
     @State private var rowHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.palette) private var palette
+    @Environment(\.formRowChrome) private var chrome
 
     private struct Drag {
         let id: ID
@@ -35,10 +36,11 @@ struct SortableList<Item, ID: Hashable, Row: View>: View {
                         RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                             .fill(palette.bgElevated)
                             .padding(.horizontal, -Space.sm)
+                            .padding(.vertical, -chrome.inset)
                             .elevation(.pop)
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = chrome.pitch($0) }
                 .offset(y: offset(at: index))
                 .animation(animation(lifted: lifted), value: offset(at: index))
                 .zIndex(lifted ? 1 : 0)
@@ -118,7 +120,7 @@ struct SortableList<Item, ID: Hashable, Row: View>: View {
     }
 }
 
-/// The grip before a sortable row's title. Focusable: ↑ ↓ move the row and the focus stays on it.
+/// The grip before a sortable row's title. Focusable from the keyboard: ↑ ↓ move the row and the focus stays on it.
 struct SortHandle: View {
     let title: String
     let canMoveUp: Bool
@@ -144,7 +146,9 @@ struct SortHandle: View {
                     .onChanged { dragChanged($0.translation.height) }
                     .onEnded { _ in dragEnded() }
             )
-            .focusable()
+            // Reached by keyboard navigation only, like a button: plain `.focusable()` made the grip the
+            // window's first responder, so the settings window opened with a focus ring on it.
+            .focusable(interactions: .activate)
             .onKeyPress(.upArrow) { canMoveUp ? { step(-1); return .handled }() : .ignored }
             .onKeyPress(.downArrow) { canMoveDown ? { step(1); return .handled }() : .ignored }
             .accessibilityElement()

@@ -59,10 +59,12 @@ for (const target of targets) {
     if (!data.source || !existsSync(data.source)) continue;
     const file = rel(data.source);
     if (!target.sources.some(folder => file.startsWith(`${folder}/`))) continue;
-    // Swift keeps an unchanged .stringsdata file's old timestamp even after recompiling its source.
-    // The paired object proves that the extraction belongs to a current compilation too.
-    const object = join(objects, name.replace(/\.stringsdata$/, '.o'));
-    recorded.set(file, Math.max(statSync(join(objects, name)).mtimeMs, existsSync(object) ? statSync(object).mtimeMs : 0));
+    // Swift keeps an unchanged .stringsdata file's old timestamp even after recompiling its source,
+    // and an unchanged object's too. The dependency record is written on every compilation of the
+    // file, so any of the three proves that the extraction belongs to a current compilation.
+    const stamp = path => (existsSync(path) ? statSync(path).mtimeMs : 0);
+    const base = join(objects, name.replace(/\.stringsdata$/, ''));
+    recorded.set(file, Math.max(stamp(join(objects, name)), stamp(`${base}.o`), stamp(`${base}.swiftdeps`)));
     for (const [table, entries] of Object.entries(data.tables ?? {})) {
       // App Shortcut phrases have their own catalog format; they are not interface text yet.
       if (table === 'AppShortcuts') continue;

@@ -190,6 +190,24 @@ for (const file of walk(join(root, 'apps/web/src'), ['.tsx'])) {
   });
 }
 
+// --- Mac controls the app draws itself (DECISIONS 2026-12-12) --------------------------------------
+
+const macLiterals = [
+  [/\.help\(/, 'system tooltip — use .tip(_:) (Theme/Tooltip.swift)'],
+  [/\btoolTip\s*=/, 'system tooltip — use setTip(_:) on an AppKit view (Theme/Tooltip.swift)'],
+  [/\.toggleStyle\(\.switch\)/, 'system switch — use .toggleStyle(.riffetSwitch) (Theme/FormStyle.swift)'],
+  [/\.textFieldStyle\(\.roundedBorder\)/, 'system text field — use RiffetFieldStyle() (Theme/FormStyle.swift)'],
+];
+for (const file of walk(join(root, 'apps/macos/Riffet'), ['.swift'])) {
+  const lines = read(file);
+  lines.forEach((line, index) => {
+    if (allowed(lines, index)) return;
+    for (const [pattern, hint] of macLiterals) {
+      if (pattern.test(line)) problems.push(`${rel(file)}:${index + 1}: ${hint}`);
+    }
+  });
+}
+
 // --- Mac and iPhone ratchets, shadows and animation tiers ------------------------------------------
 
 const macRoot = join(root, 'apps/macos/Riffet');

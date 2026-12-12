@@ -13,15 +13,13 @@ struct PluginSourcesSheet: View {
     private var trimmed: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("插件源").font(.title3.weight(.semibold)).foregroundStyle(palette.fg)
-                Spacer(minLength: Space.md)
-                Button(action: { dismiss() }) { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle(size: 26))
-                    .help("关闭").accessibilityLabel("关闭").keyboardShortcut(.cancelAction)
-            }.padding(Space.xl)
-            Divider().overlay(palette.line)
+        SheetScaffold(
+            "插件源",
+            surface: .grouped,
+            primary: SheetAction("关闭") { dismiss() },
+            cancelTitle: nil,
+            busy: store.sourceBusy
+        ) {
             Form {
                 Section {
                     ForEach(sources, id: \.id) { source in row(source) }
@@ -39,20 +37,15 @@ struct PluginSourcesSheet: View {
             }
             .riffetForm()
             .scrollContentBackground(.hidden)
+                .frame(minHeight: 320)
         }
-        .frame(width: 520, height: 460)
-        .background(palette.bg)
-        .interactiveDismissDisabled(store.sourceBusy)
         .onAppear { store.sourceError = nil }
-        .confirmationDialog("移除插件源？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            if let target = removing {
-                Button("移除", role: .destructive) {
-                    removing = nil
-                    Task { await store.removeSource(target.id) }
-                }
-            }
-            Button("取消", role: .cancel) { removing = nil }
-        } message: { Text("已安装的插件保留，不再收到更新。") }
+        .confirmSheet(
+            item: $removing,
+            title: { _ in Text("移除插件源？") },
+            message: { _ in Text("已安装的插件保留，不再收到更新。") },
+            action: { target in SheetAction("移除", kind: .danger) { Task { await store.removeSource(target.id) } } }
+        )
     }
 
     private func row(_ source: PluginSource) -> some View {
@@ -70,14 +63,14 @@ struct PluginSourcesSheet: View {
             if !source.builtin {
                 Button { removing = source } label: { Image(icon: "trash") }
                     .buttonStyle(IconButtonStyle(size: 26))
-                    .help("移除").accessibilityLabel("移除")
+                    .tip("移除").accessibilityLabel("移除")
                     .disabled(store.sourceBusy)
             }
             Toggle(PluginManagementStore.displayName(source), isOn: Binding(
                 get: { source.enabled },
                 set: { value in Task { await store.setSource(source.id, enabled: value) } }
             ))
-            .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+            .labelsHidden().toggleStyle(.riffetSwitch).controlSize(.mini)
             .disabled(store.sourceBusy)
         }
     }

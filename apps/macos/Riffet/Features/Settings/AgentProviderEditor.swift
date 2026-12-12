@@ -167,54 +167,65 @@ struct AgentProviderEditor: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            Form {
-                if !launchSettings {
-                    connectionBlock
+        SheetScaffold(
+            Text(verbatim: launchSettings ? String(localized: "\(current?.name ?? backendTitle(backend)) 高级启动配置") : isNew ? String(localized: "添加 \(backendTitle(backend)) 提供商") : (current?.name ?? String(localized: "编辑提供商"))),
+            width: .content,
+            surface: .grouped,
+            primary: SheetAction(isNew ? "添加" : "保存", isEnabled: canSave) { Task { await save() } },
+            onCancel: requestClose,
+            busy: saving,
+            content: {
+                Form {
+                    if !launchSettings {
+                        connectionBlock
 
-                    quotaBlock
+                        quotaBlock
 
-                    // A new provider picks its models as soon as there is something to read them from.
-                    if current != nil || canProbe {
-                        modelBlock
+                        // A new provider picks its models as soon as there is something to read them from.
+                        if current != nil || canProbe {
+                            modelBlock
+                        }
+                    }
+
+                    if launchSettings {
+                        launchBlock
+                    }
+
+                    if let error {
+                        SettingsCallout(.danger, message: error)
                     }
                 }
-
-                if launchSettings {
-                    launchBlock
+                .riffetForm()
+                    // Shorter than the settings window's minimum, so the sheet never overhangs it.
+                    .frame(minHeight: 400)
+            },
+            leading: {
+                if !isNew, !launchSettings {
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Text("删除").foregroundStyle(palette.danger)
+                    }
+                    .buttonStyle(SolidButtonStyle(kind: .quiet))
+                    .disabled(saving)
+                    if !isDefault {
+                        SettingsActionButton("设为默认", kind: .secondary) { Task { await makeDefault() } }
+                            .disabled(saving || dirty)
+                            .tip(dirty ? String(localized: "先保存更改，再设为默认") : "")
+                    }
                 }
-
-                if let error {
-                    SettingsCallout(.danger, message: error)
-                }
+                if saving { Spinner(size: .small) }
             }
-            .riffetForm()
-            Divider()
-            footer
-        }
-        // Shorter than the settings window's minimum, so the sheet never overhangs it.
-        .frame(minWidth: 620, idealWidth: 680, minHeight: 460, idealHeight: 560)
-        .background(palette.bg)
+        )
         .task { await refreshPluginDescriptors() }
         .task(id: catalogToken) { if !launchSettings { await loadCatalog() } }
         .task(id: "\(usageScope)#\(pluginsLoaded)") { if !launchSettings { await loadUsage() } }
         .interactiveDismissDisabled(dirty)
-        .confirmationDialog("放弃未保存的更改？", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
-        } message: {
-            Text("更改尚未保存。")
-        }
-        .confirmationDialog("删除这个提供商？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { Task { await remove() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            if affectedSessionCount > 0 {
-                Text("\(affectedSessionCount) 个会话将无法继续发送，仍可查看或交接。")
-            }
-        }
+        .confirmSheet("放弃未保存的更改？", isPresented: $confirmDiscard, message: Text("更改尚未保存。"), action: SheetAction("放弃更改", kind: .danger) { dismiss() }, cancelTitle: "继续编辑")
+        .confirmSheet(
+            "删除这个提供商？",
+            isPresented: $confirmDelete,
+            message: affectedSessionCount > 0 ? Text("\(affectedSessionCount) 个会话将无法继续发送，仍可查看或交接。") : nil,
+            action: SheetAction("删除", kind: .danger) { Task { await remove() } }
+        )
         .sheet(item: $flow) { flow in
             PluginFlowSheet(workbench: workbench, pluginId: flow.pluginId, action: flow.action) {
                 Task {
@@ -233,7 +244,7 @@ struct AgentProviderEditor: View {
                     .disabled(saving)
             }
             if profileAllowsEndpoint(backend) {
-                Picker("接入方式", selection: sourceBinding) {
+                FormPicker("接入方式", selection: sourceBinding) {
                     ForEach(sources, id: \.self) { source in
                         Text(source == "custom" ? "API" : sourceChoiceTitle(source)).tag(source)
                     }
@@ -251,7 +262,7 @@ struct AgentProviderEditor: View {
                 }
                 if backend == .pi && draft.source == "custom" {
                     SettingsFieldRow("协议") {
-                        Picker("协议", selection: Binding(
+                        FormPicker("协议", selection: Binding(
                             get: { draft.apiProtocol ?? defaultNativeModelApiProtocol },
                             set: { draft.apiProtocol = $0 }
                         )) {
@@ -260,12 +271,11 @@ struct AgentProviderEditor: View {
                             }
                         }
                         .labelsHidden()
-                        .pickerStyle(.menu)
                         .disabled(saving)
                     }
                 }
                 if isAPI(draft.source) {
-                    Picker("网关类型", selection: gatewayTypeBinding) {
+                    FormPicker("网关类型", selection: gatewayTypeBinding) {
                         ForEach(gatewayTypes, id: \.self) { source in
                             Text(source == "custom" ? String(localized: "通用") : sourceChoiceTitle(source)).tag(source)
                         }
@@ -298,6 +308,8 @@ struct AgentProviderEditor: View {
                                     apiKey = ""
                                     clearKey.toggle()
                                 }
+                                .buttonStyle(SolidButtonStyle(kind: .secondary))
+                                .controlSize(.small)
                                 .disabled(saving)
                             }
                         }
@@ -346,42 +358,6 @@ struct AgentProviderEditor: View {
     }
 
     // MARK: - Chrome
-
-    private var header: some View {
-        HStack(spacing: Space.sm) {
-            Text(launchSettings ? String(localized: "\(current?.name ?? backendTitle(backend)) 高级启动配置") : isNew ? String(localized: "添加 \(backendTitle(backend)) 提供商") : (current?.name ?? String(localized: "编辑提供商")))
-                .font(RiffetFont.text(RiffetTextSize.lg, weight: .medium))
-                .foregroundStyle(palette.fg)
-            Spacer(minLength: Space.sm)
-            if saving { Spinner(size: .small) }
-        }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-    }
-
-    private var footer: some View {
-        HStack(spacing: Space.sm) {
-            if !isNew, !launchSettings {
-                SettingsActionButton("删除", kind: .danger) { confirmDelete = true }
-                    .disabled(saving)
-            }
-            Spacer(minLength: Space.sm)
-            if !isNew, !isDefault, !launchSettings {
-                SettingsActionButton("设为默认", kind: .secondary) { Task { await makeDefault() } }
-                    .disabled(saving || dirty)
-                    .help(dirty ? String(localized: "先保存更改，再设为默认") : "")
-            }
-            Button("取消") { requestClose() }
-                .keyboardShortcut(.cancelAction)
-                .disabled(saving)
-            SettingsActionButton(isNew ? "添加" : "保存", kind: .primary) {
-                Task { await save() }
-            }
-            .disabled(!canSave)
-        }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-    }
 
     private var keyPlaceholder: String {
         if clearKey { return String(localized: "保存后清除") }
@@ -445,9 +421,9 @@ struct AgentProviderEditor: View {
                     Button { Task { await loadUsage() } } label: {
                         Image(icon: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(IconButtonStyle())
                     .disabled(saving || usageLoading || !matchesSaved)
-                    .help("刷新额度")
+                    .tip("刷新额度")
                 }
                 if !matchesSaved {
                     Text("保存后读取额度")
@@ -498,6 +474,7 @@ struct AgentProviderEditor: View {
         if let offered, let id = offered.source.loginAction,
            let action = offered.plugin.actions.first(where: { $0.id == id }) {
             Button(action.label) { flow = PluginFlow(pluginId: offered.plugin.id, action: action) }
+                .buttonStyle(SolidButtonStyle(kind: .secondary))
                 .disabled(saving)
         }
         if let hint = offered?.source.hint {
@@ -521,9 +498,9 @@ struct AgentProviderEditor: View {
                 } label: {
                     Image(icon: "arrow.clockwise")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(IconButtonStyle())
                 .disabled(saving || probing)
-                .help("获取模型列表")
+                .tip("获取模型列表")
             }
 
             HStack(spacing: Space.sm) {
@@ -541,6 +518,8 @@ struct AgentProviderEditor: View {
                         .font(.riffet(size: S(11.5)))
                         .foregroundStyle(palette.fg3)
                     Button("全不选") { draft.enabledModels = [] }
+                        .buttonStyle(SolidButtonStyle(kind: .quiet))
+                        .controlSize(.small)
                         .disabled(saving || enabled.isEmpty)
                 }
             }
@@ -606,7 +585,7 @@ struct AgentProviderEditor: View {
 
     private func modelPicker(catalog: [ModelInfo], selection: Binding<String>, disabled: Bool) -> some View {
         let selected = selection.wrappedValue.isEmpty ? "" : resolveModelSelection(catalog: catalog, selection: selection.wrappedValue).model
-        return Picker("默认模型", selection: Binding(
+        return FormPicker("默认模型", selection: Binding(
             get: { selected },
             set: { id in selection.wrappedValue = id.isEmpty ? "" : selectionForModel(catalog: catalog, model: id) }
         )) {
@@ -666,7 +645,7 @@ struct AgentProviderEditor: View {
         let presets: [Int64] = [131_072, 200_000, 262_144, 1_048_576]
         return HStack(spacing: 12) {
             Text("上下文长度").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
-            Picker("上下文长度", selection: Binding(get: { stored ?? 0 }, set: { draft.contextWindows[id] = $0 == 0 ? nil : $0 })) {
+            FormPicker("上下文长度", selection: Binding(get: { stored ?? 0 }, set: { draft.contextWindows[id] = $0 == 0 ? nil : $0 })) {
                 // The catalog already applies a saved declaration, so only an undeclared id shows the gateway's own figure.
                 Text(baseline.contextWindows[id] != nil
                     ? String(localized: "默认")
@@ -675,7 +654,6 @@ struct AgentProviderEditor: View {
                 if let stored, !presets.contains(stored) { Text(contextLabel(stored)).tag(stored) }
             }
             .labelsHidden()
-            .pickerStyle(.menu)
             .fixedSize()
             .disabled(disabled)
         }

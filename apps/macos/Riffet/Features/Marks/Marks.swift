@@ -216,10 +216,7 @@ final class MarksStore {
                     try await marks.delete(ids: [id])
                 }
             } catch {
-                let alert = NSAlert()
-                alert.messageText = String(localized: "收藏操作失败")
-                alert.informativeText = error.riffetMessage
-                alert.runModal()
+                DrawnDialog.notice(String(localized: "收藏操作失败"), message: error.riffetMessage)
             }
         }
     }
@@ -285,20 +282,9 @@ final class MarksStore {
 
     /// Asks for a note; nil when cancelled, empty to clear it.
     static func askNote(_ current: String?) -> String? {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "编辑备注")
-        alert.informativeText = String(localized: "留空即清除备注。")
-        alert.addButton(withTitle: String(localized: "保存"))
-        alert.addButton(withTitle: String(localized: "取消"))
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
-        field.stringValue = current ?? ""
-        field.placeholderString = String(localized: "写点什么，方便以后找到它")
-        field.usesSingleLineMode = false
-        field.cell?.wraps = true
-        field.cell?.isScrollable = false
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        DrawnDialog.prompt(
+            String(localized: "编辑备注"), message: String(localized: "留空即清除备注。"), text: current ?? "",
+            placeholder: String(localized: "写点什么，方便以后找到它"), action: String(localized: "保存"), multiline: true
+        )
     }
 }

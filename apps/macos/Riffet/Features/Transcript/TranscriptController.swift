@@ -1346,22 +1346,14 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .downloadAttachment(id, name):
             Task {
                 if let error = await ProjectDownloads.saveAttachment(id: id, name: name) {
-                    let alert = NSAlert()
-                    alert.messageText = String(localized: "无法下载附件")
-                    alert.informativeText = error
-                    alert.runModal()
+                    DrawnDialog.notice(String(localized: "无法下载附件"), message: error)
                 }
             }
         case let .openVisualization(path, title, wide):
             actions.openVisualization(path, title, wide)
         case let .stopActivity(id, warning):
             if let warning {
-                let alert = NSAlert()
-                alert.messageText = String(localized: "停止后台任务？")
-                alert.informativeText = warning
-                alert.addButton(withTitle: String(localized: "停止"))
-                alert.addButton(withTitle: String(localized: "取消"))
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                guard DrawnDialog.confirm(String(localized: "停止后台任务？"), message: warning, action: String(localized: "停止"), kind: .danger) else { return }
             }
             ui.setStopping(id, true, row: key)
             relayout(row: key)
@@ -1426,6 +1418,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             setBottomSlack(slackNeeded(at: y))
             scroll(toY: y)
         }
+        rehover()
         updateClock()
     }
 
@@ -1846,6 +1839,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     override func mouseExited(with event: NSEvent) {
         updateChapterEmphasis()
         setHoverTarget(nil)
+        showTip(nil, for: nil)
         restFooter(on: nil, moved: true)
         if let shown = cursorShown, shown !== NSCursor.arrow { NSCursor.arrow.set() }
         cursorShown = nil
@@ -1873,7 +1867,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
            !topHit.isDescendant(of: scrollView) {
             setHoverTarget(nil)
             restFooter(on: nil, moved: true)
-            if scrollView.toolTip != nil { scrollView.toolTip = nil }
+            showTip(nil, for: nil)
             cursorShown = nil
             return
         }
@@ -1892,11 +1886,13 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         // Only on pointer moves: changing the tooltip re-sets the cursor, too costly while scrolling.
         var helped = table.hitTest(superview.convert(point, from: nil))
         var help: String?
+        var helpView: NSView?
         while let view = helped, view !== table, help == nil {
             help = (view as? FragmentView)?.help
+            helpView = view
             helped = view.superview
         }
-        if scrollView.toolTip != help { scrollView.toolTip = help }
+        showTip(help, for: helpView)
         let cursor = target.map { $0.cursor(at: $0.convert(point, from: nil)) } ?? .arrow
         if cursor !== cursorShown {
             cursor.set()
@@ -1985,6 +1981,30 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// The newest row keeps its footer on screen: its time, speed and copy are what one reaches for.
     private func pinsFooter(_ row: Int) -> Bool {
         row == entries.lastIndex { $0.key != "§bottom" }
+    }
+
+    /// The fragment under the pointer whose tooltip is up (or waiting to show), with its words.
+    private var tipOwner: (view: NSView, text: String, id: UUID)?
+
+    /// The app's tooltip for a fragment (`FragmentView.help`); one tracking area serves the list.
+    private func showTip(_ text: String?, for view: NSView?) {
+        if let owner = tipOwner, owner.view !== view || owner.text != text {
+            TipCenter.shared.leave(owner.id)
+            tipOwner = nil
+        }
+        guard let text, let view, let window = view.window else { return }
+        let owner = tipOwner ?? (view, text, UUID())
+        tipOwner = owner
+        TipCenter.shared.hover(owner.id, content: TipContent(text), anchor: window.convertToScreen(view.convert(view.bounds, to: nil)))
+    }
+
+    /// A relayout hands the row's views to other fragments: the view under the pointer may now be
+    /// another one, and the one that was lit may show something else.
+    private func rehover() {
+        let previous = hoverTarget
+        hoverTarget = nil
+        updateHover(nil)
+        if let previous, previous !== hoverTarget { previous.setHovered(false) }
     }
 
     private func setHoverTarget(_ target: (NSView & HoverTarget)?) {

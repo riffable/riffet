@@ -7,6 +7,8 @@ import RiffetKit
 /// menu. Its gaps move the window.
 struct CustomHeader<Status: View>: View {
     let workbench: Workbench
+    /// Where the side panel sits now (`PanelPlacement.symbol`): the panel button shows it, as on the web.
+    var panelSymbol = PanelPlacement.right.symbol
     /// With the sidebar hidden the traffic lights sit over the header, and the sidebar's toggle comes here.
     @Environment(\.customSidebarShown) private var sidebarShown
     /// A plugin's runtime notice for the conversation, the toolbar's own view.
@@ -90,7 +92,7 @@ struct CustomHeader<Status: View>: View {
         }
         .padding(.horizontal, Space.xs)
         .frame(height: CustomChrome.control(style))
-        .help(label)
+        .tip(label)
     }
 
     // MARK: Controls
@@ -117,10 +119,10 @@ struct CustomHeader<Status: View>: View {
     }
 
     private func inspectorButton(_ style: StyleSpec) -> some View {
-        Button { workbench.toggleInspector() } label: { Image(icon: "sidebar.right") }
-            .buttonStyle(IconButtonStyle(size: CustomChrome.control(style), active: workbench.inspector.open))
-            .help("变更与文件 (⌥⌘I)")
-            .accessibilityLabel("变更与文件 (⌥⌘I)")
+        Button { workbench.toggleInspector() } label: { Image(icon: panelSymbol) }
+            .buttonStyle(IconButtonStyle(size: CustomChrome.control(style), active: workbench.inspectorButtonActive))
+            .tip(workbench.inspectorButtonLabel)
+            .accessibilityLabel(Text(workbench.inspectorButtonLabel))
     }
 }
 
@@ -138,7 +140,7 @@ struct CustomHeaderLeading: View {
                 Image(icon: "sidebar.left")
             }
             .buttonStyle(IconButtonStyle(size: CustomChrome.control(style)))
-            .help("显示/隐藏侧栏")
+            .tip("显示/隐藏侧栏")
             .accessibilityLabel("显示/隐藏侧栏")
         }
     }
@@ -237,7 +239,7 @@ private struct SessionTabsBar: View {
                 }
                 Button { workbench.showHome() } label: { Image(icon: "plus") }
                     .buttonStyle(IconButtonStyle(size: control))
-                    .help("新会话 (⌘N)")
+                    .tip("新会话 (⌘N)")
                     .accessibilityLabel("新会话 (⌘N)")
                 if overflow {
                     ChoiceMenu(options: all.map { item in
@@ -250,7 +252,7 @@ private struct SessionTabsBar: View {
                             .foregroundStyle(palette.fg3)
                             .frame(width: control, height: control)
                     }
-                    .help("全部标签")
+                    .tip("全部标签")
                     .accessibilityLabel("全部标签")
                 }
             }
@@ -259,14 +261,15 @@ private struct SessionTabsBar: View {
         }
         .onChange(of: current, initial: true) { _, _ in model.sync() }
         .onChange(of: ObjectIdentifier(workbench.list), initial: true) { _, _ in model.sync() }
-        .alert("重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("标题", text: $draft)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
+        .promptSheet(
+            "重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $draft, placeholder: "标题",
+            action: SheetAction("保存") {
                 let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let session = renaming, !title.isEmpty, title != session.title { Task { await workbench.update(session, title: title) } }
-            }
-        }
+                renaming = nil
+            },
+            onCancel: { renaming = nil }
+        )
     }
 
     /// The first [capacity] tabs, with the open one in the last place when it is further on.
@@ -342,7 +345,7 @@ private struct SessionTab: View, Equatable {
                         Image(icon: "xmark").font(.riffet(size: S(style.text.label - 3), weight: .medium))
                     }
                     .buttonStyle(IconButtonStyle(size: 18))
-                    .help("关闭")
+                    .tip("关闭")
                 } else if session.state == .waiting {
                     Circle().fill(palette.warning).frame(width: 6, height: 6)
                 } else if session.state == .failed, SidebarModelKt.isDoneUnseen(session: session) {
@@ -384,7 +387,7 @@ private struct SessionTab: View, Equatable {
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : Motion.fast, value: hovering) // perf-lint: allow leaf tab tint transition on hover
         .animation(reduceMotion ? nil : Motion.fast, value: appearsActive) // perf-lint: allow leaf tab tint transition on focus change
-        .help(title)
+        .tip(title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)

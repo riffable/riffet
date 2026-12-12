@@ -626,9 +626,9 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         </DropdownMenu>)}
       </div>}
 
+      {/* Arriving here leaves focus where it was; only ⌘N and the palette's 新建会话 hand it over (`focusNewSessionComposer`). */}
       <Composer
         variant="hero"
-        autoFocus
         projectId={project?.id ?? ''}
         serverId={activeServerId || undefined}
         referenceProjectId={referenceProjectId}

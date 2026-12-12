@@ -23,47 +23,27 @@ struct OrchestrationSheet<Content: View>: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.riffet(size: S(15), weight: .semibold)).foregroundStyle(palette.fg)
-                Text(subtitle).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, Space.xl)
-            .padding(.top, Space.xl)
-            .padding(.bottom, Space.md)
-            ScrollView {
+        SheetScaffold(
+            Text(verbatim: title),
+            detail: subtitle.isEmpty ? nil : Text(verbatim: subtitle),
+            primary: SheetAction(verbatim: confirmTitle, kind: confirmKind, isEnabled: !busy && canConfirm, perform: confirm),
+            busy: busy && !cancelWhileBusy,
+            content: {
                 VStack(alignment: .leading, spacing: Space.lg) { content }
-                    .padding(.horizontal, Space.xl)
-                    .padding(.vertical, Space.xs)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .disabled(busy)
-            HStack(spacing: Space.sm) {
+                    .disabled(busy)
+            },
+            leading: {
                 if let error {
                     Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(3).textSelection(.enabled)
                 }
-                Spacer(minLength: Space.md)
                 if busy { Spinner(size: .small) }
-                Button("取消") { dismiss() }
-                    .buttonStyle(SolidButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy && !cancelWhileBusy)
                 if let secondaryTitle, let secondary {
                     Button(secondaryTitle, action: secondary)
                         .buttonStyle(SolidButtonStyle())
                         .disabled(busy)
                 }
-                Button(confirmTitle, action: confirm)
-                    .buttonStyle(SolidButtonStyle(kind: confirmKind))
-                    // Return must not be enough to overwrite files.
-                    .keyboardShortcut(confirmKind == .danger ? nil : .defaultAction)
-                    .disabled(busy || !canConfirm)
             }
-            .padding(Space.xl)
-        }
-        .frame(width: 500)
-        .frame(maxHeight: 640)
-        .background(palette.bg)
+        )
     }
 }
 
@@ -96,23 +76,18 @@ struct OrchestrationTextArea: View {
 
     var body: some View {
         TextEditor(text: $text)
-            .font(.riffet(size: S(12.5)))
-            .scrollContentBackground(.hidden)
-            .padding(.horizontal, Space.sm)
-            .padding(.vertical, Space.xs + 2)
-            .frame(minHeight: minHeight, maxHeight: maxHeight)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .riffetEditor(minHeight: minHeight)
+            .frame(maxHeight: maxHeight)
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
-                        .font(.riffet(size: S(12.5)))
+                        .font(RiffetFont.body)
                         .foregroundStyle(palette.fg4)
-                        .padding(.horizontal, Space.sm + 5)
-                        .padding(.vertical, Space.xs + 2 + 1)
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.sm)
                         .allowsHitTesting(false)
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
     }
 }
 
@@ -132,7 +107,7 @@ struct OrchestrationToggle: View {
             Spacer(minLength: 0)
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .controlSize(.small)
         }
     }

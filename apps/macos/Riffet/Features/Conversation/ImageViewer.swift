@@ -217,7 +217,7 @@ struct ImageViewerOverlay: View {
                 .background(.white.opacity(0.12), in: Circle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .tip(help)
     }
 
     private func save(_ item: ImageViewer.Item) async {

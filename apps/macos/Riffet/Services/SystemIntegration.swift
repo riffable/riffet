@@ -24,9 +24,9 @@ enum URLRouter {
                 if let path = query["path"], !path.isEmpty {
                     workbench.preview(path: path, line: query["line"].flatMap(Int.init))
                 } else if query["panel"] == "terminal" {
-                    // Existing session links now reveal the bottom dock, not an inspector tab.
-                    workbench.terminalDock.automatic = false
-                    workbench.terminalDock.shown = true
+                    // The conversation's terminal is a tab of the side panel; only once that conversation
+                    // is the one shown here, since the link may have named one still loading.
+                    if workbench.selected?.id == id { workbench.terminalDock.shown = true }
                 } else if let panel = query["panel"] {
                     // The panel state is per conversation; a plugin view waits for what it depends on.
                     workbench.showPanel(panel, session: id)

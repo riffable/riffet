@@ -478,7 +478,7 @@ struct ToolsPicker: View {
             Image(icon: "puzzlepiece.extension")
         }
         .buttonStyle(IconButtonStyle(size: 26, active: open))
-        .help(Text("技能与工具") + Text(verbatim: " · \(summary)"))
+        .tip(Text("技能与工具") + Text(verbatim: " · \(summary)"))
         .accessibilityLabel("技能与工具")
         .accessibilityValue(summary)
         .stylePopover(isPresented: $open, arrowEdge: .top) { panel }

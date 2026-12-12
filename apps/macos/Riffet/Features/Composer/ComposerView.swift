@@ -134,13 +134,10 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         box
             .frame(maxHeight: isFullscreen ? .infinity : nil)
             .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, status: statusMessage))
-            // A conversation kept under the home page or a page takes the keyboard only once it is back.
-            .onAppear {
-                shownDraft = ObjectIdentifier(model)
-                if !covered { model.focus() }
-            }
+            // Opening the new-session page or a conversation leaves the keyboard where it was: the
+            // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
+            .onAppear { shownDraft = ObjectIdentifier(model) }
             .onChange(of: ObjectIdentifier(model)) { _, draft in shownDraft = draft }
-            .onChange(of: covered) { _, covered in if !covered { model.focus() } }
             .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
                 if note.targets(scope), !covered { model.focus() }
             }
@@ -188,6 +185,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     height: $textHeight,
                     caret: $model.caret,
                     focusToken: model.focusToken,
+                    focusAnswered: model.focusAnswered,
+                    focusOwner: ObjectIdentifier(model),
+                    onFocusAnswered: { [model] in model.focusAnswered = $0 },
                     caretRequest: model.caretRequest,
                     enterSends: features.enterSends,
                     fontSize: S(14),
@@ -293,13 +293,11 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             }
             .buttonStyle(IconButtonStyle(size: 28))
             .disabled(!sendEnabled || !model.canSend || model.schedulingLater)
-            .help("稍后发送")
+            .tip("稍后发送")
             .accessibilityLabel("稍后发送")
             .stylePopover(isPresented: $pickingLater, arrowEdge: .top) {
                 VStack(alignment: .trailing, spacing: Space.md) {
-                    DatePicker("", selection: $laterDate, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
-                        .labelsHidden()
-                        .datePickerStyle(.graphical)
+                    RiffetDateField(selection: $laterDate, minimum: .now, components: [.date, .hourAndMinute])
                     Button("安排") { pickingLater = false; sendLater(laterDate) }
                         .buttonStyle(SolidButtonStyle(kind: .primary))
                 }
@@ -326,7 +324,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
         .buttonStyle(IconButtonStyle(size: 28))
         .background(MenuAnchorView(anchor: attachAnchor))
-        .help("添加附件（也可以拖入或粘贴）")
+        .tip("添加附件（也可以拖入或粘贴）")
     }
 
     /// Types an @ at the caret (after a space when it would join a word), which opens the mention menu.
@@ -345,7 +343,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .font(.riffet(size: S(11)))
         }
         .buttonStyle(IconButtonStyle(size: fullscreenButtonSize))
-        .help(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
+        .tip(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
         .accessibilityLabel(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
     }
 
@@ -497,7 +495,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         .disabled(stopping
             ? interrupting
             : !sendEnabled || !model.canSend || model.schedulingLater || sendState?.sending == true || interrupting)
-        .help(stopping
+        .tip(stopping
             ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
             : working && onStop != nil ? String(localized: "\(features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "排队发送")) (\(sendKey))；⇧⌘↩ 停止并发送") : String(localized: "发送 (\(sendKey))"))
         .accessibilityLabel(stopping
@@ -614,7 +612,7 @@ struct AttachmentChip: View {
             .opacity(previewHidden ? 0 : 1)
             .contentShape(Rectangle())
             .onTapGesture { preview() }
-            .help(isImage ? String(localized: "预览") : item.file.name)
+            .tip(isImage ? String(localized: "预览") : item.file.name)
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayName).font(.riffet(size: S(12))).foregroundStyle(palette.fg).lineLimit(1)
                 Group {
@@ -719,7 +717,7 @@ struct SessionControls: View {
                         Task { await workbench.setApproval(value, for: session.id) }
                     }
                     .equatable()
-                    .help("权限模式")
+                    .tip("权限模式")
                     .transition(.opacity)
                 }
                 if session.agentID != AgentDirectory.quickChat, session.archivedAt == nil {
@@ -841,7 +839,7 @@ struct ContextMeter: View {
             .frame(width: S(13), height: S(13))
         }
         .buttonStyle(ChipButtonStyle())
-        .help(hint)
+        .tip(hint)
         .accessibilityLabel(title)
         .accessibilityValue(Text(verbatim: "\(percent)%"))
         .stylePopover(isPresented: $open, arrowEdge: .top) {
@@ -1231,7 +1229,7 @@ struct OptionMenu: View, Equatable {
         .buttonStyle(ChipButtonStyle())
         .background(MenuAnchorView(anchor: anchor))
         .fixedSize()
-        .help("\(title)：\(value)")
+        .tip("\(title)：\(value)")
         .accessibilityLabel(title)
         .accessibilityValue(value)
     }

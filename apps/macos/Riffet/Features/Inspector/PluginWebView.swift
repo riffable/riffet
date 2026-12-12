@@ -69,7 +69,7 @@ private struct PluginPage: View {
                     onFailure: { message in DispatchQueue.main.async { failure = message } }
                 )
             } else {
-                ProgressView()
+                Spinner(size: .regular)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

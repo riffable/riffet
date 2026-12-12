@@ -179,6 +179,7 @@ struct GitScopedChanges: View {
                         }
                         .padding(Space.xs + 2)
                     }
+                    .scrollTopFade()
                 }
             } else {
                 Spinner(size: .regular).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,7 +252,6 @@ struct GitDiffPage: View {
             DetailHeader(title: (target.path as NSString).lastPathComponent, subtitle: target.label ?? (target.path as NSString).deletingLastPathComponent, back: onBack) {
                 DiffCounts(added: target.added, removed: target.removed)
             }
-            PanelRule()
             if let error {
                 GitInlineError(message: error)
                 Spacer(minLength: 0)
@@ -323,7 +323,6 @@ struct GitHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            PanelRule()
             if let actionError { GitInlineError(message: actionError) }
             content
         }
@@ -332,17 +331,24 @@ struct GitHistoryView: View {
             await reload()
         }
         .task(id: "\(refreshToken)|\(revision)") { if loaded { await reload() } }
-        .alert(prompt == .remote ? GitCopy.checkOutRemote : GitCopy.newBranch, isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
-            TextField(plain("Branch name"), text: $promptText)
-            Button(prompt == .remote ? GitCopy.checkOut : GitCopy.createAndSwitch) {
-                let name = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let kind = prompt
-                promptText = ""
-                prompt = nil
-                guard !name.isEmpty else { return }
-                Task { await `switch`(branch: kind == .newBranch ? name : nil, create: kind == .newBranch, remote: kind == .remote ? name : nil) }
-            }
-            Button(GitCopy.cancel, role: .cancel) { promptText = "" }
+        .promptSheet(
+            Text(verbatim: prompt == .remote ? GitCopy.checkOutRemote : GitCopy.newBranch),
+            isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } }),
+            text: $promptText,
+            placeholder: "Branch name",
+            action: promptAction(prompt),
+            cancelTitle: "Cancel",
+            onCancel: { promptText = "" }
+        )
+    }
+
+    /// Read when the sheet is built: closing it clears [prompt] before the action runs.
+    private func promptAction(_ kind: Prompt?) -> SheetAction {
+        SheetAction(verbatim: kind == .remote ? GitCopy.checkOut : GitCopy.createAndSwitch) {
+            let name = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+            promptText = ""
+            guard !name.isEmpty else { return }
+            Task { await `switch`(branch: kind == .newBranch ? name : nil, create: kind == .newBranch, remote: kind == .remote ? name : nil) }
         }
     }
 
@@ -359,13 +365,13 @@ struct GitHistoryView: View {
             .fixedSize()
             Button { Task { await fetch() } } label: { Image(icon: "arrow.triangle.2.circlepath").font(.riffet(size: S(12))) }
                 .buttonStyle(IconButtonStyle())
-                .help(GitCopy.fetch)
+                .tip(GitCopy.fetch)
                 .accessibilityLabel(GitCopy.fetch)
                 .disabled(busy)
         }
         .padding(.leading, Space.sm)
         .padding(.trailing, Space.sm)
-        .frame(height: InspectorMetrics.headerHeight - 4)
+        .frame(height: InspectorMetrics.headerHeight)
     }
 
     /// Branches, remotes and the new-branch actions, in the app's own menu (drawn or the system's per
@@ -437,6 +443,7 @@ struct GitHistoryView: View {
                 }
                 .padding(.vertical, Space.xs)
             }
+            .scrollTopFade()
         }
     }
 
@@ -538,13 +545,12 @@ struct GitCommitPage: View {
             DetailHeader(title: shortHash(commit.hash_), subtitle: commit.author, back: onBack) {
                 Button { copyToPasteboard(commit.hash_) } label: { Image(icon: "doc.on.doc").font(.riffet(size: S(12))) }
                     .buttonStyle(IconButtonStyle())
-                    .help(GitCopy.copyHash)
+                    .tip(GitCopy.copyHash)
                     .accessibilityLabel(GitCopy.copyHash)
                 Button(GitCopy.newBranchFromHere) { naming = true }
                     .buttonStyle(ChipButtonStyle())
                     .disabled(busy)
             }
-            PanelRule()
             if let error { GitInlineError(message: error) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -589,17 +595,22 @@ struct GitCommitPage: View {
                     }
                 }
             }
+            .scrollTopFade()
         }
-        .alert(GitCopy.newBranchFromHere, isPresented: $naming) {
-            TextField(plain("Branch name"), text: $branchName)
-            Button(GitCopy.createAndSwitch) {
+        .promptSheet(
+            Text(verbatim: GitCopy.newBranchFromHere),
+            isPresented: $naming,
+            text: $branchName,
+            placeholder: "Branch name",
+            action: SheetAction(verbatim: GitCopy.createAndSwitch) {
                 let name = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
                 branchName = ""
                 guard !name.isEmpty else { return }
                 Task { await createBranch(name) }
-            }
-            Button(GitCopy.cancel, role: .cancel) { branchName = "" }
-        }
+            },
+            cancelTitle: "Cancel",
+            onCancel: { branchName = "" }
+        )
         .task(id: commit.hash_) {
             detail = nil
             error = nil

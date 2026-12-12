@@ -32,7 +32,7 @@ struct DeclarativePluginView: View {
                     case "list":
                         ForEach(renderer.items, id: \.id) { item in
                             VStack(alignment: .leading, spacing: Space.xs) {
-                                if let command = item.command { Button(label(item.title)) { execute(command, args: item.argumentValues()) }.buttonStyle(.borderless) }
+                                if let command = item.command { Button(label(item.title)) { execute(command, args: item.argumentValues()) }.buttonStyle(.riffetLink) }
                                 else { Text(label(item.title)).font(.callout) }
                                 if let description = item.description_ { Text(label(description)).font(.caption).foregroundStyle(.secondary) }
                             }
@@ -42,19 +42,20 @@ struct DeclarativePluginView: View {
                             LabeledContent(label(field.label)) { Text(label(field.value)).textSelection(.enabled) }
                         }
                         ForEach(renderer.actions, id: \.id) { action in
-                            if let command = action.command { Button(label(action.title)) { execute(command, args: action.argumentValues()) } }
+                            if let command = action.command { Button(label(action.title)) { execute(command, args: action.argumentValues()) }.buttonStyle(SolidButtonStyle(kind: .secondary)) }
                         }
                     case "form":
                         ForEach(renderer.fields, id: \.key) { field in
                             if field.kind == "boolean" {
                                 Toggle(label(field.label), isOn: Binding(get: { value(field).wrappedValue == "true" }, set: { value(field).wrappedValue = $0 ? "true" : "false" }))
+                                    .toggleStyle(.riffetCheckbox)
                             } else if field.kind == "choice" {
-                                Picker(label(field.label), selection: value(field)) { ForEach(field.options, id: \.self) { Text($0).tag($0) } }
-                            } else { TextField(label(field.label), text: value(field)).textFieldStyle(.roundedBorder) }
+                                FormPicker(label(field.label), selection: value(field)) { ForEach(field.options, id: \.self) { Text($0).tag($0) } }
+                            } else { TextField(label(field.label), text: value(field)).textFieldStyle(RiffetFieldStyle()) }
                         }
                         Button(renderer.submit.map { label($0) } ?? String(localized: "运行")) {
                             execute(renderer.command, args: Dictionary(uniqueKeysWithValues: renderer.fields.map { ($0.key, values[$0.key] ?? $0.initialValue()) }))
-                        }.disabled(renderer.fields.contains { $0.required && (values[$0.key] ?? $0.initialValue()).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                        }.buttonStyle(SolidButtonStyle(kind: .primary)).disabled(renderer.fields.contains { $0.required && (values[$0.key] ?? $0.initialValue()).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                     default:
                         Text("当前客户端版本不兼容").foregroundStyle(.secondary)
                     }

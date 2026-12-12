@@ -24,7 +24,7 @@ struct ExtensionSelect: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line, lineWidth: value == nil ? 1 : 0))
         }
         .fixedSize()
-        .help(title)
+        .tip(title)
     }
 }
 
@@ -49,7 +49,7 @@ struct ExtensionsCatalog: View {
             toolbar
             if store.filters.activeCount > 0 { activeFilters.disabled(store.busy) }
             if store.currentSource?.error != nil { failedBanner }
-            Divider().overlay(palette.line)
+            PanelRule()
             content
             footer
         }
@@ -113,20 +113,20 @@ struct ExtensionsCatalog: View {
                 }
                 .buttonStyle(ChipButtonStyle())
                 .foregroundStyle(filtersOpen || store.filters.activeCount > 0 ? palette.accent : palette.fg3)
-                .help("筛选")
-                .popover(isPresented: $filtersOpen, arrowEdge: .bottom) { filterPanel }
+                .tip("筛选")
+                .stylePopover(isPresented: $filtersOpen, arrowEdge: .bottom) { filterPanel }
                 ChoiceMenu(options: sortOptions) {
                     Image(icon: "arrow.up.arrow.down")
                         .font(.riffet(size: S(12)))
                         .foregroundStyle(store.filters.sort == .standard ? palette.fg3 : palette.accent)
                         .frame(width: 28, height: 28)
                 }
-                .help("排序 · \(store.filters.sort.label)")
+                .tip("排序 · \(store.filters.sort.label)")
                 ChoiceMenu(options: batchOptions) {
                     Image(icon: "ellipsis").font(.riffet(size: S(14)))
                         .foregroundStyle(palette.fg3).frame(width: 28, height: 28)
                 }
-                .help("列表选项")
+                .tip("列表选项")
                 createAction
             }
         }
@@ -178,7 +178,7 @@ struct ExtensionsCatalog: View {
                     Image(icon: "xmark.circle.fill").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
                 }
                 .buttonStyle(.plain)
-                .help("清除搜索")
+                .tip("清除搜索")
             }
         }
         .padding(.horizontal, Space.sm)
@@ -269,7 +269,7 @@ struct ExtensionsCatalog: View {
             .background(Capsule().fill(palette.bgSubtle))
         }
         .buttonStyle(.plain)
-        .help("清除\(title)")
+        .tip("清除\(title)")
     }
 
     private func clearFacetFilters() {
@@ -357,7 +357,7 @@ struct ExtensionsCatalog: View {
             }
             .buttonStyle(.plain)
             .disabled(store.busy)
-            .help("全选本页")
+            .tip("全选本页")
             Text("全选本页")
             Spacer()
         }
@@ -378,14 +378,14 @@ struct ExtensionsCatalog: View {
                 }
                 .buttonStyle(IconButtonStyle(size: 26))
                 .disabled(store.busy || store.page <= 1)
-                .help("上一页")
+                .tip("上一页")
                 Text("\(store.page) / \(store.pageCount)").monospacedDigit()
                 Button { store.setPage(store.page + 1) } label: {
                     Image(icon: "chevron.right").font(.riffet(size: S(10), weight: .semibold))
                 }
                 .buttonStyle(IconButtonStyle(size: 26))
                 .disabled(store.busy || store.page >= store.pageCount)
-                .help("下一页")
+                .tip("下一页")
                 Spacer()
             }
             .font(.riffet(size: S(11.5)))
@@ -401,7 +401,7 @@ struct ExtensionsCatalog: View {
             Button { store.clearChecked() } label: { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
                 .buttonStyle(IconButtonStyle(size: 24))
                 .disabled(store.operationBusy)
-                .help("取消选择")
+                .tip("取消选择")
             Text("已选 \(store.batch.selected) 项").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg)
             Rectangle().fill(palette.line).frame(width: 1, height: 16)
             if let progress = store.batchProgress {
@@ -413,11 +413,11 @@ struct ExtensionsCatalog: View {
             Button("启用\(store.batch.enable > 0 ? " \(store.batch.enable)" : "")") { onBatch(true) }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(store.busy || store.dirty || store.batch.enable == 0)
-                .help(store.batch.enable == 0 ? "所选条目没有可启用的项" : "启用所选条目")
+                .tip(store.batch.enable == 0 ? "所选条目没有可启用的项" : "启用所选条目")
             Button("停用\(store.batch.disable > 0 ? " \(store.batch.disable)" : "")") { onBatch(false) }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(store.busy || store.dirty || store.batch.disable == 0)
-                .help(store.batch.disable == 0 ? "所选条目没有可停用的项" : "停用所选条目")
+                .tip(store.batch.disable == 0 ? "所选条目没有可停用的项" : "停用所选条目")
         }
         .padding(.horizontal, Space.md)
         .padding(.vertical, 6)
@@ -499,7 +499,7 @@ private struct ExtensionCatalogRow: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .disabled(disabled)
-                .help("选择 \(row.name)")
+                .tip("选择 \(row.name)")
             }
             Button { onOpen(row.id) } label: {
                 HStack(alignment: .top, spacing: Space.sm) {
@@ -566,7 +566,7 @@ private struct ExtensionCatalogRow: View, Equatable {
             }
             if let reason = row.readOnlyReason {
                 badge(String(localized: "文件只读"), symbol: "lock", foreground: palette.warning, background: palette.warning.opacity(0.1))
-                    .help(reason)
+                    .tip(reason)
             }
             if row.canDelete {
                 badge(String(localized: "可删除"), symbol: "trash", foreground: palette.accent, background: palette.accentSoft)

@@ -27,7 +27,7 @@ struct AttemptGroupView: View {
     private var anyActive: Bool { alive.contains { state(of: $0).isActive } }
 
     var body: some View {
-        ScrollView {
+        PageScaffold(column: .board) {
             VStack(alignment: .leading, spacing: Space.lg) {
                 if let shown {
                     header(shown)
@@ -59,10 +59,6 @@ struct AttemptGroupView: View {
                     Text(error).font(.riffet(size: S(12.5))).foregroundStyle(palette.danger).textSelection(.enabled)
                 }
             }
-            .frame(maxWidth: 1080)
-            .padding(.horizontal, Space.xxl)
-            .padding(.vertical, Space.xl)
-            .frame(maxWidth: .infinity)
         }
         .task(id: groupId) { await load() }
         .task(id: alive.map(\.sessionId)) {
@@ -79,21 +75,14 @@ struct AttemptGroupView: View {
             AdoptSheet(workbench: workbench, request: request) { Task { await load() } }
         }
         .sheet(isPresented: $adding) { addSheet }
-        .confirmationDialog("丢弃这个尝试？", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }), titleVisibility: .visible) {
-            Button("丢弃", role: .destructive) {
-                if let attempt = discarding { Task { await discard(attempt) } }
-                discarding = nil
-            }
-            Button("取消", role: .cancel) { discarding = nil }
-        } message: {
-            Text("会话会归档，Worktree 有未提交改动时保留。")
-        }
-        .alert("操作失败", isPresented: Binding(get: { error != nil && adopting == nil }, set: { if !$0 { error = nil } })) {
-            Button("好") { error = nil }
-        } message: { Text(error ?? "") }
-        .alert("已丢弃", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("好") { notice = nil }
-        } message: { Text(notice ?? "") }
+        .confirmSheet(
+            item: $discarding,
+            title: { _ in Text("丢弃这个尝试？") },
+            message: { _ in Text("会话会归档，Worktree 有未提交改动时保留。") },
+            action: { attempt in SheetAction("丢弃", kind: .danger) { Task { await discard(attempt) } } }
+        )
+        .noticeSheet("操作失败", message: Binding(get: { adopting == nil ? error : nil }, set: { if $0 == nil { error = nil } }))
+        .noticeSheet("已丢弃", message: $notice)
     }
 
     // MARK: Header
@@ -126,10 +115,9 @@ struct AttemptGroupView: View {
                 }
                 Button { Task { await load() } } label: { Image(icon: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(size: 26))
-                    .help("刷新")
+                    .tip("刷新")
             }
-            ProgressView(value: alive.isEmpty ? 0 : Double(doneCount) / Double(alive.count))
-                .progressViewStyle(.linear).tint(palette.primary)
+            ProgressBar(value: alive.isEmpty ? 0 : Double(doneCount) / Double(alive.count), label: Text("尝试完成进度"))
         }
     }
 
@@ -154,7 +142,7 @@ struct AttemptGroupView: View {
                 if isAdopted {
                     Text("已采用").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.success)
                 } else if isRecommended {
-                    Text("推荐").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.accent).help("已完成里改动最小")
+                    Text("推荐").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.accent).tip("已完成里改动最小")
                 }
                 Spacer(minLength: 0)
                 Text(stateLabel(state)).font(.riffet(size: S(12))).foregroundStyle(state.isActive ? palette.accent : palette.fg3)
@@ -248,7 +236,7 @@ struct AttemptGroupView: View {
                         }
                     }
                     .padding(.vertical, 5)
-                    Divider()
+                    PanelRule()
                 }
             }
         }

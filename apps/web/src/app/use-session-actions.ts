@@ -69,7 +69,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const nativeCreateRecovery = useRef<Promise<{ results: NativeSessionCreateResult[]; error?: string; navigationRevision: number }> | undefined>(undefined);
 
   const newSession = useCallback(() => {
-    void nav.navigate(() => {
+    return nav.navigate(() => {
       const current = nav.get();
       const selected = lists.get().projects.find((item) => item.id === current.projectId);
       if (selected?.system === 'task-workspace') nav.rememberTaskProject(null);

@@ -49,6 +49,7 @@ struct GitCheckpointsList: View {
                 }
                 .padding(Space.xs + 2)
             }
+            .scrollTopFade()
         } else if error == nil {
             ContentUnavailableView(GitCopy.noCheckpoints, icon: "clock.arrow.circlepath")
         } else {
@@ -132,7 +133,6 @@ struct GitCheckpointDetail: View {
                     .buttonStyle(SolidButtonStyle(kind: .danger))
                     .disabled(changes == nil || busy)
             }
-            PanelRule()
             if let error { GitInlineError(message: error) }
             if let changes {
                 if changes.isEmpty {
@@ -144,6 +144,7 @@ struct GitCheckpointDetail: View {
                         }
                         .padding(Space.xs + 2)
                     }
+                    .scrollTopFade()
                 }
             } else if error == nil {
                 Spinner(size: .regular).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -151,15 +152,16 @@ struct GitCheckpointDetail: View {
                 Spacer(minLength: 0)
             }
         }
-        .confirmationDialog(plain("Restore \"\(checkpoint.title)\"?"), isPresented: $confirm, titleVisibility: .visible) {
-            Button(GitCopy.restore, role: .destructive) {
+        .confirmSheet(
+            Text(verbatim: "Restore \"\(checkpoint.title)\"?"),
+            isPresented: $confirm,
+            message: Text(verbatim: confirmMessage),
+            action: SheetAction(verbatim: GitCopy.restore, kind: .danger) {
                 let reviewed = changes ?? []
                 Task { await restore(reviewed) }
-            }
-            Button(GitCopy.cancel, role: .cancel) {}
-        } message: {
-            Text(verbatim: confirmMessage)
-        }
+            },
+            cancelTitle: "Cancel"
+        )
         .task(id: checkpoint.id) { await load() }
     }
 
@@ -239,7 +241,7 @@ struct GitCheckpointChangeRow: View {
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(change.path)
+                    .tip(change.path)
                 Text("\(shortHash(change.beforeHash)) → \(shortHash(change.afterHash))")
                     .font(.riffet(size: S(11), design: .monospaced))
                     .foregroundStyle(palette.fg4)

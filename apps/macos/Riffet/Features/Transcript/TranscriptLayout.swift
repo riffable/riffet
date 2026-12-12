@@ -260,6 +260,17 @@ struct RowBuilder {
     private var chapters: [RowLayout.Chapter] = []
     private var answerBody: CGRect?
     private var collectsChapters = false
+    /// Lists entered on the block path, so a nested one draws hollow bullets.
+    private var listDepth = 0
+
+    /// The shared label's word in the reader's language, as the web's 已处理 / 已停止; the elapsed time
+    /// after it stays as given. Tool verbs (Run, Read, Fetch) stay English on every client.
+    static func localizedProcess(_ label: String) -> String {
+        for (word, local) in [("Processed", String(localized: "已处理")), ("Stopped", String(localized: "已停止"))] where label.hasPrefix(word) {
+            return local + label.dropFirst(word.count)
+        }
+        return label
+    }
     private var pending: Set<String> = []
     private var ticking = false
     private var codeIndex = 0
@@ -504,7 +515,7 @@ struct RowBuilder {
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
         if !item.text.isEmpty {
-            let body = text.plain(item.text, size: 14, color: style.color(\.fg), lineHeight: 22, linkify: true)
+            let body = text.plain(item.text, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
             let layout = TextLayout(body, width: limit - 28)
             let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
             let origin = CGPoint(x: x + width - bubble.width, y: cursor)
@@ -680,7 +691,7 @@ struct RowBuilder {
                 headerTitle = formatElapsed(seconds: max(0, Int64(end.timeIntervalSince(start))))
             } else { headerTitle = String(localized: "思考过程") }
         } else {
-            headerTitle = running ? "Working" : processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000))
+            headerTitle = running ? String(localized: "处理中") : Self.localizedProcess(processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)))
         }
         let header = DisclosureSpec(
             icon: .symbol("sparkles", size: 12, color: style.color(\.fg4)),
@@ -1423,9 +1434,19 @@ struct RowBuilder {
         for (segmentIndex, segment) in segments.enumerated() {
             switch segment {
             case let .blocks(parts):
+                var previous: MarkdownBlock?
                 for (partIndex, part) in parts.enumerated() {
-                    if !first { cursor += gap }
+                    // The prose path's spacing across the seam: a list under its sentence, what a heading names under the heading.
+                    let opening: MarkdownBlock? = switch part {
+                    case let .prose(run): run.blocks.first
+                    case let .block(block): block
+                    }
+                    if !first { cursor += opening.map { TranscriptText.gap(before: $0, after: previous, base: gap) } ?? gap }
                     first = false
+                    previous = switch part {
+                    case let .prose(run): run.blocks.last
+                    case let .block(block): block
+                    }
                     growing = enclosing && segmentIndex == segments.count - 1 && partIndex == parts.count - 1
                     cursor += self.part(part, x: x, y: cursor, width: width, muted: muted, quoted: false, gap: gap, size: bodySize, lineHeight: bodyLineHeight, color: bodyColor)
                 }
@@ -1478,16 +1499,22 @@ struct RowBuilder {
             // The same marker column as the prose path in `TranscriptText.list`, from the shared
             // tokens: a list that gains a code block must not change its geometry mid-document.
             var cursor = y
-            let markerWidth: CGFloat = ordered ? MarkdownStyle.orderedMarkerBox : MarkdownStyle.unorderedMarkerBox
-            let content = x + markerWidth + MarkdownStyle.markerTextGap
+            let content = x + MarkdownStyle.listContent
+            let nested = listDepth > 0
+            listDepth += 1
+            defer { listDepth -= 1 }
             for (index, item) in items.enumerated() {
                 if index > 0 { cursor += MarkdownStyle.listItemGap }
-                let marker = TextLayout(text.marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size), width: markerWidth)
-                let markerX = ordered ? x + markerWidth - marker.size.width : x + (markerWidth - marker.size.width) / 2
-                fragments.append(Fragment(frame: CGRect(x: markerX, y: cursor + max(0, (style.s(lineHeight) - marker.size.height) / 2), width: marker.size.width, height: marker.size.height), kind: .text(marker, selectable: false)))
+                let marker = TextLayout(text.marker(ordered: ordered, number: start + index, checkbox: item.checkbox, size: size, nested: nested), width: MarkdownStyle.markerBox * 2)
+                let markerX = ordered ? x + MarkdownStyle.orderedMarkerRight - marker.size.width : x + MarkdownStyle.unorderedMarkerCentre - marker.size.width / 2
+                // Set in the body face, the marker's first line has the text's baseline when both
+                // start at the same top; centring it in the line put it 2–3pt low.
+                fragments.append(Fragment(frame: CGRect(x: markerX, y: cursor, width: marker.size.width, height: marker.size.height), kind: .text(marker, selectable: false)))
                 var inner = cursor
                 for (blockIndex, child) in item.blocks.enumerated() {
-                    if blockIndex > 0 { inner += MarkdownStyle.listBlockGap }
+                    if blockIndex > 0 {
+                        if case .list = child { inner += MarkdownStyle.listItemGap } else { inner += MarkdownStyle.listBlockGap }
+                    }
                     inner += self.block(child, x: content, y: inner, width: width - (content - x), muted: muted, quoted: quoted, size: size, lineHeight: lineHeight, color: color)
                 }
                 cursor = max(inner, cursor + marker.size.height)

@@ -28,7 +28,8 @@ struct ThemeSettings: View {
             }
 
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: Space.md)], spacing: Space.md) {
+                // Columns stretch to the card's width, so the grid keeps the card's own inset on both sides.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: Space.md)], spacing: Space.md) {
                     ForEach(theme.catalog, id: \.id) { entry in
                         ThemePreviewCard(
                             entry: entry,
@@ -44,7 +45,7 @@ struct ThemeSettings: View {
                                     .buttonStyle(IconButtonStyle(size: 22))
                                     .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                                     .padding(Space.sm + Space.xs)
-                                    .help(Text("编辑主题"))
+                                    .tip(Text("编辑主题"))
                                     .accessibilityLabel(Text("编辑“\(entry.name)”"))
                             }
                         }
@@ -64,9 +65,9 @@ struct ThemeSettings: View {
                     // A new theme starts from the one on screen: pick the closest, then reshape it.
                     NewThemeCard { editorTarget = .new(theme.entry) }
                         .disabled(!theme.canEditThemes)
-                        .help(theme.canEditThemes ? Text("保存在服务器；每台设备各自选择。") : Text("连接服务器后可管理。"))
+                        .tip(theme.canEditThemes ? Text("保存在服务器；每台设备各自选择。") : Text("连接服务器后可管理。"))
                 }
-                .padding(.vertical, Space.xs)
+                .padding(.vertical, Space.sm)
             }
 
             SettingsBlock("代码高亮") {
@@ -74,7 +75,7 @@ struct ThemeSettings: View {
                 let selection = (prefs.codeTheme.hasPrefix("custom-") && !customSyntaxThemes.contains { $0.id == prefs.codeTheme }) ? "auto" : prefs.codeTheme
                 SettingsRow("风格") {
                     HStack(spacing: Space.sm) {
-                        Picker("风格", selection: Binding(get: { selection }, set: { prefs.codeTheme = $0 })) {
+                        FormPicker("风格", selection: Binding(get: { selection }, set: { prefs.codeTheme = $0 })) {
                             Text("跟随界面主题").tag("auto")
                             Divider()
                             ForEach(RiffetCodeThemeCatalog.all, id: \.id) { entry in
@@ -220,7 +221,7 @@ struct WindowSettings: View {
         Form {
             Section {
                 SettingsRow("图标") {
-                    Picker("图标", selection: $iconPack.choice) {
+                    FormPicker("图标", selection: $iconPack.choice) {
                         Text("默认").tag("")
                         Divider()
                         ForEach(IconPack.choices, id: \.id) { pack in
@@ -298,7 +299,7 @@ struct TypographySettings: View {
                 SettingsRow("章节导航") {
                     Toggle("章节导航", isOn: $prefs.chapterNavigation)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("会话右侧") {
@@ -381,7 +382,7 @@ struct TerminalSettings: View {
 
             Section {
                 SettingsRow("字体") {
-                    Picker("字体", selection: $prefs.terminalFontFamily) {
+                    FormPicker("字体", selection: $prefs.terminalFontFamily) {
                         Text("跟随应用等宽字体").tag("")
                         Divider()
                         ForEach(families, id: \.self) { family in
@@ -441,13 +442,13 @@ struct TerminalSettings: View {
                 SettingsRow("光标闪烁") {
                     Toggle("光标闪烁", isOn: $prefs.terminalCursorBlink)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("选中即复制") {
                     Toggle("选中即复制", isOn: $prefs.terminalCopyOnSelect)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("右键行为") {
@@ -462,7 +463,7 @@ struct TerminalSettings: View {
                 SettingsRow("Option 作为 Meta 键") {
                     Toggle("Option 作为 Meta 键", isOn: $prefs.terminalOptionAsMeta)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("响铃提醒") {
@@ -480,13 +481,13 @@ struct TerminalSettings: View {
                 SettingsRow("输入时滚到底部") {
                     Toggle("输入时滚到底部", isOn: $prefs.terminalScrollOnInput)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("新输出时滚到底部") {
                     Toggle("新输出时滚到底部", isOn: $prefs.terminalScrollOnOutput)
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                 }
 
                 SettingsRow("滚轮速度") {
@@ -543,7 +544,7 @@ struct TerminalSettings: View {
             .padding(.vertical, Space.xs)
             .background(palette.bgElevated)
 
-            Divider()
+            PanelRule()
 
             VStack(alignment: .leading, spacing: Space.xxs) {
                 HStack(spacing: Space.xs) {
@@ -666,7 +667,7 @@ private struct SettingsNumberSlider: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Slider(value: $value, in: range, step: step)
+            RiffetSlider(value: $value, range: range, step: step)
                 .frame(minWidth: 150)
             Text(verbatim: "\(value.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US"))))\(suffix)")
                 .font(RiffetFont.caption)
@@ -677,7 +678,7 @@ private struct SettingsNumberSlider: View {
                 Image(icon: "arrow.counterclockwise")
             }
             .buttonStyle(IconButtonStyle(size: 24))
-            .help("恢复默认")
+            .tip("恢复默认")
             .accessibilityLabel("恢复默认")
             .disabled(value == defaultValue)
         }
@@ -721,7 +722,7 @@ private struct ThemePreviewCard: View {
             .contentShape(RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(entry.summary)
+        .tip(entry.summary)
         .accessibilityLabel("\(entry.name)，\(entry.summary)")
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
     }
@@ -839,7 +840,7 @@ private struct AppIconTile: View {
                 .contentShape(RoundedRectangle(cornerRadius: radius + Space.xs, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(variant.name)
+        .tip(variant.name)
         .accessibilityLabel(variant.name)
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
     }

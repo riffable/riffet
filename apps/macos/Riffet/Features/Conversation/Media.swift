@@ -241,7 +241,7 @@ struct TimelineImageView: View {
                             origin: imageAnchor.origin(visibility: { previewHidden = !$0 }))
                     }
                     .draggable(Image(nsImage: image))
-                    .help(label)
+                    .tip(label)
                     .id(ObjectIdentifier(image))
                     .transition(.opacity)
             } else if failed && imageSource == source {

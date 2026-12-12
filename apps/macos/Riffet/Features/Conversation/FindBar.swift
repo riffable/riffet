@@ -25,11 +25,11 @@ struct FindBar: View {
                 .foregroundStyle(palette.fg3)
                 .opacity(query.isEmpty ? 0 : 1)
             Button { workbench.findPrevious() } label: { Image(icon: "chevron.up") }
-                .help("上一个")
+                .tip("上一个")
             Button { workbench.findNext() } label: { Image(icon: "chevron.down") }
-                .help("下一个")
+                .tip("下一个")
             Button { close() } label: { Image(icon: "xmark") }
-                .help("关闭查找")
+                .tip("关闭查找")
         }
         .buttonStyle(IconButtonStyle(size: 22))
         .padding(.leading, Space.sm)

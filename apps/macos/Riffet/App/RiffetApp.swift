@@ -11,6 +11,11 @@ struct RiffetApp: App {
     init() {
         // First, before anything resolves a string: the bundle picks its localization once.
         AppLanguage.applyDefault()
+        // Scroll bars are the thin overlay kind that shows while scrolling, as the app's AppKit scroll
+        // views already set: with a mouse attached, the system's "Automatic" would give every SwiftUI
+        // scroll view a wide always-on track. Registered, not written, so a reader who chose "Always"
+        // in System Settings keeps it (DECISIONS 2026-12-12).
+        UserDefaults.standard.register(defaults: ["AppleShowScrollBars": "WhenScrolling"])
         _model = State(initialValue: AppModel.shared)
         _theme = State(initialValue: ThemeStore.shared)
         // Its cache reads off the main thread, started now so they finish before the first window draws.
@@ -24,6 +29,7 @@ struct RiffetApp: App {
                 .environment(model)
                 .environment(\.palette, theme.palette)
                 .tint(theme.palette.accent)
+                .disclosureGroupStyle(.riffet)
                 .modifier(TerminalLaunchAppearance(host: model.host, theme: theme.entry))
         }
         .defaultSize(width: 1360, height: 860)
@@ -42,6 +48,7 @@ struct RiffetApp: App {
                 .environment(model)
                 .environment(\.palette, theme.palette)
                 .tint(theme.palette.accent)
+                .disclosureGroupStyle(.riffet)
                 .modifier(TerminalLaunchAppearance(host: model.host, theme: theme.entry))
         }
         .defaultSize(width: 980, height: 800)
@@ -53,36 +60,29 @@ struct RiffetApp: App {
                 .environment(model)
                 .environment(\.palette, theme.palette)
                 .tint(theme.palette.accent)
+                .disclosureGroupStyle(.riffet)
                 .modifier(TerminalLaunchAppearance(host: model.host, theme: theme.entry))
         }
         .defaultSize(width: 820, height: 520)
         .windowResizability(.contentMinSize)
-
-        MenuBarExtra {
-            MenuBarPanel()
-                .environment(model)
-                .environment(\.palette, theme.palette)
-                .modifier(TerminalLaunchAppearance(host: model.host, theme: theme.entry))
-        } label: {
-            MenuBarLabel(model: model)
-        }
-        .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()
                 .environment(model)
                 .environment(\.palette, theme.palette)
                 .tint(theme.palette.accent)
+                .disclosureGroupStyle(.riffet)
         }
         // The content's ideal size, so the window opens at the size the sections were laid out for
         // instead of being measured into place a few frames after it appears. Tall enough for the
-        // whole settings sidebar, through the 支持 group.
-        .defaultSize(width: 880, height: 780)
+        // whole settings sidebar, through the 支持 group, and wide enough for the sidebar beside a
+        // full reading column (`RiffetFormStyle.column`).
+        .defaultSize(width: 1000, height: 820)
         // As the other windows: the content sets a minimum only. The Settings scene's default
         // (content size) re-derives the window's size limits from the content on every update,
         // which re-tiles the window frame while the first section lays out.
         .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
+        .windowToolbarStyle(.unified(showsTitle: false))
     }
 }
 

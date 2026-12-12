@@ -372,22 +372,27 @@ enum CopyIcon {
 
 final class DisclosureView: FragmentView, HoverTarget {
     private var spec: DisclosureSpec?
+    /// The row it is shown in: views are pooled across rows, and every row's process header looks alike.
+    private var row = ""
     private var hovering = false
-    private var pressed = false
     private let title = LabelView()
     private var spinner: NSProgressIndicator?
     private var elapsed: String?
+    /// The chevron is a layer of its own so it can turn and fade (the web's 200 ms rotate) while
+    /// the row's drawing stays put; a click changes the row once, with no redraw of the header.
+    private let chevron = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         addSubview(title)
+        chevron.contentsGravity = .center
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ spec: DisclosureSpec) {
+    func configure(_ spec: DisclosureSpec, row: String) {
         var spec = spec
         spec.title = Self.oneLine(spec.title)
         if let detail = spec.detail {
@@ -395,14 +400,21 @@ final class DisclosureView: FragmentView, HoverTarget {
         }
         if let current = self.spec, current.looksLike(spec) {
             // Same header: keep the drawing, take the new action and clock.
+            self.row = row
             self.spec = spec
             if spec.clock != nil { tick() }
             return
         }
+        // The same disclosure opening or closing keeps its hover and turns its chevron; a view
+        // handed a different header starts over.
+        let turning = row == self.row && (self.spec.map { Self.disclosure($0.action) == Self.disclosure(spec.action) && Self.disclosure(spec.action) != nil } ?? false)
+        self.row = row
         self.spec = spec
         cached = nil
-        elapsed = nil
-        hovering = false
+        if !turning {
+            elapsed = nil
+            hovering = false
+        }
         help = spec.help
         title.middle = spec.truncateMiddle
         if case .spinner = spec.icon {
@@ -428,6 +440,17 @@ final class DisclosureView: FragmentView, HoverTarget {
         setAccessibilityLabel(labelParts.filter { !$0.isEmpty }.joined(separator: " "))
         needsLayout = true
         needsDisplay = true
+        chevronMoves = turning
+    }
+
+    /// What a header opens, whichever way it is turned now.
+    private static func disclosure(_ action: TranscriptAction) -> String? {
+        switch action {
+        case .toggleProcess: "process"
+        case let .toggle(id): id
+        case let .toggleToolRun(id, _): "run:" + id
+        default: nil
+        }
     }
 
     /// A header shows one line; typesetting a multi-kilobyte command to truncate it costs a frame.
@@ -553,6 +576,50 @@ final class DisclosureView: FragmentView, HoverTarget {
         title.frame = metrics.title
         title.text = NSAttributedString(string: spec.title, attributes: [.font: spec.titleFont, .foregroundColor: titleColor])
         spinner?.frame = NSRect(x: 1, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        placeChevron(metrics.chevron)
+    }
+
+    /// Set by `configure` when the same header turned; the next placement animates instead of jumping.
+    private var chevronMoves = false
+
+    private func placeChevron(_ slot: NSRect) {
+        guard let spec, let style = host?.style, let layer else { return }
+        if chevron.superlayer !== layer { layer.addSublayer(chevron) }
+        let symbol: String
+        var shown = true
+        var turned = false
+        switch spec.chevron {
+        case let .hover(open):
+            symbol = "chevron.right"
+            shown = hovering || open
+            turned = open
+        case let .always(open):
+            symbol = "chevron.right"
+            turned = open
+        case .arrow:
+            symbol = "arrow.up.right"
+            shown = hovering
+        }
+        let image = symbolImage(symbol, size: style.s(9), weight: .semibold, color: style.color(\.fg4))
+        let size = image?.size ?? .zero
+        let animate = chevronMoves && window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        chevronMoves = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        chevron.contentsScale = window?.backingScaleFactor ?? 2
+        effectiveAppearance.performAsCurrentDrawingAppearance { chevron.contents = image }
+        chevron.bounds = CGRect(origin: .zero, size: size)
+        chevron.position = CGPoint(x: slot.midX, y: slot.midY)
+        CATransaction.commit()
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animate)
+        // The web's disclosure chevron: `--duration-base` on `--ease-out-soft` (Motion.standard).
+        CATransaction.setAnimationDuration(0.2)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1))
+        // The view is flipped: a quarter turn clockwise points the chevron down.
+        chevron.setAffineTransform(turned ? CGAffineTransform(rotationAngle: .pi / 2) : .identity)
+        chevron.opacity = shown ? 1 : 0
+        CATransaction.commit()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -574,36 +641,6 @@ final class DisclosureView: FragmentView, HoverTarget {
         for (piece, rect) in zip(trailingPieces, metrics.trailing) {
             NSAttributedString(string: piece.text, attributes: [.font: piece.font, .foregroundColor: piece.color]).drawLine(in: rect)
         }
-        let symbol: String
-        var visible = true
-        var turned = false
-        switch spec.chevron {
-        case let .hover(open):
-            symbol = "chevron.right"
-            visible = hovering || open
-            turned = open
-        case let .always(open):
-            symbol = "chevron.right"
-            turned = open
-        case .arrow:
-            symbol = "arrow.up.right"
-            visible = hovering
-        }
-        if visible, let image = symbolImage(symbol, size: style.s(9), weight: .semibold, color: style.color(\.fg4)) {
-            let rect = NSRect(x: metrics.chevron.midX - image.size.width / 2, y: metrics.chevron.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
-            if turned {
-                NSGraphicsContext.saveGraphicsState()
-                let transform = NSAffineTransform()
-                transform.translateX(by: rect.midX, yBy: rect.midY)
-                transform.rotate(byDegrees: 90)
-                transform.translateX(by: -rect.midX, yBy: -rect.midY)
-                transform.concat()
-                image.drawSymbol(in: rect, of: self)
-                NSGraphicsContext.restoreGraphicsState()
-            } else {
-                image.drawSymbol(in: rect, of: self)
-            }
-        }
     }
 
     func cursor(at point: NSPoint) -> NSCursor { .arrow }
@@ -611,18 +648,26 @@ final class DisclosureView: FragmentView, HoverTarget {
     func setHovered(_ on: Bool) {
         guard hovering != on else { return }
         hovering = on
+        // The title's tint is drawn; the chevron fades in its own layer.
+        chevronMoves = true
         needsLayout = true
-        needsDisplay = true
     }
 
-    override func mouseDown(with event: NSEvent) {
-        pressed = true
-        alphaValue = 0.7
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    /// No pressed look: the row opening is the answer to the click, as on the web. Dimming the
+    /// whole row on the press and restoring it on release read as a second flash.
+    override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
-        pressed = false
-        alphaValue = 1
         guard let spec, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         host?.perform(spec.action)
     }

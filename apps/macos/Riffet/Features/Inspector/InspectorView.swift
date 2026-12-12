@@ -3,83 +3,128 @@ import RiffetKit
 
 struct InspectorView: View {
     let workbench: Workbench
-    @Binding var tab: InspectorTab
-    /// The panel covers the whole conversation area.
-    var maximized = false
+    let chrome: PanelChrome
     /// The panel floats over the conversation.
     var floating = false
-    var toggleFloating: () -> Void = {}
-    let toggleMaximized: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.openSettings) private var openSettings
-    /// The panels opened since the side panel appeared; they stay mounted behind the shown one.
+    /// The views shown since the panel appeared; they stay mounted behind the shown one while their tab is open.
     @State private var visited: Set<InspectorTab> = []
 
     private var project: Project? { workbench.currentProject }
+    private var dock: TerminalDock { workbench.terminalDock }
+
+    /// The tabs on screen: a view that is not on offer now (its plugin is off) keeps its place in the
+    /// stored list without showing, and shows again when it returns.
+    private func items(_ views: [InspectorViewEntry]) -> [PanelTabItem] {
+        let tabs = workbench.inspector.tabs
+        let shells = project.map { dock.shells(of: $0.id) } ?? []
+        var seen: [String: Int] = [:]
+        let items: [PanelTabItem] = tabs.compactMap { tab in
+            if tab.isStart { return PanelTabItem(tab: tab, title: String(localized: "新标签页"), symbol: "square.grid.2x2") }
+            if let id = tab.terminalId {
+                let shell = shells.first { $0.id == id }
+                // Shells in the same folder read alike: the second and later get a number, in the order they started.
+                let base = shell.map(dock.name(of:)) ?? (id == workbench.selected?.terminalId || (dock.terminals[id] != nil && !dock.isPlainShell(id)) ? String(localized: "Agent 终端") : "Shell")
+                seen[base, default: 0] += 1
+                let title = seen[base] == 1 ? base : "\(base) \(seen[base]!)"
+                return PanelTabItem(tab: tab, title: title, symbol: "terminal", tip: [shell?.paneTitle, shell?.cwd].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — "))
+            }
+            return views.first { $0.tab == tab }.map { PanelTabItem(tab: tab, title: $0.title, symbol: $0.symbol) }
+        }
+        return items.isEmpty ? [PanelTabItem(tab: .start, title: String(localized: "新标签页"), symbol: "square.grid.2x2")] : items
+    }
 
     var body: some View {
-        // The stored view is what the reader chose; when it is not on offer now (its plugin is off)
-        // the first one shows instead and the stored one stays, to be shown again when it returns.
         let views = workbench.inspectorViews
-        let shown = views.contains { $0.tab == tab } ? tab : (views.first?.tab ?? tab)
+        let items = items(views)
+        let stored = workbench.inspector.tab
+        let current = items.contains { $0.tab == stored } ? stored : items[0].tab
         let style = DisplayPreferences.shared.style
-        let maximize = PanelMaximize(on: maximized, toggle: toggleMaximized)
-        let float = PanelFloat(on: floating, toggle: toggleFloating)
         VStack(spacing: 0) {
             HStack(spacing: Space.sm) {
-                if !views.isEmpty {
-                    HStack(spacing: 2) {
-                        ForEach(views) { view in
-                            PillTab(title: view.title, symbol: view.symbol, selected: view.tab == shown, style: style) { tab = view.tab }
-                        }
-                    }
-                }
+                PanelTabBar(
+                    items: items, selected: current,
+                    select: { tab in
+                        if let id = tab.terminalId { dock.focusTarget = id }
+                        workbench.setInspector { $0.tab = tab }
+                    },
+                    close: { close($0, shown: items.map(\.tab)) },
+                    newTab: { workbench.showInspector(.start) }
+                )
                 Spacer(minLength: 0)
-                // One run of buttons, spaced as one: float, full screen, close.
-                HStack(spacing: 0) {
-                    PanelMaximizeButton(maximize: maximize, float: float)
-                    Button { workbench.setInspectorOpen(false) } label: { Image(icon: "xmark").font(.riffet(size: S(13))) }
-                        .buttonStyle(IconButtonStyle(size: PanelMaximizeButton.width))
-                        .help("关闭")
-                }
+                PanelWindowControls(chrome: chrome)
             }
             .padding(.horizontal, Space.sm)
-            .frame(height: style.layout.header)
+            // Floating, there is no header beside it to line up with.
+            .frame(height: floating ? InspectorMetrics.floatingHeaderHeight : style.layout.header)
             .panelDragHandle()
-            PanelRule()
-            Group {
-                if views.isEmpty {
-                    // Every view is turned off in settings.
-                    ContentUnavailableView {
-                        Label("没有显示的视图", icon: "sidebar.right")
-                    } actions: {
-                        Button("打开设置") {
-                            UserDefaults.standard.set(SettingsSection.window.rawValue, forKey: PreferenceKey.settingsSection)
-                            openSettings()
-                        }
-                    }
-                } else if let project {
-                    // Each view stays alive once opened, so switching back keeps its data, scroll
-                    // position and open page.
-                    ZStack {
-                        ForEach(views.filter { $0.tab == shown || visited.contains($0.tab) }) { view in
-                            view.makeView(workbench, project).keptAlive(hidden: view.tab != shown)
-                        }
-                    }
-                    .onChange(of: shown, initial: true) { _, shown in visited.insert(shown) }
-                } else {
-                    ContentUnavailableView("没有打开的项目", icon: "folder")
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .environment(\.conversationProjectId, project?.id)
+            content(views: views, current: current)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.conversationProjectId, project?.id)
         }
         .background(floating ? palette.bg : Color.clear)
+        .task(id: project?.id) { if let project { await dock.refresh(projectId: project.id) } }
+        // A shell that ended on its own leaves its tab.
+        .onChange(of: workbench.inspector.tabs.compactMap(\.terminalId).filter { dock.existingController(for: $0)?.exited == true }) { _, ended in
+            if !ended.isEmpty, let project { Task { await dock.refresh(projectId: project.id) } }
+        }
+        .onChange(of: current, initial: true) { _, shown in
+            visited.insert(shown)
+            dock.readerChose(shown)
+            if let project { dock.noteShown(shown, projectId: project.id) }
+        }
+        .onChange(of: workbench.inspector.tabs) { _, tabs in visited.formIntersection(tabs) }
+    }
+
+    /// Closing a plain shell's tab ends the shell, after asking once when a command runs in it; any
+    /// other tab only leaves the panel.
+    private func close(_ tab: InspectorTab, shown: [InspectorTab]) {
+        dock.close(tab, projectId: project?.id ?? workbench.inspectorKey, among: shown)
+    }
+
+    @ViewBuilder
+    private func content(views: [InspectorViewEntry], current: InspectorTab) -> some View {
+        if let project {
+            let tabs = workbench.inspector.tabs
+            ZStack {
+                // Each view stays alive once opened, so switching back keeps its data, scroll
+                // position and open page.
+                ForEach(views.filter { tabs.contains($0.tab) && ($0.tab == current || visited.contains($0.tab)) }) { view in
+                    view.makeView(workbench, project).keptAlive(hidden: view.tab != current)
+                }
+                if current.isStart {
+                    if views.isEmpty && workbench.assistantContext {
+                        // Every view is turned off in settings.
+                        ContentUnavailableView {
+                            Label("没有显示的视图", icon: "sidebar.right")
+                        } actions: {
+                            Button("打开设置") {
+                                UserDefaults.standard.set(SettingsSection.window.rawValue, forKey: PreferenceKey.settingsSection)
+                                openSettings()
+                            }.buttonStyle(SolidButtonStyle(kind: .secondary))
+                        }
+                    } else {
+                        PanelStart(workbench: workbench, project: project, views: views, offersShell: !workbench.assistantContext)
+                    }
+                } else if let id = current.terminalId {
+                    TerminalTabPane(
+                        workbench: workbench, projectId: project.id, terminalId: id,
+                        title: dock.shells(of: project.id).first { $0.id == id }.map(dock.name(of:)) ?? String(localized: "Agent 终端"),
+                        isShell: dock.isPlainShell(id),
+                        end: { dock.requestEnd(id, projectId: project.id) }
+                    )
+                }
+            }
+        } else {
+            ContentUnavailableView("没有打开的项目", icon: "folder")
+        }
     }
 }
 
-/// A tab in a row of pills: a pill filled with the soft theme tint when current. With a symbol it is the
-/// icon alone, a 28pt square, and the current one adds its name; without one, the name alone.
+/// A tab in a row of pills: the current one on the neutral `bgActive` fill, as a sidebar row (DECISIONS
+/// 2026-12-12). With a symbol it is the icon alone, a 28pt square, and the current one adds its name;
+/// without one, the name alone.
 struct PillTab: View {
     let title: String
     var symbol: String? = nil
@@ -100,12 +145,12 @@ struct PillTab: View {
             .foregroundStyle(selected ? palette.fg : palette.fg3)
             .padding(.horizontal, symbol != nil && !selected ? 0 : compact ? Space.xs + 2 : Space.sm)
             .frame(minWidth: compact ? 24 : 28, minHeight: compact ? 24 : 28)
-            .background(selected ? palette.accentSoft : (hovering ? palette.bgHover : .clear), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(selected ? palette.bgActive : (hovering ? palette.bgHover : .clear), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(symbol == nil ? "" : title)
+        .tip(symbol == nil ? "" : title)
     }
 }
 
@@ -121,12 +166,12 @@ struct DetailHeader<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Button(action: back) { Image(icon: closes ? "xmark" : "chevron.left").font(.riffet(size: S(12), weight: .semibold)) }
+            Button(action: back) { Image(icon: closes ? "xmark" : "chevron.left").font(.riffet(size: S(12), weight: .medium)) }
                 .buttonStyle(IconButtonStyle())
                 .keyboardShortcut(.cancelAction)
-                .help(closes ? "关闭" : "返回")
+                .tip(closes ? "关闭" : "返回")
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.riffet(size: S(13), weight: .semibold)).foregroundStyle(palette.fg).lineLimit(1)
+                Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
                 }
@@ -139,50 +184,22 @@ struct DetailHeader<Actions: View>: View {
     }
 }
 
-/// The side panel's full-screen toggle, for the button that shows it.
-struct PanelMaximize {
-    let on: Bool
-    let toggle: () -> Void
-}
-
-/// The panel's float and full-screen toggles, at the trailing end of its bar.
-struct PanelMaximizeButton: View {
-    static let width: CGFloat = 26
-    let maximize: PanelMaximize
-    let float: PanelFloat
-
-    var body: some View {
-        // Beside pill tabs the controls take the window header's 13pt symbol, as the tabs do.
-        let glyph = S(13), box = Self.width
-        HStack(spacing: 0) {
-            Button(action: float.toggle) {
-                Image(icon: float.on ? "sidebar.right" : "pip").font(.riffet(size: glyph))
-            }
-            .buttonStyle(IconButtonStyle(size: box))
-            .help(float.on ? "停靠到侧边" : "悬浮")
-            if !float.on {
-                Button(action: maximize.toggle) {
-                    Image(icon: maximize.on ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.riffet(size: glyph))
-                }
-                .buttonStyle(IconButtonStyle(size: box))
-                .help(maximize.on ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
-            }
-        }
-    }
-}
-
 /// Sizes the side panel's bars share: the inspector's tab bar, a page's header and the terminal dock's.
 enum InspectorMetrics {
     static let headerHeight: CGFloat = 44
+    /// The floating panel's tab bar.
+    static let floatingHeaderHeight: CGFloat = 40
 }
 
-/// A one-pixel line in the palette's line colour, the one rule between the panel's bars and pages.
+/// The rule between a bar and the page under it, or between parts of a floating surface: a hairline in
+/// `line`, inset from both edges. Bars and floating surfaces never draw a full-width line
+/// (DECISIONS 2026-12-12); the panel's tab row draws none at all.
 struct PanelRule: View {
     @Environment(\.palette) private var palette
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        Rectangle().fill(palette.line).frame(height: 1)
+        Rectangle().fill(palette.line).frame(height: 1 / scale).padding(.horizontal, Space.md)
     }
 }
 

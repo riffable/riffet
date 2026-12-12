@@ -54,17 +54,12 @@ struct AssistantSettingsView: View {
                   Date.now.timeIntervalSince(refreshedAt) > 30 else { return }
             Task { await refresh(workbench) }
         }
-        .confirmationDialog(
-            removing.map { String(localized: "去掉「\($0.title)」？") } ?? "",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible,
-            presenting: removing
-        ) { pack in
-            Button("去掉", role: .destructive) { setPack(workbench, pack, on: false) }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("它的文件夹会删除，可以从个人助理目录的提交历史找回")
-        }
+        .confirmSheet(
+            item: $removing,
+            title: { Text("去掉「\($0.title)」？") },
+            message: { _ in Text("它的文件夹会删除，可以从个人助理目录的提交历史找回") },
+            action: { pack in SheetAction("去掉", kind: .danger) { setPack(workbench, pack, on: false) } }
+        )
         .sheet(isPresented: $showsDelegations, onDismiss: { Task { await loadDelegations(workbench) } }) {
             AssistantDelegationsSheet(workbench: workbench)
         }
@@ -127,7 +122,7 @@ struct AssistantSettingsView: View {
             } else {
                 Toggle(pack.title, isOn: binding)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(.riffetSwitch)
                     .disabled(save.busy)
             }
         }
@@ -157,39 +152,29 @@ private struct AssistantDelegationsSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text("委托").font(.title3.weight(.semibold))
-            Group {
+        SheetScaffold("委托", primary: SheetAction("完成") { dismiss() }, cancelTitle: nil) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 if let items {
                     if items.isEmpty {
                         Text("还没有委托").foregroundStyle(palette.fg3).frame(maxWidth: .infinity, minHeight: 120)
                     } else {
-                        ScrollView {
-                            VStack(spacing: 0) {
-                                ForEach(items, id: \.id) { row($0) }
-                            }
+                        VStack(spacing: 0) {
+                            ForEach(items, id: \.id) { row($0) }
                         }
                     }
                 } else {
                     HStack { Spacer(); Spinner(size: .small); Spacer() }.frame(minHeight: 120)
                 }
-            }
-            if let error { SettingsErrorText(message: error) }
-            HStack {
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                if let error { SettingsErrorText(message: error) }
             }
         }
-        .padding(Space.lg)
-        .frame(width: 460)
-        .frame(maxHeight: 520)
         .task { items = try? await workbench.host.api?.assistantDelegations() ?? [] }
-        .confirmationDialog("结束这项委托？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }), titleVisibility: .visible, presenting: ending) { item in
-            Button("结束", role: .destructive) { Task { await end(item) } }
-            Button("取消", role: .cancel) {}
-        } message: { item in
-            Text(item.goal)
-        }
+        .confirmSheet(
+            item: $ending,
+            title: { _ in Text("结束这项委托？") },
+            message: { Text(verbatim: $0.goal) },
+            action: { item in SheetAction("结束", kind: .danger) { Task { await end(item) } } }
+        )
     }
 
     private func row(_ item: AssistantDelegation) -> some View {
@@ -204,6 +189,7 @@ private struct AssistantDelegationsSheet: View {
                 .font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
             if active {
                 Button("结束") { ending = item }
+                    .buttonStyle(SolidButtonStyle(kind: .secondary))
                     .controlSize(.small)
                     .disabled(busy == item.id)
             }

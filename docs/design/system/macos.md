@@ -11,9 +11,9 @@
 | 跟平台 | 跟 Web |
 |---|---|
 | 设置是独立窗口，⌘, 打开 | 文字、间距、圆角、阴影、动效的档位 |
-| 弹窗是附着在窗口上的 sheet | 弹窗的四档宽度、页脚按钮的顺序与文案 |
-| 右键菜单、设置表单里的选择用系统控件 | 应用菜单的浮层 |
-| 提示气泡用系统的 `.help` | 页面骨架的内容列档位与内边距 |
+| 弹窗是附着在窗口上的 sheet | 弹窗（含确认与报错）的外观、四档宽度、页脚按钮的顺序与文案 |
+| 右键菜单和屏幕顶部的菜单栏是系统菜单 | 应用菜单的浮层；菜单栏图标的面板；设置窗口与表单控件的外观 |
+| 菜单栏快捷键与系统菜单 | 页面骨架的内容列档位与内边距；提示气泡（`.tip`） |
 | 每个工具栏命令在菜单栏都有对应项，带 ⌘ 快捷键 | 选择控件的选用规则（[模式](patterns.md) §3） |
 | 窗口失焦时选中态变淡（`appearsActive`） | 状态集合（[基础](foundations.md) §9） |
 
@@ -29,6 +29,7 @@
 | 间距 | `Space.xxs`（2）· `xs`（4）· `sm`（8）· `md`（12）· `lg`（16）· `xl`（24）· `xxl`（32） | 28 只用于 `Column.gutter` |
 | 圆角 | `Radius.control` · `container` · `card` · `floating` · `menu`，取自 `style.radii` | 一律 `.continuous`；嵌套时内圆角 = 外圆角 − 内边距，最小 4 |
 | 阴影 | `.elevation(.raised / .float / .floatFocus / .pop / .peek)`；AppKit 图层用 `Elevation.apply(to:dark:)` | 只有浮在内容上的东西有阴影 |
+| 线 | 卡片里行与行之间一条 `line`，不出卡片；页头、面板头和浮层里的分区用 `PanelRule`（缩进的一像素 `line`）或不画；面板的页签行下不画线 | 不画满宽线；浮层外沿只有一条 0.5 的 `lineStrong` |
 | 动效 | `Motion.fast` · `standard` · `expressive` | 页面与会话切换用 `ColumnCrossfade`（`CATransition`），见 [macOS 设计语言](../macos-native.md) §3.2 |
 | 图标 | `Image(icon:)`：SF Symbol 名，经 `IconPack` 换成所选图标包 | 尺寸按 [基础](foundations.md) §8 的 Mac 一列：主导航 12.5、按钮与页签 13、行内 12、元信息 11 |
 | 字号缩放 | `S(_:)` | 角色内部已经乘过，调用处不再乘 |
@@ -39,7 +40,7 @@
 
 | [基础](foundations.md) §2 的角色 | `RiffetFont` | Riffet 取值 | 来源 |
 |---|---|---|---|
-| 正文 | `.body` | 14 / 23 | `RiffetTextSize.base`；行高取 `style.text.readingLine` |
+| 正文 | `.body` | 14 / 23 | `RiffetTextSize.base`；会话正文另按 `MarkdownStyle`：15，行高取 `style.text.readingLine`（25） |
 | 界面 | `.label` | 13 / 20 | `style.text.body` |
 | 次要 | `.caption` | 12 / 16 | `style.text.secondary` |
 | 注脚 | `.footnote` | 11 / 16 | `RiffetTextSize.x2xs` |
@@ -79,7 +80,7 @@
 
 | 区域 | Mac | 来源 |
 |---|---|---|
-| 侧栏 | 210–400，默认 `style.layout.sidebarWidth`（Riffet 236）；窗口放不下侧栏 + 主区 420 + 面板时自动收起，宽度够了再展开；双击边缘恢复默认宽度 | `Features/Workbench/WorkbenchView.swift`、`CustomWorkbench.swift` |
+| 侧栏 | 210–400，默认 `style.layout.sidebarWidth`（244）；窗口放不下侧栏 + 主区 420 + 面板时自动收起，宽度够了再展开；双击边缘恢复默认宽度。顶部只有红绿灯和侧栏开关；团队、列表头和会话在同一个滚动区；头像与设置是列表下方的一行（[决定](../DECISIONS.md) 2026-12-12） | `Features/Workbench/WorkbenchView.swift`、`CustomWorkbench.swift`、`Features/Sidebar/CustomSidebar.swift` |
 | 主区 | 内缩 8 的卡片；会话窗口满铺 | `Features/Workbench/CustomWorkbench.swift` 的 `CustomCard` |
 | 右侧面板 | 300 到窗口宽 − 420，默认 `style.layout.rightPanel`（Riffet 320）；停靠、悬浮、全屏由用户切换 | `WorkbenchView.swift`、`InspectorFloat` |
 | 终端 | 140 到 min(详情高 × 0.6，详情高 − 240)，默认 240 | `WorkbenchView.swift` |
@@ -89,10 +90,10 @@
 
 ### 3.2 页面骨架
 
-非会话的页面（自动化、收藏、插件、统计、扩展、并行尝试）都用 `PageScaffold`（新增，放在 `Features/Workbench/`）。它与 Web 的 `PageScaffold` 对应：
+非会话的页面（自动化、收藏、插件、统计、扩展、并行尝试）都用 `PageScaffold`（`Features/Workbench/PageScaffold.swift`）。它与 Web 的 `PageScaffold` 对应：
 
 ```swift
-PageScaffold(title: "自动化", column: .document, search: $query) {
+PageScaffold(page: .tasks, workbench: workbench, column: .document, search: search) {
     // 页面内容：只放内容，不再自己写宽度、内边距和 ScrollView
 } actions: {
     PageActionButton(…)
@@ -102,28 +103,19 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 - **页头**交给现有的 `pageChrome`，画成 `CustomPageBar`，高 `style.layout.header`，页面搜索框在操作左侧。操作排在右侧，图标按钮在前，主操作在最后。
 - **内容列**的档位与 Web 相同：`.document` 768，`.board` 1200，`.none` 由页面自己排。
 - **内边距**左右 32，顶部 40，底部 64（底部给最后一项留出滚动余量）；内容列宽度不含内边距。
-- 一页只有一个 `ScrollView`。
+- 一页只有一个 `ScrollView`。表单页用 `.riffetForm(embedded: true)`，只排分组卡片，滚动和内边距交给骨架。
+- 已有页头的位置（并行尝试在窗口页头下）不传 `page`，骨架只排内容列。
 - **一级视图**（2–5 个）：胶囊页签（`PillTab`），放在内容列顶部。视图内的筛选用 `SegmentedTrack`。
 - **例外**与 Web 相同：扩展管理是目录加检查器的双栏页，只用 `pageChrome`，宽度上限 1080；新会话主页的输入框居中，宽度跟输入框走。
 
-**现状**：每页自己写宽度和内边距。
-
-| 页面 | 文件 | 现在 | 目标 |
-|---|---|---|---|
-| 自动化 | `Features/Tasks/TasksPage.swift` | 760，左右 16、上 16、下 32 | `.document` |
-| 收藏 | `Features/Marks/MarksPage.swift` | 760，左右 24、上 16、下 64 | `.document` |
-| 插件 | `Features/Plugins/PluginsPage.swift` | 720，`Form` | `.document` |
-| 统计 | `Features/Stats/StatsView.swift` | 1180，左右 16、上 12、下 32 | `.board` |
-| 扩展概览 | `Features/Extensions/ExtensionsOverview.swift` | 1180 | `.board` |
-| 并行尝试 | `Features/Orchestration/AttemptGroupView.swift` | 1080，左右 32、上下 24 | `.board` |
-| 新会话主页 | `Features/Home/HomeView.swift` | 720 | 例外 |
+**现状**：并行尝试不是 `WorkbenchPage`，没有自己的页头条，标题仍由窗口的 `CustomHeader` 画。
 
 ### 3.3 设置窗口
 
 - 设置是独立窗口（`Settings` 场景），⌘, 打开。
-- 结构：`NavigationSplitView`，左侧分类 200–270（默认 228），窗口最小 820 × 600、默认 880 × 780，顶部的搜索按分类和设置项筛选。分类保持原样（[决定](../DECISIONS.md) 2026-11-12）。
-- 表单用 `.riffetForm()`，即系统的 grouped `Form`。行用 `Features/Settings/SettingsComponents.swift` 里的 `SettingsRow`、`SettingsFieldRow`、`SettingsStatusRow`，空状态用 `SettingsEmptyState`，保存反馈用 `SettingsFeedback`。
-- 设置窗口里的控件跟平台：开关用 `.switch`，分组列表里用 `.controlSize(.mini)`；选择用系统 `Picker`；分段用 `FormSegmented`。
+- 结构由应用自己画（[决定](../DECISIONS.md) 2026-12-12）：标题栏不写字，红绿灯同一行是页名（与主窗口页头同高 52）；左侧分类 220，底色 `bgSidebar`，行与主窗口侧栏行是同一个 `CustomNavRow`，顶部的搜索按分类和设置项筛选，↑ ↓ 换分类；右侧正文底色 `bgGrouped`（深色同 `bg`，浅色 `bgSubtle`），两栏之间不画竖线。窗口最小 820 × 600、默认 1000 × 820，不透出壁纸。分类保持原样（[决定](../DECISIONS.md) 2026-11-12）。打开窗口不聚焦任何控件。
+- 表单用 `.riffetForm()`（`Theme/FormStyle.swift`）：列宽 720（编辑器类 sheet 传 `column: .infinity` 占满），每个 `Section` 是一张 `bgElevated` 卡片，标题在卡片上方、脚注在下方，行至少 48 高，行与行之间一条 `line`。行用 `Features/Settings/SettingsComponents.swift` 里的 `SettingsRow`、`SettingsFieldRow`、`SettingsStatusRow`，空状态用 `SettingsEmptyState`，保存反馈用 `SettingsFeedback`。
+- 控件只有一套，设置窗口、表单和工作台相同：开关 `.riffetSwitch`（开为 `primary`）；选择 `FormPicker`，关着是值加下拉箭头、无边框，打开是绘制菜单样子的列表（行 32、当前项在尾部打勾，↑ ↓ 与回车可用）；分段 `FormSegmented`；滑块 `RiffetSlider`（无刻度）；输入框 `RiffetFieldStyle`。不用系统的 ⇕ 弹出框、带刻度的滑块和 `.roundedBorder`。
 
 ## 4. 浮层
 
@@ -131,22 +123,23 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 
 | 需要（[模式](patterns.md) §2.1） | Mac |
 |---|---|
-| 纯图标按钮的名称和快捷键 | `.help("名称")`，同时写 `accessibilityLabel` |
+| 纯图标按钮的名称和快捷键 | `.tip("名称 (⌘K)")`，同时写 `accessibilityLabel` |
 | 从一个触发点执行操作，或在一组命令里选一个 | 工作台里的控件（工具栏、胶囊、行尾按钮）弹出的菜单经 `NSMenu.popUpStyled(at:in:)`，画成应用的浮层（`DrawnMenu`）。SwiftUI 里用 `ChoiceMenu`、`PageMenuButton`；会话窗口的系统工具栏里用 `ToolbarMenuButton` |
 | 右键菜单 | `.contextMenu`，用系统菜单 |
 | 锚定在触发点旁、改动即时生效的小块内容 | `StylePopover`（`Theme/AnchoredPopup.swift`） |
 | 需要集中处理、有提交和取消的任务 | `.sheet` 加 `SheetScaffold`（§4.2） |
-| 确认一次不可逆的操作 | `.confirmationDialog`；需要等待请求结果、在弹窗里显示错误的确认用 `SheetScaffold` 的确认档 |
+| 确认一次不可逆的操作 | `.confirmSheet`（`Theme/DrawnDialog.swift`，`SheetScaffold` 的确认档）；需要等待请求结果、在弹窗里显示错误的确认直接用 `SheetScaffold` 的确认档。报错用 `.noticeSheet`，要一行输入用 `.promptSheet` |
 | 报告一次操作的结果 | `Toast`（新增，§4.4） |
 | 一个持续存在的状态 | `NoticeBar`（[决定](../DECISIONS.md) 2026-11-13） |
 | 列表或页面没有内容 | `ContentUnavailableView`；设置里用 `SettingsEmptyState` |
 
 - 一次操作只出现一个浮层：菜单里的命令需要更多输入时，先关菜单再开 sheet。
-- `NSAlert` 只用于没有 SwiftUI 场景可附着的地方，比如菜单栏面板和纯 AppKit 的流程。
+- 不用系统的 `.confirmationDialog`、`.alert` 和 `NSAlert`。没有 SwiftUI 视图可附着的 AppKit 流程用 `DrawnDialog`（`confirm`、`choose`、`notice`、`prompt`），像 `runModal` 一样同步返回。
+- 菜单栏图标的面板是应用的浮层（`Features/MenuBar/MenuBarController.swift`），不用 `MenuBarExtra`。屏幕顶部菜单栏的每一项配 SF Symbol，开关类的项按将要做的事命名（「隐藏侧栏」「显示侧栏」）。
 
 ### 4.2 弹窗（sheet）
 
-`SheetScaffold`（新增，放在 `Theme/`）统一给出标题、正文、页脚和键盘操作，调用处只填内容和按钮。
+`SheetScaffold`（`Theme/SheetScaffold.swift`）统一给出标题、正文、页脚和键盘操作，调用处只填内容和按钮。
 
 - **宽度**与 Web 四档相同：确认 420，表单 512（默认），内容 768，工作区 1080。高度随内容，不超过窗口高减 64，超出时正文滚动。
 - **结构**：
@@ -155,17 +148,20 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 - **页脚**：按钮靠右，主操作在最右，取消紧挨在它左边，两者同高。主操作的文字是动词加对象，标题陈述要发生的事，与 Web 相同。
 - **键盘**：
   - 主操作是 `.keyboardShortcut(.defaultAction)`；
-  - Esc 由 `SheetScaffold` 的 `onExitCommand` 关闭，所以取消按钮不必占用 `.cancelAction`；
+  - Esc 由 `SheetScaffold` 关闭（隐藏的 `.cancelAction` 键，没有输入框聚焦时也生效），所以取消按钮不必占用 `.cancelAction`；
   - 不可逆的确认里，危险按钮不响应 Return，Return 落在取消上（HIG：破坏性操作不做默认按钮）；
   - 打开时焦点落在第一个输入框，没有输入框时落在默认按钮。
 - 点 sheet 外部不关闭。浏览类的 sheet 可以用 `SheetOutsideClick` 例外，比如插件和扩展的详情。
+- **正文的底**三种：`.plain` 是 sheet 自己的底，正文过高时滚动；`.grouped` 放 `.riffetForm()`，底是 `bgGrouped`，页头页脚左右 24，与表单卡片对齐；`.flush` 给自己排版的工作区（列表加详情、编辑器加预览），正文贴边、不滚动。
+- **进行中**（`busy`）：保存、删除、导出进行时，取消置灰，Esc 不响应，结束后恢复。
+- 只剩关闭一个动作的 sheet（安装完成、诊断输出），关闭作为主操作，不再放取消。
 
 **现状**：
 
-- 没有共用容器。41 处 `.sheet` 各自写 `VStack` 加 `HStack { Spacer; 取消; 主操作 }` 加 `.padding(Space.xl)`。
-- 宽度约 15 种：400、420、440、460、480、500、520、560，以及 620–960 之间的若干档。
-- `.defaultAction` 有的放在主操作上（`ChannelSheets.swift`），有的放在取消上（`SessionDeletion.swift`）。
-- 确认的写法有三种，并存：`.confirmationDialog` 36 处、`.alert` 22 处、`NSAlert` 9 处。
+- 未迁移的 `.sheet`：`Features/Inspector`（发布、任务面板）、`Features/Workbench`（`TagEditor`）。`ExtensionsInspector` 的页头有实时图标、未保存标记和逐项操作，放不进标题加页脚，只对齐了标题字号和内边距。迁移后从本条删除。
+- `SheetScaffold` 没有页头图标位，插件详情和市场详情迁移后不再显示图标。
+- `ChannelAddSheet` 的各步骤自带按钮，用无页脚的写法（`primary: nil, cancelTitle: nil`）；步骤状态上移后改用统一页脚。
+- 打开时焦点落在第一个输入框还没有实现，焦点由 SwiftUI 决定。
 
 ### 4.3 菜单与弹出层
 
@@ -174,18 +170,17 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
   - 圆角 `style.radii.menu`，行圆角按嵌套规则取；
   - 宽 176–360，阴影 `.pop`，子菜单延迟 0.2 秒。
 - 菜单项的规则同 Web：命令以动词开头；选项用名词，当前项打勾；危险项放在最后，前面加分隔线，文字用 `danger`。
-- 设置窗口和表单里的 `Picker`、`Menu` 保持系统控件。
+- 表单里的选择用 `FormPicker`（§3.3），打开的列表与 `DrawnMenu` 同取值。
 
 **现状**：
 
-- 工作台里的 SwiftUI `Menu` 仍画成系统菜单。`Menu` 共 133 处、分布在 37 个文件，经 `popUpStyled` 的只有 3 个文件；哪些属于工作台、哪些属于设置，还没有逐个区分。
 - `DrawnMenu` 的行内图标是 14，按 [基础](foundations.md) §8 应为 13。
 
 ### 4.4 提示与通知
 
 - 会话阻塞在输入框上方用 `NoticeBar`；多条出路用其 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
 
-- 提示气泡统一用 `.help`。只有图标的按钮必须带 `.help`，文字按钮不写。
+- 提示气泡统一用 `.tip`（`Theme/Tooltip.swift`），与 Web 的 `Tip` 同样子：`toast` 底、白字 12、最宽 288，在元素下方 6；停 0.6 秒出现，移到相邻元素时立即出现；按下、按键、滚动时消失，不取焦点。文字末尾括号里的快捷键画成小块。只有图标的按钮必须带 `.tip`，文字按钮不写。不用系统的 `.help`（`pnpm check:design` 拦截）。AppKit 视图用 `setTip(_:)` 代替 `toolTip`；会话正文的片段由列表的指针跟踪统一出气泡（`FragmentView.help`）。只有菜单项保留系统提示。
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。
 - 播报：`FeedbackRegion` 负责 VoiceOver 的即时播报，`Toast` 和 `NoticeBar` 都经过它。
 
@@ -197,16 +192,16 @@ PageScaffold(title: "自动化", column: .document, search: $query) {
 
 | Web | 工作台 | 设置窗口与表单 |
 |---|---|---|
-| `Segmented` | `SegmentedTrack` | `FormSegmented`（系统分段控件） |
-| `Select` | `ChoiceMenu`，经 `popUpStyled` | `Picker` 的菜单样式 |
+| `Segmented` | `SegmentedTrack` | `FormSegmented`（`SegmentedTrack` 加行标题） |
+| `Select` | `ChoiceMenu`，经 `popUpStyled` | `FormPicker` |
 | 标题式 `Select` | `ChoiceMenu` 的标题外观（新增参数）：对象名用 `.barTitle`，无边框，后跟下拉箭头 | 同左 |
-| `Switch` | `Toggle` 加 `.switch`，开为 `primary` | 同左；分组列表里用 `.controlSize(.mini)` |
+| `Switch` | `Toggle` 加 `.riffetSwitch`，开为 `primary` | 同左 |
 | `UnderlineTabs` | `UnderlineTab` | 首页和 Agent 设置等页签遵循[选中线动效](components/navigation.md#选中线动效)，使用 `Motion.standard`，`accessibilityReduceMotion` 开启时直接到位 |
 
-- 系统的 `.pickerStyle(.segmented)` 只用在设置窗口和工具栏里（[macOS 设计语言](../macos-native.md) §2.1）。
+- 系统的 `.pickerStyle(.segmented)` 只用在工具栏里（[macOS 设计语言](../macos-native.md) §2.1）。
 - 不用 `.radioGroup`。选项需要看描述或预览才能选时，用带缩略图的单选卡片。
 
-Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 Agent」仍用 `Picker`，分别表达配置对象与默认值。
+Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 Agent」用 `FormPicker`，分别表达配置对象与默认值。
 
 ## 6. 组件对照
 
@@ -218,23 +213,30 @@ Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 
 | `Button` `danger` | `SolidButtonStyle(kind: .danger)` | |
 | 图标按钮 | `IconButtonStyle` | 默认 26，改为 28 |
 | 胶囊 | `ChipButtonStyle`、`ChipLabel` | |
-| `Input` / `Textarea` | `.formField()` 的 `TextField`、`TextEditor` | |
-| `Switch` | `Toggle` 加 `.switch` | |
+| `Input` / `Textarea` | `RiffetFieldStyle` 的 `TextField`；多行 `TextEditor` 加 `.riffetEditor()` | |
+| `Input` `type="date"` | `RiffetDateField`（`Theme/DateField.swift`） | |
+| `Checkbox` | `.toggleStyle(.riffetCheckbox)` | |
+| `Button` `link` | `.buttonStyle(.riffetLink)` | |
+| `Collapse` | `DisclosureGroup`，场景根与 `.riffetForm()` 设了 `RiffetDisclosureStyle` | |
+| `Progress` | `ProgressBar` | |
+| `Switch` | `Toggle` 加 `.riffetSwitch` | |
 | `Segmented` | `SegmentedTrack` | 高度不足 32 |
 | `Select` | `ChoiceMenu` | 缺标题外观 |
 | `DropdownMenu` | `popUpStyled` / `DrawnMenu` | 见 §4.3 |
 | `Popover` | `StylePopover` | |
 | `Dialog` | `SheetScaffold` | 新增 |
-| `confirmDialog` | `.confirmationDialog` | |
-| `Tip` | `.help` | |
+| `confirmDialog` | `.confirmSheet`、`.noticeSheet`、`.promptSheet`；AppKit 里 `DrawnDialog` | |
+| `Tip` | `.tip` | |
 | `toast` | `Toast` | 新增 |
 | `Notice` | `NoticeBar` | |
 | `Spinner` | `Spinner` | |
-| `PageScaffold` | `PageScaffold` | 新增 |
-| `SettingsGroup` / `SettingsRow` | `.riffetForm()`、`SettingsRow` | |
+| `PageScaffold` | `PageScaffold` | |
+| `SettingsGroup` / `SettingsRow` | `.riffetForm()`、`SettingsRow` | 卡片、行和控件都是应用画的（§3.3） |
 | `EmptyState`（需要连接服务器） | `NeedsServerView`（`Features/Onboarding/`），页面与设置窗格共用 | |
 | 引导页（[模式](patterns.md) §1.5） | `OnboardingColumn`、`OnboardingPrimaryButton`、`ChoiceCard`、`AgentInstallList` | 只在首次启动用；设计规范页还没有样张。`ChoiceCard` 的规则见[输入](components/inputs.md)「ChoiceCards」，Web 同名组件已有样张 |
 | 设置卡片 | `SetupCard`（输入框的外形，`Radius.floating` 与 `.float` 阴影） | 设计规范页还没有样张 |
+
+**现状**：主题编辑器的取色仍是系统 `ColorPicker`（打开系统取色面板）；分享弹窗左右两栏之间的竖线是手画的，`PanelRule` 只有横向。
 
 新组件按 [架构](architecture.md)「改动的顺序」：先写规范，再实现，再迁移调用点，最后删掉旧写法。
 
@@ -267,9 +269,9 @@ Mac 的规范分两处看，内容不重复：
 
 1. **字号与字重**：在 `RiffetFont` 补上缺的角色；按文件把 `.riffet(size:)` 换成角色，同时收掉半档字号和 `.semibold`。先改调用最多的文件：`ConversationView`、`PublishSection`、`ExtensionsCatalog`、`ExtensionsSettingsComponents`、`FilesPanel`。
 2. **按钮**：调整 `SolidButtonStyle` 的 `secondary` 和 `danger` 画法，新增 `.quiet`；`IconButtonStyle` 默认改为 28。
-3. **弹窗**：先在 `design-tokens.ts` 补上 20 的间距档；再建 `SheetScaffold`，迁移 41 处 sheet，宽度归入四档，统一键盘操作。
-4. **页面**：建 `PageScaffold`，迁移 §3.2 表里的六个页面。
-5. **菜单**：工作台里的 SwiftUI `Menu` 改走 `popUpStyled`，设置窗口里的保持系统控件。
+3. **弹窗**：`SheetScaffold` 已建，除 §4.2「现状」所列，其余 sheet 都已迁移。
+4. **页面**：已完成，六个页面都在 `PageScaffold` 上。
+5. **菜单**：已完成，SwiftUI `Menu` 只剩屏幕顶部菜单栏里的子菜单，其余走 `popUpStyled`；表单里的选择是 `FormPicker`。
 6. **通知**：建 `Toast`，替换 `ShareSheet` 和输入框里的单独写法。
 7. **设计规范页**：Mac 原生页随第 1–6 步逐节加入（§8）。
 8. **尺寸归入 `layout`**：右侧面板与终端的宽高归入 `interface-styles.ts` 的 `layout`，Web 改读它。

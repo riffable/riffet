@@ -18,7 +18,7 @@ struct InspectorViewsSettings: View {
                         SettingsRow(view.title) {
                             Toggle(view.title, isOn: Binding(get: { !prefs.isHidden(view.id) }, set: { prefs.setVisible(view.id, $0) }))
                                 .labelsHidden()
-                                .toggleStyle(.switch)
+                                .toggleStyle(.riffetSwitch)
                         }
                     }
                 }

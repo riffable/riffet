@@ -317,7 +317,7 @@ struct ChipLabel: View {
                 Image(icon: "chevron.down").font(.riffet(size: S(8), weight: .medium)).foregroundStyle(palette.fg4)
             }
         }
-        .help(text)
+        .tip(text)
     }
 }
 
@@ -357,6 +357,31 @@ extension View {
             background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
         }
+    }
+}
+
+extension View {
+    /// A scroll view under a bar with no rule between them: once its content has scrolled, the top
+    /// edge fades out over `Space.md`, so rows pass under the bar instead of being cut at it.
+    /// Apply to the `ScrollView` itself.
+    func scrollTopFade() -> some View { modifier(ScrollTopFade()) }
+}
+
+private struct ScrollTopFade: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, now in
+                scrolled = now
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [scrolled ? .clear : .black, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Space.md)
+                    Color.black
+                }
+            }
     }
 }
 
@@ -498,8 +523,8 @@ struct SolidButtonStyle: ButtonStyle {
                 .padding(.horizontal, compact ? Space.sm : Space.md)
                 .padding(.vertical, compact ? Space.xxs : Space.xs)
                 .frame(minHeight: compact ? 24 : 28)
+                // No edge on any kind: the fill alone, as the web's `Button` (DECISIONS 2026-12-12).
                 .background(shape.fill(background))
-                .overlay(shape.strokeBorder(kind == .secondary ? palette.line : .clear, lineWidth: 0.5))
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : 1))
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
                 .contentShape(shape)
@@ -543,7 +568,6 @@ struct DisclosureRowStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .environment(\.disclosureHovered, hovering)
-                .opacity(configuration.isPressed ? 0.7 : 1)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
         }
@@ -561,10 +585,11 @@ extension EnvironmentValues {
     }
 }
 
-/// The chevron of a disclosure row: turned when open, shown on hover or while open.
+/// The chevron of a disclosure row: turned when open, shown on hover or while open ([always]: at all times).
 struct DisclosureChevron: View {
     let open: Bool
     var symbol = "chevron.right"
+    var always = false
     @Environment(\.palette) private var palette
     @Environment(\.disclosureHovered) private var hovering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -574,10 +599,37 @@ struct DisclosureChevron: View {
             .font(.riffet(size: S(9), weight: .semibold))
             .foregroundStyle(palette.fg4)
             .rotationEffect(.degrees(open && symbol == "chevron.right" ? 90 : 0))
-            .opacity(hovering || open ? 1 : 0)
+            .opacity(always || hovering || open ? 1 : 0)
             .animation(reduceMotion ? nil : Motion.fast, value: open)
             .animation(reduceMotion ? nil : Motion.fast, value: hovering)
     }
+}
+
+/// Every `DisclosureGroup`: its label as quiet text that brightens under the pointer, the chevron after
+/// it turning a quarter when open (the transcript's disclosure rows, `DisclosureView`), the content below.
+/// Set once per scene and in `riffetForm()`, so call sites keep writing `DisclosureGroup`.
+struct RiffetDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack(spacing: Space.xs) {
+                    configuration.label.modifier(DisclosureText())
+                    DisclosureChevron(open: configuration.isExpanded, always: true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DisclosureRowStyle())
+            .accessibilityValue(Text(configuration.isExpanded ? "已展开" : "已收起"))
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension DisclosureGroupStyle where Self == RiffetDisclosureStyle {
+    static var riffet: RiffetDisclosureStyle { RiffetDisclosureStyle() }
 }
 
 /// Text of a disclosure row: `fg-3`, `fg-2` under the pointer.
@@ -588,5 +640,102 @@ struct DisclosureText: ViewModifier {
 
     func body(content: Content) -> some View {
         content.foregroundStyle(danger ? palette.danger : hovering ? palette.fg2 : palette.fg3)
+    }
+}
+
+/// A text link that runs an action (Web: `Button variant="link"`): accent text, underlined under the pointer, no padding.
+struct LinkButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LinkBody(configuration: configuration)
+    }
+
+    private struct LinkBody: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.palette) private var palette
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(palette.accent)
+                .underline(hovering && enabled)
+                .opacity(enabled ? 1 : 0.5)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .pointerStyle(enabled ? .link : nil)
+        }
+    }
+}
+
+extension ButtonStyle where Self == LinkButtonStyle {
+    static var riffetLink: LinkButtonStyle { LinkButtonStyle() }
+}
+
+/// A boolean that takes effect with the form's confirm, or one of several selections (Web: `Checkbox`):
+/// a 16 square on `bgElevated` with a `lineStrong` edge, filled with `primary` and a check when on;
+/// the label after it. A setting that applies at once is a switch (`.riffetSwitch`) instead.
+struct RiffetCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        CheckboxBody(configuration: configuration)
+    }
+
+    private struct CheckboxBody: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.palette) private var palette
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let on = configuration.isOn
+            let shape = RoundedRectangle(cornerRadius: Space.xs, style: .continuous)
+            Button { configuration.isOn.toggle() } label: {
+                HStack(spacing: Space.sm) {
+                    ZStack {
+                        shape.fill(on ? palette.primary : palette.bgElevated)
+                        shape.strokeBorder(on ? palette.primary : hovering ? palette.fg4 : palette.lineStrong, lineWidth: 1)
+                        if on {
+                            Image(icon: "checkmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.primaryFg)
+                        }
+                    }
+                    .frame(width: Space.lg, height: Space.lg)
+                    .animation(reduceMotion ? nil : Motion.fast, value: on)
+                    configuration.label
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.5)
+            .onHover { hovering = $0 }
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+        }
+    }
+}
+
+extension ToggleStyle where Self == RiffetCheckboxStyle {
+    static var riffetCheckbox: RiffetCheckboxStyle { RiffetCheckboxStyle() }
+}
+
+/// A determinate bar (Web: `Progress`): how much of something is done. 6 tall, a `bgMuted` track and a `primary` fill.
+struct ProgressBar: View {
+    let value: Double
+    let label: Text
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let share = value.isFinite ? min(max(value, 0), 1) : 0
+        Capsule()
+            .fill(palette.bgMuted)
+            .overlay(alignment: .leading) {
+                GeometryReader { geometry in
+                    Capsule().fill(palette.primary).frame(width: geometry.size.width * share)
+                }
+            }
+            .frame(height: Space.xs + Space.xxs)
+            .animation(reduceMotion ? nil : Motion.fast, value: share)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityValue(Text("\(Int((share * 100).rounded()))%"))
     }
 }

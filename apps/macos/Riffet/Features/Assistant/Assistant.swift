@@ -76,7 +76,7 @@ struct AssistantStatusMark: View {
                 if SessionStatePill.shows(main.state, unread: UnreadStore.shared.isUnread(main)) {
                     SessionStatePill(state: main.state)
                 } else if SessionStatePill.running(main.state) {
-                    Spinner(size: .mini).help("运行中").accessibilityLabel("运行中")
+                    Spinner(size: .mini).tip("运行中").accessibilityLabel("运行中")
                 } else if UnreadStore.shared.isUnread(main) {
                     Circle().fill(palette.fg).frame(width: 6, height: 6).accessibilityLabel("未读")
                 }
@@ -506,19 +506,10 @@ private struct AssistantMemorySheet: View {
     @State private var expanded: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            HStack {
-                Text("记忆").font(RiffetFont.text(RiffetTextSize.lg, weight: .medium))
-                Spacer()
-                Button { dismiss() } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("关闭")
-            }
+        SheetScaffold("记忆", scrolls: false, primary: SheetAction("关闭") { dismiss() }, cancelTitle: nil) {
             content
+                .frame(height: 380)
         }
-        .padding(Space.xl)
-        .frame(width: 520, height: 520)
         .task { await setup.reloadMemory(workbench) }
     }
 
@@ -604,32 +595,28 @@ private struct AssistantRulesSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text("规则").font(RiffetFont.text(RiffetTextSize.lg, weight: .medium))
-            TextEditor(text: $text)
-                .font(RiffetFont.code)
-                .scrollContentBackground(.hidden)
-                .disabled(busy)
-                .padding(Space.sm)
-                .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("AGENTS.md")
-            SettingsErrorText(message: error)
-            HStack {
+        SheetScaffold(
+            "规则",
+            width: .content,
+            scrolls: false,
+            primary: SheetAction("保存", isEnabled: !busy && text != value.text) { save(text) },
+            content: {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    TextEditor(text: $text)
+                        .font(RiffetFont.code)
+                        .disabled(busy)
+                        .riffetEditor(minHeight: 340)
+                        .frame(height: 340)
+                        .accessibilityLabel("AGENTS.md")
+                    SettingsErrorText(message: error)
+                }
+            },
+            leading: {
                 if value.custom {
                     Button("恢复默认") { save(nil) }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(busy)
                 }
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary))
-                Button("保存") { save(text) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .disabled(busy || text == value.text)
             }
-        }
-        .padding(Space.xl)
-        .frame(width: 620, height: 520)
+        )
         .onAppear { text = value.text }
     }
 

@@ -28,7 +28,7 @@ struct FilesSettings: View {
             // The local editor is this Mac's; the server command is shared, so the two are apart.
             SettingsBlock("编辑器", scope: .mac) {
                 SettingsRow("在这台 Mac 上打开") {
-                    Picker("在这台 Mac 上打开", selection: $localEditor) {
+                    FormPicker("在这台 Mac 上打开", selection: $localEditor) {
                         Text("系统默认").tag("")
                         ForEach(installed) { Text($0.name).tag($0.id) }
                     }
@@ -125,7 +125,7 @@ struct FilesSettings: View {
                                 Image(icon: "folder")
                             }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .help("浏览…")
+                            .tip("浏览…")
                             .accessibilityLabel("浏览…")
                         }
                         if !savedWorkspaceRoot.isEmpty {
@@ -166,7 +166,7 @@ struct FilesSettings: View {
                     set: { value in Task { await saveOutside(workbench, value) } }
                 ))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .disabled(save.busy)
             }
         }

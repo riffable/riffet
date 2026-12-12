@@ -750,6 +750,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               disabled={disabled}
               readOnly={dictating}
               data-composer-input
+              data-composer-variant={variant}
               aria-label={t`输入消息`}
               aria-describedby={draftAtRisk ? draftWarningId : undefined}
               role="combobox"

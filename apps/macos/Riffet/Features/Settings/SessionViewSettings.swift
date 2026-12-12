@@ -32,7 +32,7 @@ struct SessionViewSettings: View {
                 SettingsRow("稍后发送") {
                     Toggle("稍后发送", isOn: sendLaterBinding(workbench, current: workbench.settings?.composerSendLater?.boolValue == true))
                         .labelsHidden()
-                        .toggleStyle(.switch)
+                        .toggleStyle(.riffetSwitch)
                         .disabled(busy)
                 }
                 toggle("权限模式", id: "composerPermission", workbench)
@@ -50,7 +50,7 @@ struct SessionViewSettings: View {
         SettingsRow(title) {
             Toggle(String(localized: title), isOn: shownBinding(workbench, id: id))
                 .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(.riffetSwitch)
                 .disabled(busy)
         }
     }

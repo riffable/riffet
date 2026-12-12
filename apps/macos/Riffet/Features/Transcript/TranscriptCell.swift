@@ -262,7 +262,7 @@ final class TranscriptCell: NSView, FragmentHost {
             text.selectable = selectable
             text.onLink = { [weak self] url in self?.perform(.openURL(url)) }
             text.menuProvider = { [weak self] view in self?.messageMenu(selection: view.selectedText, in: view) }
-        case let .disclosure(spec): (view as? DisclosureView)?.configure(spec)
+        case let .disclosure(spec): (view as? DisclosureView)?.configure(spec, row: key)
         case let .footer(spec):
             guard let footer = view as? FooterView else { return }
             footer.configure(spec)

@@ -43,14 +43,14 @@ struct GitWorktreesList: View {
                     Image(icon: creating ? "xmark" : "plus").font(.riffet(size: S(12)))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help(creating ? plain("Close") : plain("New Worktree"))
+                .tip(creating ? plain("Close") : plain("New Worktree"))
                 .disabled(project.isTaskWorkspace)
                 .disabled(busy)
                 Button { Task { await load() } } label: {
                     Image(icon: "arrow.clockwise").font(.riffet(size: S(12)))
                 }
                 .buttonStyle(IconButtonStyle())
-                .help(GitCopy.refresh)
+                .tip(GitCopy.refresh)
                 .accessibilityLabel(GitCopy.refresh)
                 .disabled(loading || busy)
             }
@@ -59,16 +59,13 @@ struct GitWorktreesList: View {
             if let error { GitInlineError(message: error) }
             content
         }
-        .confirmationDialog(plain("Remove worktree?"), isPresented: removePresented, titleVisibility: .visible) {
-            Button(GitCopy.remove, role: .destructive) {
-                guard let target = pendingRemove else { return }
-                pendingRemove = nil
-                Task { await remove(target) }
-            }
-            Button(GitCopy.cancel, role: .cancel) { pendingRemove = nil }
-        } message: {
-            Text(verbatim: pendingRemove?.path ?? "")
-        }
+        .confirmSheet(
+            item: $pendingRemove,
+            title: { _ in Text(verbatim: "Remove worktree?") },
+            message: { Text(verbatim: $0.path) },
+            action: { target in SheetAction(verbatim: GitCopy.remove, kind: .danger) { Task { await remove(target) } } },
+            cancelTitle: "Cancel"
+        )
         .task(id: project.id) {
             activeProjectId = project.id
             projectRevision += 1
@@ -117,10 +114,6 @@ struct GitWorktreesList: View {
         .disabled(busy)
     }
 
-    private var removePresented: Binding<Bool> {
-        Binding(get: { pendingRemove != nil }, set: { if !$0 { pendingRemove = nil } })
-    }
-
     @ViewBuilder
     private var content: some View {
         if worktrees == nil, error == nil {
@@ -141,6 +134,7 @@ struct GitWorktreesList: View {
                     }
                     .padding(Space.xs + 2)
                 }
+                .scrollTopFade()
                 .onChange(of: revealedPath) { _, path in
                     if let path { withAnimation { proxy.scrollTo(path, anchor: .center) } }
                 }
@@ -328,7 +322,7 @@ struct GitWorktreeRow: View {
                             .lineLimit(2)
                             .truncationMode(.middle)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .help("\(worktreeBranchLabel(worktree.branch))\n\(worktree.head)")
+                            .tip("\(worktreeBranchLabel(worktree.branch))\n\(worktree.head)")
                         if current { GitMetaBadge(text: GitCopy.current, tint: palette.accent).fixedSize() }
                         if detached {
                             Text(String(worktree.head.prefix(8)))
@@ -341,7 +335,7 @@ struct GitWorktreeRow: View {
                         .foregroundStyle(palette.fg4)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(worktree.path)
+                        .tip(worktree.path)
                 }
                 if !bare, !current {
                     Image(icon: "arrow.right")

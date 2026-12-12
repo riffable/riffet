@@ -57,14 +57,14 @@ struct CanvasInspector: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !isActor {
                 Button { controller.open(node) } label: { Image(icon: "arrow.up.right.square") }
-                    .buttonStyle(IconButtonStyle(size: 26)).help(s["openInChat"] ?? "")
+                    .buttonStyle(IconButtonStyle(size: 26)).tip(s["openInChat"] ?? "")
             }
             if let forking = controller.canFork(node) {
                 Button { controller.fork(node) } label: { if forking { Spinner() } else { Image(icon: "arrow.triangle.branch") } }
-                    .buttonStyle(IconButtonStyle(size: 26)).disabled(forking).help(s["forkFromHere"] ?? "")
+                    .buttonStyle(IconButtonStyle(size: 26)).disabled(forking).tip(s["forkFromHere"] ?? "")
             }
             Button { controller.deselect() } label: { Image(icon: "xmark") }
-                .buttonStyle(IconButtonStyle(size: 26)).help(s["close"] ?? "")
+                .buttonStyle(IconButtonStyle(size: 26)).tip(s["close"] ?? "")
         }
         .padding(.leading, 16).padding(.trailing, 8)
         .frame(height: 44)
@@ -302,7 +302,7 @@ struct CanvasTimeline: View {
                 }
             }
             .frame(height: 22)
-            .help("\(step.label) · \(step.duration)")
+            .tip("\(step.label) · \(step.duration)")
         }
         .frame(height: 22)
     }

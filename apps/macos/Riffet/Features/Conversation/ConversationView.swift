@@ -148,9 +148,7 @@ struct ConversationView: View {
             visualization = VisualizationTarget(path: path, title: note.userInfo?["title"] as? String ?? path, wide: note.userInfo?["wide"] as? Bool ?? false)
         }
         .sheet(item: $visualization) { target in
-            let size = VisualizationPresentation.sheetSize(wide: target.wide, visibleFrame: NSScreen.main?.visibleFrame)
-            VisualizationSheet(path: target.path, title: target.title, projectId: session.projectId)
-                .frame(width: size.width, height: size.height)
+            VisualizationSheet(path: target.path, title: target.title, projectId: session.projectId, wide: target.wide)
         }
         .sheet(isPresented: Binding(get: { !subagents.isEmpty }, set: { if !$0 { subagents = [] } })) {
             SubagentSheet(workbench: workbench, session: session, stack: $subagents)
@@ -547,7 +545,7 @@ struct ConversationView: View {
         if let text = notices.bookmark {
             NoticeBar(tone: .neutral, symbol: "bookmark", text: text, floating: true) {
                 Button { workbench.notice = nil } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle(size: 20)).help("关闭")
+                    .buttonStyle(IconButtonStyle(size: 20)).tip("关闭")
             }
             .transition(AnyTransition.opacity.combined(with: .offset(y: -8)))
         }
@@ -608,7 +606,7 @@ struct ConversationView: View {
             TerminalSurface(workbench: workbench, terminalId: terminalId, accessory: {
                 Button { workbench.showsTerminalPage = false } label: { Label("对话", icon: "bubble.left.and.text.bubble.right") }
                     .buttonStyle(ChipButtonStyle())
-                    .help("切换对话视图")
+                    .tip("切换对话视图")
             })
             .id(terminalId)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1100,18 +1098,17 @@ struct SessionBlockageNotice: View {
             bar(stacked: wraps)
         }
         .textSelection(.enabled)
-        .alert(L10n.shared.blockageConfirmationTitle(kind: confirming?.kind ?? ""),
-               isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-            Button("取消", role: .cancel) { confirming = nil }
-            Button(L10n.shared.blockageActionTitle(kind: confirming?.kind ?? "") ?? "", role: .destructive) {
-                guard let action = confirming else { return }
-                confirming = nil
-                guard offered.contains(where: { $0.kind == action.kind && $0.token == action.token }) else { return }
-                onAction(action)
+        .confirmSheet(
+            item: $confirming,
+            title: { Text(verbatim: L10n.shared.blockageConfirmationTitle(kind: $0.kind)) },
+            message: { Text(verbatim: L10n.shared.blockageConfirmation(kind: $0.kind) ?? "") },
+            action: { action in
+                SheetAction(verbatim: L10n.shared.blockageActionTitle(kind: action.kind) ?? "", kind: .danger) {
+                    guard offered.contains(where: { $0.kind == action.kind && $0.token == action.token }) else { return }
+                    onAction(action)
+                }
             }
-        } message: {
-            Text(L10n.shared.blockageConfirmation(kind: confirming?.kind ?? "") ?? "")
-        }
+        )
     }
 
     /// The reason with its ways out: on one row when the width allows, below the reason otherwise.
@@ -1174,7 +1171,7 @@ struct ComposerDocks: View {
                     Spacer(minLength: Space.sm)
                     Button { Task { await tasks.delete(followUp) } } label: { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
                         .buttonStyle(IconButtonStyle(size: 26))
-                        .help("取消")
+                        .tip("取消")
                         .accessibilityLabel("取消")
                 }
                 .transition(ComposerMotion.insert)
@@ -1215,26 +1212,26 @@ struct ComposerDocks: View {
                             } label: { Image(icon: "arrow.turn.up.right").font(.riffet(size: S(12), weight: .medium)) }
                                 .buttonStyle(IconButtonStyle(size: 26))
                                 .disabled(!canSteer || blocked)
-                                .help("补充到当前任务").accessibilityLabel("补充到当前任务")
+                                .tip("补充到当前任务").accessibilityLabel("补充到当前任务")
                         }
                         if showSendNow {
                         Button { Task { await workbench.sendQueuedNow(run) } } label: { Image(icon: "arrow.up").font(.riffet(size: S(11), weight: .semibold)) }
                             .buttonStyle(IconButtonStyle(size: 26))
                             .disabled(blocked)
-                            .help("停止并发送")
+                            .tip("停止并发送")
                         }
                         if showEdit {
                         Button {
                             Task { if let draft = await workbench.takeBack(run) { composer.restore(draft) } }
                         } label: { Image(icon: "pencil.line").font(.riffet(size: S(12))) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .help("移回输入框编辑")
+                            .tip("移回输入框编辑")
                             .disabled(blocked)
                         }
                         if showCancel {
                         Button { Task { await workbench.cancelRun(run) } } label: { Image(icon: "trash").font(.riffet(size: S(11))) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .help("移出队列")
+                            .tip("移出队列")
                             .disabled(blocked)
                         }
                     }
@@ -1348,67 +1345,6 @@ struct TodoDockView: View {
     }
 }
 
-/// The task identity reads together on the left; its live status and window action sit on the right.
-struct SubagentHeader: View {
-    let title: String
-    let role: String?
-    let model: String?
-    var breadcrumb: String? = nil
-    let status: String
-    let statusColor: Color
-    var running = false
-    var goBack: (() -> Void)? = nil
-    var confirmInMain: (() -> Void)? = nil
-    let close: () -> Void
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        HStack(spacing: Space.lg) {
-            if let goBack {
-                Button(action: goBack) { Image(icon: "chevron.left").font(.riffet(size: S(12), weight: .semibold)) }
-                    .buttonStyle(IconButtonStyle())
-                    .help("返回上一层")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                if let breadcrumb {
-                    Text(breadcrumb).font(.riffet(size: S(10))).foregroundStyle(palette.fg4)
-                        .lineLimit(1).truncationMode(.head)
-                }
-                Text(title).font(.riffet(size: S(14), weight: .semibold)).foregroundStyle(palette.fg)
-                    .lineLimit(1)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let role, role != title {
-                        Text(role)
-                        Text("·").foregroundStyle(palette.fg4)
-                    }
-                    if let model {
-                        Text(model).font(.riffet(size: S(11), design: .monospaced))
-                    } else {
-                        Text("模型未提供")
-                    }
-                }
-                .font(.riffet(size: S(11))).foregroundStyle(palette.fg3).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 5) {
-                if running { Spinner(size: .mini) } else { Circle().fill(statusColor).frame(width: 5, height: 5) }
-                Text(status).foregroundStyle(statusColor)
-            }
-            .font(.riffet(size: S(11)))
-            .fixedSize()
-            if let confirmInMain {
-                Button("等待确认", action: confirmInMain)
-                    .buttonStyle(ChipButtonStyle())
-                    .help("返回主会话")
-            }
-            Button("完成", action: close).keyboardShortcut(.cancelAction)
-                .buttonStyle(SolidButtonStyle(kind: .secondary))
-        }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-    }
-}
-
 /// A subagent's own transcript, read-only, opened from its Task row. A subagent row inside it opens
 /// that one on top (up to eight deep, like the web). Main-conversation confirmations stay in the
 /// main conversation; the header offers a way back without displacing this transcript.
@@ -1426,60 +1362,87 @@ struct SubagentSheet: View {
     private var activePage: SubagentPresentation? { target.flatMap { pages.page($0.id) } }
     private var activeTitle: String { stack.isEmpty ? String(localized: "子 Agent") : title(for: stack.count - 1) }
 
+    private var subtitle: String? {
+        let role = activePage?.info?.type ?? activePage?.transcript?.subagentType
+        let model = activePage?.info?.model ?? String(localized: "模型未提供")
+        return [role.flatMap { $0 == activeTitle ? nil : $0 }, model].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            SubagentHeader(
-                title: activeTitle,
-                role: activePage?.info?.type ?? activePage?.transcript?.subagentType,
-                model: activePage?.info?.model,
-                breadcrumb: stack.count > 1 ? stack.indices.dropLast().map { title(for: $0) }.joined(separator: " › ") : nil,
-                status: statusLabel,
-                statusColor: statusColor,
-                running: activePage?.loaded == true && activePage?.running == true,
-                goBack: stack.count > 1 ? { stack.removeLast() } : nil,
-                confirmInMain: workbench.interaction != nil ? { stack = [] } : nil,
-                close: { stack = [] }
-            )
-            Divider()
-            if let target, let page = activePage, page.loaded {
-                if page.hasBefore {
-                    HStack {
-                        Spacer()
-                        olderRecordButton(toolCallId: target.id)
-                        Spacer()
+        SheetScaffold(
+            Text(verbatim: activeTitle),
+            detail: subtitle.map { Text(verbatim: $0) },
+            width: .content,
+            surface: .flush,
+            primary: SheetAction("完成") { stack = [] },
+            cancelTitle: nil,
+            content: {
+                VStack(spacing: 0) {
+                    if stack.count > 1 {
+                        Text(stack.indices.dropLast().map { title(for: $0) }.joined(separator: " › "))
+                            .font(.riffet(size: S(10))).foregroundStyle(palette.fg4)
+                            .lineLimit(1).truncationMode(.head)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.lg + Space.xs)
+                            .padding(.bottom, Space.xs)
                     }
-                    .padding(.vertical, Space.sm)
+                    if let target, let page = activePage, page.loaded {
+                        if page.hasBefore {
+                            HStack {
+                                Spacer()
+                                olderRecordButton(toolCallId: target.id)
+                                Spacer()
+                            }
+                            .padding(.vertical, Space.sm)
+                        }
+                        SubagentTranscriptPane(
+                            workbench: workbench,
+                            pages: pages,
+                            toolCallId: target.id,
+                            projectId: session.projectId,
+                            running: page.running,
+                            openNested: { id, title in openNested(id: id, title: title) }
+                        )
+                        .id(target.id)
+                    } else if let target, let error = activePage?.error {
+                        // The lane's stream failed before anything arrived: say so instead of spinning for good.
+                        VStack(spacing: Space.sm) {
+                            Image(icon: "exclamationmark.triangle").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
+                            Text("无法加载子 Agent 执行记录").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                            Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(3).multilineTextAlignment(.center)
+                            Button("重试") { pages.reopen(target.id, stack: stack.map(\.id), presenter: workbench.presenter) }
+                                .buttonStyle(ChipButtonStyle())
+                        }
+                        .padding(.horizontal, Space.lg)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        VStack(spacing: Space.sm) {
+                            Spinner(size: .mini)
+                            Text("正在同步子 Agent 执行记录…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
-                SubagentTranscriptPane(
-                    workbench: workbench,
-                    pages: pages,
-                    toolCallId: target.id,
-                    projectId: session.projectId,
-                    running: page.running,
-                    openNested: { id, title in openNested(id: id, title: title) }
-                )
-                .id(target.id)
-            } else if let target, let error = activePage?.error {
-                // The lane's stream failed before anything arrived: say so instead of spinning for good.
-                VStack(spacing: Space.sm) {
-                    Image(icon: "exclamationmark.triangle").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
-                    Text("无法加载子 Agent 执行记录").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(3).multilineTextAlignment(.center)
-                    Button("重试") { pages.reopen(target.id, stack: stack.map(\.id), presenter: workbench.presenter) }
+                .frame(minHeight: 300, idealHeight: 560)
+            },
+            leading: {
+                if stack.count > 1 {
+                    Button { stack.removeLast() } label: { Image(icon: "chevron.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("返回上一层")
+                }
+                HStack(spacing: 5) {
+                    if activePage?.loaded == true && activePage?.running == true { Spinner(size: .mini) } else { Circle().fill(statusColor).frame(width: 5, height: 5) }
+                    Text(statusLabel).foregroundStyle(statusColor)
+                }
+                .font(.riffet(size: S(11)))
+                if workbench.interaction != nil {
+                    Button("等待确认") { stack = [] }
                         .buttonStyle(ChipButtonStyle())
+                        .tip("返回主会话")
                 }
-                .padding(.horizontal, Space.lg)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                VStack(spacing: Space.sm) {
-                    Spinner(size: .mini)
-                    Text("正在同步子 Agent 执行记录…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        }
-        .frame(minWidth: 760, idealWidth: 860, minHeight: 600, idealHeight: 720)
-        .background(palette.bg)
+        )
         .overlay { ImageViewerOverlay() }
         .environment(\.conversationProjectId, session.projectId)
         .onAppear {
@@ -1511,7 +1474,7 @@ struct SubagentSheet: View {
             .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
         } else if let subagentError {
             HStack(spacing: Space.sm) {
-                Text("加载失败").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).help(subagentError)
+                Text("加载失败").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).tip(subagentError)
                 Button("重试") {
                     workbench.store.clearSubagentError()
                     workbench.store.loadOlderSubagent(toolCallId: toolCallId)

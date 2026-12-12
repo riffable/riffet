@@ -206,7 +206,7 @@ struct FilesPanel: View {
                     CopyButton(text: project.cwd, help: String(localized: "复制路径"))
                     if workbench.local {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.cwd)]) } label: { Image(icon: "folder") }
-                            .buttonStyle(IconButtonStyle()).help("在 Finder 中显示")
+                            .buttonStyle(IconButtonStyle()).tip("在 Finder 中显示")
                     }
                 }
                 .padding(.horizontal, Space.sm)
@@ -216,24 +216,24 @@ struct FilesPanel: View {
                 if searchOpen { searchField } else { breadcrumb }
                 Button { withAnimation(Motion.standard) { searchOpen.toggle() } } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
                     .buttonStyle(IconButtonStyle(active: searchOpen))
-                    .help(searchOpen ? "返回文件列表" : "搜索文件")
+                    .tip(searchOpen ? "返回文件列表" : "搜索文件")
                 if !searchOpen, !path.isEmpty {
                     let starred = favorites.favorite(at: path) != nil
                     Button { Task { await favorites.toggle(path) } } label: {
                         Image(icon: starred ? "star.fill" : "star").font(.riffet(size: S(12))).foregroundStyle(starred ? palette.warning : palette.fg3)
                     }
                     .buttonStyle(IconButtonStyle())
-                    .help(starred ? "取消收藏此文件夹" : "收藏此文件夹")
+                    .tip(starred ? "取消收藏此文件夹" : "收藏此文件夹")
                 }
                 if !searchOpen {
                     Button { Task { notice = await ProjectDownloads.saveFolder(projectId: project.id, path: path, projectName: project.name) } } label: {
                         Image(icon: "arrow.down.circle").font(.riffet(size: S(12)))
                     }
                     .buttonStyle(IconButtonStyle())
-                    .help(path.isEmpty ? "下载整个项目（ZIP）" : "下载此文件夹（ZIP）")
+                    .tip(path.isEmpty ? "下载整个项目（ZIP）" : "下载此文件夹（ZIP）")
                     Button { Task { await load() } } label: { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help("刷新")
+                        .tip("刷新")
                 }
             }
             .padding(.trailing, Space.sm)
@@ -252,13 +252,6 @@ struct FilesPanel: View {
             if let notice {
                 Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.danger).padding(.horizontal, Space.md).padding(.bottom, 4)
             }
-            if !searchOpen {
-                // The project's favorite folders, a jump away from wherever the list is.
-                FolderFavoriteStrip(model: favorites, currentPath: path) { path = $0.path }
-                    .padding(.horizontal, Space.md)
-                    .padding(.bottom, favorites.favorites.isEmpty ? 0 : Space.sm)
-            }
-            PanelRule()
             if searchOpen { searchResults } else { directoryList }
         }
     }
@@ -309,6 +302,7 @@ struct FilesPanel: View {
                     }
                     .padding(Space.xs + 2)
                 }
+                .scrollTopFade()
             }
         }
         .frame(maxHeight: .infinity)
@@ -338,6 +332,7 @@ struct FilesPanel: View {
             }
             .padding(Space.xs + 2)
         }
+        .scrollTopFade()
         .frame(maxHeight: .infinity)
     }
 
@@ -350,16 +345,33 @@ struct FilesPanel: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
-                    Button { path = "" } label: {
-                        Label(project.name, icon: "folder").font(.riffet(size: S(12), weight: path.isEmpty ? .semibold : .regular))
-                    }
-                    .buttonStyle(ChipButtonStyle(active: path.isEmpty))
+                    // The folder shown is in ink; the ones above it are a step quieter and go back up.
                     let parts = path.split(separator: "/").map(String.init)
+                    Button { path = "" } label: {
+                        Label(project.name, icon: "folder")
+                            .font(RiffetFont.text(RiffetTextSize.xs, weight: path.isEmpty ? .medium : .regular))
+                            .foregroundStyle(path.isEmpty ? palette.fg : palette.fg3)
+                    }
+                    .buttonStyle(ChipButtonStyle())
                     ForEach(parts.indices, id: \.self) { index in
-                        Image(icon: "chevron.right").font(.riffet(size: S(8), weight: .bold)).foregroundStyle(palette.fg4)
-                        Button(parts[index]) { path = parts[0...index].joined(separator: "/") }
-                            .buttonStyle(ChipButtonStyle(active: index == parts.count - 1))
-                            .id(index)
+                        let current = index == parts.count - 1
+                        Image(icon: "chevron.right").font(.riffet(size: S(8), weight: .medium)).foregroundStyle(palette.fg4)
+                        Button { path = parts[0...index].joined(separator: "/") } label: {
+                            Text(verbatim: parts[index])
+                                .font(RiffetFont.text(RiffetTextSize.xs, weight: current ? .medium : .regular))
+                                .foregroundStyle(current ? palette.fg : palette.fg3)
+                        }
+                        .buttonStyle(ChipButtonStyle())
+                        .id(index)
+                    }
+                    // The project's favorite folders follow where the list is, a jump away from it.
+                    if !favorites.favorites.isEmpty {
+                        HStack(spacing: Space.xxs) {
+                            ForEach(favorites.favorites, id: \.id) { favorite in
+                                FolderFavoriteChip(model: favorites, favorite: favorite, current: favorite.path == path) { path = favorite.path }
+                            }
+                        }
+                        .padding(.leading, Space.sm)
                     }
                 }
                 .padding(.horizontal, Space.sm)
@@ -514,7 +526,7 @@ struct FileListRow: View {
                     if hovering, let onReference {
                         Button(action: onReference) { Image(icon: "plus").font(.riffet(size: S(11), weight: .semibold)) }
                             .buttonStyle(IconButtonStyle(size: 20))
-                            .help("引用到对话")
+                            .tip("引用到对话")
                     } else if let size = entry.size?.int64Value {
                         Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                             .font(.riffet(size: S(11)).monospacedDigit())
@@ -549,10 +561,10 @@ private struct SearchHitResult: View {
                     Spacer(minLength: Space.sm)
                     if hovering {
                         Button(action: onReference) { Image(icon: "plus").font(.riffet(size: S(10), weight: .semibold)) }
-                            .buttonStyle(IconButtonStyle(size: 20)).help("引用到对话")
+                            .buttonStyle(IconButtonStyle(size: 20)).tip("引用到对话")
                         if let onEditor {
                             Button(action: onEditor) { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(10))) }
-                                .buttonStyle(IconButtonStyle(size: 20)).help("在编辑器中打开")
+                                .buttonStyle(IconButtonStyle(size: 20)).tip("在编辑器中打开")
                         }
                     }
                 }
@@ -693,7 +705,7 @@ struct FilePreviewPage: View {
                 if canRender, preview?.binary == false, !editing {
                     Button { htmlRendered.toggle() } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help(htmlRendered ? "显示源码" : "渲染预览")
+                        .tip(htmlRendered ? "显示源码" : "渲染预览")
                 }
                 if editing, isDirty {
                     Button("保存") { Task { await save() } }
@@ -704,25 +716,24 @@ struct FilePreviewPage: View {
                 if canEdit || editing {
                     Button { toggleEditing() } label: { Image(icon: "pencil").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle(active: editing))
-                        .help("编辑")
+                        .tip("编辑")
                 }
                 Button { workbench.addReference(path: effectivePath) } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
                     .buttonStyle(IconButtonStyle())
-                    .help("引用整个文件")
+                    .tip("引用整个文件")
                 Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
                     .buttonStyle(IconButtonStyle())
-                    .help("下载")
+                    .tip("下载")
                 if workbench.local {
                     Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
-                        .help("在编辑器中打开")
+                        .tip("在编辑器中打开")
                 }
                 NativeMenuButton(entries: moreEntries) {
                     Image(icon: "ellipsis").font(.riffet(size: S(12)))
                 }
                 .buttonStyle(IconButtonStyle())
             }
-            PanelRule()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             if conflict {
                 HStack(spacing: Space.sm) {
@@ -810,7 +821,7 @@ struct FilePreviewPage: View {
                 )
             }
         } else {
-            ProgressView()
+            Spinner(size: .regular)
         }
     }
 
@@ -1043,8 +1054,6 @@ struct SandboxedPage: NSViewRepresentable {
 extension View {
     /// Asks before edits that were not saved are given up; [discard] runs on the destructive choice.
     func discardConfirmation(isPresented: Binding<Bool>, discard: @escaping () -> Void) -> some View {
-        confirmationDialog("放弃未保存的修改？", isPresented: isPresented, titleVisibility: .visible) {
-            Button("放弃修改", role: .destructive, action: discard)
-        }
+        confirmSheet("放弃未保存的修改？", isPresented: isPresented, action: SheetAction("放弃修改", kind: .danger, perform: discard))
     }
 }

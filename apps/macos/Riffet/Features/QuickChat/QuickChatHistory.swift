@@ -43,17 +43,17 @@ struct QuickChatHistory: View {
         chatList
             .onAppear { if let project { MarksStore.shared.watchProject(project.id) } }
             .onDisappear { if let project { MarksStore.shared.unwatchProject(project.id) } }
-            .alert("重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("标题", text: $renameText)
-                Button("取消", role: .cancel) { renaming = nil }
-                Button("保存") {
+            .promptSheet(
+                "重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $renameText, placeholder: "标题",
+                action: SheetAction("保存") {
                     if let session = renaming {
                         let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !title.isEmpty { Task { await workbench.update(session, title: title) } }
                     }
                     renaming = nil
-                }
-            }
+                },
+                onCancel: { renaming = nil }
+            )
     }
 
     /// The quick chats below the new-chat area, grouped by the sidebar's time bands. Nothing at all

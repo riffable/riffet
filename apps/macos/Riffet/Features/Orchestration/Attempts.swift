@@ -120,7 +120,7 @@ struct AttemptsSheet: View {
                                         Image(icon: "xmark.circle.fill").font(.riffet(size: S(13)))
                                     }
                                     .buttonStyle(IconButtonStyle(size: 22))
-                                    .help("移除这个尝试")
+                                    .tip("移除这个尝试")
                                 }
                             }
                         }
@@ -276,7 +276,7 @@ struct AttemptStrip: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.fg3)
-                .help(shown.group.prompt.count > 160 ? "\(shown.group.prompt.prefix(160))…" : shown.group.prompt)
+                .tip(shown.group.prompt.count > 160 ? "\(shown.group.prompt.prefix(160))…" : shown.group.prompt)
                 HStack(spacing: 2) {
                     ForEach(shown.attempts, id: \.sessionId) { attempt in tab(attempt, group: shown.group) }
                 }
@@ -301,11 +301,7 @@ struct AttemptStrip: View {
         .sheet(item: $adopting) { request in
             AdoptSheet(workbench: workbench, request: request) { Task { await load() } }
         }
-        .alert("无法采用此方案", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") {}
-        } message: {
-            Text(error ?? "")
-        }
+        .noticeSheet("无法采用此方案", message: $error)
     }
 
     private func tab(_ attempt: AttemptComparison, group: AttemptGroup) -> some View {
@@ -319,7 +315,7 @@ struct AttemptStrip: View {
                 Text(attempt.target.agent.map(backendLabel) ?? String(localized: "默认"))
                     .font(.riffet(size: S(12.5), weight: .medium))
                 if group.adopted?.sessionId == attempt.sessionId {
-                    Image(icon: "checkmark").font(.riffet(size: S(10), weight: .semibold)).foregroundStyle(palette.success).help("已采用")
+                    Image(icon: "checkmark").font(.riffet(size: S(10), weight: .semibold)).foregroundStyle(palette.success).tip("已采用")
                 }
                 if let diff = attempt.comparison {
                     if diff.added > 0 || diff.removed > 0 {
@@ -341,7 +337,7 @@ struct AttemptStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(attempt.error ?? attempt.branch)
+        .tip(attempt.error ?? attempt.branch)
     }
 
     @ViewBuilder
@@ -358,7 +354,7 @@ struct AttemptStrip: View {
                 }
                 .buttonStyle(ChipButtonStyle())
                 .disabled(preparing || running || (current.comparison?.files.isEmpty ?? true))
-                .help(running ? "等这个尝试完成后再采用" : "把这个尝试的改动合并回原项目")
+                .tip(running ? "等这个尝试完成后再采用" : "把这个尝试的改动合并回原项目")
             }
         }
     }

@@ -172,6 +172,7 @@ extension View {
 }
 
 private struct SessionOrchestrationModifier: ViewModifier {
+    @Environment(\.palette) private var palette
     @Bindable var orchestrator: SessionOrchestrator
     let workbench: Workbench
     let session: Session
@@ -195,13 +196,10 @@ private struct SessionOrchestrationModifier: ViewModifier {
                     }
                 }
             }
-            .alert(
-                orchestrator.message?.title ?? "",
-                isPresented: Binding(get: { orchestrator.message != nil }, set: { if !$0 { orchestrator.message = nil } })
-            ) {
-                Button("好") {}
-            } message: {
-                Text(orchestrator.message?.detail ?? "")
+            .sheet(item: Binding(get: { orchestrator.message }, set: { orchestrator.message = $0 })) { message in
+                SheetScaffold(Text(verbatim: message.title), width: .confirm, primary: SheetAction("好") { orchestrator.message = nil }, cancelTitle: nil) {
+                    Text(verbatim: message.detail).font(RiffetFont.body).foregroundStyle(palette.fg2).fixedSize(horizontal: false, vertical: true)
+                }
             }
     }
 }
@@ -371,7 +369,7 @@ struct RewindSheet: View {
                             .foregroundStyle(palette.fg)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(change.path)
+                            .tip(change.path)
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 3)

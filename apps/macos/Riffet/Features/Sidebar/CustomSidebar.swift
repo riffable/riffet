@@ -16,7 +16,6 @@ struct CustomSidebar: View {
     @State private var addError: String?
     @State private var favorites = FolderFavoritesModel()
     @State private var moreAnchor = MenuAnchor()
-    @State private var hoverGate = SidebarHoverGate()
     @FocusState private var inlineFilterFocused: Bool
     @Environment(\.openSettings) private var openSettings
 
@@ -28,32 +27,19 @@ struct CustomSidebar: View {
         VStack(spacing: 0) {
             treeHeader(style)
             treeActions(style)
-            TeamSidebarGroup(workbench: workbench, style: style) { session, main in
-                sessionRow(session, showProject: false, style: style, title: main ? String(localized: "主对话") : nil, quiet: true)
-            }
+            // The team, the list's header and the list scroll as one, as on the web: a fixed team
+            // block kept a third of the column still while the conversations moved under it.
             list(style, tree: tree)
                 .mask {
                     VStack(spacing: 0) {
                         Color.black
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0),
-                                .init(color: .black.opacity(0.35), location: 0.52),
-                                .init(color: .clear, location: 0.8),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: Space.xxl + Space.lg)
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Space.lg)
                     }
                 }
-                .overlay(alignment: .bottom) {
-                    CustomSidebarFooter(workbench: workbench)
-                }
+            CustomSidebarFooter(workbench: workbench)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.sidebarHoverGate, hoverGate)
         // Opening a project at a favorite stamps it on the server; the list moves with the projects.
         .task(id: workbench.projects.map(\.id)) { await favorites.load(workbench.host.api) }
         .sidebarDialogs(
@@ -69,25 +55,13 @@ struct CustomSidebar: View {
     /// The top row runs level with the traffic lights (`CustomChrome.titleRow`).
     private func headerHeight(_ style: StyleSpec) -> CGFloat { CustomChrome.titleRow(style) }
 
+    /// The traffic lights and the sidebar's toggle, nothing between them: a mark beside the lights
+    /// read as a fourth button, and the new-conversation page already carries the brand.
     private func treeHeader(_ style: StyleSpec) -> some View {
         HStack(spacing: Space.sm) {
-            Button { workbench.showHome() } label: {
-                HStack(spacing: Space.sm) {
-                    BrandMark(front: palette.fg, back: palette.accent)
-                        .frame(width: S(style.text.body + 6), height: S(style.text.body + 6))
-                    Text(verbatim: "Riffet")
-                        .font(.riffet(size: S(style.text.body + 1), weight: .semibold))
-                        .foregroundStyle(palette.fg)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("新会话 (⌘N)")
             Spacer(minLength: 0)
             toggleButton()
         }
-        // Clear of the traffic lights by twice their own spacing, so the mark does not read as a
-        // fourth button; a fixed gap, as the sidebar's width changes.
         .padding(.leading, CustomChrome.trafficLights + Space.sm)
         .padding(.trailing, Space.md)
         .frame(height: headerHeight(style))
@@ -106,16 +80,16 @@ struct CustomSidebar: View {
         // The same height and pitch as the conversations below, as on the web.
         VStack(spacing: 0) {
             CustomNavRow(symbol: "square.and.pencil", title: String(localized: "新会话"), style: style) { workbench.showHome() }
-                .help("新会话 (⌘N)")
+                .tip("新会话 (⌘N)")
             CustomNavRow(symbol: "magnifyingglass", title: String(localized: "搜索内容"), trailing: "⌘K", style: style) {
                 workbench.sidebar.searchRequested = .titles
             }
-            .help("搜索内容 (⌘K)")
+            .tip("搜索内容 (⌘K)")
             ForEach(destinations.pinned, id: \.self) { page in
                 CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), mark: page == .assistant ? AnyView(AssistantStatusMark(workbench: workbench)) : nil, style: style) {
-                    workbench.sidebar.pick("page:" + page.rawValue, clicked: true)
+                    workbench.sidebar.pick("page:" + page.rawValue)
                 }
-                .help(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)
+                .tip(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)
             }
             ForEach(workbench.webSidebarDestinations.pinned, id: \.self) { page in
                 CustomNavRow(symbol: page.symbol, title: page.title, mark: AnyView(
@@ -174,25 +148,31 @@ struct CustomSidebar: View {
 
     private func list(_ style: StyleSpec, tree: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
-                    listButtons(tree: tree)
-                }
-                inlineFilterField(style, tree: tree)
-                activeFilterChips(style)
-            }
-            .padding(.horizontal, Space.sm)
-
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if tree { projectRows(style) } else { bucketRows(style) }
-                        contentSearchLink(style)
+                    VStack(alignment: .leading, spacing: 0) {
+                        TeamSidebarGroup(workbench: workbench, style: style) { session, main in
+                            sessionRow(session, showProject: false, style: style, title: main ? String(localized: "主对话") : nil, quiet: true)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
+                                listButtons(tree: tree)
+                            }
+                            inlineFilterField(style, tree: tree)
+                            activeFilterChips(style)
+                        }
+                        .padding(.horizontal, Space.sm)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if tree { projectRows(style) } else { bucketRows(style) }
+                            contentSearchLink(style)
+                        }
+                        .padding(.horizontal, Space.sm)
+                        .padding(.bottom, Space.lg)
                     }
-                    .padding(.horizontal, Space.sm)
-                    .padding(.bottom, Space.xxl + Space.xl)
                 }
                 .scrollIndicators(.automatic)
+                // Rows pass under the fixed nav rows above instead of being cut at their edge.
+                .scrollTopFade()
                 // Focus by keyboard only: a click on a row or a header leaves the composer its focus.
                 .focusable(interactions: .activate)
                 .focusEffectDisabled()
@@ -254,7 +234,7 @@ struct CustomSidebar: View {
                             .font(.riffet(size: S(style.text.label - 2), weight: .medium))
                     }
                     .buttonStyle(IconButtonStyle(size: 18))
-                    .help("清除搜索")
+                    .tip("清除搜索")
                     .accessibilityLabel("清除搜索")
                 }
             }
@@ -320,7 +300,7 @@ struct CustomSidebar: View {
                 Image(icon: "xmark").font(.riffet(size: S(style.text.label - 4), weight: .medium))
             }
             .buttonStyle(.plain)
-            .help(clearHelp)
+            .tip(clearHelp)
             .accessibilityLabel(clearHelp)
         }
         .foregroundStyle(palette.accent)
@@ -410,13 +390,13 @@ struct CustomSidebar: View {
                 Image(icon: "magnifyingglass")
             }
             .buttonStyle(IconButtonStyle(size: 24, active: inlineFilterVisible))
-            .help("筛选列表")
+            .tip("筛选列表")
             .accessibilityLabel("筛选列表")
             filterButton
             if tree {
                 Button { SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError) } label: { Image(icon: "folder.badge.plus") }
                     .buttonStyle(IconButtonStyle(size: 24))
-                    .help("添加项目")
+                    .tip("添加项目")
                     .accessibilityLabel("添加项目")
             }
         }
@@ -514,7 +494,7 @@ struct CustomSidebar: View {
             style: style,
             menu: workbench.sidebarRowMenu(for: session, rename: { renameText = session.title; renaming = session }, editTags: { taggingSession = session }),
             hover: { hovering in workbench.hover(sessionId: session.id, entered: hovering) },
-            open: { workbench.sidebar.pick(session.id, clicked: true) }
+            open: { workbench.sidebar.pick(session.id) }
         )
         .equatable()
         .id(session.id)
@@ -533,7 +513,7 @@ struct CustomSidebar: View {
             next = delta > 0 ? 0 : order.count - 1
         }
         let id = order[next].id
-        workbench.sidebar.pick(id, clicked: false)
+        workbench.sidebar.pick(id)
         proxy.scrollTo(id)
     }
 }
@@ -554,7 +534,7 @@ private struct SidebarToggleButton: View {
             Image(icon: peeking ? "pin" : "sidebar.left")
         }
         .buttonStyle(IconButtonStyle())
-        .help(peeking ? LocalizedStringKey("固定侧边栏") : LocalizedStringKey("收起/展开侧栏"))
+        .tip(peeking ? "固定侧边栏" : "收起/展开侧栏")
         .accessibilityLabel(peeking ? LocalizedStringKey("固定侧边栏") : LocalizedStringKey("收起/展开侧栏"))
     }
 }
@@ -595,7 +575,7 @@ private struct SidebarFilterButton: View {
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : Motion.fast, value: hovering)
         .background(MenuAnchorView(anchor: anchor))
-        .help("显示与筛选")
+        .tip("显示与筛选")
         .accessibilityLabel("显示与筛选")
     }
 

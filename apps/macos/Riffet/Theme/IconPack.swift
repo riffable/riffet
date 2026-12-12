@@ -93,6 +93,13 @@ final class IconPack {
     }
 }
 
+extension Locale {
+    /// The locale icons are drawn in. Some SF Symbols take the reader's script (`textformat.size` turns
+    /// into 大小, `character.cursor.ibeam` into 字); next to other line icons those read as text, so a
+    /// row of icons asks for the Latin glyphs. Text keeps the app's own locale.
+    static let iconGlyphs = Locale(identifier: "en")
+}
+
 extension Image {
     /// `Image(systemName:)` that follows the icon pack.
     nonisolated init(icon name: String) {

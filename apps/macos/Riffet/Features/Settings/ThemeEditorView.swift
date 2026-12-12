@@ -83,43 +83,34 @@ struct ThemeEditorView: View {
     private var store: ThemeStore { model.theme }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Space.sm) {
-                Group {
-                    if draft?.isNew == false { Text("编辑主题") } else { Text("新建主题") }
-                }
-                .font(.riffet(size: S(16), weight: .semibold))
-                .foregroundStyle(palette.fg)
-                Spacer(minLength: Space.sm)
+        SheetScaffold(
+            draft?.isNew == false ? "编辑主题" : "新建主题",
+            width: .content,
+            surface: .grouped,
+            primary: SheetAction("保存", isEnabled: !busy && draft != nil, shortcut: KeyboardShortcut("s", modifiers: .command)) {
+                Task { await save() }
+            },
+            content: {
+                editor
+                    .frame(minHeight: 420, idealHeight: 600)
+            },
+            leading: {
                 if draft?.isNew == false {
-                    Button("删除", role: .destructive) { confirmDelete = true }
-                        .buttonStyle(.plain)
-                        .font(.riffet(size: S(12.5), weight: .medium))
-                        .foregroundStyle(palette.danger)
-                        .padding(.horizontal, Space.sm)
-                        .disabled(busy)
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Text("删除").foregroundStyle(palette.danger)
+                    }
+                    .buttonStyle(SolidButtonStyle(kind: .quiet))
+                    .disabled(busy)
                 }
-                Button("取消") { dismiss() }
-                    .buttonStyle(SolidButtonStyle(kind: .secondary))
-                    .keyboardShortcut(.cancelAction)
-                Button("保存") { Task { await save() } }
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .keyboardShortcut("s", modifiers: .command)
-                    .disabled(busy || draft == nil)
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            Divider()
-            editor
-        }
-        .frame(minWidth: 820, idealWidth: 860, minHeight: 680)
+        )
         .onAppear { mode = colorScheme == .dark ? .dark : .light }
-        .confirmationDialog("删除主题？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("删除", role: .destructive) { Task { await delete() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("“\(draft?.trimmedName ?? "")”会从所有设备上移除，正在使用它的设备会回到 Riffet。")
-        }
+        .confirmSheet(
+            "删除主题？",
+            isPresented: $confirmDelete,
+            message: Text("“\(draft?.trimmedName ?? "")”会从所有设备上移除，正在使用它的设备会回到 Riffet。"),
+            action: SheetAction("删除", kind: .danger) { Task { await delete() } }
+        )
         .sheet(isPresented: $showImportSheet) {
             importSheet
         }
@@ -149,33 +140,43 @@ struct ThemeEditorView: View {
                     }
                 }
                 Section {
-                    TextField("名称", text: nameBinding)
-                        .formField()
-                    TextField("说明（可选）", text: summaryBinding)
-                        .formField()
+                    SettingsRow("名称") {
+                        TextField("", text: nameBinding)
+                            .formField()
+                    }
+                    SettingsRow("说明（可选）") {
+                        TextField("", text: summaryBinding)
+                            .formField()
+                    }
                 }
                 // The light/dark switch picks the half being previewed and edited below.
                 Section {
+                    // The preview is as tall as the canvas column beside it.
                     HStack(alignment: .top, spacing: Space.lg) {
                         ThemeCanvasView(seed: draft.seed ?? ThemeSeedMath.infer(light: draft.light)) { next in
                             self.draft?.redraw(with: next)
                         }
-                        .frame(width: 236)
                         ThemeWindowPreview(
                             colors: DraftColors(values: preview),
                             gradient: draft.gradient.map { mode == .light ? $0.light : $0.dark },
                             cardOpacity: draft.gradient?.cardOpacity ?? 1
                         )
+                        .frame(maxHeight: .infinity)
                     }
-                    .padding(.vertical, Space.xs)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, Space.sm)
                 } header: {
-                    FormSegmented("配色", selection: $mode) {
-                        ForEach(ThemeDraftMode.allCases) { value in
-                            Text(value.title).tag(value)
+                    HStack(spacing: Space.sm) {
+                        Text("配色")
+                        Spacer(minLength: Space.sm)
+                        FormSegmented("配色", selection: $mode) {
+                            ForEach(ThemeDraftMode.allCases) { value in
+                                Text(value.title).tag(value)
+                            }
                         }
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                    .labelsHidden()
-                    .fixedSize()
                 }
                 Section {
                     Button {
@@ -197,7 +198,7 @@ struct ThemeEditorView: View {
                     manualSections
                 }
             }
-            .riffetForm()
+            .riffetForm(column: .infinity)
             .disabled(busy)
         } else {
             ContentUnavailableView(error ?? "", icon: "paintpalette")
@@ -224,14 +225,16 @@ struct ThemeEditorView: View {
                     let half = mode == .light ? syntax.light : syntax.dark
                     syntaxPreview(half: half)
                     HStack(spacing: Space.sm) {
-                        Menu("套用预设") {
-                            ForEach(RiffetCodeThemeCatalog.all, id: \.id) { preset in
-                                Button(preset.id == "monochrome" ? String(localized: "极简墨色") : preset.name) {
+                        NativeMenuButton(entries: {
+                            RiffetCodeThemeCatalog.all.map { preset in
+                                .item(preset.id == "monochrome" ? String(localized: "极简墨色") : preset.name) {
                                     draft?.syntax = ThemeDraft.syntaxFromPreset(preset)
                                 }
                             }
+                        }) {
+                            Text("套用预设")
                         }
-                        .fixedSize()
+                        .buttonStyle(SolidButtonStyle(kind: .secondary))
                         Button("导入 VS Code 主题…") {
                             importError = nil
                             showImportSheet = true
@@ -367,41 +370,32 @@ struct ThemeEditorView: View {
     }
 
     private var importSheet: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            HStack {
-                Text("导入 VS Code 主题")
-                    .font(RiffetFont.text(RiffetTextSize.lg, weight: .medium))
-                    .foregroundStyle(palette.fg)
-                Spacer()
-                Button("选择文件…") {
-                    pickImportFile()
+        SheetScaffold(
+            "导入 VS Code 主题",
+            primary: SheetAction("应用导入", isEnabled: !importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                applyImport(importText)
+            },
+            onCancel: { showImportSheet = false },
+            content: {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    Text("粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。")
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                    TextEditor(text: $importText)
+                        .font(RiffetFont.codeSmall)
+                        .riffetEditor(minHeight: 180)
+                    if let importError {
+                        Text(importError)
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.danger)
+                    }
                 }
-                .buttonStyle(SolidButtonStyle(kind: .secondary))
-            }
-            Text("粘贴 VS Code 主题 JSON / JSONC 内容，或选择文件导入。")
-                .font(RiffetFont.caption)
-                .foregroundStyle(palette.fg3)
-            TextEditor(text: $importText)
-                .font(RiffetFont.codeSmall)
-                .frame(minHeight: 180)
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
-            if let importError {
-                Text(importError)
-                    .font(RiffetFont.caption)
-                    .foregroundStyle(palette.danger)
-            }
-            HStack {
-                Spacer()
-                Button("取消") { showImportSheet = false }
+            },
+            leading: {
+                Button("选择文件…") { pickImportFile() }
                     .buttonStyle(SolidButtonStyle(kind: .secondary))
-                    .keyboardShortcut(.cancelAction)
-                Button("应用导入") { applyImport(importText) }
-                    .buttonStyle(SolidButtonStyle(kind: .primary))
-                    .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }
-        .padding(Space.lg)
-        .frame(width: 448)
+        )
     }
 
     private func pickImportFile() {

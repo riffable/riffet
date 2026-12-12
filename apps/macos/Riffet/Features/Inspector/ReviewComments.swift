@@ -267,7 +267,7 @@ struct ReviewComposer: View {
                         .buttonStyle(SolidButtonStyle(kind: .primary))
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(!review.canAdd)
-                        .help("⌘↩ 添加")
+                        .tip("⌘↩ 添加")
                 }
             } else {
                 HStack(spacing: Space.sm) {
@@ -347,7 +347,7 @@ struct ReviewBar: View {
             }
             .buttonStyle(SolidButtonStyle(kind: .primary))
             .disabled(sessionId == nil || review.sending || review.noteTooLong)
-            .help(sessionId == nil ? "打开这个项目的一个会话后可发送" : "作为一条消息发给当前会话")
+            .tip(sessionId == nil ? "打开这个项目的一个会话后可发送" : "作为一条消息发给当前会话")
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs)
@@ -398,16 +398,16 @@ private struct ReviewDraftRow: View {
                     .foregroundStyle(palette.fg3)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(comment.path)
+                    .tip(comment.path)
                 Spacer(minLength: 0)
                 if !editing {
                     Button { text = comment.body; editing = true } label: { Image(icon: "pencil").font(.riffet(size: S(11))) }
                         .buttonStyle(IconButtonStyle(size: 22))
-                        .help("编辑")
+                        .tip("编辑")
                         .disabled(locked)
                     Button { review.remove(comment.id) } label: { Image(icon: "xmark").font(.riffet(size: S(10), weight: .semibold)) }
                         .buttonStyle(IconButtonStyle(size: 22))
-                        .help("删除这条意见")
+                        .tip("删除这条意见")
                         .disabled(locked)
                 }
             }

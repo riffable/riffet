@@ -247,6 +247,9 @@ App 内置的服务端版本是确定的；接管的外部服务可能更旧或�
   窗口一旦不是不透明，系统会给工具栏单独垫一层标题栏底色，和主区之间出现一条色带；非不透明时隐藏 `.windowToolbar` 背景，
   让画布一直铺到顶部。
   玻璃的 `.clear` 风格铺满整窗时几乎不模糊，背后窗口的文字会透进正文，所以只用 `.regular`。
+  自绘的窗口没有系统安全区：空工具栏只为留住红绿灯，`DrawnTitleBand`（`Features/Window/WindowScope.swift`）把它的
+  顶部安全区抵掉。否则 SwiftUI `ScrollView` 的上沿正好落在工具栏下沿（8 的外边距加 44 的栏）时会伸进标题带，macOS 26
+  在那里放一层滚动边缘背板，盖在栏上：检查器新标签页上的页签、位置、全屏、关闭都点不动。
 - 快捷键：键位的唯一来源是 `packages/contracts/src/shortcuts.ts`（`scripts/gen-shortcuts.ts` 生成 `Services/Shortcuts.generated.swift`），菜单、设置页、插件占用表都读它；下面是默认值，用户可在设置「快捷键」里录制改键（见「快捷键」一节）。⌘N 新会话，⌘Enter 发送（Enter 行为跟随服务端的「Enter 键」账号设置），⌃\` 切换终端（与 web 相同），
   ⌘1…⌘9 按侧栏当前显示的顺序打开会话（收起的项目和未展开的历史不计），⌘. 打断，⇧⌘F 聚焦侧栏搜索（会话与全部消息；
   侧栏隐藏时先显示，会话窗口里回到主窗口搜索）。
@@ -388,7 +391,7 @@ String Catalog，源语言 `zh-Hans`，键就是中文原文。每个 target 一
   等于删掉它，回到跟随系统。
 - 切换在 App 重启后生效：bundle 只在启动时选一次语言。「重启 Riffet」在 `applicationWillTerminate` 里留一个等待进程，App
   退出后重新打开同一个 bundle；服务端是独立的 LaunchAgent，不受影响。小组件与共享扩展是独立进程，跟随系统语言。
-- 写法：`Text`、`Button`、`Label`、`Toggle`、`.help` 等 SwiftUI API 收到的字面量自动提取；`String` 类型的 API 用
+- 写法：`Text`、`Button`、`Label`、`Toggle` 等 SwiftUI API 和 `.tip` 收到的字面量自动提取；`String` 类型的 API 用
   `String(localized:)`；自己组件的文字参数用 `LocalizedStringResource`，另留一个 `@_disfavoredOverload` 的 `String` 重载原样显示
   变量（见 `SettingsComponents.swift`）。`Text(变量)` 不查表，变量要在产生处本地化。整句成文，插值不拼片段。同一句中文只有一种
   译法，需要不同英文时换中文说法。

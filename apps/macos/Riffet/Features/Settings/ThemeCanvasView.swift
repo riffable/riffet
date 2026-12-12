@@ -16,6 +16,8 @@ struct ThemeCanvasView: View {
 
     /// The share of the canvas width between the centre and full colour.
     static let reach = 0.44
+    /// The column's width, which is also the canvas square's side.
+    static let side: CGFloat = 236
     /// A press this close to a point picks that point up instead of moving the surface point.
     private static let grab = 24.0
 
@@ -85,7 +87,7 @@ struct ThemeCanvasView: View {
                 )
                 .overlay(alignment: .bottom) { controls.padding(.bottom, Space.sm) }
             }
-            .aspectRatio(1, contentMode: .fit)
+            .frame(width: Self.side, height: Self.side)
             .background(palette.bgSubtle)
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(palette.line))
@@ -110,7 +112,7 @@ struct ThemeCanvasView: View {
                                             .contentShape(Circle())
                                     }
                                     .buttonStyle(.plain)
-                                    .help(Text(preset.name))
+                                    .tip(Text(preset.name))
                                     .accessibilityLabel(Text(preset.name))
                                 }
                             }
@@ -123,6 +125,9 @@ struct ThemeCanvasView: View {
                 }
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
                 .scrollPosition(id: $presetPage)
+                // A horizontal scroll view takes any height it is offered; held to its swatches, the
+                // column stays as tall as its parts.
+                .frame(height: Space.xl + Space.xxs)
 
                 HStack(spacing: Space.xs) {
                     ForEach(Self.presetPages.indices, id: \.self) { index in
@@ -138,7 +143,7 @@ struct ThemeCanvasView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help(Text(page.label))
+                        .tip(Text(page.label))
                         .accessibilityLabel(Text(page.label))
                         .accessibilityAddTraits(active ? .isSelected : [])
                     }
@@ -172,6 +177,7 @@ struct ThemeCanvasView: View {
                 )
             }
         }
+        .frame(width: Self.side)
     }
 
     private func sliderRow(label: LocalizedStringKey, value: Binding<Double>, disabled: Bool = false) -> some View {
@@ -180,7 +186,7 @@ struct ThemeCanvasView: View {
                 .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .frame(width: 40, alignment: .leading)
-            Slider(value: value, in: 0...1)
+            RiffetSlider(value: value, range: 0...1)
                 .labelsHidden()
                 .controlSize(.small)
                 .tint(palette.primary)
@@ -282,20 +288,20 @@ struct ThemeCanvasView: View {
                 onChange(CachedThemeSeed(points: Array(seed.points.dropLast()), softness: seed.softness, blend: seed.blend))
             } label: { Image(icon: "minus") }
             .disabled(count == 1)
-            .help(remove)
+            .tip(remove)
             .accessibilityLabel(remove)
             if count > 1 {
                 Button {
                     onChange(ThemeSeedMath.nextHarmony(seed))
                 } label: { Image(icon: "arrow.triangle.2.circlepath") }
-                .help(Text("换一种搭配"))
+                .tip(Text("换一种搭配"))
                 .accessibilityLabel(Text("换一种搭配"))
             }
             Button {
                 onChange(ThemeSeedMath.addPoint(seed))
             } label: { Image(icon: "plus") }
             .disabled(count == 3)
-            .help(add)
+            .tip(add)
             .accessibilityLabel(add)
         }
         .buttonStyle(IconButtonStyle(size: 24))
