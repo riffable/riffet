@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Android reads only the selected conversation’s cache on open and prepares recent messages first in long conversations.
 - Android pauses conversation prefetch and search indexing between steps while you interact or scroll, and reduces background work when the device heats up.
 - On Android, the home screen can open with a built-in theme before the custom theme library loads. A selected custom theme still opens from the offline cache.
 - Tap a static Mermaid diagram in an Android conversation to zoom in. The transcript displays it as an image to reduce pauses while scrolling. Tall and animated diagrams keep their live preview.

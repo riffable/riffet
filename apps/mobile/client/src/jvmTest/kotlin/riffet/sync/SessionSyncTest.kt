@@ -238,6 +238,42 @@ class SessionSyncTest {
     }
 
     @Test
+    fun switchingDuringCacheReadPublishesAndResumesOnlyTheNewLane(): Unit = runBlocking {
+        val dial = CompletableDeferred<FakeRequest>()
+        val server = serve { request ->
+            dial.complete(request)
+            sseOpen(hello("g2", mode = "delta", headSeq = 2))
+        }
+        val reading = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val backing = InMemoryLocalFiles()
+        val files = object : LocalFiles by backing {
+            override fun read(path: String): String? {
+                if (path.endsWith(".log") && reading.complete(Unit)) release.await()
+                return backing.read(path)
+            }
+        }
+        val cache = TimelineCache(files, server.api.baseUrl)
+        for (seq in 1L..2L) {
+            val item = RiffetJson.instance.decodeFromString(TimelineRow.serializer(), row("answer$seq", 1, seq))
+            cache.save(TimelineSnapshot("s$seq", generation = "g$seq", lastSeq = seq, hasBefore = false, rows = listOf(item)))
+        }
+        val store = store(server, cache)
+        try {
+            store.select(session)
+            withTimeout(5_000) { reading.await() }
+            store.select(session.copy(id = "s2"))
+        } finally {
+            release.countDown()
+        }
+        val request = withTimeout(5_000) { dial.await() }
+        assertEquals("/api/v3/sessions/s2/sync", request.path)
+        assertEquals("g2", request.query["generation"])
+        assertEquals("2", request.query["after"])
+        assertEquals(listOf("answer2"), store.timeline.value.map { it.key })
+    }
+
+    @Test
     fun aLegacyCursorAheadOfItsAnswerRefreshesTheWholeWindow(): Unit = runBlocking {
         val server = serve { request ->
             when {

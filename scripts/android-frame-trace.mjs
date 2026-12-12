@@ -91,6 +91,9 @@ select p.upid as process, round((s.ts-(select start_ts from trace_bounds))/1e6,2
          when 'riffet.open' then 'SESSION_OPEN.run'
          when 'riffet.sync.build' then 'SYNC_BUILD.run'
          when 'riffet.cache.load' then 'CACHE_LOAD.run'
+         when 'riffet.cache.meta' then 'CACHE_LOAD.meta'
+         when 'riffet.cache.read' then 'CACHE_LOAD.read'
+         when 'riffet.cache.replay' then 'CACHE_LOAD.replay'
          when 'riffet.cache.save' then 'CACHE_SAVE.run'
          when 'client.present' then 'PRESENT.run'
          when 'riffet.markdown.prepare' then 'MARKDOWN.run'
@@ -105,6 +108,7 @@ left join thread t using(utid)
 join process p on p.upid=coalesce(pt.upid,t.upid)
 where p.name='${app}' and (s.name glob 'riffet.tempo.*' or s.name in
   ('riffet.open','riffet.sync.build','riffet.cache.load','riffet.cache.save',
+   'riffet.cache.meta','riffet.cache.read','riffet.cache.replay',
    'client.present','riffet.markdown.prepare','riffet.timeline.layout'))
 order by s.ts;
 `);

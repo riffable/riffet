@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 import riffet.cache.FileTranscriptIndex
 import riffet.cache.InMemoryLocalFiles
 import riffet.cache.ListCache
+import riffet.cache.LocalFiles
 import riffet.cache.SyncWindow
 import riffet.cache.TimelineCache
 import riffet.cache.TimelineMeta
@@ -34,6 +35,33 @@ class TimelineCacheTest {
 
     private fun log(sessionId: String) = "servers/${safeName(url)}/v3/${safeName(sessionId)}.log"
     private fun meta(sessionId: String) = "servers/${safeName(url)}/v3/${safeName(sessionId)}.meta"
+
+    @Test
+    fun openingOneLaneReadsOnlyItsPairAndPreservesMixedRows(): Unit = runBlocking {
+        val messages = listOf(
+            decoded(userRow("q", 1, 1, "提问", "r1", "queued")),
+            decoded(row("a", 2, 2, "答复", extra = ""","phase":"final_answer"""", runId = "r1")),
+            decoded(row("new", 3, 3, kind = "future")),
+            decoded(row("bad", 4, 4, kind = "user")),
+        )
+        val writer = cache()
+        for (id in listOf("target", "other")) {
+            writer.save(TimelineSnapshot(id, generation = "g", lastSeq = 4, hasBefore = false, rows = messages))
+        }
+        val reads = mutableListOf<String>()
+        val isolated = object : LocalFiles by files {
+            override fun list(dir: String): List<String> = error("A point read must not scan the directory")
+            override fun read(path: String): String? {
+                reads += path
+                return files.read(path)
+            }
+        }
+        val stored = assertNotNull(TimelineCache(isolated, url, io = EmptyCoroutineContext).load("target"))
+        assertEquals(listOf(meta("target"), log("target")), reads)
+        assertEquals(messages, stored.rows)
+        assertEquals(4L, stored.meta.lastSeq)
+        assertEquals(messages.map { RiffetJson.instance.encodeToString(TimelineRow.serializer(), it).encodeToByteArray().size }, stored.sizes)
+    }
 
     @Test
     fun savesAppendWhatMovedAndReplayToTheWindow(): Unit = runBlocking {
@@ -183,8 +211,9 @@ class TimelineCacheTest {
         val one = (1L..3L).map { decoded(row("r$it", it, it, text = "y".repeat(200))) }
         val size = RiffetJson.instance.encodeToString(TimelineRow.serializer(), one[0]).length + 10
         // Room for two lanes of three rows each.
+        val writer = cache()
         val cache = cache(budget = 2L * 3 * size + 100)
-        for (id in listOf("s1", "s2")) cache.save(TimelineSnapshot(id, generation = "g1", lastSeq = 3, hasBefore = false, rows = one))
+        for (id in listOf("s1", "s2")) writer.save(TimelineSnapshot(id, generation = "g1", lastSeq = 3, hasBefore = false, rows = one))
         assertNotNull(cache.load("s1"))
         cache.save(TimelineSnapshot("s3", generation = "g1", lastSeq = 3, hasBefore = false, rows = one))
         assertNull(cache.meta("s2"))

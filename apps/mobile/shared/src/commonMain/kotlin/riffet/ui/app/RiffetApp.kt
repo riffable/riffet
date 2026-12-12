@@ -220,7 +220,7 @@ fun RiffetApp(
         val uninstall = RiffetImageAuth.install { api }
         onDispose { uninstall() }
     }
-    val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences)
+    val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences, installed?.tempo)
     val appearanceResources = riffet.ui.theme.rememberAppearanceResources(api)
     val origin = api?.baseUrl?.let(::serverOrigin)
     val serverPreferences = remember(preferences, origin) { serverPreferences(preferences, origin) }

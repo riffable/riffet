@@ -197,6 +197,9 @@ export const ANDROID_TEMPO = {
   recoveryMs: 250,
   constrainedRecoveryMs: 500,
   scrollQuietMs: 120,
+  /** Prepare whole documents from the tail until either limit is reached. */
+  markdownTailDocs: 24,
+  markdownTailChars: 2_400,
   /** Cold-path operations and recurring work have different units of completion. */
   runMs: {
     RESTORE: 300,

@@ -8,14 +8,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import riffet.ui.theme.LocalWarmupAllowed
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import riffet.contracts.ANDROID_TEMPO_MARKDOWN_TAIL_CHARS
+import riffet.contracts.ANDROID_TEMPO_MARKDOWN_TAIL_DOCS
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
 import riffet.ui.state.SessionStore
 import riffet.ui.state.traced
+import riffet.ui.theme.LocalWarmupAllowed
 import riffet.ui.theme.visualWorkActive
 
 /** The host supplies the installed store's scope, never a window or the process write scope. */
@@ -41,7 +43,8 @@ private fun TimelineRow.Single.document(): Document? = item.document(footer == T
 
 private fun TimelineItem.processDocument(turnActive: Boolean) = document(this is TimelineItem.Assistant || turnActive)
 
-/** Prepare the opening screen synchronously in the presenter, newest last for cache eviction. */
+/** Include the whole document that crosses the opening budget, even a very long live answer.
+ * Short replies can fill the screen up to the document cap. Cache the newest one last. */
 private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
     val tail = ArrayList<Document>()
     var chars = 0
@@ -49,14 +52,13 @@ private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
         if (document == null) return false
         tail += document
         chars += document.text.length
-        return tail.size >= TAIL_DOCS || chars >= TAIL_CHARS
+        return tail.size >= ANDROID_TEMPO_MARKDOWN_TAIL_DOCS || chars >= ANDROID_TEMPO_MARKDOWN_TAIL_CHARS
     }
-    for (row in grouping.rows.asReversed()) {
+    rows@ for (row in grouping.rows.asReversed()) {
         when (row) {
             is TimelineRow.Single -> if (add(row.document())) break
             is TimelineRow.Process -> if (!row.canAutoFold) {
-                for (item in row.items.asReversed()) if (add(item.processDocument(row.turnActive))) break
-                if (tail.size >= TAIL_DOCS || chars >= TAIL_CHARS) break
+                for (item in row.items.asReversed()) if (add(item.processDocument(row.turnActive))) break@rows
             }
             is TimelineRow.Trigger -> Unit
         }
@@ -86,24 +88,28 @@ internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<Ti
             val (range, forward) = viewport
             val current = entries()
             val count = range.last - range.first + 1
-            val ahead = if (forward) (range.last + 1)..(range.last + count) else (range.first - 1) downTo (range.first - count)
+            // Pinning to the tail scrolls forward, but only older messages remain to read.
+            // A working footer can sit one index past the final entry.
+            val ahead = if (range.last < current.lastIndex && (forward || range.first == 0)) {
+                (range.last + 1)..minOf(current.lastIndex, range.last + count)
+            } else {
+                (range.first - 1) downTo maxOf(0, range.first - count)
+            }
             withContext(Dispatchers.Default) { // compose-pitfalls: allow prefetch runs outside row composition
                 for (index in range + ahead) {
-                    // Visible rows have priority. A newer viewport still cancels this wait.
-                    if (index !in range && !allowed()) snapshotFlow(allowed).first { it }
                     val document = when (val entry = current.getOrNull(index)) {
                         is TimelineEntry.Row -> (entry.row as? TimelineRow.Single)?.document()
                         is TimelineEntry.ProcessChild -> entry.item.processDocument(entry.row.turnActive)
                         else -> null
                     } ?: continue
                     // The presenter owns live prefixes. An old viewport must not replace a newer one.
-                    if (!document.streaming) document.prepare { isActive }
+                    if (document.streaming) continue
+                    // Visible rows have priority. A newer viewport still cancels this wait.
+                    if (index !in range && !allowed()) snapshotFlow(allowed).first { it }
+                    document.prepare { isActive }
                     yield()
                 }
             }
         }
     }
 }
-
-private const val TAIL_DOCS = 24
-private const val TAIL_CHARS = 12_000
