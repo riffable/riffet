@@ -233,15 +233,15 @@ struct ComposerTextView: NSViewRepresentable {
     }
 }
 
-/// Weak references to the composer card (and its open slash/mention menu) so clicks outside them
-/// in the same window dismiss keyboard focus from `SubmitTextView`.
+/// The composer card (and its open slash/mention menu) as AppKit views, so clicks outside them in
+/// the same window dismiss keyboard focus from `SubmitTextView`.
 final class ComposerFocusBoundary {
-    weak var card: NSView?
-    weak var menu: NSView?
+    let card = ViewSlot()
+    let menu = ViewSlot()
 
     @MainActor
     func contains(windowPoint: NSPoint, in window: NSWindow) -> Bool {
-        for view in [card, menu].compactMap({ $0 }) where view.window === window {
+        for view in [card.view, menu.view].compactMap({ $0 }) where view.window === window {
             let local = view.convert(windowPoint, from: nil)
             if view.bounds.contains(local) { return true }
         }
@@ -250,16 +250,15 @@ final class ComposerFocusBoundary {
 }
 
 struct ComposerBoundaryProbe: NSViewRepresentable {
-    let assign: (NSView?) -> Void
+    let slot: ViewSlot
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        assign(view)
+        let view = AnchorOnlyView()
+        slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { assign(view) }
-    static func dismantleNSView(_ view: NSView, coordinator: ()) {}
+    func updateNSView(_ view: NSView, context: Context) { slot.attach(view) }
 }
 
 final class SubmitTextView: NSTextView {
@@ -284,7 +283,7 @@ final class SubmitTextView: NSTextView {
         outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let window = self.window, event.window === window, window.firstResponder === self else { return event }
             let inside: Bool
-            if let boundary = self.focusBoundary, boundary.card != nil {
+            if let boundary = self.focusBoundary, boundary.card.view != nil {
                 inside = boundary.contains(windowPoint: event.locationInWindow, in: window)
             } else {
                 let container = self.enclosingScrollView ?? self

@@ -678,6 +678,8 @@ open -a apps/macos/build/Release/Riffet.app "riffet://perf/bench?session=<会话
 - `scripts/perf-lint.sh`：上面能用文本匹配的规则（P1–P10），`build.sh test` 每次都会跑。确实需要例外的行加
   `perf-lint: allow <原因>`。
 - 同一脚本的 C1：`.glassEffect(`、`.sharedBackgroundVisibility(` 只在 `Theme/Controls.swift` 的回退 helper 里出现。
+- 同一脚本的 B1：表示 SwiftUI 控件背后 AppKit 视图的对象（菜单锚点、预览起点、可见性探针）用 `ViewSlot` 登记，不写
+  `x.view = view`。
 - `scripts/perf-bench.sh <会话 id> [--sidebar] [--settings]`（或 `build.sh perf <会话 id>`）：在运行中的 dev 包上跑基准，超出预算时
   自动重跑一次，仍超出就失败（机器上的其他负载会让个别帧迟到）。改动转录、工具栏、侧栏、`Workbench` 观察或页面切换之后都要跑一次，用一个有几十轮对话、工具调用和图片的会话。
 

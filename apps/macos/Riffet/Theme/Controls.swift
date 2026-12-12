@@ -116,7 +116,8 @@ extension NSMenu {
 
 /// Where a `ChoiceMenu` opens its menu.
 final class MenuAnchor {
-    weak var view: NSView?
+    let slot = ViewSlot()
+    @MainActor var view: NSView? { slot.view }
 
     @MainActor
     func popUp(_ options: [ChoiceOption]) {
@@ -145,12 +146,18 @@ struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        anchor.view = view
+        let view = AnchorOnlyView()
+        anchor.slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+    func updateNSView(_ view: NSView, context: Context) { anchor.slot.attach(view) }
+}
+
+/// A view that only marks a place and never takes a click: behind a chip's rounded corners it would
+/// otherwise swallow the press.
+final class AnchorOnlyView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A quiet control: neutral text, a background only on hover or press. The composer's model, mode

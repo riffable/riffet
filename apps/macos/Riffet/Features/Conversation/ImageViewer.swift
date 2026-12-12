@@ -117,7 +117,8 @@ final class ImageViewer {
     @MainActor
     @Observable
     final class Anchor {
-        @ObservationIgnored weak var view: NSView?
+        let slot = ViewSlot()
+        var view: NSView? { slot.view }
         weak var window: NSWindow?
 
         func origin(cropped: Bool = false, visibility: ((Bool) -> Void)? = nil) -> Origin? {
@@ -135,21 +136,22 @@ struct ImageViewerAnchorView: NSViewRepresentable {
     func makeNSView(context: Context) -> View {
         let view = View()
         view.anchor = anchor
-        anchor.view = view
+        anchor.slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: View, context: Context) { anchor.view = view }
+    func updateNSView(_ view: View, context: Context) { anchor.slot.attach(view) }
 
     final class View: NSView {
         weak var anchor: ImageViewer.Anchor?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            let window = window
-            DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, self.anchor?.view === self else { return }
-                self.anchor?.window = window
+            // The window of whichever copy the anchor answers with, once SwiftUI has settled the copies.
+            DispatchQueue.main.async { [weak anchor] in
+                guard let anchor else { return }
+                let window = anchor.view?.window
+                if anchor.window !== window { anchor.window = window }
             }
         }
     }

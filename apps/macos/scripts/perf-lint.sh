@@ -1,5 +1,6 @@
 #!/bin/bash
 # Checks the macOS sources for patterns that made the app slow before (docs/MACOS.md, "性能规范"),
+# for an AppKit bridge that left controls unresponsive (B1),
 # and for macOS 26-only calls made outside the helpers that fall back on macOS 15 (C1).
 # A line that must break a rule says why with `perf-lint: allow <reason>` on the same line.
 #
@@ -44,6 +45,15 @@ rule P10 "整个对话页随会话重建（.id(session.id)）只留给转录本�
   'ConversationView\(.*\)\s*\.id\(|^\s*\.id\(session\.id\)' Features/Workbench/WorkbenchView.swift
 rule C1 "macOS 26 才有的玻璃只经 riffetGlass(in:) / hideSharedToolbarBackground()（Theme/Controls.swift），macOS 15 上统一回退" \
   '\bglassEffect\(|\bsharedBackgroundVisibility\('
+
+# B1: a representable hands its NSView to a shared object through one weak reference. SwiftUI can keep
+# two copies of the view and remove the one that wrote last; the reference goes nil and the control
+# stops responding. A coordinator's own `self.view` belongs to one copy and is fine.
+hits="$(rg -n --no-heading -e '\b\w+\.view = view\b' -g '*.swift' . 2>/dev/null | rg -v 'self\.view = view|perf-lint: allow' || true)"
+if [[ -n "$hits" ]]; then
+  printf '\n[%s] %s\n%s\n' B1 "表示 AppKit 视图位置的对象用 ViewSlot 登记（attach），不用一个弱引用：SwiftUI 会同时留两份视图，删掉最后写入的那份后引用落空，控件点了没反应" "$hits"
+  failed=1
+fi
 
 if (( failed )); then
   printf '\nperf-lint: 有违反性能规范或系统兼容的写法（docs/MACOS.md「性能规范」）。确需保留的行加注释 `perf-lint: allow <原因>`。\n' >&2

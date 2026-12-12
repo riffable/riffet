@@ -234,7 +234,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         .frame(maxHeight: isFullscreen ? .infinity : nil)
         // The user bubble's radius: what is typed and what was sent share one shape.
         .background(
-            ComposerBoundaryProbe { focusBoundary.card = $0 }
+            ComposerBoundaryProbe(slot: focusBoundary.card)
                 .allowsHitTesting(false)
         )
         .background(
@@ -263,10 +263,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     choose: choose, hover: { highlight = $0 }
                 )
                 .background(
-                    ComposerBoundaryProbe { focusBoundary.menu = $0 }
+                    ComposerBoundaryProbe(slot: focusBoundary.menu)
                         .allowsHitTesting(false)
                 )
-                .onDisappear { focusBoundary.menu = nil }
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }

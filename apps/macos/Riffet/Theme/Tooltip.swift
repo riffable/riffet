@@ -45,13 +45,19 @@ private final class ViewTip: NSResponder {
     private var content: TipContent?
     private var id = UUID()
 
+    private init(view: NSView) {
+        self.view = view
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
     static func set(_ text: String?, on view: NSView) {
         let tip: ViewTip
         if let existing = objc_getAssociatedObject(view, &key) as? ViewTip {
             tip = existing
         } else {
-            tip = ViewTip()
-            tip.view = view
+            tip = ViewTip(view: view)
             view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: tip))
             objc_setAssociatedObject(view, &key, tip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }

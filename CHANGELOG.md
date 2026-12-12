@@ -245,6 +245,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On the Mac, menu buttons such as the Agent picker on the new-session page respond again after you come back from a conversation, and a click on a button's rounded corner is no longer swallowed.
 - Android pairing now reads the QR code of a server that lists several addresses (such as a dev machine with several network interfaces) instead of staying on the scan screen.
 - Feishu reply cards no longer repeat the context window after the model name (such as `· 1M`) when the footer already shows context use like `36.7k/1M`.
 - On iPhone, a conversation whose turn has run many tool calls no longer stutters each time the Agent updates it.

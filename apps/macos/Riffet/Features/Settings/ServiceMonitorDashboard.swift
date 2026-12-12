@@ -360,10 +360,10 @@ struct ServiceReclaimSection: View {
 /// Whether the pane is on screen, read before each poll: the settings window can keep this view,
 /// hidden or in a closed window, after the reader has moved on.
 private final class PaneVisibility {
-    weak var view: NSView?
+    let slot = ViewSlot()
 
     @MainActor var onScreen: Bool {
-        guard let view, let window = view.window else { return false }
+        guard let view = slot.view, let window = view.window else { return false }
         return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) && !view.isHiddenOrHasHiddenAncestor
     }
 }
@@ -373,11 +373,11 @@ private struct PaneVisibilityProbe: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        visibility.view = view
+        visibility.slot.attach(view)
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { visibility.view = view }
+    func updateNSView(_ view: NSView, context: Context) { visibility.slot.attach(view) }
 }
 
 /// One process in the tree. Compared by what it shows: the raw numbers move on every poll, the
