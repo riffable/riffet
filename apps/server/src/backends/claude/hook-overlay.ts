@@ -8,7 +8,7 @@ import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { shellQuote, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
-import { selectedFast, gatewayContextEnv } from './models.js';
+import { selectedFast } from './models.js';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const hookScriptPath = resolve(moduleDir, 'hook-cli.mjs');
@@ -88,7 +88,7 @@ export class ClaudeHookOverlay {
     this.unregisterHooks = this.deps.bridge.register(this.deps.nativeSessionId, this.deps.onHook, [this.deps.session().id, ...ids]);
   }
 
-  async ensureHookServer(model: string | undefined): Promise<void> {
+  async ensureHookServer(model: string | undefined, maxTokens?: number): Promise<void> {
     const draft = this.deps.draft;
     if (draft) {
       const bridge = await this.deps.bridge.start();
@@ -123,7 +123,7 @@ export class ClaudeHookOverlay {
     const helper = apiKeyHelper(this.deps.profile());
     const provider = {
       ...providerEnv(this.deps.profile()),
-      ...await gatewayContextEnv(this.deps.profile(), model),
+      ...(maxTokens !== undefined ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(maxTokens) } : {}),
       // Anthropic documents this for bearer-only gateways, whose account availability probe cannot
       // authenticate. Native model/managed-policy gates and the upstream request still decide Fast.
       ...(gateway && fastMode === true ? { CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK: '1' } : {}),

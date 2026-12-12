@@ -38,6 +38,7 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 - 被后一条 prompt 顶掉、又没有具名结束的主回合按 T8 记为 `interrupted`。`lane-read.ts#open` 写结束行，`runtime.ts#onTurnEnded` 跳过 `superseded`。结束行让时间线收起进行中状态并满足 G3。当前核心仍把 `interrupted` 结算为 `provider_cancelled`。子车道没有 Run，沿用 `completed`。
 
 ## 外部行为
+- 默认上下文窗口由 `models.ts#launchContext` 在每次启动时解析一次。提供商配置优先于网关目录。预热与普通启动用同一结果决定模型后缀和覆盖文件里的窗口，目录读取失败时沿用 CLI 默认值。
 - `/plan` 在交互终端可用，2.1.292 的 `initialize` 命令列表会漏掉它，列入静态命令。原生 `/goal` 由 CLI 自己解析，客户端不改写子命令。动态发现的同名 Skill 优先。
 - Journal 摄取独立于时间线订阅。有打开的回合、待答交互或未结算的 Run 时每 300 ms 检查一次，尚未释放队列的 `uncertain` 投递也保持这个节奏。空闲满 30 秒后每 5 秒检查一次，当前转写变更、hook 或提交发送栅栏会立即唤醒。主尾读取会重新核对新字节对应的 Run。迟到的结束行仍由 `DispatchFeed` 在等待窗口内主动读主尾。
 - `transcript-repairs.ts#planLifecycleRepair` 在主写队列外扫描旧主车道游标，核对文件、代次和游标后提交修复。`input-receipts.ts#scanInputs` 保留完整行的位置和队列状态，追加时从该位置继续。
@@ -69,7 +70,6 @@ Claude Code 的驱动：在终端里运行真实 TUI，Journal 持有转写和�
 - CLI 发生拒绝回落写下 `system/model_refusal_fallback`（含 `originalModel`、`fallbackModel`、`scope`、`trigger` 与原因说明）或状态栏与请求模型偏离时，`row-mapper.ts` 发出 `model_fallback` 活动并在后续降级 `assistant` 回答上保留实际 `model`，`runtime.ts` 在保留 `session.model` 不变的前提下按当前配置、status line 与已发射运行对账出 `NativeStatus.modelFallback`，在模型恢复或用户切到其他模型时自动清除。
 
 ## 排障
-
 - 粘贴后迟迟不提交时，查 `[claude-surface]` 的 `op: enter` 和本机漂移样本。Claude 2.1.332 在输入区右侧留两列，宽字符还可能在折行前留一列。草稿按单元格核对。上边线显示 `↑ N more` 或整个上边线滚出可视区时，滚动粘贴（含多行未折叠草稿）要有末行光标并从末尾反向逐行匹配可见尾部。约 5 秒仍无法提交时，Run 进入未确认。Claude 会把可见草稿里的 Tab 展开成四个空格并裁掉尾部换行，读屏核对使用这个形态；发送 `!` 本地 bash 命令时会切入 bash 模式并只吃掉单个前导 `!`（保留其后空格），粘贴前仍拦截用户手动切出的 `!`，粘贴后由 `composer.ts#claudeExpectedDraft` 统一规范化。
 - 新会话菜单里找不到 Claude Code：`launch.ts#claudeAvailability` 会在启动探测收到 `ENOENT` 后核对可执行文件是否存在。安装后探测会重新读取可执行文件。
 - 回合一直忙或切换模型被拒时，查看最新 `[claude-surface]` 和当前 pane。已验证版本上，`screen-watch.ts#convergeMainTurn` 看到同一绑定持续 10 秒且至少 3 帧明确空闲、期间主转写和 Hook 无活动时，经 `stops.ts#endJournalTurn` 写 `interrupted`，日志记 `op: converge`。停止一个已空闲且有输出的回合也走这个窗口。

@@ -122,7 +122,6 @@
 | `disableBundledSkills: true`，`skillOverrides` 关掉 `plugin-authoring` | 不提供 CLI 自带的 skill（代码审查、插件编写等）。前一项去掉内置 skill；`plugin-authoring` 来自 CLI 的内置插件，不在前一项的范围内，按名字关掉（2.1.322 上核对过）。目录里的 skill 不受影响 |
 | `--plugin-dir <数据目录>/assistant-runtime/riffet` | 加载 Riffet 自带的 skill（§8）。只对这次启动生效，不写进任何设置文件 |
 | `autoMemoryDirectory` | 记忆写到助理目录的 `memory/` |
-| `--autocompact 200000` | 上下文到 20 万 token 时压缩，而不是模型窗口的上限。模型声明的窗口不大于这个值时不加 |
 | `cleanupPeriodDays: 3650` | 助理的启动不读用户设置，不设这一项就会按 CLI 默认的 30 天清理整个配置目录的会话记录，无视用户自己设的期限。同一配置目录下其他会话的 CLI 仍按各自的设置清理（按文件修改时间），所以服务端每晚把主对话当前和以前各段的记录文件的修改时间更新为当时（`app.ts` 的 `keepAlive`，§7.4） |
 
 隔离不改变配置目录（`CLAUDE_CONFIG_DIR`），所以登录凭据沿用所选 Provider 的，不需要为助理另外登录。用户设置文件（配置目录下的 `settings.json`）里与连接模型有关的几项由服务端读出，写进这次启动的设置里（`claude/launch.ts` 的 `readOwnerConnection`）：`env`、`apiKeyHelper`、`model`、`awsAuthRefresh`、`awsCredentialExport`、`forceLoginMethod`。不少用户把接口地址和令牌放在 `env` 里，不带过来 CLI 就无法连接。该文件的其他内容（hook、插件、权限）不带。优先级：Provider 自己配置的地址或密钥最高，其次是助理目录自己的设置文件，最后才是用户设置文件。扩展管理页列出助理加载的 skill 和 MCP 时，探测进程带同样的隔离参数（`claude/index.ts` 的 `loadedExtensions`）。
@@ -143,7 +142,6 @@
 | `mcp_servers.<名称>.enabled = false` | 用户 `config.toml` 里的每个 MCP 服务器都关掉，只留 Riffet 的 |
 | `mcp_servers.<名称>` | 目录的 `.mcp.json` 和能力包的 `.mcp.json` 里的服务器，转成 Codex 的写法，只在这个 thread 里声明。`${VAR}`、`${VAR:-默认值}` 和插件的 `${CLAUDE_PLUGIN_ROOT}` 由服务端展开，Codex 不展开它们 |
 | `default_permissions`，`permissions.riffet_assistant` | 在 workspace-write 预设上，把 §2 的用户文件和 `packs/` 设为只读。文件工具和 shell 都写不进去；确认模式下 Codex 为此发起的批准请求由服务端直接拒绝，不交给用户 |
-| `model_auto_compact_token_limit = 200000` | 同 `--autocompact`：上下文到 20 万 token 时压缩 |
 | 权限 `dontAsk` | `approvalPolicy: never` 加 workspace-write 沙箱：需要更多权限的操作直接失败，不停下来问。与 Claude Code 的同名权限同义，后台运行用它（§6） |
 
 斜杠菜单、扩展管理页和发送时的 `/skill` 也只认上面这些 skill。扩展管理页的项目一栏按 Claude Code 的布局列 `.claude/skills/` 和 `.mcp.json`，不列这个 thread 关掉的 `.agents/skills/`、`.codex/`；能力包在设置里管理，它们的 skill 和 MCP 列在已加载的一栏。
@@ -168,7 +166,6 @@
 | `/new` 新话题与 `previousNativeSessionIds` | 归档当前 `nativeSessionId`、停止旧终端并开启新会话，时间线与分享按段拼接历史 |
 
 - 现状：用户本机的全局/内置 skill（`~/.cursor/skills*`、`~/.claude/skills` 等）由 cursor-agent 直接从主目录扫描，CLI 没有关掉它们的开关；规则文件说明它们面向编程会话、不必遵守。
-- 现状：cursor-agent 没有自动压缩的 token 阈值参数（对应 `--autocompact 200000`），沿用 CLI 默认压缩行为。
 - 现状：账号未开放 `--system-prompt` 时，底层仍保留 Cursor 内置编码系统提示，由 `alwaysApply` 规则与 `sessionStart` 覆盖行为。
 
 ## 5. 长对话
@@ -179,9 +176,7 @@
 
 ### 5.2 压缩
 
-压缩由 CLI 在 20 万 token 时自行触发。压缩摘要的要求写在 `AGENTS.md` 的 `Compact Instructions` 一节：保留未完成的请求、带日期的承诺、用户的决定及理由、提到的人名、建过的任务编号；丢掉工具输出和已存入记忆的内容。压缩后 CLI 从磁盘重新加载 `AGENTS.md`、`USER.md` 和记忆索引。
-
-阈值低于模型窗口的原因是成本：提示缓存过期后，每次唤醒都按未缓存价格重读整段上下文。
+压缩跟随所选模型与 CLI 自身的上下文窗口和自动压缩策略，不再强制压低到 20 万 token；需要控制长期对话长度与缓存过期成本时，通过 `/new` 换话题（§5.5）。压缩摘要的要求写在 `AGENTS.md` 的 `Compact Instructions` 一节：保留未完成的请求、带日期的承诺、用户的决定及理由、提到的人名、建过的任务编号；丢掉工具输出和已存入记忆的内容。压缩后 CLI 从磁盘重新加载 `AGENTS.md`、`USER.md` 和记忆索引。
 
 ### 5.3 换段
 

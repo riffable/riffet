@@ -16,7 +16,7 @@ import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js'
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { CLAUDE_CLI_VERSIONS, apiKeyHelper, claudeAvailability, executableOf, permissionArgs, profileEnv, string } from './launch.js';
-import { declaredLongContext, modelArgs, validateModelSelection } from './models.js';
+import { launchContext, modelArgs, validateModelSelection } from './models.js';
 import { parseClaudeScreenDialog } from './screen-dialog.js';
 
 export interface ClaudeWarm {
@@ -95,13 +95,14 @@ export async function startClaudeWarm(options: {
   });
   const held = bridge.hold(nativeSessionId);
   try {
-    await overlay.ensureHookServer(model);
+    const context = await launchContext(profile, model);
+    await overlay.ensureHookServer(model, context.maxTokens);
     start.alias(claudeWarmKey(project, profile, { ...options, model, tools: mcp?.signature ?? '' }));
     const args = [
       '--session-id', nativeSessionId,
       ...(overlay.mcpConfigFile ? ['--mcp-config', overlay.mcpConfigFile] : []),
       '--settings', overlay.overlayFile!,
-      ...modelArgs(model, await declaredLongContext(profile, model)),
+      ...modelArgs(model, context.long),
       ...permissionArgs(options.approval ?? string(profile.config.approval)),
     ];
     const env = { ...profileEnv(profile), ...(bridge.descriptorPath ? {} : { RIFFET_CLAUDE_HOOK_URL: overlay.hookUrl!, RIFFET_CLAUDE_HOOK_TOKEN: overlay.hookToken! }) };

@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Claude Code uses the context window declared by your provider or gateway. Assistant and team conversations in Claude Code and Codex now follow the CLI’s automatic compaction settings instead of a fixed 200,000-token threshold.
 - On narrow screens, the session info shortcut and the /status command now open the same sheet as tapping the session title.
 - Background tasks keep their project locks when a restart temporarily prevents process verification. On Linux, tasks can keep that lock until all descendants exit. The process monitor checks the selected instance before stopping it. Interactive remote shells use the bundled terminal host without Python.
 - Android pauses transcript rendering in the background. Returning during a reconnect keeps your reading position and shows the latest reply.

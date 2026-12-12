@@ -19,7 +19,7 @@ import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
 import { ReadyGate } from './ready-gate.js';
 import { admit, type Admission, type AdmissionRejection } from './admission.js';
-import { normalizeClaudeModel, declaredLongContext, selectedModel, modelArgs, validateModelSelection, gatewayContextEnv } from './models.js';
+import { normalizeClaudeModel, launchContext, selectedModel, modelArgs, validateModelSelection } from './models.js';
 
 /**
  * How long a picked model, effort, Fast or permission setting stands before an idle CLI is relaunched
@@ -314,7 +314,8 @@ export class ClaudeTerminalBinding {
     if (!availability.available) throw new AppError('CLAUDE_UNAVAILABLE', availability.reason ?? 'Claude Code is unavailable', 503);
     const adopted = this.stagedConfig ? undefined : await this.adoptExistingTerminal();
     if (adopted) return adopted;
-    await this.deps.overlay.ensureHookServer(model);
+    const context = await launchContext(this.profile, model);
+    await this.deps.overlay.ensureHookServer(model, context.maxTokens);
     const configDir = configDirOf(this.profile);
     // The workspace-trust dialog appears before any session exists, so no hook can answer it. Claude
     // Code persists the answer per project; recording it here is what keeps the launch in the web
@@ -340,8 +341,8 @@ export class ClaudeTerminalBinding {
       // (a standing conversation loads its own directory's instead).
       ...(mcpConfigs.length ? ['--mcp-config', ...mcpConfigs] : []),
       '--settings', this.deps.overlay.overlayFile!,
-      ...(standing ? await this.standingArgs(standing, model) : []),
-      ...modelArgs(model, await declaredLongContext(this.profile, model)),
+      ...(standing ? await this.standingArgs(standing, context.maxTokens) : []),
+      ...modelArgs(model, context.long),
       ...permissionArgs(current.approval ?? string(this.profile.config.approval)),
     ];
     const launchNotice = this.launchNotice;
@@ -435,7 +436,7 @@ export class ClaudeTerminalBinding {
    * access to the member directory and `--append-system-prompt-file` injects the member's `AGENTS.md` and
    * shared `USER.md` alongside the repo's own `CLAUDE.md`.
    */
-  private async standingArgs(standing: StandingLaunch, model: string | undefined): Promise<string[]> {
+  private async standingArgs(standing: StandingLaunch, maxTokens?: number): Promise<string[]> {
     const args = ['--system-prompt-file', standing.systemPromptFile, ...STANDING_ISOLATION, ...standing.pluginDirs.flatMap(dir => ['--plugin-dir', dir])];
     const realPath = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
     const memberDir = dirname(standing.memoryDir);
@@ -465,10 +466,11 @@ export class ClaudeTerminalBinding {
         args.push('--append-system-prompt-file', appendFile);
       }
     }
-    // A gateway model with a declared window no larger than the threshold already summarizes before it.
-    const declared = Number((await gatewayContextEnv(this.profile, model)).CLAUDE_CODE_MAX_CONTEXT_TOKENS);
-    const probe = await runHelp(executableOf(this.profile)).catch(() => undefined);
-    if (probe?.help.includes('--autocompact') && !(declared <= standing.compactAtTokens)) args.push('--autocompact', String(standing.compactAtTokens));
+    if (standing.compactAtTokens && standing.compactAtTokens > 0 && (maxTokens === undefined || maxTokens > standing.compactAtTokens)) {
+      // A gateway model with a declared window no larger than the threshold already summarizes before it.
+      const probe = await runHelp(executableOf(this.profile)).catch(() => undefined);
+      if (probe?.help.includes('--autocompact')) args.push('--autocompact', String(standing.compactAtTokens));
+    }
     return args;
   }
 
