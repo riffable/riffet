@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
+import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewOutcomeReceiver
 import androidx.webkit.WebViewStartUpConfig
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import riffet.ui.design.RiffetMaterialPlatformView
 import java.io.ByteArrayInputStream
+import riffet.ui.composer.newClientId
 
 internal actual val htmlPreviewSupported: Boolean = true
 
@@ -87,11 +89,27 @@ internal fun SettledPreview(placeholder: Modifier, unavailable: @Composable () -
 
 private val previewHosts = setOf("cdnjs.cloudflare.com", "cdn.jsdelivr.net", "esm.sh", "fonts.bunny.net", "fonts.googleapis.com", "fonts.gstatic.com", "unpkg.com")
 
+/**
+ * Pass a short, view-local URL to Chromium. The WebView request thread encodes the large
+ * renderer document. Only this exact main-frame navigation can read it. The untrusted body
+ * remains inside the existing sandboxed srcdoc, with its own opaque origin and CSP.
+ */
+private class GeneratedPreview(private val document: String) {
+    val url = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/preview/${newClientId()}.html"
+
+    fun response(): WebResourceResponse = WebResourceResponse(
+        "text/html", "utf-8", 200, "OK",
+        mapOf("Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer"),
+        ByteArrayInputStream(document.encodeToByteArray()),
+    )
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, modifier: Modifier, onError: (String) -> Unit, generated: Boolean) {
     val reportError by rememberUpdatedState(onError)
-    val generatedPage by rememberUpdatedState(generated)
+    val page = remember(generated, document) { if (generated) GeneratedPreview(document) else null }
+    val currentPage by rememberUpdatedState(page)
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -113,7 +131,11 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val url = request.url
                         if (url.scheme in setOf("about", "data", "blob")) return null
-                        if (!generatedPage && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
+                        val local = currentPage
+                        if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
+                            return local.response()
+                        }
+                        if (local == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
                         return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                     }
 
@@ -124,10 +146,12 @@ internal actual fun PlatformHtmlPreview(document: String, interactive: Boolean, 
             }
         },
         update = { view ->
-            if (view.tag != document) {
-                view.tag = document
+            val key = page?.url ?: document
+            if (view.tag != key) {
+                view.tag = key
                 view.settings.javaScriptEnabled = interactive
-                view.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
+                if (page != null) view.loadUrl(page.url)
+                else view.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)
             }
         },
         onRelease = { view ->
