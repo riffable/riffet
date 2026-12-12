@@ -219,4 +219,24 @@ class ToolRowPresentationTest {
         assertEquals("merge", truncatedJob.primary)
         assertEquals("main", truncatedJob.secondary)
     }
+
+    @Test
+    fun stripRootRespectsPathTokenBoundaries() {
+        val memberRoot = "/home/alice/.local/share/riffet/team/d7581bcf-034b-45f2-bcbf-e0da28f6abf3"
+        assertEquals("files/bench/cases.json", stripRoot("$memberRoot/files/bench/cases.json", memberRoot))
+        assertEquals(".", stripRoot(memberRoot, memberRoot))
+        assertEquals(".", stripRoot("$memberRoot/", memberRoot))
+        assertEquals("cd . && ls", stripRoot("cd $memberRoot/ && ls", memberRoot))
+        assertEquals("rg foo 'src/[id]/page.tsx'", stripRoot("rg foo '$memberRoot/src/[id]/page.tsx'", memberRoot))
+        assertEquals("--cwd=.", stripRoot("--cwd=$memberRoot", memberRoot))
+
+        val canonicalPath = "/data00$memberRoot/files/bench/cases.json"
+        assertEquals(canonicalPath, stripRoot(canonicalPath, memberRoot))
+        assertEquals("$memberRoot-other/files/cases.json", stripRoot("$memberRoot-other/files/cases.json", memberRoot))
+        assertEquals("file://$memberRoot/files/cases.json", stripRoot("file://$memberRoot/files/cases.json", memberRoot))
+
+        assertEquals("a.ts", stripRoot("/private/var/folders/x/a.ts", "/var/folders/x"))
+        assertEquals("a.ts", stripRoot("/var/folders/x/a.ts", "/private/var/folders/x"))
+        assertEquals("/a/b", stripRoot("/a/b", "/"))
+    }
 }
