@@ -1,39 +1,183 @@
+use crate::ffi::{
+    GHOSTTY_FORMATTER_FORMAT_PLAIN, GHOSTTY_FORMATTER_FORMAT_VT,
+    GHOSTTY_TERMINAL_SCREEN_ALTERNATE, GHOSTTY_TERMINAL_SCREEN_PRIMARY,
+};
 use crate::keys;
+use crate::mouse;
 use crate::proc_info;
 use crate::protocol::{
     Frame, FrameDecoder, FRAME_HEADER_LEN, KIND_INPUT_BYTES, KIND_REQ_JSON, MAX_FRAME_PAYLOAD,
 };
-use crate::pty::{zeroize_string_map, PtyChild, PtySpawnSpec};
+use crate::pty::{zeroize_bytes, zeroize_string_map, PtyChild, PtySpawnSpec};
 use crate::seed;
+use crate::snapshot;
 use crate::surface;
 use crate::vt::{
-    parse_color_value, AppearanceConfig, VtEngine, DEFAULT_SCROLLBACK_MAX_BYTES,
-    DEFAULT_SCROLLBACK_MAX_LINES,
+    parse_color_value, AppearanceConfig, CapabilityProfile, VtEngine,
+    DEFAULT_SCROLLBACK_MAX_BYTES, DEFAULT_SCROLLBACK_MAX_LINES,
 };
 use crate::{MUX_VERSION, PROTOCOL_VERSION, VT_VERSION};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const OUTPUT_TAIL_CAP: usize = 512 * 1024;
 const MAX_PTY_READ_PER_TICK: usize = 64 * 1024;
 const MAX_PTY_DRAIN_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PTY_DRAIN_MS: u64 = 100;
-const MAX_CLIENT_WRITE_BUF: usize = 8 * 1024 * 1024;
+const MAX_CLIENT_CONTROL_BUF: usize = 16 * 1024 * 1024;
+const MAX_CLIENT_OUTPUT_BUF: usize = 4 * 1024 * 1024;
 const MAX_CLIENT_READ_PER_TICK: usize = 256 * 1024;
 const MAX_CLIENT_DECODER_BUF: usize = MAX_FRAME_PAYLOAD + FRAME_HEADER_LEN;
 const MAX_CLIENTS: usize = 64;
 const MAX_PTY_WRITE_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_KILL_GRACE_MS: u64 = 10_000;
+const KILL_SIGKILL_DRAIN_MS: u64 = 100;
+const KILL_MASTER_CLOSED_REAP_MS: u64 = 1500;
+const PROBE_INITIAL_INTERVAL_MS: u64 = 300;
+const PROBE_MAX_INTERVAL_MS: u64 = 5_000;
+const PROBE_IDLE_STOP_MS: u64 = 5_000;
+const PACED_FLUSH_THRESHOLD_BYTES: usize = 64 * 1024;
+const DEFAULT_PACE_MS: u64 = 16;
+const MIN_PACE_MS: u64 = 4;
+const MAX_PACE_MS: u64 = 250;
+const MIN_PACE_MAX_HOLD_MS: u64 = 100;
+const MAX_PACE_MAX_HOLD_MS: u64 = 500;
+const EXIT_FLUSH_DEADLINE_MS: u64 = 500;
+const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_OVERSCAN_ROWS: u64 = 64;
+const DEFAULT_WATCH_QUIET_MS: u64 = 50;
+const MIN_WATCH_QUIET_MS: u64 = 10;
+const MAX_WATCH_QUIET_MS: u64 = 5_000;
+const DEFAULT_WATCH_MAX_INTERVAL_MS: u64 = 250;
+const MIN_WATCH_MAX_INTERVAL_MS: u64 = 16;
+const MAX_WATCH_MAX_INTERVAL_MS: u64 = 5_000;
+const MAX_SCROLLBACK_RANGE_ROWS: u64 = 5_000;
+const DEFAULT_SEARCH_MAX_MATCHES: u64 = 500;
+const MAX_SEARCH_MATCHES: u64 = 5_000;
+const DEFAULT_COMMAND_BLOCKS_LIMIT: u64 = 64;
+const MAX_COMMAND_BLOCKS_LIMIT: u64 = 256;
+const DEFAULT_RECORDING_MAX_BYTES: usize = 64 * 1024 * 1024;
+const MIN_RECORDING_MAX_BYTES: usize = 1024;
+const MAX_RECORDING_MAX_BYTES: usize = 512 * 1024 * 1024;
 
 static SIGNAL_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
+static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn write_file_atomic_0600(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            fs::create_dir_all(p)?;
+            p
+        }
+        _ => Path::new("."),
+    };
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("snapshot");
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{}.tmp.{}.{}", file_name, std::process::id(), seq));
+
+    let write_res = (|| -> io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp_path)?;
+        f.write_all(data)?;
+        f.flush()?;
+        f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+struct AsciicastRecorder {
+    path: PathBuf,
+    file: File,
+    started_at: Instant,
+    bytes_written: usize,
+    max_bytes: usize,
+    events_written: u64,
+    truncated: bool,
+}
+
+impl AsciicastRecorder {
+    fn write_raw_line(&mut self, line: &str) -> bool {
+        if self.truncated {
+            return false;
+        }
+        let len = line.len();
+        if self.bytes_written.saturating_add(len) > self.max_bytes {
+            self.truncated = true;
+            let _ = self.file.flush();
+            return false;
+        }
+        if self.file.write_all(line.as_bytes()).is_err() {
+            self.truncated = true;
+            return false;
+        }
+        self.bytes_written += len;
+        true
+    }
+
+    fn write_event(&mut self, elapsed_secs: f64, kind: &str, data: &str) {
+        if self.truncated {
+            return;
+        }
+        let ts = if elapsed_secs.is_finite() && elapsed_secs >= 0.0 {
+            (elapsed_secs * 1_000_000.0).round() / 1_000_000.0
+        } else {
+            0.0
+        };
+        if let Ok(mut line) = serde_json::to_string(&json!([ts, kind, data])) {
+            line.push('\n');
+            if self.write_raw_line(&line) {
+                self.events_written = self.events_written.saturating_add(1);
+            }
+        }
+    }
+
+    fn record_output(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() || self.truncated {
+            return;
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let text = String::from_utf8_lossy(chunk);
+        self.write_event(elapsed, "o", &text);
+    }
+
+    fn record_resize(&mut self, cols: u16, rows: u16) {
+        if self.truncated {
+            return;
+        }
+        let elapsed = self.started_at.elapsed().as_secs_f64();
+        let dim = format!("{}x{}", cols, rows);
+        self.write_event(elapsed, "r", &dim);
+    }
+
+    fn flush(&mut self) {
+        let _ = self.file.flush();
+    }
+}
 
 extern "C" fn signal_handler(sig: libc::c_int) {
     let fd = SIGNAL_PIPE_WR.load(Ordering::Relaxed);
@@ -50,62 +194,264 @@ pub struct ServeConfig {
     pub state_dir: PathBuf,
     pub terminal_id: String,
     pub dead_retention_ms: u64,
+    pub uncreated_ttl_ms: u64,
     pub detach_stdio: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamMode {
+    Raw,
+    SyncPaced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceWatchMode {
+    SyncOrQuiet,
+    SyncOnly,
+    QuietOnly,
+}
+
+struct SurfaceWatchConfig {
+    mode: SurfaceWatchMode,
+    quiet_ms: u64,
+    max_interval_ms: u64,
+    delta_only: bool,
+    overscan_above: u16,
+    overscan_below: u16,
+    last_pushed_rev: u64,
+    last_pushed_epoch: u64,
+    last_push_at: Option<Instant>,
+    dirty_since: Option<Instant>,
+}
+
+impl SurfaceWatchConfig {
+    fn has_unpushed(&self, output_revision: u64, surface_epoch: u64) -> bool {
+        self.last_pushed_rev != output_revision || self.last_pushed_epoch != surface_epoch
+    }
+
+    fn max_interval_anchor(&self, fallback: Instant) -> Instant {
+        match (self.last_push_at, self.dirty_since) {
+            (Some(lp), Some(ds)) => lp.max(ds),
+            (Some(lp), None) => lp,
+            (None, Some(ds)) => ds,
+            (None, None) => fallback,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameLane {
+    Control,
+    Output,
+}
+
+struct QueuedFrame {
+    lane: FrameLane,
+    bytes: Vec<u8>,
+}
+
 struct ClientConn {
+    id: u64,
     fd: RawFd,
     decoder: FrameDecoder,
-    write_queue: VecDeque<Vec<u8>>,
-    write_offset: usize,
-    queued_bytes: usize,
+    active_write: Option<(Vec<u8>, usize)>,
+    write_queue: VecDeque<QueuedFrame>,
+    control_queued_bytes: usize,
+    output_queued_bytes: usize,
+    output_drops: u64,
     subscribed: bool,
+    stream_mode: StreamMode,
+    pace_ms: u64,
+    pace_max_hold_ms: u64,
+    paced_output: Vec<u8>,
+    paced_since: Option<Instant>,
+    paced_last_seq: u64,
+    paced_last_rev: u64,
+    paced_last_mono_ms: u64,
+    surface_watch: Option<SurfaceWatchConfig>,
     peer_eof: bool,
     closing: bool,
 }
 
 impl ClientConn {
-    fn new(fd: RawFd) -> Self {
+    fn new(id: u64, fd: RawFd) -> Self {
         Self {
+            id,
             fd,
             decoder: FrameDecoder::new(),
+            active_write: None,
             write_queue: VecDeque::new(),
-            write_offset: 0,
-            queued_bytes: 0,
+            control_queued_bytes: 0,
+            output_queued_bytes: 0,
+            output_drops: 0,
             subscribed: false,
+            stream_mode: StreamMode::Raw,
+            pace_ms: DEFAULT_PACE_MS,
+            pace_max_hold_ms: (DEFAULT_PACE_MS * 4).clamp(MIN_PACE_MAX_HOLD_MS, MAX_PACE_MAX_HOLD_MS),
+            paced_output: Vec::new(),
+            paced_since: None,
+            paced_last_seq: 0,
+            paced_last_rev: 0,
+            paced_last_mono_ms: 0,
+            surface_watch: None,
             peer_eof: false,
             closing: false,
         }
     }
 
-    fn enqueue(&mut self, frame: &Frame) {
+    fn drop_queued_output_frames(&mut self) {
+        self.write_queue.retain(|f| f.lane == FrameLane::Control);
+        self.output_queued_bytes = 0;
+    }
+
+    fn enqueue_control(&mut self, frame: &Frame) {
+        if self.closing {
+            return;
+        }
         let bytes = frame.encode();
-        if self.queued_bytes + bytes.len() > MAX_CLIENT_WRITE_BUF {
-            // Slow viewer backpressure protection: disconnect rather than stalling host loop
+        if self.control_queued_bytes.saturating_add(bytes.len()) > MAX_CLIENT_CONTROL_BUF {
+            // Only disconnect if the high-priority control lane itself is severely stalled
             self.closing = true;
             return;
         }
-        self.queued_bytes += bytes.len();
-        self.write_queue.push_back(bytes);
+        self.control_queued_bytes += bytes.len();
+        self.write_queue.push_back(QueuedFrame {
+            lane: FrameLane::Control,
+            bytes,
+        });
+    }
+
+    /// Enqueue a pre-encoded `EVT_OUTPUT` frame onto the single FIFO queue with
+    /// isolated output backpressure accounting. Returns `true` if output backpressure
+    /// triggered (queued output frames dropped, client unsubscribed, and `output_lagged`
+    /// pushed on the control lane — connection kept alive).
+    fn enqueue_output(&mut self, encoded: Vec<u8>, seq: u64) -> bool {
+        if self.closing {
+            return false;
+        }
+        if self.output_queued_bytes.saturating_add(encoded.len()) > MAX_CLIENT_OUTPUT_BUF {
+            let dropped_bytes = self
+                .output_queued_bytes
+                .saturating_add(self.paced_output.len())
+                .saturating_add(encoded.len());
+            self.drop_queued_output_frames();
+            self.paced_output.clear();
+            self.paced_since = None;
+            self.subscribed = false;
+            self.output_drops = self.output_drops.saturating_add(1);
+            let lagged = Frame::evt_json(&json!({
+                "event": "output_lagged",
+                "seq": seq,
+                "droppedBytes": dropped_bytes,
+            }));
+            self.enqueue_control(&lagged);
+            return true;
+        }
+        self.output_queued_bytes += encoded.len();
+        self.write_queue.push_back(QueuedFrame {
+            lane: FrameLane::Output,
+            bytes: encoded,
+        });
+        false
+    }
+
+    /// Buffer PTY output bytes for a `sync_paced` subscriber with the same bounded
+    /// backpressure protection as `enqueue_output`. Returns `true` if lagged drop triggered.
+    fn enqueue_paced_output(
+        &mut self,
+        chunk: &[u8],
+        seq: u64,
+        rev: u64,
+        mono_ms: u64,
+        now: Instant,
+    ) -> bool {
+        if self.closing {
+            return false;
+        }
+        if self
+            .output_queued_bytes
+            .saturating_add(self.paced_output.len())
+            .saturating_add(chunk.len())
+            > MAX_CLIENT_OUTPUT_BUF
+        {
+            let dropped_bytes = self
+                .output_queued_bytes
+                .saturating_add(self.paced_output.len())
+                .saturating_add(chunk.len());
+            self.drop_queued_output_frames();
+            self.paced_output.clear();
+            self.paced_since = None;
+            self.subscribed = false;
+            self.output_drops = self.output_drops.saturating_add(1);
+            let lagged = Frame::evt_json(&json!({
+                "event": "output_lagged",
+                "seq": seq,
+                "droppedBytes": dropped_bytes,
+            }));
+            self.enqueue_control(&lagged);
+            return true;
+        }
+        if self.paced_since.is_none() {
+            self.paced_since = Some(now);
+        }
+        self.paced_output.extend_from_slice(chunk);
+        self.paced_last_seq = seq;
+        self.paced_last_rev = rev;
+        self.paced_last_mono_ms = mono_ms;
+        false
+    }
+
+    /// Flush buffered `sync_paced` bytes as a single `EVT_OUTPUT` frame.
+    /// Returns `true` if output backpressure dropped the client.
+    fn flush_paced_output(&mut self) -> bool {
+        if self.paced_output.is_empty() {
+            self.paced_since = None;
+            return false;
+        }
+        let raw = std::mem::take(&mut self.paced_output);
+        self.paced_since = None;
+        let frame = Frame::evt_output(
+            self.paced_last_seq,
+            self.paced_last_rev,
+            self.paced_last_mono_ms,
+            &raw,
+        );
+        self.enqueue_output(frame.encode(), self.paced_last_seq)
     }
 
     fn has_pending_write(&self) -> bool {
-        !self.write_queue.is_empty()
+        self.active_write.is_some() || !self.write_queue.is_empty()
     }
 
     fn flush_writes(&mut self) -> bool {
-        while let Some(front) = self.write_queue.front() {
-            let rem = &front[self.write_offset..];
+        loop {
+            if self.active_write.is_none() {
+                if let Some(frame) = self.write_queue.pop_front() {
+                    match frame.lane {
+                        FrameLane::Control => {
+                            self.control_queued_bytes =
+                                self.control_queued_bytes.saturating_sub(frame.bytes.len());
+                        }
+                        FrameLane::Output => {
+                            self.output_queued_bytes =
+                                self.output_queued_bytes.saturating_sub(frame.bytes.len());
+                        }
+                    }
+                    self.active_write = Some((frame.bytes, 0));
+                } else {
+                    return true;
+                }
+            }
+
+            let (buf, offset) = self.active_write.as_mut().unwrap();
+            let rem = &buf[*offset..];
             let n = unsafe {
                 libc::write(self.fd, rem.as_ptr() as *const libc::c_void, rem.len())
             };
             if n > 0 {
-                let n = n as usize;
-                self.write_offset += n;
-                self.queued_bytes = self.queued_bytes.saturating_sub(n);
-                if self.write_offset >= front.len() {
-                    self.write_queue.pop_front();
-                    self.write_offset = 0;
+                *offset += n as usize;
+                if *offset >= buf.len() {
+                    self.active_write = None;
                 }
             } else if n == 0 {
                 return false;
@@ -120,7 +466,6 @@ impl ClientConn {
                 return false;
             }
         }
-        true
     }
 }
 
@@ -132,6 +477,60 @@ impl Drop for ClientConn {
             }
             self.fd = -1;
         }
+    }
+}
+
+enum KillStage {
+    Grace { deadline: Instant },
+    SigkillDrain { deadline: Instant },
+    MasterClosedReap { deadline: Instant },
+}
+
+struct KillState {
+    stage: KillStage,
+    reply_targets: Vec<(u64, u32)>,
+    exit_after: bool,
+}
+
+impl KillState {
+    fn deadline(&self) -> Instant {
+        match self.stage {
+            KillStage::Grace { deadline }
+            | KillStage::SigkillDrain { deadline }
+            | KillStage::MasterClosedReap { deadline } => deadline,
+        }
+    }
+}
+
+fn next_probe_backoff_ms(current_ms: u64) -> u64 {
+    match current_ms {
+        0..=300 => 600,
+        301..=600 => 1200,
+        601..=1200 => 2400,
+        _ => PROBE_MAX_INTERVAL_MS,
+    }
+}
+
+fn remaining_ms_ceil(now: Instant, deadline: Instant) -> libc::c_int {
+    if deadline <= now {
+        return 0;
+    }
+    let dur = deadline.duration_since(now);
+    let ms = dur.as_millis();
+    let ceil_ms = if dur.subsec_nanos() % 1_000_000 != 0 {
+        ms.saturating_add(1)
+    } else {
+        ms
+    };
+    ceil_ms.min(i32::MAX as u128) as libc::c_int
+}
+
+fn min_poll_timeout(current: libc::c_int, candidate: libc::c_int) -> libc::c_int {
+    let candidate = candidate.max(0);
+    if current < 0 {
+        candidate
+    } else {
+        current.min(candidate)
     }
 }
 
@@ -147,6 +546,11 @@ struct MuxHost {
     pty_write_queued_bytes: usize,
     output_seq: u64,
     output_revision: u64,
+    surface_epoch: u64,
+    surface_epoch_at_last_output: u64,
+    last_delta_clean_rev: Option<u64>,
+    last_delta_clean_epoch: u64,
+    last_delta_overscan: (u16, u16),
     last_output_mono: Option<Instant>,
     last_output_mono_ms: u64,
     last_output_wall_ms: u64,
@@ -159,9 +563,17 @@ struct MuxHost {
     exit_code: Option<i32>,
     exit_signal: Option<i32>,
     exited_at: Option<Instant>,
+    pending_kill: Option<KillState>,
+    next_client_id: u64,
     clients: Vec<ClientConn>,
+    total_output_drops: u64,
+    poll_wakeups: u64,
     should_exit: bool,
-    last_proc_probe: Instant,
+    exit_deadline: Option<Instant>,
+    last_activity_at: Instant,
+    probe_interval_ms: u64,
+    next_probe_at: Option<Instant>,
+    recorder: Option<AsciicastRecorder>,
 }
 
 impl MuxHost {
@@ -180,6 +592,11 @@ impl MuxHost {
             pty_write_queued_bytes: 0,
             output_seq: 0,
             output_revision: 0,
+            surface_epoch: 0,
+            surface_epoch_at_last_output: 0,
+            last_delta_clean_rev: None,
+            last_delta_clean_epoch: 0,
+            last_delta_overscan: (0, 0),
             last_output_mono: None,
             last_output_mono_ms: 0,
             last_output_wall_ms: 0,
@@ -192,9 +609,64 @@ impl MuxHost {
             exit_code: None,
             exit_signal: None,
             exited_at: None,
+            pending_kill: None,
+            next_client_id: 1,
             clients: Vec::new(),
+            total_output_drops: 0,
+            poll_wakeups: 0,
             should_exit: false,
-            last_proc_probe: now,
+            exit_deadline: None,
+            last_activity_at: now,
+            probe_interval_ms: PROBE_INITIAL_INTERVAL_MS,
+            next_probe_at: None,
+            recorder: None,
+        }
+    }
+
+    fn request_exit(&mut self) {
+        if !self.should_exit {
+            self.should_exit = true;
+            self.exit_deadline =
+                Some(Instant::now() + Duration::from_millis(EXIT_FLUSH_DEADLINE_MS));
+        }
+    }
+
+    fn note_activity(&mut self) {
+        let now = Instant::now();
+        self.last_activity_at = now;
+        if self.pty.is_some() && !self.child_exited {
+            self.probe_interval_ms = PROBE_INITIAL_INTERVAL_MS;
+            let target = now + Duration::from_millis(PROBE_INITIAL_INTERVAL_MS);
+            self.next_probe_at = match self.next_probe_at {
+                Some(existing) if existing <= target => Some(existing),
+                _ => Some(target),
+            };
+        }
+    }
+
+    fn has_pending_kill_for(&self, client_id: u64) -> bool {
+        self.pending_kill
+            .as_ref()
+            .map(|ks| ks.reply_targets.iter().any(|(cid, _)| *cid == client_id))
+            .unwrap_or(false)
+    }
+
+    fn send_kill_reply_by_id(&mut self, client_id: u64, req_id: u32) {
+        let reply = Frame::res_json(
+            req_id,
+            &json!({
+                "ok": true,
+                "paneDead": self.child_exited,
+                "exitCode": self.exit_code,
+                "signal": self.exit_signal,
+            }),
+        );
+        if let Some(c) = self
+            .clients
+            .iter_mut()
+            .find(|c| c.id == client_id && !c.closing)
+        {
+            c.enqueue_control(&reply);
         }
     }
 
@@ -288,16 +760,10 @@ impl MuxHost {
         }
     }
 
-    fn ingest_pty_bytes(&mut self, chunk: &[u8]) {
+    fn append_output_tail(&mut self, chunk: &[u8]) {
         if chunk.is_empty() {
             return;
         }
-
-        if let Some(ref mut vt) = self.vt {
-            vt.vt_write(chunk);
-        }
-        self.drain_vt_replies();
-
         // Append to bounded 512 KiB output ring buffer
         if chunk.len() >= OUTPUT_TAIL_CAP {
             self.output_tail.clear();
@@ -310,37 +776,243 @@ impl MuxHost {
             }
             self.output_tail.extend(chunk);
         }
+    }
 
-        self.output_seq += 1;
-        self.output_revision += 1;
-        self.last_output_mono = Some(Instant::now());
-        self.last_output_mono_ms = self.mono_ms();
-        self.last_output_wall_ms = Self::wall_ms();
-
-        // Broadcast EVT_OUTPUT to all subscribed clients
-        let out_frame = Frame::evt_output(
-            self.output_seq,
-            self.output_revision,
-            self.last_output_mono_ms,
-            chunk,
-        );
+    fn mark_surface_watches_dirty(&mut self, now: Instant) {
         for client in &mut self.clients {
-            if client.subscribed && !client.closing && !client.peer_eof {
-                client.enqueue(&out_frame);
+            if let Some(ref mut watch) = client.surface_watch {
+                if watch.dirty_since.is_none() {
+                    watch.dirty_since = Some(now);
+                }
+            }
+        }
+    }
+
+    fn bump_surface_epoch(&mut self) {
+        self.surface_epoch = self.surface_epoch.saturating_add(1);
+        self.last_delta_clean_rev = None;
+        self.mark_surface_watches_dirty(Instant::now());
+    }
+
+    fn capture_surface_frame_internal(
+        &mut self,
+        delta_only: bool,
+        overscan_above: u16,
+        overscan_below: u16,
+    ) -> Result<surface::SurfaceFrame, String> {
+        let captured_at_ms = Self::wall_ms();
+        let quiet_ms = self.quiet_ms();
+        let pane_dead = self.child_exited;
+        let rev = self.output_revision;
+        let last_out = self.last_output_wall_ms;
+        let opts = surface::SurfaceCaptureOpts {
+            delta_only,
+            overscan_above,
+            overscan_below,
+        };
+        let result = match self.vt {
+            Some(ref mut vt) => surface::capture_surface_frame_with_opts(
+                vt,
+                opts,
+                pane_dead,
+                rev,
+                captured_at_ms,
+                last_out,
+                quiet_ms,
+            ),
+            None => Err("terminal not created".into()),
+        };
+        if result.is_ok() {
+            self.last_delta_clean_rev = Some(rev);
+            self.last_delta_clean_epoch = self.surface_epoch;
+            self.last_delta_overscan = (overscan_above, overscan_below);
+        }
+        result
+    }
+
+    fn push_surface_watch_batch(&mut self, targets: Vec<(usize, &'static str)>) {
+        if targets.is_empty() || self.vt.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        let cur_rev = self.output_revision;
+        let cur_epoch = self.surface_epoch;
+
+        let mut delta_targets: Vec<(usize, &'static str)> = Vec::new();
+        let mut full_groups: BTreeMap<(u16, u16), Vec<(usize, &'static str)>> = BTreeMap::new();
+
+        for (idx, reason) in targets {
+            let Some(ref watch) = self.clients[idx].surface_watch else {
+                continue;
+            };
+            let overscan = (watch.overscan_above, watch.overscan_below);
+            let can_delta = watch.delta_only
+                && self.last_delta_clean_rev == Some(watch.last_pushed_rev)
+                && self.last_delta_clean_epoch == watch.last_pushed_epoch
+                && self.last_delta_clean_epoch == cur_epoch
+                && self.last_delta_overscan == overscan;
+            if can_delta {
+                delta_targets.push((idx, reason));
+            } else {
+                full_groups.entry(overscan).or_default().push((idx, reason));
             }
         }
 
-        // Broadcast command marks, sync_frame, and title/pwd meta updates
-        self.broadcast_vt_events();
+        // Capture delta first before any full capture cleans or alters overscan
+        if !delta_targets.is_empty() {
+            let (oa, ob) = self.last_delta_overscan;
+            if let Ok(frame) = self.capture_surface_frame_internal(true, oa, ob) {
+                for (idx, reason) in delta_targets {
+                    let ev = Frame::evt_json(&json!({
+                        "event": "surface_frame",
+                        "reason": reason,
+                        "frame": &frame,
+                    }));
+                    self.clients[idx].enqueue_control(&ev);
+                    if let Some(ref mut watch) = self.clients[idx].surface_watch {
+                        watch.last_pushed_rev = cur_rev;
+                        watch.last_pushed_epoch = cur_epoch;
+                        watch.last_push_at = Some(now);
+                        watch.dirty_since = None;
+                    }
+                }
+            }
+        }
+
+        for ((oa, ob), group) in full_groups {
+            if let Ok(frame) = self.capture_surface_frame_internal(false, oa, ob) {
+                for (idx, reason) in group {
+                    let ev = Frame::evt_json(&json!({
+                        "event": "surface_frame",
+                        "reason": reason,
+                        "frame": &frame,
+                    }));
+                    self.clients[idx].enqueue_control(&ev);
+                    if let Some(ref mut watch) = self.clients[idx].surface_watch {
+                        watch.last_pushed_rev = cur_rev;
+                        watch.last_pushed_epoch = cur_epoch;
+                        watch.last_push_at = Some(now);
+                        watch.dirty_since = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_surface_watches_for_sync(&mut self) {
+        if self.vt.is_none() {
+            return;
+        }
+        let cur_rev = self.output_revision;
+        let cur_epoch = self.surface_epoch;
+        let mut targets = Vec::new();
+        for (idx, client) in self.clients.iter().enumerate() {
+            if client.closing || client.peer_eof {
+                continue;
+            }
+            if let Some(ref watch) = client.surface_watch {
+                if matches!(
+                    watch.mode,
+                    SurfaceWatchMode::SyncOrQuiet | SurfaceWatchMode::SyncOnly
+                ) && watch.has_unpushed(cur_rev, cur_epoch)
+                {
+                    targets.push((idx, "sync_frame"));
+                }
+            }
+        }
+        self.push_surface_watch_batch(targets);
+    }
+
+    fn flush_surface_watches(&mut self) {
+        if self.vt.is_none() {
+            return;
+        }
+        let now = Instant::now();
+        let cur_rev = self.output_revision;
+        let cur_epoch = self.surface_epoch;
+        let sync_active = self.vt.as_ref().map(|v| v.sync_active()).unwrap_or(false);
+        let mut targets = Vec::new();
+
+        for (idx, client) in self.clients.iter().enumerate() {
+            if client.closing || client.peer_eof {
+                continue;
+            }
+            let Some(ref watch) = client.surface_watch else {
+                continue;
+            };
+            if watch.mode == SurfaceWatchMode::SyncOnly || !watch.has_unpushed(cur_rev, cur_epoch) {
+                continue;
+            }
+            let quiet_anchor = match (self.last_output_mono, watch.dirty_since) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            }
+            .unwrap_or(now);
+            let quiet_elapsed_ms = now.saturating_duration_since(quiet_anchor).as_millis() as u64;
+            let quiet_ready = (watch.mode == SurfaceWatchMode::QuietOnly || !sync_active)
+                && quiet_elapsed_ms >= watch.quiet_ms;
+
+            let max_anchor = watch.max_interval_anchor(now);
+            let max_elapsed_ms = now.saturating_duration_since(max_anchor).as_millis() as u64;
+            let max_ready = max_elapsed_ms >= watch.max_interval_ms;
+
+            if quiet_ready {
+                targets.push((idx, "quiet"));
+            } else if max_ready {
+                targets.push((idx, "max_interval"));
+            }
+        }
+
+        self.push_surface_watch_batch(targets);
+    }
+
+    fn flush_paced_outputs(&mut self, force: bool) {
+        let sync_active = self.vt.as_ref().map(|v| v.sync_active()).unwrap_or(false);
+        let now = Instant::now();
+        for client in &mut self.clients {
+            if !client.subscribed
+                || client.closing
+                || client.peer_eof
+                || client.stream_mode != StreamMode::SyncPaced
+                || client.paced_output.is_empty()
+            {
+                continue;
+            }
+            let should_flush = force
+                || client.paced_output.len() >= PACED_FLUSH_THRESHOLD_BYTES
+                || client
+                    .paced_since
+                    .map(|t| {
+                        let elapsed = now.saturating_duration_since(t);
+                        elapsed >= Duration::from_millis(client.pace_max_hold_ms)
+                            || (!sync_active && elapsed >= Duration::from_millis(client.pace_ms))
+                    })
+                    .unwrap_or(true);
+            if should_flush && client.flush_paced_output() {
+                self.total_output_drops = self.total_output_drops.saturating_add(1);
+            }
+        }
     }
 
     fn broadcast_vt_events(&mut self) {
         let mut marks = Vec::new();
+        let mut block_updates = Vec::new();
+        let mut progress_events = Vec::new();
+        let mut notifications = Vec::new();
+        let mut clipboard_writes = Vec::new();
+        let mut unknown_sequences = Vec::new();
+        let mut bell_count = 0u64;
         let mut sync_closed = false;
         let mut meta_changed = false;
 
         if let Some(ref mut vt) = self.vt {
             marks = vt.take_command_marks();
+            block_updates = vt.take_command_block_updates();
+            progress_events = vt.take_progress_events();
+            notifications = vt.take_notifications();
+            clipboard_writes = vt.take_clipboard_writes();
+            unknown_sequences = vt.take_unknown_sequences();
+            bell_count = vt.take_bell_count();
             sync_closed = vt.take_sync_frame_closed();
             let title_dirty = vt.take_title_dirty();
             let pwd_dirty = vt.take_pwd_dirty();
@@ -360,11 +1032,85 @@ impl MuxHost {
             }
         }
 
+        // Flush sync_paced streams immediately on ?2026l or >=64KiB threshold
+        self.flush_paced_outputs(sync_closed);
+
+        let rev = self.output_revision;
+
+        let mut saw_prompt_transition = false;
         for mark in marks {
+            if matches!(mark.kind, "B" | "C" | "D") {
+                saw_prompt_transition = true;
+            }
             let ev = Frame::evt_json(&json!({
                 "event": "command_mark",
                 "mark": mark,
-                "outputRevision": self.output_revision,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+        if saw_prompt_transition {
+            self.note_activity();
+        }
+
+        for block in block_updates {
+            let ev = Frame::evt_json(&json!({
+                "event": "command_block",
+                "block": block,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+
+        for prog in progress_events {
+            let ev = Frame::evt_json(&json!({
+                "event": "progress",
+                "state": prog.state,
+                "progress": prog.progress,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+
+        for notif in notifications {
+            let ev = Frame::evt_json(&json!({
+                "event": "notification",
+                "title": notif.title,
+                "body": notif.body,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+
+        if bell_count > 0 {
+            let ev = Frame::evt_json(&json!({
+                "event": "bell",
+                "count": bell_count,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+
+        for clip in clipboard_writes {
+            let ev = Frame::evt_json(&json!({
+                "event": "clipboard_write",
+                "location": clip.location,
+                "mime": clip.mime,
+                "text": clip.text,
+                "byteLen": clip.byte_len,
+                "truncated": clip.truncated,
+                "outputRevision": rev,
+            }));
+            self.broadcast_event(&ev);
+        }
+
+        for unk in unknown_sequences {
+            let ev = Frame::evt_json(&json!({
+                "event": "unknown_sequence",
+                "kind": unk.kind,
+                "content": unk.content,
+                "truncated": unk.truncated,
+                "outputRevision": rev,
             }));
             self.broadcast_event(&ev);
         }
@@ -372,10 +1118,11 @@ impl MuxHost {
         if sync_closed {
             let ev = Frame::evt_json(&json!({
                 "event": "sync_frame",
-                "outputRevision": self.output_revision,
+                "outputRevision": rev,
                 "quietMs": self.quiet_ms(),
             }));
             self.broadcast_event(&ev);
+            self.push_surface_watches_for_sync();
         }
 
         if meta_changed {
@@ -396,7 +1143,7 @@ impl MuxHost {
     fn broadcast_event(&mut self, frame: &Frame) {
         for client in &mut self.clients {
             if !client.closing && !client.peer_eof {
-                client.enqueue(frame);
+                client.enqueue_control(frame);
             }
         }
     }
@@ -436,6 +1183,8 @@ impl MuxHost {
 
     /// Read from PTY master fd (bounded to `MAX_PTY_READ_PER_TICK` when `drain_all == false`,
     /// or `MAX_PTY_DRAIN_BYTES` and `MAX_PTY_DRAIN_MS` when `drain_all == true`).
+    /// Feeds each chunk into `vt` + drains/flushes query replies immediately for low latency,
+    /// and batches all chunks read in this tick into a single `EVT_OUTPUT` frame.
     /// Returns true if EOF / EIO was observed.
     fn read_pty(&mut self, drain_all: bool) -> bool {
         let master_fd = match self.pty {
@@ -446,6 +1195,7 @@ impl MuxHost {
         let mut buf = [0u8; 16384];
         let mut total = 0usize;
         let mut saw_eof = false;
+        let mut batch: Vec<u8> = Vec::new();
         let byte_limit = if drain_all {
             MAX_PTY_DRAIN_BYTES
         } else {
@@ -466,14 +1216,21 @@ impl MuxHost {
                     break;
                 }
             }
+            let to_read = buf.len().min(byte_limit - total);
             let n = unsafe {
-                libc::read(master_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
+                libc::read(master_fd, buf.as_mut_ptr() as *mut libc::c_void, to_read)
             };
             if n > 0 {
                 let n = n as usize;
+                let chunk = &buf[..n];
                 total += n;
-                self.ingest_pty_bytes(&buf[..n]);
+                if let Some(ref mut vt) = self.vt {
+                    vt.vt_write(chunk);
+                }
+                self.drain_vt_replies();
                 self.flush_pty_writes();
+                self.append_output_tail(chunk);
+                batch.extend_from_slice(chunk);
             } else if n == 0 {
                 saw_eof = true;
                 break;
@@ -489,6 +1246,49 @@ impl MuxHost {
                 saw_eof = true;
                 break;
             }
+        }
+
+        if !batch.is_empty() {
+            if let Some(ref mut rec) = self.recorder {
+                rec.record_output(&batch);
+            }
+            let now = Instant::now();
+            self.output_seq += 1;
+            self.output_revision += 1;
+            self.surface_epoch_at_last_output = self.surface_epoch;
+            self.last_output_mono = Some(now);
+            self.last_output_mono_ms = self.mono_ms();
+            self.last_output_wall_ms = Self::wall_ms();
+            self.note_activity();
+            self.mark_surface_watches_dirty(now);
+
+            let seq = self.output_seq;
+            let rev = self.output_revision;
+            let mono_ms = self.last_output_mono_ms;
+            let mut raw_encoded: Option<Vec<u8>> = None;
+
+            for client in &mut self.clients {
+                if !client.subscribed || client.closing || client.peer_eof {
+                    continue;
+                }
+                match client.stream_mode {
+                    StreamMode::Raw => {
+                        let encoded = raw_encoded.get_or_insert_with(|| {
+                            Frame::evt_output(seq, rev, mono_ms, &batch).encode()
+                        });
+                        if client.enqueue_output(encoded.clone(), seq) {
+                            self.total_output_drops = self.total_output_drops.saturating_add(1);
+                        }
+                    }
+                    StreamMode::SyncPaced => {
+                        if client.enqueue_paced_output(&batch, seq, rev, mono_ms, now) {
+                            self.total_output_drops = self.total_output_drops.saturating_add(1);
+                        }
+                    }
+                }
+            }
+
+            self.broadcast_vt_events();
         }
 
         saw_eof
@@ -512,58 +1312,198 @@ impl MuxHost {
         self.finalize_exit(code, sig);
     }
 
-    fn kill_child_group(&mut self, sig: libc::c_int, grace_ms: u64) {
-        if self.child_exited {
+    /// Initiate or join a non-blocking `Killing` state machine for the child process group.
+    /// Never blocks the event loop.
+    fn start_or_join_kill(
+        &mut self,
+        sig: libc::c_int,
+        grace_ms: u64,
+        reply_target: Option<(u64, u32)>,
+        exit_after: bool,
+    ) {
+        let grace_ms = grace_ms.min(MAX_KILL_GRACE_MS);
+
+        if self.child_exited || self.pty.is_none() {
+            if exit_after {
+                self.request_exit();
+            }
+            if let Some((cid, req_id)) = reply_target {
+                self.send_kill_reply_by_id(cid, req_id);
+            }
             return;
         }
-        let Some(mut pty) = self.pty.take() else {
-            return;
-        };
-        let master_fd = pty.master_fd;
-        let mut buf = [0u8; 16384];
-        let mut total_ingested = 0usize;
-        let (code, term_sig) = pty.kill_group(sig, grace_ms, || {
-            if master_fd < 0 {
-                return;
+
+        // Check if child already exited before starting kill sequence
+        if let Some((code, term_sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
+            let _ = self.read_pty(true);
+            if exit_after {
+                self.request_exit();
             }
-            let call_deadline = Instant::now() + Duration::from_millis(10);
-            let mut call_bytes = 0usize;
-            while call_bytes < MAX_PTY_READ_PER_TICK && Instant::now() < call_deadline {
-                let n = unsafe {
-                    libc::read(master_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len())
-                };
-                if n > 0 {
-                    let n = n as usize;
-                    call_bytes += n;
-                    if total_ingested < MAX_PTY_DRAIN_BYTES {
-                        let keep = n.min(MAX_PTY_DRAIN_BYTES - total_ingested);
-                        total_ingested += keep;
-                        self.ingest_pty_bytes(&buf[..keep]);
-                    }
-                } else if n < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    break;
+            if let Some(target) = reply_target {
+                if let Some(ref mut ks) = self.pending_kill {
+                    ks.reply_targets.push(target);
                 } else {
-                    break;
+                    self.finalize_exit(code, term_sig);
+                    self.send_kill_reply_by_id(target.0, target.1);
+                    return;
                 }
             }
-        });
-        self.pty = Some(pty);
-        let _ = self.read_pty(true);
-        self.finalize_exit(code, term_sig);
+            self.finalize_exit(code, term_sig);
+            return;
+        }
+
+        let now = Instant::now();
+        if let Some(ref mut ks) = self.pending_kill {
+            if let Some(target) = reply_target {
+                ks.reply_targets.push(target);
+            }
+            if exit_after {
+                ks.exit_after = true;
+            }
+            if let KillStage::Grace { deadline } = ks.stage {
+                if sig == libc::SIGKILL || grace_ms == 0 {
+                    if let Some(ref pty) = self.pty {
+                        pty.escalate_sigkill();
+                    }
+                    ks.stage = KillStage::SigkillDrain {
+                        deadline: now + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
+                    };
+                } else {
+                    let shorter = now + Duration::from_millis(grace_ms);
+                    if shorter < deadline {
+                        ks.stage = KillStage::Grace { deadline: shorter };
+                    }
+                }
+            }
+        } else {
+            let mut reply_targets = Vec::new();
+            if let Some(target) = reply_target {
+                reply_targets.push(target);
+            }
+            let stage = if sig == libc::SIGKILL || grace_ms == 0 {
+                if let Some(ref pty) = self.pty {
+                    pty.escalate_sigkill();
+                }
+                KillStage::SigkillDrain {
+                    deadline: now + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
+                }
+            } else {
+                if let Some(ref pty) = self.pty {
+                    pty.signal_group(sig);
+                }
+                KillStage::Grace {
+                    deadline: now + Duration::from_millis(grace_ms),
+                }
+            };
+            self.pending_kill = Some(KillState {
+                stage,
+                reply_targets,
+                exit_after,
+            });
+        }
+
+        self.advance_pending_kill();
+    }
+
+    /// Advance the non-blocking kill state machine on `SIGCHLD`, PTY EOF, or timer expiry.
+    fn advance_pending_kill(&mut self) {
+        if self.pending_kill.is_none() {
+            return;
+        }
+        if self.child_exited {
+            if let Some(ks) = self.pending_kill.take() {
+                for (cid, req_id) in ks.reply_targets {
+                    self.send_kill_reply_by_id(cid, req_id);
+                }
+                if ks.exit_after {
+                    self.request_exit();
+                }
+            }
+            return;
+        }
+
+        if let Some((code, sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
+            let _ = self.read_pty(true);
+            self.finalize_exit(code, sig);
+            return;
+        }
+
+        let now = Instant::now();
+        let stage_expired = self
+            .pending_kill
+            .as_ref()
+            .map(|ks| now >= ks.deadline())
+            .unwrap_or(false);
+        if !stage_expired {
+            return;
+        }
+
+        let cur_is_grace = matches!(
+            self.pending_kill.as_ref().map(|ks| &ks.stage),
+            Some(KillStage::Grace { .. })
+        );
+        let cur_is_drain = matches!(
+            self.pending_kill.as_ref().map(|ks| &ks.stage),
+            Some(KillStage::SigkillDrain { .. })
+        );
+
+        if cur_is_grace {
+            let _ = self.read_pty(false);
+            if let Some((code, sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
+                let _ = self.read_pty(true);
+                self.finalize_exit(code, sig);
+                return;
+            }
+            if let Some(ref pty) = self.pty {
+                pty.escalate_sigkill();
+            }
+            if let Some(ref mut ks) = self.pending_kill {
+                ks.stage = KillStage::SigkillDrain {
+                    deadline: Instant::now() + Duration::from_millis(KILL_SIGKILL_DRAIN_MS),
+                };
+            }
+        } else if cur_is_drain {
+            let _ = self.read_pty(false);
+            if let Some((code, sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
+                let _ = self.read_pty(true);
+                self.finalize_exit(code, sig);
+                return;
+            }
+            // Release master_fd so macOS XNU `ttyclose()` immediately unblocks any child in P_WEXIT
+            if let Some(ref mut pty) = self.pty {
+                pty.close_master();
+                pty.signal_group(libc::SIGKILL);
+            }
+            if let Some(ref mut ks) = self.pending_kill {
+                ks.stage = KillStage::MasterClosedReap {
+                    deadline: Instant::now() + Duration::from_millis(KILL_MASTER_CLOSED_REAP_MS),
+                };
+            }
+        } else {
+            // MasterClosedReap deadline expired: final reap attempt, then force finalize
+            if let Some((code, sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
+                self.finalize_exit(code, sig);
+            } else {
+                self.finalize_exit(None, Some(libc::SIGKILL));
+            }
+        }
     }
 
     fn finalize_exit(&mut self, code: Option<i32>, sig: Option<i32>) {
         if self.child_exited {
             return;
         }
+        // Flush any buffered sync_paced output before broadcasting exit
+        self.flush_paced_outputs(true);
+        if let Some(ref mut rec) = self.recorder {
+            rec.flush();
+        }
         self.child_exited = true;
         self.exit_code = code;
         self.exit_signal = sig;
         self.exited_at = Some(Instant::now());
+        self.next_probe_at = None;
+        self.bump_surface_epoch();
         if let Some(ref mut pty) = self.pty {
             pty.close_master();
         }
@@ -578,11 +1518,30 @@ impl MuxHost {
             "outputRevision": self.output_revision,
         }));
         self.broadcast_event(&ev);
+
+        if let Some(ks) = self.pending_kill.take() {
+            for (cid, req_id) in ks.reply_targets {
+                self.send_kill_reply_by_id(cid, req_id);
+            }
+            if ks.exit_after {
+                self.request_exit();
+            }
+        }
     }
 
-    fn handle_client_frame(&mut self, client_idx: usize, frame: Frame) {
+    fn handle_client_frame(&mut self, client_idx: usize, mut frame: Frame) {
         match frame.kind {
             KIND_INPUT_BYTES => {
+                if self.pty.is_none() || self.child_exited {
+                    if frame.req_id > 0 {
+                        let reply = Frame::res_json(
+                            frame.req_id,
+                            &json!({ "ok": false, "error": "terminal has no live PTY" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                    }
+                    return;
+                }
                 if !frame.payload.is_empty() {
                     if !self.enqueue_pty_write(frame.payload) {
                         if frame.req_id > 0 {
@@ -594,38 +1553,46 @@ impl MuxHost {
                                     "message": "PTY write queue full",
                                 }),
                             );
-                            self.clients[client_idx].enqueue(&reply);
+                            self.clients[client_idx].enqueue_control(&reply);
                         }
                         return;
                     }
                     self.flush_pty_writes();
+                    self.note_activity();
                 }
                 if frame.req_id > 0 {
                     let reply = Frame::res_json(frame.req_id, &json!({ "ok": true }));
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                 }
             }
             KIND_REQ_JSON => {
                 let req_id = frame.req_id;
-                let parsed: Value = match serde_json::from_slice(&frame.payload) {
+                let mut parsed: Value = match serde_json::from_slice(&frame.payload) {
                     Ok(v) => v,
                     Err(e) => {
+                        zeroize_bytes(&mut frame.payload);
                         let reply = Frame::res_json(
                             req_id,
                             &json!({ "ok": false, "error": format!("invalid json: {}", e) }),
                         );
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
+                let has_secret = parsed.get("op").and_then(|v| v.as_str()) == Some("create")
+                    || parsed.get("secretEnv").is_some();
                 self.dispatch_rpc(client_idx, req_id, &parsed);
+                if has_secret {
+                    zeroize_bytes(&mut frame.payload);
+                    zeroize_secret_env_in_value(&mut parsed);
+                }
             }
             _ => {
                 let reply = Frame::res_json(
                     frame.req_id,
                     &json!({ "ok": false, "error": format!("unknown frame kind 0x{:02x}", frame.kind) }),
                 );
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
         }
     }
@@ -651,13 +1618,28 @@ impl MuxHost {
                             "appearance",
                             "osc133",
                             "sync_frame",
-                            "output_tail"
+                            "output_tail",
+                            "dual_lane_backpressure",
+                            "nonblocking_kill",
+                            "metrics",
+                            "surface_delta",
+                            "surface_watch",
+                            "surface_overscan",
+                            "scrollback_paging",
+                            "search",
+                            "mouse_encode",
+                            "command_blocks",
+                            "modern_events",
+                            "sync_paced_stream",
+                            "capability_profiles",
+                            "snapshot",
+                            "recording"
                         ],
                         "terminalId": self.config.terminal_id,
                         "pid": std::process::id(),
                     }),
                 );
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "create" => {
@@ -677,7 +1659,7 @@ impl MuxHost {
                             "alive": !self.child_exited,
                         }),
                     );
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                     return;
                 }
 
@@ -688,7 +1670,7 @@ impl MuxHost {
                             req_id,
                             &json!({ "ok": false, "error": "create requires non-empty 'command'" }),
                         );
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
@@ -712,6 +1694,14 @@ impl MuxHost {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(40)
                     .clamp(1, 1000) as u16;
+                let cell_w = req
+                    .get("cellWidthPx")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32);
+                let cell_h = req
+                    .get("cellHeightPx")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32);
                 let sb_bytes = req
                     .get("scrollbackMaxBytes")
                     .and_then(|v| v.as_u64())
@@ -724,7 +1714,7 @@ impl MuxHost {
                     .unwrap_or(DEFAULT_SCROLLBACK_MAX_LINES);
 
                 let env_map = extract_string_map(req.get("env"));
-                let secret_env_map = extract_string_map(req.get("secretEnv"));
+                let secret_env_map = ZeroizeMapGuard::new(extract_string_map(req.get("secretEnv")));
 
                 let mut appearance = AppearanceConfig::default();
                 let app_src = req.get("appearance").unwrap_or(req);
@@ -746,6 +1736,22 @@ impl MuxHost {
                     appearance.dark = scheme != "light";
                 }
 
+                let profile = match req.get("capabilityProfile").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("standard") => CapabilityProfile::Standard,
+                    Some("rich") => CapabilityProfile::Rich,
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown capabilityProfile '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let kitty_image_limit = req
+                    .get("kittyImageStorageLimit")
+                    .and_then(|v| v.as_u64());
+
                 if let Some(meta_obj) = req.get("meta").and_then(|v| v.as_object()) {
                     for (k, v) in meta_obj {
                         if !v.is_null() {
@@ -754,25 +1760,42 @@ impl MuxHost {
                     }
                 }
 
-                let vt = match VtEngine::new(cols, rows, sb_bytes, sb_lines, appearance) {
+                let mut vt = match VtEngine::new_with_profile(
+                    cols,
+                    rows,
+                    sb_bytes,
+                    sb_lines,
+                    appearance,
+                    profile,
+                    kitty_image_limit,
+                ) {
                     Ok(v) => v,
                     Err(e) => {
                         let reply = Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
+                if cell_w.is_some() || cell_h.is_some() {
+                    if let Err(e) = vt.resize(cols, rows, cell_w, cell_h) {
+                        let reply = Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                }
 
                 let spawn_res = PtyChild::spawn(PtySpawnSpec {
                     command,
                     args: &args,
                     cwd,
                     env: &env_map,
-                    secret_env: &secret_env_map,
+                    secret_env: secret_env_map.as_map(),
                     cols,
                     rows,
+                    cell_width_px: vt.cell_width_px(),
+                    cell_height_px: vt.cell_height_px(),
                 });
-                zeroize_string_map(secret_env_map);
+                drop(secret_env_map);
                 let pty = match spawn_res {
                     Ok(p) => p,
                     Err(e) => {
@@ -780,7 +1803,7 @@ impl MuxHost {
                             req_id,
                             &json!({ "ok": false, "error": format!("spawn failed: {}", e) }),
                         );
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
@@ -797,6 +1820,7 @@ impl MuxHost {
                 self.vt = Some(vt);
                 self.pty = Some(pty);
                 self.pty_created_at_ms = Some(Self::wall_ms());
+                self.note_activity();
 
                 let reply = Frame::res_json(
                     req_id,
@@ -810,7 +1834,7 @@ impl MuxHost {
                         "alive": true,
                     }),
                 );
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "status" => {
@@ -822,6 +1846,17 @@ impl MuxHost {
                     .map(|v| v.is_alternate_screen())
                     .unwrap_or(false);
                 let sync_active = self.vt.as_ref().map(|v| v.sync_active()).unwrap_or(false);
+                let memory_usage_bytes = self.vt.as_ref().map(|v| v.memory_usage()).unwrap_or(0);
+                let vt_processing_error = self
+                    .vt
+                    .as_ref()
+                    .map(|v| v.vt_processing_error())
+                    .unwrap_or(false);
+                let cursor_at_prompt = self
+                    .vt
+                    .as_ref()
+                    .map(|v| v.cursor_at_prompt())
+                    .unwrap_or(false);
                 let subscribers = self.clients.iter().filter(|c| c.subscribed).count();
                 let created_at = self.pty_created_at_ms.unwrap_or(self.started_at_ms);
                 let reply = Frame::res_json(
@@ -831,6 +1866,7 @@ impl MuxHost {
                         "terminalId": self.config.terminal_id,
                         "daemonPid": std::process::id(),
                         "created": self.pty.is_some(),
+                        "restored": self.pty.is_none() && self.vt.is_some(),
                         "createdAt": created_at,
                         "alive": self.pty.is_some() && !self.child_exited,
                         "paneDead": self.child_exited,
@@ -849,9 +1885,54 @@ impl MuxHost {
                         "cwd": self.tracked_cwd,
                         "fgCommand": self.tracked_fg_command,
                         "subscribers": subscribers,
+                        "memoryUsageBytes": memory_usage_bytes,
+                        "vtProcessingError": vt_processing_error,
+                        "cursorAtPrompt": cursor_at_prompt,
+                        "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                        "outputDrops": self.total_output_drops,
+                        "pollWakeups": self.poll_wakeups,
                     }),
                 );
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "metrics" => {
+                let memory_usage_bytes = self.vt.as_ref().map(|v| v.memory_usage()).unwrap_or(0);
+                let vt_processing_error = self
+                    .vt
+                    .as_ref()
+                    .map(|v| v.vt_processing_error())
+                    .unwrap_or(false);
+                let cursor_at_prompt = self
+                    .vt
+                    .as_ref()
+                    .map(|v| v.cursor_at_prompt())
+                    .unwrap_or(false);
+                let subscribers = self
+                    .clients
+                    .iter()
+                    .filter(|c| c.subscribed && !c.closing)
+                    .count();
+                let clients = self.clients.iter().filter(|c| !c.closing).count();
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "memoryUsageBytes": memory_usage_bytes,
+                        "vtProcessingError": vt_processing_error,
+                        "cursorAtPrompt": cursor_at_prompt,
+                        "ptyWriteQueueBytes": self.pty_write_queued_bytes,
+                        "outputDrops": self.total_output_drops,
+                        "pollWakeups": self.poll_wakeups,
+                        "subscribers": subscribers,
+                        "clients": clients,
+                        "uptimeMs": self.mono_ms(),
+                        "outputSeq": self.output_seq,
+                        "outputRevision": self.output_revision,
+                        "quietMs": self.quiet_ms(),
+                    }),
+                );
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "subscribe" => {
@@ -864,30 +1945,66 @@ impl MuxHost {
                     .and_then(|v| v.as_u64())
                     .map(|n| n as usize)
                     .unwrap_or(DEFAULT_SCROLLBACK_MAX_LINES);
+                let stream_mode = match req.get("streamMode").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("raw") => StreamMode::Raw,
+                    Some("sync_paced") => StreamMode::SyncPaced,
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown streamMode '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let pace_ms = req
+                    .get("paceMs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DEFAULT_PACE_MS)
+                    .clamp(MIN_PACE_MS, MAX_PACE_MS);
+                let pace_max_hold_ms = req
+                    .get("maxHoldMs")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n.clamp(pace_ms.max(MIN_PACE_MAX_HOLD_MS), MAX_PACE_MAX_HOLD_MS))
+                    .unwrap_or_else(|| {
+                        pace_ms
+                            .saturating_mul(4)
+                            .clamp(MIN_PACE_MAX_HOLD_MS, MAX_PACE_MAX_HOLD_MS)
+                    });
 
-                let (seed_bytes, in_ground) = if want_seed {
+                let (seed_bytes, in_ground, continuation_overflow) = if want_seed {
                     if let Some(ref vt) = self.vt {
                         match seed::build_seed_with_meta(vt, max_sb) {
-                            Ok(s) => (s.bytes, s.in_ground),
+                            Ok(s) => (s.bytes, s.in_ground, s.continuation_overflow),
                             Err(e) => {
                                 let reply = Frame::res_json(
                                     req_id,
                                     &json!({ "ok": false, "error": e }),
                                 );
-                                self.clients[client_idx].enqueue(&reply);
+                                self.clients[client_idx].enqueue_control(&reply);
                                 return;
                             }
                         }
                     } else {
-                        (Vec::new(), true)
+                        (Vec::new(), true, false)
                     }
                 } else {
                     let in_ground = self.vt.as_ref().map(|v| v.is_vt_ground()).unwrap_or(true);
-                    (Vec::new(), in_ground)
+                    (Vec::new(), in_ground, false)
                 };
 
-                // Mark subscribed in the exact same single-threaded event boundary as `seq`
+                // Mark subscribed in the exact same single-threaded event boundary as `seq`.
+                // When sending a fresh seed, drop any stale queued Output frames so the
+                // client sees strictly RES_BYTES(seq = N) followed by EVT_OUTPUT(seq > N).
+                if want_seed {
+                    self.clients[client_idx].drop_queued_output_frames();
+                }
                 self.clients[client_idx].subscribed = true;
+                self.clients[client_idx].stream_mode = stream_mode;
+                self.clients[client_idx].pace_ms = pace_ms;
+                self.clients[client_idx].pace_max_hold_ms = pace_max_hold_ms;
+                self.clients[client_idx].paced_output.clear();
+                self.clients[client_idx].paced_since = None;
                 let cols = self.vt.as_ref().map(|v| v.cols()).unwrap_or(0);
                 let rows = self.vt.as_ref().map(|v| v.rows()).unwrap_or(0);
                 let alt = self
@@ -895,6 +2012,10 @@ impl MuxHost {
                     .as_ref()
                     .map(|v| v.is_alternate_screen())
                     .unwrap_or(false);
+                let stream_mode_str = match stream_mode {
+                    StreamMode::Raw => "raw",
+                    StreamMode::SyncPaced => "sync_paced",
+                };
                 let meta = json!({
                     "ok": true,
                     "seq": self.output_seq,
@@ -903,6 +2024,8 @@ impl MuxHost {
                     "rows": rows,
                     "alternateScreen": alt,
                     "inGround": in_ground,
+                    "continuationOverflow": continuation_overflow,
+                    "streamMode": stream_mode_str,
                     "paneDead": self.child_exited,
                     "exitCode": self.exit_code,
                     "signal": self.exit_signal,
@@ -911,16 +2034,26 @@ impl MuxHost {
                     "fgCommand": self.tracked_fg_command,
                 });
                 let reply = Frame::res_bytes(req_id, &meta, &seed_bytes);
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "unsubscribe" => {
                 self.clients[client_idx].subscribed = false;
+                self.clients[client_idx].paced_output.clear();
+                self.clients[client_idx].paced_since = None;
                 let reply = Frame::res_json(req_id, &json!({ "ok": true }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "paste" => {
+                if self.pty.is_none() || self.child_exited {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
                 let text = req.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let encoded = match self.vt {
                     Some(ref mut vt) => match vt.paste(text) {
@@ -928,7 +2061,7 @@ impl MuxHost {
                         Err(e) => {
                             let reply =
                                 Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
-                            self.clients[client_idx].enqueue(&reply);
+                            self.clients[client_idx].enqueue_control(&reply);
                             return;
                         }
                     },
@@ -937,7 +2070,7 @@ impl MuxHost {
                             req_id,
                             &json!({ "ok": false, "error": "terminal not created" }),
                         );
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
@@ -951,15 +2084,26 @@ impl MuxHost {
                             "message": "PTY write queue full",
                         }),
                     );
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                     return;
                 }
                 self.flush_pty_writes();
+                if n > 0 {
+                    self.note_activity();
+                }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "send_keys" => {
+                if self.pty.is_none() || self.child_exited {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
                 let keys_list: Vec<String> = req
                     .get("keys")
                     .and_then(|v| v.as_array())
@@ -975,7 +2119,7 @@ impl MuxHost {
                         Err(e) => {
                             let reply =
                                 Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
-                            self.clients[client_idx].enqueue(&reply);
+                            self.clients[client_idx].enqueue_control(&reply);
                             return;
                         }
                     },
@@ -984,7 +2128,7 @@ impl MuxHost {
                             req_id,
                             &json!({ "ok": false, "error": "terminal not created" }),
                         );
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
                 };
@@ -998,12 +2142,15 @@ impl MuxHost {
                             "message": "PTY write queue full",
                         }),
                     );
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                     return;
                 }
                 self.flush_pty_writes();
+                if n > 0 {
+                    self.note_activity();
+                }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "resize" => {
@@ -1026,28 +2173,33 @@ impl MuxHost {
                     .and_then(|v| v.as_u64())
                     .map(|n| n as u32);
 
-                if let Some(ref mut vt) = self.vt {
+                let (cw, ch) = if let Some(ref mut vt) = self.vt {
                     if let Err(e) = vt.resize(cols, rows, cell_w, cell_h) {
                         let reply = Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
-                        self.clients[client_idx].enqueue(&reply);
+                        self.clients[client_idx].enqueue_control(&reply);
                         return;
                     }
+                    (vt.cell_width_px(), vt.cell_height_px())
                 } else {
                     let reply = Frame::res_json(
                         req_id,
                         &json!({ "ok": false, "error": "terminal not created" }),
                     );
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                     return;
-                }
+                };
                 self.drain_vt_replies();
                 if let Some(ref pty) = self.pty {
-                    let _ = pty.resize(cols, rows);
+                    let _ = pty.resize(cols, rows, cw, ch);
                 }
                 self.flush_pty_writes();
+                if let Some(ref mut rec) = self.recorder {
+                    rec.record_resize(cols, rows);
+                }
+                self.bump_surface_epoch();
 
                 let reply = Frame::res_json(req_id, &json!({ "ok": true, "cols": cols, "rows": rows }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "set_appearance" => {
@@ -1073,38 +2225,365 @@ impl MuxHost {
                     }
                     vt.set_appearance(fg, bg, dark);
                     let reply = Frame::res_json(req_id, &json!({ "ok": true }));
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                 } else {
                     let reply = Frame::res_json(
                         req_id,
                         &json!({ "ok": false, "error": "terminal not created" }),
                     );
-                    self.clients[client_idx].enqueue(&reply);
+                    self.clients[client_idx].enqueue_control(&reply);
                 }
             }
 
             "surface_frame" => {
-                let captured_at_ms = Self::wall_ms();
-                let quiet_ms = self.quiet_ms();
-                let pane_dead = self.child_exited;
-                let rev = self.output_revision;
-                let last_out = self.last_output_wall_ms;
-                let result = match self.vt {
-                    Some(ref mut vt) => surface::capture_surface_frame(
-                        vt,
-                        pane_dead,
-                        rev,
-                        captured_at_ms,
-                        last_out,
-                        quiet_ms,
-                    ),
-                    None => Err("terminal not created".into()),
-                };
+                if self.vt.is_none() {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal not created" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+                let since_revision = req.get("sinceRevision").and_then(|v| v.as_u64());
+                let delta_only = req
+                    .get("deltaOnly")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let overscan_above = req
+                    .get("overscanAbove")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_OVERSCAN_ROWS) as u16;
+                let overscan_below = req
+                    .get("overscanBelow")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_OVERSCAN_ROWS) as u16;
+
+                if since_revision == Some(self.output_revision)
+                    && self.surface_epoch == self.surface_epoch_at_last_output
+                {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({
+                            "ok": true,
+                            "unchanged": true,
+                            "outputRevision": self.output_revision,
+                            "quietMs": self.quiet_ms(),
+                        }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+
+                let can_delta = delta_only
+                    && since_revision.is_some()
+                    && since_revision == self.last_delta_clean_rev
+                    && self.surface_epoch == self.last_delta_clean_epoch
+                    && (overscan_above, overscan_below) == self.last_delta_overscan;
+
+                let result = self.capture_surface_frame_internal(
+                    can_delta,
+                    overscan_above,
+                    overscan_below,
+                );
                 let reply = match result {
                     Ok(frame) => Frame::res_json(req_id, &json!({ "ok": true, "frame": frame })),
                     Err(e) => Frame::res_json(req_id, &json!({ "ok": false, "error": e })),
                 };
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "watch_surface" => {
+                let mode = match req.get("mode").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("sync_or_quiet") => SurfaceWatchMode::SyncOrQuiet,
+                    Some("sync_only") => SurfaceWatchMode::SyncOnly,
+                    Some("quiet_only") => SurfaceWatchMode::QuietOnly,
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown watch mode '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let quiet_ms = req
+                    .get("quietMs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DEFAULT_WATCH_QUIET_MS)
+                    .clamp(MIN_WATCH_QUIET_MS, MAX_WATCH_QUIET_MS);
+                let max_interval_ms = req
+                    .get("maxIntervalMs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DEFAULT_WATCH_MAX_INTERVAL_MS)
+                    .clamp(MIN_WATCH_MAX_INTERVAL_MS, MAX_WATCH_MAX_INTERVAL_MS);
+                let delta_only = req
+                    .get("deltaOnly")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let overscan_above = req
+                    .get("overscanAbove")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_OVERSCAN_ROWS) as u16;
+                let overscan_below = req
+                    .get("overscanBelow")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_OVERSCAN_ROWS) as u16;
+
+                self.clients[client_idx].surface_watch = Some(SurfaceWatchConfig {
+                    mode,
+                    quiet_ms,
+                    max_interval_ms,
+                    delta_only,
+                    overscan_above,
+                    overscan_below,
+                    last_pushed_rev: self.output_revision,
+                    last_pushed_epoch: self.surface_epoch,
+                    last_push_at: None,
+                    dirty_since: None,
+                });
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "outputRevision": self.output_revision,
+                    }),
+                );
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "unwatch_surface" => {
+                self.clients[client_idx].surface_watch = None;
+                let reply = Frame::res_json(req_id, &json!({ "ok": true }));
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "read_scrollback_range" => {
+                let (screen_str, screen_code) = match req.get("screen").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("primary") => ("primary", GHOSTTY_TERMINAL_SCREEN_PRIMARY),
+                    Some("alternate") => ("alternate", GHOSTTY_TERMINAL_SCREEN_ALTERNATE),
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown screen '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let emit = match req.get("mode").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("vt") => GHOSTTY_FORMATTER_FORMAT_VT,
+                    Some("plain") => GHOSTTY_FORMATTER_FORMAT_PLAIN,
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown mode '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let start_row = req
+                    .get("startRow")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let row_count = req
+                    .get("rowCount")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(MAX_SCROLLBACK_RANGE_ROWS) as usize;
+                let unwrap = req
+                    .get("unwrap")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let trim = req
+                    .get("trim")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+
+                let reply = match self.vt {
+                    Some(ref vt) => match vt.format_scrollback_range(
+                        screen_code,
+                        start_row,
+                        row_count,
+                        emit,
+                        unwrap,
+                        trim,
+                    ) {
+                        Ok(res) => {
+                            let meta = json!({
+                                "ok": true,
+                                "screen": screen_str,
+                                "startRow": start_row,
+                                "returnedRows": res.returned_rows,
+                                "totalScrollbackRows": res.total_scrollback_rows,
+                            });
+                            Frame::res_bytes(req_id, &meta, &res.bytes)
+                        }
+                        Err(e) => Frame::res_json(req_id, &json!({ "ok": false, "error": e })),
+                    },
+                    None => Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal not created" }),
+                    ),
+                };
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "search" => {
+                let needle = req.get("needle").and_then(|v| v.as_str()).unwrap_or("");
+                let max_matches = req
+                    .get("maxMatches")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DEFAULT_SEARCH_MAX_MATCHES)
+                    .clamp(1, MAX_SEARCH_MATCHES) as usize;
+                let reply = match self.vt {
+                    Some(ref vt) => match vt.search(needle, max_matches) {
+                        Ok(res) => Frame::res_json(
+                            req_id,
+                            &json!({
+                                "ok": true,
+                                "needle": res.needle,
+                                "totalMatches": res.total_matches,
+                                "activeScreen": res.active_screen,
+                                "truncated": res.truncated,
+                                "matches": res.matches,
+                            }),
+                        ),
+                        Err(e) => Frame::res_json(req_id, &json!({ "ok": false, "error": e })),
+                    },
+                    None => Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal not created" }),
+                    ),
+                };
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "send_mouse" => {
+                if self.pty.is_none() || self.child_exited {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal has no live PTY" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+                let action = match req.get("action").and_then(|v| v.as_str()) {
+                    Some(a) if !a.is_empty() => a.to_string(),
+                    _ => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "send_mouse requires 'action'" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let x = match req.get("x").and_then(|v| v.as_f64()) {
+                    Some(v) if v.is_finite() => v as f32,
+                    _ => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "send_mouse requires finite 'x'" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let y = match req.get("y").and_then(|v| v.as_f64()) {
+                    Some(v) if v.is_finite() => v as f32,
+                    _ => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "send_mouse requires finite 'y'" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let input = mouse::MouseInput {
+                    action,
+                    button: req
+                        .get("button")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    x,
+                    y,
+                    shift: req.get("shift").and_then(|v| v.as_bool()).unwrap_or(false),
+                    ctrl: req.get("ctrl").and_then(|v| v.as_bool()).unwrap_or(false),
+                    alt: req.get("alt").and_then(|v| v.as_bool()).unwrap_or(false),
+                    super_key: req
+                        .get("super")
+                        .or_else(|| req.get("superKey"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    any_button_pressed: req
+                        .get("anyButtonPressed")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                };
+
+                let encoded = match self.vt {
+                    Some(ref mut vt) => match mouse::encode_mouse(vt, &input) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            let reply =
+                                Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    },
+                    None => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "terminal not created" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let n = encoded.len();
+                if n > 0 {
+                    if !self.enqueue_pty_write(encoded) {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({
+                                "ok": false,
+                                "code": "E_BUSY",
+                                "message": "PTY write queue full",
+                            }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                    self.flush_pty_writes();
+                    self.note_activity();
+                }
+                let reply = Frame::res_json(req_id, &json!({ "ok": true, "bytesWritten": n }));
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "command_blocks" => {
+                let limit = req
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(DEFAULT_COMMAND_BLOCKS_LIMIT)
+                    .clamp(1, MAX_COMMAND_BLOCKS_LIMIT) as usize;
+                let reply = match self.vt {
+                    Some(ref vt) => Frame::res_json(
+                        req_id,
+                        &json!({ "ok": true, "blocks": vt.command_blocks(limit) }),
+                    ),
+                    None => Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal not created" }),
+                    ),
+                };
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "read_text" => {
@@ -1129,7 +2608,7 @@ impl MuxHost {
                         &json!({ "ok": false, "error": "terminal not created" }),
                     ),
                 };
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "grid_diagnostics" => {
@@ -1143,7 +2622,430 @@ impl MuxHost {
                         &json!({ "ok": false, "error": "terminal not created" }),
                     ),
                 };
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "export_snapshot" => {
+                let path_opt = match req.get("path") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => match v.as_str() {
+                        Some(s) if !s.is_empty() => Some(s),
+                        _ => {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({ "ok": false, "error": "export_snapshot 'path' must be a non-empty string" }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    },
+                };
+
+                let Some(ref vt) = self.vt else {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "terminal not created" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                };
+
+                let bytes = match snapshot::encode_snapshot(vt) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let reply = Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let cols = vt.cols();
+                let rows = vt.rows();
+                let scrollback_rows = vt.scrollback_rows();
+                let alt = vt.is_alternate_screen();
+
+                let reply = if let Some(path_str) = path_opt {
+                    match write_file_atomic_0600(Path::new(path_str), &bytes) {
+                        Ok(()) => Frame::res_json(
+                            req_id,
+                            &json!({
+                                "ok": true,
+                                "path": path_str,
+                                "bytes": bytes.len(),
+                                "cols": cols,
+                                "rows": rows,
+                                "scrollbackRows": scrollback_rows,
+                                "alternateScreen": alt,
+                            }),
+                        ),
+                        Err(e) => Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("write snapshot failed: {}", e) }),
+                        ),
+                    }
+                } else {
+                    let meta = json!({
+                        "ok": true,
+                        "bytes": bytes.len(),
+                        "cols": cols,
+                        "rows": rows,
+                        "scrollbackRows": scrollback_rows,
+                        "alternateScreen": alt,
+                    });
+                    let meta_len = serde_json::to_vec(&meta).map(|v| v.len()).unwrap_or(0);
+                    if 4usize.saturating_add(meta_len).saturating_add(bytes.len())
+                        > MAX_FRAME_PAYLOAD
+                    {
+                        Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "snapshot exceeds max frame payload; pass 'path' instead" }),
+                        )
+                    } else {
+                        Frame::res_bytes(req_id, &meta, &bytes)
+                    }
+                };
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "restore_snapshot" => {
+                if self.pty.is_some() && !self.child_exited {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "cannot restore snapshot onto live terminal" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+
+                let raw_bytes = if let Some(path_str) = req
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    match read_snapshot_file_bounded(path_str) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({ "ok": false, "error": format!("read snapshot failed: {}", e) }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    }
+                } else if let Some(b64) = req.get("dataBase64").and_then(|v| v.as_str()) {
+                    match snapshot::base64_decode(b64) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({ "ok": false, "error": format!("invalid dataBase64: {}", e) }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    }
+                } else {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "restore_snapshot requires 'path' or 'dataBase64'" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                };
+
+                let sb_bytes = req
+                    .get("scrollbackMaxBytes")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize)
+                    .unwrap_or(DEFAULT_SCROLLBACK_MAX_BYTES);
+                let sb_lines = req
+                    .get("scrollbackMaxLines")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as usize)
+                    .unwrap_or(DEFAULT_SCROLLBACK_MAX_LINES);
+
+                let mut appearance = AppearanceConfig::default();
+                let app_src = req.get("appearance").unwrap_or(req);
+                if let Some(fg) = app_src
+                    .get("fg")
+                    .or_else(|| app_src.get("foreground"))
+                    .and_then(parse_color_value)
+                {
+                    appearance.fg = fg;
+                }
+                if let Some(bg) = app_src
+                    .get("bg")
+                    .or_else(|| app_src.get("background"))
+                    .and_then(parse_color_value)
+                {
+                    appearance.bg = bg;
+                }
+                if let Some(scheme) = app_src.get("scheme").and_then(|v| v.as_str()) {
+                    appearance.dark = scheme != "light";
+                }
+
+                let profile = match req.get("capabilityProfile").and_then(|v| v.as_str()) {
+                    None | Some("") | Some("standard") => CapabilityProfile::Standard,
+                    Some("rich") => CapabilityProfile::Rich,
+                    Some(other) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("unknown capabilityProfile '{}'", other) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+
+                let vt = match snapshot::decode_snapshot(
+                    &raw_bytes,
+                    sb_bytes,
+                    sb_lines,
+                    appearance,
+                    profile,
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let reply = Frame::res_json(req_id, &json!({ "ok": false, "error": e }));
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+
+                let cols = vt.cols();
+                let rows = vt.rows();
+                let scrollback_rows = vt.scrollback_rows();
+                let alt = vt.is_alternate_screen();
+                if self.pty.is_some() && self.child_exited {
+                    self.pty = None;
+                    self.child_exited = false;
+                    self.exited_at = None;
+                    self.exit_code = None;
+                    self.exit_signal = None;
+                }
+                self.tracked_title = vt.title();
+                self.tracked_cwd = vt.pwd();
+                self.vt = Some(vt);
+                self.bump_surface_epoch();
+                self.broadcast_meta_event();
+
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "cols": cols,
+                        "rows": rows,
+                        "scrollbackRows": scrollback_rows,
+                        "alternateScreen": alt,
+                        "restored": self.pty.is_none() && self.vt.is_some(),
+                    }),
+                );
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "start_recording" => {
+                if self.recorder.is_some() {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "recording already active" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+
+                let path_str = match req.get("path").and_then(|v| v.as_str()) {
+                    Some(s) if !s.is_empty() => s,
+                    _ => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": "start_recording requires non-empty 'path'" }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                let max_bytes = req
+                    .get("maxBytes")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| {
+                        (n as usize).clamp(MIN_RECORDING_MAX_BYTES, MAX_RECORDING_MAX_BYTES)
+                    })
+                    .unwrap_or(DEFAULT_RECORDING_MAX_BYTES);
+                let include_initial_seed = req
+                    .get("includeInitialSeed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let title_opt = req
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        if !self.tracked_title.is_empty() {
+                            Some(self.tracked_title.clone())
+                        } else {
+                            None
+                        }
+                    });
+
+                let path = PathBuf::from(path_str);
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        if let Err(e) = fs::create_dir_all(parent) {
+                            let reply = Frame::res_json(
+                                req_id,
+                                &json!({ "ok": false, "error": format!("create recording dir failed: {}", e) }),
+                            );
+                            self.clients[client_idx].enqueue_control(&reply);
+                            return;
+                        }
+                    }
+                }
+
+                let mut file = match fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(&path)
+                {
+                    Ok(f) => f,
+                    Err(e) => {
+                        let reply = Frame::res_json(
+                            req_id,
+                            &json!({ "ok": false, "error": format!("open recording file failed: {}", e) }),
+                        );
+                        self.clients[client_idx].enqueue_control(&reply);
+                        return;
+                    }
+                };
+                if let Err(e) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": format!("set recording file permissions failed: {}", e) }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+
+                let cols = self.vt.as_ref().map(|v| v.cols()).unwrap_or(80).max(1);
+                let rows = self.vt.as_ref().map(|v| v.rows()).unwrap_or(24).max(1);
+                let timestamp = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let mut header = json!({
+                    "version": 2,
+                    "width": cols,
+                    "height": rows,
+                    "timestamp": timestamp,
+                });
+                if let Some(title) = title_opt {
+                    header["title"] = json!(title);
+                }
+                let header_line = format!("{}\n", header);
+                if header_line.len() > max_bytes {
+                    let _ = fs::remove_file(&path);
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "recording header exceeds maxBytes" }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+                if let Err(e) = file.write_all(header_line.as_bytes()) {
+                    let _ = fs::remove_file(&path);
+                    let reply = Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": format!("write recording header failed: {}", e) }),
+                    );
+                    self.clients[client_idx].enqueue_control(&reply);
+                    return;
+                }
+
+                let mut recorder = AsciicastRecorder {
+                    path,
+                    file,
+                    started_at: Instant::now(),
+                    bytes_written: header_line.len(),
+                    max_bytes,
+                    events_written: 0,
+                    truncated: false,
+                };
+
+                if include_initial_seed {
+                    if let Some(ref vt) = self.vt {
+                        if let Ok(seed_bytes) = seed::build_seed(vt, 0) {
+                            if !seed_bytes.is_empty() {
+                                let seed_text = String::from_utf8_lossy(&seed_bytes);
+                                recorder.write_event(0.0, "o", &seed_text);
+                            }
+                        }
+                    }
+                }
+                recorder.flush();
+
+                let bytes_written = recorder.bytes_written;
+                let events_written = recorder.events_written;
+                let truncated = recorder.truncated;
+                self.recorder = Some(recorder);
+
+                let reply = Frame::res_json(
+                    req_id,
+                    &json!({
+                        "ok": true,
+                        "path": path_str,
+                        "maxBytes": max_bytes,
+                        "bytesWritten": bytes_written,
+                        "eventsWritten": events_written,
+                        "truncated": truncated,
+                    }),
+                );
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "stop_recording" => {
+                let reply = if let Some(mut rec) = self.recorder.take() {
+                    rec.flush();
+                    Frame::res_json(
+                        req_id,
+                        &json!({
+                            "ok": true,
+                            "path": rec.path.to_string_lossy(),
+                            "bytesWritten": rec.bytes_written,
+                            "eventsWritten": rec.events_written,
+                            "truncated": rec.truncated,
+                        }),
+                    )
+                } else {
+                    Frame::res_json(
+                        req_id,
+                        &json!({ "ok": false, "error": "no active recording" }),
+                    )
+                };
+                self.clients[client_idx].enqueue_control(&reply);
+            }
+
+            "recording_status" => {
+                let reply = if let Some(ref rec) = self.recorder {
+                    Frame::res_json(
+                        req_id,
+                        &json!({
+                            "ok": true,
+                            "active": true,
+                            "path": rec.path.to_string_lossy(),
+                            "bytesWritten": rec.bytes_written,
+                            "maxBytes": rec.max_bytes,
+                            "eventsWritten": rec.events_written,
+                            "truncated": rec.truncated,
+                            "elapsedMs": rec.started_at.elapsed().as_millis() as u64,
+                        }),
+                    )
+                } else {
+                    Frame::res_json(req_id, &json!({ "ok": true, "active": false }))
+                };
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "get_meta" => {
@@ -1162,7 +3064,7 @@ impl MuxHost {
                         }),
                     )
                 };
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "set_meta" => {
@@ -1190,7 +3092,7 @@ impl MuxHost {
                     }
                 }
                 let reply = Frame::res_json(req_id, &json!({ "ok": true }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "read_output_tail" => {
@@ -1212,7 +3114,7 @@ impl MuxHost {
                     "totalTailBytes": total,
                 });
                 let reply = Frame::res_bytes(req_id, &meta, &raw);
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             "kill" => {
@@ -1232,25 +3134,14 @@ impl MuxHost {
                     }
                     _ => 2000,
                 };
-
-                self.kill_child_group(sig, grace_ms);
-
-                let reply = Frame::res_json(
-                    req_id,
-                    &json!({
-                        "ok": true,
-                        "paneDead": self.child_exited,
-                        "exitCode": self.exit_code,
-                        "signal": self.exit_signal,
-                    }),
-                );
-                self.clients[client_idx].enqueue(&reply);
+                let client_id = self.clients[client_idx].id;
+                self.start_or_join_kill(sig, grace_ms, Some((client_id, req_id)), false);
             }
 
             "ack_destroy" | "ackDestroy" => {
-                self.should_exit = true;
+                self.request_exit();
                 let reply = Frame::res_json(req_id, &json!({ "ok": true }));
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
 
             other => {
@@ -1258,10 +3149,81 @@ impl MuxHost {
                     req_id,
                     &json!({ "ok": false, "error": format!("unknown op '{}'", other) }),
                 );
-                self.clients[client_idx].enqueue(&reply);
+                self.clients[client_idx].enqueue_control(&reply);
             }
         }
     }
+}
+
+struct ZeroizeMapGuard(Option<BTreeMap<String, String>>);
+
+impl ZeroizeMapGuard {
+    fn new(map: BTreeMap<String, String>) -> Self {
+        Self(Some(map))
+    }
+
+    fn as_map(&self) -> &BTreeMap<String, String> {
+        self.0.as_ref().expect("ZeroizeMapGuard map already taken")
+    }
+}
+
+impl Drop for ZeroizeMapGuard {
+    fn drop(&mut self) {
+        if let Some(map) = self.0.take() {
+            zeroize_string_map(map);
+        }
+    }
+}
+
+fn zeroize_secret_env_in_value(val: &mut Value) {
+    if let Some(obj) = val.as_object_mut() {
+        if let Some(Value::Object(secret_map)) = obj.remove("secretEnv") {
+            for (k, v) in secret_map {
+                let mut kb = k.into_bytes();
+                zeroize_bytes(&mut kb);
+                if let Value::String(s) = v {
+                    let mut vb = s.into_bytes();
+                    zeroize_bytes(&mut vb);
+                }
+            }
+        }
+    }
+}
+
+fn read_snapshot_file_bounded(path: &str) -> io::Result<Vec<u8>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "snapshot path is not a regular file",
+        ));
+    }
+    if meta.len() > MAX_SNAPSHOT_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "snapshot file exceeds maximum size ({} bytes)",
+                MAX_SNAPSHOT_BYTES
+            ),
+        ));
+    }
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(1024 * 1024));
+    file.take((MAX_SNAPSHOT_BYTES + 1) as u64)
+        .read_to_end(&mut buf)?;
+    if buf.len() > MAX_SNAPSHOT_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "snapshot file exceeds maximum size ({} bytes)",
+                MAX_SNAPSHOT_BYTES
+            ),
+        ));
+    }
+    Ok(buf)
 }
 
 fn extract_string_map(v: Option<&Value>) -> BTreeMap<String, String> {
@@ -1279,7 +3241,11 @@ fn extract_string_map(v: Option<&Value>) -> BTreeMap<String, String> {
 fn parse_signal(v: Option<&Value>) -> Option<libc::c_int> {
     let v = v?;
     if let Some(n) = v.as_i64() {
-        return Some(n as libc::c_int);
+        return if (1..=64).contains(&n) {
+            Some(n as libc::c_int)
+        } else {
+            None
+        };
     }
     let s = v.as_str()?.trim().to_ascii_uppercase();
     let s = s.strip_prefix("SIG").unwrap_or(&s);
@@ -1311,24 +3277,39 @@ fn set_fd_flags(fd: RawFd, nonblock: bool, cloexec: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn acquire_socket_lock(sock_path: &Path) -> io::Result<(File, PathBuf)> {
+fn acquire_socket_lock(sock_path: &Path) -> io::Result<(File, PathBuf, u64, u64)> {
     let mut lock_os = sock_path.as_os_str().to_os_string();
     lock_os.push(".lock");
     let lock_path = PathBuf::from(lock_os);
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)?;
-    let _ = fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600));
-    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if rc != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!("socket already owned by another riffet-mux: {}", sock_path.display()),
-        ));
+    loop {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&lock_path)?;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!(
+                    "socket already owned by another riffet-mux: {}",
+                    sock_path.display()
+                ),
+            ));
+        }
+        let fd_meta = file.metadata()?;
+        let dev = fd_meta.dev();
+        let ino = fd_meta.ino();
+        // Verify lock_path still refers to the locked inode (prevents unlink-while-locked race)
+        match fs::metadata(&lock_path) {
+            Ok(path_meta) if path_meta.dev() == dev && path_meta.ino() == ino => {
+                return Ok((file, lock_path, dev, ino));
+            }
+            _ => continue,
+        }
     }
-    Ok((file, lock_path))
 }
 
 fn install_signal_pipe() -> io::Result<(RawFd, RawFd)> {
@@ -1380,7 +3361,7 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
         let _ = fs::create_dir_all(&config.state_dir);
     }
 
-    let (_lock_file, lock_path) = acquire_socket_lock(&config.socket_path)?;
+    let (lock_file, lock_path, lock_dev, lock_ino) = acquire_socket_lock(&config.socket_path)?;
 
     // Remove stale socket file now that we hold the exclusive flock
     if config.socket_path.exists() {
@@ -1419,14 +3400,19 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
 
     loop {
         if host.should_exit {
-            // Flush any queued ack_destroy responses before exiting
+            // Flush any queued ack_destroy / kill responses before exiting,
+            // bounded by a hard exit_deadline so a blocked client cannot stall exit.
             let mut any_pending = false;
             for c in &mut host.clients {
                 if c.has_pending_write() && c.flush_writes() && c.has_pending_write() {
                     any_pending = true;
                 }
             }
-            if !any_pending {
+            let deadline_expired = host
+                .exit_deadline
+                .map(|dl| Instant::now() >= dl)
+                .unwrap_or(true);
+            if !any_pending || deadline_expired {
                 break;
             }
         }
@@ -1434,10 +3420,19 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
         // Check dead retention TTL
         if host.child_exited {
             if let Some(exited_at) = host.exited_at {
-                if exited_at.elapsed().as_millis() as u64 >= host.config.dead_retention_ms {
+                if exited_at.elapsed().as_millis() >= host.config.dead_retention_ms as u128 {
                     break;
                 }
             }
+        }
+
+        // Check uncreated orphan TTL (do not kill offline snapshot-restored hosts)
+        if host.pty.is_none()
+            && host.vt.is_none()
+            && host.config.uncreated_ttl_ms > 0
+            && host.start_mono.elapsed().as_millis() >= host.config.uncreated_ttl_ms as u128
+        {
+            break;
         }
 
         pollfds.clear();
@@ -1447,14 +3442,20 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             events: libc::POLLIN,
             revents: 0,
         });
-        // Index 1: listener socket
-        pollfds.push(libc::pollfd {
-            fd: listen_fd,
-            events: libc::POLLIN,
-            revents: 0,
-        });
+        // Optional listener socket (stop accepting new connections once exiting)
+        let listen_poll_idx = if !host.should_exit {
+            let idx = pollfds.len();
+            pollfds.push(libc::pollfd {
+                fd: listen_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+            Some(idx)
+        } else {
+            None
+        };
 
-        // Optional index 2: PTY master fd
+        // Optional PTY master fd
         let pty_poll_idx = match host.pty {
             Some(ref p) if !p.closed => {
                 let mut ev = libc::POLLIN;
@@ -1489,25 +3490,95 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             });
         }
 
-        // Compute poll timeout
-        let mut timeout_ms: libc::c_int = if host.should_exit {
-            50
-        } else if host.pty.is_some() && !host.child_exited {
-            250
-        } else {
-            1000
-        };
+        // Adaptive zero-idle-wakeup poll timeout (-1 = sleep indefinitely when no timer is active)
+        let now = Instant::now();
+        let mut timeout_ms: libc::c_int = -1;
+        if host.should_exit {
+            let rem = host
+                .exit_deadline
+                .map(|dl| remaining_ms_ceil(now, dl))
+                .unwrap_or(0);
+            timeout_ms = min_poll_timeout(timeout_ms, rem.min(50));
+        }
+        if let Some(ref ks) = host.pending_kill {
+            timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, ks.deadline()));
+        }
         if host.child_exited {
             if let Some(exited_at) = host.exited_at {
-                let elapsed = exited_at.elapsed().as_millis() as u64;
-                let rem = host.config.dead_retention_ms.saturating_sub(elapsed);
-                timeout_ms = timeout_ms.min(rem.min(i32::MAX as u64) as libc::c_int);
+                if let Some(dl) =
+                    exited_at.checked_add(Duration::from_millis(host.config.dead_retention_ms))
+                {
+                    timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, dl));
+                }
+            }
+        }
+        if host.pty.is_none() && host.vt.is_none() && host.config.uncreated_ttl_ms > 0 {
+            if let Some(dl) = host
+                .start_mono
+                .checked_add(Duration::from_millis(host.config.uncreated_ttl_ms))
+            {
+                timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, dl));
+            }
+        }
+        if !host.child_exited && host.pty.is_some() {
+            if let Some(probe_at) = host.next_probe_at {
+                timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, probe_at));
+            }
+        }
+        let sync_active = host.vt.as_ref().map(|v| v.sync_active()).unwrap_or(false);
+        for c in &host.clients {
+            if c.closing || c.peer_eof {
+                continue;
+            }
+            if c.subscribed && c.stream_mode == StreamMode::SyncPaced {
+                if let Some(since) = c.paced_since {
+                    if !c.paced_output.is_empty() {
+                        let hold_ms = if sync_active {
+                            c.pace_max_hold_ms
+                        } else {
+                            c.pace_ms.min(c.pace_max_hold_ms)
+                        };
+                        if let Some(dl) = since.checked_add(Duration::from_millis(hold_ms)) {
+                            timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, dl));
+                        }
+                    }
+                }
+            }
+            if host.vt.is_some() {
+                if let Some(ref watch) = c.surface_watch {
+                    if watch.mode != SurfaceWatchMode::SyncOnly
+                        && watch.has_unpushed(host.output_revision, host.surface_epoch)
+                    {
+                        if let Some(max_dl) = watch
+                            .max_interval_anchor(now)
+                            .checked_add(Duration::from_millis(watch.max_interval_ms))
+                        {
+                            timeout_ms =
+                                min_poll_timeout(timeout_ms, remaining_ms_ceil(now, max_dl));
+                        }
+
+                        if watch.mode == SurfaceWatchMode::QuietOnly || !sync_active {
+                            let quiet_anchor = match (host.last_output_mono, watch.dirty_since) {
+                                (Some(a), Some(b)) => Some(a.max(b)),
+                                (a, b) => a.or(b),
+                            }
+                            .unwrap_or(now);
+                            if let Some(quiet_dl) =
+                                quiet_anchor.checked_add(Duration::from_millis(watch.quiet_ms))
+                            {
+                                timeout_ms =
+                                    min_poll_timeout(timeout_ms, remaining_ms_ceil(now, quiet_dl));
+                            }
+                        }
+                    }
+                }
             }
         }
 
         let ready = unsafe {
             libc::poll(pollfds.as_mut_ptr(), pollfds.len() as libc::nfds_t, timeout_ms)
         };
+        host.poll_wakeups = host.poll_wakeups.saturating_add(1);
         if ready < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::Interrupted {
@@ -1545,35 +3616,39 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
                 host.handle_child_exit();
             }
             if got_term {
-                host.kill_child_group(libc::SIGTERM, 500);
-                break;
+                host.start_or_join_kill(libc::SIGTERM, 500, None, true);
             }
         }
 
         // 2. Accept new Unix socket connections
-        if (pollfds[1].revents & libc::POLLIN) != 0 {
-            loop {
-                let client_fd =
-                    unsafe { libc::accept(listen_fd, std::ptr::null_mut(), std::ptr::null_mut()) };
-                if client_fd < 0 {
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::WouldBlock
-                        || err.kind() == io::ErrorKind::Interrupted
-                    {
+        if let Some(l_idx) = listen_poll_idx {
+            if (pollfds[l_idx].revents & libc::POLLIN) != 0 {
+                loop {
+                    let client_fd = unsafe {
+                        libc::accept(listen_fd, std::ptr::null_mut(), std::ptr::null_mut())
+                    };
+                    if client_fd < 0 {
+                        let err = io::Error::last_os_error();
+                        if err.kind() == io::ErrorKind::WouldBlock
+                            || err.kind() == io::ErrorKind::Interrupted
+                        {
+                            break;
+                        }
                         break;
                     }
-                    break;
-                }
-                if host.clients.len() >= MAX_CLIENTS
-                    || set_fd_flags(client_fd, true, true).is_err()
-                    || proc_info::verify_peer_uid(client_fd).is_err()
-                {
-                    unsafe {
-                        libc::close(client_fd);
+                    if host.clients.len() >= MAX_CLIENTS
+                        || set_fd_flags(client_fd, true, true).is_err()
+                        || proc_info::verify_peer_uid(client_fd).is_err()
+                    {
+                        unsafe {
+                            libc::close(client_fd);
+                        }
+                        continue;
                     }
-                    continue;
+                    let cid = host.next_client_id;
+                    host.next_client_id = host.next_client_id.wrapping_add(1).max(1);
+                    host.clients.push(ClientConn::new(cid, client_fd));
                 }
-                host.clients.push(ClientConn::new(client_fd));
             }
         }
 
@@ -1640,12 +3715,16 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
                     host.clients[i].closing = true;
                 }
             }
-            if host.clients[i].peer_eof && !host.clients[i].has_pending_write() {
+            let cid = host.clients[i].id;
+            if host.clients[i].peer_eof
+                && !host.clients[i].has_pending_write()
+                && !host.has_pending_kill_for(cid)
+            {
                 host.clients[i].closing = true;
             }
         }
 
-        // 4. PTY master POLLOUT & POLLIN (fair bounded read per tick)
+        // 4. PTY master POLLOUT & POLLIN (fair bounded batched read per tick)
         if let Some(p_idx) = pty_poll_idx {
             let revents = pollfds[p_idx].revents;
             if (revents & libc::POLLOUT) != 0 {
@@ -1659,34 +3738,74 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
             }
         }
 
-        // Flush any newly enqueued events/responses to clients right away
-        for c in &mut host.clients {
-            if !c.closing && c.has_pending_write() && !c.flush_writes() {
-                c.closing = true;
+        // 5. Advance non-blocking kill state machine (SIGCHLD / PTY EOF / stage deadline)
+        host.advance_pending_kill();
+
+        // 5.5 Flush timed sync_paced streams and event-driven surface watchers
+        host.flush_paced_outputs(false);
+        host.flush_surface_watches();
+
+        // 6. Flush any newly enqueued events/responses to clients right away & prune closed clients
+        for i in 0..host.clients.len() {
+            if !host.clients[i].closing
+                && host.clients[i].has_pending_write()
+                && !host.clients[i].flush_writes()
+            {
+                host.clients[i].closing = true;
             }
-            if c.peer_eof && !c.has_pending_write() {
-                c.closing = true;
+            let cid = host.clients[i].id;
+            if host.clients[i].peer_eof
+                && !host.clients[i].has_pending_write()
+                && !host.has_pending_kill_for(cid)
+            {
+                host.clients[i].closing = true;
             }
         }
-
-        // Prune closed clients
         host.clients.retain(|c| !c.closing);
 
-        // Periodic foreground command / cwd probe (~300ms)
-        if !host.child_exited && host.last_proc_probe.elapsed().as_millis() >= 300 {
-            host.last_proc_probe = Instant::now();
-            host.probe_foreground_process();
+        // 7. Adaptive event-driven foreground command / cwd probe with exponential backoff
+        if !host.child_exited && host.pty.is_some() {
+            let now = Instant::now();
+            let silent_ms = now
+                .saturating_duration_since(host.last_activity_at)
+                .as_millis() as u64;
+            if let Some(probe_at) = host.next_probe_at {
+                if now >= probe_at {
+                    host.probe_foreground_process();
+                    if silent_ms >= PROBE_IDLE_STOP_MS && host.clients.is_empty() {
+                        host.next_probe_at = None;
+                    } else {
+                        host.probe_interval_ms = next_probe_backoff_ms(host.probe_interval_ms);
+                        host.next_probe_at =
+                            Some(now + Duration::from_millis(host.probe_interval_ms));
+                    }
+                } else if silent_ms >= PROBE_IDLE_STOP_MS && host.clients.is_empty() {
+                    host.next_probe_at = None;
+                }
+            }
         }
     }
 
-    // Cleanup signal pipe, socket, and lock file
+    // Flush any active recording before exiting
+    if let Some(ref mut rec) = host.recorder {
+        rec.flush();
+    }
+
+    // Cleanup signal pipe, listener, socket, and lock file (verify inode while holding flock)
     SIGNAL_PIPE_WR.store(-1, Ordering::SeqCst);
     unsafe {
         libc::close(sig_rd);
         libc::close(sig_wr);
     }
     drop(listener);
-    let _ = fs::remove_file(&sock_path_cleanup);
-    let _ = fs::remove_file(&lock_path);
+    if sock_path_cleanup.exists() {
+        let _ = fs::remove_file(&sock_path_cleanup);
+    }
+    if let Ok(path_meta) = fs::metadata(&lock_path) {
+        if path_meta.dev() == lock_dev && path_meta.ino() == lock_ino {
+            let _ = fs::remove_file(&lock_path);
+        }
+    }
+    drop(lock_file);
     Ok(())
 }

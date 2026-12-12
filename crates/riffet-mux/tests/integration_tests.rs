@@ -1,4 +1,6 @@
-use riffet_mux::protocol::{Frame, MuxClient, KIND_EVT_JSON, KIND_EVT_OUTPUT, KIND_RES_JSON};
+use riffet_mux::protocol::{
+    Frame, MuxClient, KIND_EVT_JSON, KIND_EVT_OUTPUT, KIND_INPUT_BYTES, KIND_RES_JSON,
+};
 use serde_json::json;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -43,22 +45,37 @@ struct SpawnedHost {
 
 impl SpawnedHost {
     fn start(dir: &Path, id: &str, dead_retention_ms: u64) -> Self {
+        Self::start_with_uncreated_ttl(dir, id, dead_retention_ms, None)
+    }
+
+    fn start_with_uncreated_ttl(
+        dir: &Path,
+        id: &str,
+        dead_retention_ms: u64,
+        uncreated_ttl_ms: Option<u64>,
+    ) -> Self {
         let sock_dir = dir.join("sockets");
         let state_dir = dir.join("state");
         let sock = sock_dir.join(format!("{id}.sock"));
 
+        let mut args = vec![
+            "serve".to_string(),
+            "--socket".to_string(),
+            sock.to_str().unwrap().to_string(),
+            "--state-dir".to_string(),
+            state_dir.to_str().unwrap().to_string(),
+            "--terminal-id".to_string(),
+            id.to_string(),
+            "--dead-retention-ms".to_string(),
+            dead_retention_ms.to_string(),
+        ];
+        if let Some(ttl) = uncreated_ttl_ms {
+            args.push("--uncreated-ttl-ms".to_string());
+            args.push(ttl.to_string());
+        }
+
         let mut child = Command::new(bin_path())
-            .args([
-                "serve",
-                "--socket",
-                sock.to_str().unwrap(),
-                "--state-dir",
-                state_dir.to_str().unwrap(),
-                "--terminal-id",
-                id,
-                "--dead-retention-ms",
-                &dead_retention_ms.to_string(),
-            ])
+            .args(&args)
             .env("HOST_LEAK_VAR", "MUST_NOT_LEAK_TO_PTY_CHILD")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -666,4 +683,1775 @@ printf 'AFTER_RESET_DONE\r\n'
     );
 
     let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_nonblocking_kill_escalates_without_stalling_other_clients() {
+    let tmp = TempMuxDir::new("nb-kill");
+    let host = SpawnedHost::start(&tmp.path, "nb-kill-term", 30_000);
+
+    let mut c1 = MuxClient::connect(&host.sock).unwrap();
+    let mut c2 = MuxClient::connect(&host.sock).unwrap();
+
+    let _ = c1
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "trap '' TERM; echo TRAP_READY; sleep 30"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut c1, "TRAP_READY", Duration::from_secs(5));
+
+    // Initiate kill(SIGTERM, graceMs: 1200) on connection A without waiting yet
+    let kill_started = Instant::now();
+    let kill_req_id = c1.alloc_req_id();
+    c1.send_frame(&Frame::req_json(
+        kill_req_id,
+        &json!({ "op": "kill", "signal": "SIGTERM", "graceMs": 1200 }),
+    ))
+    .unwrap();
+
+    // Give the host a brief moment to enter Grace stage, then query status on connection B
+    std::thread::sleep(Duration::from_millis(60));
+    let t_status = Instant::now();
+    let st = c2.request_json(&json!({ "op": "status" })).unwrap();
+    let status_latency = t_status.elapsed();
+    assert_eq!(st["ok"], true);
+    assert!(
+        status_latency < Duration::from_millis(150),
+        "status RPC on connection B stalled during kill grace: {:?}",
+        status_latency
+    );
+    assert_eq!(
+        st["alive"], true,
+        "child trapping SIGTERM should still be alive during grace window"
+    );
+
+    // Wait for connection A's kill response (must escalate to SIGKILL after grace)
+    c1.stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let kill_resp = loop {
+        let f = c1.read_frame().expect("read kill response on c1");
+        if f.req_id == kill_req_id {
+            assert_eq!(f.kind, KIND_RES_JSON);
+            break serde_json::from_slice::<serde_json::Value>(&f.payload).unwrap();
+        }
+    };
+    let kill_elapsed = kill_started.elapsed();
+    assert_eq!(kill_resp["ok"], true);
+    assert_eq!(kill_resp["paneDead"], true);
+    assert_eq!(kill_resp["signal"], libc::SIGKILL);
+    assert!(
+        kill_elapsed >= Duration::from_millis(1000),
+        "kill should have waited for grace window before SIGKILL, elapsed={:?}",
+        kill_elapsed
+    );
+
+    let _ = c2.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_dual_lane_backpressure_survives_and_keeps_control_alive() {
+    let tmp = TempMuxDir::new("backpressure");
+    let host = SpawnedHost::start(&tmp.path, "bp-term", 30_000);
+
+    let mut probe = MuxClient::connect(&host.sock).unwrap();
+    let mut slow = MuxClient::connect(&host.sock).unwrap();
+
+    let _ = probe
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    // Slow client subscribes and intentionally stops reading so output queue overflows > 4 MiB
+    let (sub_meta, _seed) = slow
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": true }))
+        .unwrap();
+    assert_eq!(sub_meta["ok"], true);
+
+    // Wait until host records at least 1 output drop on the slow client
+    let drop_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let st = probe.request_json(&json!({ "op": "status" })).unwrap();
+        if st["outputDrops"].as_u64().unwrap_or(0) >= 1 {
+            break;
+        }
+        if Instant::now() >= drop_deadline {
+            panic!("timed out waiting for output backpressure drop; status={st}");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    // On the EXACT SAME slow connection, send status RPC and Ctrl+C input, then drain frames
+    let status_req_id = slow.alloc_req_id();
+    slow.send_frame(&Frame::req_json(status_req_id, &json!({ "op": "status" })))
+        .unwrap();
+    let ctrlc_req_id = slow.alloc_req_id();
+    slow.send_frame(&Frame::new(KIND_INPUT_BYTES, ctrlc_req_id, vec![0x03]))
+        .unwrap();
+
+    slow.stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut saw_output_lagged = false;
+    let mut saw_status_ok = false;
+    let mut saw_ctrlc_ok = false;
+
+    while !(saw_output_lagged && saw_status_ok && saw_ctrlc_ok) {
+        let f = slow
+            .read_frame()
+            .expect("slow client connection must stay alive after output backpressure");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "output_lagged" {
+                assert!(
+                    v["droppedBytes"].as_u64().unwrap_or(0) > 0,
+                    "output_lagged must report droppedBytes > 0: {v}"
+                );
+                assert!(v["seq"].as_u64().unwrap_or(0) > 0);
+                saw_output_lagged = true;
+            }
+        } else if f.kind == KIND_RES_JSON && f.req_id == status_req_id {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_eq!(v["ok"], true);
+            assert!(v["outputDrops"].as_u64().unwrap_or(0) >= 1);
+            saw_status_ok = true;
+        } else if f.kind == KIND_RES_JSON && f.req_id == ctrlc_req_id {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_eq!(v["ok"], true);
+            saw_ctrlc_ok = true;
+        }
+    }
+
+    // Verify Ctrl+C actually stopped `yes`
+    let exit_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let st = slow.request_json(&json!({ "op": "status" })).unwrap();
+        if st["paneDead"] == true {
+            break;
+        }
+        if Instant::now() >= exit_deadline {
+            panic!("Ctrl+C on slow connection did not terminate child; status={st}");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    let _ = slow.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_idle_zero_busy_wakeups() {
+    let tmp = TempMuxDir::new("idle-wake");
+    let host = SpawnedHost::start(&tmp.path, "idle-term", 30_000);
+
+    let mut c1 = MuxClient::connect(&host.sock).unwrap();
+    let _ = c1
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "echo IDLE_READY; exec sleep 30"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut c1, "IDLE_READY", Duration::from_secs(5));
+
+    // Allow initial 300ms + 600ms backoff probes to settle before measuring
+    std::thread::sleep(Duration::from_millis(1100));
+
+    let m1 = c1.request_json(&json!({ "op": "metrics" })).unwrap();
+    assert_eq!(m1["ok"], true);
+    for key in [
+        "memoryUsageBytes",
+        "vtProcessingError",
+        "cursorAtPrompt",
+        "ptyWriteQueueBytes",
+        "outputDrops",
+        "pollWakeups",
+        "subscribers",
+        "clients",
+        "uptimeMs",
+        "outputSeq",
+        "outputRevision",
+        "quietMs",
+    ] {
+        assert!(m1.get(key).is_some(), "metrics missing field {key}: {m1}");
+    }
+    let w1 = m1["pollWakeups"].as_u64().unwrap();
+
+    // Close all connections and stay silent for 1.5s
+    drop(c1);
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut c2 = MuxClient::connect(&host.sock).unwrap();
+    let m2 = c2.request_json(&json!({ "op": "metrics" })).unwrap();
+    let w2 = m2["pollWakeups"].as_u64().unwrap();
+    let delta = w2.saturating_sub(w1);
+    assert!(
+        delta <= 5,
+        "expected minimal pollWakeups during 1.5s idle window (no 250ms busy loop), got delta={delta} (w1={w1}, w2={w2})"
+    );
+
+    let _ = c2.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = c2.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_uncreated_orphan_ttl_exits_and_cleans_socket() {
+    let tmp = TempMuxDir::new("orphan-ttl");
+    let mut host = SpawnedHost::start_with_uncreated_ttl(&tmp.path, "orphan-term", 30_000, Some(200));
+
+    let mut lock_os = host.sock.as_os_str().to_os_string();
+    lock_os.push(".lock");
+    let lock_path = PathBuf::from(lock_os);
+
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let status = loop {
+        if let Some(st) = host.child.try_wait().expect("try_wait orphan daemon") {
+            break st;
+        }
+        if Instant::now() >= deadline {
+            panic!("uncreated daemon did not exit within 1s (ttl=200ms)");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        status.success(),
+        "uncreated orphan daemon should exit cleanly, got {:?}",
+        status
+    );
+    assert!(
+        !host.sock.exists(),
+        "socket must be cleaned up after uncreated TTL exit"
+    );
+    assert!(
+        !lock_path.exists(),
+        "lock file must be cleaned up after uncreated TTL exit"
+    );
+}
+
+#[test]
+fn integration_pixel_geometry_sync_on_create_and_resize() {
+    let tmp = TempMuxDir::new("pixel-geom");
+    let host = SpawnedHost::start(&tmp.path, "px-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    // Verify new hello capabilities
+    let hello = client.request_json(&json!({ "op": "hello" })).unwrap();
+    let caps: Vec<&str> = hello["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    for required in ["dual_lane_backpressure", "nonblocking_kill", "metrics"] {
+        assert!(
+            caps.contains(&required),
+            "hello.capabilities missing {required}: {caps:?}"
+        );
+    }
+
+    let python = std::env::var("PATH")
+        .unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+        .split(':')
+        .map(|d| Path::new(d).join("python3"))
+        .find(|p| p.is_file())
+        .expect("python3 must be available in PATH for TIOCGWINSZ test");
+
+    let py_script = r#"
+import fcntl, struct, sys, termios
+def report(tag):
+    r, c, x, y = struct.unpack('HHHH', fcntl.ioctl(0, termios.TIOCGWINSZ, b'\x00' * 8))
+    print(f'{tag}={r}x{c}:{x}x{y}', flush=True)
+report('INIT')
+sys.stdin.readline()
+report('AFTER')
+"#;
+
+    let create_res = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cellWidthPx": 9,
+            "cellHeightPx": 18,
+            "cwd": "/tmp",
+            "command": python.to_str().unwrap(),
+            "args": ["-c", py_script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+
+    let init_text = wait_for_text(&mut client, "INIT=24x80:720x432", Duration::from_secs(5));
+    assert!(init_text.contains("INIT=24x80:720x432"));
+
+    // Verify subscribe meta exposes continuationOverflow
+    let (sub_meta, _seed) = client
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": true }))
+        .unwrap();
+    assert_eq!(sub_meta["continuationOverflow"], false);
+
+    // Resize with explicit cell pixel dimensions: 90*10=900, 30*20=600
+    let resize_res = client
+        .request_json(&json!({
+            "op": "resize",
+            "cols": 90,
+            "rows": 30,
+            "cellWidthPx": 10,
+            "cellHeightPx": 20
+        }))
+        .unwrap();
+    assert_eq!(resize_res["ok"], true);
+
+    client.send_input(b"\n", true).unwrap();
+    let after_text = wait_for_text(&mut client, "AFTER=30x90:900x600", Duration::from_secs(5));
+    assert!(after_text.contains("AFTER=30x90:900x600"));
+
+    // Verify incremental fields on status
+    let st = client.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(st["ok"], true);
+    for key in [
+        "memoryUsageBytes",
+        "vtProcessingError",
+        "cursorAtPrompt",
+        "ptyWriteQueueBytes",
+        "outputDrops",
+        "pollWakeups",
+    ] {
+        assert!(st.get(key).is_some(), "status missing field {key}: {st}");
+    }
+
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_surface_frame_since_revision_delta_overscan_and_rich_profile() {
+    let tmp = TempMuxDir::new("surface-delta");
+    let host = SpawnedHost::start(&tmp.path, "surf-term", 30_000);
+    let mut c1 = MuxClient::connect(&host.sock).unwrap();
+    let mut c2 = MuxClient::connect(&host.sock).unwrap();
+
+    // Verify all M2-C hello.capabilities
+    let hello = c1.request_json(&json!({ "op": "hello" })).unwrap();
+    let caps: Vec<&str> = hello["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    for required in [
+        "surface_delta",
+        "surface_watch",
+        "surface_overscan",
+        "scrollback_paging",
+        "search",
+        "mouse_encode",
+        "command_blocks",
+        "modern_events",
+        "sync_paced_stream",
+        "capability_profiles",
+    ] {
+        assert!(
+            caps.contains(&required),
+            "hello.capabilities missing {required}: {caps:?}"
+        );
+    }
+
+    let script = r#"
+stty raw -echo
+i=0
+while [ $i -lt 30 ]; do
+    printf 'HIST_LINE_%02d\r\n' "$i"
+    i=$((i + 1))
+done
+printf 'INITIAL_DONE\r\n'
+read _line
+printf '\033[2;1H\033[2KDELTA_ROW_TWO'
+printf '\033[24;1H'
+read _line2
+"#;
+
+    let create_res = c1
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" },
+            "capabilityProfile": "rich",
+            "kittyImageStorageLimit": 8388608
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+
+    wait_for_text(&mut c1, "INITIAL_DONE", Duration::from_secs(5));
+
+    // 1. Baseline full surface_frame
+    let f1 = c1.request_json(&json!({ "op": "surface_frame" })).unwrap();
+    assert_eq!(f1["ok"], true);
+    assert_eq!(f1["frame"]["delta"], false);
+    assert_eq!(f1["frame"]["rowsData"].as_array().unwrap().len(), 24);
+    let rev1 = f1["frame"]["outputRevision"].as_u64().unwrap();
+
+    // 2. sinceRevision == current revision -> unchanged fast path
+    let unchanged = c1
+        .request_json(&json!({ "op": "surface_frame", "sinceRevision": rev1 }))
+        .unwrap();
+    assert_eq!(unchanged["ok"], true);
+    assert_eq!(unchanged["unchanged"], true);
+    assert_eq!(unchanged["outputRevision"], rev1);
+    assert!(unchanged.get("frame").is_none());
+
+    // 3. Mutate a single row and request deltaOnly with matching sinceRevision
+    c1.send_input(b"\n", true).unwrap();
+    wait_for_text(&mut c1, "DELTA_ROW_TWO", Duration::from_secs(5));
+
+    let f2 = c1
+        .request_json(&json!({
+            "op": "surface_frame",
+            "sinceRevision": rev1,
+            "deltaOnly": true
+        }))
+        .unwrap();
+    assert_eq!(f2["ok"], true);
+    assert_eq!(f2["frame"]["delta"], true, "expected delta frame: {f2}");
+    let delta_rows = f2["frame"]["rowsData"].as_array().unwrap();
+    assert!(
+        !delta_rows.is_empty() && delta_rows.len() < 24,
+        "expected partial dirty rows (< 24), got {}",
+        delta_rows.len()
+    );
+    assert!(
+        delta_rows
+            .iter()
+            .any(|r| r["text"].as_str().unwrap_or("").contains("DELTA_ROW_TWO")),
+        "delta rows missing DELTA_ROW_TWO: {delta_rows:?}"
+    );
+    let rev2 = f2["frame"]["outputRevision"].as_u64().unwrap();
+    assert!(rev2 > rev1);
+
+    // 4. Multi-client safety: c2 still at stale rev1 requesting deltaOnly must safely fall back to full frame
+    let f2_stale = c2
+        .request_json(&json!({
+            "op": "surface_frame",
+            "sinceRevision": rev1,
+            "deltaOnly": true
+        }))
+        .unwrap();
+    assert_eq!(f2_stale["ok"], true);
+    assert_eq!(
+        f2_stale["frame"]["delta"], false,
+        "stale client must fall back to full frame"
+    );
+    assert_eq!(f2_stale["frame"]["rowsData"].as_array().unwrap().len(), 24);
+
+    // 5. overscanAbove includes scrollback rows with negative viewportY
+    let f_over = c1
+        .request_json(&json!({
+            "op": "surface_frame",
+            "overscanAbove": 4
+        }))
+        .unwrap();
+    assert_eq!(f_over["ok"], true);
+    assert_eq!(f_over["frame"]["overscanAbove"], 4);
+    let over_rows = f_over["frame"]["rowsData"].as_array().unwrap();
+    assert_eq!(over_rows.len(), 28);
+    assert!(
+        over_rows[0]["viewportY"].as_i64().unwrap_or(0) < 0,
+        "first overscan row should have negative viewportY: {}",
+        over_rows[0]
+    );
+    assert!(
+        over_rows[..4]
+            .iter()
+            .any(|r| r["text"].as_str().unwrap_or("").contains("HIST_LINE_")),
+        "overscan rows should contain scrollback history: {:?}",
+        &over_rows[..4]
+    );
+
+    // 6. Resize invalidates sinceRevision unchanged shortcut
+    let resize_res = c1
+        .request_json(&json!({ "op": "resize", "cols": 90, "rows": 24 }))
+        .unwrap();
+    assert_eq!(resize_res["ok"], true);
+    let after_resize = c1
+        .request_json(&json!({ "op": "surface_frame", "sinceRevision": rev2 }))
+        .unwrap();
+    assert_eq!(after_resize["ok"], true);
+    assert!(
+        after_resize.get("unchanged").is_none(),
+        "resize must invalidate unchanged shortcut: {after_resize}"
+    );
+    assert_eq!(after_resize["frame"]["cols"], 90);
+
+    let _ = c1.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = c1.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_watch_surface_sync_frame_quiet_and_unwatch() {
+    let tmp = TempMuxDir::new("watch-surface");
+    let host = SpawnedHost::start(&tmp.path, "watch-term", 30_000);
+    let mut watcher = MuxClient::connect(&host.sock).unwrap();
+    let mut driver = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf 'WATCH_INIT\r\n'
+while IFS= read -r cmd; do
+    case "$cmd" in
+        sync)
+            printf '\033[?2026hSYNC_WATCH_TOKEN\r\n\033[?2026l'
+            ;;
+        quiet)
+            printf 'QUIET_WATCH_TOKEN\r\n'
+            ;;
+        after)
+            printf 'AFTER_UNWATCH_TOKEN\r\n'
+            ;;
+        quit)
+            break
+            ;;
+    esac
+done
+"#;
+
+    let _ = driver
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut driver, "WATCH_INIT", Duration::from_secs(5));
+
+    let watch_res = watcher
+        .request_json(&json!({
+            "op": "watch_surface",
+            "mode": "sync_or_quiet",
+            "quietMs": 60,
+            "maxIntervalMs": 300
+        }))
+        .unwrap();
+    assert_eq!(watch_res["ok"], true);
+
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+
+    // 1. DECSET 2026 sync frame closure triggers immediate surface_frame push with reason="sync_frame"
+    driver.send_input(b"sync\n", true).unwrap();
+    let sync_evt = loop {
+        let f = watcher.read_frame().expect("read sync watch frame");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "surface_frame" {
+                break v;
+            }
+        }
+    };
+    assert_eq!(sync_evt["reason"], "sync_frame", "sync_evt={sync_evt}");
+    let sync_rows = sync_evt["frame"]["rowsData"].as_array().unwrap();
+    assert!(
+        sync_rows
+            .iter()
+            .any(|r| r["text"].as_str().unwrap_or("").contains("SYNC_WATCH_TOKEN")),
+        "sync watch frame missing SYNC_WATCH_TOKEN"
+    );
+
+    // 2. Normal output triggers surface_frame push after quietMs with reason="quiet"
+    driver.send_input(b"quiet\n", true).unwrap();
+    let quiet_evt = loop {
+        let f = watcher.read_frame().expect("read quiet watch frame");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "surface_frame" {
+                break v;
+            }
+        }
+    };
+    assert_eq!(quiet_evt["reason"], "quiet", "quiet_evt={quiet_evt}");
+    let quiet_rows = quiet_evt["frame"]["rowsData"].as_array().unwrap();
+    assert!(
+        quiet_rows
+            .iter()
+            .any(|r| r["text"].as_str().unwrap_or("").contains("QUIET_WATCH_TOKEN")),
+        "quiet watch frame missing QUIET_WATCH_TOKEN"
+    );
+
+    // 3. unwatch_surface stops further surface_frame pushes
+    let unwatch = watcher
+        .request_json(&json!({ "op": "unwatch_surface" }))
+        .unwrap();
+    assert_eq!(unwatch["ok"], true);
+
+    driver.send_input(b"after\n", true).unwrap();
+    wait_for_text(&mut driver, "AFTER_UNWATCH_TOKEN", Duration::from_secs(5));
+
+    watcher
+        .stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    while let Ok(f) = watcher.read_frame() {
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            assert_ne!(
+                v["event"], "surface_frame",
+                "received unexpected surface_frame after unwatch_surface: {v}"
+            );
+        }
+    }
+
+    let _ = driver.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = driver.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_scrollback_paging_and_native_search() {
+    let tmp = TempMuxDir::new("sb-search");
+    let host = SpawnedHost::start(&tmp.path, "sb-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+i=0
+while [ $i -lt 60 ]; do
+    if [ $i -eq 5 ] || [ $i -eq 25 ] || [ $i -eq 55 ]; then
+        printf 'ROW_%02d NEEDLE_ALPHA\r\n' "$i"
+    else
+        printf 'ROW_%02d filler_line\r\n' "$i"
+    fi
+    i=$((i + 1))
+done
+printf 'PAGING_DONE\r\n'
+sleep 30
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 10,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut client, "PAGING_DONE", Duration::from_secs(5));
+
+    // Page 1: rows 0..10
+    let (meta1, body1) = client
+        .request_bytes(&json!({
+            "op": "read_scrollback_range",
+            "screen": "primary",
+            "startRow": 0,
+            "rowCount": 10,
+            "mode": "plain"
+        }))
+        .unwrap();
+    assert_eq!(meta1["ok"], true);
+    assert_eq!(meta1["screen"], "primary");
+    assert_eq!(meta1["startRow"], 0);
+    assert_eq!(meta1["returnedRows"], 10);
+    let total_sb = meta1["totalScrollbackRows"].as_u64().unwrap();
+    assert!(
+        total_sb >= 45,
+        "expected >= 45 scrollback rows, got {total_sb}"
+    );
+    let text1 = String::from_utf8_lossy(&body1);
+    assert!(text1.contains("ROW_00"), "page 1 missing ROW_00:\n{text1}");
+    assert!(text1.contains("ROW_09"), "page 1 missing ROW_09:\n{text1}");
+    assert!(!text1.contains("ROW_10"), "page 1 should not contain ROW_10");
+
+    // Page 2: rows 10..20
+    let (meta2, body2) = client
+        .request_bytes(&json!({
+            "op": "read_scrollback_range",
+            "screen": "primary",
+            "startRow": 10,
+            "rowCount": 10,
+            "mode": "plain"
+        }))
+        .unwrap();
+    assert_eq!(meta2["ok"], true);
+    assert_eq!(meta2["startRow"], 10);
+    assert_eq!(meta2["returnedRows"], 10);
+    let text2 = String::from_utf8_lossy(&body2);
+    assert!(text2.contains("ROW_10"), "page 2 missing ROW_10:\n{text2}");
+    assert!(text2.contains("ROW_19"), "page 2 missing ROW_19:\n{text2}");
+
+    // Native search across scrollback + active viewport
+    let search_res = client
+        .request_json(&json!({
+            "op": "search",
+            "needle": "needle_alpha",
+            "maxMatches": 10
+        }))
+        .unwrap();
+    assert_eq!(search_res["ok"], true);
+    assert_eq!(search_res["activeScreen"], "primary");
+    assert_eq!(search_res["totalMatches"], 3, "search_res={search_res}");
+    let matches = search_res["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 3);
+    let mut rows: Vec<u64> = matches
+        .iter()
+        .map(|m| m["startRow"].as_u64().unwrap())
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(rows, vec![5, 25, 55], "expected matches on rows 5, 25, 55: {matches:?}");
+    assert!(
+        matches.iter().any(|m| m["startRow"] == 5 && m.get("viewportStartRow").is_none()),
+        "scrollback match on row 5 should omit viewportStartRow: {matches:?}"
+    );
+    assert!(
+        matches.iter().any(|m| m["startRow"] == 55 && m["viewportStartRow"].as_u64().is_some()),
+        "active viewport match on row 55 should report viewportStartRow: {matches:?}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_modern_terminal_events_and_command_blocks() {
+    let tmp = TempMuxDir::new("modern-evts");
+    let host = SpawnedHost::start(&tmp.path, "evts-term", 30_000);
+    let mut listener = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+printf '\033]7;file://localhost/tmp/mux-demo\007'
+printf '\033]133;A\007$ \033]133;B\007echo ok\033]133;C\007ok\r\n\033]133;D;0\007'
+printf '\033]133;A\007$ \033]133;B\007failcmd\033]133;C\007err\r\n\033]133;D;7\007'
+printf '\033]9;4;1;65\007'
+printf '\033]9;4;0\007'
+printf '\033]777;notify;BuildDone;All green\007'
+printf '\033]9;QuickAlert\007'
+printf '\007'
+printf 'MODERN_DONE\r\n'
+exit 0
+"#;
+
+    let _ = listener
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    listener
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    let mut progress_evts = Vec::new();
+    let mut notif_evts = Vec::new();
+    let mut bell_total = 0u64;
+    let mut block_evts = Vec::new();
+
+    loop {
+        let f = listener.read_frame().expect("read modern event frame");
+        if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            match v["event"].as_str().unwrap_or("") {
+                "progress" => progress_evts.push(v),
+                "notification" => notif_evts.push(v),
+                "bell" => bell_total += v["count"].as_u64().unwrap_or(0),
+                "command_block" => block_evts.push(v),
+                "exit" => break,
+                _ => {}
+            }
+        }
+    }
+
+    assert!(
+        progress_evts
+            .iter()
+            .any(|e| e["state"] == "set" && e["progress"] == 65),
+        "missing OSC 9;4 progress set 65 event: {progress_evts:?}"
+    );
+    assert!(
+        progress_evts.iter().any(|e| e["state"] == "remove"),
+        "missing OSC 9;4 progress remove event: {progress_evts:?}"
+    );
+    assert!(
+        notif_evts
+            .iter()
+            .any(|e| e["title"] == "BuildDone" && e["body"] == "All green"),
+        "missing OSC 777 notification: {notif_evts:?}"
+    );
+    assert!(
+        notif_evts.iter().any(|e| e["body"] == "QuickAlert"),
+        "missing OSC 9 notification: {notif_evts:?}"
+    );
+    assert!(bell_total >= 1, "expected at least 1 bell event");
+    assert!(
+        block_evts
+            .iter()
+            .any(|e| e["block"]["status"] == "completed" && e["block"]["exitCode"] == 0),
+        "missing completed command_block event: {block_evts:?}"
+    );
+    assert!(
+        block_evts
+            .iter()
+            .any(|e| e["block"]["status"] == "failed" && e["block"]["exitCode"] == 7),
+        "missing failed command_block event: {block_evts:?}"
+    );
+
+    // Query command_blocks RPC
+    let blocks_res = listener
+        .request_json(&json!({ "op": "command_blocks", "limit": 16 }))
+        .unwrap();
+    assert_eq!(blocks_res["ok"], true);
+    let blocks = blocks_res["blocks"].as_array().unwrap();
+    assert_eq!(blocks.len(), 2, "blocks={blocks:?}");
+    assert_eq!(blocks[0]["status"], "completed");
+    assert_eq!(blocks[0]["exitCode"], 0);
+    assert_eq!(blocks[0]["cwd"], "/tmp/mux-demo");
+    assert_eq!(blocks[1]["status"], "failed");
+    assert_eq!(blocks[1]["exitCode"], 7);
+
+    let _ = listener.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_send_mouse_sgr_roundtrip() {
+    let tmp = TempMuxDir::new("send-mouse");
+    let host = SpawnedHost::start(&tmp.path, "mouse-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    // Enable X10/normal + SGR 1006 mouse tracking; expect press "\x1b[<0;3;4M" (9B) + release "\x1b[<0;3;4m" (9B)
+    let script = r#"
+stty raw -echo
+printf '\033[?1000h\033[?1006hMOUSE_READY\r\n'
+dd bs=1 count=18 2>/dev/null | od -An -tx1 | tr -d ' \n'
+printf '\r\nMOUSE_DONE\r\n'
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cellWidthPx": 10,
+            "cellHeightPx": 20,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut client, "MOUSE_READY", Duration::from_secs(5));
+
+    // x=25 -> col 2 (1-based 3), y=65 -> row 3 (1-based 4)
+    let press_res = client
+        .request_json(&json!({
+            "op": "send_mouse",
+            "action": "press",
+            "button": "left",
+            "x": 25.0,
+            "y": 65.0
+        }))
+        .unwrap();
+    assert_eq!(press_res["ok"], true);
+    assert_eq!(press_res["bytesWritten"], 9);
+
+    let release_res = client
+        .request_json(&json!({
+            "op": "send_mouse",
+            "action": "release",
+            "button": "left",
+            "x": 25.0,
+            "y": 65.0
+        }))
+        .unwrap();
+    assert_eq!(release_res["ok"], true);
+    assert_eq!(release_res["bytesWritten"], 9);
+
+    let text = wait_for_text(&mut client, "MOUSE_DONE", Duration::from_secs(5));
+    let expected_hex: String = b"\x1b[<0;3;4M\x1b[<0;3;4m"
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    assert!(
+        text.contains(&expected_hex),
+        "expected SGR press+release hex {expected_hex}, got:\n{text}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_subscribe_sync_paced_coalesces_and_flushes_on_sync_close() {
+    let tmp = TempMuxDir::new("sync-paced");
+    let host = SpawnedHost::start(&tmp.path, "paced-term", 30_000);
+    let mut paced = MuxClient::connect(&host.sock).unwrap();
+    let mut driver = MuxClient::connect(&host.sock).unwrap();
+
+    let python = std::env::var("PATH")
+        .unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+        .split(':')
+        .map(|d| Path::new(d).join("python3"))
+        .find(|p| p.is_file())
+        .expect("python3 must be available in PATH for sync_paced timing test");
+
+    let py_script = r#"
+import sys, time
+sys.stdout.write("PACED_READY\r\n")
+sys.stdout.flush()
+sys.stdin.readline()
+# Emit 8 chunks separated by 5ms inside a DECSET 2026 sync frame
+sys.stdout.write("\x1b[?2026h")
+sys.stdout.flush()
+for i in range(8):
+    sys.stdout.write(f"CHUNK_{i};")
+    sys.stdout.flush()
+    time.sleep(0.005)
+sys.stdout.write("SYNC_END\x1b[?2026l")
+sys.stdout.flush()
+time.sleep(0.05)
+sys.stdout.write("PLAIN_AFTER\r\n")
+sys.stdout.flush()
+"#;
+
+    let _ = driver
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": python.to_str().unwrap(),
+            "args": ["-c", py_script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    wait_for_text(&mut driver, "PACED_READY", Duration::from_secs(5));
+
+    let (sub_meta, _seed) = paced
+        .request_bytes(&json!({
+            "op": "subscribe",
+            "wantSeed": false,
+            "streamMode": "sync_paced",
+            "paceMs": 100
+        }))
+        .unwrap();
+    assert_eq!(sub_meta["ok"], true);
+    assert_eq!(sub_meta["streamMode"], "sync_paced");
+
+    driver.send_input(b"\n", true).unwrap();
+
+    paced
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    let mut sync_frames_seen = 0usize;
+    let mut output_frames_before_sync_end = 0usize;
+    let mut combined = String::new();
+    while !combined.contains("PLAIN_AFTER") {
+        let f = paced.read_frame().expect("read sync_paced frame");
+        if f.kind == KIND_EVT_OUTPUT {
+            let (_seq, _rev, _mono, raw) = f.decode_evt_output().unwrap();
+            let s = String::from_utf8_lossy(raw);
+            if !combined.contains("SYNC_END") {
+                output_frames_before_sync_end += 1;
+            }
+            combined.push_str(&s);
+        } else if f.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+            if v["event"] == "sync_frame" {
+                sync_frames_seen += 1;
+            }
+        }
+    }
+
+    for i in 0..8 {
+        let tok = format!("CHUNK_{i};");
+        assert!(combined.contains(&tok), "missing {tok} in combined output");
+    }
+    assert!(combined.contains("SYNC_END"));
+    assert!(combined.contains("PLAIN_AFTER"));
+    assert_eq!(sync_frames_seen, 1, "expected 1 sync_frame event");
+    assert_eq!(
+        output_frames_before_sync_end, 1,
+        "all 8 chunks inside ?2026h..2026l should coalesce into 1 EVT_OUTPUT frame on ?2026l close, got {output_frames_before_sync_end}"
+    );
+
+    let _ = driver.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_snapshot_export_and_offline_restore() {
+    let tmp = TempMuxDir::new("snapshot");
+    let src_host = SpawnedHost::start(&tmp.path, "snap-src", 30_000);
+    let mut src = MuxClient::connect(&src_host.sock).unwrap();
+
+    // Verify hello capabilities include snapshot & recording
+    let hello = src.request_json(&json!({ "op": "hello" })).unwrap();
+    let caps: Vec<&str> = hello["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    for required in ["snapshot", "recording"] {
+        assert!(
+            caps.contains(&required),
+            "hello.capabilities missing {required}: {caps:?}"
+        );
+    }
+
+    let script = r#"
+printf '\033]2;SnapTitle\007'
+printf '\033]7;file://localhost/tmp/snap-cwd\007'
+i=0
+while [ $i -lt 30 ]; do
+    if [ $i -eq 4 ]; then
+        printf 'HIST_%02d SNAP_NEEDLE\r\n' "$i"
+    else
+        printf 'HIST_%02d filler\r\n' "$i"
+    fi
+    i=$((i + 1))
+done
+printf 'VIEWPORT_SNAP_NEEDLE\r\n'
+printf 'SNAP_READY\r\n'
+sleep 30
+"#;
+
+    let _ = src
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 12,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut src, "SNAP_READY", Duration::from_secs(5));
+
+    // 1. Export snapshot as binary RES_BYTES
+    let (bin_meta, bin_bytes) = src
+        .request_bytes(&json!({ "op": "export_snapshot" }))
+        .unwrap();
+    assert_eq!(bin_meta["ok"], true);
+    assert_eq!(bin_meta["bytes"].as_u64().unwrap() as usize, bin_bytes.len());
+    assert_eq!(bin_meta["cols"], 80);
+    assert_eq!(bin_meta["rows"], 12);
+    assert!(bin_meta["scrollbackRows"].as_u64().unwrap() >= 15);
+    assert_eq!(bin_meta["alternateScreen"], false);
+    assert!(!bin_bytes.is_empty());
+
+    // 2. Export snapshot to file path atomically with 0600 perms
+    let snap_file = tmp.path.join("exports").join("state.snap");
+    let file_res = src
+        .request_json(&json!({
+            "op": "export_snapshot",
+            "path": snap_file.to_str().unwrap()
+        }))
+        .unwrap();
+    assert_eq!(file_res["ok"], true);
+    assert_eq!(file_res["path"], snap_file.to_str().unwrap());
+    assert_eq!(file_res["cols"], 80);
+    assert_eq!(file_res["rows"], 12);
+    assert!(snap_file.is_file());
+    let snap_mode = fs::metadata(&snap_file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(snap_mode, 0o600, "snapshot file must have 0600 permissions");
+
+    // 3. Reject restore_snapshot onto a live terminal
+    let live_restore = src
+        .request_json(&json!({
+            "op": "restore_snapshot",
+            "path": snap_file.to_str().unwrap()
+        }))
+        .unwrap();
+    assert_eq!(live_restore["ok"], false);
+    assert_eq!(
+        live_restore["error"],
+        "cannot restore snapshot onto live terminal"
+    );
+
+    // Capture baseline reads from source host
+    let src_text = src
+        .request_json(&json!({ "op": "read_text", "mode": "plain_trimmed" }))
+        .unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let src_frame = src
+        .request_json(&json!({ "op": "surface_frame" }))
+        .unwrap();
+    let src_search = src
+        .request_json(&json!({ "op": "search", "needle": "SNAP_NEEDLE" }))
+        .unwrap();
+    assert_eq!(src_search["totalMatches"], 2);
+
+    // 4. Start second empty host with short uncreated_ttl_ms (250ms) and restore from file
+    let mut dst_host =
+        SpawnedHost::start_with_uncreated_ttl(&tmp.path, "snap-dst", 30_000, Some(250));
+    let mut dst = MuxClient::connect(&dst_host.sock).unwrap();
+
+    let restore_res = dst
+        .request_json(&json!({
+            "op": "restore_snapshot",
+            "path": snap_file.to_str().unwrap()
+        }))
+        .unwrap();
+    assert_eq!(restore_res["ok"], true, "restore_res={restore_res}");
+    assert_eq!(restore_res["cols"], 80);
+    assert_eq!(restore_res["rows"], 12);
+    assert_eq!(restore_res["restored"], true);
+
+    // Wait beyond uncreated_ttl_ms (250ms) to ensure restored offline host is NOT killed
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        dst_host.child.try_wait().unwrap().is_none(),
+        "restored offline host must not be killed by uncreated_ttl_ms"
+    );
+
+    // Verify all inspection/read RPCs work on offline restored host
+    let dst_status = dst.request_json(&json!({ "op": "status" })).unwrap();
+    assert_eq!(dst_status["ok"], true);
+    assert_eq!(dst_status["created"], false);
+    assert_eq!(dst_status["alive"], false);
+    assert_eq!(dst_status["restored"], true);
+    assert_eq!(dst_status["cols"], 80);
+    assert_eq!(dst_status["rows"], 12);
+    assert_eq!(dst_status["title"], "SnapTitle");
+    assert_eq!(dst_status["cwd"], "/tmp/snap-cwd");
+
+    let dst_text = dst
+        .request_json(&json!({ "op": "read_text", "mode": "plain_trimmed" }))
+        .unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(dst_text, src_text);
+
+    let dst_frame = dst
+        .request_json(&json!({ "op": "surface_frame" }))
+        .unwrap();
+    assert_eq!(dst_frame["ok"], true);
+    assert_eq!(dst_frame["frame"]["cols"], src_frame["frame"]["cols"]);
+    assert_eq!(dst_frame["frame"]["rows"], src_frame["frame"]["rows"]);
+    let dst_rows: Vec<&str> = dst_frame["frame"]["rowsData"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["text"].as_str().unwrap_or(""))
+        .collect();
+    let src_rows: Vec<&str> = src_frame["frame"]["rowsData"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["text"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(dst_rows, src_rows);
+
+    let dst_search = dst
+        .request_json(&json!({ "op": "search", "needle": "SNAP_NEEDLE" }))
+        .unwrap();
+    assert_eq!(dst_search["ok"], true);
+    assert_eq!(dst_search["totalMatches"], 2);
+
+    let (sb_meta, sb_bytes) = dst
+        .request_bytes(&json!({
+            "op": "read_scrollback_range",
+            "screen": "primary",
+            "startRow": 0,
+            "rowCount": 10,
+            "mode": "plain"
+        }))
+        .unwrap();
+    assert_eq!(sb_meta["ok"], true);
+    assert_eq!(sb_meta["returnedRows"], 10);
+    assert!(String::from_utf8_lossy(&sb_bytes).contains("HIST_04 SNAP_NEEDLE"));
+
+    let dst_diag = dst
+        .request_json(&json!({ "op": "grid_diagnostics" }))
+        .unwrap();
+    assert_eq!(dst_diag["ok"], true);
+    assert_eq!(dst_diag["diagnostics"]["cols"], 80);
+    assert_eq!(dst_diag["diagnostics"]["rows"], 12);
+
+    let (sub_meta, sub_seed) = dst
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": true, "maxScrollbackRows": 50 }))
+        .unwrap();
+    assert_eq!(sub_meta["ok"], true);
+    let seed_str = String::from_utf8_lossy(&sub_seed);
+    assert!(seed_str.contains("VIEWPORT_SNAP_NEEDLE"));
+    assert!(seed_str.contains("SNAP_READY"));
+
+    // 5. Verify base64 restore path also works on an empty host
+    let b64_host = SpawnedHost::start(&tmp.path, "snap-b64", 30_000);
+    let mut b64_client = MuxClient::connect(&b64_host.sock).unwrap();
+    let b64_data = riffet_mux::snapshot::base64_encode(&bin_bytes);
+    let b64_res = b64_client
+        .request_json(&json!({
+            "op": "restore_snapshot",
+            "dataBase64": b64_data
+        }))
+        .unwrap();
+    assert_eq!(b64_res["ok"], true);
+    assert_eq!(b64_res["restored"], true);
+    let b64_text = b64_client
+        .request_json(&json!({ "op": "read_text", "mode": "plain_trimmed" }))
+        .unwrap();
+    assert_eq!(b64_text["text"].as_str().unwrap(), src_text);
+
+    let _ = b64_client.request_json(&json!({ "op": "ack_destroy" }));
+    let _ = dst.request_json(&json!({ "op": "ack_destroy" }));
+    let _ = src.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = src.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_asciicast_recording_and_max_bytes_truncation() {
+    let tmp = TempMuxDir::new("asciicast");
+    let host = SpawnedHost::start(&tmp.path, "rec-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf 'PRE_REC_SEED\r\n'
+while IFS= read -r cmd; do
+    case "$cmd" in
+        one)
+            printf 'CAST_OUT_ONE\r\n'
+            ;;
+        two)
+            printf 'CAST_OUT_TWO\r\n'
+            ;;
+        flood)
+            i=0
+            while [ $i -lt 80 ]; do
+                printf 'FLOOD_LINE_%02d_0123456789abcdef0123456789abcdef0123456789abcdef\r\n' "$i"
+                i=$((i + 1))
+            done
+            printf 'FLOOD_DONE\r\n'
+            ;;
+        quit)
+            break
+            ;;
+    esac
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "PRE_REC_SEED", Duration::from_secs(5));
+
+    let st0 = client
+        .request_json(&json!({ "op": "recording_status" }))
+        .unwrap();
+    assert_eq!(st0["ok"], true);
+    assert_eq!(st0["active"], false);
+
+    // 1. Start recording with initial seed + title
+    let cast_path = tmp.path.join("casts").join("demo.cast");
+    let start_res = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": cast_path.to_str().unwrap(),
+            "title": "demo-session"
+        }))
+        .unwrap();
+    assert_eq!(start_res["ok"], true, "start_res={start_res}");
+    assert_eq!(start_res["truncated"], false);
+    assert!(
+        start_res["eventsWritten"].as_u64().unwrap() >= 1,
+        "initial seed should produce 1 event"
+    );
+
+    // Second start_recording while active must fail cleanly
+    let dup_res = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": cast_path.to_str().unwrap()
+        }))
+        .unwrap();
+    assert_eq!(dup_res["ok"], false);
+
+    let st1 = client
+        .request_json(&json!({ "op": "recording_status" }))
+        .unwrap();
+    assert_eq!(st1["ok"], true);
+    assert_eq!(st1["active"], true);
+    assert_eq!(st1["path"], cast_path.to_str().unwrap());
+
+    // Emit output, resize, emit more output
+    client.send_input(b"one\n", true).unwrap();
+    wait_for_text(&mut client, "CAST_OUT_ONE", Duration::from_secs(5));
+
+    let resize_res = client
+        .request_json(&json!({ "op": "resize", "cols": 100, "rows": 30 }))
+        .unwrap();
+    assert_eq!(resize_res["ok"], true);
+
+    client.send_input(b"two\n", true).unwrap();
+    wait_for_text(&mut client, "CAST_OUT_TWO", Duration::from_secs(5));
+
+    let stop_res = client
+        .request_json(&json!({ "op": "stop_recording" }))
+        .unwrap();
+    assert_eq!(stop_res["ok"], true, "stop_res={stop_res}");
+    assert_eq!(stop_res["truncated"], false);
+    assert!(stop_res["bytesWritten"].as_u64().unwrap() > 0);
+    assert!(stop_res["eventsWritten"].as_u64().unwrap() >= 3);
+
+    let cast_mode = fs::metadata(&cast_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(cast_mode, 0o600, "recording file must have 0600 permissions");
+
+    let content = fs::read_to_string(&cast_path).unwrap();
+    let lines: Vec<&str> = content.lines().collect();
+    assert!(lines.len() >= 4, "expected header + >=3 events, got:\n{content}");
+
+    let header: serde_json::Value = serde_json::from_str(lines[0]).expect("valid header JSON");
+    assert_eq!(header["version"], 2);
+    assert_eq!(header["width"], 80);
+    assert_eq!(header["height"], 24);
+    assert_eq!(header["title"], "demo-session");
+    assert!(header["timestamp"].as_u64().is_some());
+
+    let mut saw_seed = false;
+    let mut saw_out_one = false;
+    let mut saw_out_two = false;
+    let mut saw_resize = false;
+    let mut prev_t = 0.0f64;
+
+    for line in &lines[1..] {
+        let arr: serde_json::Value = serde_json::from_str(line).expect("valid event JSON");
+        let elems = arr.as_array().expect("event must be JSON array");
+        assert_eq!(elems.len(), 3);
+        let t = elems[0].as_f64().expect("numeric timestamp");
+        assert!(t >= prev_t, "event timestamps must be monotonic: {t} < {prev_t}");
+        prev_t = t;
+        let kind = elems[1].as_str().expect("event kind");
+        let data = elems[2].as_str().expect("event data");
+        if kind == "o" {
+            if t == 0.0 && data.contains("PRE_REC_SEED") {
+                saw_seed = true;
+            }
+            if data.contains("CAST_OUT_ONE") {
+                saw_out_one = true;
+            }
+            if data.contains("CAST_OUT_TWO") {
+                saw_out_two = true;
+            }
+        } else if kind == "r" && data == "100x30" {
+            saw_resize = true;
+        }
+    }
+    assert!(saw_seed, "missing t=0.0 initial seed event in cast:\n{content}");
+    assert!(saw_out_one, "missing CAST_OUT_ONE output event in cast:\n{content}");
+    assert!(saw_out_two, "missing CAST_OUT_TWO output event in cast:\n{content}");
+    assert!(saw_resize, "missing 100x30 resize event in cast:\n{content}");
+
+    // 2. Verify maxBytes truncation protection without crashing or producing invalid JSONL
+    let trunc_path = tmp.path.join("casts").join("truncated.cast");
+    let start_trunc = client
+        .request_json(&json!({
+            "op": "start_recording",
+            "path": trunc_path.to_str().unwrap(),
+            "maxBytes": 1024,
+            "includeInitialSeed": false
+        }))
+        .unwrap();
+    assert_eq!(start_trunc["ok"], true);
+
+    client.send_input(b"flood\n", true).unwrap();
+    wait_for_text(&mut client, "FLOOD_DONE", Duration::from_secs(5));
+
+    let stop_trunc = client
+        .request_json(&json!({ "op": "stop_recording" }))
+        .unwrap();
+    assert_eq!(stop_trunc["ok"], true);
+    assert_eq!(stop_trunc["truncated"], true, "expected truncated=true: {stop_trunc}");
+    assert!(
+        stop_trunc["bytesWritten"].as_u64().unwrap() <= 1024,
+        "bytesWritten must not exceed maxBytes=1024: {stop_trunc}"
+    );
+    let trunc_bytes = fs::read(&trunc_path).unwrap();
+    assert!(
+        trunc_bytes.len() <= 1024,
+        "actual file size {} exceeded maxBytes=1024",
+        trunc_bytes.len()
+    );
+    let trunc_text = String::from_utf8(trunc_bytes).unwrap();
+    for (idx, line) in trunc_text.lines().enumerate() {
+        let parsed: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|e| panic!("truncated line {idx} is invalid JSON ({e}): {line:?}"));
+        if idx == 0 {
+            assert_eq!(parsed["version"], 2);
+        } else {
+            assert_eq!(parsed.as_array().unwrap().len(), 3);
+        }
+    }
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_cli_inspect_search_snapshot_and_record() {
+    let tmp = TempMuxDir::new("cli-cmds");
+    let host = SpawnedHost::start(&tmp.path, "cli-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let script = r#"
+stty -echo
+printf '\033]133;A\007$ \033]133;B\007demo\033]133;C\007CLI_NEEDLE_FIRST\r\n\033]133;D;0\007'
+printf 'CLI_NEEDLE_SECOND\r\n'
+printf 'CLI_READY\r\n'
+while IFS= read -r line; do
+    printf 'REC_ECHO_%s\r\n' "$line"
+done
+"#;
+
+    let _ = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    wait_for_text(&mut client, "CLI_READY", Duration::from_secs(5));
+
+    let sock_str = host.sock.to_str().unwrap();
+
+    // 1. CLI `inspect --json` and human-readable `inspect`
+    let inspect_json_out = Command::new(bin_path())
+        .args(["inspect", "--socket", sock_str, "--json"])
+        .output()
+        .expect("run inspect --json");
+    assert!(
+        inspect_json_out.status.success(),
+        "inspect --json failed: stderr={}",
+        String::from_utf8_lossy(&inspect_json_out.stderr)
+    );
+    let inspected: serde_json::Value =
+        serde_json::from_slice(&inspect_json_out.stdout).expect("valid inspect JSON");
+    assert_eq!(inspected["status"]["ok"], true);
+    assert_eq!(inspected["status"]["terminalId"], "cli-term");
+    assert_eq!(inspected["metrics"]["ok"], true);
+    assert_eq!(inspected["gridDiagnostics"]["ok"], true);
+    assert_eq!(inspected["gridDiagnostics"]["diagnostics"]["cols"], 80);
+    assert_eq!(inspected["commandBlocks"]["ok"], true);
+    assert_eq!(inspected["recording"]["active"], false);
+
+    let inspect_text_out = Command::new(bin_path())
+        .args(["inspect", "--socket", sock_str])
+        .output()
+        .expect("run inspect");
+    assert!(inspect_text_out.status.success());
+    let inspect_text = String::from_utf8_lossy(&inspect_text_out.stdout);
+    assert!(inspect_text.contains("cli-term"), "inspect text:\n{inspect_text}");
+
+    // 2. CLI `search --json` and human-readable `search`
+    let search_json_out = Command::new(bin_path())
+        .args(["search", "--socket", sock_str, "CLI_NEEDLE", "--max", "10", "--json"])
+        .output()
+        .expect("run search --json");
+    assert!(
+        search_json_out.status.success(),
+        "search --json failed: stderr={}",
+        String::from_utf8_lossy(&search_json_out.stderr)
+    );
+    let searched: serde_json::Value =
+        serde_json::from_slice(&search_json_out.stdout).expect("valid search JSON");
+    assert_eq!(searched["ok"], true);
+    assert_eq!(searched["totalMatches"], 2, "searched={searched}");
+    assert_eq!(searched["matches"].as_array().unwrap().len(), 2);
+
+    let search_text_out = Command::new(bin_path())
+        .args(["search", "--socket", sock_str, "CLI_NEEDLE"])
+        .output()
+        .expect("run search");
+    assert!(search_text_out.status.success());
+    let search_text = String::from_utf8_lossy(&search_text_out.stdout);
+    assert!(search_text.contains("2 matches"), "search text:\n{search_text}");
+
+    // 3. CLI `snapshot --out <file>`
+    let snap_out_file = tmp.path.join("cli-out.snap");
+    let snap_cmd = Command::new(bin_path())
+        .args([
+            "snapshot",
+            "--socket",
+            sock_str,
+            "--out",
+            snap_out_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run snapshot");
+    assert!(
+        snap_cmd.status.success(),
+        "snapshot failed: stderr={}",
+        String::from_utf8_lossy(&snap_cmd.stderr)
+    );
+    assert!(snap_out_file.is_file());
+    let snap_mode = fs::metadata(&snap_out_file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(snap_mode, 0o600, "CLI snapshot file must have 0600 permissions");
+    let snap_stdout = String::from_utf8_lossy(&snap_cmd.stdout);
+    assert!(snap_stdout.contains("80x24"), "snapshot stdout:\n{snap_stdout}");
+    assert!(snap_stdout.contains("bytes"), "snapshot stdout:\n{snap_stdout}");
+    let raw_snap = fs::read(&snap_out_file).unwrap();
+    let decoded = riffet_mux::snapshot::decode_snapshot(
+        &raw_snap,
+        1024 * 1024,
+        1000,
+        riffet_mux::vt::AppearanceConfig::default(),
+        riffet_mux::vt::CapabilityProfile::Standard,
+    )
+    .expect("CLI snapshot must decode cleanly");
+    assert!(decoded
+        .read_text("plain_trimmed", None)
+        .unwrap()
+        .contains("CLI_NEEDLE_SECOND"));
+
+    // 4. CLI `record --out <file> --no-seed` + SIGINT clean stop
+    let rec_out_file = tmp.path.join("cli-rec.cast");
+    let rec_child = Command::new(bin_path())
+        .args([
+            "record",
+            "--socket",
+            sock_str,
+            "--out",
+            rec_out_file.to_str().unwrap(),
+            "--no-seed",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn riffet-mux record");
+
+    // Wait until server reports active recording
+    let rec_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let st = client
+            .request_json(&json!({ "op": "recording_status" }))
+            .unwrap();
+        if st["active"] == true {
+            break;
+        }
+        assert!(Instant::now() < rec_deadline, "timed out waiting for CLI record to start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    client.send_input(b"LIVE_CAST\n", true).unwrap();
+    wait_for_text(&mut client, "REC_ECHO_LIVE_CAST", Duration::from_secs(5));
+
+    // Send SIGINT to `riffet-mux record` so it calls stop_recording and exits cleanly
+    unsafe {
+        libc::kill(rec_child.id() as libc::pid_t, libc::SIGINT);
+    }
+    let rec_output = rec_child.wait_with_output().expect("wait record child");
+    assert!(
+        rec_output.status.success(),
+        "record CLI failed: stderr={}",
+        String::from_utf8_lossy(&rec_output.stderr)
+    );
+    let rec_stdout = String::from_utf8_lossy(&rec_output.stdout);
+    assert!(
+        rec_stdout.contains("recording saved to"),
+        "record stdout:\n{rec_stdout}"
+    );
+    let rec_content = fs::read_to_string(&rec_out_file).unwrap();
+    assert!(
+        rec_content.contains("REC_ECHO_LIVE_CAST"),
+        "CLI recorded cast missing live output:\n{rec_content}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "kill", "graceMs": 500 }));
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_fifo_tail_output_precedes_exit_event() {
+    let tmp = TempMuxDir::new("fifo-exit");
+    let host = SpawnedHost::start(&tmp.path, "fifo-term", 30_000);
+    let mut client = MuxClient::connect(&host.sock).unwrap();
+
+    let (sub_meta, _seed) = client
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": false }))
+        .unwrap();
+    assert_eq!(sub_meta["ok"], true);
+
+    // Emit a short burst + distinctive tail line and exit immediately in the same tick.
+    // Single FIFO write_queue guarantees EVT_OUTPUT arrives strictly before EVT_JSON("exit").
+    let script = r#"
+i=0
+while [ $i -lt 20 ]; do
+    printf 'BURST_LINE_%02d_0123456789abcdef\r\n' "$i"
+    i=$((i + 1))
+done
+printf 'FINAL_TAIL_MARKER_FIFO_OK\r\n'
+exit 7
+"#;
+    let create_res = client
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", script],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+    assert_eq!(create_res["ok"], true);
+
+    client
+        .stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    let mut output_before_exit = String::new();
+    let exit_evt = loop {
+        let frame = client.read_frame().expect("read frame before exit");
+        if frame.kind == KIND_EVT_OUTPUT {
+            let (_seq, _rev, _mono, raw) = frame.decode_evt_output().unwrap();
+            output_before_exit.push_str(&String::from_utf8_lossy(raw));
+        } else if frame.kind == KIND_EVT_JSON {
+            let v: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
+            if v["event"] == "exit" {
+                break v;
+            }
+        }
+    };
+
+    assert_eq!(exit_evt["exitCode"], 7);
+    assert!(
+        output_before_exit.contains("BURST_LINE_00_0123456789abcdef"),
+        "head output missing before exit event:\n{output_before_exit}"
+    );
+    assert!(
+        output_before_exit.contains("FINAL_TAIL_MARKER_FIFO_OK"),
+        "tail EVT_OUTPUT must arrive strictly before EVT_JSON(exit), got:\n{output_before_exit}"
+    );
+
+    let _ = client.request_json(&json!({ "op": "ack_destroy" }));
+}
+
+#[test]
+fn integration_ack_destroy_exits_promptly_with_blocked_client() {
+    let tmp = TempMuxDir::new("exit-blocked");
+    let mut host = SpawnedHost::start(&tmp.path, "blocked-term", 30_000);
+
+    let mut ctrl = MuxClient::connect(&host.sock).unwrap();
+    let mut blocked = MuxClient::connect(&host.sock).unwrap();
+
+    let _ = ctrl
+        .request_json(&json!({
+            "op": "create",
+            "cols": 80,
+            "rows": 24,
+            "cwd": "/tmp",
+            "command": "/bin/sh",
+            "args": ["-c", "yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+            "env": { "PATH": "/usr/bin:/bin", "TERM": "xterm-256color" }
+        }))
+        .unwrap();
+
+    // Blocked client subscribes and never reads from its socket again so its send buffer fills.
+    let (sub_meta, _seed) = blocked
+        .request_bytes(&json!({ "op": "subscribe", "wantSeed": true }))
+        .unwrap();
+    assert_eq!(sub_meta["ok"], true);
+
+    let drop_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let st = ctrl.request_json(&json!({ "op": "status" })).unwrap();
+        if st["outputDrops"].as_u64().unwrap_or(0) >= 1 {
+            break;
+        }
+        if Instant::now() >= drop_deadline {
+            panic!("timed out waiting for blocked client output buffer to fill; status={st}");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Kill child first so the only thing pending is the blocked client's stalled write queue.
+    let _ = ctrl
+        .request_json(&json!({ "op": "kill", "graceMs": 500 }))
+        .unwrap();
+
+    let destroy_started = Instant::now();
+    let ack = ctrl
+        .request_json(&json!({ "op": "ack_destroy" }))
+        .unwrap();
+    assert_eq!(ack["ok"], true);
+    drop(ctrl);
+
+    // Keep `blocked` open and unread; daemon must still exit within ~1s via exit_deadline.
+    let exit_deadline = Instant::now() + Duration::from_millis(1500);
+    let status = loop {
+        if let Some(st) = host.child.try_wait().expect("try_wait daemon") {
+            break st;
+        }
+        if Instant::now() >= exit_deadline {
+            panic!(
+                "daemon hung past {:?} on ack_destroy with a blocked client",
+                destroy_started.elapsed()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    assert!(
+        status.success(),
+        "daemon should exit cleanly after exit_deadline, got {:?}",
+        status
+    );
+    assert!(
+        !host.sock.exists(),
+        "socket must be cleaned up when daemon exits via exit_deadline"
+    );
+    drop(blocked);
 }

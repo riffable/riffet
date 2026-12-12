@@ -1,9 +1,10 @@
 use crate::ffi::*;
-use crate::vt::VtEngine;
+use crate::vt::{VtEngine, DEFAULT_CONTINUATION_MAX_BYTES};
 
 pub struct SeedResult {
     pub bytes: Vec<u8>,
     pub in_ground: bool,
+    pub continuation_overflow: bool,
 }
 
 /// Build a deterministic replay seed stream bringing a fresh VT emulator of the same
@@ -151,9 +152,11 @@ pub fn build_seed_with_meta(
     let title = vt.title();
     if !title.is_empty() {
         out.extend_from_slice(b"\x1b]2;");
-        for &b in title.as_bytes() {
-            if b >= 0x20 && b != 0x7f {
-                out.push(b);
+        let mut utf8_buf = [0u8; 4];
+        for ch in title.chars() {
+            let cp = ch as u32;
+            if cp >= 0x20 && cp != 0x7f && !(0x80..=0x9f).contains(&cp) {
+                out.extend_from_slice(ch.encode_utf8(&mut utf8_buf).as_bytes());
             }
         }
         out.extend_from_slice(b"\x1b\\");
@@ -161,17 +164,25 @@ pub fn build_seed_with_meta(
 
     // Half-sequence continuation: if VT parser is mid UTF-8 / CSI / OSC / DCS,
     // append the exact retained bytes so seq + 1 completes cleanly.
+    // When continuation tracking overflows or is unavailable, do not append
+    // truncated/corrupt bytes and report `continuation_overflow: true`.
     let in_ground = vt.is_vt_ground();
+    let mut continuation_overflow = false;
     if !in_ground {
-        let cont = vt.continuation_bytes();
-        if !cont.is_empty() {
-            out.extend_from_slice(&cont);
+        match vt.try_continuation_bytes() {
+            Ok(cont) if !cont.is_empty() && cont.len() <= DEFAULT_CONTINUATION_MAX_BYTES => {
+                out.extend_from_slice(&cont);
+            }
+            _ => {
+                continuation_overflow = true;
+            }
         }
     }
 
     Ok(SeedResult {
         bytes: out,
         in_ground,
+        continuation_overflow,
     })
 }
 

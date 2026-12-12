@@ -1,11 +1,13 @@
 pub mod cli;
 pub mod ffi;
 pub mod keys;
+pub mod mouse;
 pub mod proc_info;
 pub mod protocol;
 pub mod pty;
 pub mod seed;
 pub mod server;
+pub mod snapshot;
 pub mod surface;
 pub mod vt;
 
