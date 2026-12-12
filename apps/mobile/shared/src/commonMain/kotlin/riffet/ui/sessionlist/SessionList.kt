@@ -305,13 +305,14 @@ fun SessionList(
     val reselected = LocalTabChrome.current?.reselected ?: 0
     // Under an open conversation or beside the shown tab the list takes updates at a bounded rate (VisualWork.kt).
     val updates = key(store) { store.listPresentation.collectAsStateWhileShown() }
-    val list = rememberScrollSnapshot(
+    val presentation = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(store, query, filterName, layoutName, scope, serverScope, serverScopePeerId, selectedSessionId,
             collapsedRaw, filterCollapsed, expandedProjectsRaw, reselected, requestSearchFocus),
         latest = { updates.value },
         publishWhileScrolling = SessionListPresentation::mustPublish,
-    ).value.list
+    ).value
+    val list = presentation.list
     val browseAnchor = remember { IntArray(2) }
     // Capture the browse position only while the search field is idle.
     val searchActive = searchFocused || query.isNotEmpty() || requestSearchFocus
@@ -425,7 +426,6 @@ fun SessionList(
             }.toMap()
         }
     }
-    val sessionsById = remember(list.sessions) { list.sessions.associateBy { it.id } }
     val workItemsById = remember(list.workItems) { list.workItems?.associateBy { it.id }.orEmpty() }
     var scopeSheet by remember { mutableStateOf(false) }
     // The scope picks one sidebar group; only live ones are offered. Ordering every group is a full sort of the
@@ -588,7 +588,7 @@ fun SessionList(
             items(messageHits, key = { hit -> "hit:${hit.sessionId}:${hit.sequence}" }, contentType = { ITEM_HIT }) { hit ->
                 MessageHitRow(
                     hit = hit,
-                    title = sessionsById[hit.sessionId]?.shownTitle,
+                    title = presentation.sessionById(hit.sessionId)?.shownTitle,
                     now = now,
                     modifier = listItemMotion(),
                     onOpen = { onOpenHit(hit) },

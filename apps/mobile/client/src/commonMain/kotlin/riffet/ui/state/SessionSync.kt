@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -245,9 +247,7 @@ internal class SessionSync(
             if (!redial) {
                 traceAsyncBegin("riffet.open.restore", token)
                 try {
-                    restore(token, lane)
-                    // A created session's first prompt, or the outbox, shows before any frame.
-                    publish(token, lane)
+                    restoreAndPublish(token, lane)
                 } finally {
                     traceAsyncEnd("riffet.open.restore", token)
                 }
@@ -284,32 +284,27 @@ internal class SessionSync(
         connectionJob = null
     }
 
-    private suspend fun restore(token: Int, lane: MainLane) {
-        val cache = cache ?: return
-        val stored = try {
-            cache.load(lane.sessionId)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            null
-        } ?: return
-        if (core.value.dial != token || main !== lane) return
-        lock.withLock {
-            withContext(background) {
-                traced("riffet.sync.restore") { lane.rows.restore(stored) }
+    /** Do not queue a main-thread continuation between disk, window restore and projection.
+     * Read outside the window lock. Keep the lock through the commit, as for a live frame. */
+    private suspend fun restoreAndPublish(token: Int, lane: MainLane) {
+        val owner = currentCoroutineContext().minusKey(Job)
+        withContext(background) {
+            val stored = try {
+                cache?.load(lane.sessionId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+            lock.withLock {
+                currentCoroutineContext().ensureActive()
+                if (core.value.dial != token) return@withLock
+                if (stored != null) traced("riffet.sync.restore") { lane.rows.restore(stored) }
+                // Even without a cache, a new conversation's prompt or outbox may already exist.
+                val built = buildLocked(lane)
+                withContext(owner) { commitLocked(token, lane, built, stored = stored) }
             }
         }
-        stored.meta.outline?.let { _outline.value = SyncOutlineState(it.turnCount, it.turns) }
-        // `loaded` waits for [publish]: set here, a frame would be loaded with none of the rows.
-        core.reduceDial(token) { state ->
-            state.copy(
-                cachedAt = stored.meta.syncedAt,
-                context = state.context ?: measuredContext(state.selected, state.sessionId, stored.meta.context),
-            )
-        }
-        val tail = stored.rows.lastOrNull()
-        val answer = tail?.body as? TimelineRow.Body.Assistant
-        log("sync restored ${lane.sessionId} rows=${stored.rows.size} seq=${stored.meta.lastSeq} tailSeq=${tail?.seq} tailPhase=${answer?.phase} tailChars=${answer?.text?.length}")
     }
 
     /** The stream of [lane], until it is replaced or ends for good. */
@@ -528,16 +523,33 @@ internal class SessionSync(
 
     /** Publishes the window while [lock] still protects any requested change to it. */
     private suspend fun publishLocked(token: Int, lane: MainLane, requested: Boolean = false) {
+        val built = withContext(background) { buildLocked(lane) }
+        commitLocked(token, lane, built, requested)
+    }
+
+    private fun buildLocked(lane: MainLane): LaneBuild {
         val state = core.value
-        val runs = state.runs
         val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
-        val built = withContext(background) { traced("riffet.sync.build") { lane.build(runs, receiptKey) } }
+        return traced("riffet.sync.build") { lane.build(state.runs, receiptKey) }
+    }
+
+    private fun commitLocked(
+        token: Int, lane: MainLane, built: LaneBuild, requested: Boolean = false, stored: CachedTimeline? = null,
+    ) {
+        if (core.value.dial != token || main !== lane) return
+        val meta = stored?.meta
+        if (meta != null) {
+            meta.outline?.let { _outline.value = SyncOutlineState(it.turnCount, it.turns) }
+            log("sync restored ${lane.sessionId} rows=${stored.rows.size} seq=${meta.lastSeq} tailSeq=${stored.rows.lastOrNull()?.seq}")
+        }
         if (_truncated.value != built.truncated) _truncated.value = built.truncated
         _head.value = lane.rows.applied?.seq ?: 0L
         core.reduceDial(token) { state ->
             val next = if (state.history?.generation != built.history?.generation) state.droppingHistory(built.history) else state.copy(history = built.history)
             next.copy(
                 timeline = built.timeline,
+                cachedAt = meta?.syncedAt ?: state.cachedAt,
+                context = if (meta == null) state.context else state.context ?: measuredContext(state.selected, state.sessionId, meta.context),
                 hasNewerHistory = built.hasAfter,
                 transcriptRevision = state.transcriptRevision + if (requested) 1 else 0,
                 // A session just created has nothing before its first prompt, which is held here: it is

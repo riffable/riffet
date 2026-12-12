@@ -115,7 +115,8 @@ class TimelineCache(
 ) {
     private val root = "servers/${safeName(serverUrl.trimEnd('/').lowercase())}/v3"
     private val mutex = Mutex()
-    private var metas: MutableMap<String, TimelineMeta>? = null
+    private val metadata = mutableMapOf<String, TimelineMeta>()
+    private var listed = false
 
     /** Lanes whose `accessedAt` moved by a read but is not on disk yet; the next save writes them. */
     private val touched = mutableSetOf<String>()
@@ -136,18 +137,17 @@ class TimelineCache(
 
     suspend fun load(sessionId: String, lane: SyncLane = MAIN_LANE): CachedTimeline? = locked { traced("riffet.cache.load") { read(sessionId, lane) } }
 
-    suspend fun meta(sessionId: String, lane: SyncLane = MAIN_LANE): TimelineMeta? = locked { metas()[laneKey(sessionId, lane)] }
+    suspend fun meta(sessionId: String, lane: SyncLane = MAIN_LANE): TimelineMeta? = locked { metadataFor(laneKey(sessionId, lane)) }
 
     suspend fun save(snapshot: TimelineSnapshot) = locked { traced("riffet.cache.save") { write(snapshot) } }
 
     private fun write(snapshot: TimelineSnapshot) {
         if (snapshot.sessionId in deleted) return
         val key = laneKey(snapshot.sessionId, snapshot.lane)
-        val previous = metas()[key]
+        val previous = metadataFor(key)
         val time = now()
-        val known = snapshot.sizes
         val lines = Lines()
-        val rows = capped(snapshot.rows, lines) { row -> known?.get(row.key)?.let { it + LINE_FRAME } }
+        val rows = capped(snapshot.rows.inPositionOrder(), lines, known = snapshot.sizes)
         val trimmed = rows.size < snapshot.rows.size
         val changed = snapshot.changed
         var appended: String? = null
@@ -219,14 +219,15 @@ class TimelineCache(
     /** A conversation deleted on the server: every lane of it, and (on the next index pass) its search entries. */
     suspend fun forgetSession(sessionId: String) = locked {
         deleted += sessionId
-        metas().filterValues { it.sessionId == sessionId }.keys.toList().forEach(::forgetLocked)
+        allMetadata().filterValues { it.sessionId == sessionId }.keys.toList().forEach(::forgetLocked)
         markPending(sessionId)
     }
 
     /** Drops everything stored for this server. */
     suspend fun clear() = locked {
         files.deleteTree(root)
-        metas = mutableMapOf()
+        metadata.clear()
+        listed = true
         touched.clear()
         verified.clear()
         if (index != null) {
@@ -246,7 +247,7 @@ class TimelineCache(
         for (id in hits.map { it.sessionId }.distinct()) {
             val key = laneKey(id, MAIN_LANE)
             locked {
-                val meta = metas()[key]
+                val meta = metadataFor(key)
                 // A torn rewrite changes the header and a torn append changes the length.
                 // Do not parse entire transcripts under the cache lock for an FTS query.
                 val matches = meta?.logId != null && meta.revision == versions[id] &&
@@ -259,7 +260,7 @@ class TimelineCache(
         }
         return locked {
             hits.filter { hit ->
-                hit.sessionId in current && metas()[laneKey(hit.sessionId, MAIN_LANE)]?.revision == versions[hit.sessionId]
+                hit.sessionId in current && metadataFor(laneKey(hit.sessionId, MAIN_LANE))?.revision == versions[hit.sessionId]
             }
         }
     }
@@ -269,7 +270,7 @@ class TimelineCache(
         val index = index ?: return
         val known = indexed { withContext(io) { runCatching { index.versions() }.getOrNull() } } ?: return
         locked {
-            val main = metas().values.filter { it.lane == MAIN_LANE }.associateBy { it.sessionId }
+            val main = allMetadata().values.filter { it.lane == MAIN_LANE }.associateBy { it.sessionId }
             for ((id, meta) in main) if (meta.revision == null || known[id] != meta.revision) markPending(id)
             for (id in known.keys - main.keys) markPending(id)
         }
@@ -286,7 +287,7 @@ class TimelineCache(
         val (id, change, source) = locked {
             val (id, change) = pending.entries.firstOrNull()?.toPair() ?: return@locked null
             val key = laneKey(id, MAIN_LANE)
-            Triple(id, change, metas()[key]?.let { it to files.read(logPath(key)) })
+            Triple(id, change, metadataFor(key)?.let { it to files.read(logPath(key)) })
         } ?: return false
         val meta = source?.first
         val decoded = source?.second?.let { withContext(io) { replay(it) } }
@@ -336,19 +337,20 @@ class TimelineCache(
 
     private fun read(sessionId: String, lane: SyncLane): CachedTimeline? {
         val key = laneKey(sessionId, lane)
-        val meta = metas()[key] ?: return null
-        val text = files.read(logPath(key))
+        val meta = traced("riffet.cache.meta") { metadataFor(key) } ?: return null
+        val text = traced("riffet.cache.read") { files.read(logPath(key)) }
         if (text == null) {
             forgetLocked(key)
             return null
         }
-        val replayed = replay(text)
+        val replayed = traced("riffet.cache.replay") { replay(text) }
         if (replayed.rows.isEmpty() && meta.rows > 0) {
             forgetLocked(key)
             return null
         }
         val lines = Lines(replayed.lines)
-        val rows = capped(replayed.rows, lines) { row -> lines.length(row) }
+        val sizes = ArrayList<Int>()
+        val rows = capped(replayed.rows, lines, measured = sizes)
         // An interrupted append can leave a well-formed log and a newer meta. Its operation
         // count still matches, but the stored row count does not; that cursor must not skip rows.
         val exact = replayed.matches(meta)
@@ -380,32 +382,34 @@ class TimelineCache(
             }
         } else {
             meta.copy(accessedAt = now()).also {
-                metas()[key] = it
+                metadata[key] = it
                 touched += key
             }
         }
         verified += key
-        return CachedTimeline(read, rows, rows.map { row -> lines.length(row) - LINE_FRAME })
+        return CachedTimeline(read, rows, sizes)
     }
 
-    /**
-     * The newest rows within [window], in `pos` order. [size] is a row's log line length when it is
-     * already known (the log it was read from, or the window's measure), so only the rows without
-     * one are encoded, into [lines]; the others are encoded only if they are written.
-     */
-    private fun capped(rows: List<TimelineRow>, lines: Lines, size: (TimelineRow) -> Int?): List<TimelineRow> {
-        val ordered = if (rows.zipWithNext().all { (a, b) -> a.pos <= b.pos }) rows else rows.sortedBy { it.pos }
-        var count = 0
+    /** Keep the newest rows in the window. A save can supply known wire sizes.
+     * On load, return those sizes in row order without encoding every line twice. */
+    private fun capped(
+        ordered: List<TimelineRow>,
+        lines: Lines,
+        known: Map<String, Int>? = null,
+        measured: MutableList<Int>? = null,
+    ): List<TimelineRow> {
         var bytes = 0L
         var first = ordered.size
         for (position in ordered.indices.reversed()) {
             val row = ordered[position]
-            val length = size(row) ?: lines.length(row)
-            if (count > 0 && (count >= window.rows || bytes + length > window.bytes)) break
-            count += 1
-            bytes += length
+            val size = known?.get(row.key) ?: (lines.length(row) - LINE_FRAME)
+            bytes += size + LINE_FRAME
+            if (first < ordered.size && bytes > window.bytes) break
             first = position
+            measured?.add(size)
+            if (ordered.size - first >= window.rows) break
         }
+        measured?.reverse()
         return ordered.subList(first, ordered.size)
     }
 
@@ -420,39 +424,48 @@ class TimelineCache(
         return mutex.withLock { withContext(io) { block() } }
     }
 
-    private fun metas(): MutableMap<String, TimelineMeta> {
-        metas?.let { return it }
-        val loaded = mutableMapOf<String, TimelineMeta>()
-        for (name in files.list(root)) {
-            if (!name.endsWith(META_SUFFIX)) continue
-            val path = "$root/$name"
-            val meta = files.read(path)?.let { text -> runCatching { RiffetJson.instance.decodeFromString(TimelineMeta.serializer(), text) }.getOrNull() }
-            val key = meta?.let { laneKey(it.sessionId, it.lane) }
-            if (meta == null || meta.version !in 1..TIMELINE_FORMAT || metaPath(key!!) != path) {
-                files.delete(path)
-                files.delete(path.removeSuffix(META_SUFFIX) + LOG_SUFFIX)
-                continue
-            }
-            loaded[key] = meta
+    // An open or a search hit needs one lane. Only eviction, delete-all-lanes and
+    // index repair need a complete inventory. Never replace a touched entry on that scan.
+    private fun metadataFor(key: String): TimelineMeta? {
+        metadata[key]?.let { return it }
+        if (listed) return null
+        val path = metaPath(key)
+        val text = files.read(path) ?: return null
+        val meta = runCatching { RiffetJson.instance.decodeFromString(TimelineMeta.serializer(), text) }.getOrNull()
+        if (meta == null || meta.version !in 1..TIMELINE_FORMAT || laneKey(meta.sessionId, meta.lane) != key) {
+            files.delete(path)
+            files.delete(logPath(key))
+            return null
         }
-        metas = loaded
-        return loaded
+        metadata[key] = meta
+        return meta
+    }
+
+    private fun allMetadata(): Map<String, TimelineMeta> {
+        if (!listed) {
+            for (name in files.list(root)) {
+                if (name.endsWith(META_SUFFIX)) metadataFor(name.removeSuffix(META_SUFFIX))
+            }
+            listed = true
+        }
+        return metadata
     }
 
     private fun writeMeta(key: String, meta: TimelineMeta) {
         files.write(metaPath(key), RiffetJson.instance.encodeToString(TimelineMeta.serializer(), meta))
-        metas()[key] = meta
+        metadata[key] = meta
         touched -= key
     }
 
     private fun writeTouched() {
         if (touched.isEmpty()) return
-        for (key in touched.toList()) metas()[key]?.let { writeMeta(key, it) }
+        for (key in touched.toList()) metadataFor(key)?.let { writeMeta(key, it) }
         touched.clear()
     }
 
     private fun forgetLocked(key: String) {
-        val meta = metas().remove(key)
+        val meta = metadataFor(key)
+        metadata.remove(key)
         files.delete(logPath(key))
         files.delete(metaPath(key))
         touched -= key
@@ -461,7 +474,7 @@ class TimelineCache(
     }
 
     private fun evict(keep: String) {
-        val all = metas()
+        val all = allMetadata()
         var total = all.values.sumOf { it.logBytes }
         if (total <= budgetBytes && all.size <= MAX_LANES) return
         for ((key, meta) in all.entries.sortedBy { it.value.accessedAt }.map { it.key to it.value }) {
@@ -498,7 +511,10 @@ private fun replay(text: String): Replay {
     var id: String? = null
     for (line in text.lineSequence()) {
         if (line.isBlank()) continue
-        val op = runCatching { RiffetJson.instance.decodeFromString(TimelineOp.serializer(), line) }.getOrNull()
+        val op = runCatching {
+            cachedMessage(line)?.let { TimelineOp(row = it) }
+                ?: RiffetJson.instance.decodeFromString(TimelineOp.serializer(), line)
+        }.getOrNull()
         if (op == null) {
             clean = false
             break
@@ -517,8 +533,11 @@ private fun replay(text: String): Replay {
             lines.remove(it)
         }
     }
-    return Replay(rows.values.sortedBy { it.pos }, lines, ops, clean, id)
+    return Replay(rows.values.toList().inPositionOrder(), lines, ops, clean, id)
 }
+
+private fun List<TimelineRow>.inPositionOrder(): List<TimelineRow> =
+    if ((1 until size).all { this[it - 1].pos <= this[it].pos }) this else sortedBy { it.pos }
 
 /** Log lines by row key: the ones read from the log ([known], without their newline), others encoded once asked for. */
 private class Lines(private val known: Map<String, String> = emptyMap()) {

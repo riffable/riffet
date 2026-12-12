@@ -33,6 +33,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 - 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
 
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
+- 打开会话只读对应通道的元数据。首次容量淘汰或索引维护才需要完整目录，扫描时保留本次进程读过的访问时间。调整 user 或 assistant 行字段时，用 TimelineCacheTest 核对本地日志与协议解码结果。
 - 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
 
 - 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
