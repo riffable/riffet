@@ -37,4 +37,5 @@ co-change:
 ## 排障
 
 - 工具行展示或合并在 Web 与移动端表现不一致：对比 `toolPresentation.ts#describeToolRow` 与 `apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt`，补齐回归用例。
+- 软链接 `$HOME`（如 `/home/<user>` -> `/data00/home/<user>`）下点击文件预览路径被截坏（如 `/data00files/...`）：`toolTitle.ts#stripRoot` 与 Kotlin `Model.kt#stripRoot` 必须只在路径起止边界处剥离项目根，禁止无边界的全局子串替换。
 - 回合内 steer 或错误行位置错乱：跑 `npx vitest run packages/timeline/src/projectEvents.test.ts` 排查 `buildTimeline.ts` 的放置逻辑。

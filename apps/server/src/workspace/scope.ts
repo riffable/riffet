@@ -288,16 +288,18 @@ export function expandHomePath(input: string): string {
  */
 export async function resolveReadablePath(root: string, input: string, allowOutside = false, deniedRoots: readonly string[] = [], harnessImageHomes: readonly string[] = [], artifactStateDir?: string, generatedImageHomes: readonly string[] = []): Promise<string> {
   const expanded = typeof input === 'string' ? expandHomePath(input) : input;
+  let scoped = expanded;
   if (path.isAbsolute(expanded) && !isWithin(root, path.resolve(expanded))) {
-    if (allowOutside) return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
-    if (generatedImageHomes.length) {
-      const real = await realpath(path.resolve(expanded)).catch(() => undefined);
-      if (real && await isGeneratedImagePath(real, generatedImageHomes)) {
-        return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
-      }
+    const real = await realpath(path.resolve(expanded)).catch(() => undefined);
+    if (real && isWithin(root, real)) {
+      scoped = real;
+    } else if (allowOutside) {
+      return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
+    } else if (generatedImageHomes.length && real && await isGeneratedImagePath(real, generatedImageHomes)) {
+      return resolveExternalFile(expanded, deniedRoots, harnessImageHomes, artifactStateDir, generatedImageHomes);
     }
   }
-  const target = await resolveScopedPath(root, expanded);
+  const target = await resolveScopedPath(root, scoped);
   // A project rooted at the home directory (or above the state directory) holds the same stores.
   const real = await realpath(target).catch(() => target);
   if (await isSecretPath(real, deniedRoots, false, harnessImageHomes, artifactStateDir, generatedImageHomes, await stateProjectRoot(root, deniedRoots))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);

@@ -222,6 +222,31 @@ describe('Agent session artifact reads', () => {
       await expect(workspace.preview(assistant, 'files/note.md')).resolves.toMatchObject({ content: '# Note\n' });
       // A directory named like a member directory elsewhere gets nothing.
       await expect(workspace.preview(stateDir, 'team/2faa6e12-1b2a-4f5e-9bb4-396ef3f56337/files/report.md')).rejects.toMatchObject({ code: 'PATH_DENIED' });
+
+      // When $HOME is a symlink (e.g. /home/<user> -> /data00/home/<user>), both the symlinked
+      // and canonical absolute paths resolve inside the member project while sibling/state escapes stay denied.
+      const linkBase = await realpath(await mkdtemp(path.join(tmpdir(), 'riffet-home-link-')));
+      const symlinkHome = path.join(linkBase, 'home-link');
+      await symlink(root, symlinkHome);
+      try {
+        const linkedStateDir = path.join(symlinkHome, '.local', 'share', 'riffet');
+        const linkedMember = path.join(linkedStateDir, 'team', '2faa6e12-1b2a-4f5e-9bb4-396ef3f56337');
+        const linkedOther = path.join(linkedStateDir, 'team', 'df6d76d9-e25c-47f9-b833-40e13eb62b46');
+        const linkedWorkspace = new WorkspaceService({ stateDir: linkedStateDir });
+
+        await expect(linkedWorkspace.preview(linkedMember, path.join(member, 'files', 'report.md'))).resolves.toMatchObject({
+          path: 'files/report.md',
+          content: '# Report\n',
+        });
+        await expect(linkedWorkspace.preview(linkedMember, path.join(linkedMember, 'files', 'report.md'))).resolves.toMatchObject({
+          path: 'files/report.md',
+          content: '# Report\n',
+        });
+        await expect(linkedWorkspace.preview(linkedMember, path.join(linkedMember, 'files', 'token.md'), { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+        await expect(linkedWorkspace.preview(linkedMember, path.join(linkedOther, 'AGENTS.md'), { allowOutside: true })).rejects.toMatchObject({ code: 'PATH_DENIED' });
+      } finally {
+        await rm(linkBase, { recursive: true, force: true });
+      }
     } finally {
       testHome.value = undefined;
       await rm(root, { recursive: true, force: true });

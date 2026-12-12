@@ -10,13 +10,53 @@ export function cleanLabel(value: string): string {
   return value.replace(/[​-‍﻿]/g, '').replace(/\s+/g, ' ').trim();
 }
 
+const PATH_CHAR = /[\p{L}\p{N}_.~/\\@+-]/u;
+const TRAILING_SLASH_END = /[\s'"`,;|&)\]}]/;
+
+function replaceRoot(text: string, root: string): string {
+  if (!text.includes(root)) return text;
+  let out = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    const at = text.indexOf(root, cursor);
+    if (at < 0) {
+      out += text.slice(cursor);
+      break;
+    }
+    const end = at + root.length;
+    if (at > 0 && PATH_CHAR.test(text[at - 1]!)) {
+      out += text.slice(cursor, at + 1);
+      cursor = at + 1;
+      continue;
+    }
+    const next = text[end];
+    if (next === '/') {
+      const afterSlash = text[end + 1];
+      out += afterSlash === undefined || TRAILING_SLASH_END.test(afterSlash)
+        ? `${text.slice(cursor, at)}.`
+        : text.slice(cursor, at);
+      cursor = end + 1;
+      continue;
+    }
+    if (next === undefined || !PATH_CHAR.test(next)) {
+      out += `${text.slice(cursor, at)}.`;
+      cursor = end;
+      continue;
+    }
+    out += text.slice(cursor, at + 1);
+    cursor = at + 1;
+  }
+  return out;
+}
+
 /** Rewrites absolute paths under the project root (including macOS /private aliases) as project-relative paths. */
 export function stripRoot(text: string, root?: string): string {
   if (!root) return text;
   const base = root.replace(/\/+$/, '');
+  if (!base) return text;
   const roots = [base, base.startsWith('/private/') ? base.slice('/private'.length) : `/private${base}`].sort((a, b) => b.length - a.length);
   let result = text;
-  for (const item of roots) result = result.split(`${item}/`).join('').split(item).join('.');
+  for (const item of roots) result = replaceRoot(result, item);
   return result;
 }
 

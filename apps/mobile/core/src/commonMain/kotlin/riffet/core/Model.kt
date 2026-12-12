@@ -638,17 +638,60 @@ fun toolDiffStats(view: ToolView): ToolDiffStats? {
     return ToolDiffStats(added = added, removed = removed, files = diffs.map { it["path"] }.toSet().size)
 }
 
+private fun isRootPathChar(ch: Char): Boolean =
+    ch.isLetterOrDigit() || ch == '_' || ch == '.' || ch == '~' || ch == '/' || ch == '\\' || ch == '@' || ch == '+' || ch == '-'
+
+private fun isRootTrailingSlashEnd(ch: Char): Boolean =
+    ch.isWhitespace() || ch == '\'' || ch == '"' || ch == '`' || ch == ',' || ch == ';' || ch == '|' || ch == '&' || ch == ')' || ch == ']' || ch == '}'
+
+private fun replaceRoot(text: String, root: String): String {
+    if (!text.contains(root)) return text
+    val out = StringBuilder(text.length)
+    var cursor = 0
+    while (cursor < text.length) {
+        val at = text.indexOf(root, cursor)
+        if (at < 0) {
+            out.append(text, cursor, text.length)
+            break
+        }
+        val end = at + root.length
+        if (at > 0 && isRootPathChar(text[at - 1])) {
+            out.append(text, cursor, at + 1)
+            cursor = at + 1
+            continue
+        }
+        val next = text.getOrNull(end)
+        if (next == '/') {
+            val afterSlash = text.getOrNull(end + 1)
+            out.append(text, cursor, at)
+            if (afterSlash == null || isRootTrailingSlashEnd(afterSlash)) out.append('.')
+            cursor = end + 1
+            continue
+        }
+        if (next == null || !isRootPathChar(next)) {
+            out.append(text, cursor, at)
+            out.append('.')
+            cursor = end
+            continue
+        }
+        out.append(text, cursor, at + 1)
+        cursor = at + 1
+    }
+    return out.toString()
+}
+
 /** Rewrites absolute paths under the project root (including macOS /private aliases) as relative. */
 fun stripRoot(text: String, root: String?): String {
     if (root == null) return text
     val base = root.trimEnd('/')
+    if (base.isEmpty()) return text
     val roots = listOf(
         base,
         if (base.startsWith("/private/")) base.removePrefix("/private") else "/private$base",
     ).sortedByDescending { it.length }
     var result = text
     for (item in roots) {
-        result = result.split("$item/").joinToString("") { it }.split(item).joinToString(".")
+        result = replaceRoot(result, item)
     }
     return result
 }
