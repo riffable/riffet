@@ -5,6 +5,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import kotlin.math.roundToInt
 
@@ -23,11 +24,21 @@ internal expect fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
 /** Only generated pages use the local, network-disabled WebView response. */
 internal sealed class PreviewDocument(val interactive: Boolean) {
     class Inline(val html: String, interactive: Boolean) : PreviewDocument(interactive)
-    class Generated(val prefix: ByteArray, val renderer: PreviewRenderer?, interactive: Boolean) : PreviewDocument(interactive)
+    class Generated(
+        val prefix: ByteArray,
+        val renderer: PreviewRenderer?,
+        interactive: Boolean,
+        val diagramSource: String?,
+    ) : PreviewDocument(interactive)
 }
 
 @Composable
-internal expect fun PlatformHtmlPreview(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit)
+internal expect fun PlatformHtmlPreview(
+    document: PreviewDocument,
+    modifier: Modifier,
+    onError: (String) -> Unit,
+    onOpenDiagram: ((ImageBitmap, String) -> Unit)? = null,
+)
 
 private const val previewResources = "data: blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://esm.sh https://fonts.bunny.net https://fonts.googleapis.com https://fonts.gstatic.com https://unpkg.com"
 
@@ -44,20 +55,22 @@ internal fun htmlPreviewDocument(
     interactive: Boolean,
     generated: Boolean = false,
     renderer: PreviewRenderer? = null,
+    diagramSource: String? = null,
 ): PreviewDocument {
     require(renderer == null || generated)
+    require(diagramSource == null || (renderer != null && interactive))
     val resources = if (generated) "data: blob:" else previewResources
     val scripts = if (!interactive) "'none'" else if (generated) "'unsafe-inline' 'wasm-unsafe-eval' blob:" else "'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' $resources"
     val policy = "default-src 'none'; script-src $scripts; style-src 'unsafe-inline' $resources; img-src $resources; font-src $resources; media-src $resources; worker-src ${if (interactive) "blob:" else "'none'"}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     val childHead = "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"${htmlAttribute("$policy; frame-src 'none'")}\"><meta name=\"referrer\" content=\"no-referrer\"></head><body>"
-    val head = "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"${htmlAttribute("$policy; frame-src 'self'")}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><style>html,body,iframe{margin:0;padding:0;border:0;width:100%;height:100%;background:transparent}iframe{display:block}</style></head><body><iframe sandbox=\"${if (interactive) "allow-scripts" else ""}\" referrerpolicy=\"no-referrer\" srcdoc=\""
+    val head = "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"${htmlAttribute("$policy; frame-src 'self'")}\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><style>html,body,iframe{margin:0;padding:0;border:0;width:100%;height:100%;background:transparent}iframe{display:block}</style></head><body>${if (diagramSource != null) diagramPictureScript else ""}<iframe sandbox=\"${if (interactive) "allow-scripts" else ""}\" referrerpolicy=\"no-referrer\" srcdoc=\""
     val html = buildString(source.length + 2048) {
         append(head)
         append(htmlAttribute(childHead))
         append(htmlAttribute(source))
         if (renderer == null) append(frameEnd)
     }
-    return if (generated) PreviewDocument.Generated(html.encodeToByteArray(), renderer, interactive)
+    return if (generated) PreviewDocument.Generated(html.encodeToByteArray(), renderer, interactive, diagramSource)
     else PreviewDocument.Inline(html, interactive)
 }
 

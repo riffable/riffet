@@ -66,6 +66,25 @@ class HtmlPreviewTest {
     }
 
     @Test
+    fun diagramCodeAndRendererRemainInsideTheOpaqueFrame() {
+        val source = "</script><script>bad()</script>"
+        val script = "<script>renderer()</script>"
+        val renderer = PreviewRenderer(script)
+        val diagram = htmlPreviewDocument(source, true, generated = true, renderer = renderer, diagramSource = source)
+            as PreviewDocument.Generated
+        val page = (diagram.prefix + renderer.bytes).decodeToString()
+        val outside = page.substringBefore("srcdoc=\"")
+        assertTrue(outside.contains("sandbox=\"allow-scripts\""))
+        assertTrue(outside.contains("connect-src 'none'"))
+        assertFalse(outside.contains("allow-same-origin"))
+        assertFalse(outside.contains("bad()"))
+        assertFalse(outside.contains("renderer()"))
+        assertFalse(page.contains(source))
+        assertFalse(page.contains(script))
+        assertTrue(page.contains("&lt;script&gt;renderer()&lt;/script&gt;"))
+    }
+
+    @Test
     fun rendererRequestsShareOnlyWithinOneInstallationAndCacheGeneration() = runTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<String>()

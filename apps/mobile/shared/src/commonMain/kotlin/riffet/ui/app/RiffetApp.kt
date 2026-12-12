@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 import riffet.ui.design.AdaptiveConversationMinWidth
 import riffet.ui.design.AdaptiveDetailsWidth
@@ -1063,13 +1064,9 @@ internal fun Workbench(
     val tabFlingVelocity = with(androidx.compose.ui.platform.LocalDensity.current) { TAB_FLING_VELOCITY.toPx() }
     // A composition scope: the release's settle animation needs the frame clock.
     val tabSwipeScope = rememberCoroutineScope()
-    // The other tabs are composed once the first frames are out, not in the launch frame.
-    var tabsWarm by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        androidx.compose.runtime.withFrameNanos { }
-        delay(TABS_WARM_DELAY_MS)
-        tabsWarm = true
-    }
+    // Expand the pager's retained range gradually. Building every hidden page in a single
+    // measure pass can block the next input even after the home screen has become usable.
+    var warmRadius by remember { mutableIntStateOf(0) }
     val tabSwipe = remember(tabPager, navigation, tabSwipeScope) { TabSwipe(tabPager, tabSwipeScope) }
     SideEffect {
         tabSwipe.settle = tabSettle
@@ -1278,6 +1275,15 @@ internal fun Workbench(
                 if (layout.small) {
                     if (!covering) SmallWindowHome(store, list.sessions, onOpenSession = openSession)
                 } else CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
+                    val activeTabs = riffet.ui.theme.visualWorkActive()
+                    LaunchedEffect(activeTabs, tabPager) {
+                        if (!activeTabs) return@LaunchedEffect
+                        while (warmRadius < HomeTab.entries.lastIndex) {
+                            delay(riffet.contracts.ANDROID_TAB_WARM_INTERVAL_MS.toLong())
+                            androidx.compose.runtime.snapshotFlow { tabPager.isScrollInProgress }.first { !it }
+                            warmRadius++
+                        }
+                    }
                     // Retain the tabs under a session; covered controls leave the accessibility tree.
                     val tabBounds = if (topHalf != null && active == null) Modifier.fillMaxWidth().height(topHalf).clipToBounds()
                         else Modifier.fillMaxSize()
@@ -1314,8 +1320,7 @@ internal fun Workbench(
                                 userScrollEnabled = false,
                                 pagerState = tabPager,
                                 followFinger = true,
-                                // Every tab stays composed, so a swipe never builds a page in its first frame.
-                                beyondViewportPageCount = if (tabsWarm) HomeTab.entries.size - 1 else 0,
+                                beyondViewportPageCount = warmRadius,
                             ) { page ->
                                 val shown = HomeTab.entries[page]
                                 val active = rememberUpdatedState(LocalPageActive.current && shown == navigation.tab)
@@ -1653,9 +1658,6 @@ private fun serverPreferences(preferences: AppPreferences, origin: String?): App
 /** The local flag for the first-launch onboarding: set once it was finished or skipped, or an existing pairing was found. */
 internal const val ONBOARDING_KEY = "onboarding-done"
 private const val ONBOARDING_OFF = -1
-
-/** How long after launch the tabs other than the first one shown are composed. */
-private const val TABS_WARM_DELAY_MS = 600L
 
 /** A release faster than this turns the tab even on a short swipe (the pager's own fling threshold). */
 private val TAB_FLING_VELOCITY = 400.dp

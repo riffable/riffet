@@ -43,6 +43,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -65,26 +67,36 @@ import riffet_mobile.shared.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
 private data class ImageViewerRequest(
-    val url: String,
+    val url: String?,
     val label: String,
     val detail: String?,
     val onDownload: (() -> Unit)? = null,
+    val bitmap: ImageBitmap? = null,
 )
 
 private val LocalOpenImageViewer = compositionLocalOf<(ImageViewerRequest) -> Unit> {
     { error("Images must be displayed inside ImageViewerHost") }
 }
 
+/** Keep an already decoded picture in the same viewer without a URL or a second decode. */
+@Composable
+internal fun rememberOpenDiagram(): (ImageBitmap, String) -> Unit {
+    val open = LocalOpenImageViewer.current
+    return remember(open) { { image, label -> open(ImageViewerRequest(null, label, null, bitmap = image)) } }
+}
+
 /** Own the window outside lazy rows, which can leave composition when the IME or transcript moves. */
 @Composable
 internal fun ImageViewerHost(owner: Any?, content: @Composable () -> Unit) {
     // A new page/session drops its predecessor's preview without replacing the content subtree.
-    var request by remember(owner) { mutableStateOf<ImageViewerRequest?>(null) }
-    val open: (ImageViewerRequest) -> Unit = remember(owner) { { request = it } }
+    val scope = LocalImageScope.current
+    var request by remember(owner, scope) { mutableStateOf<ImageViewerRequest?>(null) }
+    val open: (ImageViewerRequest) -> Unit = remember(owner, scope) { { request = it } }
     CompositionLocalProvider(LocalOpenImageViewer provides open, content = content)
     request?.let { image ->
         FullScreenImageViewer(
             url = image.url,
+            bitmap = image.bitmap,
             label = image.label,
             detail = image.detail,
             onDownload = image.onDownload,
@@ -326,7 +338,8 @@ internal fun FlexibleImage(
  */
 @Composable
 private fun FullScreenImageViewer(
-    url: String,
+    url: String?,
+    bitmap: ImageBitmap?,
     label: String,
     detail: String? = null,
     onDismiss: () -> Unit,
@@ -337,7 +350,7 @@ private fun FullScreenImageViewer(
         // Edge to edge; each platform names that differently, so the platform seam answers.
         properties = viewerDialogProperties(),
     ) {
-        ImageViewerPage(url = url, label = label, detail = detail, onDismiss = onDismiss, onDownload = onDownload)
+        ImageViewerPage(url = url, bitmap = bitmap, label = label, detail = detail, onDismiss = onDismiss, onDownload = onDownload)
     }
 }
 
@@ -352,14 +365,15 @@ private fun FullScreenImageViewer(
  */
 @Composable
 internal fun ImageViewerPage(
-    url: String,
+    url: String?,
+    bitmap: ImageBitmap? = null,
     label: String,
     detail: String? = null,
     onDismiss: () -> Unit,
     onDownload: (() -> Unit)? = null,
 ) {
-    var scale by remember(url) { mutableStateOf(1f) }
-    var offset by remember(url) { mutableStateOf(Offset.Zero) }
+    var scale by remember(url, bitmap) { mutableStateOf(1f) }
+    var offset by remember(url, bitmap) { mutableStateOf(Offset.Zero) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         scale = (scale * zoomChange).coerceIn(1f, 6f)
         offset = if (scale <= 1f) Offset.Zero else offset + panChange
@@ -372,13 +386,14 @@ internal fun ImageViewerPage(
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
         // Decode at twice the viewport for pinch zoom. Unbounded axes use the current display.
-        val painter = rememberRiffetPainter(
-            url,
+        val remote = if (bitmap == null) rememberRiffetPainter(
+            checkNotNull(url),
             widthPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
             heightPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
             viewer = true,
-        )
-        val state by painter.state.collectAsState()
+        ) else null
+        val painter = remote ?: remember(bitmap) { BitmapPainter(checkNotNull(bitmap)) }
+        val state = remote?.state?.collectAsState()?.value
 
         Box(
             modifier = Modifier
@@ -401,7 +416,7 @@ internal fun ImageViewerPage(
                     },
             )
             when (state) {
-                is AsyncImagePainter.State.Success -> Unit
+                null, is AsyncImagePainter.State.Success -> Unit
                 // A spinner that never resolves is the dishonest failure this viewer must not
                 // have; say the image could not be loaded instead.
                 is AsyncImagePainter.State.Error -> Text(

@@ -182,6 +182,12 @@ export const IOS_SCROLL_REFRESH_MAX_MS = 750;
  */
 export const ANDROID_HIDDEN_LIST_REFRESH_MS = 2_000;
 
+/** Space out workbench tab precomposition while the pager is visible and idle. */
+export const ANDROID_TAB_WARM_INTERVAL_MS = 600;
+
+/** Limit waiting for a diagram picture before showing the live document already loaded in the row. */
+export const ANDROID_DIAGRAM_PICTURE_TIMEOUT_MS = 4_000;
+
 /**
  * Shortest step of an Android running indicator (a status ring or avatar arc that turns while a conversation works).
  * Each step redraws the whole window, glass included; turning every vsync kept a 120 Hz screen redrawing for as long

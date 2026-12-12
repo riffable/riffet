@@ -7,6 +7,7 @@ import android.net.Network
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -414,12 +415,19 @@ object RiffetHost {
         if (restoreStarted && override == null) return
         restoreStarted = true
         scope.launch {
-            hasSavedPairing = runCatching { connection.pairedServers().isNotEmpty() }.getOrDefault(true)
             try {
-                val legacyServer = tokens.loadServer()
-                val legacyOrigin = tokens.loadOrigin() ?: legacyServer?.let(::serverOrigin)
-                migrateLegacyOutbox(legacyServer?.takeIf { serverOrigin(it) == legacyOrigin })
-                val api = override?.let { connection.connectAndRemember(it) } ?: connection.restore()
+                // Build the process-wide HTTP client and read the legacy preferences off the UI
+                // thread. Pairing changes, device callbacks and store installation stay on Main.
+                val client = withContext(Dispatchers.IO) {
+                    val legacyServer = tokens.loadServer()
+                    val legacyOrigin = tokens.loadOrigin() ?: legacyServer?.let(::serverOrigin)
+                    migrateLegacyOutbox(legacyServer?.takeIf { serverOrigin(it) == legacyOrigin })
+                    connection
+                }
+                val api = override?.let { client.connectAndRemember(it) } ?: client.restore()
+                // Restoring an active pairing already read and decrypted the entire store.
+                // A missing active origin can still leave other servers to choose from.
+                hasSavedPairing = api != null || client.pairedServers().isNotEmpty()
                 if (api != null && (override != null || currentStore == null)) install(api)
             } catch (cancellation: CancellationException) {
                 throw cancellation

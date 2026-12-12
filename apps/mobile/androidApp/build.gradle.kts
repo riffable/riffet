@@ -92,7 +92,10 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
-            proguardFile("benchmark-rules.pro")
+            // Keep production R8 behaviour for measurements. Opt into legible stacks for diagnosis only.
+            if (providers.gradleProperty("riffet.benchmark.readableStacks").orNull == "true") {
+                proguardFile("benchmark-rules.pro")
+            }
             matchingFallbacks += listOf("release")
         }
     }
