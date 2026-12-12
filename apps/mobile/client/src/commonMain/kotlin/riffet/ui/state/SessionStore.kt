@@ -178,6 +178,8 @@ class SessionStore(
     creationOutbox: NativeSessionCreationOutbox? = null,
     timelineCache: TimelineCache? = null,
     listCache: ListCache? = null,
+    /** Hosts may defer the initial scan. Search and subsequent saves still use this store's cache. */
+    deferIndexRepair: ((suspend () -> Unit) -> Unit)? = null,
     /**
      * Whether the server answers, moving its route when it answers elsewhere; the host passes
      * [riffet.shared.RiffetConnection.reach]. Without one, the installed address is asked.
@@ -543,7 +545,8 @@ class SessionStore(
         // paused, so a streaming turn or a session being opened never shares a moment with it.
         timelines?.let { stored ->
             scope.launch {
-                indexQuietly { stored.indexMissing() }
+                val repair = suspend { stored.indexMissing() }
+                if (deferIndexRepair == null) indexQuietly(repair) else deferIndexRepair(repair)
                 stored.indexChanges.collectLatest {
                     delay(INDEX_DELAY_MILLIS)
                     indexQuietly { stored.indexPending() }

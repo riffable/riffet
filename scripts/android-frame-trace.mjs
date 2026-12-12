@@ -78,6 +78,22 @@ console.log(`${frames.length} main-thread doFrame slices · >16ms ${over(16)} ·
 console.log(`in order (ms): ${frames.join(' ')}`);
 console.log(`trace: ${local}`);
 
+// A suspendable task spans a process track. Its content-drawn and outcome markers
+// are ordinary thread sections. Keep the process identity when a capture spans relaunches.
+const tempo = query(`
+select p.upid as process, round((s.ts-(select start_ts from trace_bounds))/1e6,2) as at_ms,
+       substr(s.name, length('riffet.tempo.')+1) as task,
+       case when s.dur >= 0 then round(s.dur/1e6,2) end as elapsed_ms
+from slice s
+left join process_track pt on pt.id=s.track_id
+left join thread_track tt on tt.id=s.track_id
+left join thread t using(utid)
+join process p on p.upid=coalesce(pt.upid,t.upid)
+where p.name='${app}' and s.name glob 'riffet.tempo.*'
+order by s.ts;
+`);
+if (tempo.includes('\n')) console.log('Tempo startup tasks (elapsed time includes suspension)\n' + tempo);
+
 // postAndWait often waits for the *previous* draw. Intersect time intervals in the
 // same process instead of pairing vsync ids. Some devices omit RenderThread names.
 // The nested columns can overlap and must never be summed. Keep app content out of the report.

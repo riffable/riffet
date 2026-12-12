@@ -1,5 +1,6 @@
 package riffet.android
 
+import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
@@ -44,6 +45,7 @@ import riffet.shared.NativeFeatures
 import riffet.shared.RiffetAndroid
 import riffet.shared.registerDownloadDeletion
 import riffet.ui.app.RiffetApp
+import riffet.ui.app.tempoFrames
 import riffet.ui.icons.LiveBrandMark
 import riffet.ui.icons.LiveBrandStyle
 import riffet.ui.theme.LocalRiffetColors
@@ -82,6 +84,17 @@ import riffet.ui.theme.RiffetTheme
  */
 class RiffetActivity : RiffetLocalizedActivity() {
     private val shortcuts = AndroidShortcutHost()
+    // A finger may already be down when the workbench replaces the starting window.
+    // Observe the full stream here, without taking the gesture away from its target.
+    private val touching = mutableStateOf(false)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> touching.value = true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> touching.value = false
+        }
+        return super.dispatchTouchEvent(event)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         if (riffet.ui.state.lifecycleTraceEnabled()) {
@@ -118,16 +131,18 @@ class RiffetActivity : RiffetLocalizedActivity() {
             val restoring by RiffetHost.restoring.collectAsState()
             val navigation = RiffetHost.navigation
             // A cached, empty or failed list can all be acted on. Never wait for network catch-up.
-            var ready by remember(installed) { mutableStateOf(installed == null) }
+            val ready = remember(installed) { mutableStateOf(installed == null) }
             LaunchedEffect(installed) {
+                installed?.attachWindow()
                 installed?.store?.listPresentation?.first { presentation ->
                     val list = presentation.list
                     list.loaded || list.sessions.isNotEmpty() || list.error != null || list.unreachable
                 }
-                ready = true
+                ready.value = true
             }
-            ReportDrawnWhen { !restoring && ready }
-            if (restoring) {
+            val waiting = restoring || installed?.waitingForPalette == true
+            ReportDrawnWhen { !waiting && ready.value }
+            if (waiting) {
                 // The starting window already has the theme's background. Resolve the full
                 // palette only if the delayed progress mark actually becomes visible.
                 var slow by remember { mutableStateOf(false) }
@@ -161,6 +176,8 @@ class RiffetActivity : RiffetLocalizedActivity() {
                     // RiffetApp owns the workbench theme and its system bars.
                     RiffetApp(
                         installed = installed,
+                        modifier = Modifier.tempoFrames(installed?.tempo, ready, navigation, touching),
+                        touching = touching,
                         connection = RiffetHost.connection,
                         connectionScope = RiffetHost.connectionScope,
                         // A successful pairing lands exactly where a successful restore does:
@@ -286,6 +303,7 @@ class RiffetActivity : RiffetLocalizedActivity() {
     }
 
     override fun onStop() {
+        touching.value = false
         RiffetAndroid.attachActivity(null)
         RiffetDevice.capabilitiesChanged()
         RiffetHost.onBackground()

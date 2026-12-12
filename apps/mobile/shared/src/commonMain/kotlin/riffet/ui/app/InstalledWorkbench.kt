@@ -17,12 +17,17 @@ class InstalledWorkbench(
     val store: SessionStore,
     val scope: CoroutineScope,
     val cache: TimelineCache,
+    val tempo: Tempo,
     onRead: (String) -> Unit,
 ) {
     val origin = serverOrigin(api.baseUrl)
     val marks = SessionMarks(api, scope)
     val plugins = PluginHub(api, scope)
     val fileCache = FileCache()
+    internal val themes = StartupThemes()
+    val waitingForPalette get() = themes.waitingForPalette
+    fun attachWindow() = themes.start(api, tempo)
+
     internal val imageScope = newClientId()
     internal val presenter by lazy { createAndroidTimelinePresenter(store, scope) }
 

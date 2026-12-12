@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Android, the home screen can open with a built-in theme before the custom theme library loads. A selected custom theme still opens from the offline cache.
 - Tap a static Mermaid diagram in an Android conversation to zoom in. The transcript displays it as an image to reduce pauses while scrolling. Tall and animated diagrams keep their live preview.
 - On Android, the conversation list and settings load in smaller steps while off screen. Background tab loading pauses while you type or use a side panel.
 - Android reuses the diagram renderer when switching between source and preview in a conversation. If you start scrolling while a diagram loads, it waits until scrolling stops before drawing for the first time.

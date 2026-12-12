@@ -4,6 +4,7 @@ import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.delay
@@ -63,12 +64,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
-import riffet.cache.ThemeLibraryCache
-import riffet.cache.createLocalFiles
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.Session
@@ -134,7 +132,6 @@ import riffet.ui.pairing.PairingScreen
 import riffet.ui.session.RenameSessionDialog
 import riffet.ui.gesture.horizontalSwipeArbiter
 import riffet.ui.gesture.swipeSurface
-import riffet.ui.timeline.TimelinePresenter
 import riffet.ui.session.SessionDeletionDialog
 import riffet.ui.session.SessionDetailsPane
 import riffet.ui.session.rememberSessionDeletion
@@ -168,7 +165,6 @@ import riffet.ui.state.SessionStore
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
-import riffet.ui.state.SessionMarks
 import androidx.compose.ui.graphics.toArgb
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.ThemeEntry
@@ -181,7 +177,6 @@ import riffet.ui.platform.RiffetImageAuth
 import riffet.ui.timeline.ImageViewerHost
 import riffet.ui.timeline.platformNowMillis
 import riffet.ui.terminal.TerminalScreen
-import riffet.shared.themes
 import riffet.shared.serverOrigin
 
 /**
@@ -197,6 +192,7 @@ import riffet.shared.serverOrigin
 @Composable
 fun RiffetApp(
     installed: InstalledWorkbench?,
+    touching: State<Boolean>,
     connection: RiffetConnection,
     connectionScope: CoroutineScope,
     onPaired: (RiffetApi) -> Unit,
@@ -273,11 +269,7 @@ fun RiffetApp(
             showSetup = { navigation.tab = HomeTab.NEW_SESSION },
         )
     }
-    // The library cache is per server: the same id can mean a different palette on another host.
-    // Read synchronously so a stored custom theme is painted in the first frame.
-    val themeCache = remember(api?.baseUrl) { api?.baseUrl?.let { ThemeLibraryCache(createLocalFiles(), it) } }
-    var themeLibrary by remember(themeCache) { mutableStateOf(themeCache?.load()) }
-    val themes = remember(themeLibrary) { themeCatalog(themeLibrary) }
+    val themes = installed?.themes?.entries ?: themeCatalog(null)
     val currentTheme = themes.firstOrNull { it.id == themeId } ?: themes.first()
     // One writer, held here rather than in the settings screen, so the persisted value and the
     // painted theme can never disagree.
@@ -314,27 +306,13 @@ fun RiffetApp(
             if (darkTheme && DisplaySettings.shared.amoled) androidx.compose.ui.graphics.Color.Black.toArgb() else colors.bg.toArgb())
     }
 
-    // The selection can change while this fetch is in flight; read it at completion rather than
-    // capturing the value the effect started with.
-    val latestThemeId by rememberUpdatedState(themeId)
-    LaunchedEffect(api, themeCache) {
-        val api = api ?: return@LaunchedEffect
-        val cache = themeCache ?: return@LaunchedEffect
-        val library = try {
-            api.themes()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            // An unreachable server is not evidence of a deletion: keep the cache and the choice.
-            return@LaunchedEffect
-        }
-        if (library.version != 1) return@LaunchedEffect
-        themeLibrary = library
-        if (latestThemeId.startsWith("custom-") && themeCatalog(library).none { it.id == latestThemeId }) {
+    // Only a successful server response proves a stored custom palette was deleted.
+    val synced = installed?.themes?.synced == true
+    LaunchedEffect(installed, synced) {
+        if (synced && themeId.startsWith("custom-") && themes.none { it.id == themeId }) {
             themeId = ThemeId.DEFAULT.id
-            preferences.setString(PreferenceKeys.THEME_ID, ThemeId.DEFAULT.id)
+            preferences.setString(PreferenceKeys.THEME_ID, themeId)
         }
-        withContext(Dispatchers.Default) { runCatching { cache.save(library) } }
     }
 
     val display = DisplaySettings.shared
@@ -463,11 +441,8 @@ fun RiffetApp(
                                 Box(Modifier.fillMaxSize().then(if (page == RiffetPage.Workbench) Modifier else Modifier.keyboardPadding())) {
                                 when (page) {
                                     RiffetPage.Workbench -> Workbench(
-                                        store = store, api = api, navigation = navigation,
-                                        presenter = installed.presenter,
-                                        onReading = installed.onReading,
-                                        preferences = serverPreferences, scope = scope, connectionScope = connectionScope,
-                                        marks = installed.marks,
+                                        installed = installed, navigation = navigation, touching = touching,
+                                        preferences = serverPreferences, connectionScope = connectionScope,
                                         connection = connection,
                                         onPaired = paired,
                                         settings = {
@@ -620,20 +595,19 @@ fun RiffetApp(
  */
 @Composable
 internal fun Workbench(
-    store: SessionStore,
-    presenter: TimelinePresenter,
-    onReading: (String) -> (() -> Unit),
-    api: RiffetApi?,
+    installed: InstalledWorkbench,
+    touching: State<Boolean>,
     navigation: RiffetNavigation,
     preferences: AppPreferences,
-    scope: CoroutineScope,
     connectionScope: CoroutineScope,
     connection: RiffetConnection,
     onPaired: (RiffetApi) -> Unit,
-    marks: SessionMarks? = null,
     /** The 设置 tab's content. */
     settings: @Composable () -> Unit,
 ) {
+    val store = installed.store
+    val api: RiffetApi? = installed.api
+    val scope = installed.scope
     // Navigation waits for a Compose frame; the host's write scope only carries Dispatchers.Main.
     val navigationScope = rememberCoroutineScope()
     // The drawer's 用量 for this server, starting from the last read kept on this device.
@@ -649,8 +623,6 @@ internal fun Workbench(
         navigation.tabRestored = true
         navigation.tab = homeTab(DisplaySettings.shared.launchTab)
     }
-
-    LaunchedEffect(store) { store.refresh() }
 
     // Reopen where the reader left off (the web's persisted `KEYS.session`), once the list is in.
     LaunchedEffect(list.loaded) {
@@ -1026,9 +998,9 @@ internal fun Workbench(
                     focus = navigation.focus
                         ?.takeIf { it.sessionId == open.id }
                         ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                    presenter = presenter,
-                    onReading = onReading,
-                    marks = marks,
+                    presenter = installed.presenter,
+                    onReading = installed.onReading,
+                    marks = installed.marks,
                     // Only a continuous member's main conversation is the member itself; its other conversations, and a
                     // fresh member's, keep their own titles, as on the iPhone.
                     member = remember(open.id, team, list.projects, list.sessions) {
@@ -1069,7 +1041,7 @@ internal fun Workbench(
     val tabSwipeScope = rememberCoroutineScope()
     // Expand the pager's retained range gradually. Building every hidden page in a single
     // measure pass can block the next input even after the home screen has become usable.
-    var warmRadius by remember { mutableIntStateOf(0) }
+    var warmRadius by remember(installed) { mutableIntStateOf(0) }
     val tabSwipe = remember(tabPager, navigation, tabSwipeScope) { TabSwipe(tabPager, tabSwipeScope) }
     SideEffect {
         tabSwipe.settle = tabSettle
@@ -1281,12 +1253,13 @@ internal fun Workbench(
                     val activeTabs = riffet.ui.theme.visualWorkActive()
                     val ime = WindowInsets.ime
                     val density = LocalDensity.current
-                    LaunchedEffect(activeTabs, tabPager, ime, density) {
+                    LaunchedEffect(installed, activeTabs, tabPager, ime, density, touching) {
                         if (!activeTabs) return@LaunchedEffect
+                        installed.tempo.awaitContent()
                         while (warmRadius < HomeTab.entries.lastIndex) {
                             delay(riffet.contracts.ANDROID_TAB_WARM_INTERVAL_MS.toLong())
                             androidx.compose.runtime.snapshotFlow {
-                                !tabPager.isScrollInProgress && !navigation.drawerOpen &&
+                                !touching.value && !tabPager.isScrollInProgress && !navigation.drawerOpen &&
                                     !navigation.detailsOpen && ime.getBottom(density) == 0
                             }.first { it }
                             warmRadius++
@@ -1409,9 +1382,9 @@ internal fun Workbench(
                                                             focus = navigation.focus
                                                                 ?.takeIf { it.sessionId == main.id }
                                                                 ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                                                            presenter = presenter,
-                                                            onReading = onReading,
-                                                            marks = marks,
+                                                            presenter = installed.presenter,
+                                                            onReading = installed.onReading,
+                                                            marks = installed.marks,
                                                             member = teamCurrent,
                                                             header = header,
                                                         ) }
@@ -1463,9 +1436,9 @@ internal fun Workbench(
                                                             focus = navigation.focus
                                                                 ?.takeIf { it.sessionId == assistantMain.id }
                                                                 ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                                                            presenter = presenter,
-                                                            onReading = onReading,
-                                                            marks = marks,
+                                                            presenter = installed.presenter,
+                                                            onReading = installed.onReading,
+                                                            marks = installed.marks,
                                                         ) }
                                                     }
                                                     assistantProject != null -> AssistantHome(

@@ -57,6 +57,7 @@ import riffet.shared.serverOrigin
 import riffet.ui.composer.migrateLegacyOutbox
 import riffet.ui.app.RiffetNavigation
 import riffet.ui.app.InstalledWorkbench
+import riffet.ui.app.Tempo
 import riffet.ui.state.ListPolling
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
@@ -297,17 +298,9 @@ object RiffetHost {
                 }
             }
         }
-        launch {
-            store.list
-                .filter { it.loaded || it.sessions.isNotEmpty() }
-                .map { RiffetShortcuts.recent(it.sessions) }
-                .distinctUntilChanged()
-                .flowOn(Dispatchers.Default)
-                .collect { entries ->
-                    if (!isCurrentStore(store)) return@collect
-                    pendingShortcuts = entries to origin
-                    publishShortcuts()
-                }
+        installed.tempo.submit(Tempo.Task.SHORTCUTS) {
+            // Register the continuing observer in the installation, not the frame callback.
+            installed.scope.launch { observeShortcuts(store, origin) }
         }
         launch {
             combine(
@@ -417,6 +410,8 @@ object RiffetHost {
         restoreStarted = true
         // Dispatch the local reads before the first traversal starts.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val cookie = coroutineContext[Job].hashCode()
+            riffet.ui.state.traceAsyncBegin("riffet.tempo.RESTORE", cookie)
             try {
                 // Build the process-wide HTTP client and read the legacy preferences off the UI
                 // thread. Pairing changes, device callbacks and store installation stay on Main.
@@ -437,6 +432,7 @@ object RiffetHost {
                 // An unreadable credential leaves the device unpaired for this launch, not crashing on every one.
                 AppLog.log("app", "restore failed ${failure::class.simpleName}: ${failure.message}")
             } finally {
+                riffet.ui.state.traceAsyncEnd("riffet.tempo.RESTORE", cookie)
                 _restoring.value = false
             }
         }
@@ -464,7 +460,9 @@ object RiffetHost {
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         AppLog.log("app", "store installed for ${api.baseUrl}")
         val next = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
+        val tempo = Tempo(child)
         val store = SessionStore(
+            deferIndexRepair = { repair -> tempo.submit(Tempo.Task.INDEX_REPAIR, run = repair) },
             api = api,
             scope = child,
             timelineCache = next,
@@ -475,7 +473,7 @@ object RiffetHost {
         if (networkLost) store.reachability.network(available = false)
         if (networkBlocked) store.reachability.paused()
         RiffetDevice.installed(api)
-        _installed.value = InstalledWorkbench(api, store, child, next) { id ->
+        _installed.value = InstalledWorkbench(api, store, child, next, tempo) { id ->
             if (isCurrentStore(store)) currentOrigin?.let { notifier.cancel(id, it) }
         }
     }
@@ -486,6 +484,19 @@ object RiffetHost {
         navigation.resetForServer()
         pendingShortcuts = null
         RiffetShortcuts.clear(appContext)
+    }
+
+    private suspend fun observeShortcuts(store: SessionStore, origin: String) {
+        store.list
+            .filter { it.loaded || it.sessions.isNotEmpty() }
+            .map { RiffetShortcuts.recent(it.sessions) }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .collect { entries ->
+                if (!isCurrentStore(store)) return@collect
+                pendingShortcuts = entries to origin
+                publishShortcuts()
+            }
     }
 
     private fun publishShortcuts() {
