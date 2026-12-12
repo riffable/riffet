@@ -1,6 +1,6 @@
 # `riffet-mux`：独立无头终端宿主架构方案
 
-日期：2026-12-10。状态：P0–P3 核心能力已落地（本机 macOS arm64 编译、签名、P0 门禁压测、双宿主路由、原生读屏与真机对拍、全端 `protocol=5` 及分发/CI 已完成；待多平台发布与存量 `tmux` 排空后进入 P4 退场）。承接 [TERMINAL.md](TERMINAL.md)、[TERMINAL-SOTA.md](TERMINAL-SOTA.md)、[TUI-SURFACE.md](TUI-SURFACE.md) 与 [CLAUDE-GLASSPANE.md](CLAUDE-GLASSPANE.md)，面向服务端 `apps/server/src/terminal/`、内置及插件 Agent 驱动、Web/macOS/iOS/Android 客户端以及 npm 与 macOS 分发链路。
+日期：2026-12-10。状态：P0–P3 核心能力已落地（本机 macOS arm64 编译、签名、P0 门禁压测、双宿主路由、原生读屏与真机对拍、全端 `protocol=5` 及分发/CI 已完成；过渡期仍保留旧版 `protocol=1/2`、`GET /api/terminals/:id/history` 与 `cells-v1` 于 `apps/server/src/routes/terminals.ts`、`apps/server/src/terminal/stream.ts` 与 `apps/server/src/terminal/terminal-host.ts`，待多平台发布与存量 `tmux` 排空后一并进入 P4 退场）。承接 [TERMINAL.md](TERMINAL.md)、[TERMINAL-SOTA.md](TERMINAL-SOTA.md)、[TUI-SURFACE.md](TUI-SURFACE.md) 与 [CLAUDE-GLASSPANE.md](CLAUDE-GLASSPANE.md)，面向服务端 `apps/server/src/terminal/`、内置及插件 Agent 驱动、Web/macOS/iOS/Android 客户端以及 npm 与 macOS 分发链路。
 
 > **P0 门禁本机实测摘要（macOS arm64，`libghostty-vt 1.0.2` `ReleaseSafe` 静态链接）**：单二进制 `1.63 MiB`（零非系统 dylib，ad-hoc 签名通过）；空宿主私有内存 `footprint` `1.61 MiB`、带 80×24 活 PTY + VT 宿主 `3.23 MiB`（每宿主固定 `8` FD）；50 个并发空闲宿主总 `footprint` `162.14 MiB`（均值 `3.24 MiB`、400 FD）；`yes` `138.7 MiB/s` 洪峰下另一终端 `Ctrl+C` 中位数 `0.32 ms`、本终端 `0.28 ms`；真实 `tmux 3.6b` vs `riffet-mux` 对拍及 Claude/Cursor/Antigravity/Grok 四大 TUI 读屏器端到端测试与本机真实 `claude 2.1.332` Mock E2E 全通。
 
@@ -13,7 +13,7 @@
 | 进程模型 | **每终端一个独立宿主进程**（`setsid` 脱离，1 terminal = 1 `riffet-mux` + 1 Unix socket） | VT 解析面对不可信的程序输出，单终端隔离保证单次崩溃不连坐同机全部 CLI 与活跃回合；升级零协调（新终端用新二进制，旧终端自然跑到结束）；OS 内核隔离刷屏公平性；内存精确归属每个会话。**P0 门禁**：空宿主私有内存（不含 VT 页）≤ 3 MiB 则拍板，> 8 MiB 则退回每 `stateDir` 多代共存单 daemon；3–8 MiB 看变异语料 fuzz 稳定性。 |
 | 外层实现 | **Rust（单线程 `poll` 循环，不引 `tokio`）+ 静态链接 `libghostty-vt 1.0.x` 稳定 C ABI** | 单终端宿主无共享锁竞争，去掉 `tokio` 可压低固定 RSS、二进制体积和依赖树；`vt-1.0.2` 稳定 C ABI 已覆盖核心能力，仅需 1 个极薄的只读屏幕导出补丁（同步提上游 PR）；进程管理、IPC 与未来 Windows ConPTY 独立于 Ghostty 内部表示。 |
 | VT 内核 | **锁定官方验签 `libghostty-vt` `vt-1.0.2` 离线源码包与依赖包**（MIT，依赖 `uucode` 含 `Unicode-3.0`，Grapheme 18.0.0） | 1.0 起 ABI 稳定；构建启用安全检查（越界时中止当前单宿主而非写坏内存）；显式设置字节+行数双回看上限（规避默认 10,000 字节上限）；从首字节启用 `CONTINUATION_MAX_BYTES`。 |
-| V1 范围 | **仅实现 PTY 宿主；`pipe` 模式不进本 RFC**（协议预留扩展字段） | Claude Code 结构化驱动仍未定案；`pipe` 要求持久有序日志与阻塞背压（不可丢权限请求），与 PTY 慢查看者丢输出后 reseed 语义相反，另立 RFC；Windows ConPTY 排在 P4 之后。 |
+| V1 范围 | **仅实现 PTY 宿主；`pipe` 模式不进本 RFC**（协议预留扩展字段） | 结构化流式驱动尚未定稿（当前控制面与读屏边界见 [CLAUDE-GLASSPANE.md](CLAUDE-GLASSPANE.md) 与 [TUI-SURFACE.md](TUI-SURFACE.md)）；`pipe` 要求持久有序日志与阻塞背压（不可丢权限请求），与 PTY 慢查看者丢输出后 reseed 语义相反，另立 RFC；Windows ConPTY 排在 P4 之后。 |
 
 ## 1. 目标、标准化边界与对 Glasspane 的演进空间
 
@@ -66,15 +66,15 @@
 ## 4. 二进制 RPC 协议、Seed 与半序列连续性
 
 ### 4.1 线协议与排障子命令
-- **帧结构**：`[len: u32le][kind: u8][reqId: u32le][payload]`。高频 `OUTPUT` / `INPUT` 帧 payload 为裸字节，控制帧用紧凑二进制编码。
+- **帧结构**：9 字节二进制帧头 `[len: u32le][kind: u8][reqId: u32le][payload]`（定义见 `crates/riffet-mux/src/protocol.rs`）。高频输入与输出帧走二进制 payload（`KIND_INPUT_BYTES` 为裸字节、`KIND_EVT_OUTPUT` 为 24 字节定长头 + 裸字节、`KIND_RES_BYTES` 为 4 字节元信息长度 + JSON 元信息 + 裸字节）；控制请求、响应与事件帧使用 UTF-8 JSON 编码（`KIND_REQ_JSON`、`KIND_RES_JSON`、`KIND_EVT_JSON`）。
 - **握手**：连接后先交换 `hello(clientVersion, supportedProtocolRange, ownerPid)` → `{ daemonVersion, protocolVersion, capabilities, terminalId, pid }`。
-- **请求集**：
-  - 生命周期：`create`、`status`、`kill(signal, graceMs)`、`ackDestroy`；
-  - 数据流：`subscribe(wantSeed, maxScrollbackRows)`、`unsubscribe`、`input(rawBytes)`、`paste(text)`、`sendKeys(KeyCode[])`、`resize(cols, rows)`、`setAppearance(fg, bg, scheme)`；
-  - 读屏与文本：`surfaceFrame`、`readText(mode: 'plain_trimmed' | 'styled' | 'tail' | 'joined', scrollbackRows?)`、`gridDiagnostics`；
-  - 元数据：`getMeta`、`setMeta`（保存 `launchMarker`、`launchPid`、Codex 端点哈希等）；
-  - 观察尾部：`readOutputTail`（返回宿主保留的最近 512 KiB 原始字节，维持 `TerminalService.observe()` 插件契约）。
-- **推送事件**：`output(seq, rawBytes)`、`metaChanged(title?, cwd?, fgCommand?)`、`commandMark(osc133)`、`exit(exitCode?, signal?)`。
+- **请求集**（op 名采用 `snake_case`，见 `crates/riffet-mux/src/server.rs`）：
+  - 生命周期：`create`、`status`、`kill(signal, graceMs)`、`ack_destroy`（兼容别名 `ackDestroy`）；
+  - 数据流：`subscribe(wantSeed, maxScrollbackRows)`、`unsubscribe`、原始输入帧（`KIND_INPUT_BYTES`）、`paste(text)`、`send_keys(keys)`、`resize(cols, rows)`、`set_appearance(fg, bg, scheme)`；
+  - 读屏与文本：`surface_frame`、`watch_surface` / `unwatch_surface`、`read_text(mode: 'plain_trimmed' | 'styled' | 'tail' | 'joined', scrollbackRows?)`、`read_scrollback_range`、`search`、`command_blocks`、`grid_diagnostics`；
+  - 元数据：`get_meta`、`set_meta`（保存 `launchMarker`、`launchPid`、Codex 端点哈希等）；
+  - 观察尾部：`read_output_tail`（返回宿主保留的最近 512 KiB 原始字节，维持 `TerminalService.observe()` 插件契约）。
+- **推送事件**：二进制 `KIND_EVT_OUTPUT`（`seq`、`output_revision`、`last_output_mono_ms` + 裸字节），以及 JSON 事件 `meta`（`title`、`cwd`、`fgCommand`、`passwordInput`）、`command_mark`、`command_block`、`progress`、`surface_frame`、`exit` 等。
 - **Node 侧订阅纪律**：无 viewer 且无 observer 时不订阅原始 `output` 字节，只保持轻量事件或按需短连 RPC；慢查看者的 `ack` 流控与 reseed 触发仍留在 `apps/server/src/terminal/stream.ts` 不变。
 - **内置排障 CLI**：同一二进制提供 `riffet-mux list`、`riffet-mux attach --socket <path>`（默认只读，显式 `--write` 时遵守键盘租约校验）、`riffet-mux capture --socket <path>`，替代 `tmux -S <sock> attach` 排障逃生口。
 
@@ -89,11 +89,11 @@
    - **保留既有不变量**：不用 `ED2` 擦除（避免 xterm 把屏幕推进回看）；每行以 `ESC[0m\r\n` 收尾并重申跨行样式；不恢复 `?2026h`（同步输出开）；逐项选定 formatter extras，默认不导出整张 `PALETTE` 以免覆盖前端主题。
 4. **半序列续传（等价原 `capture-pane -P`）**：
    - 从首字节启用有界 `CONTINUATION_MAX_BYTES`；订阅时若 `VT_GROUND` 为 `false`（解析器正处于半个 UTF-8 字符、CSI、OSC 或 DCS 中间），将自上次 ground 以来的未完成原始字节附在 `seed` 末尾，使客户端解析器状态与后续 `seq + 1` 字节完全对齐；若单条未完成序列超出上限，则等待至下一个安全边界（带硬超时截止）。
-5. **外部协议兼容**：面向浏览器与移动端的 WebSocket 保留 `protocol=4` raw-deflate 压缩、按字符 `ack` 积压保护与 `TERMINAL_KEPT_ROWS` 预算；迁移启动前下线历史遗留的 `protocol 1–2` 与 `/history` 轮询路径。
+5. **外部协议兼容**：面向浏览器与移动端的 WebSocket 保留 `protocol=4/5` 二进制帧与 raw-deflate 压缩、按字符 `ack` 积压保护与 `TERMINAL_KEPT_ROWS` 预算；历史遗留的 `protocol=1/2`、`GET /api/terminals/:id/history` 与 `cells-v1` 在过渡期仍保留于 `apps/server/src/routes/terminals.ts`、`apps/server/src/terminal/stream.ts` 与 `apps/server/src/terminal/terminal-host.ts`，待 P4 统一退场。
 
 ## 5. 终端查询唯一应答（`protocol=5` 与旧客户端兼容）
 
-当前实现中，Web（`apps/web/src/app/terminal/TerminalView.tsx:603-608`）与移动端（`apps/mobile/client/src/commonMain/kotlin/riffet/shared/TerminalConnection.kt:223`）在持有键盘租约时都会把前端终端模拟器的解析器应答当作普通 `input` 发回服务端，存在双重应答风险。
+早期实现中，Web（`apps/web/src/app/terminal/TerminalView.tsx`）与移动端（`apps/mobile/client/src/commonMain/kotlin/riffet/shared/TerminalConnection.kt`）在持有键盘租约时会把前端终端模拟器的解析器应答当作普通 `input` 发回服务端，存在与宿主双重应答的风险。目前两端均已升至 `protocol=5`，在客户端过滤解析器查询应答，仅放行 DECSET `?1004` 焦点上报（`ESC[I` / `ESC[O`）。
 
 定稿采用**分层唯一应答方案**：
 
@@ -144,7 +144,7 @@
   - 运行时按 `process.platform` + `process.arch` 选取对应二进制，确保用户在 `npm install --omit=optional --ignore-scripts` 环境下也能零依赖直接启动。
   - CI 门禁：验证 `darwin-arm64` 产物带有合法 ad-hoc 签名（避免 Apple Silicon 拒执行）；验证 Linux 产物在干净 glibc 与 musl 容器中零缺失动态库正常启动。
 - **macOS App 分发（`apps/macos/scripts/build-server-payload.sh`）**：
-  - P3–P4 过渡期完成存量 `tmux` 会话排空后，移除脚本中 Homebrew `tmux`、`otool -L` 递归拷贝 `libevent`/`ncurses` 及 `install_name_tool` 重定位整段逻辑，改为直接拷贝单个 `riffet-mux` 二进制并随 App 签名公证。
+  - 已移除脚本中原有的 Homebrew `tmux`、`libevent`/`ncurses` 递归拷贝与 `install_name_tool` 重定位逻辑，改为直接打包单个 arm64 `riffet-mux` 二进制（校验无非系统 dylib 依赖、ad-hoc 签名并附带许可文本），随 App 签名公证。
 - **合规登记**：按 [外部依赖规范](guide/dependencies.md) 更新 `scripts/third-party-notices.ts`、`apps/macos/Riffet/Resources/Acknowledgements.md`、`scripts/runtime-package.ts` 的 `RESOLVED` 列表与 `build-server-payload.sh` 的缓存指纹。
 
 ## 8. 多服务器与 Mac 客户端范围
@@ -169,7 +169,7 @@
 本方案引入新的长期常驻子进程生命周期、持久化宿主字段（`TerminalInfo.host`）与本地二进制 IPC 协议，按 [AI 友好工程机制](guide/aif.md) §5.1.1 完成前置核对：
 
 **三句核对**
-1. **复用**：`TerminalService` 对外契约、租约与交互锁（`apps/server/src/terminal/service.ts`）、WebSocket `protocol=4` 二进制帧与 `ack` 流控（`apps/server/src/terminal/wire.ts`、`stream.ts`）、`SurfaceFrameCache`（`surface-frame.ts`）与 `AgentReclaimer`（`apps/server/src/native/reclaim.ts`）全部复用，仅在 `terminal/` 内部抽取 `TerminalMuxHost` 接缝切换底层实现。
+1. **复用**：`TerminalService` 对外契约、租约与交互锁（`apps/server/src/terminal/service.ts`）、WebSocket `protocol=4/5` 二进制帧与 `ack` 流控（`apps/server/src/terminal/wire.ts`、`stream.ts`）、`SurfaceFrameCache`（`surface-frame.ts`）与 `AgentReclaimer`（`apps/server/src/native/reclaim.ts`）全部复用，仅在 `terminal/` 内部抽取 `TerminalHost` 接缝（`apps/server/src/terminal/terminal-host.ts` 中的 `MuxTerminalHost` 与 `TmuxTerminalHost`）切换底层实现。
 2. **所有权**：每个终端的宿主进程、PTY master fd、VT 状态与 socket 文件归该终端的 `riffet-mux` 进程独占写入；`TerminalInfo.host` 由 `TerminalService.create` 写入 SQLite 并由同一服务在退出或回收时终结。
 3. **验证**：复用并扩展 `apps/server/src/terminal/history.test.ts`、`surface-frame.test.ts`、全套 `apps/mobile/terminal/fixtures/tmux/` 场景（补录子进程原始流）、`pnpm cli:compat` 与 `restart-mid-turn` 回归。
 
@@ -185,8 +185,8 @@
 
 | 阶段 | 核心工作 | 退出条件（任一不满足即止损或调优） |
 | --- | --- | --- |
-| **P0 · 原型验证与前置清理** | 锁定 `vt-1.0.2` 离线源 + 薄 primary 只读导出补丁并提上游 PR；实现最小 Rust 单线程 `poll` 原型；补录真实子进程原始流做同源对拍（primary/alt 47·1047·1049、alt 中 resize、半控制串续传、0/1/多 viewer 唯一应答）；同期在 `apps/server/src/terminal/` 抽出 `TerminalMuxHost` 接口、键名改强枚举、下线 `protocol 1–2` 与 `/history` | 空宿主私有 RSS ≤ 3 MiB（确定进程模型）；百会话总物理内存与 FD 达标；`yes` 洪峰下另一终端 `Ctrl+C` ≤ 1 s；4 平台二进制压缩体积与干净环境启动通过；对拍网格、光标与 seed 逐格一致 |
-| **P1 · 双宿主灰度（Shell / Login）** | `TerminalInfo` 落盘 `host` 字段，接入 `MuxHost` 与 `TmuxHost` 双实现；默认关闭，先仅对 `shell` 与 `login` 开放灰度；四端升级 `protocol=5`（注意保留 xterm 焦点事件），Node `stream.ts` 接入旧连接白名单剥离器 | `history.test.ts`、服务重启接管、租约、退出尾屏与孤儿清理全通；新旧客户端混连下查询应答恰好一份 |
-| **P2 · 原生读屏与 Agent 逐个放开** | 接入原生 `surfaceFrame`、`readText` 四口径与宿主元数据；改造 `claude/external.ts` 进程归属；在无 `TMUX` 环境下重录 Claude、Cursor、Antigravity、Grok 帧与转移夹具，跑通 `pnpm cli:compat` 与 `restart-mid-turn`，按后端逐个放开 | 四个 `TuiSurfaceProfile`、L1–L4 走屏与全量 `cli-compat` 在 `riffet-mux` 宿主下验证通过 |
-| **P3 · 默认切换与存量排空** | 新建终端默认走 `riffet-mux`，存量 `tmux` 会话走 `TmuxHost` 自然排空；更新 `doctor`、backend catalog、Cursor 探测、引导与设置页（仅存量会话仍在时提示 tmux）；npm 主包与 macOS 载荷交付 4 平台二进制 | 连续一个发布周期零回退，线上与测试环境存量 `tmux` 会话自然清空 |
-| **P4 · 退场 `tmux`** | 删除 `TmuxHost` 实现、`tmux-bin.ts`、`TMUX_TOO_OLD` 路径与 `build-server-payload.sh` 的 Homebrew dylib 重定位逻辑；更新 `apps/server/src/terminal/AGENTS.md`、[TERMINAL.md](TERMINAL.md) 与 `budgets.ts` | 运行时源码无 `tmux` 依赖；`pipe` 模式与 Windows ConPTY 另行立项 |
+| **P0 · 原型验证与前置清理** | 锁定 `vt-1.0.2` 离线源 + 薄 primary 只读导出补丁并提上游 PR；实现最小 Rust 单线程 `poll` 原型；补录真实子进程原始流做同源对拍（primary/alt 47·1047·1049、alt 中 resize、半控制串续传、0/1/多 viewer 唯一应答）；同期在 `apps/server/src/terminal/` 抽出 `TerminalHost` 接口（`MuxTerminalHost` / `TmuxTerminalHost`，见 `apps/server/src/terminal/terminal-host.ts`）、键名改强枚举（过渡期仍保留 `protocol=1/2`、`GET /api/terminals/:id/history` 与 `cells-v1` 于 `apps/server/src/routes/terminals.ts`、`stream.ts`、`terminal-host.ts`，未在 P0 移除，移至 P4 清理） | 空宿主私有 RSS ≤ 3 MiB（确定进程模型）；百会话总物理内存与 FD 达标；`yes` 洪峰下另一终端 `Ctrl+C` ≤ 1 s；4 平台二进制压缩体积与干净环境启动通过；对拍网格、光标与 seed 逐格一致 |
+| **P1 · 双宿主灰度（Shell / Login）** | `TerminalInfo` 落盘 `host` 字段，接入 `MuxTerminalHost` 与 `TmuxTerminalHost` 双实现；默认关闭，先仅对 `shell` 与 `login` 开放灰度；四端升级 `protocol=5`（注意保留 xterm 焦点事件），Node `stream.ts` 接入旧连接白名单剥离器 | `history.test.ts`、服务重启接管、租约、退出尾屏与孤儿清理全通；新旧客户端混连下查询应答恰好一份 |
+| **P2 · 原生读屏与 Agent 逐个放开** | 接入原生 `surface_frame`、`read_text` 四口径与宿主元数据；改造 `claude/external.ts` 进程归属；在无 `TMUX` 环境下重录 Claude、Cursor、Antigravity、Grok 帧与转移夹具，跑通 `pnpm cli:compat` 与 `restart-mid-turn`，按后端逐个放开 | 四个 `TuiSurfaceProfile`、L1–L4 走屏与全量 `cli-compat` 在 `riffet-mux` 宿主下验证通过 |
+| **P3 · 默认切换与存量排空** | 新建终端默认走 `riffet-mux`，存量 `tmux` 会话走 `TmuxTerminalHost` 自然排空；更新 `doctor`、backend catalog、Cursor 探测、引导与设置页（仅存量会话仍在时提示 tmux）；npm 主包与 macOS 载荷交付二进制（`build-server-payload.sh` 已移除 Homebrew `tmux`/dylib 打包逻辑） | 连续一个发布周期零回退，线上与测试环境存量 `tmux` 会话自然清空 |
+| **P4 · 退场 `tmux`** | 删除 `TmuxTerminalHost` 实现、`tmux-bin.ts`、`TMUX_TOO_OLD` 路径以及过渡期保留的 `protocol=1/2`、`GET /api/terminals/:id/history` 与 `cells-v1`；更新 `apps/server/src/terminal/AGENTS.md`、[TERMINAL.md](TERMINAL.md) 与 `budgets.ts` | 运行时源码无 `tmux` 依赖；`pipe` 模式与 Windows ConPTY 另行立项 |

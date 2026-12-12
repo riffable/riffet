@@ -30,7 +30,7 @@
 
 | 原则 | 内容 | 落点 |
 | --- | --- | --- |
-| P1 厂商 CLI 即 agent | 通过 CLI 自身的接口驱动已安装的程序，不重新实现 | `apps/server/src/backends` 下的各驱动 |
+| P1 直接驱动原生 CLI | 通过各 CLI 自身的一等接口驱动已安装程序，不重新实现 Agent 循环，也不退回功能缩水的公共子集 | `apps/server/src/backends` 下的各驱动 |
 | P2 单一会话模型 | agent 之间的差异止于驱动契约，契约之上不出现厂商名 | `apps/server/src/backends/types.ts` 的 `NativeBackendDriver` |
 | P3 命令与观测分离 | 消息以观测到回执为送达，不以写入为准 | [DELIVERY.md](../DELIVERY.md) |
 | P4 Journal 是唯一事实来源 | 时间线、状态、用量与搜索都是它的投影 | [SESSION-JOURNAL.md](../SESSION-JOURNAL.md) |
@@ -64,7 +64,7 @@
 </p>
 
 - 驱动契约按能力分组；成组的可选能力放在可选对象上，后端不提供就不设该属性。
-- 接入模式有三种：终端驱动（TUI 运行在 tmux 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
+- 接入模式有三种：终端驱动（TUI 运行在 `riffet-mux` 或 `tmux` 窗格，读转录文件与 hook）、协议驱动（CLI 自带机器接口）、进程内（无 CLI，服务端调用模型网关）。
 - 驱动共用的机制在 `apps/server/src/backends/shared`、`apps/server/src/terminal`、`apps/server/src/agent-host` 与 `apps/server/src/riffet-mcp`。
 
 ### 4. Access 与客户端
@@ -116,36 +116,38 @@
   </picture>
 </p>
 
-- `riffet serve` 以 HTTP/1.1 提供服务，不带 TLS，默认绑定 `127.0.0.1`；远程访问由反向代理终结 TLS，见 [remote-access.md](remote-access.md)。
+- `riffet serve` 默认绑定 `127.0.0.1`，主端口通过首字节嗅探同时承接明文 HTTP/1.1 与自签名 TLS（`apps/server/src/access/tls.ts#acceptTlsOnSamePort`，用于原生端证书钉扎与 mTLS）；公网远程访问也可由反向代理终结 TLS，见 [remote-access.md](remote-access.md)。
 - 每个驱动的写通道与读通道画成一对箭头；`riffet-mcp.mjs` 与 `hook-cli.mjs` 由 CLI 启动并回连服务端。
 - 部署与运维见 [operations.md](operations.md)。
 
 ## 代码结构
 
-`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，包含 Codex、Claude、DSH 等适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor 和 Droid 由各自的官方插件提供（`plugins/riffet/cursor/`、`plugins/riffet/droid/`）；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 tmux 与 PTY（`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
+`apps/server/src/backends` 定义共享 native driver、注册表、profile 和调度接缝，内置 Codex、Claude、DSH、Pi、Chat 适配器（TRAE CLI 是 Codex 驱动的一个 flavor，见 `backends/codex/flavors.ts`），并把插件提供的 Agent 后端挂入同一注册表（`plugin-backend.ts`）；Cursor、Antigravity、Droid 与 Grok 由官方内置插件提供（`plugins/riffet/cursor/`、`plugins/riffet/antigravity/`、`plugins/riffet/droid/`、`plugins/riffet/grok/`）；`apps/server/src/native` 保留跨后端的持久投递调度，`terminal` 管理 `riffet-mux`（默认，见 `crates/riffet-mux/` 与 `docs/RIFFET-MUX.md`）和 `tmux` 双宿主及 PTY（`observe()` 是服务端的终端输出观察接口），`workspace` 处理文件与附件，`git` 处理 Diff、Checkpoint 和 worktree，`settings` 处理配置及 CLI 管理。`store.ts` 保存工作台状态并负责数据库迁移，`app.ts` 组装受认证保护的 API。
 
 ### 服务端分层
 
-`apps/server/src` 的模块（顶层目录或文件）分六层，文件只导入本模块和更低的层：
+`apps/server/src` 的模块（顶层目录或文件）分 8 级（9 组），文件只导入本模块和更低的层（将 `kernel` 细分为 `kernel-fact` → `kernel-engine` → `kernel-wire` 三级，禁止反向引用）：
 
-| 层 | 模块 | 职责 |
+| 层（rank） | 模块 | 职责 |
 | --- | --- | --- |
-| base | `errors`、`environment`、`auth`、`metrics`、`prompts` 等 | 不知道会话 |
-| kernel | `store`、`native`（投递）、`journal`、`timeline`、`sync`、`backends/*.ts`（驱动接缝）、`terminal`、`settings` | 会话与 Run 的读写主干，不出现具体后端 |
-| kit | `backends/shared`、`adapters` | 驱动共用的机制：子进程、hook、等待 |
-| drivers / features | `backends/<name>`；`git`、`workspace`、`orchestration`、`shares`、`stats`、`plugins` 等 | 同属一层，互不导入 |
-| surfaces | `routes`、`channels` | 协议翻译 |
-| root | `app.ts`、`cli*.ts` | 唯一认识所有模块的地方 |
+| `base` (0) | `errors`、`environment`、`auth`、`access`、`links`、`metrics`、`prompts` 等 | 不知道会话 |
+| `kernel-fact` (1) | `store.ts`、`store`、`settings`、`journal` | 持久化事实与配置，不向上感知折叠或投递 |
+| `kernel-engine` (2) | `timeline`、`terminal`、`agent-host`、`backends/*.ts`（驱动接缝） | 有状态引擎与驱动契约，不出现具体后端 |
+| `kernel-wire` (3) | `sync`、`native`（投递）、`auxiliary` | 基于事实与引擎的编排、投递与同步接线 |
+| `kit` (4) | `backends/shared`、`adapters` | 驱动共用的机制：子进程、hook、等待 |
+| `drivers` / `features` (5) | `backends/<name>`；`git`、`workspace`、`orchestration`、`shares`、`stats`、`plugins` 等 | 同属一层，互不导入 |
+| `surfaces` (6) | `routes`、`channels` | 协议翻译，同层互不导入 |
+| `root` (7) | `app.ts`、`app-wiring.ts`、`index.ts`、`cli*.ts`、`doctor.ts` | 唯一认识所有模块的地方 |
 
-base、kernel、kit、root 层内的模块可以互相导入；驱动、功能和表面不导入同层的其他模块，彼此需要的东西由 `app.ts` 传入。服务端与 `apps/web` 不互相导入，公共代码放 `packages/`。
+`base`、`kernel-fact`、`kernel-engine`、`kernel-wire`、`kit`、`root` 各层内部模块可以互相导入；`drivers`、`features` 和 `surfaces` 不导入同层的其他模块，彼此需要的东西由 `app.ts` / `app-wiring.ts` 传入。服务端与 `apps/web` 不互相导入，公共代码放 `packages/`。
 
-`pnpm check:layers`（CI 运行）按模块对统计越层导入了对方多少个文件，与 `scripts/layers-baseline.json` 比较：已有的只许减少，不许出现新的模块对。按文件而不是按 import 语句计数，所以把一个文件拆成两个不会被算作新增依赖。`--list` 列出每一处，`--update` 在清理后下调基线。层的归属写在 `scripts/check-layers.mjs` 的 `LAYERS` 里，新模块必须先登记。同一脚本也解析 Web 的 `@/` 与工作区别名，约束 `packages/` 不反引 `apps/`，以及 Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层。模块归属、迭代落点与所有权规则见 [AI 友好工程机制](aif.md)。
+`pnpm check:layers`（CI 运行）按模块对统计越层导入了对方多少个文件，与 `scripts/layers-baseline.json` 比较：已有的只许减少，不许出现新的模块对。按文件而不是按 import 语句计数，所以把一个文件拆成两个不会被算作新增依赖。`--list` 列出每一处，`--update` 在清理后下调基线。层的归属写在 `scripts/check-layers.mjs` 的 `LAYERS` 里，新模块必须先登记。同一脚本也拦截驱动层之外直接拿内置后端 ID 字面量做比较的调用点（`<module> -> builtin backend ids`），并解析 Web 的 `@/` 与工作区别名，约束 `packages/` 不反引 `apps/`、Web 底层（`components/ui`、`sync`、`lib`、`workspaceStore`）不回引页面与壳层，以及已登记公开入口（`SEAMS`）的私有内部目录不被绕过。模块归属、迭代落点与所有权规则见 [AI 友好工程机制](aif.md)。
 
 `apps/web` 提供 React 工作台。`packages/contracts` 是共享契约，`src/index.ts` 只做导出，类型按领域放在 `session.ts`、`run.ts`、`native.ts`、`backends.ts`、`git.ts`、`settings.ts` 等文件里，新类型加到所属领域的文件。`src/schema/` 是其中进入兼容性快照和客户端 fixture 的那部分的 zod 定义；`schema/parity.ts` 在类型层面把每个 schema 与同名 interface 绑在一起，两边不一致时 `pnpm typecheck` 报出契约名和字段路径。服务接口见 `apps/server/src/` 下各路由与契约。
 
-驱动接口（`backends/types.ts` 的 `NativeBackendDriver`）里成组的可选能力放在可选对象上：`extensions`（厂商自己的 Skill、MCP、插件）、`external`（导入与交还终端）、`stored`（不启动运行时的存档读取）、`admin`（会话之外的 CLI 管理）、`projectConfigs`。后端不提供某一组就不设这个属性。`NativeBackendService` 只管与具体会话有关的事；与会话无关的后端、档案与模型目录在 `backends/catalog.ts`（`nativeBackends.catalog`），登录、能力报告与项目配置在 `backends/admin.ts`（`nativeBackends.admin`）。
+驱动接口（`backends/types.ts` 的 `NativeBackendDriver`）里成组的可选能力放在可选对象上：`extensions`（厂商自己的 Skill、MCP、插件）、`external`（导入与交还终端）、`stored`（不启动运行时的存档读取）、`admin`（会话之外的 CLI 管理）、`projectConfigs`、`commandObservation`（命令观测）。后端不提供某一组就不设这个属性。`NativeBackendService` 只管与具体会话有关的事；与会话无关的后端、档案与模型目录在 `backends/catalog.ts`（`nativeBackends.catalog`），登录、能力报告与项目配置在 `backends/admin.ts`（`nativeBackends.admin`）。
 
-`apps/mobile` 是移动客户端：Android 界面用 Compose（`shared`），iPhone 界面是 `iosApp` 里的 SwiftUI / UIKit（见 `docs/IOS.md`），两端共用 `client` 模块的会话状态、缓存、网络与时间线规则；`docs/MOBILE.md` 是它的设计契约：设备令牌与配对、mDNS 发现、时间线第二实现、分期与验收标准。手机自己就能添加目录并发起会话：首页的目录菜单里有「选择其他目录…」，在服务端的文件系统里浏览并绑定（`POST /api/browse` + `POST /api/projects`，都已注册的目录按路径幂等返回原项目），不必先在电脑上建好项目。与 web 一致，Agent 的待办列表和排队中的消息都只显示在输入框上方的 dock 里（待办默认收起，排队消息执行时才进入正文），转录里的文字可以长按选中复制，文件浏览页搜索框右侧的 ✕ 直接退出整个页面。`contracts/` 与 `core/` 两个模块不依赖任何平台 API，可以只用 JDK 编译与测试（`./gradlew :contracts:jvmTest :core:jvmTest`），不需要 Android SDK。设计变量由 `pnpm gen:theme` 从 `apps/web/src/styles/index.css` 生成，不手工誊抄。
+`apps/mobile` 是移动客户端：Android 界面用 Compose（`shared`），iPhone 界面是 `iosApp` 里的 SwiftUI / UIKit（见 `docs/IOS.md`），两端共用 `client` 模块的会话状态、缓存、网络与时间线规则；另有纯 Kotlin VT 引擎模块 `terminal` 供 Android 触控终端使用。`docs/MOBILE.md` 是它的设计契约：设备令牌与配对、mDNS 发现、时间线第二实现、分期与验收标准。手机自己就能添加目录并发起会话：首页的目录菜单里有「选择其他目录…」，在服务端的文件系统里浏览并绑定（`POST /api/browse` + `POST /api/projects`，都已注册的目录按路径幂等返回原项目），不必先在电脑上建好项目。与 web 一致，Agent 的待办列表和排队中的消息都只显示在输入框上方的 dock 里（待办默认收起，排队消息执行时才进入正文），转录里的文字可以长按选中复制，文件浏览页搜索框右侧的 ✕ 直接退出整个页面。`contracts/`、`core/` 与 `terminal/` 三个模块不依赖平台 API，可以只用 JDK 编译与测试（`./gradlew :contracts:jvmTest :core:jvmTest :terminal:jvmTest`），不需要 Android SDK。设计变量由 `pnpm gen:theme` 从 `apps/web/src/styles/index.css` 生成，不手工誊抄。
 
 `apps/macos` 是 macOS 原生客户端（SwiftUI + AppKit，macOS 15+、Apple Silicon），`docs/MACOS.md` 是它的设计契约与实现记录：界面原生实现，会话状态、缓存、网络与时间线规则经 SKIE 复用 `apps/mobile/client`；打开即免配对连上本机服务，本机没有服务时可由 App 用自带的 LaunchAgent 托管。另有菜单栏、可操作通知、全局快速对话（默认 ⌃⌥Space，直接打开 App 页面）、⌘K、Spotlight、快捷指令与 `riffet://` 链接。`apps/macos/scripts/build.sh` 构建 Debug，`build.sh release` 构建带内置服务的 Release，`release.sh` 打 DMG（设置签名身份后公证）。
 

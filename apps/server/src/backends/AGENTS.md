@@ -29,7 +29,7 @@ verify:
 - 驱动不在时，等它的工作按插件激活的时限排队而不是立即失败（`registry.ts#NativeBackendRegistry` 的 `pending`）；撤回后新请求立刻失败。
 - 会话绑定的原生会话 id 只因能对应到本次启动的证据改变：Riffet 指定的 id、协议返回的 id、带本次启动归属的 hook 或进程信号。按工作区、目录或修改时间推断的候选不算，问不到就保持原绑定，也不把「无法确认」报给用户（[NATIVE-BINDING.md](../../../../docs/NATIVE-BINDING.md) §3；`plugins/riffet/cursor/native/service.ts#scan` 曾按修改时间猜，成员的 `/new` 会认回刚归档的 chat）。
 - 核心在 Agent 插件关闭或缺失时仍启动。会话、已写入 Riffet 的历史和配置保留，需要后端的操作报 `NATIVE_BACKEND_UNAVAILABLE`（`no-cursor.test.ts`、[Droid](../../../../plugins/riffet/droid/AGENTS.md)）。
-- 停服不是会话的结束：`service.ts#NativeBackendService.closeAll` 只调用各驱动的 `close`，插件驱动的 `close` 先对每个会话 `detach`（`plugin-backend.ts`）；`dispose` 和插件的 `stop` 结束原生进程，只留给归档、删除、关闭终端。停服时逐个 `dispose` 曾让插件的 `stop` 关掉 tmux 里的 Antigravity 等插件 Agent，每次重启都中断它们的回合。
+- 停服不是会话的结束：`service.ts#NativeBackendService.closeAll` 只调用各驱动的 `close`，插件驱动的 `close` 先对每个会话 `detach`（`plugin-backend.ts`）；`dispose` 和插件的 `stop` 结束原生进程，只留给归档、删除、关闭终端。停服时逐个 `dispose` 曾让插件的 `stop` 关掉终端宿主里的 Antigravity 等插件 Agent，每次重启都中断它们的回合。
 - 用户显式配置的标准目录适配器按档案的 API 连接探测可用性。其他模型源在探测后端可用性之前先完成 `prepare`（`catalog.ts#prepareSource`）：自带进程的模型源在此之前只回答未就绪，结果会被缓存 30 秒，刚启动时提供方会显示为不可用（b6108c7）。
 
 ## 外部行为
@@ -67,6 +67,6 @@ verify:
 - 运行一直不结束或被判为未确认：先看该会话的 journal 里 `turn_ended` 是否已写，再看 `dispatch-feed.ts` 的 `outcomeType` 映射。
 - 插件驱动没有观察到会话：日志里 `observing <id> failed` 或 `readers were not re-attached`，对应 `plugin-backend.ts`、`plugin-backends.ts`。
 - Pi 重启后终端仍在、运行却无法继续观察时，检查 `PI_TRAITS.survivesRestart`、`../session-identity.ts#restartObservation` 和会话保存的启动标记。终端回执只认扩展记录的 commandId 与原生 user entry。
-- 重启后 tmux 里的插件 Agent 退出、回合记为「CLI 在回复过程中退出」（`runtime_exit`）：看该会话 CLI 自己的日志在停服那一刻是否收到挂断（agy 的 `--log-file` 里是 `Terminal gone`），再查停服路径上是谁调用了插件的 `stop` 或 `host.terminals.stop`。
+- 重启后终端宿主里的插件 Agent 退出、回合记为「CLI 在回复过程中退出」（`runtime_exit`）：看该会话 CLI 自己的日志在停服那一刻是否收到挂断（agy 的 `--log-file` 里是 `Terminal gone`），再查停服路径上是谁调用了插件的 `stop` 或 `host.terminals.stop`。
 - 模型列表陈旧或为空：`catalog.ts#BackendCatalog` 的缓存先返回旧值再后台刷新，失败时保留上一次读到的值；先确认探测本身能跑通。
 - 空闲原生会话拉起或重建附着 TUI 后状态卡在 `running` / `starting`：`service.ts#deriveSessionState` 在仅有 `terminalLive: true` 而无 provider `phase` 时必须保持已有状态，不能把 `starting` / `interrupted` 推成 `running`；不持有会话阶段的伴随 TUI（如 Codex/TRAE 经 `CodexTerminal.ensureTui` 启动的远程 TUI）需带 `preserveSessionState: true`，且 `relaunchForAppearance` 在重建后经 `publishStatus` 对账真实 phase。

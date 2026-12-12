@@ -45,19 +45,19 @@
 <path d="M369.5 179L373 184L376.5 179" stroke="#f4f2ee" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M600 184L600 112" stroke="#5b8cff" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M596.5 117L600 112L603.5 117" stroke="#5b8cff" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="40" y="281" font-size="10" font-weight="400" fill="#8d929a" text-anchor="start" class="m">optional groups   extensions · external · stored · admin · projectConfigs</text>
+<text x="40" y="281" font-size="10" font-weight="400" fill="#8d929a" text-anchor="start" class="m">optional groups   extensions · external · stored · admin · projectConfigs · commandObservation</text>
 <rect x="24" y="332" width="370" height="156" rx="7" fill="#212226" stroke="rgb(255 255 255 / 0.12)" stroke-width="1"/>
 <text x="38" y="355" font-size="12.5" font-weight="600" fill="#f4f2ee" text-anchor="start">Terminal-driven</text>
 <text x="38" y="372" font-size="10.5" font-weight="400" fill="#bfc2c8" text-anchor="start">The CLI runs as a TUI in a terminal pane.</text>
 <path d="M38 384L380 384" stroke="rgb(255 255 255 / 0.12)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <text x="38" y="405" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="start" class="m">transport</text>
-<text x="108" y="405" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">tmux pane on a private socket</text>
+<text x="108" y="405" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">riffet-mux (libghostty-vt) or tmux</text>
 <text x="38" y="425" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="start" class="m">input</text>
-<text x="108" y="425" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">paste, then Enter once the prompt shows the text</text>
+<text x="108" y="425" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">paste, then Enter once prompt shows text</text>
 <text x="38" y="445" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="start" class="m">observe</text>
 <text x="108" y="445" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">transcript file by offset · hooks · screen</text>
 <text x="38" y="465" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="start" class="m">agents</text>
-<text x="108" y="465" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">Claude Code · Cursor</text>
+<text x="108" y="465" font-size="10.5" font-weight="400" fill="#f4f2ee" text-anchor="start">Claude Code · Cursor · Antigravity · Grok</text>
 <path d="M209 332L209 292" stroke="#bfc2c8" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="4 3.5"/>
 <path d="M205.5 297L209 292L212.5 297" stroke="#bfc2c8" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M209 488L209 526" stroke="#bfc2c8" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="4 3.5"/>
@@ -96,7 +96,7 @@
 <text x="40" y="548" font-size="9.5" fill="#8d929a" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">SHARED MECHANISMS</tspan><tspan dx="8" class="m" font-size="10">backends/shared · terminal/ · agent-host/ · riffet-mcp/</tspan></text>
 <rect x="40" y="560" width="212" height="66" rx="7" fill="#212226" stroke="rgb(255 255 255 / 0.12)" stroke-width="1"/>
 <text x="52" y="581" font-size="12.5" font-weight="600" fill="#f4f2ee" text-anchor="start">Terminal host</text>
-<text x="52" y="598" font-size="10.5" font-weight="400" fill="#bfc2c8" text-anchor="start">tmux on a private socket: panes</text>
+<text x="52" y="598" font-size="10.5" font-weight="400" fill="#bfc2c8" text-anchor="start">riffet-mux or tmux: panes</text>
 <text x="52" y="612" font-size="10.5" font-weight="400" fill="#bfc2c8" text-anchor="start">for TUIs and for user shells</text>
 <rect x="267" y="560" width="212" height="66" rx="7" fill="#212226" stroke="rgb(255 255 255 / 0.12)" stroke-width="1"/>
 <text x="279" y="581" font-size="12.5" font-weight="600" fill="#f4f2ee" text-anchor="start">Process and RPC</text>
@@ -124,7 +124,7 @@
 <text x="36" y="707" font-size="12.5" font-weight="600" fill="#f4f2ee" text-anchor="start">Agent CLI</text>
 <rect x="106.1" y="696" width="22" height="14" rx="7" fill="none" stroke="#5b8cff" stroke-width="1"/>
 <text x="117.1" y="706.5" font-size="9" font-weight="600" fill="#5b8cff" text-anchor="middle" class="m">P1</text>
-<text x="1164" y="707" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="end" class="m">claude · cursor-agent · codex · traex · droid · pi · dsh</text>
+<text x="1164" y="707" font-size="9.5" font-weight="400" fill="#8d929a" text-anchor="end" class="m">claude · cursor-agent · agy · grok · codex · traex · droid · pi · dsh</text>
 <text x="36" y="724" font-size="10.5" font-weight="400" fill="#bfc2c8" text-anchor="start">A vendor program on the same host, started and observed through the mechanisms above. It calls its model provider itself.</text>
 <path d="M24 772L50 772" stroke="#f4f2ee" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M45 768.5L50 772L45 775.5" stroke="#f4f2ee" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>

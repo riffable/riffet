@@ -119,7 +119,7 @@ function runtime(mode) {
   p.label(SERVER.x, 88, 'HOST', 'macOS | Linux · one OS user');
   p.rect(SERVER.x, SERVER.y, SERVER.w, SERVER.h, { fill: c.card, stroke: c.hair, r: 8 });
   p.text(SERVER.x + 12, 119, 'riffet serve', { size: 13, weight: 600, mono: true });
-  p.text(SERVER.x + SERVER.w - 12, 119, 'Node.js · Fastify 5 · HTTP/1.1 · 127.0.0.1:4337', { size: 10, fill: c.fg3, anchor: 'end', mono: true });
+  p.text(SERVER.x + SERVER.w - 12, 119, 'Node.js · Fastify 5 · HTTP/1.1 + TLS · 127.0.0.1:4337', { size: 10, fill: c.fg3, anchor: 'end', mono: true });
   p.path(`M${SERVER.x} 128L${SERVER.x + SERVER.w} 128`, c.hair);
   const [CORE_L, CORE_R] = [SERVER.x + STRIP, SERVER.x + SERVER.w - STRIP];
   p.path(`M${CORE_L} 128L${CORE_L} ${SERVER.y + SERVER.h}`, c.hair);
@@ -130,9 +130,9 @@ function runtime(mode) {
 
   const cellAt = (x, at, name, layer) => p.cell(x + 6, row(at) - 19, STRIP - 12, 38, name, layer);
   [[0, 'routes/*', 'surfaces'], [1, 'routes/sync.ts', 'surfaces'], [2, 'routes/terminals.ts', 'surfaces'], [3, 'discovery.ts', 'base'],
-    [5, 'riffet/feishu', 'channel · built-in plugin'], [6, 'push/apns.ts', 'features'], [7, 'auxiliary/gateway', 'kernel'], [8, 'update', 'features']]
+    [5, 'channel-feishu', 'channel · built-in plugin'], [6, 'push/apns.ts', 'features'], [7, 'auxiliary/gateway', 'kernel-wire'], [8, 'update', 'features']]
     .forEach(([at, name, layer]) => cellAt(SERVER.x, at, name, layer));
-  [[0, 'backends/claude', 'driver'], [1, 'riffet/cursor', 'driver · built-in plugin'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
+  [[0, 'backends/claude', 'driver'], [1, 'riffet/cursor · agy', 'drivers · built-in plugins'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
     [4, 'backends/pi', 'driver'], [5, 'backends/dsh', 'driver'], [6, 'backends/chat', 'driver'], [7, 'plugins-host/', 'features'],
     [8, 'riffet-mcp/', 'features'], [9, 'hook-server.ts', 'plugin-api kit']]
     .forEach(([at, name, layer]) => cellAt(CORE_R, at, name, layer));
@@ -141,7 +141,7 @@ function runtime(mode) {
   const cx = CORE_L + 12;
   let y = 174;
   for (const [name, role] of [['native/', 'run queue · admission · dispatch'], ['journal/', 'append-only event log'], ['timeline/', 'fold of events into rows'],
-    ['sync/', 'transcript ingest · SSE fan-out'], ['terminal/', 'tmux control-mode client'], ['store.ts', 'node:sqlite DatabaseSync']]) {
+    ['sync/', 'transcript ingest · SSE fan-out'], ['terminal/', 'riffet-mux & tmux dual host'], ['store.ts', 'node:sqlite DatabaseSync']]) {
     p.text(cx, y, name, { size: 10.5, weight: 500, mono: true });
     p.text(cx, y + 13, role, { size: 9.5, fill: c.fg3 });
     y += 32;
@@ -192,7 +192,7 @@ function runtime(mode) {
   const GAP_R = [SERVER.x + SERVER.w, PROC.x];
   p.label(PROC.x - 8, 106, 'AGENT CLI PROCESSES');
   p.rect(PROC.x - 8, 116, PROC.w + 16, row(1) + 27 - 116, { stroke: c.bound, r: 10, dash: true });
-  p.text(PROC.x + 2, 137, 'tmux -S <state>/tmux.sock', { size: 10, fill: c.fg3, mono: true });
+  p.text(PROC.x + 2, 137, 'riffet-mux (default) | tmux fallback', { size: 10, fill: c.fg3, mono: true });
   const proc = (at, title, sub) => p.node(PROC.x, row(at) - 19, PROC.w, 38, title, sub);
   /** A driver's two channels: what it writes to the process and what it reads back. */
   const duplex = (at, write, read) => {
@@ -208,21 +208,21 @@ function runtime(mode) {
     p.wire(GAP_R[0] + 10, y - 7, ...upper);
     p.text(GAP_R[0] + 10, y + 15, lower, { size: 10, fill: c.fg3, mono: true });
   };
-  proc(0, 'claude', 'TUI in a tmux pane');
-  proc(1, 'cursor-agent', 'TUI in a tmux pane');
+  proc(0, 'claude', 'TUI in a terminal pane');
+  proc(1, 'cursor-agent | agy | grok', 'TUI in a terminal pane');
   proc(2, 'codex | traex  app-server', 'detached · unix socket | ws loopback');
   proc(3, 'droid exec', 'child · one per conversation');
-  proc(4, 'pi -e <bridge>', 'TUI in a tmux pane');
+  proc(4, 'pi -e <bridge>', 'TUI in a terminal pane');
   proc(5, 'dsh', 'child · bridge dials back with a token');
-  duplex(0, ['tmux', 'paste-buffer, send-keys'], ['file', '<id>.jsonl by byte offset']);
-  duplex(1, ['tmux', 'paste-buffer, send-keys'], ['file', 'store.db (ro), live tap']);
+  duplex(0, ['mux/tmux', 'paste & send_keys'], ['file', '<id>.jsonl by byte offset']);
+  duplex(1, ['mux/tmux', 'paste & send_keys'], ['file', 'store.db (ro), live tap']);
   duplex(2, ['JSON-RPC', 'turn/start, turn/steer'], ['JSON-RPC', 'notifications']);
   duplex(3, ['stdin', 'JSON-RPC lines'], ['stdout', 'session_notification']);
   duplex(4, ['tcp', 'loopback · JSONL commands'], ['tcp', 'extension events']);
   duplex(5, ['tcp', '127.0.0.1 · JSON-RPC'], ['tcp', 'notifications']);
   p.text(GAP_R[0] + 10, row(6) + 3.5, 'in-process · no child', { size: 10, fill: c.fg3 });
   p.label(PROC.x - 8, row(6) + 3.5, 'HELPER PROCESSES');
-  proc(7, 'plugin runtime', 'child per package · sandbox-exec');
+  proc(7, 'plugin runtime', 'child · Seatbelt / bwrap');
   proc(8, 'riffet-mcp.mjs', 'MCP on stdio · spawned by the CLI');
   proc(9, 'hook-cli.mjs', 'per claude hook event · fails open');
   duplex(7, ['stdin', 'JSON lines · protocol 1'], ['stdout', 'JSON lines']);
@@ -254,8 +254,8 @@ function runtime(mode) {
   legend(x => p.rect(x, BELOW + 13, 26, 14, { fill: c.cell, r: 3, stroke: c.hair }), 'module and its layer', 148);
   legend(x => p.rect(x, BELOW + 13, 26, 14, { fill: c.card, stroke: c.hair, r: 3 }), 'process, file or remote system', 0);
   [
-    'riffet serve speaks HTTP/1.1 without TLS and binds 127.0.0.1 by default; a reverse proxy terminates TLS for remote access.',
-    'Imports inside the server go one way: surfaces → features | drivers → kit → kernel → base, enforced by pnpm check:layers.',
+    'riffet serve multiplexes HTTP/1.1 and TLS on one port (127.0.0.1 by default); a reverse proxy can also terminate TLS.',
+    'Imports inside the server go one way: surfaces → features | drivers → kit → kernel (wire→engine→fact) → base.',
     'RiffetKit is the KMP :client module built as a static framework: session state, cache, Ktor transport, SSE.',
   ].forEach((note, at) => p.text(24, BELOW + 54 + at * 16, note, { size: 10.5, fill: c.fg3 }));
 
@@ -290,9 +290,9 @@ function dataPath(mode) {
   for (let at = 0; at < 4; at += 1) p.edge(col(at) + NODE, ROW.a + 22, col(at + 1), ROW.a + 22, c.ink);
 
   // Between the paths: the run queue and what listens to the journal.
-  p.store(col(0), ROW.b, NODE * 2 + 20, 40, 'runs · run_facts', 'the queue: one row per message');
+  p.store(col(0), ROW.b, NODE * 2 + 20, 40, 'runs · stop_receipts', 'the queue: one row per message');
   node(2, ROW.b, 'DispatchFeed', 'receipts · turn ends', 40);
-  node(3, ROW.b, 'stats/ledger.ts', 'tool_calls · usage_steps', 40);
+  node(3, ROW.b, 'stats/ledger.ts', 'run_facts · tool_calls', 40);
   node(4, ROW.b, 'LiveTranscriptIndex', 'message_index · FTS5', 40);
   const up = (x, from, to, stroke, name) => { p.edge(x, from, x, to, stroke); if (name) p.text(x + 8, (from + to) / 2 + 3.5, name, { size: 10, fill: c.fg2, mono: true }); };
   up(col(0) + MID, ROW.a + 44, ROW.b, c.ink, 'acceptNativeRun()');
@@ -312,7 +312,7 @@ function dataPath(mode) {
   p.text(col(2) + MID + 8, BUS + 15, 'JournalFeed', { size: 10, fill: c.fg2, mono: true });
 
   // Tables the read path owns.
-  p.store(col(1), ROW.d, NODE, 40, 'timeline_rows', '_turns · _heads');
+  p.store(col(1), ROW.d, NODE, 40, 'timeline_rows', '_turns · _heads · _outputs');
   p.store(col(2), ROW.d, NODE, 40, 'journal_events', 'journal_heads · blobs');
   up(col(1) + MID, ROW.c + 44, ROW.d, c.ink, 'upsert');
   up(col(2) + MID, ROW.c + 44, ROW.d, c.ink, 'append');
@@ -330,7 +330,7 @@ function dataPath(mode) {
   p.text(GAP[0] + 10, ROW.a + 37, '{ commandId, … } → 202 Run', { size: 10, fill: c.fg3, mono: true });
   p.edge(GAP[1], ROW.c + 22, GAP[0], ROW.c + 22, c.blue);
   p.wire(GAP[0] + 10, ROW.c + 15, 'SSE', '/api/v3/sessions/:id/sync');
-  p.text(GAP[0] + 10, ROW.c + 37, 'hello · rows · status · caughtUp', { size: 10, fill: c.fg3, mono: true });
+  p.text(GAP[0] + 10, ROW.c + 37, 'hello · rows · control · caughtUp', { size: 10, fill: c.fg3, mono: true });
   p.text(GAP[0] + 10, ROW.c + 51, 'resume: Last-Event-ID <gen>:<seq>', { size: 10, fill: c.fg3, mono: true });
 
   // Agent CLI.
@@ -430,7 +430,7 @@ function system(mode) {
   // Around the core.
   unit(SIDE.left, 286, SIDE.w, 118, { title: 'Automation', path: 'orchestration/', does: ['Issues commands without a person:', 'schedules, tasks, hand-offs.'], has: ['Task · Automation', 'wake-up · handoff · review'] });
   p.edge(SIDE.left + SIDE.w, 345, 276, 345, c.ink);
-  unit(SIDE.left, 420, SIDE.w, 262, { title: 'Platform', path: 'store.ts · …', does: ['Runs the server on one machine', 'with no external service.'], has: ['Store: one SQLite file', 'settings', 'process execution', 'worker threads', 'service lifecycle', 'diagnostics · update'] });
+  unit(SIDE.left, 420, SIDE.w, 262, { title: 'Platform', path: 'store.ts · …', does: ['Runs the server on one machine', 'with no external service.'], has: ['Store: 3 SQLite DBs + blobs', 'settings', 'process execution', 'worker threads', 'service lifecycle', 'diagnostics · update'] });
   unit(SIDE.right, 286, SIDE.w, 118, { title: 'Workspace', path: 'workspace/ · git/', does: ['Serves the directories agents', 'work in.'], has: ['Project · files · git', 'working tree · preview'] });
   unit(SIDE.right, 420, SIDE.w, 118, { title: 'Derived views', path: 'stats/ · …', does: ['Read models built from the', 'journal as it grows.'], has: ['usage · search index · title', 'summary · share · push'] });
   p.edge(924, 494, SIDE.right, 494, c.blue);
@@ -464,12 +464,12 @@ function system(mode) {
   p.path(`M24 858L${W - 24} 858`, c.hair);
   p.label(24, 879, 'DESIGN PRINCIPLES');
   [
-    ['P1', 'The vendor CLI is the agent.', 'Riffet drives the installed program through its own interface and does not reimplement it.'],
+    ['P1', 'Drive native CLIs directly.', 'Drive each installed CLI through its first-class interface without reimplementing the agent.'],
     ['P2', 'One session model.', 'Differences between agents end at the driver contract; nothing above it names a vendor.'],
     ['P3', 'Commands and observations are separate paths.', 'A message is delivered when its receipt is observed, not when it was written.'],
     ['P4', 'The journal is the source of truth.', 'Timeline, status, usage and search are projections of it.'],
     ['P5', 'The server folds, clients render.', 'Every client resumes from a cursor and receives the same rows.'],
-    ['P6', 'Single node.', 'One process, one database file, one user; no external service is required.'],
+    ['P6', 'Single node.', 'One process, embedded SQLite (L0/L1/L2) + blobs, one user; no external service is required.'],
     ['P7', 'Dependencies point inward.', 'Surfaces and drivers depend on the core, never the reverse; optional capability arrives as a plugin.'],
   ].forEach(([id, rule, detail], at) => {
     const y = 899 + at * 14.5;
@@ -508,13 +508,13 @@ function agentIntegration(mode) {
   ].forEach(([title, does, has], at) => unit(cellX(at), 184, CELL, 78, { title, does: [does], has }));
   p.edge(cellX(1) + CELL / 2, 112, cellX(1) + CELL / 2, 184, c.ink);
   p.edge(cellX(2) + CELL / 2, 184, cellX(2) + CELL / 2, 112, c.blue);
-  p.text(40, 281, 'optional groups   extensions · external · stored · admin · projectConfigs', { size: 10, fill: c.fg3, mono: true });
+  p.text(40, 281, 'optional groups   extensions · external · stored · admin · projectConfigs · commandObservation', { size: 10, fill: c.fg3, mono: true });
 
   // Integration modes.
   const MODE = { y: 332, w: 370, h: 156 };
   const modeX = at => 24 + at * 391;
   [
-    ['Terminal-driven', 'The CLI runs as a TUI in a terminal pane.', [['transport', 'tmux pane on a private socket'], ['input', 'paste, then Enter once the prompt shows the text'], ['observe', 'transcript file by offset · hooks · screen'], ['agents', 'Claude Code · Cursor']]],
+    ['Terminal-driven', 'The CLI runs as a TUI in a terminal pane.', [['transport', 'riffet-mux (libghostty-vt) or tmux'], ['input', 'paste, then Enter once prompt shows text'], ['observe', 'transcript file by offset · hooks · screen'], ['agents', 'Claude Code · Cursor · Antigravity · Grok']]],
     ['Protocol-driven', 'The CLI exposes a machine interface.', [['transport', 'unix socket | stdio | loopback TCP'], ['input', 'request: start turn, steer, interrupt'], ['observe', 'notifications on the same connection'], ['agents', 'Codex · TRAE · Droid · pi · DeepSeek Harness']]],
     ['In-process', 'No CLI: the server holds the conversation.', [['transport', 'HTTPS to a configured model gateway'], ['input', 'gateway request'], ['observe', 'transcript file the server writes'], ['agents', 'chat']]],
   ].forEach(([title, summary, rows], at) => {
@@ -535,7 +535,7 @@ function agentIntegration(mode) {
   p.rect(24, 526, 1152, 116, { fill: c.host, stroke: c.hair, r: 9 });
   p.label(40, 548, 'SHARED MECHANISMS', 'backends/shared · terminal/ · agent-host/ · riffet-mcp/');
   [
-    ['Terminal host', ['tmux on a private socket: panes', 'for TUIs and for user shells']],
+    ['Terminal host', ['riffet-mux or tmux: panes', 'for TUIs and for user shells']],
     ['Process and RPC', ['child and detached processes;', 'JSON-RPC and JSONL framing']],
     ['Hook bridge', ['CLI hooks posted to a loopback', 'listener; fails open']],
     ['Tool bridge', ['MCP server the CLI spawns; tools', 'call back with a per-session key']],
@@ -547,7 +547,7 @@ function agentIntegration(mode) {
   p.edge(660, 686, 660, 642, c.blue);
   p.text(530, 668, 'input', { size: 10.5, weight: 600, anchor: 'end' });
   p.text(670, 668, 'events', { size: 10.5, weight: 600, fill: c.blue });
-  unit(24, 686, 1152, 56, { title: 'Agent CLI', id: 'P1', path: 'claude · cursor-agent · codex · traex · droid · pi · dsh',
+  unit(24, 686, 1152, 56, { title: 'Agent CLI', id: 'P1', path: 'claude · cursor-agent · agy · grok · codex · traex · droid · pi · dsh',
     does: ['A vendor program on the same host, started and observed through the mechanisms above. It calls its model provider itself.'] });
 
   let lx = 24;
@@ -657,7 +657,7 @@ function extension(mode) {
   p.text(854, TOP.y + 68, 'built-in, development and explicitly trusted packages', { size: 10, fill: c.fg2 });
   p.cell(844, TOP.y + 90, 320, 88, '', '');
   p.text(854, TOP.y + 109, 'Isolated process', { size: 11.5, weight: 600 });
-  ['installed packages, by default', 'Node permission model inside a macOS Seatbelt sandbox', 'JSON lines on stdio, protocol 1', 'no OS sandbox: refused unless the operator opts in']
+  ['installed packages, by default', 'Node permission model + macOS Seatbelt / Linux bwrap', 'JSON lines on stdio, protocol 1', 'no OS sandbox: refused unless the operator opts in']
     .forEach((line, at) => p.text(854, TOP.y + 126 + at * 14, line, { size: 10, fill: c.fg2 }));
   const link = (from, to, name) => { p.edge(from, TOP.y + 95, to, TOP.y + 95, c.fg2); p.text((from + to) / 2, TOP.y + 88, name, { size: 10, fill: c.fg3, anchor: 'middle' }); };
   link(304, 368, 'loaded by');
@@ -668,9 +668,9 @@ function extension(mode) {
   p.label(40, 320, 'EXTENSION POINTS', 'by the subsystem they extend (fig. 1)');
   const colX = at => 40 + at * 283;
   [
-    ['Agent integration', [['agentBackends', 'a driver for another agent (experimental)'], ['modelSources', 'endpoints, credentials, model catalog'], ['runtimeHooks', 'a process attached to an agent runtime'], ['agentTools  ◆', 'tools served to agents over Riffet MCP']]],
-    ['Automation · Derived views', [['taskProviders', 'detect, list and describe project tasks'], ['sharePublisher', 'where a shared session is published']]],
-    ['Clients · Access', [['contributes.views', 'web views added to the workbench'], ['commands', 'commands, with optional key bindings'], ['channels  ◆', 'one WebSocket per session'], ['page · actions', 'the plugin’s own page and settings actions'], ['avatarStyles', 'deterministic SVG avatars']]],
+    ['Agent integration', [['agentBackends', 'a driver for another agent (experimental)'], ['modelSources', 'endpoints, credentials, model catalog'], ['runtimeHooks · approvals', 'runtime hooks and approval gates'], ['agentTools  ◆', 'tools served to agents over Riffet MCP']]],
+    ['Automation · Derived views', [['taskProviders', 'detect, list and describe project tasks'], ['sharePublisher', 'where a shared session is published'], ['queries · services', 'read queries and background services'], ['speechRecognizer', 'dictation recognition provider']]],
+    ['Clients · Access', [['contributes.views', 'web views added to the workbench'], ['commands', 'commands, with optional key bindings'], ['channels · imChannels  ◆', 'session WebSockets and IM bots'], ['page · actions', 'the plugin’s own page and settings actions'], ['avatarStyles', 'deterministic SVG avatars']]],
     ['Platform', [['settings', 'declared in the manifest, stored by the host'], ['status', 'state shown in settings'], ['doctorChecks', 'rows in riffet doctor']]],
   ].forEach(([target, points], at) => {
     const x = colX(at);
@@ -684,7 +684,7 @@ function extension(mode) {
   });
 
   p.text(24, 598, '◆  in-process packages only', { size: 10.5, fill: c.fg2 });
-  p.text(24, 618, 'Built-in plugins live in plugins/riffet/; the Cursor driver is one of them. A plugin never receives the store, the HTTP server or the terminal service.', { size: 10.5, fill: c.fg3 });
+  p.text(24, 618, 'Built-in plugins live in plugins/riffet/ (cursor, antigravity, droid, grok, canvas, trace, code-studio, browser, …). A plugin never receives the store, HTTP server or terminal service.', { size: 10.5, fill: c.fg3 });
   p.text(24, 634, 'Command ids, queueing, delivery records, the journal and session ownership stay in the core for plugin drivers as well.', { size: 10.5, fill: c.fg3 });
   return p.svg(W, H, 'Riffet extension');
 }
@@ -693,32 +693,34 @@ function extension(mode) {
 function layers(mode) {
   const c = PALETTES[mode];
   const p = pen(c);
-  const [W, H] = [1200, 724];
+  const [W, H] = [1200, 782];
   p.titleBlock(W, 'Layering', `fig. 6 · development view · ${RELEASE}`);
 
   const STACK = { x: 24, w: 780 };
   const band = (x, y, w, name, kind, role, modules) => {
-    p.rect(x, y, w, 60, { fill: kind === 'open' ? c.host : c.card, stroke: c.hair, r: 7 });
-    p.text(x + 14, y + 24, name, { size: 12.5, weight: 600 });
-    p.text(x + 14 + name.length * 7 + 10, y + 24, kind, { size: 9.5, fill: c.fg3, mono: true });
-    p.text(x + w - 14, y + 24, role, { size: 10.5, fill: c.fg3, anchor: 'end' });
-    p.text(x + 14, y + 45, modules, { size: 10, fill: c.fg2, mono: true });
+    p.rect(x, y, w, 52, { fill: kind === 'open' ? c.host : c.card, stroke: c.hair, r: 7 });
+    p.text(x + 14, y + 21, name, { size: 12, weight: 600 });
+    p.text(x + 14 + name.length * 7 + 10, y + 21, kind, { size: 9.5, fill: c.fg3, mono: true });
+    p.text(x + w - 14, y + 21, role, { size: 10.5, fill: c.fg3, anchor: 'end' });
+    p.text(x + 14, y + 39, modules, { size: 10, fill: c.fg2, mono: true });
   };
-  p.label(STACK.x, 86, 'APPS/SERVER/SRC', 'scripts/check-layers.mjs');
-  const top = at => 98 + at * 70;
-  band(STACK.x, top(0), STACK.w, 'root', 'open', 'the only place that knows every module', 'app.ts · index.ts · cli*.ts · doctor.ts');
+  p.label(STACK.x, 84, 'APPS/SERVER/SRC', 'scripts/check-layers.mjs');
+  const top = at => 94 + at * 60;
+  band(STACK.x, top(0), STACK.w, 'root', 'open', 'the only place that knows every module', 'app.ts · app-wiring.ts · index.ts · cli*.ts · doctor.ts');
   band(STACK.x, top(1), STACK.w, 'surfaces', 'closed', 'protocol translation', 'routes/ · channels/');
   band(STACK.x, top(2), 250, 'drivers', 'closed', 'one agent each', 'backends/<name>/');
-  band(STACK.x + 262, top(2), STACK.w - 262, 'features', 'closed', 'one capability each', 'git · workspace · orchestration · tasks · stats · search · plugins-host · …');
+  band(STACK.x + 262, top(2), STACK.w - 262, 'features', 'closed', 'one capability each', 'git · workspace · orchestration · assistant · tasks · plugins-host · …');
   band(STACK.x, top(3), STACK.w, 'kit', 'open', 'mechanisms drivers share: subprocess, hooks, waiting', 'backends/shared/ · adapters/');
-  band(STACK.x, top(4), STACK.w, 'kernel', 'open', 'the read and write spine of a session; names no concrete backend', 'store.ts · journal · timeline · sync · native · backends/*.ts · terminal · agent-host · settings · auxiliary');
-  band(STACK.x, top(5), STACK.w, 'base', 'open', 'knows nothing of sessions', 'errors · environment · exec · auth · pairing · discovery · metrics · prompts · …');
-  p.edge(STACK.x + STACK.w + 22, top(0), STACK.x + STACK.w + 22, top(5) + 60, c.ink);
+  band(STACK.x, top(4), STACK.w, 'kernel-wire', 'open', 'delivery and sync wiring over facts and engines', 'sync · native · auxiliary');
+  band(STACK.x, top(5), STACK.w, 'kernel-engine', 'open', 'stateful engines and driver seam; names no concrete backend', 'timeline · terminal · agent-host · backends/*.ts');
+  band(STACK.x, top(6), STACK.w, 'kernel-fact', 'open', 'durable facts and settings; never reaches up', 'store.ts · store/ · settings · journal');
+  band(STACK.x, top(7), STACK.w, 'base', 'open', 'knows nothing of sessions', 'errors · environment · exec · auth · access · links · pairing · metrics · …');
+  p.edge(STACK.x + STACK.w + 22, top(0), STACK.x + STACK.w + 22, top(7) + 52, c.ink);
 
   // Rules.
   const RULES = STACK.x + STACK.w + 46;
-  p.label(RULES, 86, 'RULES');
-  p.tag(RULES + 46, 86, 'P7');
+  p.label(RULES, 84, 'RULES');
+  p.tag(RULES + 46, 84, 'P7');
   [
     ['imports', ['A file imports its own module and', 'modules of lower layers.']],
     ['open', ['Modules of the layer may import', 'each other.']],
@@ -728,10 +730,10 @@ function layers(mode) {
     p.text(RULES, y, key, { size: 10.5, weight: 500, mono: true });
     lines.forEach((line, at) => p.text(RULES, y + 15 + at * 14, line, { size: 10.5, fill: c.fg2 }));
     return y + 15 + lines.length * 14 + 14;
-  }, 112);
+  }, 110);
 
   // Packages.
-  const GRID = { y: 560, label: 220, col: 150 };
+  const GRID = { y: 618, label: 220, col: 150 };
   p.path(`M24 ${GRID.y - 24}L${W - 24} ${GRID.y - 24}`, c.hair);
   p.label(24, GRID.y - 2, 'WORKSPACE', 'who imports which shared package');
   const packages = ['packages/contracts', 'packages/timeline', 'packages/plugin-api', 'packages/plugin-web'];

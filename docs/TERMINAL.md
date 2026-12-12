@@ -1,6 +1,6 @@
 # Riffet 终端：原始 pane 流方案
 
-日期：2026-11-05。状态：方案已定；服务端 P0+P1 已实施（见文末「服务端实施偏差」）。适用于 Web、macOS、iOS、Android 全部终端，以及服务端
+日期：2026-11-05。状态：本文是最初 `tmux -C` + `protocol=3` 原始流改造的设计记录；P0–P3（服务端、Web 与各原生端）均已落地，P4 旧协议清理仍在过渡期。当前现状：默认终端宿主已切换为 `riffet-mux`（见 [RIFFET-MUX.md](RIFFET-MUX.md)），`tmux` 退为回退与存量兼容宿主；WebSocket 协议已演进至 `protocol=4/5`（二进制数据帧、raw-deflate 快照压缩、应用层心跳与宿主唯一查询应答，定义见 `packages/contracts/src/terminal.ts` 及 [TERMINAL-SOTA.md](TERMINAL-SOTA.md)）；HTTP 路由已新增 `/scrollback`、`/search`、`/commands`、`/diagnostics`。适用于 Web、macOS、iOS、Android 全部终端，以及服务端
 `apps/server/src/terminal/`。它取代 `docs/MOBILE-TERMINAL.md` §6 的「T4 协议 v2（可选）」，
 并把它从可选改为必做。
 
@@ -9,15 +9,15 @@
 1. **根因**：客户端拿到的不是 CLI 的输出，而是 `tmux attach` 客户端在 alternate screen 上的重绘。
    回看因此不存在，只能用 `capture-pane` 轮询，再用第二套渲染器拼到实时屏上方。滚动卡顿、拼缝、
    颜色和宽字符错位、历史重复或丢行、滚轮归属，都是这一层的派生问题，局部修不收敛。
-2. **方案**：服务端用 tmux control mode（`tmux -C`）读取每个 pane 的**原始字节**。客户端新连接时，
+2. **方案（原 `tmux -C` 设计）**：服务端用 tmux control mode（`tmux -C`）读取每个 pane 的**原始字节**。客户端新连接时，
    在同一条有序的 control 流里用 `capture-pane` 种一次完整状态（历史、屏幕、光标、模式），之后
    只转发 `%output`。**每个客户端只有一个终端模拟器，回看由它自己持有**，原生滚动、选区、查找。
-3. **快照由 tmux 生成，服务端不另跑模拟器。** tmux 本来就持有权威网格和宽度表；每个 pane 再跑一个
-   `@xterm/headless` 会给上百个后台 CLI 加一份解析 CPU 和回看内存（VS Code 的做法，见 §2）。
+   （后续新增的默认宿主 `riffet-mux` 保留这一单模拟器原始流模型，改由内置无头宿主进程替代 `tmux -C`，见 [RIFFET-MUX.md](RIFFET-MUX.md)。）
+3. **快照由宿主生成，服务端 Node 进程不另跑模拟器。** 原方案由 `tmux` 持有权威网格和宽度表；切换默认宿主后改由 `riffet-mux` 内的 `libghostty-vt` 负责，避免在 Node 里为每个 pane 另跑 `@xterm/headless` 带来解析 CPU 与回看内存开销（VS Code 的做法，见 §2）。
    iTerm2、WezTerm 的 tmux 集成都是这条路。
 4. **不换终端引擎**：Web 留在 xterm.js 6.0.0，加 `@xterm/addon-webgl`；macOS/iOS 留 SwiftTerm；
-   Android 留 Termux 移植引擎。三端删掉各自的「历史视图」。
-5. **tmux 最低 3.2**（`pause-after`、`refresh-client -A`、公平输出调度），不再保留 attach 旧路径。
+   Android 留 Termux 移植引擎。三端各自的「历史视图」均已删除（Web 已删除 `TerminalHistory.tsx`，原生端已删除 `TerminalHistoryPage` 与 `TerminalScrollback.kt`）。
+5. **tmux 最低 3.2**（`pause-after`、`refresh-client -A`、公平输出调度），不再保留 attach 旧路径；现仅在回退到 `tmux` 宿主或接管存量 `tmux` 会话时生效。
 
 ## 1. 已在本机验证的前提（tmux 3.6b）
 
@@ -66,6 +66,8 @@ CLI ──pty──▶ tmux pane ──%output──▶ ControlClient（每个�
 输入：客户端字节 ──WS input──▶ send-keys -H -t %pane   粘贴 ──WS paste──▶ paste-buffer -p
 ```
 
+> 上图记录 `tmux` 宿主路径（现位于 `TmuxTerminalHost`）。当前默认宿主已切换为 `riffet-mux`（`MuxTerminalHost`，每终端一个独立无头进程，经 Unix socket 帧协议通信，见 [RIFFET-MUX.md](RIFFET-MUX.md)），客户端侧单模拟器与自持 scrollback 的结构不变。
+
 ## 4. 服务端
 
 ### 4.1 ControlClient（新文件 `apps/server/src/terminal/control.ts`）
@@ -80,11 +82,13 @@ CLI ──pty──▶ tmux pane ──%output──▶ ControlClient（每个�
   viewer 的背压只作用于各自的发送队列（见 4.4），不回传到 ControlClient。
 - 启动时：`refresh-client -f pause-after=10`。不对后台 pane 使用 `%N:off`，原因同上。
 
-### 4.2 替换 attach（`service.ts`）
+### 4.2 替换 attach（原 `service.ts` 迁移记录）
 
-| 现在 | 改为 |
+下表为 P1 将 `tmux attach` 迁至 `ControlClient` 的设计记录；后续 `apps/server/src/terminal/` 已拆出 `TerminalHost` 抽象（`apps/server/src/terminal/terminal-host.ts` 的 `MuxTerminalHost` / `TmuxTerminalHost`）与 `apps/server/src/terminal/stream.ts`，新终端默认走 `riffet-mux`，`tmux` 作为回退与存量兼容宿主保留。
+
+| 迁移前 | 迁移后（`tmux` 宿主） |
 | --- | --- |
-| `pty.spawn('tmux', ['attach-session', …])`（1306） | `new ControlClient(name)`；生命周期、退避重连沿用 `onAttachExit` |
+| `pty.spawn('tmux', ['attach-session', …])` | `new ControlClient(name)`；生命周期、退避重连沿用 `onAttachExit` |
 | attach 客户端的 PTY 尺寸决定窗口 | 创建前 `set -g window-size manual`；`resize()`、`restoreBackgroundSize()` 改为 `resize-window -t name -x -y` |
 | 用户输入 `pty.write`（749） | `send-keys -H -t %pane 0x..`，每条命令最多 512 字节，同一连接内保持顺序 |
 | `interrupt()` 写 `\x03` | `send-keys -H 0x03` |
@@ -122,21 +126,22 @@ capture-pane -p -P -C -t %P                               # 未解析完的转�
 
 ### 4.4 协议与流控
 
-- 沿用 `/api/terminals/:id/ws` 和现有 JSON 消息（`snapshot`、`output`、`state`、`error`、`exit`），升到 `protocol=3`：
+- 沿用 `/api/terminals/:id/ws`，原设计先由 `protocol=2` 升至 `protocol=3`（JSON 消息 `snapshot`、`output`、`state`、`error`、`exit`）：
   - `snapshot.data` 是 4.3 的完整种状态，**含回看**；`output.data` 是 pane 原始输出。
-  - 客户端新增 `{ type: 'ack', chars }`（每写完 5000 字符发一次）和 `{ type: 'paste', clientId, epoch, text }`。
-  - 服务端每个 viewer 记未确认字符：超过 2 M 时**丢弃该 viewer 的队列并重新种状态**，不再关闭连接（现在是 1013 断开）。
-- `protocol=2`（已安装的旧版移动端）同一条原始流也能正确显示：快照不含回看，`/history` 保留到各端迁移完成。
-- 粘贴统一走服务端 `paste-buffer -p`：pane 是否开启 bracketed paste 由 tmux 判断，这样就不用把 2004
-  状态可靠地同步到客户端。附件粘贴已经是这条路径。
-- 终端类型目前不在 `packages/contracts` 的 zod schema 里，只改 `src/index.ts` 的类型和 Kotlin `Stream.kt` 的镜像。
+  - 客户端新增 `{ type: 'ack', chars }`（每写完 5000 字符发一次）和 `{ type: 'paste', clientId, epoch, data }`。
+  - 服务端每个 viewer 记未确认字符：超过 2 M（加最近一次快照长度，见 §9）时**丢弃该 viewer 的队列并重新种状态**，不再关闭连接（旧方案是 1013 断开）。
+- **当前协议与路由演进**：
+  - WebSocket 已进一步演进至 `protocol=4`（`output`、`snapshot`、`input` 改走二进制帧，快照支持 raw-deflate 压缩，并增加 `PING`/`PONG` 应用层心跳，见 [TERMINAL-SOTA.md](TERMINAL-SOTA.md)）与 `protocol=5`（客户端抑制模拟器解析器查询应答，由宿主作为唯一权威应答方，见 [RIFFET-MUX.md](RIFFET-MUX.md) §5）；常量与消息类型统一定义在 `packages/contracts/src/terminal.ts`。
+  - HTTP 路由（`apps/server/src/routes/terminals.ts`）已新增 `GET /api/terminals/:id/scrollback`、`/search`、`/commands` 与 `/diagnostics`。
+  - 过渡期内仍保留 `protocol=1/2` 分支、`GET /api/terminals/:id/history` 与 `cells-v1` 版本号以兼容旧版客户端。
+- 粘贴统一走服务端处理：`riffet-mux` 宿主经宿主原子粘贴处理 `?2004`，`tmux` 宿主走 `paste-buffer -p`，无需把 2004 状态可靠同步到客户端。附件粘贴已经是这条路径。
 
 ### 4.5 版本
 
-- 服务端启动 tmux 时检查版本：低于 3.2 时 `doctor` 和终端创建都报明确的错误，不再降级。
+- 仅在使用 `tmux` 宿主（回退或存量 `tmux` 会话）时检查版本：低于 3.2 时 `doctor` 和终端创建都报明确的错误，不再降级。默认 `riffet-mux` 宿主不依赖系统 `tmux`。
   macOS Homebrew 当前是 3.6b；Ubuntu 22.04 是 3.2a，Debian 12 是 3.3a。
 - 3.8 的 control mode 修复（退出时挂起、回复无上限缓冲、丢弃标志与 bracketed paste 冲突 #5622）未发版前，
-  靠 4.1 的持续读空和 viewer 侧限额兜住。
+  `tmux` 路径靠 4.1 的持续读空和 viewer 侧限额兜住。
 
 ## 5. 客户端
 
@@ -173,13 +178,13 @@ capture-pane -p -P -C -t %P                               # 未解析完的转�
 
 ## 6. 分期
 
-| 阶段 | 内容 | 退出条件 |
-| --- | --- | --- |
-| P0 验证（约 2 天） | `control.ts` 解析器；用 `scripts/record-terminal-fixtures.ts` 改录 `%output` 原始流（Claude Code、Codex、Cursor、vim、less、shell）；对拍：seed + 后续流喂给 `@xterm/headless`（devDependency，只在测试里用），与 tmux 结束时的 `capture-pane` 逐格比较；实测 10000 行种状态的字节数与解析耗时；验证 SGR 鼠标和 CSI-u 扩展键经 `send-keys -H` 不被改写 | 全部 fixture 逐格一致，或差异只出在 §4.3 列明的不可恢复项；不满足则停在这里重新评估 |
-| P1 服务端 | ControlClient 接入 `service.ts`；`window-size manual`；seed、门控、ack、重新种状态；`protocol=3` 与 `protocol=2` 并存；版本检查 | `history.test.ts` 中仍适用的真实 tmux 用例改写后通过（快照网格、退出码、错误输出先于退出、守护进程重启、租约） |
-| P2 Web | 5.1 全部；删除历史与拼接代码 | 类型检查、构建；实际界面按 §7 预算验收 |
-| P3 原生端 | 5.2、5.3，共享 `TerminalConnection` 一次改完 | macOS、iOS、Android 构建；`TmuxParityTest` 改用新 fixture |
-| P4 清理 | 各端发版后删除 `/history`、`protocol=2` 分支、历史版本号（`cells-v1`）与相关类型和测试；更新 `MOBILE-TERMINAL.md`、`MACOS.md` 的终端章节 | `rg "terminalHistory|cells-v1|TerminalScrollback"` 无结果 |
+| 阶段 | 状态 | 内容 | 退出条件 |
+| --- | --- | --- | --- |
+| P0 验证（约 2 天） | 已落地 | `control.ts` 解析器；用 `scripts/record-terminal-fixtures.ts` 改录 `%output` 原始流（Claude Code、Codex、Cursor、vim、less、shell）；对拍：seed + 后续流喂给 `@xterm/headless`（devDependency，只在测试里用），与 tmux 结束时的 `capture-pane` 逐格比较；实测 10000 行种状态的字节数与解析耗时；验证 SGR 鼠标和 CSI-u 扩展键经 `send-keys -H` 不被改写 | 全部 fixture 逐格一致，或差异只出在 §4.3 列明的不可恢复项；不满足则停在这里重新评估 |
+| P1 服务端 | 已落地 | ControlClient 接入 `service.ts`；`window-size manual`；seed、门控、ack、重新种状态；`protocol=3` 与 `protocol=2` 并存；版本检查（后续已进一步演进为 `TerminalHost` 双宿主与 `protocol=4/5`） | `history.test.ts` 中仍适用的真实 tmux 用例改写后通过（快照网格、退出码、错误输出先于退出、守护进程重启、租约） |
+| P2 Web | 已落地 | 5.1 全部；已删除 `TerminalHistory.tsx` 及历史轮询与拼接代码，并已演进至 `protocol=5` | 类型检查、构建；实际界面按 §7 预算验收 |
+| P3 原生端 | 已落地 | 5.2、5.3，共享 `TerminalConnection` 已升级至 `protocol=5`，已删除 `TerminalHistoryPage` 与 `TerminalScrollback.kt` | macOS、iOS、Android 构建；`TmuxParityTest` 改用新 fixture |
+| P4 清理 | 待退场 | 过渡期仍保留 `/history`、`protocol=1/2` 分支与 `cells-v1`；待旧客户端与存量 `tmux` 会话排空后删除并随 [RIFFET-MUX.md](RIFFET-MUX.md) P4 一并退场 | `rg "terminalHistory\|cells-v1\|TerminalScrollback"` 无结果 |
 
 测试按仓库规范只保留协议与行为：种状态与流的对拍（无缺口、无重复）、重连与重新种状态、ack 流控、
 输入字节保真、退出结果。不加 UI 测试。

@@ -28,7 +28,7 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - 快照与流的边界必须精确，否则历史重复或丢行：种状态的命令与 `%output` 在同一条有序流里（`seed.ts#seedLine`），回复对齐靠带随机 token 的 `display-message`，不依赖 `%begin` 的 flags。设计取舍见 docs/TERMINAL.md §9。
 - control 客户端必须持续读 stdout。它不读，tmux 就停止读 pane，CLI 会卡在自己的写上（`control.ts#ControlClient`）。
 - `window-size manual` 设在窗口上，不用 `-g`：tmux 3.6b 在全局设置下创建第二个会话时服务器会直接退出（docs/TERMINAL.md §9）。最低 tmux 版本见 `control.ts#TMUX_MIN_VERSION`，没有旧的 attach 路径。
-- protocol 3 的积压上限是 `service.ts#MAX_UNACKED_CHARS` 加上该 viewer 最近一次快照的长度。不加快照长度，大回看的种状态本身就会超限，下一条输出又触发重新种状态，形成循环。
+- `protocol >= 3` 的积压上限是 `service.ts#MAX_UNACKED_CHARS` 加上该 viewer 最近一次快照的长度。不加快照长度，大回看的种状态本身就会超限，下一条输出又触发重新种状态，形成循环。
 - 种状态按行以 `ESC[0m` 收尾并重述延续的样式（`seed.ts#assembleSeed`）；bracketed paste 与光标形状 tmux 没有格式变量，来自原始流（`protocol-state.ts#OuterTerminalState`）。
 - 启动命令的整条 `new-session` 经一条不超过 16 KiB 的 tmux 消息发送，参数按 UTF-8 字节量并留余量；换行安全，以 `;` 结尾的参数必须转义（`launch-args.ts#tmuxArgument`）。派发器用同一规则（`launch-args.ts#launchArgAccepted`）判断能否作为参数，不能的改为粘贴。
 - 没有 viewer 的 CLI 按 100x40 渲染，对话框才不会被裁剪；有 viewer 后延迟恢复（`stream.ts#restoreBackgroundSize`）。
@@ -45,10 +45,10 @@ Riffet 终端双宿主管理：优先经自研静态单二进制宿主 `riffet-m
 - Agent 和登录终端的 `paneTitle` 去掉盲文转圈前缀后只发给这个终端的查看者。Shell 标题去重，按 `TERMINAL_BUDGET.shellTitleWriteMs` 合并入库。
 - `secretEnv` 从 tmux 客户端传给目标会话。目标客户端用 `-N`，只有清理过凭据的客户端能启动 tmux 服务并执行启动配置。创建会话前也清理旧 tmux 服务全局环境中的同名变量。
 - 创建终端前从 tmux 全局环境清理宿主终端泄漏变量（`COLORFGBG`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`TERM_SESSION_ID`），并按 `appearance` 明暗为会话写入对应的 `COLORFGBG`（深色 `15;0`、浅色 `0;15`，未指定则清除），与 `window-style` 提供的 OSC 10/11 保持一致。
-- 外部输入是 tmux（至少 3.2）的 control 流与 `capture-pane`、`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 3 帧（`apps/server/src/routes/terminals.ts`）。
+- 外部输入是 `riffet-mux` 二进制 RPC、`tmux`（至少 3.2）的 control 流与 `capture-pane`/`list-panes` 输出，以及 WebSocket 客户端的 `protocol` 1 至 5 帧（`apps/server/src/routes/terminals.ts`）。
 - 录制：移动端 VT 引擎的 tmux 流录制由 `scripts/record-terminal-fixtures.ts` 生成，位于 `apps/mobile/terminal/fixtures/tmux/`，与本模块用同一套 tmux 环境。服务端没有独立的录制回放，`history.test.ts` 对拍 tmux 的网格。
 - `load-buffer` 超时或暂时无法创建进程时，重试一次同名私有缓冲区的写入。写入 pane 前复核交互锁，失败时清理缓冲区。`pasteToTerminal` 在写入前剥离正文里真正的 `\x1b[200~` / `\x1b[201~` 控制序列，防止 `tmux paste-buffer -p` 原样透传截断 bracketed paste。
-- `pane-inspection.ts#inspectPane` 在一次 `list-panes` 中读取 PID、存活状态和启动标记，进程树与命令行由单次 `ps -ww -eo pid=,ppid=,command=` 快照读取，macOS 的工作目录将命中 PID 合并为单次 `lsof -a -p <pids> -d cwd -Fpn` 查询，共用调用方的核对时限。读超时只表示没有核实归属。
+- `pane-inspection.ts#inspectPane` 按宿主经 `TerminalHost.inspectLaunchTarget` 读取 PID、存活状态和启动标记（`tmux` 路径经单次 `list-panes`），进程树与命令行由单次 `ps -ww -eo pid=,ppid=,command=` 快照读取，macOS 的工作目录将命中 PID 合并为单次 `lsof -a -p <pids> -d cwd -Fpn` 查询，共用调用方的核对时限。读超时只表示没有核实归属。
 - 各 Agent 的启动失败文案与就绪判断由驱动给出（`service.ts#TerminalBehaviourSource`），本模块不认识具体 Agent。
 
 ## 排障

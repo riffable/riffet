@@ -1,6 +1,6 @@
 # 服务器链接
 
-日期：2026-11-19。状态：L1（链接与转发）、L2（Web 合并列表）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
+日期：2026-11-19。状态：L1（链接与转发，含本机回环对端网页转发 `link-web-v1`）、L2（Web 合并列表）以及 L4 移动端（Android、iOS 已声明 `server-links-v1`；macOS 尚未声明）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
 
 两台 Riffet 服务器（例如一台 Mac、一台 devbox）链接以后，打开其中任意一台的 Web，不切换服务器，就能看到两台的会话，并在任意一台上新建会话。Mac App、iPhone 和 Android 连接任意一台，也能看到全部。
 
@@ -124,6 +124,9 @@ journal 必须和 CLI 在同一台机器上（P4）：转录文件、hook、MCP 
 interface ServerInfo {
   id: string;                 // serverId
   name: string;               // 对端自报，本机可改显示名
+  alias?: string;             // 短别名（对端本地唯一，本机可选派生）
+  note?: string;              // 本地单行备注
+  platform?: ServerPlatform;  // { os, arch }，握手时上报
   self?: true;
   online: boolean;
   version?: string; protocol?: ProtocolInfo;
@@ -154,7 +157,7 @@ interface ServerInfo {
 - 配对、访问令牌、设备令牌与设备撤销；
 - `/api/servers/*`（不再转发，见 §3）。
 
-密钥原文经链接不返回：APNs 密钥没有读取接口，模型源和插件密钥的读取接口（`/api/settings/secrets/reveal`）经链接拒绝，读接口里的脱敏尾号 `secretHint` 也从回答里去掉。更新和重启不在禁止之列：对端的配置要到对端的网页里改（§10），版本不兼容时也靠这条路更新。
+密钥原文经链接不返回：APNs 密钥没有读取接口，模型源和插件密钥的读取接口（`/api/settings/secrets/reveal`）经链接拒绝，读接口里的脱敏尾号 `secretHint` 也从回答里去掉。更新与服务管理接口（`/api/update`、`/api/service`）经链接同样明确拒绝（`apps/server/src/links/policy.ts` 中为 `deny`）：对端的配置、更新与重启都到对端自己的网页里操作（§10），版本不兼容时也走这条路更新。
 
 每条路由都要声明经链接来的请求怎么处理（照常处理、只回答本机部分、拒绝），登记在一张按路由模式的策略表里；没有登记的默认拒绝，见 [多服务器适配规范](guide/multi-server.md) §3.1。
 
@@ -233,7 +236,7 @@ interface LinkTransport {
 ### 存储
 
 - `<stateDir>/link-key.pem`、`link-cert.pem`：本机的长期密钥与自签名证书，0600。Mac App 托管服务时可以放进 Keychain。
-- `<stateDir>/links.json`，0600：`{serverId, name, transport, target, peerFingerprint, inbound, createdAt, lastConnectedAt}[]`。
+- `<stateDir>/links.json`，0600：`{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort? }[]`（定义见 `apps/server/src/links/store.ts`）。同目录另有 `<stateDir>/link-self.json`（0600，本机自定义名称）与 `<stateDir>/link-audit.json`（0600，按对端保存的操作记录）。
 - 换密钥：用旧链接发一条由旧密钥签名的轮换消息，对端更新指纹，不用重新配对。
 
 ## 7. 配对
@@ -333,7 +336,7 @@ devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，�
 - **新会话页与搜索**：存在互联服务器时，在目录胶囊左侧增加一枚服务器胶囊，按「本机 → 在线可用 → 离线/不兼容/未授权」排序，副行展示备注或短别名与平台，不可用项置灰并标原因；目录菜单只列当前所选服务器的项目，不再混排。切换服务器自动落到那台最近使用的项目，并把 Agent 列表、提供商、只读默认设置、模型目录和 `/` 命令切到目标服务器（模型菜单顶部标明 `来自 <服务器名>`，对端上的选择按服务器本地记住、不覆盖本机默认配置）；尚无项目时引导直接打开该服务器的目录浏览器。搜索弹窗（⌘K）在存在互联服务器时提供服务器筛选。
 - **离线**：离线服务器的会话照常列出，标为离线，不能新建会话也不能发送。
 - **设置 › 多机互联**：先是本机名称（握手时向对端自报，留空恢复主机名），再是每台互联的服务器一张卡片，最后是「添加服务器」。卡片的组标题是服务器名，右侧放「打开网页」和更多菜单（编辑名称、别名与备注，操作记录，断开）。卡片里三行：状态（在线状态、短别名 `alias`、平台、版本、备注、地址，右侧比对码）；「本机操作 <名字>」只读，由对端决定，未允许时给出前往对端开启的入口；「<名字> 操作本机」是本机的入站开关。添加服务器分三行：经 SSH 互联（生成命令）、生成链接串（本机可被直连时）、粘贴链接串，地址为回环时给出提醒。
-- **管理对端**：设置只管本机，设置页现有的分组不动，也不加服务器选择。要改对端的插件、模型源、Agent，或者更新对端，就打开对端自己的网页，在那里改，本机不再做一套远程设置。「打开 <名字> 的网页」在新标签页打开对端自己的地址（对端自报的地址，或者链接时用的地址），在那里登录。经链接取一次性码免登录的做法暂不做：那等于把对端整个网页会话交给链接身份（§12 现状）。浏览器访问不到对端时（例如在 devbox 的 Web 上，而 Mac 在 NAT 后面），只显示对端的地址。入口在独立端口上代理对端网页的做法留到确有需要时，前提是不同源、单独鉴权（§4）。对端的链接管理、配对和令牌经链接不能调用，要改只能直接登录那一台。
+- **管理对端**：设置只管本机，设置页现有的分组不动，也不加服务器选择。要改对端的插件、模型源、Agent，或者更新、重启对端，就打开对端自己的网页，在那里改，本机不再做一套远程设置。本机回环转发（`LinkWebPorts`，见 `apps/server/src/links/web-ports.ts`，协议特性 `link-web-v1`）已实现：浏览器在入口服务器本机、对端支持 `link-web-v1` 且允许本机操作（`outbound`）时，「打开 <名字> 的网页」在新标签页打开入口服务器独立的回环转发端口（`http://<alias>.localhost:<port>`，不同源、经加密隧道透传），对端照常做登录、`Host`/`Origin` 与 CSRF 校验；浏览器不在本机、对端版本旧或未允许本机操作时，退回打开对端自己的直连地址（访问不到时只显示地址）。经链接取一次性码免登录的做法暂不做：那等于把对端整个网页会话交给链接身份（§12 现状）。对端的链接管理、配对和令牌经链接不能调用，要改只能直接登录那一台。
 
 ## 11. 各端
 
@@ -349,14 +352,14 @@ devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，�
 | L1 链接 | 密钥与 `links.json`；邀请与加入接口；`direct` 和 `ssh` 两种连接方式；双向隧道；`/api/servers` 与转发；`link:*` 身份、入站开关和禁止的接口；路由策略表及其覆盖检查；操作记录；`riffet link` 命令；「设置 › 多机互联」 |
 | L2 合并 | 契约加 `serverId` 和 A 类对象清单；`Session.origin` 的 `link` 来源；按服务器分开的修订与合并列表流；bootstrap 带服务器列表；Web 请求层与各 store，`check:servers` 上线；新会话页选服务器；侧栏服务器名；离线；合并搜索与 ⌘K（A 类看得见就要能搜到，所以和合并同期）；核心登记各扩展点的作用范围，对象类扩展跟着对象走 |
 | L3 统一入口 | 浏览器授权与 Mac App 一键互联；是否经链接取对端网页的一次性码；入口代推对端会话的提醒与去重 |
-| L4 其他客户端 | Mac App、iPhone、Android 接入合并列表 |
+| L4 其他客户端 | Mac App、iPhone、Android 接入合并列表（Android、iOS 已声明 `server-links-v1` 并接入；macOS 尚未声明） |
 | A1 助理：查询与派活 | `workbench.servers` 与每轮的服务器列表；查询类工具跨服务器；在对端建任务、开任务；`dispatchedBy`；计划卡片标服务器；排除对端助理的会话。前置 L2 |
 | A2 助理：跟进 | 对端经链接推送任务事件；派活方跨服务器跟进，`task_continue`、`task_rework`；委托订阅对端的任务。前置 A1 |
 | A3 按需 | 在对端建项目（先问用户）；同步 `USER.md`；设备跨服务器使用 |
 
-**现状（2026-11-22）**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。
+**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）与 iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）已声明 `server-links-v1` 并接入多服务器列表与选择；macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）尚未声明。L3（浏览器授权、Mac App 一键互联、入口代推提醒与去重）尚未实现。
 
-L0、L1 已实现，「打开对端网页的一次性码」除外：现在「打开对端的网页」直接打开对端地址，要在那里登录。一次性码等于把对端的整个网页会话交给链接身份，其中包括它的互联与设备管理，和 §8「经链接不能削弱对端对自己的控制权」冲突，留到 L3 和浏览器授权一起定。核心测试在 `apps/server/src/links/links.test.ts`。
+L0、L1 已实现，并已补齐本机回环对端网页转发（`LinkWebPorts`，`apps/server/src/links/web-ports.ts`，`link-web-v1`，`http://<alias>.localhost:<port>`）：浏览器在入口服务器本机且对端支持并允许出站时经加密隧道访问对端网页，仍需在对端登录；不在本机或对端不支持时退回直连地址。一次性码免登录仍未做：它等于把对端的整个网页会话交给链接身份，其中包括它的互联与设备管理，和 §8「经链接不能削弱对端对自己的控制权」冲突，留到 L3 和浏览器授权一起定。核心测试在 `apps/server/src/links/links.test.ts`。
 
 一条已知限制：拨号的一方在对端离线时断开，对端收不到通知，那边的链接一直显示离线，要在那边手动断开；对端是拨号方时，它下次拨进来会得知链接已断开。
 

@@ -9,7 +9,7 @@
 <text x="432" y="88" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">HOST</tspan><tspan dx="8" class="m" font-size="10">macOS | Linux · one OS user</tspan></text>
 <rect x="432" y="98" width="476" height="593" rx="8" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="444" y="119" font-size="13" font-weight="600" fill="#15171a" text-anchor="start" class="m">riffet serve</text>
-<text x="896" y="119" font-size="10" font-weight="400" fill="#6e737b" text-anchor="end" class="m">Node.js · Fastify 5 · HTTP/1.1 · 127.0.0.1:4337</text>
+<text x="896" y="119" font-size="10" font-weight="400" fill="#6e737b" text-anchor="end" class="m">Node.js · Fastify 5 · HTTP/1.1 + TLS · 127.0.0.1:4337</text>
 <path d="M432 128L908 128" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M582 128L582 691" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M758 128L758 691" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
@@ -29,14 +29,14 @@
 <text x="447" y="329.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">discovery.ts</text>
 <text x="447" y="342.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">base</text>
 <rect x="438" y="421" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
-<text x="447" y="437.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet/feishu</text>
+<text x="447" y="437.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">channel-feishu</text>
 <text x="447" y="450.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">channel · built-in plugin</text>
 <rect x="438" y="475" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="447" y="491.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">push/apns.ts</text>
 <text x="447" y="504.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">features</text>
 <rect x="438" y="529" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="447" y="545.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">auxiliary/gateway</text>
-<text x="447" y="558.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">kernel</text>
+<text x="447" y="558.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">kernel-wire</text>
 <rect x="438" y="583" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="447" y="599.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">update</text>
 <text x="447" y="612.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">features</text>
@@ -44,8 +44,8 @@
 <text x="773" y="167.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">backends/claude</text>
 <text x="773" y="180.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">driver</text>
 <rect x="764" y="205" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
-<text x="773" y="221.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet/cursor</text>
-<text x="773" y="234.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">driver · built-in plugin</text>
+<text x="773" y="221.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet/cursor · agy</text>
+<text x="773" y="234.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">drivers · built-in plugins</text>
 <rect x="764" y="259" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="773" y="275.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">backends/codex</text>
 <text x="773" y="288.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">driver · flavor traex</text>
@@ -79,7 +79,7 @@
 <text x="594" y="270" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">sync/</text>
 <text x="594" y="283" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">transcript ingest · SSE fan-out</text>
 <text x="594" y="302" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">terminal/</text>
-<text x="594" y="315" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">tmux control-mode client</text>
+<text x="594" y="315" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">riffet-mux &amp; tmux dual host</text>
 <text x="594" y="334" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">store.ts</text>
 <text x="594" y="347" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">node:sqlite DatabaseSync</text>
 <path d="M582 370L758 370" stroke="rgb(21 23 26 / 0.14)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
@@ -161,13 +161,13 @@
 <text x="234" y="617" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start" class="m">update check</text>
 <text x="1110" y="106" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">AGENT CLI PROCESSES</tspan></text>
 <rect x="1110" y="116" width="216" height="135" rx="10" fill="none" stroke="rgb(21 23 26 / 0.34)" stroke-width="1" stroke-dasharray="4 3"/>
-<text x="1120" y="137" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start" class="m">tmux -S &lt;state&gt;/tmux.sock</text>
+<text x="1120" y="137" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start" class="m">riffet-mux (default) | tmux fallback</text>
 <rect x="1118" y="151" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="167.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">claude</text>
-<text x="1128" y="181" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a tmux pane</text>
+<text x="1128" y="181" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a terminal pane</text>
 <rect x="1118" y="205" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
-<text x="1128" y="221.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">cursor-agent</text>
-<text x="1128" y="235" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a tmux pane</text>
+<text x="1128" y="221.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">cursor-agent | agy | grok</text>
+<text x="1128" y="235" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a terminal pane</text>
 <rect x="1118" y="259" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="275.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">codex | traex  app-server</text>
 <text x="1128" y="289" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">detached · unix socket | ws loopback</text>
@@ -176,7 +176,7 @@
 <text x="1128" y="343" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">child · one per conversation</text>
 <rect x="1118" y="367" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="383.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">pi -e &lt;bridge&gt;</text>
-<text x="1128" y="397" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a tmux pane</text>
+<text x="1128" y="397" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">TUI in a terminal pane</text>
 <rect x="1118" y="421" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="437.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">dsh</text>
 <text x="1128" y="451" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">child · bridge dials back with a token</text>
@@ -184,13 +184,13 @@
 <path d="M1113 160.5L1118 164L1113 167.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1118 176L908 176" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M913 172.5L908 176L913 179.5" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="918" y="157.5" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">tmux</tspan><tspan dx="6" fill="#4c5158">paste-buffer, send-keys</tspan></text>
+<text x="918" y="157.5" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">mux/tmux</tspan><tspan dx="6" fill="#4c5158">paste &amp; send_keys</tspan></text>
 <text x="918" y="190" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">file</tspan><tspan dx="6" fill="#4c5158">&lt;id&gt;.jsonl by byte offset</tspan></text>
 <path d="M908 218L1118 218" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1113 214.5L1118 218L1113 221.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1118 230L908 230" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M913 226.5L908 230L913 233.5" stroke="#3867f0" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<text x="918" y="211.5" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">tmux</tspan><tspan dx="6" fill="#4c5158">paste-buffer, send-keys</tspan></text>
+<text x="918" y="211.5" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">mux/tmux</tspan><tspan dx="6" fill="#4c5158">paste &amp; send_keys</tspan></text>
 <text x="918" y="244" font-size="10" class="m"><tspan font-weight="600" fill="#15171a">file</tspan><tspan dx="6" fill="#4c5158">store.db (ro), live tap</tspan></text>
 <path d="M908 272L1118 272" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M1113 268.5L1118 272L1113 275.5" stroke="#15171a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
@@ -220,7 +220,7 @@
 <text x="1110" y="497.5" font-size="9.5" fill="#6e737b" text-anchor="start"><tspan font-weight="600" letter-spacing="0.08em">HELPER PROCESSES</tspan></text>
 <rect x="1118" y="529" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="545.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">plugin runtime</text>
-<text x="1128" y="559" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">child per package · sandbox-exec</text>
+<text x="1128" y="559" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">child · Seatbelt / bwrap</text>
 <rect x="1118" y="583" width="200" height="38" rx="6" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="1128" y="599.5" font-size="11" font-weight="600" fill="#15171a" text-anchor="start" class="m">riffet-mcp.mjs</text>
 <text x="1128" y="613" font-size="10" font-weight="400" fill="#6e737b" text-anchor="start">MCP on stdio · spawned by the CLI</text>
@@ -281,7 +281,7 @@
 <text x="582" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">module and its layer</text>
 <rect x="696" y="823" width="26" height="14" rx="3" fill="#ffffff" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="730" y="833.5" font-size="10.5" font-weight="400" fill="#4c5158" text-anchor="start">process, file or remote system</text>
-<text x="24" y="864" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">riffet serve speaks HTTP/1.1 without TLS and binds 127.0.0.1 by default; a reverse proxy terminates TLS for remote access.</text>
-<text x="24" y="880" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">Imports inside the server go one way: surfaces → features | drivers → kit → kernel → base, enforced by pnpm check:layers.</text>
+<text x="24" y="864" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">riffet serve multiplexes HTTP/1.1 and TLS on one port (127.0.0.1 by default); a reverse proxy can also terminate TLS.</text>
+<text x="24" y="880" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">Imports inside the server go one way: surfaces → features | drivers → kit → kernel (wire→engine→fact) → base.</text>
 <text x="24" y="896" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="start">RiffetKit is the KMP :client module built as a static framework: session state, cache, Ktor transport, SSE.</text>
 </svg>
