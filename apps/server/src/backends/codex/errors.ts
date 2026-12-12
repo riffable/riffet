@@ -36,7 +36,7 @@ export function isEmptyThreadRolloutError(error: unknown, threadId: string): boo
   const message = error instanceof Error ? error.message : String(error);
   // The app-server wraps the same store failure differently across versions. Metadata failures
   // alone also include permissions/corruption; only an explicitly empty rollout can be pending.
-  const match = message.match(/^failed to (?:read thread|load thread history for thread ([^:]+)):\s*thread-store internal error:/i);
+  const match = message.match(/^failed to (?:read thread|list thread history|load thread history for thread ([^:]+)):\s*thread-store internal error:/i);
   return Boolean(match && (!match[1] || match[1] === threadId)
     && /\brollout at .+\.jsonl is empty$/i.test(message));
 }

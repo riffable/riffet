@@ -137,7 +137,13 @@ function resolveToolName(req: NormalizedRequest, preferred: string): string {
   if (req.toolNames.includes(preferred)) return preferred;
   const lower = preferred.toLowerCase();
   const matched = req.toolNames.find((n) => n.toLowerCase() === lower);
-  return matched ?? preferred;
+  if (matched) return matched;
+  const bare = lower.split('.').at(-1)!;
+  const namespaced = req.toolNames.find((n) => {
+    const candidate = n.toLowerCase();
+    return candidate === bare || candidate.endsWith(`.${bare}`);
+  });
+  return namespaced ?? preferred;
 }
 
 function resolveArgProfile(tools: TckToolMap, explicitTools?: Partial<TckToolMap>): ToolArgProfile {

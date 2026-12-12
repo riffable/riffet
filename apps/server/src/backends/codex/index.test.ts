@@ -834,6 +834,7 @@ describe('Codex native protocol controls', () => {
     new Error(firstRollout.response.error.message.replace(firstRollout.request.params.threadId, threadId)), { rpcError: true, rpcCode },
   );
   const emptyHistory = 'failed to read thread: thread-store internal error: rollout at /tmp/rollout-native-thread.jsonl is empty';
+  const emptyLineage = 'failed to list thread history: thread-store internal error: failed to read lineage metadata /tmp/rollout-native-thread.jsonl: rollout at /tmp/rollout-native-thread.jsonl is empty';
   const emptyMetadata = 'failed to load thread history for thread native-thread: thread-store internal error: failed to read session metadata /tmp/rollout-native-thread.jsonl: rollout at /tmp/rollout-native-thread.jsonl is empty';
 
   it('keeps a newly created empty thread ready without hiding genuine or foreign history failures', async () => {
@@ -847,7 +848,7 @@ describe('Codex native protocol controls', () => {
       const runtime = await (h.adapter as unknown as { ensureRuntime(...args: unknown[]): Promise<CodexSessionRuntime> }).ensureRuntime(h.host, h.session, h.project, h.profile);
       expect(h.adapter.status(h.host, h.session).history?.state).toBe('ready');
       now += 120_000;
-      for (const error of [unmaterializedHistory, missingCurrentRollout(), emptyHistory, emptyMetadata]) {
+      for (const error of [unmaterializedHistory, missingCurrentRollout(), emptyHistory, emptyLineage, emptyMetadata]) {
         endpoint.setTurnsListError(error);
         endpoint.setLegacyTurnsError(typeof error === 'string' ? error : undefined);
         expect((await prime(h)).status.history?.state).toBe('ready');

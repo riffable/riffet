@@ -175,13 +175,14 @@ function tomlString(value: string): string {
 /**
  * Codex args that supply workspace trust without touching `config.toml`.
  *
- * `projects."<path>".trust_level` is the key Codex's own directory-trust screen persists. The
- * `-c` override supplies that answer to this process without editing the provider's config file.
- * Hook trust is deliberately left to the CLI: it records trust for the exact hook definition's
- * hash, and asks again when the definition changes. The override stays before the subcommand
- * (`codex <these> app-server`, `codex <these> resume`).
+ * `projects."<path>".trust_level` is the key Codex's own directory-trust screen persists. Passing it
+ * as an inline table (`projects={"<path>"={trust_level="trusted"}}`) merges into `[projects]` on
+ * both Codex and TRAE CLI without splitting paths that contain `.` (Codex 0.177+ validates `-c`
+ * dotted keys by splitting on `.` even inside quotes). Hook trust is deliberately left to the CLI:
+ * it records trust for the exact hook definition's hash, and asks again when the definition changes.
+ * The override stays before the subcommand (`codex <these> app-server`, `codex <these> resume`).
  */
 export function codexTrustArgs(cwd: string): string[] {
   if (!cliTrustEnabled()) return [];
-  return ['-c', `projects.${tomlString(canonicalCwd(cwd))}.trust_level="trusted"`];
+  return ['-c', `projects={${tomlString(canonicalCwd(cwd))}={trust_level="trusted"}}`];
 }
