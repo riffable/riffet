@@ -20,7 +20,7 @@ export const STORAGE_KEYS = {
   session: 'riffet.selectedSessionId',
   memberSessions: 'riffet.memberSessions.v1',
   sidebar: 'riffet.sidebarCollapsed',
-  dock: 'riffet.dockHeight',
+  panelHeight: 'riffet.panelHeight',
   sidebarWidth: 'riffet.sidebarWidth.v1',
   panelWidth: 'riffet.panelWidth',
   subagentWidth: 'riffet.subagentWidth',

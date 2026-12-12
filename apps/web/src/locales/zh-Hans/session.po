@@ -637,10 +637,6 @@ msgstr "停止并发送"
 msgid "停止此路输出"
 msgstr "停止此路输出"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "停靠到侧边"
-msgstr "停靠到侧边"
-
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr "先停止当前任务再交接"
@@ -657,10 +653,6 @@ msgstr "先确认现状和未完成的部分，然后继续完成它"
 msgid "全局"
 msgstr "全局"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "全屏"
-msgstr "全屏"
-
 #: src/app/session/Composer.tsx
 msgid "全屏编辑"
 msgstr "全屏编辑"
@@ -673,7 +665,6 @@ msgstr "全文加载失败"
 msgid "全部结束"
 msgstr "全部结束"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
 #: src/app/session/SubagentSession.tsx
@@ -687,10 +678,6 @@ msgstr "关闭侧边聊天"
 #: src/app/session/transcriptFind.tsx
 msgid "关闭查找"
 msgstr "关闭查找"
-
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "关闭面板"
-msgstr "关闭面板"
 
 #: src/app/session/ComposerPickers.tsx
 msgid "其他"
@@ -1616,10 +1603,6 @@ msgstr "恢复第 {0} 轮上下文"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "恢复纳入上下文"
 msgstr "恢复纳入上下文"
-
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "悬浮"
-msgstr "悬浮"
 
 #: src/app/session/useSessionReturn.ts
 msgid "成员"
@@ -3061,7 +3044,6 @@ msgstr "连接已断开，请等待同步后再提交"
 msgid "追加"
 msgstr "追加"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ComposerFullscreen.tsx
 msgid "退出全屏"
 msgstr "退出全屏"

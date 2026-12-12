@@ -792,6 +792,9 @@ export const MODEL_PICKER_BUDGET = {
 /** Projects whose last linked-server pick a client remembers for its next conversation there; the oldest goes first. */
 export const TOOL_PICKER_BUDGET = { rememberedProjects: 32 } as const;
 
+/** The side panel's tabs, kept per project in this browser: how many projects, and how many tabs each. */
+export const PANEL_TABS_BUDGET = { rememberedProjects: 32, tabsPerProject: 24 } as const;
+
 /** One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md). */
 export const SESSION_MESSAGE_BUDGET = {
   /** Longest message. */

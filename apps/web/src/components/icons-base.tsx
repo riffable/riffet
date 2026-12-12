@@ -14,7 +14,7 @@ export type IconProps = LucideProps;
  * `vector-effect: non-scaling-stroke`, so a 14px glyph and a 20px one carry the same line as the
  * text beside them instead of a line that thins as the glyph shrinks.
  */
-const STROKE_WIDTH = 1.25;
+const STROKE_WIDTH = 1.1;
 
 /**
  * Wraps a lucide glyph. Deliberately sets no `size`/inline width or height: call sites size

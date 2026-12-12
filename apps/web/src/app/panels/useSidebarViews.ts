@@ -32,15 +32,6 @@ export function useSidebarViews(project: ProjectRecord | undefined, sessionId: s
 }
 
 /**
- * The view the panel shows for the stored choice `tab`: that one if it is offered, else the first
- * that is. The stored choice is kept, so the view comes back when it is offered again. The panel,
- * the header, the session info and the palette all read this, so they agree on what is shown.
- */
-export function shownView(views: readonly ViewEntry[], tab: string): ViewEntry | undefined {
-  return views.find((view) => view.id === tab) ?? views[0];
-}
-
-/**
  * Plugin views of the project file at [path] (views located at `file`), judged like the side panel's but with no
  * conversation: a file view is mounted without one. A file outside the project has none: a view's path is relative.
  */

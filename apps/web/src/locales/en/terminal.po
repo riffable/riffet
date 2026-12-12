@@ -41,10 +41,6 @@ msgstr "{backendLabel} terminal"
 msgid "{count} 个工具"
 msgstr "Tools · {count}"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "{height} 像素"
-msgstr "{height} pixels"
-
 #: src/app/terminal/BlockageNotice.tsx
 msgid "Agent 启动后生效"
 msgstr "Applies after agent starts"
@@ -89,10 +85,6 @@ msgstr "Previous message is still running"
 msgid "上一条消息是否已执行仍无法确认"
 msgstr "Still can't confirm whether the previous message ran"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "上下分屏"
-msgstr "Split top and bottom"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "上下文用量"
 msgstr "Context usage"
@@ -135,7 +127,7 @@ msgstr "Interrupt process (SIGINT)"
 msgid "交接会话…"
 msgstr "Hand off conversation…"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "从预设新建终端"
 msgstr "New terminal from profile"
 
@@ -193,17 +185,9 @@ msgstr "Save checkpoint"
 msgid "停止中"
 msgstr "Stopping"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "停止任务"
-msgstr "Stop task"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr "Exit Plan mode with /plan off, then run /{name} resume to start."
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "关闭{label}"
-msgstr "Close {label}"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "关闭快速模式"
@@ -436,10 +420,6 @@ msgstr "Exited"
 msgid "已退出计划模式"
 msgstr "Plan mode off"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "并排分屏"
-msgstr "Split side by side"
-
 #: src/app/terminal/BlockageNotice.tsx
 msgid "强制结束"
 msgstr "Force stop"
@@ -526,19 +506,10 @@ msgstr "Provider settings"
 msgid "搜索"
 msgstr "Search"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "收起"
-msgstr "Collapse"
-
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgctxt "terminal-collapse-terminal"
 msgid "收起终端"
 msgstr "Collapse terminal"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "新建终端"
-msgstr "New terminal"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "新配置重启后生效"
@@ -662,10 +633,6 @@ msgstr "Check status"
 msgid "正则表达式"
 msgstr "Use regular expression"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "正在停止"
-msgstr "Stopping"
-
 #: src/app/terminal/NativeSession.tsx
 msgid "正在加载终端…"
 msgstr "Loading terminal…"
@@ -713,10 +680,6 @@ msgstr "No commands available"
 #: src/app/terminal/NativeSession.tsx
 msgid "没有可用模型"
 msgstr "No models available"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "没有运行中的终端"
-msgstr "No running terminals"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "消息暂时无法发送"
@@ -802,10 +765,6 @@ msgstr "The terminal is reconnecting; try again in a moment."
 msgid "终端输入框仍有未发送内容"
 msgstr "Unsent draft in terminal"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "终端运行在服务器，关闭浏览器后仍会保留。"
-msgstr "Terminals run on the server and stay open after you close the browser."
-
 #: src/app/terminal/TerminalView.tsx
 msgid "终端进度"
 msgstr "Terminal progress"
@@ -822,7 +781,7 @@ msgstr "Terminal progress paused"
 msgid "终端重连后生效"
 msgstr "Applies after terminal reconnects"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "终端面板"
 msgstr "Terminal panel"
 
@@ -888,10 +847,6 @@ msgstr "Select the file again"
 msgid "调整子 Agent 宽度"
 msgstr "Adjust subagent width"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "调整终端高度"
-msgstr "Adjust terminal height"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "账号额度"
 msgstr "Account quota"
@@ -924,7 +879,6 @@ msgid "返回 {0}"
 msgstr "Back to {0}"
 
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgid "返回对话"
 msgstr "Back to chat"
 
@@ -966,10 +920,6 @@ msgstr "Disconnected"
 #: src/app/terminal/ConversationQueries.tsx
 msgid "连接异常"
 msgstr "Connection issue"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "退出分屏"
-msgstr "Exit split"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "退出终端任务后可继续"
@@ -1065,6 +1015,6 @@ msgstr "Sign in to {backendLabel}"
 msgid "需要确认工作区信任"
 msgstr "Confirm workspace trust"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "默认 Shell"
 msgstr "Default shell"

@@ -86,6 +86,10 @@ msgstr ""
 msgid "{label}（运行中）"
 msgstr ""
 
+#: src/app/WorkbenchPanels.tsx
+msgid "{panelHeight} 像素"
+msgstr ""
+
 #: src/app/team/ExportMemberDialog.tsx
 msgid "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
 msgstr ""
@@ -151,7 +155,6 @@ msgid "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 msgstr ""
 
 #: src/app/ProjectHome.tsx
-#: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr ""
 
@@ -925,11 +928,6 @@ msgstr ""
 #: src/app/SessionInfo.tsx
 #: src/plugins/hostViews.ts
 msgid "变更"
-msgstr ""
-
-#: src/app/Header.tsx
-#: src/app/WorkbenchPanels.tsx
-msgid "变更与文件"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -3389,6 +3387,10 @@ msgstr ""
 msgid "调整面板宽度"
 msgstr ""
 
+#: src/app/WorkbenchPanels.tsx
+msgid "调整面板高度"
+msgstr ""
+
 #: src/app/SessionInfo.tsx
 msgctxt "session-origin"
 msgid "调用"
@@ -3732,6 +3734,10 @@ msgstr ""
 
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
+msgstr ""
+
+#: src/app/WorkbenchPanels.tsx
+msgid "面板"
 msgstr ""
 
 #: src/app/plugins/PluginMark.tsx

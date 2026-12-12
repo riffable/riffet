@@ -11,7 +11,7 @@ import type {
 } from '@contracts';
 import { isNativeBackendId, MODEL_CHAT_BUDGET, MODEL_CHAT_DEFAULT_CONFIG } from '@contracts';
 import type { HeaderSlots } from '@/app/Header';
-import type { CustomPanelChrome } from '@/app/WorkbenchPanels';
+import type { PanelChrome } from '@/app/panels/PanelChrome';
 import { useServerAvailability } from '@/app/state/serverAvailability';
 import { useStores } from '@/app/state/stores';
 import { ShareSessionContext, shareModelName, type ShareSession } from '@/app/marks/ShareImage';
@@ -72,7 +72,7 @@ export interface ModelChatSessionProps {
   onOpenSession?: (id: string, options?: { recordReturn?: boolean }) => void;
   enterBehavior?: string;
   panelSlot?: HTMLDivElement | null;
-  panelChrome?: CustomPanelChrome;
+  panelChrome?: PanelChrome;
 }
 
 function toModelChoices(models: readonly ModelInfo[] | undefined): Choice[] | undefined {

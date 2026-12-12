@@ -185,6 +185,8 @@ export function createServerLists(deps: ListsDeps) {
     upsertSession(session: Session, serverId?: string) { holder(serverId, session.id, session.projectId)?.upsertSession(session); },
     upsertTerminal(terminal: TerminalInfo, serverId?: string) { holder(serverId, terminal.id, terminal.projectId)?.upsertTerminal(terminal); },
     removeTerminal(id: string) { holder(undefined, id)?.removeTerminal(id); },
+    beginTerminalClose(id: string) { return holder(undefined, id)?.beginTerminalClose(id) ?? false; },
+    settleTerminalClose(id: string, restore?: TerminalInfo) { holder(undefined, id, restore?.projectId)?.settleTerminalClose(id, restore); },
     markHandedOff(sessionId: string, to: string) { holder(undefined, sessionId)?.markHandedOff(sessionId, to); },
     adoptTerminal(found: TerminalInfo, sessionId: string) { holder(undefined, sessionId)?.adoptTerminal(found, sessionId); },
     removeSessions(ids: readonly string[]) { for (const target of every()) target.removeSessions(ids); },

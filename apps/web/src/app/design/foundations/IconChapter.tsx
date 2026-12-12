@@ -21,7 +21,7 @@ function useSizes(): Array<[number, string]> {
   return [[12, t`元信息`], [14, t`行内`], [16, t`按钮、页签`], [18, t`主导航`]];
 }
 
-/** One glyph scrubbed from 12 to 128: the drawing grows, the stroke stays 1.25px. */
+/** One glyph scrubbed from 12 to 128: the drawing grows, the stroke stays 1.1px. */
 function Stroke() {
   const { t } = useLingui();
   const sizes = useSizes();
@@ -31,7 +31,7 @@ function Stroke() {
       <div className="relative grid min-h-[300px] place-items-center bg-[linear-gradient(to_right,var(--line-soft)_1px,transparent_1px),linear-gradient(to_bottom,var(--line-soft)_1px,transparent_1px)] bg-[size:16px_16px] bg-center">
         <IconSparkles className="text-fg" style={{ width: size, height: size }} />
         <span className="absolute bottom-4 left-5 font-mono text-2xs text-fg-4">{`${size} × ${size}`}</span>
-        <span className="absolute bottom-4 right-5 font-mono text-2xs text-fg-4">stroke 1.25</span>
+        <span className="absolute bottom-4 right-5 font-mono text-2xs text-fg-4">stroke 1.1</span>
       </div>
       <div className="flex flex-col justify-between gap-10 p-8 edge-l max-md:edge-t max-md:p-6">
         <Scrubber label={t`尺寸`} value={size} min={12} max={128} onChange={setSize} unit="px" />
@@ -77,14 +77,14 @@ export function IconChapter() {
     return needle ? GLYPHS.filter(([name]) => name.toLowerCase().includes(needle)) : GLYPHS;
   }, [query]);
   return (
-    <Chapter title={t`图标`} lede={t`单一图形族 Lucide，单一线宽：描边 1.25px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。`} tone="canvas" source="apps/web/src/components/icons.tsx">
-      <Plate number={1} title={t`尺寸`} note={t`界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.25px。`}>
+    <Chapter title={t`图标`} lede={t`单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。`} tone="canvas" source="apps/web/src/components/icons.tsx">
+      <Plate number={1} title={t`尺寸`} note={t`界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。`}>
         <Stroke />
       </Plate>
       <Plate
         number={2}
         title={t`权限图标`}
-        note={t`7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.25px 恒定描边。`}
+        note={t`7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。`}
         action={(
           <Segmented<PermissionIconStyle>
             size="xs"

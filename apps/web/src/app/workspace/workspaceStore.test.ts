@@ -70,6 +70,7 @@ function dependencies(sessions = [session('one')], selected = sessions[0]?.id ??
     openAssistant: vi.fn(() => false),
     openMemberConfig: vi.fn(),
     openPluginView: vi.fn(() => false),
+    toggleTerminal: vi.fn(),
     quoteInProject: vi.fn(() => false),
   } satisfies WorkbenchHandlers;
   return { lists, nav, ui, handlers };

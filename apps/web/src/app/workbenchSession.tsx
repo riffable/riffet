@@ -10,7 +10,7 @@ import type { SessionOutput } from './session/sessionAsideModel';
 import { SessionFrame } from './session/sessionFrame';
 import type { SessionView } from './state/navStore';
 import { NativeSession } from './terminal/NativeSession';
-import type { CustomPanelChrome } from './WorkbenchPanels';
+import type { PanelChrome } from './panels/PanelChrome';
 
 /**
  * What every conversation the workbench mounts takes the same way, whether it fills the page or one
@@ -26,7 +26,7 @@ export interface WorkbenchSessionShared {
   nativeRunSeed: { sessionId: string; run: Run } | undefined;
   startingNativeId: string | undefined;
   sessionView: { sessionId: string; view: SessionView } | undefined;
-  panelChrome: CustomPanelChrome | undefined;
+  panelChrome: PanelChrome | undefined;
   onSessionChanged: (session: Session) => void;
   onTerminalChanged: (terminal: TerminalInfo) => void;
   /** Saves the model last picked in a local conversation as its agent's (and provider's) default. */

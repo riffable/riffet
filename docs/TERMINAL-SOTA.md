@@ -95,7 +95,7 @@ Riffet macOS 客户端目标为纯 `arm64` + `macOS 15.0`（见 `apps/macos/proj
 
 ## 5. M3 · 零闪烁稳态基建与全量自定义体系
 
-- **Keep-Alive 保活池**：Web `apps/web/src/app/terminal/TerminalDock.tsx` 与 macOS `apps/macos/Riffet/Features/Inspector/TerminalPanel.swift` 切换终端时保活实例（上限收口进 `budgets.ts`，默认 6 个），0 ms 瞬切不重连。
+- **Keep-Alive 保活池**：Web `apps/web/src/app/terminal/TerminalPane.tsx` 与 macOS `apps/macos/Riffet/Features/Inspector/TerminalPanel.swift` 切换终端时保活实例（上限收口进 `budgets.ts`，默认 6 个），0 ms 瞬切不重连。
 - **iOS 后台宽限期**：`apps/mobile/iosApp/Riffet/Features/Inspector/TerminalPage.swift` 退后台延迟 20 s 再断连，与 Web `SOCKET_AWAY_MS` 对齐。
 - **Resize 保留回看位置**：非贴底状态下 resize 触发 reseed 时，按行指纹/距底偏移恢复可见区位置。
 - **统一 OSC 52 安全策略**：四端统一「询问 / 总是允许 / 总是拒绝」三态设置。
@@ -113,6 +113,6 @@ Riffet macOS 客户端目标为纯 `arm64` + `macOS 15.0`（见 `apps/macos/proj
 
 ## 7. M5 · 多窗格工作区与封板验收
 
-- **分屏（Split Panes）**：Web 与 macOS 支持水平/垂直分屏、拖拽比例、焦点切换、单窗格 Zoom；每个窗格绑定独立 `terminalId`，复用既有单 pane 租约与多服务器路由模型。
+- **分屏（Split Panes）**：macOS 支持水平/垂直分屏、拖拽比例、焦点切换、单窗格 Zoom（Web 自 2026-12-12 起 shell 是侧边面板的页签，不再分屏，见 DECISIONS）；每个窗格绑定独立 `terminalId`，复用既有单 pane 租约与多服务器路由模型。
 - **快捷交互与独立窗口**：`Cmd+K` 清屏、已退出 Shell 一键重新运行、`Option+Click` 命令行移光标；macOS 支持拆出独立终端窗口。
 - **封板清理**：全端迁完 `protocol>=3/4` 后移除 `protocol=1/2` 与 `/history` 轮询路径；扩展 `scripts/record-terminal-fixtures.ts` 覆盖真彩色/CSI-u/Unicode 15/OSC 133；跑通四端生产性能验收并更新 `docs/TERMINAL.md`、`docs/MOBILE-TERMINAL.md` 与 `CHANGELOG`。

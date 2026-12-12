@@ -575,7 +575,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const header = useNativeSessionHeader({
     renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
-    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, stop, switchView, setDialog,
+    approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, switchView, setDialog,
     view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,

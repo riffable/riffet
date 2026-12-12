@@ -126,6 +126,12 @@ export function createListsStore(deps: ListsDeps) {
   let projectsGeneration = 0;
   /** Terminals' own write generation: a terminal read is stale only across a terminal write, not any write. */
   let terminalsGeneration = 0;
+  /**
+   * Shells being closed: gone from the lists at once, while the server is still stopping them. A list
+   * read or a late update in that window would otherwise bring them back. Each leaves when its close settles.
+   */
+  const closingTerminals = new Set<string>();
+  const notClosing = (item: TerminalInfo) => item.state !== 'exited' && !closingTerminals.has(item.id);
   /** The project revision the held projects were read at, when known. */
   let projectsVersion: number | undefined;
   let pendingBootstrap: { result: Promise<Bootstrap>; supersededBy?: Promise<Bootstrap> } | undefined;
@@ -251,7 +257,7 @@ export function createListsStore(deps: ListsDeps) {
         const receivedSessions = data.sessions.filter((item) => !isSessionDeleted(item.id)).map(withShownTitle);
         const sessions = reconcileById(current.sessions, mergeBootstrapSessions(sessionsAtRequest, current.sessions, receivedSessions));
         if (applyProjects) { projectsGeneration += 1; projectsVersion = data.revisions?.projects; }
-        const terminals = reconcileById(current.terminals, data.terminals.filter(item => item.state !== 'exited'));
+        const terminals = reconcileById(current.terminals, data.terminals.filter(notClosing));
         const next = { ...data, sessions, terminals, settings, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
@@ -409,6 +415,7 @@ export function createListsStore(deps: ListsDeps) {
       });
     },
     upsertTerminal(updated: TerminalInfo) {
+      if (closingTerminals.has(updated.id)) return;
       terminalsGeneration += 1;
       mutate((current) => {
         const previous = current.terminals.find((item) => item.id === updated.id);
@@ -416,6 +423,20 @@ export function createListsStore(deps: ListsDeps) {
         if (previous && sameRecord(previous, updated)) return current;
         return { terminals: previous ? current.terminals.map((item) => item.id === updated.id ? updated : item) : [...current.terminals, updated] };
       });
+    },
+    /**
+     * Takes [id] out of the lists while the server stops it; false when it is already being closed.
+     * `settleTerminalClose` ends the wait, putting [restore] back when stopping failed.
+     */
+    beginTerminalClose(id: string): boolean {
+      if (closingTerminals.has(id)) return false;
+      closingTerminals.add(id);
+      actions.removeTerminal(id);
+      return true;
+    },
+    settleTerminalClose(id: string, restore?: TerminalInfo) {
+      closingTerminals.delete(id);
+      if (restore) actions.upsertTerminal(restore);
     },
     removeTerminal(id: string) {
       terminalsGeneration += 1;
@@ -430,7 +451,7 @@ export function createListsStore(deps: ListsDeps) {
     },
     /** A native session's terminal, once the session reports it, unless the lists already hold it or a newer one. */
     adoptTerminal(found: TerminalInfo, sessionId: string) {
-      if (found.state === 'exited') return;
+      if (!notClosing(found)) return;
       terminalsGeneration += 1;
       mutate((current) => {
         if (current.sessions.find((item) => item.id === sessionId)?.terminalId !== found.id) return current;
@@ -590,7 +611,7 @@ export function createListsStore(deps: ListsDeps) {
             if (startedAt !== terminalsGeneration) { terminalsAgain = true; return; }
             etags.terminals = answer.etag;
             const current = store.get();
-            const terminals = reconcileById(current.terminals, answer.data.filter(item => item.state !== 'exited'));
+            const terminals = reconcileById(current.terminals, answer.data.filter(notClosing));
             if (terminals !== current.terminals) { store.set({ terminals }); saveSoon(); }
           })
           .catch(onReadError)

@@ -41,10 +41,6 @@ msgstr "{backendLabel} 终端"
 msgid "{count} 个工具"
 msgstr "{count} 个工具"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "{height} 像素"
-msgstr "{height} 像素"
-
 #: src/app/terminal/BlockageNotice.tsx
 msgid "Agent 启动后生效"
 msgstr "Agent 启动后生效"
@@ -89,10 +85,6 @@ msgstr "上一条消息仍在运行"
 msgid "上一条消息是否已执行仍无法确认"
 msgstr "上一条消息是否已执行仍无法确认"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "上下分屏"
-msgstr "上下分屏"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "上下文用量"
 msgstr "上下文用量"
@@ -135,7 +127,7 @@ msgstr "中断进程 (SIGINT)"
 msgid "交接会话…"
 msgstr "交接会话…"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "从预设新建终端"
 msgstr "从预设新建终端"
 
@@ -193,17 +185,9 @@ msgstr "保存检查点"
 msgid "停止中"
 msgstr "停止中"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "停止任务"
-msgstr "停止任务"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
 msgstr "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "关闭{label}"
-msgstr "关闭{label}"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "关闭快速模式"
@@ -436,10 +420,6 @@ msgstr "已退出"
 msgid "已退出计划模式"
 msgstr "已退出计划模式"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "并排分屏"
-msgstr "并排分屏"
-
 #: src/app/terminal/BlockageNotice.tsx
 msgid "强制结束"
 msgstr "强制结束"
@@ -526,19 +506,10 @@ msgstr "提供商设置"
 msgid "搜索"
 msgstr "搜索"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "收起"
-msgstr "收起"
-
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgctxt "terminal-collapse-terminal"
 msgid "收起终端"
 msgstr "收起终端"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "新建终端"
-msgstr "新建终端"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "新配置重启后生效"
@@ -662,10 +633,6 @@ msgstr "检查状态"
 msgid "正则表达式"
 msgstr "正则表达式"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "正在停止"
-msgstr "正在停止"
-
 #: src/app/terminal/NativeSession.tsx
 msgid "正在加载终端…"
 msgstr "正在加载终端…"
@@ -713,10 +680,6 @@ msgstr "没有可用命令"
 #: src/app/terminal/NativeSession.tsx
 msgid "没有可用模型"
 msgstr "没有可用模型"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "没有运行中的终端"
-msgstr "没有运行中的终端"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "消息暂时无法发送"
@@ -802,10 +765,6 @@ msgstr "终端正在重连，请稍后再试。"
 msgid "终端输入框仍有未发送内容"
 msgstr "终端输入框仍有未发送内容"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "终端运行在服务器，关闭浏览器后仍会保留。"
-msgstr "终端运行在服务器，关闭浏览器后仍会保留。"
-
 #: src/app/terminal/TerminalView.tsx
 msgid "终端进度"
 msgstr "终端进度"
@@ -822,7 +781,7 @@ msgstr "终端进度已暂停"
 msgid "终端重连后生效"
 msgstr "终端重连后生效"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "终端面板"
 msgstr "终端面板"
 
@@ -888,10 +847,6 @@ msgstr "请重新选择文件"
 msgid "调整子 Agent 宽度"
 msgstr "调整子 Agent 宽度"
 
-#: src/app/terminal/TerminalDock.tsx
-msgid "调整终端高度"
-msgstr "调整终端高度"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "账号额度"
 msgstr "账号额度"
@@ -924,7 +879,6 @@ msgid "返回 {0}"
 msgstr "返回 {0}"
 
 #: src/app/terminal/NativeSession.tsx
-#: src/app/terminal/TerminalDock.tsx
 msgid "返回对话"
 msgstr "返回对话"
 
@@ -966,10 +920,6 @@ msgstr "连接已断开"
 #: src/app/terminal/ConversationQueries.tsx
 msgid "连接异常"
 msgstr "连接异常"
-
-#: src/app/terminal/TerminalDock.tsx
-msgid "退出分屏"
-msgstr "退出分屏"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "退出终端任务后可继续"
@@ -1065,6 +1015,6 @@ msgstr "需要登录 {backendLabel}"
 msgid "需要确认工作区信任"
 msgstr "需要确认工作区信任"
 
-#: src/app/terminal/TerminalDock.tsx
+#: src/app/terminal/TerminalPane.tsx
 msgid "默认 Shell"
 msgstr "默认 Shell"

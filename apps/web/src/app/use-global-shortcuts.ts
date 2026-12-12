@@ -10,12 +10,12 @@ import { activeSessionIdOf, shouldShowPaneTabs } from './workspace/workspaceStor
  * settings); this only says what each does. Tab & pane shortcuts act on the active workspace pane.
  */
 export function useGlobalShortcuts(desktop: boolean, newSession: () => void) {
-  const { nav, ui, workspace } = useStores();
+  const { nav, ui, workspace, handlers } = useStores();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const once = (run: () => void) => { event.preventDefault(); if (!event.repeat) run(); };
       const inTerminal = document.activeElement instanceof Element && Boolean(document.activeElement.closest('[data-terminal]'));
-      if (matches(event, 'toggleTerminal')) return once(() => { if (!runTakenHostCommand('toggleTerminal')) void nav.navigate(() => ui.setDockOpen((value) => !value)); });
+      if (matches(event, 'toggleTerminal')) return once(() => { if (!runTakenHostCommand('toggleTerminal')) void nav.navigate(() => handlers.toggleTerminal()); });
       if (matches(event, 'commandPalette')) return once(() => ui.openPalette());
       // When the terminal owns focus, pass control/alt chords (Ctrl+K, Ctrl+B, Alt+W, etc.)
       // through to the shell/TUI instead of hijacking them for workbench navigation.

@@ -5,24 +5,42 @@ import type { PanelFrame } from '../state/uiStore';
 export const MIN_W = 320, MIN_H = 240;
 /** An edge this close to where it would rest snaps there. The inset clears the conversation card's own 8px margin. */
 export const SNAP = 16, INSET = 16;
+/**
+ * A frame can leave the window on the left, right and bottom, like a desktop window, as long as this
+ * much stays in it to grab: a stretch of the header. The top never leaves, since the header is the handle.
+ */
+export const KEEP_W = 120, KEEP_H = 48;
+/** How far a press on a tab travels before it moves the frame. */
+const DRAG_THRESHOLD = 4;
 
 type Edge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 type Gesture = { mode: 'move' | Edge; x: number; y: number; frame: PanelFrame; box: Box; next: PanelFrame; moved: boolean };
 /**
  * The container (the element the frame is rendered in: the row beside the sidebar, below any tab strip) and where it
- * sits in the frame's positioned ancestor, which is wider: frames are kept in container coordinates and offset when painted.
+ * sits in the frame's positioned ancestor, the window, which is wider: frames are kept in container coordinates and
+ * offset when painted. A frame rests in the container but can be moved anywhere in the window, over the sidebar too,
+ * and partly out of it (`KEEP_W`, `KEEP_H`).
  */
 interface Box { w: number; h: number; dx: number; dy: number }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 const snapTo = (value: number, target: number) => Math.abs(value - target) <= SNAP ? target : undefined;
+/** The nearer of the container's and the window's inset edge, when within snapping distance. */
+const snapToEither = (value: number, inner: number, outer: number) => {
+  const a = snapTo(value, inner), b = snapTo(value, outer);
+  return a !== undefined && b !== undefined ? (Math.abs(value - a) <= Math.abs(value - b) ? a : b) : a ?? b;
+};
 
-/** The frame as it sits in this container: attached edges keep their inset, the rest is clamped inside. */
+/** Where a frame's near edge may go on each axis: partly out of the window, but never above its top. */
+const spanX = (w: number, box: Box): [number, number] => [-box.dx - (w - KEEP_W), box.w - KEEP_W];
+const spanY = (box: Box): [number, number] => [-box.dy, box.h - KEEP_H];
+
+/** The frame as it sits in this container: attached edges keep their inset, the rest is kept within reach. */
 function resolve(frame: PanelFrame, box: Box): PanelFrame {
   const w = Math.round(clamp(frame.w, MIN_W, box.w - INSET * 2));
   const h = Math.round(clamp(frame.h, MIN_H, box.h - INSET * 2));
-  const x = frame.ax === 'left' ? INSET : frame.ax === 'right' ? box.w - INSET - w : clamp(frame.x, 0, box.w - w);
-  const y = frame.ay === 'top' ? INSET : frame.ay === 'bottom' ? box.h - INSET - h : clamp(frame.y, 0, box.h - h);
+  const x = frame.ax === 'left' ? INSET : frame.ax === 'window-left' ? INSET - box.dx : frame.ax === 'right' ? box.w - INSET - w : clamp(frame.x, ...spanX(w, box));
+  const y = frame.ay === 'top' ? INSET : frame.ay === 'window-top' ? INSET - box.dy : frame.ay === 'bottom' ? box.h - INSET - h : clamp(frame.y, ...spanY(box));
   return { ...frame, x: Math.round(x), y: Math.round(y), w, h };
 }
 
@@ -31,25 +49,29 @@ function attach(frame: PanelFrame, box: Box): PanelFrame {
   const { ax: _ax, ay: _ay, ...bare } = frame;
   const left = frame.x === INSET, right = frame.x + frame.w === box.w - INSET;
   const top = frame.y === INSET, bottom = frame.y + frame.h === box.h - INSET;
-  const ax = left ? 'left' : right ? 'right' : undefined;
-  const ay = top ? 'top' : bottom ? 'bottom' : undefined;
+  const windowLeft = box.dx > 0 && frame.x === INSET - box.dx, windowTop = box.dy > 0 && frame.y === INSET - box.dy;
+  const ax = left ? 'left' : windowLeft ? 'window-left' : right ? 'right' : undefined;
+  const ay = top ? 'top' : windowTop ? 'window-top' : bottom ? 'bottom' : undefined;
   return { ...bare, ...(ax ? { ax } : {}), ...(ay ? { ay } : {}) };
 }
 
-/** Moves one axis of a span; the near edge snaps first, then the far one. */
-function moveAxis(start: number, size: number, delta: number, low: number, high: number) {
-  const at = clamp(start + delta, low, high - size);
-  const near = snapTo(at, low + INSET), far = snapTo(at + size, high - INSET);
-  if (near !== undefined && (far === undefined || Math.abs(at - low - INSET) <= Math.abs(at + size - high + INSET))) return near;
+/**
+ * Moves one axis of a span within [min, max] (where its near edge may go); near the window's near edge
+ * [outer], the container's or the far edge [high] it snaps to their inset, the near edge first.
+ */
+function moveAxis(start: number, size: number, delta: number, outer: number, high: number, [min, max]: [number, number]) {
+  const at = clamp(start + delta, min, max);
+  const near = snapToEither(at, INSET, outer + INSET), far = snapTo(at + size, high - INSET);
+  if (near !== undefined && (far === undefined || Math.abs(at - near) <= Math.abs(at + size - high + INSET))) return near;
   return far !== undefined ? far - size : at;
 }
 
 /** Drags the near and/or far edge of one axis; the other edge stays put. */
-function resizeAxis(start: number, size: number, delta: number, low: number, high: number, minSize: number, dragNear: boolean, dragFar: boolean): [number, number] {
+function resizeAxis(start: number, size: number, delta: number, outer: number, high: number, minSize: number, dragNear: boolean, dragFar: boolean): [number, number] {
   let a = start, b = start + size;
-  if (dragNear) a = clamp(start + delta, low, b - minSize);
+  if (dragNear) a = clamp(start + delta, outer, b - minSize);
   if (dragFar) b = clamp(start + size + delta, a + minSize, high);
-  if (dragNear) a = Math.min(snapTo(a, low + INSET) ?? a, b - minSize);
+  if (dragNear) a = Math.min(snapToEither(a, INSET, outer + INSET) ?? a, b - minSize);
   if (dragFar) b = Math.max(snapTo(b, high - INSET) ?? b, a + minSize);
   return [Math.round(a), Math.round(b - a)];
 }
@@ -150,7 +172,12 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `place` reads latest refs
   }, [floating]);
 
-  const begin = (event: PointerEvent<HTMLElement>, mode: Gesture['mode']) => {
+  /** A press on a tab or button of the header: a click unless the pointer travels, when it moves the frame instead (and the click is dropped). */
+  const pressed = useRef<{ x: number; y: number } | undefined>(undefined);
+  const dropClick = useRef(false);
+  // A frame that goes away mid-drag gives the page its selection back.
+  useLayoutEffect(() => () => { if (gesture.current) document.documentElement.style.userSelect = ''; }, []);
+  const begin = (event: PointerEvent<HTMLElement>, mode: Gesture['mode'], from = { x: event.clientX, y: event.clientY }) => {
     const size = box();
     const target = element.current;
     if (!size || !target) return;
@@ -159,16 +186,34 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     const start: PanelFrame = { x: Math.round(rect.left - parent.left), y: Math.round(rect.top - parent.top), w: Math.round(rect.width), h: Math.round(rect.height) };
     event.preventDefault();
     target.setPointerCapture(event.pointerId);
-    gesture.current = { mode, x: event.clientX, y: event.clientY, frame: start, box: size, next: start, moved: false };
+    // Dragging over the page would otherwise select the text it passes.
+    window.getSelection()?.removeAllRanges();
+    document.documentElement.style.userSelect = 'none';
+    gesture.current = { mode, x: from.x, y: from.y, frame: start, box: size, next: start, moved: false };
   };
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    pressed.current = undefined;
+    dropClick.current = false;
     if (!floating || event.button !== 0) return;
     const target = event.target as HTMLElement;
     const edge = target.closest<HTMLElement>('[data-edge]')?.dataset.edge as Edge | undefined;
     if (edge) { begin(event, edge); return; }
-    if (target.closest('[data-panel-drag]') && !target.closest('button, a, input, select, textarea, [role="tab"], [role="button"], [role="menuitem"]')) begin(event, 'move');
+    if (!target.closest('[data-panel-drag]')) return;
+    // A frame mostly out of the window may show little more than a tab or its buttons, so they drag it too.
+    // A menu's trigger opens on the press itself, and a field keeps its own pointer.
+    if (target.closest('input, select, textarea, [aria-haspopup]')) return;
+    if (target.closest('button, a, [role="tab"], [role="button"]')) pressed.current = { x: event.clientX, y: event.clientY };
+    else begin(event, 'move');
   };
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const press = pressed.current;
+    if (press && !gesture.current) {
+      if (!(event.buttons & 1)) { pressed.current = undefined; return; }
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_THRESHOLD) return;
+      pressed.current = undefined;
+      dropClick.current = true;
+      begin(event, 'move', press);
+    }
     const current = gesture.current;
     if (!current) return;
     if (!(event.buttons & 1)) { finish(); return; }
@@ -176,10 +221,10 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     const dx = event.clientX - current.x, dy = event.clientY - current.y;
     let next: PanelFrame;
     if (mode === 'move') {
-      next = { ...start, x: moveAxis(start.x, start.w, dx, 0, size.w), y: moveAxis(start.y, start.h, dy, 0, size.h) };
+      next = { ...start, x: moveAxis(start.x, start.w, dx, -size.dx, size.w, spanX(start.w, size)), y: moveAxis(start.y, start.h, dy, -size.dy, size.h, spanY(size)) };
     } else {
-      const [x, w] = resizeAxis(start.x, start.w, dx, 0, size.w, MIN_W, mode.includes('w'), mode.includes('e'));
-      const [y, h] = resizeAxis(start.y, start.h, dy, 0, size.h, MIN_H, mode.includes('n'), mode.includes('s'));
+      const [x, w] = resizeAxis(start.x, start.w, dx, -size.dx, size.w, MIN_W, mode.includes('w'), mode.includes('e'));
+      const [y, h] = resizeAxis(start.y, start.h, dy, -size.dy, size.h, MIN_H, mode.includes('n'), mode.includes('s'));
       next = { x, y, w, h };
     }
     next = { ...next, x: Math.round(next.x), y: Math.round(next.y) };
@@ -191,6 +236,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     const current = gesture.current;
     if (!current) return;
     gesture.current = undefined;
+    document.documentElement.style.userSelect = '';
     if (!current.moved) return;
     // Spanning both side insets attaches to the left.
     latest.current.onCommit(attach(current.next, current.box));
@@ -207,7 +253,8 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
       inert={inert}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={finish}
+      onPointerUp={() => { pressed.current = undefined; finish(); }}
+      onClickCapture={(event) => { if (dropClick.current) { dropClick.current = false; event.preventDefault(); event.stopPropagation(); } }}
       onPointerCancel={finish}
       onLostPointerCapture={finish}
     >

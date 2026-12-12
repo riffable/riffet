@@ -29,10 +29,6 @@ msgstr "- 首轮回复先用 1 句话说明排查或修改计划，再开始调�
 msgid "，"
 msgstr "，"
 
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "，停靠在会话底部，拖顶边调整"
-msgstr "，停靠在会话底部，拖顶边调整"
-
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "，含内边距"
 msgstr "，含内边距"
@@ -387,8 +383,8 @@ msgid "5xx 服务器"
 msgstr "5xx 服务器"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.25px 恒定描边。"
-msgstr "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.25px 恒定描边。"
+msgid "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
+msgstr "7 个无冲突语义档位 × 4 套可选风格，默认盾牌，1.1px 恒定描边。"
 
 #: src/app/settings/StorageSection.tsx
 msgid "7 天未活动的会话清空，打开时重建"
@@ -813,10 +809,6 @@ msgstr "上下文占用"
 msgid "上下文用量"
 msgstr "上下文用量"
 
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "上下文视图"
-msgstr "上下文视图"
-
 #: src/app/settings/SessionViewSection.tsx
 msgid "上下文窗口"
 msgstr "上下文窗口"
@@ -878,13 +870,13 @@ msgstr "下划线"
 msgid "下划线页签"
 msgstr "下划线页签"
 
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "下划线页签，放不下的进入末尾菜单，当前页签始终可见"
-msgstr "下划线页签，放不下的进入末尾菜单，当前页签始终可见"
-
 #: src/app/design/android/StylesChapter.tsx
 msgid "下层页面的位移"
 msgstr "下层页面的位移"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "下方高度"
+msgstr "下方高度"
 
 #: src/app/settings/StorageSection.tsx
 msgid "下次启动时释放"
@@ -1508,8 +1500,8 @@ msgid "会话提醒"
 msgstr "会话提醒"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
-msgid "会话旁的上下文：变更、文件、浏览器和插件视图。可以停靠、悬浮或全屏，整块一起变。"
-msgstr "会话旁的上下文：变更、文件、浏览器和插件视图。可以停靠、悬浮或全屏，整块一起变。"
+msgid "会话旁的上下文：变更、文件、终端、浏览器和插件视图。可以停靠在右侧或下方、悬浮或全屏，整块一起变。"
+msgstr "会话旁的上下文：变更、文件、终端、浏览器和插件视图。可以停靠在右侧或下方、悬浮或全屏，整块一起变。"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "会话暂时无法读取，请重试"
@@ -1573,9 +1565,17 @@ msgstr "估算值前缀 ~，字色 fg-4"
 msgid "位置"
 msgstr "位置"
 
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
+msgstr "位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
+
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "位置与尺寸"
 msgstr "位置与尺寸"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "位置按横屏、竖屏各记一份；打开的页签按项目记住。"
+msgstr "位置按横屏、竖屏各记一份；打开的页签按项目记住。"
 
 #: src/app/design/catalog.tsx
 #: src/app/design/overview/SystemChapter.tsx
@@ -1696,6 +1696,10 @@ msgstr "侧边聊天"
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "侧边面板"
 msgstr "侧边面板"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "侧边面板的页签。关闭按钮在选中、悬停、聚焦时出现；中键、Delete 也关闭。"
+msgstr "侧边面板的页签。关闭按钮在选中、悬停、聚焦时出现；中键、Delete 也关闭。"
 
 #: src/app/design/android/PhoneMiniature.tsx
 #: src/app/design/android/TypeChapter.tsx
@@ -1840,13 +1844,17 @@ msgstr "停止进行中的回合"
 msgid "停用快捷键"
 msgstr "停用快捷键"
 
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "停靠"
-msgstr "停靠"
-
 #: src/app/design/mac/WindowChapter.tsx
 msgid "停靠、悬浮、全屏由用户切换"
 msgstr "停靠、悬浮、全屏由用户切换"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "停靠在下方"
+msgstr "停靠在下方"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "停靠在右侧"
+msgstr "停靠在右侧"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "停靠外边距"
@@ -2112,6 +2120,13 @@ msgstr "关闭"
 msgid "关闭 28"
 msgstr "关闭 28"
 
+#. placeholder {0}: String(option.label)
+#. placeholder {0}: labels[option.value] ?? ''
+#: src/app/design/components/NavigationChapter.tsx
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "关闭{0}"
+msgstr "关闭{0}"
+
 #: src/app/design/patterns/ConfirmChapter.tsx
 msgid "关闭未保存的编辑器"
 msgstr "关闭未保存的编辑器"
@@ -2131,10 +2146,6 @@ msgstr "关闭菜单"
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "关闭通知"
 msgstr "关闭通知"
-
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "关闭面板"
-msgstr "关闭面板"
 
 #: src/app/settings/StorageSection.tsx
 msgid "其他"
@@ -2681,8 +2692,8 @@ msgid "半选"
 msgstr "半选"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "单一图形族 Lucide，单一线宽：描边 1.25px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
-msgstr "单一图形族 Lucide，单一线宽：描边 1.25px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
+msgid "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
+msgstr "单一图形族 Lucide，单一线宽：描边 1.1px，经 non-scaling-stroke 在全部尺寸下恒定；颜色继承所在行的文字色。"
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "单位 dp。读自 mobile-styles.ts，与生成到 Kotlin 的是同一份；各风格取值相同的行颜色变淡。主题可以在上下限内覆盖。"
@@ -2981,6 +2992,7 @@ msgid "变体"
 msgstr "变体"
 
 #: src/app/design/components/ActionsChapter.tsx
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "变更"
 msgstr "变更"
@@ -3066,6 +3078,10 @@ msgstr "只读的值"
 #: src/app/settings/PreferencesSections.tsx
 msgid "只退出这个浏览器。"
 msgstr "只退出这个浏览器。"
+
+#: src/app/design/components/NavigationChapter.tsx
+msgid "可关闭"
+msgstr "可关闭"
 
 #: src/app/design/catalog.tsx
 msgid "可复用的部件，各有变体、尺寸与状态。每种组件每端一个实现。"
@@ -4777,7 +4793,6 @@ msgstr "底部圆点"
 #: src/app/design/android/OverlayChapter.tsx
 #: src/app/design/engineering/PluginsChapter.tsx
 #: src/app/design/foundations/MotionChapter.tsx
-#: src/app/design/surfaces/PanelsChapter.tsx
 msgid "底部面板"
 msgstr "底部面板"
 
@@ -5147,20 +5162,12 @@ msgid "悬浮"
 msgstr "悬浮"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
-msgid "悬浮 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
-msgstr "悬浮 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
-
-#: src/app/design/surfaces/PanelsChapter.tsx
 msgid "悬浮下限"
 msgstr "悬浮下限"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "悬浮吸附"
 msgstr "悬浮吸附"
-
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "悬浮是全局偏好，位置跨会话记住；是否打开仍按会话。"
-msgstr "悬浮是全局偏好，位置跨会话记住；是否打开仍按会话。"
 
 #: src/app/design/foundations/ElevationChapter.tsx
 msgid "悬浮面板、全屏预览"
@@ -5249,6 +5256,7 @@ msgstr "手势与触觉"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/PagesChapter.tsx
+#: src/app/design/surfaces/PanelsChapter.tsx
 msgid "手机"
 msgstr "手机"
 
@@ -5276,6 +5284,10 @@ msgstr "打开 · 读取中"
 #: src/app/settings/LinksSection.tsx
 msgid "打开 {0} 的网页"
 msgstr "打开 {0} 的网页"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "打开了什么就有什么页签；关闭按钮在当前页签和悬停时出现，中键或 Delete 也关闭"
+msgstr "打开了什么就有什么页签；关闭按钮在当前页签和悬停时出现，中键或 Delete 也关闭"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "打开了终端"
@@ -6187,9 +6199,10 @@ msgstr "新建对话规则"
 msgid "新建标题规则"
 msgstr "新建标题规则"
 
+#: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/surfaces/PanelsChapter.tsx
-msgid "新建终端"
-msgstr "新建终端"
+msgid "新标签页"
+msgstr "新标签页"
 
 #: src/app/settings/UpdateSection.tsx
 msgid "新版本 {available}"
@@ -7478,6 +7491,10 @@ msgstr "横向滑动只留给侧栏和返回，列表行不做左滑操作"
 msgid "横向滚动"
 msgstr "横向滚动"
 
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "横屏在右侧 · 竖屏或放不下右侧时在下方"
+msgstr "横屏在右侧 · 竖屏或放不下右侧时在下方"
+
 #: src/app/design/foundations/MotionChapter.tsx
 msgid "横轴为时间，纵轴为进度。Mac 使用 snappy 与 smooth 弹簧，iOS 使用弹簧，感知时长与此一致。"
 msgstr "横轴为时间，纵轴为进度。Mac 使用 snappy 与 smooth 弹簧，iOS 使用弹簧，感知时长与此一致。"
@@ -7742,6 +7759,10 @@ msgstr "没有记录"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "没有读取到进程信息"
 msgstr "没有读取到进程信息"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "没有页签时也显示它；只剩它时关闭它就收起面板"
+msgstr "没有页签时也显示它；只剩它时关闭它就收起面板"
 
 #: src/app/settings/DefaultApprovalSetting.tsx
 msgid "沿用 CLI 默认"
@@ -8237,8 +8258,8 @@ msgid "界面"
 msgstr "界面"
 
 #: src/app/design/foundations/IconChapter.tsx
-msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.25px。"
-msgstr "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.25px。"
+msgid "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
+msgstr "界面使用 12、14、16、18 四档。尺寸放大时，描边保持 1.1px。"
 
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
@@ -8632,10 +8653,6 @@ msgstr "空间弹簧 · 刚度"
 #: src/app/design/android/StylesChapter.tsx
 msgid "空间弹簧 · 阻尼"
 msgstr "空间弹簧 · 阻尼"
-
-#: src/app/design/surfaces/PanelsChapter.tsx
-msgid "窄窗口与手机"
-msgstr "窄窗口与手机"
 
 #. placeholder {0}: MAC.settings.window.min[0]
 #. placeholder {1}: MAC.settings.window.min[1]
@@ -10997,6 +11014,10 @@ msgstr "面板内整块英文：branch、commit、1 file / 2 files"
 msgid "面板内的文案整块用英文，与界面语言无关。"
 msgstr "面板内的文案整块用英文，与界面语言无关。"
 
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "面板页签"
+msgstr "面板页签"
+
 #: src/app/settings/ViewsSection.tsx
 msgid "章节导航"
 msgstr "章节导航"
@@ -11167,6 +11188,10 @@ msgstr "项目名称"
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "项目是 Git 仓库"
 msgstr "项目是 Git 仓库"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "项目的每个 shell 一个"
+msgstr "项目的每个 shell 一个"
 
 #. placeholder {0}: ANDROID.back.previewScale
 #: src/app/design/android/PagesChapter.tsx
@@ -11384,6 +11409,10 @@ msgstr "默认（{0}）"
 #: src/app/settings/ProviderModelList.tsx
 msgid "默认（{size}）"
 msgstr "默认（{size}）"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "默认位置"
+msgstr "默认位置"
 
 #: src/app/design/mac/StylesChapter.tsx
 msgid "默认图标包"

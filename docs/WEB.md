@@ -230,7 +230,7 @@ Web 的分享预览和 PDF 预览都在预览上方右侧提供「导出为 PDF�
 | 17 | 工具图片从 0 撑开 | `Timeline.tsx:502-506`、`ImageViewer.tsx:27` | 消除 | P0 |
 | 18 | Mermaid、HTML、SVG 预览每次挂载都先显示源码 | `Markdown.tsx:145,219-224`、`ContentFence.tsx:13-26` | 消除 | P0 |
 | 19 | 过程块页脚间距随"正在处理"切换 | `TurnProcess.tsx:102-103,138,146` | 消除 | P0 |
-| 20 | 终端坞首次打开时高度跳两次（约 56px 再到 280px） | `WorkbenchPanels.tsx:125,139` | 消除 | P0 |
+| 20 | 终端坞首次打开时高度跳两次（约 56px 再到 280px）；2026-12-12 终端并入侧边面板后不再适用 | `WorkbenchPanels.tsx` | 消除 | P0 |
 | 21 | `useMediaQuery` 换 query 后晚一帧 | `lib/use-media-query.ts:9-16` | 消除 | P0 |
 | 22 | Markdown 图片与 `ImageBlock` 从 0 撑开 | `Markdown.tsx:339`、`Timeline.tsx:822` | 消除 | P3 |
 | 23 | 用户附件先占 240×240，再缩成真实比例 | `MessageAttachments.tsx:67-109` | 消除 | P3 |

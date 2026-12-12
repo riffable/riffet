@@ -954,7 +954,7 @@ cd ../macos
 | 全部暂存 / 全部取消 | `GitPanel.tsx:174` | ✅ | — |
 | **检查点**（创建、查看改动、带指纹校验的恢复） | `GitPanel.tsx:213-128` | ✅ `GitCheckpoints.swift`：创建、查看改动；恢复前列出改动与指纹，确认后以 `expectedChanges` 提交，409 时重新拉取再确认 | — |
 | **Worktree 管理**（列表、新建、在此开始会话、删除） | `GitPanel.tsx:251-262` | ✅ `GitWorktrees.swift`：列表（分支、短 hash、`~` 路径、当前）、新建（分支 + 基准）、在此开始会话、移除确认 | — |
-| 终端：多终端切换、新建 Shell、接管 | `TerminalDock.tsx`、`TerminalView.tsx` | ✅ | — |
+| 终端：多终端切换、新建 Shell、接管 | `TerminalPane.tsx`、`TerminalView.tsx` | ✅ | — |
 | **终端历史回看**（向上滚动拉取 `/history`、回到实时） | `TerminalView.tsx:448` | ✅ 「历史输出」读 `/history` 全文，可选择复制，再点回到实时 | — |
 | 中断进程（SIGINT）、关闭终端、释放控制权、手动重连 | `TerminalView.tsx:327-400` | ✅ 中断（确认）、关闭 Shell、释放控制权、重新连接 | — |
 | 浅色主题下改写 TUI 深色背景 | （原 `lib/terminal-palette.ts`） | ✅ 移植为 `TerminalRetint.kt`（含 Web 的全部测试用例）；ANSI 色板按主题与明暗取 Web 同一套 | — |

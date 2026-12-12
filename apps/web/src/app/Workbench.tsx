@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AgentMember, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, WorkItem } from '@contracts';
+import type { AgentMember, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, TerminalInfo, WorkItem } from '@contracts';
 import { focusTask } from '@/lib/tasks';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -51,7 +51,9 @@ import { paintPaneWidth, panelDockMinWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, sideba
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { useSessionViews, setViewVisible } from './session/viewPrefs';
 import { useSidebarViews } from './panels/useSidebarViews';
-import { DockHost, loadingPanel, PanelHost, type CustomPanelChrome } from './WorkbenchPanels';
+import { loadingPanel, PanelHost } from './WorkbenchPanels';
+import type { PanelChrome } from './panels/PanelChrome';
+import { PanelPlacementContext, usePanelPlacement } from './panels/usePanelPlacement';
 import { PageScaffold } from './PageScaffold';
 import { PluginView } from '@/plugins/PluginView';
 import { useViewCatalog } from '@/plugins/registry';
@@ -215,7 +217,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const leavingPeek = peeked.current && !sidebarPeek.peek;
   useEffect(() => { peeked.current = sidebarPeek.peek; }, [sidebarPeek.peek]);
   useMobileViewport();
-  useEffect(() => { ui.layoutChanged(desktop); }, [desktop, ui]);
+  useEffect(() => { ui.layoutChanged(); }, [desktop, ui]);
 
   const regular = useMemo(() => regularProjects(projects), [projects]);
   const recentDirectories = useMemo(() => sortProjectsByRecentUse(regular, sessions, projectVisits), [regular, sessions, projectVisits]);
@@ -283,7 +285,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const [editingMemberTab, setEditingMemberTab] = useState<MemberConfigTab>();
   const openMemberConfig = (memberId: string, tab?: MemberConfigTab) => { setEditingMemberTab(tab); setEditingMemberId(memberId); };
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
-  const [customPanelChrome, setCustomPanelChrome] = useState<CustomPanelChrome>();
+  const [customPanelChrome, setCustomPanelChrome] = useState<PanelChrome>();
   const isModelChatSession = Boolean(
     session?.kind === 'native'
     && session.backendId === 'chat'
@@ -298,21 +300,22 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     onChrome: setCustomPanelChrome,
   } : undefined), [usesModelChatPanel, isModelChatSession, t]);
   const editingMember = useMemo(() => editingMemberId ? teamMembers.find((item) => item.id === editingMemberId) : undefined, [teamMembers, editingMemberId]);
-  // Each conversation keeps its own side panel; swapped before paint so the one entered never shows the last one's.
+  // On a phone the panel covers the conversation, so another conversation puts it away.
   const panelSession = useRef(selectedSessionId);
   useLayoutEffect(() => {
     if (panelSession.current === selectedSessionId) return;
-    ui.switchSession(panelSession.current, selectedSessionId);
+    ui.switchSession();
     panelSession.current = selectedSessionId;
   }, [selectedSessionId, ui]);
-  // The shell dock follows the project, not the conversation; swapped before paint like the panel.
-  const dockProject = useRef(selectedProjectId);
+  // The panel holds the project's changes, files and shells, so it follows the project, not the
+  // conversation; swapped before paint so the project entered never shows the last one's.
+  // Starts empty so the first project, too, brings back its saved tabs.
+  const panelProject = useRef('');
   useLayoutEffect(() => {
-    if (dockProject.current === selectedProjectId) return;
-    ui.switchProject(dockProject.current, selectedProjectId);
-    dockProject.current = selectedProjectId;
+    if (panelProject.current === selectedProjectId) return;
+    ui.switchProject(panelProject.current, selectedProjectId);
+    panelProject.current = selectedProjectId;
   }, [selectedProjectId, ui]);
-  useEffect(() => { if (loaded) ui.keepSessionPanels(new Set(sessions.map((item) => item.id))); }, [loaded, sessions, ui]);
   const homeServerOptions = useHomeServerOptions();
   /** Only set when the reader picked a linked server that has no registered projects yet. */
   const [pickedServerId, setPickedServerId] = useState('');
@@ -433,6 +436,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   const upsertSession = lists.upsertSession;
   const upsertTerminal = lists.upsertTerminal;
+  /** Docking beside the conversation needs a wide window and a single pane; otherwise the panel docks under it. */
+  const canDockRight = wide && !workspaceMultiPane;
+  const { placement: panelPlacement, orientation: panelOrientation } = usePanelPlacement(canDockRight);
 
   const openPage = useCallback((page: NavPage, drill = false) => {
     if (page === 'extensions' && nav.get().extensionsOpen && !nav.get().settingsOpen || page === 'plugins' && nav.get().pluginsOpen && !nav.get().settingsOpen) { ui.setMobileSidebar(false); return; }
@@ -617,10 +623,17 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     void selectProject(target, 'push').then((moved) => {
       if (!moved) return;
       focusTask(task.id);
-      if (view) { ui.set({ panelTab: view.id }); ui.setPanelOpen(true); }
+      if (view) ui.openPanelTab(view.id);
     });
   }, [projects, viewCatalog, selectProject, ui]);
-  const { createShell, openShell, closeTerminal } = useTerminalActions();
+  const { createShell, openShell, toggleTerminal, closeTerminal } = useTerminalActions();
+  /** The 助理's directory and quick chats have no shells. */
+  const shellsAllowed = Boolean(project) && !quickChat && !isAssistantProject(project);
+  const panelShells = useMemo(() => (shellsAllowed ? {
+    onCreate: createShell,
+    onChanged: upsertTerminal,
+    onClose: (terminal: TerminalInfo, options?: { onClosing?: () => void }) => void closeTerminal(terminal, options),
+  } : undefined), [shellsAllowed, createShell, upsertTerminal, closeTerminal]);
 
   // Stable, so the memoized sidebar rows and pages are not re-rendered by the shell's own renders.
   const onSessionAction = useCallback((target: Session, action: SessionAction) => handlers.sessionAction(target, action), [handlers]);
@@ -687,6 +700,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     handlers.openMark = (id, history) => void openMark(id, history);
     handlers.openAssistant = openAssistant;
     handlers.openMemberConfig = openMemberConfig;
+    // Where the project has no shells (the 个人助理, quick chat) ⌃` has nothing to show.
+    handlers.toggleTerminal = shellsAllowed ? toggleTerminal : () => {};
     handlers.quoteInProject = (projectId, reference) => {
       const target = projects.find((item) => item.id === projectId);
       if (!target) return false;
@@ -704,8 +719,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       if (!project || quickChat || serverOfObject(project.id) || !sidebarViews.some((view) => view.id === id && !view.unavailable)) return false;
       void nav.navigate(() => {
         nav.set({ ...NO_PAGE, extensionsOpen: false });
-        ui.set({ panelTab: id });
-        ui.setPanelOpen(true);
+        ui.openPanelTab(id);
         ui.setMobileSidebar(false);
       });
       return true;
@@ -955,7 +969,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         void nav.navigate(() => {
           nav.set({ pluginsOpen: false });
           if (view.locations.includes('session-view') && session) { setViewVisible(view.id, true); nav.set({ sessionView: { sessionId: session.id, view: view.id } }); }
-          else { ui.set({ panelTab: view.id }); ui.setPanelOpen(true); }
+          else ui.openPanelTab(view.id);
         }, { history: 'push' });
       }} />;
   } else if (extensionsOpen) {
@@ -1258,6 +1272,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     // hidden overflow still scrolls, so a `scrollIntoView` inside them would shove the whole window.
     <SessionViewContext.Provider value={settings.sessionView ?? DEFAULT_SESSION_VIEW}>
     <ConversationHostContext.Provider value={conversationHost}>
+    <PanelPlacementContext.Provider value={panelPlacement}>
     <div className={cn('workbench-viewport relative flex h-dvh overflow-clip text-fg', desktop ? 'bg-canvas' : 'bg-bg')}>
       <AppearanceBackdrop placement="underlay" />
       {desktop && (
@@ -1298,7 +1313,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
                 // have to turn the panel into an overlay.
                 max={() => {
                   const { panelOpen, panelWidth } = ui.get();
-                  const docked = wide && panelOpen && !pageOpen && (!quickChat || usesModelChatPanel);
+                  const docked = panelPlacement === 'right' && panelOpen && !pageOpen && (!quickChat || usesModelChatPanel);
                   return Math.min(sidebarMaxWidth(), docked ? window.innerWidth - panelDockMinWidth(0, panelWidth) : Infinity);
                 }}
                 label={t`调整侧栏宽度`}
@@ -1332,7 +1347,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         // Stats, tasks, marks and extensions carry their own expand button under the strip.
         <TabBar variant="strip" activeId={anyPageOpen || assistantPage ? '' : session?.id ?? ''} sidebarCollapsed={sidebarCollapsed && !pageOpen} onExpandSidebar={expandSidebar} onNewSession={newSession} actionsRef={setTabActions} />
       )}
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div className={cn('flex min-h-0 min-w-0 flex-1', desktop && panelPlacement === 'bottom' && 'flex-col')}>
       <main
         // Settings as a page fills the panel with the grouped floor, which several palettes share with
         // the canvas; a hairline keeps the panel's edge readable there. The ring sits outside the
@@ -1364,7 +1379,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         <ErrorBoundary resetKey={`${project?.id ?? ''}:${session?.id ?? ''}`}>
           <Suspense fallback={loadingPanel}>{mainContent}</Suspense>
         </ErrorBoundary>
-        <DockHost mode="desktop" show={desktop && Boolean(project) && !pageOpen && !quickChat && !isAssistantProject(project)} onCreate={createShell} onChanged={upsertTerminal} onClose={(terminal) => void closeTerminal(terminal)} onError={pushError} />
       </main>
 
       <SplitDirectionContext.Provider value={useWorkspaceCanvas ? splitDirection : undefined}>
@@ -1372,10 +1386,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
           project={project}
           sessionId={session?.id}
           desktop={desktop}
-          wide={wide}
+          placement={panelPlacement}
+          orientation={panelOrientation}
+          canDockRight={canDockRight}
+          shells={panelShells}
           pageOpen={pageOpen || (quickChat && !usesModelChatPanel)}
           belowTabStrip={stripTabs}
-          splitActive={workspaceMultiPane}
           customPanel={modelChatPanelConfig}
           onReference={addReference}
           onOpenWorktree={(path) => void openWorktreeProject(path)}
@@ -1390,7 +1406,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       </div>
       </TabChromeContext.Provider>
       </SidebarPeekTrigger.Provider>
-      <DockHost mode="mobile" show={!desktop && Boolean(project) && !pageOpen && !quickChat && !isAssistantProject(project)} onCreate={createShell} onChanged={upsertTerminal} onClose={(terminal) => void closeTerminal(terminal)} onError={pushError} />
 
       <WorkbenchOverlays
         addProject={addProject}
@@ -1452,6 +1467,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       />
       <AppearanceBackdrop placement="overlay" />
     </div>
+    </PanelPlacementContext.Provider>
     </ConversationHostContext.Provider>
     </SessionViewContext.Provider>
   );

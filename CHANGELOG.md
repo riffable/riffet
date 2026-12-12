@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The web side panel can dock on the right or at the bottom, or float; a portrait or narrow window puts it at the bottom by default, and landscape and portrait each remember their own choice. Its tabs are the things you opened there, shell terminals included (the terminal no longer sits under the conversation and no longer splits), kept per project and restored after a reload. A new tab page lists the views, a terminal, file search, recent files and running shells that have no tab. Closing the last tab closes the panel, and a closed terminal tab goes at once. A floating panel can be dragged anywhere in the window, over the sidebar and partly off screen. The More menu no longer has Stop task; the composer's stop button stays. Icons are drawn with a slightly thinner line.
 - Claude Code uses the context window declared by your provider or gateway. Assistant and team conversations in Claude Code and Codex now follow the CLI’s automatic compaction settings instead of a fixed 200,000-token threshold.
 - On narrow screens, the session info shortcut and the /status command now open the same sheet as tapping the session title.
 - Background tasks keep their project locks when a restart temporarily prevents process verification. On Linux, tasks can keep that lock until all descendants exit. The process monitor checks the selected instance before stopping it. Interactive remote shells use the bundled terminal host without Python.

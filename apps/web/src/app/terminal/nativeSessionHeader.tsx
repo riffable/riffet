@@ -1,6 +1,6 @@
 import { useContext, useMemo, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowRightLeft, IconBookmarkPlus, IconFileText, IconInfo, IconMessagesSquare, IconPlay, IconPuzzle, IconRotateCw, IconSleep, IconSquare, IconSquareArrowOutUpRight, IconSquareTerminal } from '@/components/icons';
+import { IconArrowRightLeft, IconBookmarkPlus, IconFileText, IconInfo, IconMessagesSquare, IconPlay, IconPuzzle, IconRotateCw, IconSleep, IconSquareArrowOutUpRight, IconSquareTerminal } from '@/components/icons';
 import type { AssistantRunSummary, NativeActivity, NativeBackendCapabilities, NativeRuntimeAction, NativeStatus, Session } from '@contracts';
 import { DISCARD_PENDING_CONFIG_ACTION } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -71,7 +71,6 @@ interface NativeHeaderInput {
   restartBackend: () => Promise<void>;
   runtimeActionPending: boolean;
   runRuntimeAction: (action: NativeRuntimeAction) => Promise<void>;
-  stop: () => void;
   switchView: () => void;
   setDialog: (dialog: NativeSessionDialog) => void;
   view: SessionView;
@@ -115,7 +114,7 @@ interface NativeHeaderInput {
  * the 会话信息 panel and the ⋯ menu. Kept in one memo so a streamed frame, which the header does not
  * read, does not re-render it.
  */
-export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, stop, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff }: NativeHeaderInput) {
+export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff }: NativeHeaderInput) {
   const { t } = useLingui();
   const tabChrome = useContext(TabChromeContext);
   const blockage = native.control?.blockage;
@@ -237,7 +236,6 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
     status: statusSlot(),
     returnAction: subagentOpen || composerFullscreen ? undefined : returnAction,
     menu: [
-      ...(!archived && working && backendCapabilities?.supportsInterrupt ? [{ id: 'stop-task', icon: <IconSquare />, label: native.interrupting ? t`正在停止` : t`停止任务`, disabled: serverOffline || native.interrupting || !native.connected, onSelect: stop }] : []),
       ...(native.status.profilePending && !session.configPending && !archived ? [{
         id: 'apply-profile', icon: <IconRotateCw />, label: t`重启并应用`,
         hint: t`新配置重启后生效`, disabled: serverOffline || restartingBackend,
@@ -270,6 +268,6 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, backendCapabilities?.supportsInterrupt, native.interrupting, native.connected, stop, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, onOpenCall, discussionAllowed, native.status.profilePending, session.configPending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, onOpenCall, discussionAllowed, native.status.profilePending, session.configPending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
   return header;
 }

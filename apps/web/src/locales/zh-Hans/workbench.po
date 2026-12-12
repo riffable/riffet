@@ -86,6 +86,10 @@ msgstr "{inboxCount} 条收件箱待处理"
 msgid "{label}（运行中）"
 msgstr "{label}（运行中）"
 
+#: src/app/WorkbenchPanels.tsx
+msgid "{panelHeight} 像素"
+msgstr "{panelHeight} 像素"
+
 #: src/app/team/ExportMemberDialog.tsx
 msgid "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
 msgstr "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
@@ -151,7 +155,6 @@ msgid "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 msgstr "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 
 #: src/app/ProjectHome.tsx
-#: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr "Shell 终端"
 
@@ -926,11 +929,6 @@ msgstr "取消置顶"
 #: src/plugins/hostViews.ts
 msgid "变更"
 msgstr "变更"
-
-#: src/app/Header.tsx
-#: src/app/WorkbenchPanels.tsx
-msgid "变更与文件"
-msgstr "变更与文件"
 
 #: src/app/Sidebar.tsx
 msgid "只看未读"
@@ -3389,6 +3387,10 @@ msgstr "调整分屏高度"
 msgid "调整面板宽度"
 msgstr "调整面板宽度"
 
+#: src/app/WorkbenchPanels.tsx
+msgid "调整面板高度"
+msgstr "调整面板高度"
+
 #: src/app/SessionInfo.tsx
 msgctxt "session-origin"
 msgid "调用"
@@ -3733,6 +3735,10 @@ msgstr "需要你时通知你"
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
 msgstr "需要你确认"
+
+#: src/app/WorkbenchPanels.tsx
+msgid "面板"
+msgstr "面板"
 
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"

@@ -637,10 +637,6 @@ msgstr "Stop and send"
 msgid "停止此路输出"
 msgstr "Stop this stream"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "停靠到侧边"
-msgstr "Dock to side"
-
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr "Stop the current task before handing it off"
@@ -657,10 +653,6 @@ msgstr "First check the current state and what's unfinished, then continue the w
 msgid "全局"
 msgstr "Global"
 
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "全屏"
-msgstr "Fullscreen"
-
 #: src/app/session/Composer.tsx
 msgid "全屏编辑"
 msgstr "Edit in fullscreen"
@@ -673,7 +665,6 @@ msgstr "Couldn't load the full text"
 msgid "全部结束"
 msgstr "All finished"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
 #: src/app/session/SubagentSession.tsx
@@ -687,10 +678,6 @@ msgstr "Close side chat"
 #: src/app/session/transcriptFind.tsx
 msgid "关闭查找"
 msgstr "Close find"
-
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "关闭面板"
-msgstr "Close panel"
 
 #: src/app/session/ComposerPickers.tsx
 msgid "其他"
@@ -1616,10 +1603,6 @@ msgstr "Include turn {0} in context"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "恢复纳入上下文"
 msgstr "Include in context"
-
-#: src/app/model-chat/ModelChatInspector.tsx
-msgid "悬浮"
-msgstr "Float"
 
 #: src/app/session/useSessionReturn.ts
 msgid "成员"
@@ -3061,7 +3044,6 @@ msgstr "Disconnected. Wait for sync before submitting"
 msgid "追加"
 msgstr "Add"
 
-#: src/app/model-chat/ModelChatInspector.tsx
 #: src/app/session/ComposerFullscreen.tsx
 msgid "退出全屏"
 msgstr "Exit fullscreen"

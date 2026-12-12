@@ -155,7 +155,7 @@
 
 图标统一从 `apps/web/src/components/icons.tsx` 导入（`Icon*` 命名，默认线宽 1.75，尺寸仍由调用处的 Tailwind 类决定），源码中不再直接引用 `lucide-react`，将来整体换图标只需改这一个文件。
 
-结构性动画（侧栏收起、右侧上下文面板、终端坞升降）统一由 `apps/web/src/components/ui/collapse.tsx` 和宽度过渡实现：折叠区始终用 `grid-template-rows` / 宽度过渡而非 `display` 切换，隐藏时保留 DOM 但加 `inert` 阻止焦点进入，终端坞在动画结束后才卸载以避免空跑 WebSocket。全局 `prefers-reduced-motion` 会去掉位移与缩放（`transform` / `translate` / `scale` 不再参与过渡），只给纯 `opacity` 与颜色保留 100ms linear 的过渡，并把 `shimmer` 换成静态文本。
+结构性动画（侧栏收起、侧边面板在右侧或下方滑入）统一由 `apps/web/src/components/ui/collapse.tsx` 和位移过渡实现：折叠区始终用 `grid-template-rows` / 宽度过渡而非 `display` 切换，隐藏时保留 DOM 但加 `inert` 阻止焦点进入，侧边面板（含 shell 终端页签）在动画结束后才卸载以避免空跑 WebSocket。全局 `prefers-reduced-motion` 会去掉位移与缩放（`transform` / `translate` / `scale` 不再参与过渡），只给纯 `opacity` 与颜色保留 100ms linear 的过渡，并把 `shimmer` 换成静态文本。
 
 界面分隔线优先使用 `apps/web/src/styles/index.css` 中的 `edge-t` / `edge-b` / `edge-l` / `edge-r` 工具类：它们用 `inset` 阴影画一条 `--line-soft` 细线，不占布局盒子，比真实 `border` 更轻。仅在需要裁切轮廓的盒子（卡片、输入框、弹层）上保留 `border`。
 

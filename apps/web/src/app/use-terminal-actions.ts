@@ -6,20 +6,19 @@ import { isShellTerminal } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
+import { terminalOfTab, terminalTab } from './panels/panelTabs';
 import { useStores } from './state/stores';
 
 export interface CreateShellOptions {
   profileId?: string;
   cwd?: string;
-  /** When true, return the newly created terminal without replacing the active tab selection. */
-  keepSelection?: boolean;
   /** The project to start in; the workbench's own when absent. */
   projectId?: string;
-  /** Started from a page's terminal view: leave the dock's selection and visibility alone. */
+  /** Started from a page's terminal view: leave the panel's tabs and visibility alone. */
   embedded?: boolean;
 }
 
-/** Opening and closing the dock's shell terminals. */
+/** Opening and closing the project's shells, which show as tabs of the side panel. */
 export function useTerminalActions() {
   const { t } = useLingui();
   const { lists, nav, ui } = useStores();
@@ -30,7 +29,8 @@ export function useTerminalActions() {
     if (!current) return undefined;
     try {
       const shells = lists.get().terminals.filter((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === current.id);
-      const selected = shells.find((terminal) => terminal.id === ui.get().selectedTerminalId);
+      // A new shell starts where the one on screen is.
+      const selected = shells.find((terminal) => terminal.id === terminalOfTab(ui.get().panelTab));
       const inheritedCwd = options?.profileId ? options.cwd : (options?.cwd ?? (options?.embedded ? undefined : selected?.cwd));
       const terminal = await api.createTerminal({
         projectId: current.id,
@@ -39,10 +39,7 @@ export function useTerminalActions() {
         ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
       });
       upsertTerminal(terminal);
-      if (!options?.embedded) {
-        if (!options?.keepSelection) ui.set({ selectedTerminalId: terminal.id });
-        ui.setDockOpen(true);
-      }
+      if (!options?.embedded) ui.openPanelTab(terminalTab(terminal.id));
       return terminal;
     } catch (error) {
       toast.error(errorMessage(error, t`无法启动终端`));
@@ -50,34 +47,65 @@ export function useTerminalActions() {
     }
   }, [lists, nav, ui, upsertTerminal, t]);
 
-  /** The new-session card: show the dock's shells if it is hidden, otherwise start another one. */
-  const openShell = useCallback(async () => {
+  /** The project's live shells, as panel tab keys. */
+  const liveShellTabs = useCallback(() => {
     const projectId = nav.get().projectId;
-    const existing = lists.get().terminals.some((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === projectId && terminal.state !== 'exited');
-    if (existing && !ui.get().dockOpen) { ui.setDockOpen(true); return; }
+    return lists.get().terminals
+      .filter((terminal) => !terminal.sessionId && isShellTerminal(terminal) && terminal.projectId === projectId && terminal.state !== 'exited')
+      .map((terminal) => terminalTab(terminal.id));
+  }, [lists, nav]);
+
+  /** The shell used last, or another of the project's; none when it has no shell. */
+  const lastShellTab = useCallback(() => {
+    const live = liveShellTabs();
+    const { panelTab, lastTerminalTab } = ui.get();
+    return [panelTab, lastTerminalTab].find((key) => live.includes(key)) ?? live[0];
+  }, [liveShellTabs, ui]);
+
+  /** The new-session card: show a shell if the panel is not showing one, otherwise start another one. */
+  const openShell = useCallback(async () => {
+    const { panelOpen, panelTab } = ui.get();
+    const shown = panelOpen && terminalOfTab(panelTab) !== undefined;
+    const existing = lastShellTab();
+    if (existing && !shown) { ui.openPanelTab(existing); return; }
     await createShell();
-  }, [createShell, lists, nav, ui]);
+  }, [createShell, lastShellTab, ui]);
+
+  /** ⌃`: the shell used last, a new one when the project has none; from a shell, puts the panel away. */
+  const toggleTerminal = useCallback(() => {
+    const { panelOpen, panelTab } = ui.get();
+    if (panelOpen && terminalOfTab(panelTab) !== undefined) { ui.setPanelOpen(false); return; }
+    const existing = lastShellTab();
+    if (existing) ui.openPanelTab(existing);
+    else void createShell();
+  }, [createShell, lastShellTab, ui]);
 
   /**
    * A shell waiting at its prompt closes at once, like an IDE's. A running command, or a shell that
-   * never reported its prompt (no shell integration), asks first. The server's copy is read because a
-   * tab not on screen gets no live updates.
+   * never reported its prompt (no shell integration), asks first. The shown shell's own state is
+   * live; for any other the server's copy is read, since a tab not on screen gets no live updates.
+   * The shell leaves the list (and its tab the panel) before the server has stopped it; if stopping
+   * fails it comes back, shown.
    */
-  const closeTerminal = useCallback(async (terminal: TerminalInfo, options?: { embedded?: boolean }) => {
-    const current = await api.getTerminal(terminal.id).catch(() => terminal);
+  const closeTerminal = useCallback(async (terminal: TerminalInfo, options?: { embedded?: boolean; onClosing?: () => void }) => {
+    const { panelOpen, panelTab } = ui.get();
+    const live = panelOpen && panelTab === terminalTab(terminal.id) && terminal.commandRunning === false;
+    const current = live ? terminal : await api.getTerminal(terminal.id).catch(() => terminal);
     if (current.commandRunning !== false) {
       const ok = await confirmDialog({ title: t`关闭终端？`, description: t`正在运行的命令会被结束。`, confirmLabel: t`关闭`, destructive: true });
       if (!ok) return;
     }
+    if (!lists.beginTerminalClose(terminal.id)) return;
+    options?.onClosing?.();
     try {
       await api.deleteTerminal(terminal.id);
-      // Closing the last shell hides the dock here, before the list empties, so the dock never reads
-      // it as a stale tab to replace with a fresh shell.
-      const others = lists.get().terminals.some((item) => item.id !== terminal.id && !item.sessionId && isShellTerminal(item) && item.projectId === terminal.projectId && item.state !== 'exited');
-      if (!others && !options?.embedded) ui.setDockOpen(false);
-      lists.removeTerminal(terminal.id);
-    } catch (error) { toast.error(errorMessage(error, t`无法关闭终端`)); }
-  }, [lists, t, ui]);
+      lists.settleTerminalClose(terminal.id);
+    } catch (error) {
+      lists.settleTerminalClose(terminal.id, current);
+      if (!options?.embedded) ui.openPanelTab(terminalTab(terminal.id));
+      toast.error(errorMessage(error, t`无法关闭终端`));
+    }
+  }, [lists, ui, t]);
 
-  return { createShell, openShell, closeTerminal };
+  return { createShell, openShell, toggleTerminal, closeTerminal };
 }

@@ -1,12 +1,14 @@
-import type { ExtensionKind, NativeBackendId, Run } from '@contracts';
+import { PANEL_TABS_BUDGET, type ExtensionKind, type NativeBackendId, type Run } from '@contracts';
 import { sameContextReference, type PromptContextReference } from '@/lib/api';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
 import { readStored, writeStored } from '@/lib/utils';
 import type { PreviewTarget } from '../panels/sidebarViews';
+import { START_TAB, terminalOfTab, type PanelPlacement, type PanelPlacements } from '../panels/panelTabs';
 import { createStore, resolve } from '@/lib/store';
 import { STORAGE_KEYS } from './navStore';
 
-export const DOCK_MIN = 160, DOCK_MAX = 560, DOCK_DEFAULT = 280;
+/** The panel docked under the conversation: its height, dragged at its top edge. */
+export const PANEL_HEIGHT_MIN = 160, PANEL_HEIGHT_MAX = 560, PANEL_HEIGHT_DEFAULT = 320;
 /** The defaults are the widths the layout's breakpoints were drawn for. */
 export const SIDEBAR_MIN = 208, SIDEBAR_MAX = 400, SIDEBAR_DEFAULT = 280;
 export const PANEL_MIN = 320, PANEL_MAX = 720, PANEL_DEFAULT = 380;
@@ -14,13 +16,13 @@ export const PANEL_MIN = 320, PANEL_MAX = 720, PANEL_DEFAULT = 380;
 export const SUBAGENT_MIN = 400, SUBAGENT_MAX = 760, SUBAGENT_DEFAULT = 480;
 /** Whatever width was stored, the sidebar never takes more of the window than this. */
 const SIDEBAR_SHARE = 0.4;
-/** On tall portrait displays, let the bottom shell dock grow up to 60% of the viewport height. */
-const DOCK_HEIGHT_SHARE = 0.6;
+/** On tall portrait displays, let the panel docked under the conversation grow up to 60% of the viewport height. */
+const PANEL_HEIGHT_SHARE = 0.6;
 
-/** The tallest the bottom terminal dock can be dragged in the current window. */
-export function dockMaxHeight() {
-  if (typeof window === 'undefined') return DOCK_MAX;
-  return Math.max(DOCK_MAX, Math.round(window.innerHeight * DOCK_HEIGHT_SHARE));
+/** The tallest the panel docked under the conversation can be dragged in the current window. */
+export function panelMaxHeight() {
+  if (typeof window === 'undefined') return PANEL_HEIGHT_MAX;
+  return Math.max(PANEL_HEIGHT_MAX, Math.round(window.innerHeight * PANEL_HEIGHT_SHARE));
 }
 
 /**
@@ -41,9 +43,10 @@ export function sidebarMaxWidth() {
  * Pane widths reach the layout as CSS variables on the root, so a drag restyles the panes each
  * frame without rendering the workbench; the store only learns the width once the drag settles.
  */
-export function paintPaneWidth(pane: 'sidebar' | 'panel' | 'subagent', width: number) {
+export function paintPaneWidth(pane: 'sidebar' | 'panel' | 'panelHeight' | 'subagent', width: number) {
   const style = document.documentElement.style;
   if (pane === 'sidebar') style.setProperty('--sidebar-w', `min(${width}px, ${SIDEBAR_SHARE * 100}vw)`);
+  else if (pane === 'panelHeight') style.setProperty('--panel-h', `${width}px`);
   else style.setProperty(pane === 'panel' ? '--panel-w' : '--subagent-w', `${width}px`);
 }
 
@@ -53,27 +56,67 @@ export interface PanelFrame {
   y: number;
   w: number;
   h: number;
-  /** An attached edge keeps its inset when the container resizes; unattached frames are only clamped. */
-  ax?: 'left' | 'right';
-  ay?: 'top' | 'bottom';
+  /**
+   * An attached edge keeps its inset when the container resizes; unattached frames are only clamped.
+   * `window-left` / `window-top`: the window's own edge, beyond the container (over the sidebar, the tab strip).
+   */
+  ax?: 'left' | 'right' | 'window-left';
+  ay?: 'top' | 'bottom' | 'window-top';
 }
 
-const PANEL_FLOAT_KEY = 'riffet.panelFloat';
+const PANEL_LAYOUT_KEY = 'riffet.panelLayout.v1';
+const PLACEMENTS: readonly PanelPlacement[] = ['right', 'bottom', 'float'];
+const placementOf = (value: unknown) => (PLACEMENTS.includes(value as PanelPlacement) ? value as PanelPlacement : undefined);
 
-function storedFloat(): { panelFloating: boolean; panelFrame?: PanelFrame } {
+const PANEL_TABS_KEY = 'riffet.panelTabs.v1';
+type SavedTabs = Record<string, { tabs: string[]; tab: string }>;
+
+function storedTabs(): SavedTabs {
   try {
-    const value = JSON.parse(readStored(PANEL_FLOAT_KEY) || '{}') as { floating?: unknown; frame?: Partial<PanelFrame> };
+    const value = JSON.parse(readStored(PANEL_TABS_KEY) || '{}') as Record<string, { tabs?: unknown; tab?: unknown }>;
+    const out: SavedTabs = {};
+    for (const [project, entry] of Object.entries(value ?? {})) {
+      const tabs = Array.isArray(entry?.tabs) ? entry.tabs.filter((key): key is string => typeof key === 'string').slice(-PANEL_TABS_BUDGET.tabsPerProject) : [];
+      if (tabs.length) out[project] = { tabs, tab: typeof entry.tab === 'string' && tabs.includes(entry.tab) ? entry.tab : tabs[0]! };
+    }
+    return out;
+  } catch { return {}; }
+}
+
+/**
+ * The keys the panel used before its placement could change (12-12): a floating choice and frame, and
+ * the old terminal dock's height. Read once into the new layout, then removed.
+ */
+const RETIRED_FLOAT_KEY = 'riffet.panelFloat', RETIRED_DOCK_KEY = 'riffet.dockHeight';
+function retiredLayout(): string {
+  const old = readStored(RETIRED_FLOAT_KEY);
+  writeStored(RETIRED_FLOAT_KEY, undefined);
+  writeStored(RETIRED_DOCK_KEY, undefined);
+  if (!old) return '';
+  try {
+    const value = JSON.parse(old) as { floating?: unknown; frame?: unknown };
+    const layout = JSON.stringify({ placement: value.floating === true ? { landscape: 'float', portrait: 'float' } : {}, frame: value.frame });
+    writeStored(PANEL_LAYOUT_KEY, layout);
+    return layout;
+  } catch { return ''; }
+}
+
+function storedLayout(): { panelPlacement: PanelPlacements; panelFrame?: PanelFrame } {
+  try {
+    const value = JSON.parse(readStored(PANEL_LAYOUT_KEY) || retiredLayout() || '{}') as { placement?: { landscape?: unknown; portrait?: unknown }; frame?: Partial<PanelFrame> };
     const frame = value.frame;
     const valid = frame && [frame.x, frame.y, frame.w, frame.h].every((n) => typeof n === 'number' && Number.isFinite(n));
+    const landscape = placementOf(value.placement?.landscape);
+    const portrait = placementOf(value.placement?.portrait);
     return {
-      panelFloating: value.floating === true,
+      panelPlacement: { ...(landscape ? { landscape } : {}), ...(portrait ? { portrait } : {}) },
       ...(valid ? { panelFrame: {
         x: frame.x!, y: frame.y!, w: frame.w!, h: frame.h!,
-        ...(frame.ax === 'left' || frame.ax === 'right' ? { ax: frame.ax } : {}),
-        ...(frame.ay === 'top' || frame.ay === 'bottom' ? { ay: frame.ay } : {}),
+        ...(frame.ax === 'left' || frame.ax === 'right' || frame.ax === 'window-left' ? { ax: frame.ax } : {}),
+        ...(frame.ay === 'top' || frame.ay === 'bottom' || frame.ay === 'window-top' ? { ay: frame.ay } : {}),
       } } : {}),
     };
-  } catch { return { panelFloating: false }; }
+  } catch { return { panelPlacement: {} }; }
 }
 
 function storedWidth(key: string, min: number, max: number, fallback: number) {
@@ -102,21 +145,28 @@ export interface UiState {
   panelOpen: boolean;
   /** The context panel spans everything right of the sidebar, over the conversation. */
   panelFullscreen: boolean;
-  /** The context panel floats over the conversation instead of docking beside it; a layout preference, not per conversation. */
-  panelFloating: boolean;
+  /** Where the reader put the panel, per window orientation; unset takes the orientation's default (`resolvePlacement`). */
+  panelPlacement: PanelPlacements;
   /** The floating panel's frame; unset until it has been moved, then it opens attached top-right. */
   panelFrame?: PanelFrame;
   previewTarget?: PreviewTarget;
   /** What the extensions page shows when it next opens from elsewhere, such as the 助理's home; `at` tells two requests apart. */
   extensionsFocus?: { projectId: string; backendId: NativeBackendId; kind: ExtensionKind; at: number };
-  /** The side panel's view, by id; one that is not offered for the project shows the first that is. */
+  /**
+   * The panel's open tabs, in order (`panelTabs.ts`): views by id, shells, the start page. A view not
+   * offered now keeps its place and shows again when it is; a shell that has gone is dropped.
+   */
+  panelTabs: string[];
+  /** The tab shown, one of `panelTabs`. */
   panelTab: string;
-  dockOpen: boolean;
+  /** The shell tab shown last, for ⌃` to go back to. */
+  lastTerminalTab: string;
   /** The 会话信息 popover in the header; keyed by sessionId so split panes never open two popovers at once. */
   sessionInfoSessionId: string;
   /** Compatibility mirror of `Boolean(sessionInfoSessionId)`. */
   sessionInfoOpen: boolean;
-  dockHeight: number;
+  /** The height of the panel when docked under the conversation. */
+  panelHeight: number;
   sidebarWidth: number;
   panelWidth: number;
   subagentWidth: number;
@@ -125,7 +175,6 @@ export interface UiState {
    * Only the reader's own toggle writes it; a session too narrow for the column shows the page without changing it.
    */
   subagentSplit: boolean;
-  selectedTerminalId: string;
   /** A provider to open or pre-select for creation when 设置 › 模型提供商 mounts. */
   pendingProviderTarget?: ProviderSettingsTarget;
   /** A rule draft to pre-fill when 设置 › 行为 › 对话规则 mounts. */
@@ -161,17 +210,17 @@ export function createUiStore() {
     mobileSidebar: false,
     panelOpen: false,
     panelFullscreen: false,
-    ...storedFloat(),
-    panelTab: 'changes',
-    dockOpen: false,
+    ...storedLayout(),
+    panelTabs: [],
+    panelTab: '',
+    lastTerminalTab: '',
     sessionInfoSessionId: '',
     sessionInfoOpen: false,
-    dockHeight: Math.min(dockMaxHeight(), Math.max(DOCK_MIN, Number(readStored(STORAGE_KEYS.dock)) || DOCK_DEFAULT)),
+    panelHeight: Math.min(panelMaxHeight(), Math.max(PANEL_HEIGHT_MIN, Number(readStored(STORAGE_KEYS.panelHeight)) || PANEL_HEIGHT_DEFAULT)),
     sidebarWidth: storedWidth(STORAGE_KEYS.sidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX, SIDEBAR_DEFAULT),
     panelWidth: storedWidth(STORAGE_KEYS.panelWidth, PANEL_MIN, PANEL_MAX, PANEL_DEFAULT),
     subagentWidth: storedWidth(STORAGE_KEYS.subagentWidth, SUBAGENT_MIN, SUBAGENT_MAX, SUBAGENT_DEFAULT),
     subagentSplit: readStored(STORAGE_KEYS.subagentPage) !== '1',
-    selectedTerminalId: '',
     paletteOpen: false,
     searchOpen: false,
     addProjectOpen: false,
@@ -185,18 +234,29 @@ export function createUiStore() {
   let providerTargetToken = 0;
   let ruleTargetToken = 0;
   let searchToken = 0;
-  let floatSaved = '';
+  let layoutSaved = '';
   /**
-   * The side panel belongs to a conversation: the view of each one that left it open, keyed by
-   * session id ('' is the new-conversation page). Closing the panel or deleting the conversation
-   * drops its entry, so this never outgrows the session list.
+   * What the panel holds (changes, files, shells) belongs to a project, so the panel does too: it
+   * stays across that project's conversations and comes back, on the same tab, when the reader
+   * returns. A project whose panel was closed with nothing open has no entry.
    */
-  const panelBySession = new Map<string, string>();
-  /**
-   * Shells belong to a project, so the dock does too: it stays across that project's conversations
-   * and comes back, on the same tab, when the reader returns. Closing the dock drops the entry.
-   */
-  const dockByProject = new Map<string, string>();
+  const panelByProject = new Map<string, { open: boolean; tabs: string[]; tab: string }>();
+  /** The project whose panel is on screen, and every project's tabs as last left, kept in this browser. */
+  let panelProject = '';
+  let savedTabs = storedTabs();
+  store.subscribe(() => {
+    const { panelTabs, panelTab } = store.get();
+    if (!panelProject) return;
+    const kept = savedTabs[panelProject];
+    const tabs = panelTabs.slice(-PANEL_TABS_BUDGET.tabsPerProject);
+    const worth = tabs.some((key) => key !== START_TAB);
+    if (worth ? kept && kept.tab === panelTab && kept.tabs.length === tabs.length && kept.tabs.every((key, index) => key === tabs[index]) : !kept) return;
+    const { [panelProject]: _left, ...others } = savedTabs;
+    // The project written last goes to the end, so the oldest fall off first.
+    const entries = Object.entries(worth ? { ...others, [panelProject]: { tabs, tab: panelTab } } : others);
+    savedTabs = Object.fromEntries(entries.slice(-PANEL_TABS_BUDGET.rememberedProjects));
+    writeStored(PANEL_TABS_KEY, Object.keys(savedTabs).length ? JSON.stringify(savedTabs) : undefined);
+  });
   // Older callers still write `references` through the raw store. Keep that path mirrored into
   // the new-conversation bucket until every composer uses the session-aware actions.
   let mirroredReferences = store.get().references;
@@ -209,11 +269,15 @@ export function createUiStore() {
     }
   });
   store.subscribe(() => {
-    const { panelFloating, panelFrame } = store.get();
-    const next = panelFloating || panelFrame ? JSON.stringify({ floating: panelFloating, frame: panelFrame }) : '';
-    if (next === floatSaved) return;
-    floatSaved = next;
-    writeStored(PANEL_FLOAT_KEY, next || undefined);
+    const { panelTab, lastTerminalTab } = store.get();
+    if (panelTab !== lastTerminalTab && terminalOfTab(panelTab)) store.set({ lastTerminalTab: panelTab });
+  });
+  store.subscribe(() => {
+    const { panelPlacement, panelFrame } = store.get();
+    const next = Object.keys(panelPlacement).length || panelFrame ? JSON.stringify({ placement: panelPlacement, frame: panelFrame }) : '';
+    if (next === layoutSaved) return;
+    layoutSaved = next;
+    writeStored(PANEL_LAYOUT_KEY, next || undefined);
   });
 
   // Desktop panels can coexist. Phone surfaces are mutually exclusive. These are plain functions on
@@ -227,52 +291,102 @@ export function createUiStore() {
     },
     setMobileSidebar(next: Toggle) {
       const value = resolve(next, store.get().mobileSidebar);
-      store.set(value ? { mobileSidebar: true, panelOpen: false, dockOpen: false } : { mobileSidebar: false });
+      store.set(value ? { mobileSidebar: true, panelOpen: false } : { mobileSidebar: false });
     },
+    /** Opening a panel with nothing in it shows the start page. */
     setPanelOpen(next: Toggle) {
-      const value = resolve(next, store.get().panelOpen);
-      store.set(value && phone() ? { panelOpen: true, mobileSidebar: false, dockOpen: false } : { panelOpen: value });
-    },
-    setDockOpen(next: Toggle) {
-      const value = resolve(next, store.get().dockOpen);
-      store.set(value && phone() ? { dockOpen: true, mobileSidebar: false, panelOpen: false } : { dockOpen: value });
-    },
-    setSidebarCollapsed(next: Toggle) { store.set({ sidebarCollapsed: resolve(next, store.get().sidebarCollapsed) }); },
-    /** Leaving the phone layout closes the sidebar sheet; if both desktop panels were open, files win. */
-    layoutChanged(desktop: boolean) {
-      const { panelOpen } = store.get();
-      store.set(!desktop && panelOpen ? { mobileSidebar: false, dockOpen: false } : { mobileSidebar: false });
+      const { panelOpen, panelTabs, panelTab } = store.get();
+      const value = resolve(next, panelOpen);
+      const tabs = value && !panelTabs.length ? [START_TAB] : panelTabs;
+      const tab = tabs.includes(panelTab) ? panelTab : tabs[0] ?? '';
+      store.set({ panelOpen: value, panelTabs: tabs, panelTab: tab, ...(value && phone() ? { mobileSidebar: false } : {}) });
     },
     /**
-     * Moving from one conversation to another stores the panel with the one left and restores the
-     * one entered. The new-conversation page hands an open panel to the conversation it creates.
+     * Shows [key] in the panel: its tab when it has one; otherwise it takes the place of the start
+     * page being shown, as a browser's new tab does, or opens a tab of its own at the end.
      */
-    switchSession(previous: string, next: string) {
-      const { panelOpen, panelTab, creating } = store.get();
-      if (panelOpen) panelBySession.set(previous, panelTab); else panelBySession.delete(previous);
-      if (previous === '' && creating && panelOpen && !panelBySession.has(next)) {
-        panelBySession.delete('');
-        panelBySession.set(next, panelTab);
+    openPanelTab(key: string) {
+      const { panelTabs, panelTab, panelOpen } = store.get();
+      const tabs = panelTabs.includes(key) ? panelTabs
+        : panelOpen && panelTab === START_TAB ? panelTabs.map((item) => (item === START_TAB ? key : item))
+        : [...panelTabs, key];
+      store.set({ panelTabs: tabs, panelTab: key });
+      actions.setPanelOpen(true);
+    },
+    /** The start page, focused when there already is one. */
+    openStartTab() {
+      const { panelTabs } = store.get();
+      store.set({ panelTabs: panelTabs.includes(START_TAB) ? panelTabs : [...panelTabs, START_TAB], panelTab: START_TAB });
+      actions.setPanelOpen(true);
+    },
+    /**
+     * The reader closes [key]'s tab: its neighbour shows; closing the last one closes the panel,
+     * which opens on the start page next time. [shown] is the tabs on screen, since one for a view
+     * not offered now keeps its place without showing.
+     */
+    closePanelTab(key: string, shown: readonly string[]) {
+      const { panelTabs, panelTab } = store.get();
+      const tabs = panelTabs.filter((item) => item !== key);
+      const remaining = shown.filter((item) => item !== key);
+      if (!remaining.length) {
+        store.set({ panelTabs: tabs.filter((item) => item !== START_TAB), panelTab: '' });
+        actions.setPanelOpen(false);
+        return;
       }
-      const tab = phone() ? undefined : panelBySession.get(next);
-      store.set(tab ? { panelOpen: true, panelTab: tab } : { panelOpen: false });
+      if (panelTab !== key) { store.set({ panelTabs: tabs }); return; }
+      const index = shown.indexOf(key);
+      store.set({ panelTabs: tabs, panelTab: remaining[Math.min(Math.max(0, index), remaining.length - 1)]! });
     },
-    /** Leaving a project stores its dock; the project entered shows its own, closed if never opened. */
+    /**
+     * Drops the tabs of shells that ended on their own (`exit`, closed on another device). A shown
+     * one gives way to its neighbour; with nothing left the panel stays open on the start page, since
+     * the reader did not close it.
+     */
+    dropTerminalTabs(live: ReadonlySet<string>, shown: readonly string[]) {
+      const gone = store.get().panelTabs.filter((key) => { const id = terminalOfTab(key); return id !== undefined && !live.has(id); });
+      if (!gone.length) return;
+      const { panelTabs, panelTab } = store.get();
+      const tabs = panelTabs.filter((key) => !gone.includes(key));
+      const remaining = shown.filter((key) => !gone.includes(key));
+      if (!gone.includes(panelTab)) { store.set({ panelTabs: tabs }); return; }
+      if (!remaining.length) { store.set({ panelTabs: [...tabs, START_TAB], panelTab: START_TAB }); return; }
+      const index = shown.indexOf(panelTab);
+      store.set({ panelTabs: tabs, panelTab: remaining[Math.min(Math.max(0, index), remaining.length - 1)]! });
+    },
+    setPanelPlacement(orientation: 'landscape' | 'portrait', placement: PanelPlacement) {
+      store.set((current) => ({ panelPlacement: { ...current.panelPlacement, [orientation]: placement }, panelFullscreen: false }));
+    },
+    setSidebarCollapsed(next: Toggle) { store.set({ sidebarCollapsed: resolve(next, store.get().sidebarCollapsed) }); },
+    /** Switching between the phone and desktop layouts closes the phone's sidebar sheet. */
+    layoutChanged() {
+      store.set({ mobileSidebar: false });
+    },
+    /** On a phone the panel covers the conversation, so moving to another one puts it away. */
+    switchSession() {
+      if (phone()) store.set({ panelOpen: false });
+    },
+    /**
+     * Leaving a project stores its panel; the project entered shows its own: open as it was left in
+     * this tab of the browser, with the tabs it had (kept across reloads), closed if never opened.
+     */
     switchProject(previous: string, next: string) {
-      const { dockOpen, selectedTerminalId } = store.get();
-      if (dockOpen) dockByProject.set(previous, selectedTerminalId); else dockByProject.delete(previous);
-      const tab = phone() ? undefined : dockByProject.get(next);
-      store.set(tab === undefined ? { dockOpen: false } : { dockOpen: true, selectedTerminalId: tab });
-    },
-    /** Drops the panels of conversations that no longer exist. */
-    keepSessionPanels(live: ReadonlySet<string>) {
-      for (const id of panelBySession.keys()) if (id && !live.has(id)) panelBySession.delete(id);
+      const { panelOpen, panelTabs, panelTab } = store.get();
+      if (previous) {
+        if (panelOpen || panelTabs.some((key) => key !== START_TAB)) panelByProject.set(previous, { open: panelOpen, tabs: panelTabs, tab: panelTab });
+        else panelByProject.delete(previous);
+      }
+      panelProject = next;
+      const restored = panelByProject.get(next);
+      const saved = next ? savedTabs[next] : undefined;
+      store.set(restored
+        ? { panelOpen: restored.open && !phone(), panelTabs: restored.tabs, panelTab: restored.tab }
+        : { panelOpen: false, panelTabs: saved?.tabs ?? [], panelTab: saved?.tab ?? '' });
     },
     /** Primary file affordance: reveal the file in the right-hand context panel instead of leaving the app. */
     preview(path: string, line?: number) {
       previewToken += 1;
-      store.set({ previewTarget: { path, ...(line === undefined ? {} : { line }), token: previewToken }, panelTab: 'files' });
-      actions.setPanelOpen(true);
+      store.set({ previewTarget: { path, ...(line === undefined ? {} : { line }), token: previewToken } });
+      actions.openPanelTab('files');
     },
     referencesFor(sessionId: string) {
       return store.get().referencesBySession[sessionId] ?? [];

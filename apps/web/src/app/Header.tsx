@@ -27,6 +27,8 @@ import type { ContextUsage } from './session/model';
 import { TabChromeContext } from './tabs/chrome';
 import { useShortcutHint } from './shortcuts';
 import { ExpandSidebarButton } from './ExpandSidebarButton';
+import { PLACEMENT_ICONS } from './panels/PanelChrome';
+import { PanelPlacementContext } from './panels/usePanelPlacement';
 import { useSwitchedIn } from './session/sessionFrame';
 import { useServerBadge } from './useServerLabel';
 
@@ -81,7 +83,8 @@ export interface HeaderProps extends HeaderSlots {
   panelTab?: string | undefined;
   /** False where the side panel would have nothing to show: the 个人助理 page without a plugin view. */
   panelOffered?: boolean;
-  onTogglePanel: (tab: string) => void;
+  /** Shows [tab] in the panel, or puts the panel away if it shows it; without one, the panel's toggle (`togglePanelTab`). */
+  onTogglePanel: (tab?: string) => void;
   terminalOpen: boolean;
   onToggleTerminal: () => void;
   /** Whether the 会话信息 popover is open; the state lives in the ui store so a shortcut can reach it. */
@@ -115,6 +118,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
 
 export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onToggleListed, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
+  const panelPlacement = useContext(PanelPlacementContext);
   const infoHint = useShortcutHint('sessionInfo');
   const label = useBackendLabel();
   const stateMeta: Partial<Record<Session['state'], { label: string; tone: 'accent' | 'warning' | 'danger' | 'idle'; pulse?: boolean }>> = {
@@ -267,10 +271,11 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
           ? t`收起侧板`
           : quickChat
             ? (session ? t`参数、上下文与 Wire` : t`参数与上下文`)
-            : ownDirectory ? t`打开侧板` : t`变更与文件`;
+            : t`打开侧板`;
+        const PanelIcon = PLACEMENT_ICONS[panelPlacement];
         return (
           <Tip label={panelLabel} disabled={!panelReady}>
-            <Button size="icon-sm" variant="quiet" disabled={!panelReady} aria-label={panelLabel} aria-pressed={Boolean(panelTab)} className={cn('size-7', panelTab && 'bg-active text-fg')} onClick={() => onTogglePanel(panelTab ?? (changesVisible ? 'changes' : 'files'))}><IconPanelRight /></Button>
+            <Button size="icon-sm" variant="quiet" disabled={!panelReady} aria-label={panelLabel} aria-pressed={Boolean(panelTab)} className={cn('size-7', panelTab && 'bg-active text-fg')} onClick={() => onTogglePanel()}><PanelIcon /></Button>
           </Tip>
         );
       })()}

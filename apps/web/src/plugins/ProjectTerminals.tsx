@@ -11,7 +11,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { useLists, useStores } from '../app/state/stores';
 import { useTerminalActions } from '../app/use-terminal-actions';
-import { shellTabLabel } from '../app/terminal/TerminalDock';
+import { shellTabLabel } from '../app/terminal/TerminalPane';
 import { TerminalView } from '../app/terminal/TerminalView';
 
 /** The `open` requests already acted on, by identity: a page keeps the one it last gave, a new request is a new object. */

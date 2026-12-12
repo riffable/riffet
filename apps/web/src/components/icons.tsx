@@ -4,8 +4,8 @@ import {
   CornerUpRight, Cpu, Database, Dices, Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileCode2, FileCog, FilePenLine, FilePlus,
   FileText, FoldHorizontal, Folder, FolderArchive, FolderClosed, FolderCode, FolderCog, FolderDot, FolderKanban, FolderOpen, FolderPlus, Gauge, GitBranch, GitCommitHorizontal, GitCompare, GitFork,
   GitMerge, GitPullRequest, Globe, GripVertical, Hand, HardDriveDownload, History, Highlighter, Home, Image, ImageDown, Infinity, Info,
-  Keyboard, KeyRound, Languages, Laptop, Layers, ListChecks, ListFilter, ListTodo, Lock, LogOut, Maximize, MemoryStick, Menu, Mic, MessageCirclePlus,
-  MessageCircleQuestion, MessageSquareQuote, MessageSquareText, MessagesSquare, Minimize, Minus, Monitor, Moon, OctagonX, Package, PanelLeft, PanelRight,
+  Keyboard, KeyRound, Languages, Laptop, Layers, LayoutGrid, ListChecks, ListFilter, ListTodo, Lock, LogOut, Maximize, MemoryStick, Menu, Mic, MessageCirclePlus,
+  MessageCircleQuestion, MessageSquareQuote, MessageSquareText, MessagesSquare, Minimize, Minus, Monitor, Moon, OctagonX, Package, PanelBottom, PanelLeft, PanelRight,
   Paperclip, Pause, PencilLine, PictureInPicture2, Pin, PinOff, Play, Plus, Printer, Regex, Repeat, RotateCw, Rows2, Save,
   Search, Send, Server, Settings, Settings2, ShieldCheck, Shrink, Slash, Smartphone, Sparkle,
   Sparkles, Square, SquareArrowOutUpRight, TextQuote, SquareKanban, List, Inbox, SwatchBook, SquareCheck, SquarePen, SquareTerminal, Star, Sun, Tag, Target, Terminal,
@@ -108,6 +108,7 @@ export const IconInfoOutline = icon(Info);
 export const IconKey = icon(KeyRound);
 export const IconLaptop = icon(Laptop);
 export const IconLayers = icon(Layers);
+export const IconLayoutGrid = icon(LayoutGrid);
 export const IconListChecks = icon(ListChecks);
 export const IconListTodo = icon(ListTodo);
 export const IconLock = icon(Lock);
@@ -129,6 +130,7 @@ export const IconSleep = icon(createLucideIcon('sleep', [
 ]));
 export const IconOctagonX = icon(OctagonX);
 export const IconPanelLeft = icon(PanelLeft);
+export const IconPanelBottom = icon(PanelBottom);
 export const IconPanelRight = icon(PanelRight);
 export const IconPaperclip = icon(Paperclip);
 export const IconPictureInPicture = icon(PictureInPicture2);

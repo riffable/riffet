@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { MOTION_DURATION } from '@contracts';
 import { IconCpu, IconEllipsis, IconFileText, IconFolder, IconGitBranch, IconGlobe, IconLayers, IconMessageSquareText, IconPanelRight, IconSun, IconTerminal } from '@/components/icons';
@@ -80,6 +80,19 @@ function RowMark({ children }: { children: ReactNode }) {
   return <span className="flex size-8 items-center justify-center rounded-control bg-muted text-fg-2 [&_svg]:size-4.5">{children}</span>;
 }
 
+function ClosableTabs() {
+  const { t } = useLingui();
+  const all = useMemo(() => [{ value: 'changes', label: t`变更`, icon: <IconGitBranch /> }, { value: 'zsh', label: 'riffet', icon: <IconTerminal /> }, { value: 'start', label: t`新标签页` }], [t]);
+  const [open, setOpen] = useState(all.map((option) => option.value));
+  const [tab, setTab] = useState('changes');
+  const options = all.filter((option) => open.includes(option.value));
+  return (
+    <div className="h-12 w-full max-w-sm"><UnderlineTabs scrollable value={tab} onChange={setTab} ariaLabel={t`页签`} options={options}
+      onClose={(value) => { const next = open.filter((item) => item !== value); setOpen(next.length ? next : all.map((option) => option.value)); if (value === tab) setTab(next[0] ?? 'changes'); }}
+      closeLabel={(option) => t`关闭${String(option.label)}`} /></div>
+  );
+}
+
 export function NavigationChapter() {
   const { t } = useLingui();
   const [tab, setTab] = useState('changes');
@@ -101,6 +114,9 @@ export function NavigationChapter() {
             <UnderlineTabs scrollable className="h-11" value={agent} onChange={setAgent} ariaLabel={t`配置的 Agent`}
               options={['codex', 'claude', 'cursor', 'dsh', 'pi', 'droid'].map((id) => ({ value: id, label: id === 'dsh' ? 'DeepSeek' : id === 'pi' ? 'pi' : id[0]!.toUpperCase() + id.slice(1), icon: <AgentLogo backend={id} size={16} />, disabled: id === 'droid' }))} />
           </div>
+        </Specimen>
+        <Specimen name={t`可关闭`} prop="onClose" note={t`侧边面板的页签。关闭按钮在选中、悬停、聚焦时出现；中键、Delete 也关闭。`}>
+          <ClosableTabs />
         </Specimen>
       </Family>
       <Family title="ListRow">

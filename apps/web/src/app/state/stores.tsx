@@ -14,7 +14,7 @@ import { createCouncilStore, type CouncilState } from './councilStore';
 import { createWorkItemsStore, type WorkItemsState, type WorkItemsStore } from './workItemsStore';
 import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
 import { createSettingsStore } from './settingsStore';
-import { createUiStore, paintPaneWidth, PANEL_DEFAULT, SIDEBAR_DEFAULT, SUBAGENT_DEFAULT, type UiState } from './uiStore';
+import { createUiStore, paintPaneWidth, PANEL_DEFAULT, PANEL_HEIGHT_DEFAULT, SIDEBAR_DEFAULT, SUBAGENT_DEFAULT, type UiState } from './uiStore';
 import { createWorkspaceStore } from '../workspace/workspaceStore';
 import { DiagramListsContext } from '@/lib/diagram-catalog';
 import { useStore } from '@/lib/store';
@@ -35,6 +35,8 @@ export interface WorkbenchHandlers {
   /** The member's settings, on [tab] (基础 when unset). */
   openMemberConfig: (memberId: string, tab?: MemberConfigTab) => void;
   openPluginView: (id: string) => boolean;
+  /** ⌃`: the shell used last in the panel, a new one when the project has none; from a shell, puts the panel away. */
+  toggleTerminal: () => void;
   /** Puts a reference to a project file in a composer of that project: the conversation underneath when it is one, else a new conversation's. */
   quoteInProject: (projectId: string, reference: PromptContextReference) => boolean;
 }
@@ -43,7 +45,7 @@ export const SEEN_REPORT_DELAY_MS = 1000;
 
 /** One workbench's state, split by what changes together. */
 export function createWorkbenchStores() {
-  const handlers: WorkbenchHandlers = { selectSession: () => {}, reload: () => {}, sessionAction: () => {}, openMark: () => {}, openAssistant: () => false, openMemberConfig: () => {}, openPluginView: () => false, quoteInProject: () => false };
+  const handlers: WorkbenchHandlers = { selectSession: () => {}, reload: () => {}, sessionAction: () => {}, openMark: () => {}, openAssistant: () => false, openMemberConfig: () => {}, openPluginView: () => false, toggleTerminal: () => {}, quoteInProject: () => false };
   const cached = loadCachedLists()?.bootstrap;
   // `lists` is only read once a catalog request has answered, by which point it exists.
   const catalog = createCatalogStore({ offline: () => lists.get().status !== 'fresh' });
@@ -130,7 +132,7 @@ export function WorkbenchEffects() {
   const taskProjectId = useStore(nav, (state) => state.taskProjectId);
   const sessionId = useStore(nav, (state) => state.sessionId);
   const sidebarCollapsed = useStore(ui, (state) => state.sidebarCollapsed);
-  const dockHeight = useStore(ui, (state) => state.dockHeight);
+  const panelHeight = useStore(ui, (state) => state.panelHeight);
   const sidebarWidth = useStore(ui, (state) => state.sidebarWidth);
   const panelWidth = useStore(ui, (state) => state.panelWidth);
   const subagentWidth = useStore(ui, (state) => state.subagentWidth);
@@ -187,10 +189,8 @@ export function WorkbenchEffects() {
     return lists.subscribe(sync);
   }, [loaded, memberId, sessionId, lists, nav]);
   useEffect(() => { writeStored(STORAGE_KEYS.sidebar, sidebarCollapsed ? '1' : undefined); }, [sidebarCollapsed]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => writeStored(STORAGE_KEYS.dock, String(dockHeight)), 200);
-    return () => window.clearTimeout(timer);
-  }, [dockHeight]);
+  useLayoutEffect(() => { paintPaneWidth('panelHeight', panelHeight); }, [panelHeight]);
+  useEffect(() => { writeStored(STORAGE_KEYS.panelHeight, panelHeight === PANEL_HEIGHT_DEFAULT ? undefined : String(panelHeight)); }, [panelHeight]);
   // Before the first paint, which lays the panes out from these variables.
   useLayoutEffect(() => { paintPaneWidth('sidebar', sidebarWidth); }, [sidebarWidth]);
   useLayoutEffect(() => { paintPaneWidth('panel', panelWidth); }, [panelWidth]);

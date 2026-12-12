@@ -3219,7 +3219,8 @@ html[data-settings-transition='pop']::view-transition-new(settings-list) {
   .ui-skeleton::after { animation: none; transform: translateX(-50%); }
 }
 
-/* UnderlineTabs and the editor's closable file tabs share the same selection motion. */
+/* UnderlineTabs and the editor's closable file tabs share the same selection motion. A closable
+   UnderlineTabs tab draws it on the wrapper around its button and close button, marked data-selected. */
 @layer components {
   .ui-underline-tab::after {
     content: "";
@@ -3227,7 +3228,8 @@ html[data-settings-transition='pop']::view-transition-new(settings-list) {
     transform: scaleX(0);
     transition: transform var(--duration-base) var(--ease-standard);
   }
-  .ui-underline-tab[aria-selected="true"]::after {
+  .ui-underline-tab[aria-selected="true"]::after,
+  .ui-underline-tab[data-selected="true"]::after {
     transform: scaleX(1);
   }
 }

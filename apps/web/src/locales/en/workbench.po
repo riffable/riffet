@@ -86,6 +86,10 @@ msgstr "{inboxCount} pending in Inbox"
 msgid "{label}（运行中）"
 msgstr "{label} (running)"
 
+#: src/app/WorkbenchPanels.tsx
+msgid "{panelHeight} 像素"
+msgstr "{panelHeight} px"
+
 #: src/app/team/ExportMemberDialog.tsx
 msgid "{redactions, plural, other {记忆里有 # 处凭据已脱敏}}"
 msgstr "{redactions, plural, one {Removed # credential from memory} other {Removed # credentials from memory}}"
@@ -151,7 +155,6 @@ msgid "Riffet 调用这台电脑上安装的 CLI，装好任意一个即可"
 msgstr "Riffet runs the CLIs installed on this computer. Install any one of them."
 
 #: src/app/ProjectHome.tsx
-#: src/app/WorkbenchPanels.tsx
 msgid "Shell 终端"
 msgstr "Shell terminal"
 
@@ -926,11 +929,6 @@ msgstr "Unpin"
 #: src/plugins/hostViews.ts
 msgid "变更"
 msgstr "Changes"
-
-#: src/app/Header.tsx
-#: src/app/WorkbenchPanels.tsx
-msgid "变更与文件"
-msgstr "Changes and files"
 
 #: src/app/Sidebar.tsx
 msgid "只看未读"
@@ -3389,6 +3387,10 @@ msgstr "Resize split pane height"
 msgid "调整面板宽度"
 msgstr "Adjust panel width"
 
+#: src/app/WorkbenchPanels.tsx
+msgid "调整面板高度"
+msgstr "Resize panel height"
+
 #: src/app/SessionInfo.tsx
 msgctxt "session-origin"
 msgid "调用"
@@ -3733,6 +3735,10 @@ msgstr "Get notified when needed"
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
 msgstr "Needs your confirmation"
+
+#: src/app/WorkbenchPanels.tsx
+msgid "面板"
+msgstr "Panel"
 
 #: src/app/plugins/PluginMark.tsx
 msgctxt "plugin-group"
