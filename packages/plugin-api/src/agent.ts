@@ -884,6 +884,9 @@ export interface AgentTerminals {
    */
   inspect(terminalId: string, expected: { command: string; args: string[]; launchMarker: string }): Promise<number[] | undefined>;
 
+  /** TCP listeners on 127.0.0.1 for one verified launch. Undefined when ownership or the listener list is uncertain. */
+  loopbackPorts?(terminalId: string, expected: Parameters<AgentTerminals['inspect']>[1]): Promise<{ pid: number; ports: number[] } | undefined>;
+
   /** Starts a process for `request.spec` and holds it as this Agent's reservation. */
   reserve(request: AgentReservationRequest): Promise<AgentReservation>;
   /** Gives the reservation to `sessionId` (which must be this Agent's, in the reservation's project, with the same appearance); refused when it expired, is not ready or is no longer there. */

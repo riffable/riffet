@@ -308,6 +308,8 @@ ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 
 `pnpm build` also prepares the native `riffet-mux` terminal host automatically (reusing an up-to-date binary, downloading a verified release binary, or building `crates/riffet-mux/` locally when Rust/Cargo is installed; falls back to `tmux` with a clear notice otherwise). Run `pnpm build:mux` to manage it directly (`--source`, `--download`, `--check`), or set `RIFFET_MUX_BUILD=skip` to skip it during `pnpm build`.
 
+Source builds on Linux and macOS also build [Riffet Process](docs/RIFFET-PROCESS.md) with Rust, a C compiler and Node development headers. Run `pnpm build:process` to rebuild it on its own. The published npm package includes the native binaries.
+
 </details>
 
 <details>

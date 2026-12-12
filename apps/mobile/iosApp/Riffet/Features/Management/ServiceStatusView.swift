@@ -217,7 +217,8 @@ private struct EndProcessDialog: ViewModifier {
         content.confirmationDialog(target.map { String(localized: "结束进程 \($0.pid)？", bundle: .riffet) } ?? "", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible, presenting: target) { process in
             Button("结束", role: .destructive) {
                 Task {
-                    do { try await workbench.api?.terminateServiceProcess(pid: process.pid); await done() }
+                    guard let instance = process.instance else { return }
+                    do { try await workbench.api?.terminateServiceProcess(pid: process.pid, instance: instance); await done() }
                     catch { RiffetToastCenter.shared.error(error.riffetMessage) }
                 }
             }
@@ -246,11 +247,11 @@ private struct ServiceProcessRow: View {
             }
         }
         .swipeActions {
-            if process.canTerminate { Button("结束", role: .destructive) { end(process) } }
+            if process.canTerminate, process.instance != nil { Button("结束", role: .destructive) { end(process) } }
         }
         .contextMenu {
             Button("复制命令", systemImage: "doc.on.doc") { UIPasteboard.general.string = process.command }
-            if process.canTerminate { Button("结束", systemImage: "xmark.circle", role: .destructive) { end(process) } }
+            if process.canTerminate, process.instance != nil { Button("结束", systemImage: "xmark.circle", role: .destructive) { end(process) } }
         }
     }
 }
@@ -297,7 +298,7 @@ private struct ServiceProcessDetail: View {
                     if let title = process.sessionTitle { RiffetValueRow(label: String(localized: "会话", bundle: .riffet), value: title) }
                     RiffetValueRow(label: String(localized: "命令", bundle: .riffet), value: process.command, mono: true, truncation: .head)
                 }
-                if process.canTerminate {
+                if process.canTerminate, process.instance != nil {
                     Section { RiffetActionRow("结束进程", destructive: true) { confirming = process } }
                 }
             }

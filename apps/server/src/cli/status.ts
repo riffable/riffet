@@ -131,7 +131,7 @@ export async function serverSummary(record: DaemonRecord, dir: string, options: 
 export async function status(options: { stateDir: string; json?: boolean }): Promise<void> {
   const dir = stateDir(options.stateDir);
   const record = await active(dir);
-  const starting = record ? undefined : startingServer(dir);
+  const starting = record ? undefined : await startingServer(dir);
   const phase = starting && currentStartupPhase(join(dir, 'server.log'), starting.since);
   const crash = latestCrash(dir);
   const guard = readCrashGuard(dir);

@@ -52,7 +52,7 @@ struct ServiceMonitorDashboard: View {
         .confirmationDialog("结束这个进程？", isPresented: Binding(get: { pendingStop != nil }, set: { if !$0 { pendingStop = nil } }), titleVisibility: .visible, presenting: pendingStop) { process in
             Button("结束进程", role: .destructive) {
                 pendingStop = nil
-                Task { await terminate(process.pid) }
+                if let instance = process.instance { Task { await terminate(process.pid, instance: instance) } }
             }
             Button("取消", role: .cancel) { pendingStop = nil }
         } message: { process in
@@ -299,12 +299,12 @@ struct ServiceMonitorDashboard: View {
         }
     }
 
-    private func terminate(_ pid: Int32) async {
+    private func terminate(_ pid: Int32, instance: String) async {
         guard let api = model.workbench?.host.api else { return }
         stopping = pid
         actionError = nil
         do {
-            try await api.terminateServiceProcess(pid: pid)
+            try await api.terminateServiceProcess(pid: pid, instance: instance)
         } catch {
             actionError = error.riffetMessage
         }
@@ -407,7 +407,7 @@ private struct MonitorProcessRow: View, Equatable {
             && (a.process.cpuPercent >= 80) == (b.process.cpuPercent >= 80)
             && a.process.pid == b.process.pid && a.process.name == b.process.name && a.process.kind == b.process.kind
             && a.process.backendId == b.process.backendId && a.process.sessionTitle == b.process.sessionTitle
-            && a.process.command == b.process.command && a.process.canTerminate == b.process.canTerminate
+            && a.process.command == b.process.command && a.process.canTerminate == b.process.canTerminate && a.process.instance == b.process.instance
     }
 
     var body: some View {
@@ -473,8 +473,8 @@ private struct MonitorProcessRow: View, Equatable {
             Text(uptime)
                 .frame(width: 64, alignment: .trailing)
             MonitorStopButton(process: process, stopping: stopping, onStop: onStop)
-                .opacity(process.canTerminate ? 1 : 0)
-                .allowsHitTesting(process.canTerminate)
+                .opacity(process.canTerminate && process.instance != nil ? 1 : 0)
+                .allowsHitTesting(process.canTerminate && process.instance != nil)
         }
         .font(.riffet(size: S(11)))
         .foregroundStyle(palette.fg2)

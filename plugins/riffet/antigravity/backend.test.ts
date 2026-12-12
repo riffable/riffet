@@ -169,7 +169,7 @@ it('escalates an unknown startup pane across connection retries and recovers whe
   f.runtime.rpc = undefined;
   f.runtime.status = { phase: 'starting' };
   await rm(join(f.root, 'bridge', 'status.json'));
-  const connect = vi.spyOn(kit, 'runProcess').mockRejectedValue(new Error('No local listener yet'));
+  const connect = f.host.terminals.loopbackPorts = vi.fn(async () => undefined);
   const drift = vi.fn();
   f.host.reportSurfaceDrift = drift;
 

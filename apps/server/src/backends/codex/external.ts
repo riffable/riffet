@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
-import { promisify } from 'node:util';
+import { details, mapProcesses, probe, snapshot } from '../../process/index.js';
 import type { ExternalHolder, ExternalSessionEntry } from '../types.js';
 import { asArray, asRecord, str } from './util.js';
-
-const execFileAsync = promisify(execFile);
 
 /** `thread/list` takes at most this many threads per page. */
 export const EXTERNAL_PAGE_SIZE = 200;
@@ -86,17 +83,26 @@ export async function listExternalThreads(
 
 export interface ProcessRow { pid: number; argv: string[] }
 
-/** Every process's pid and argv, in one `ps` call; empty when `ps` fails. */
-export async function scanProcesses(): Promise<ProcessRow[]> {
-  try {
-    const { stdout } = await execFileAsync('ps', ['-axwwo', 'pid=,args='], { timeout: 2_000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    const rows: ProcessRow[] = [];
-    for (const line of stdout.split('\n')) {
-      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-      if (match) rows.push({ pid: Number(match[1]), argv: match[2]!.split(/\s+/) });
+/** Check native CLIs and script launchers. Only argv naming a requested thread is retained. */
+export async function scanProcesses(executables: ReadonlySet<string>, threads: ReadonlySet<string>) {
+  const rows: ProcessRow[] = [];
+  if (!threads.size) return { rows, complete: true };
+  const table = await snapshot();
+  if (!table) return { rows, complete: false };
+  const names = [...executables];
+  const candidates = [...table.rows.values()].filter(row => row.pid !== process.pid
+    && (names.some(name => row.name.startsWith(name) || name.startsWith(row.name))
+      || ['MainThread', 'node', 'nodejs', 'bun', 'deno', 'sh', 'bash', 'zsh', 'python', 'python3'].includes(row.name)));
+  const checked = await mapProcesses(candidates, async row => {
+    const argv = (await details(row, ['argv']))?.argv;
+    if (!argv?.length) {
+      const current = await probe(row.pid);
+      return current.kind === 'gone' || current.kind === 'found' && current.start !== row.start;
     }
-    return rows;
-  } catch { return []; }
+    if (argv.some(arg => threads.has(arg))) rows.push({ pid: row.pid, argv });
+    return true;
+  });
+  return { rows, complete: table.complete && checked.every(Boolean) };
 }
 
 /**

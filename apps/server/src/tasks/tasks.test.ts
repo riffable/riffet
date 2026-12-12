@@ -9,9 +9,21 @@ import { createApp } from '../app.js';
 import { PluginRegistry, type OwnedTaskProvider } from '../plugins/registry.js';
 import { Store } from '../store.js';
 import { projectContext } from './files.js';
-import { isAlive, signalGroup } from './process.js';
+import * as processes from '../process/index.js';
 import { TaskService } from './service.js';
 import { TaskStore } from './store.js';
+
+// Observe and clean up only groups started by this test harness. Production
+// cancellations require the owning ChildProcess or a verified host channel.
+function isAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
+function signalGroup(pgid: number, signal: NodeJS.Signals): void {
+  if (!Number.isSafeInteger(pgid) || pgid <= 1) throw new Error('Invalid test group');
+  try { process.kill(-pgid, signal); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+}
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -61,8 +73,11 @@ async function harness(providers?: { taskProviders(): OwnedTaskProvider[] }) {
   };
   cleanups.push(async () => {
     for (const created of services) created.close();
-    // Whatever a test left running.
-    for (const stored of new TaskStore(store.db).open()) if (stored.process) signalGroup(stored.process.pgid, 'SIGKILL');
+    // The host is outside the command group. Wait for it to finish writing its receipt before removing the directory.
+    for (const { process } of new TaskStore(store.db).open()) if (process) {
+      signalGroup(process.pgid, 'SIGKILL');
+      if (process.host) await until(() => isAlive(process.host!.pid), alive => !alive);
+    }
     store.close();
     await rm(stateDir, { recursive: true, force: true });
   });
@@ -141,6 +156,66 @@ describe('task cancellation', () => {
 function tasksDb(tasks: TaskService): import('node:sqlite').DatabaseSync { return (tasks as unknown as { options: { db: import('node:sqlite').DatabaseSync } }).options.db; }
 
 describe('task recovery after a restart', () => {
+  it('retains the lock and follows the real exit file even when a restart cannot query processes', async () => {
+    const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('while [ ! -e release ]; do sleep 0.02; done; exit 7', { lock: 'build' }),
+    }))] });
+    const p = await project('unavailable');
+    const before = service();
+    const running = await before.start(request(p, 'req-1'));
+    before.close();
+    const blocked = vi.spyOn(processes, 'probe').mockResolvedValue({ kind: 'unknown' });
+    try {
+      const after = service();
+      await after.recover();
+      expect((await after.start(request(p, 'req-1'))).id).toBe(running.id);
+      await expect(after.start(request(p, 'req-2'))).rejects.toMatchObject({ code: 'TASK_BUSY' });
+      await writeFile(join(p.cwd, 'release'), '');
+      const ended = await until(() => after.get(running.id), task => task.state === 'failed');
+      expect(ended.exitCode).toBe(7);
+      expect(new TaskStore(store.db).holder(p.id, 'build')).toBeUndefined();
+    } finally { blocked.mockRestore(); }
+  });
+
+  it.runIf(processes.taskHostBinary() && processes.nativeProcessAvailable)('lets the original host escalate across two restarts', async () => {
+    const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('trap "" TERM; echo up > ready; sleep 30', { lock: 'build' }),
+    }))] });
+    const p = await project('escalation');
+    const before = service();
+    const task = await before.start(request(p, 'req-1'));
+    await until(() => lines(join(p.cwd, 'ready')), n => n === 1);
+    before.close();
+    const during = service();
+    await during.recover();
+    await during.cancel(task.id);
+    during.close();
+    const raw = new TaskStore(store.db);
+    const record = raw.get(task.id)!;
+    await until(() => isAlive(record.process!.host!.pid), alive => !alive);
+    const after = service();
+    await after.recover();
+    expect(await after.get(task.id)).toMatchObject({ state: 'cancelled', exitCode: 137 });
+  });
+
+  it.runIf(processes.taskHostBinary())('retains a live command and its lock if the host dies first', async () => {
+    const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('echo up > ready; sleep 30', { lock: 'build' }),
+    }))] });
+    const p = await project('orphan');
+    const before = service();
+    const task = await before.start(request(p, 'req-1'));
+    await until(() => lines(join(p.cwd, 'ready')), n => n === 1);
+    const record = new TaskStore(store.db).get(task.id)!;
+    process.kill(record.process!.host!.pid, 'SIGKILL');
+    await until(() => isAlive(record.process!.host!.pid), alive => !alive);
+    before.close();
+    const after = service();
+    await after.recover();
+    expect(isAlive(record.process!.pid)).toBe(true);
+    await expect(after.start(request(p, 'req-2'))).rejects.toMatchObject({ code: 'TASK_BUSY' });
+  });
+
   it('finishes what ended while down, follows what still runs, marks the rest unknown and never reruns', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'riffet-count-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -163,8 +238,21 @@ describe('task recovery after a restart', () => {
     const killed = raw.get(ids.killed!)!.process!;
     signalGroup(killed.pgid, 'SIGKILL');
     await until(() => isAlive(killed.pid), alive => !alive);
+    if (killed.host) {
+      // The native host lives outside the group and normally preserves even a SIGKILL result.
+      const exit = join(tasksPathOf(before), ids.killed!, 'exit');
+      await until(() => readFile(exit, 'utf8').catch(() => ''), text => text.trim() === '137');
+      await rm(exit);
+    }
     const swapped = raw.get(ids.swapped!)!;
-    swapped.process!.start = 'Mon Jan  1 00:00:00 2001';
+    const start = swapped.process!.start;
+    if (start) swapped.process!.start = start.slice(0, start.lastIndexOf(':') + 1) + '999999999999';
+    const host = swapped.process!.host;
+    delete swapped.process!.host;
+    cleanups.push(async () => {
+      signalGroup(swapped.process!.pgid, 'SIGKILL');
+      if (host) await until(() => isAlive(host.pid), alive => !alive);
+    });
     raw.save(swapped);
     await until(() => readFile(join(tasksPathOf(before), ids.finished!, 'exit'), 'utf8').catch(() => ''), text => text.trim() === '4');
 
@@ -175,13 +263,66 @@ describe('task recovery after a restart', () => {
     expect(await after.get(ids.killed!)).toMatchObject({ state: 'unknown', unknownReason: expect.stringContaining('exit code') });
     // A live process that cannot be shown to be the task's is left alone.
     const other = await after.get(ids.swapped!);
-    expect(other).toMatchObject({ state: 'unknown' });
+    // Without the binding the differing instance cannot be proven, so the lock stays held.
+    expect(other.state).toBe(start ? 'unknown' : 'running');
     expect(isAlive(swapped.process!.pid)).toBe(true);
     await until(() => after.get(ids.alive!), task => task.state === 'succeeded');
     for (const name of ['finished', 'alive', 'killed', 'swapped']) expect(await lines(count(name))).toBe(1);
   });
 });
 function tasksPathOf(tasks: TaskService): string { return join((tasks as unknown as { options: { stateDir: string } }).options.stateDir, 'tasks'); }
+
+describe('whole-task completion', () => {
+  it('rejects the hierarchy root and provider-supplied delegations', async () => {
+    const { project, service } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('echo started', { completion: 'tree' }),
+      override: () => sh('echo started', { completion: 'tree', env: { RIFFET_TASK_CGROUP_ROOT: '/sys/fs/cgroup/other' } }),
+    }))] });
+    const p = await project('undelegated');
+    const tasks = service();
+    vi.stubEnv('RIFFET_TASK_CGROUP_ROOT', '/sys/fs/cgroup');
+    try {
+      await expect(tasks.start(request(p, 'req-1'))).rejects.toMatchObject({ code: 'TASK_SCOPE_UNAVAILABLE' });
+      await expect(tasks.start(request(p, 'req-2', 'override'))).rejects.toMatchObject({ code: 'TASK_PLAN_INVALID' });
+      expect(await tasks.list(p.id, 10)).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  const root = process.env.RIFFET_TEST_TASK_CGROUP_ROOT;
+  it.runIf(root)('holds a tree lock through reconnect and waits for a late artifact, including after loss of the host', async () => {
+    const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('(while [ ! -e release ]; do sleep 0.05; done; echo done > late) & exit 0',
+        { completion: 'tree', lock: 'build', artifacts: ['late'] }),
+    }))] });
+    vi.stubEnv('RIFFET_TASK_CGROUP_ROOT', root);
+    try {
+      for (const loseHost of [false, true]) {
+        const p = await project('tree-' + loseHost);
+        const before = service();
+        const task = await before.start(request(p, 'req-' + loseHost));
+        expect(task.state).toBe('running');
+        const record = new TaskStore(store.db).get(task.id)!;
+        const { pid, host } = record.process!;
+        try {
+          await until(() => isAlive(pid), alive => !alive);
+          before.close();
+          if (loseHost) {
+            process.kill(host!.pid, 'SIGKILL');
+            await until(() => isAlive(host!.pid), alive => !alive);
+          }
+          const after = service();
+          await after.recover();
+          await expect(after.start(request(p, 'duplicate-' + loseHost))).rejects.toMatchObject({ code: 'TASK_BUSY' });
+          await writeFile(join(p.cwd, 'release'), '');
+          const final = await until(() => after.get(task.id), t => t.state !== 'running');
+          if (loseHost) expect(final.state).toBe('unknown');
+          else expect(final).toMatchObject({ state: 'succeeded', artifacts: [{ path: 'late' }] });
+          expect(await readFile(join(p.cwd, 'late'), 'utf8')).toBe('done\n');
+        } finally { await writeFile(join(p.cwd, 'release'), ''); }
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+});
 
 describe('task confinement', () => {
   it('keeps the working directory, the command and artifact globs inside the project', async () => {

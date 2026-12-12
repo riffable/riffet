@@ -1,18 +1,15 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { exec } from '../exec.js';
+import { details, mapProcesses, snapshot, terminateInstance, type ProcessSnapshot } from '../process/index.js';
 
 /**
  * Markers a Riffet tmux server carries on its command line (docs/guide/performance.md §3.10): the state
- * directory it serves and the process that started it. tmux keeps the argv of the command that started
- * the server, so `ps` shows them for as long as the server lives.
+ * directory it serves and the process that started it. Recent hosts set them after starting the server.
  */
 export const TMUX_STATE_DIR_OPTION = '@riffet-state-dir';
 export const TMUX_OWNER_PID_OPTION = '@riffet-owner-pid';
-
-/** What only a Riffet terminal service starts its tmux server with. */
-const SIGNATURE = /\bstart-server\b.*\bset-option -g remain-on-exit on\b/;
 
 export interface TmuxServerProcess {
   pid: number;
@@ -60,21 +57,20 @@ export interface OrphanSweepOptions {
  * there adopts it. Servers started before the markers existed are judged by their socket alone, plus,
  * for a socket inside a temp state directory that holds a workbench database, the absence of clients.
  */
-export async function sweepOrphanTmuxServers(options: OrphanSweepOptions): Promise<TmuxServerProcess[]> {
-  if (process.platform === 'win32') return [];
-  const { servers, attached } = await listRiffetTmux();
+export async function sweepOrphanTmuxServers(options: OrphanSweepOptions, sample?: ProcessSnapshot): Promise<TmuxServerProcess[]> {
+  const table = sample ?? await snapshot();
+  if (!table?.complete) return [];
+  const { servers, attached, complete } = await listRiffetTmux(table);
+  if (!complete) return [];
   const temps = tempRoots();
   const own = options.ownSocket ? canonical(options.ownSocket) : undefined;
   const ended: TmuxServerProcess[] = [];
   for (const server of servers) {
     // A server that has just started may be one a test or a probe is still setting up; so may a short-lived
-    // client starting a session, which `ps` lists with the same command line.
+    // client starting a session with the same command line.
     if (!(server.ageSec * 1000 >= options.graceMs) || (own && canonical(server.socket) === own)) continue;
     if (attached.has(canonical(server.socket)) || !await unreachable(server, temps)) continue;
-    if (!options.dryRun) {
-      try { process.kill(server.pid, 'SIGTERM'); }
-      catch { continue; }
-    }
+    if (!options.dryRun && !await terminateInstance(table.rows.get(server.pid)!, 'SIGTERM')) continue;
     ended.push(server);
   }
   return ended;
@@ -92,8 +88,9 @@ async function unreachable(server: TmuxServerProcess, temps: readonly string[]):
   const socketGone = !existsSync(server.socket);
   // What the server says now wins over its argv: a service that adopted it restated them.
   const current = socketGone ? {} : await serverMarkers(server.socket);
+  if (!current) return false;
   const stateDir = current.stateDir ?? server.stateDir, ownerPid = current.ownerPid ?? server.ownerPid;
-  if (processExists(ownerPid) || processExists(lockHolder(stateDir ?? dirname(server.socket)))) return false;
+  if (processExists(ownerPid) || stateLocked(stateDir ?? dirname(server.socket))) return false;
   if (socketGone) return true;
   if (stateDir) return !existsSync(stateDir) || inside(stateDir, temps);
   // Before the markers: only `<state dir>/tmux.sock` inside a temp directory says whose it was.
@@ -103,16 +100,18 @@ async function unreachable(server: TmuxServerProcess, temps: readonly string[]):
   return clients !== undefined && !clients.stdout.trim();
 }
 
-async function serverMarkers(socket: string): Promise<{ stateDir?: string; ownerPid?: number }> {
-  const read = async (option: string) => (await exec('tmux', ['-S', socket, 'show-options', '-gqv', option], { timeout: 2000 }).catch(() => undefined))?.stdout.trim() || undefined;
+async function serverMarkers(socket: string): Promise<{ stateDir?: string; ownerPid?: number } | undefined> {
+  const read = async (option: string) => (await exec('tmux', ['-S', socket, 'show-options', '-gqv', option], { timeout: 2000 }).catch(() => undefined))?.stdout.trim();
   const [stateDir, owner] = await Promise.all([read(TMUX_STATE_DIR_OPTION), read(TMUX_OWNER_PID_OPTION)]);
+  if (stateDir === undefined || owner === undefined) return undefined;
   const ownerPid = Number(owner);
   return { ...(stateDir ? { stateDir } : {}), ...(ownerPid > 0 ? { ownerPid } : {}) };
 }
 
-/** Riffet tmux servers of this user, as `ps` lists them. */
+/** Riffet tmux servers of this user. */
 export async function listRiffetTmuxServers(): Promise<TmuxServerProcess[]> {
-  return (await listRiffetTmux()).servers;
+  const table = await snapshot();
+  return table ? (await listRiffetTmux(table)).servers : [];
 }
 
 /**
@@ -123,9 +122,10 @@ export async function listRiffetTmuxServers(): Promise<TmuxServerProcess[]> {
  *  - end daemons whose socket is gone, whose state directory is gone, or whose state directory
  *    lives inside the system temp directory.
  */
-export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions): Promise<MuxDaemonProcess[]> {
-  if (process.platform === 'win32') return [];
-  const daemons = await listRiffetMuxDaemons();
+export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions, sample?: ProcessSnapshot): Promise<MuxDaemonProcess[]> {
+  const table = sample ?? await snapshot();
+  if (!table?.complete) return [];
+  const daemons = await listRiffetMuxDaemons(table);
   const temps = tempRoots();
   const ownSocketDir = options.ownSocketDir
     ? canonical(options.ownSocketDir)
@@ -139,11 +139,11 @@ export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions): Promis
     if (!(daemon.ageSec * 1000 >= options.graceMs)) continue;
     if (ownSocketDir && canonical(dirname(daemon.socket)) === ownSocketDir) continue;
     if (ownStateDir && daemon.stateDir && canonical(daemon.stateDir) === ownStateDir) continue;
+    // A live parent still owns a detached host, even before a test server creates its state lock.
+    const parent = table.rows.get(daemon.pid)?.ppid;
+    if (parent && parent > 1 && processExists(parent)) continue;
     if (!muxDaemonUnreachable(daemon, temps)) continue;
-    if (!options.dryRun) {
-      try { process.kill(daemon.pid, 'SIGTERM'); }
-      catch { continue; }
-    }
+    if (!options.dryRun && !await terminateInstance(table.rows.get(daemon.pid)!, 'SIGTERM')) continue;
     ended.push(daemon);
   }
   return ended;
@@ -151,83 +151,72 @@ export async function sweepOrphanMuxDaemons(options: OrphanSweepOptions): Promis
 
 function muxDaemonUnreachable(daemon: MuxDaemonProcess, temps: readonly string[]): boolean {
   const stateDir = daemon.stateDir ?? dirname(daemon.socket);
-  if (processExists(lockHolder(stateDir))) return false;
+  if (stateLocked(stateDir)) return false;
   if (!existsSync(daemon.socket)) return true;
   return !existsSync(stateDir) || inside(stateDir, temps);
 }
 
-/** Riffet `riffet-mux serve` daemons of this user, as `ps` lists them. */
-export async function listRiffetMuxDaemons(): Promise<MuxDaemonProcess[]> {
-  const daemons: MuxDaemonProcess[] = [];
-  // perf-rules: allow a one-off read of `ps`'s full command lines, not a resident buffer
-  const listed = await exec('ps', ['-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,command='], { timeout: 3000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }).catch(() => undefined);
-  if (!listed) return daemons;
-  const uid = process.getuid?.();
-  for (const line of listed.stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    if (!match || (uid !== undefined && Number(match[3]) !== uid)) continue;
-    const command = match[5]!;
-    if (!/(?:^|\/)riffet-mux(?:-[^\s/]+)?\s+serve\b/.test(command)) continue;
-    const socket = extractFlagValue(command, '--socket');
-    if (!socket) continue;
-    const stateDir = extractFlagValue(command, '--state-dir');
-    const terminalId = extractFlagValue(command, '--terminal-id');
-    daemons.push({
-      pid: Number(match[1]),
-      ageSec: elapsedSeconds(match[4]!),
-      socket,
-      ...(stateDir ? { stateDir } : {}),
-      ...(terminalId ? { terminalId } : {}),
-    });
-  }
-  return daemons;
+/** Riffet `riffet-mux serve` daemons of this user. */
+export async function listRiffetMuxDaemons(sample?: ProcessSnapshot): Promise<MuxDaemonProcess[]> {
+  const table = sample ?? await snapshot();
+  if (!table) return [];
+  const candidates = [...table.rows.values()].filter(row => row.name.startsWith('riffet-mux'));
+  const daemons = await mapProcesses(candidates, async (row): Promise<MuxDaemonProcess | undefined> => {
+    const argv = (await details(row, ['argv']))?.argv;
+    if (!argv || !/^riffet-mux(?:-.+)?$/.test(basename(argv[0] ?? '')) || argv[1] !== 'serve') return undefined;
+    const socket = option(argv, '--socket');
+    if (!socket) return undefined;
+    const stateDir = option(argv, '--state-dir');
+    const terminalId = option(argv, '--terminal-id');
+    return { pid: row.pid, ageSec: row.elapsedSec, socket, ...(stateDir ? { stateDir } : {}), ...(terminalId ? { terminalId } : {}) };
+  });
+  return daemons.filter((daemon): daemon is MuxDaemonProcess => Boolean(daemon));
 }
 
-function extractFlagValue(command: string, flag: string): string | undefined {
-  const pattern = new RegExp(`(?:^|\\s)${flag}(?:=|\\s+)(.+?)(?=\\s+--[a-zA-Z0-9-]+(?:=|\\s|$)|$)`);
-  const value = pattern.exec(command)?.[1]?.trim();
-  if (!value) return undefined;
-  return value.replace(/^['"]|['"]$/g, '');
+function option(argv: string[], flag: string): string | undefined {
+  const index = argv.indexOf(flag);
+  return index >= 0 ? argv[index + 1] : undefined;
 }
 
-/** Riffet tmux servers of this user, and the sockets a client process is attached to. */
-async function listRiffetTmux(): Promise<{ servers: TmuxServerProcess[]; attached: Set<string> }> {
+/** The startup command identifies a host. An unreadable client can still be attached to it. */
+async function listRiffetTmux(table: ProcessSnapshot) {
   const servers: TmuxServerProcess[] = [], attached = new Set<string>();
-  // perf-rules: allow a one-off read of `ps`'s full command lines (a tmux server's runs to kilobytes), not a resident buffer
-  const listed = await exec('ps', ['-A', '-ww', '-o', 'pid=,ppid=,uid=,etime=,command='], { timeout: 3000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }).catch(() => undefined);
-  if (!listed) return { servers, attached };
-  const uid = process.getuid?.();
-  for (const line of listed.stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    if (!match || (uid !== undefined && Number(match[3]) !== uid)) continue;
-    const command = match[5]!;
-    // A service's control client is its child; one whose service died is left to init and attaches nobody.
-    const client = /^tmux -S (.+?) -C attach-session\b/.exec(command);
-    if (client) { if (Number(match[2]) > 1) attached.add(canonical(client[1]!)); continue; }
-    // A server shows the argv of the command that started it, `start-server` first.
-    const head = /^tmux -S (.+?) start-server ;/.exec(command);
-    if (!head || !SIGNATURE.test(command)) continue;
-    const stateDir = new RegExp(`; set-option -g ${TMUX_STATE_DIR_OPTION} (.+?) ;`).exec(command)?.[1];
-    const ownerPid = Number(new RegExp(`; set-option -g ${TMUX_OWNER_PID_OPTION} (\\d+) ;`).exec(command)?.[1]);
-    servers.push({ pid: Number(match[1]), ageSec: elapsedSeconds(match[4]!), socket: head[1]!, ...(stateDir ? { stateDir } : {}), ...(ownerPid > 0 ? { ownerPid } : {}) });
-  }
-  return { servers, attached };
+  const candidates = [...table.rows.values()].filter(row => row.name.startsWith('tmux'));
+  const inspected = await mapProcesses(candidates, async row => {
+    const argv = (await details(row, ['argv']))?.argv;
+    if (!argv) return false;
+    const socket = argv[2];
+    if (!socket || basename(argv[0] ?? '') !== 'tmux' || argv[1] !== '-S') return true;
+    if (argv[3] === '-C' && argv[4] === 'attach-session' && row.ppid > 1) attached.add(canonical(socket));
+    if (argv[3] !== 'start-server' || argv[4] !== ';') return true;
+    // Older servers received all options on the startup command. Current launches stage the
+    // server with exit-empty off and set the Riffet markers via a second, secret-bearing client.
+    const staged = argv.slice(5).join(' ') === 'show-options -sv exit-empty ; set-option -s exit-empty off';
+    let stateDir = option(argv, TMUX_STATE_DIR_OPTION), ownerPid = Number(option(argv, TMUX_OWNER_PID_OPTION));
+    if (staged) {
+      const markers = await serverMarkers(socket);
+      if (!markers?.stateDir || !markers.ownerPid) return true;
+      stateDir = markers.stateDir;
+      ownerPid = markers.ownerPid;
+    } else if (option(argv, 'remain-on-exit') !== 'on') return true;
+    servers.push({ pid: row.pid, ageSec: row.elapsedSec, socket, ...(stateDir ? { stateDir } : {}), ...(ownerPid > 0 ? { ownerPid } : {}) });
+    return true;
+  });
+  return { servers, attached, complete: inspected.every(Boolean) };
 }
 
-/** `ps`'s `[[dd-]hh:]mm:ss`. */
-function elapsedSeconds(value: string): number {
-  const [days, clock] = value.includes('-') ? value.split('-') as [string, string] : ['0', value];
-  return clock.split(':').map(Number).reduce((total, part) => total * 60 + part, 0) + Number(days) * 86_400;
-}
-
-function lockHolder(stateDir: string): number | undefined {
-  try { return Number(readFileSync(join(stateDir, 'server.lock'), 'utf8')) || undefined; } catch { return undefined; }
+/** An unreadable or partially written lock is not evidence that its owner exited. */
+function stateLocked(stateDir: string): boolean {
+  try {
+    const pid = Number(readFileSync(join(stateDir, 'server.lock'), 'utf8'));
+    return !Number.isSafeInteger(pid) || pid < 1 || processExists(pid);
+  } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
 }
 
 export function processExists(pid: number | undefined): boolean {
-  if (!pid || !Number.isSafeInteger(pid)) return false;
+  if (!pid || pid < 1 || !Number.isSafeInteger(pid)) return false;
   try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
 }
 
 /** The system temp directory and `/tmp`, each by both of its paths (macOS links `/tmp` to `/private/tmp`). */

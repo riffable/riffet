@@ -229,7 +229,7 @@ async function awaitServiceStart(dir: string, since: number, offset: number, pre
     for (const deadline = Date.now() + SERVER_BUDGET.startupStallMs; ;) {
       const record = await active(dir);
       if (record && record.instanceId !== previous?.instanceId) return record;
-      const starting = startingServer(dir);
+      const starting = await startingServer(dir);
       if (starting && starting.pid !== previous?.pid) return await waitForStartup({ dir, pid: starting.pid, since, offset }, progress);
       if (Date.now() > deadline) throw new CliError('The login service has not started Riffet', ['riffet service status', 'riffet logs']);
       await new Promise(done => setTimeout(done, 200));

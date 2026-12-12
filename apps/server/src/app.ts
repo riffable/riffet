@@ -761,7 +761,7 @@ export async function createApp(options: AppOptions = {}) {
   // Not app.log: the daemon runs without a Fastify logger, and a stall nobody sees is the problem this reports.
   const loopHealthMonitor=startLoopHealth({warn:(fields,message)=>console.warn(`[riffet] ${message}`,fields)},options.profileStalls?join(stateDir,'diagnostics'):undefined);
   monitor.start();
-  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostTmux===false?undefined:async()=>[...await sweepOrphanTmuxServers({ownSocket:terminal.socket,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000}),...await sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000})]});
+  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostTmux===false?undefined:async table=>[...await sweepOrphanTmuxServers({ownSocket:terminal.socket,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000},table),...await sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000},table)]});
   reclaimer.start();
   reclaimerRef=reclaimer;
   // Made before anyone can ask for it, so a phone opening the list sees it at once. A failure costs quick chat, not the server.

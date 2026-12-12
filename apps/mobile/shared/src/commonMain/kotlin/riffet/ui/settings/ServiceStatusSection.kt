@@ -155,7 +155,7 @@ internal fun ServiceStatusPage(
             onConfirm = {
                 confirming = null
                 scope.launch {
-                    try { api.terminateServiceProcess(process.pid); read() } catch (cancellation: CancellationException) { throw cancellation } catch (failure: Throwable) {
+                    try { api.terminateServiceProcess(process.pid, requireNotNull(process.instance)); read() } catch (cancellation: CancellationException) { throw cancellation } catch (failure: Throwable) {
                         error = failure.message?.takeIf { it.isNotBlank() } ?: endFailed
                     }
                 }
@@ -297,7 +297,7 @@ private fun ProcessRow(process: ServiceProcess, usage: AgentProcessUsage?, onOpe
             subtitle = listOfNotNull("CPU ${percent(process.cpuPercent)} · ${bytes(process.rssBytes)} · ${duration(process.elapsedSec)}", status).joinToString(" · "),
             leading = { Box(Modifier.size(8.dp).clip(CircleShape).background(processTint(process))) },
             trailing = { Text(process.pid.toString(), style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg4) },
-            modifier = Modifier.combinedClickable(onLongClick = { if (process.canTerminate) menu = true }, onClick = onOpen),
+            modifier = Modifier.combinedClickable(onLongClick = { if (process.canTerminate && process.instance != null) menu = true }, onClick = onOpen),
         )
         Box(Modifier.align(Alignment.TopEnd)) {
             RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -321,7 +321,7 @@ private fun ColumnScope.ProcessDetail(process: ServiceProcess, onEnd: () -> Unit
         process.sessionTitle?.let { SettingsValueRow(stringResource(Res.string.settings_service_sessions), it) }
         SettingsValueRow(stringResource(Res.string.setm_process_command), process.command, mono = true)
     }
-    if (process.canTerminate) SettingsGroup("") {
+    if (process.canTerminate && process.instance != null) SettingsGroup("") {
         SettingsActionRow(stringResource(Res.string.settings_service_end_process), onClick = onEnd, danger = true)
     }
 }

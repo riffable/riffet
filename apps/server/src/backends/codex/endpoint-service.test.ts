@@ -39,30 +39,17 @@ vi.mock('../../exec.js', async (importOriginal) => {
   };
 });
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return {
-    ...actual,
-    readFile: async (path: string | Buffer | URL, ...args: unknown[]) => {
-      const match = /\/proc\/(\d+)\/cmdline$/.exec(String(path));
-      if (match) {
-        const argv = state.processArgv[match[1]!];
-        if (!argv) throw Object.assign(new Error('No such process'), { code: 'ENOENT' });
-        return Buffer.from(`${argv.join('\0')}\0`);
-      }
-      return await actual.readFile(path as never, ...(args as [never]));
-    },
-    readlink: async (path: string | Buffer | URL, ...args: unknown[]) => {
-      const match = /\/proc\/(\d+)\/cwd$/.exec(String(path));
-      if (match) {
-        const cwd = state.processCwd[match[1]!];
-        if (!cwd) throw Object.assign(new Error('No such process'), { code: 'ENOENT' });
-        return cwd;
-      }
-      return await actual.readlink(path as never, ...(args as [never]));
-    },
-  };
-});
+vi.mock('../../process/index.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../process/index.js')>()),
+  snapshot: async () => {
+    state.calls.push({ command: 'snapshot', args: [] });
+    if (Object.keys(state.processErrors).length) return undefined;
+    const children = new Map(Object.entries(state.processChildren).map(([pid, pids]) => [Number(pid), pids]));
+    const pids = [...children.keys(), ...[...children.values()].flat()];
+    return { rows: new Map(pids.map(pid => [pid, { pid }])), children, complete: true };
+  },
+  details: async ({ pid }: { pid: number }) => ({ argv: state.processArgv[pid] ?? ['/bin/zsh', '-i'], cwd: state.processCwd[pid] }),
+}));
 
 const threadId = 'a9d865e1-b3a4-4910-8487-222c985f0040';
 const terminalId = 'terminal-codex-endpoint';
@@ -72,10 +59,6 @@ const secondCandidatePid = 103;
 
 function failure(): NodeJS.ErrnoException {
   return Object.assign(new Error('mock command failed'), { code: 'ENOENT' });
-}
-
-function psQuote(arg: string): string {
-  return /\s/.test(arg) ? `'${arg.replaceAll("'", "'\\''")}'` : arg;
 }
 
 function fakeExecFile(): void {
@@ -99,41 +82,6 @@ function fakeExecFile(): void {
         if (state.marker) stdout = `${state.marker}\n`;
         else error = failure();
       } else error = failure();
-    } else if (command === 'ps' && args.includes('pid=,ppid=,command=')) {
-      const firstError = Object.values(state.processErrors).find(value => value !== undefined);
-      if (firstError !== undefined) {
-        error = Object.assign(new Error('ps failed'), { code: firstError });
-      } else {
-        const parents = new Map<number, number>();
-        for (const [parent, children] of Object.entries(state.processChildren)) {
-          const parentPid = Number(parent);
-          if (!parents.has(parentPid)) parents.set(parentPid, 1);
-          for (const child of children) parents.set(child, parentPid);
-        }
-        for (const pid of Object.keys(state.processArgv)) {
-          const num = Number(pid);
-          if (!parents.has(num)) parents.set(num, 1);
-        }
-        stdout = [...parents.entries()]
-          .map(([pid, ppid]) => {
-            const argv = state.processArgv[String(pid)] ?? ['/bin/zsh', '-i'];
-            return `${pid} ${ppid} ${argv.map(psQuote).join(' ')}`;
-          })
-          .join('\n') + '\n';
-      }
-    } else if (command === 'ps') {
-      const pid = args[args.indexOf('-p') + 1]!;
-      const argv = state.processArgv[pid];
-      if (argv) stdout = `${argv.map(psQuote).join(' ')}\n`;
-      else error = failure();
-    } else if (command === 'lsof') {
-      const pids = (args[args.indexOf('-p') + 1] ?? '').split(',').filter(Boolean);
-      const chunks = pids.flatMap(pid => {
-        const cwd = state.processCwd[pid];
-        return cwd ? [`p${pid}\nfcwd\nn${cwd}\n`] : [];
-      });
-      if (chunks.length) stdout = chunks.join('');
-      else error = failure();
     } else error = failure();
     queueMicrotask(() => callback(error, stdout, ''));
     return undefined;
@@ -193,7 +141,7 @@ describe('codexTerminalEndpoint', () => {
   const lookup = (thread: string, directory: string, expected?: string) => codexTerminalEndpoint({
     getSession: id => store.getSession(id), getProject: id => store.getProject(id), terminal: service,
   }, sessionId, terminalId, thread, directory, expected);
-  const scanned = () => state.calls.some(({ command }) => command === 'pgrep' || command === 'ps' || command === 'lsof');
+  const scanned = () => state.calls.some(({ command }) => command === 'snapshot');
 
   afterEach(() => {
     vi.useRealTimers();
@@ -253,10 +201,10 @@ describe('codexTerminalEndpoint', () => {
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
 
-  it.each(['ENOENT', 2])('rejects an incomplete process tree when ps fails with %s', async code => {
+  it('rejects an incomplete process tree when sampling fails', async () => {
     state.processChildren[String(panePid)] = [candidatePid, secondCandidatePid];
     addCandidate(candidatePid, 'unix:///first-owner.sock', cwd);
-    state.processErrors[String(secondCandidatePid)] = code;
+    state.processErrors[String(secondCandidatePid)] = 'unreadable';
 
     expect(await lookup(threadId, cwd)).toBeUndefined();
   });
@@ -303,7 +251,7 @@ describe('codexTerminalEndpoint', () => {
     vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValue(6000);
 
     expect(await lookup(threadId, cwd)).toBeUndefined();
-    expect(state.calls.some(({ command }) => command === 'pgrep' || command === 'ps' || command === 'lsof')).toBe(false);
+    expect(state.calls.some(({ command }) => command === 'snapshot')).toBe(false);
   });
 
   it('ends a hung lookup at its deadline and allows the next lookup to recover', async () => {

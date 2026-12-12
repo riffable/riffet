@@ -8,13 +8,15 @@ import type { ProjectContext, TaskActionSpec } from '@riffet/plugin-api';
 import type {
   Project, Task, TaskAction, TaskActionIcon, TaskActionPresentation, TaskActionsResponse, TaskDiagnostic, TaskEvent, TaskLogChunk, TaskLogRecords, TaskLogRule, TaskLogTone, TaskParamField, TaskParams, TaskState,
 } from '../../../../packages/contracts/src/index.js';
+import { signalOwnedGroup } from '../../../../packages/plugin-api/src/kit/child-process.js';
 import { AppError, requireString } from '../errors.js';
 import { terminalEnvironment } from '../environment.js';
 import type { OwnedTaskProvider } from '../plugins/registry.js';
 import { isWithin, projectRoot } from '../workspace/scope.js';
 import { checkCommand, checkGlobs, diagnosticsContext, expandArtifacts, projectContext, resolveWorkingDirectory } from './files.js';
-import { identify, isAlive, processStart, readExitCode, signalExitCode, signalGroup, spawnTask } from './process.js';
+import { identify, prepareTask, readExitCode, requestHostCancel, signalExitCode, watchHost } from './process.js';
 import { TaskStore, isOpen, type ApprovalKey, type StoredTask } from './store.js';
+import { taskTreeDrained, taskTreeRoot } from './tree.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
 
 const POLL_MS = 500;
@@ -73,9 +75,13 @@ export interface TaskServiceOptions {
 interface Watch {
   timer?: NodeJS.Timeout;
   child?: ChildProcess;
+  onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
+  lifetime?: ReturnType<typeof watchHost>;
   /** Set when the process this server started has exited. */
   exited?: { code: number | null; signal: NodeJS.Signals | null };
   busy: boolean;
+  cancelSent?: boolean;
+  kill?: NodeJS.Timeout;
 }
 
 type Outcome = { kind: 'exit'; exitCode: number } | { kind: 'gone' } | { kind: 'other'; reason: string };
@@ -227,9 +233,9 @@ function checkInstalledPlan(plan: { file: string; args: string[]; env: Record<st
  * The sha256 of the plan as the user is shown it (file, args, project-relative cwd, env in name order) in the project it runs
  * in: what an approval is for. The same `./gradlew` in another project is another project's file, so it asks again there.
  */
-function planFingerprint(projectId: string, plan: { file: string; args: string[]; cwd: string; env: Record<string, string> }): string {
+function planFingerprint(projectId: string, plan: { file: string; args: string[]; cwd: string; env: Record<string, string>; completion?: 'tree' }): string {
   const env = Object.entries(plan.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return createHash('sha256').update(JSON.stringify({ projectId, file: plan.file, args: plan.args, cwd: plan.cwd, env })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ projectId, file: plan.file, args: plan.args, cwd: plan.cwd, env, completion: plan.completion })).digest('hex');
 }
 
 /**
@@ -244,7 +250,6 @@ function planFingerprint(projectId: string, plan: { file: string; args: string[]
 export class TaskService {
   private readonly store: TaskStore;
   private readonly watched = new Map<string, Watch>();
-  private readonly kills = new Map<string, NodeJS.Timeout>();
   private readonly listeners = new Set<(event: TaskEvent) => void>();
   private readonly actionsCache = new Map<string, { at: number; key: string; result: Promise<TaskActionsResponse> }>();
   private tail: Promise<unknown> = Promise.resolve();
@@ -433,6 +438,10 @@ export class TaskService {
 
     const plan = await this.checkPlan(raw, root);
     if (owned.source === 'installed') checkInstalledPlan(plan);
+    const treeRoot = plan.completion === 'tree' ? await taskTreeRoot() : undefined;
+    if (plan.completion === 'tree' && !treeRoot) {
+      throw new AppError('TASK_SCOPE_UNAVAILABLE', 'Whole-task completion requires a delegated Linux cgroup v2 directory', 409);
+    }
     if (plan.lock) {
       const holder = this.store.holder(project.id, plan.lock);
       if (holder) throw new AppError('TASK_BUSY', 'Another task of this project holds the same lock', 409, { taskId: holder.task.id, lock: plan.lock });
@@ -448,31 +457,42 @@ export class TaskService {
         title: spec.title, params, state: 'running', startedAt: now(),
       },
       fingerprint: identity, root, cwd: plan.cwd,
-      plan: { file: plan.file, args: plan.args, ...(plan.lock ? { lock: plan.lock } : {}), ...(plan.artifacts.length ? { artifacts: plan.artifacts } : {}) },
+      plan: { file: plan.file, args: plan.args, completion: plan.completion, ...(plan.lock ? { lock: plan.lock } : {}), ...(plan.artifacts.length ? { artifacts: plan.artifacts } : {}) },
     };
-    // The record comes first: a crash between it and the process leaves a task that recovery marks unknown, never a process nobody knows of.
+    // prepareTask cannot run the user's command until we release it after saving its identity.
+    stored.preparing = true;
     this.store.insert(stored);
-    let child: ChildProcess;
+    let prepared: Awaited<ReturnType<typeof prepareTask>>;
     try {
-      child = spawnTask({ file: plan.file, args: plan.args, cwd: plan.cwd, env: { ...(this.options.environment?.() ?? { ...process.env, ...terminalEnvironment() }), ...plan.env }, logPath: this.logPath(id), exitPath: this.exitPath(id) });
+      prepared = await prepareTask({
+        file: plan.file, args: plan.args, cwd: plan.cwd, killGraceMs: this.killGraceMs, treeRoot,
+        env: { ...(this.options.environment?.() ?? { ...process.env, ...terminalEnvironment() }), ...plan.env, RIFFET_TASK_CGROUP_ROOT: undefined },
+        logPath: this.logPath(id), exitPath: this.exitPath(id),
+      });
     } catch (error) { return this.view(this.spawnFailed(stored, error)); }
-    if (child.pid === undefined) {
-      const error = await new Promise<Error>(resolve => child.once('error', resolve));
-      return this.view(this.spawnFailed(stored, error));
+    const { child, identity: processIdentity } = prepared;
+    try {
+      if (this.closed) throw new Error('Task preparation interrupted');
+      if (child.exitCode !== null || child.signalCode !== null) {
+        child.stdin?.destroy();
+        return this.view(this.spawnFailed(stored, 'Task host exited before launch'));
+      }
+      stored.process = processIdentity;
+      delete stored.preparing;
+      this.store.save(stored);
+      this.watch(id, child);
+      child.stdin!.end(processIdentity.host ? Buffer.of(1) : 'run\n');
+    } catch (error) {
+      child.stdin?.destroy();
+      throw error;
     }
-    stored.process = { pid: child.pid, pgid: child.pid };
-    this.store.save(stored);
-    this.watch(id, child);
     this.emit(stored.task);
-    const started = await processStart(child.pid);
-    const current = this.store.get(id);
-    if (started && current?.process && isOpen(current.task.state)) { current.process.start = started; this.store.save(current); }
-    return this.view(this.store.get(id) ?? stored);
+    return this.view(stored);
   }
 
   /** Passes a plan the user has approved for this plugin version, or when `confirm` is its fingerprint (and records that); otherwise asks for confirmation. */
-  private confirmed(owned: OwnedTaskProvider, actionId: string, projectId: string, plan: { file: string; args: string[]; cwd: string; env: Record<string, string> }, root: string, confirm: unknown): void {
-    const shown = { file: plan.file, args: plan.args, cwd: relative(root, plan.cwd) || '.', env: plan.env };
+  private confirmed(owned: OwnedTaskProvider, actionId: string, projectId: string, plan: { file: string; args: string[]; cwd: string; env: Record<string, string>; completion?: 'tree' }, root: string, confirm: unknown): void {
+    const shown = { file: plan.file, args: plan.args, cwd: relative(root, plan.cwd) || '.', env: plan.env, completion: plan.completion };
     const fingerprint = planFingerprint(projectId, shown);
     const key: ApprovalKey = { pluginId: owned.owner, version: owned.version ?? 'unversioned', providerId: owned.provider.id, actionId };
     if (this.store.approved(key, fingerprint)) return;
@@ -480,21 +500,24 @@ export class TaskService {
     this.store.approve(key, fingerprint);
   }
 
-  private async checkPlan(raw: unknown, root: string): Promise<{ file: string; args: string[]; cwd: string; env: Record<string, string>; lock?: string; artifacts: string[] }> {
+  private async checkPlan(raw: unknown, root: string): Promise<{ file: string; args: string[]; cwd: string; env: Record<string, string>; lock?: string; completion?: 'tree'; artifacts: string[] }> {
     const invalid = (message: string) => new AppError('TASK_PLAN_INVALID', message, 502);
     if (!isRecord(raw)) throw invalid('The provider returned no plan');
-    const { args, env, lock } = raw;
+    const { args, env, lock, completion } = raw;
+    if (completion !== undefined && completion !== 'command' && completion !== 'tree') throw invalid('Invalid task completion scope');
     if (!Array.isArray(args) || args.length > 256 || args.some(arg => typeof arg !== 'string' || arg.length > 16_384 || arg.includes('\0'))) throw invalid('The plan\'s args must be a list of strings');
     if (env !== undefined && (!isRecord(env) || Object.keys(env).length > 64 || Object.entries(env).some(([name, value]) => !ENV_NAME.test(name) || typeof value !== 'string' || value.length > 32_768 || value.includes('\0')))) throw invalid('The plan\'s env must map names to strings');
     if (lock !== undefined && (typeof lock !== 'string' || !lock || lock.length > 100)) throw invalid('The plan\'s lock must be a short string');
+    if (env && Object.hasOwn(env, 'RIFFET_TASK_CGROUP_ROOT')) throw invalid('Task plans cannot configure cgroup delegation');
     const artifacts = checkGlobs(raw.artifacts);
     const cwd = await resolveWorkingDirectory(root, raw.cwd as string | undefined);
     const file = await checkCommand(root, cwd, raw.file);
-    return { file, args: args as string[], cwd, env: { ...(env as Record<string, string> | undefined) }, ...(lock ? { lock } : {}), artifacts };
+    return { file, args: args as string[], cwd, env: { ...(env as Record<string, string> | undefined) }, ...(lock ? { lock } : {}), ...(completion === 'tree' ? { completion } : {}), artifacts };
   }
 
   private spawnFailed(stored: StoredTask, error: unknown): StoredTask {
     try { appendFileSync(this.logPath(stored.task.id), `Could not start the process: ${error instanceof Error ? error.message : String(error)}\n`); } catch { /* the state says it */ }
+    delete stored.preparing;
     stored.task.state = 'failed';
     stored.task.endedAt = now();
     this.store.save(stored);
@@ -504,40 +527,49 @@ export class TaskService {
 
   // ── Cancel ─────────────────────────────────────────────────────────────────
 
-  /** Asks the task to stop: SIGTERM to its process group, SIGKILL after the grace period. It is `cancelled` only once the process is seen to be gone. */
+  /** The request is durable before delivery. A recovered native host owns the grace period. */
   cancel(id: string): Promise<Task> {
     return this.exclusive(async () => {
-      const first = this.stored(id);
-      if (first.task.state !== 'running') return this.view(first);
-      // A process this server started is trusted; one it adopted after a restart is matched first, so a reused pid is never signalled.
-      const identity = this.watched.get(id)?.child ? 'same' : await identify(first.process);
-      const stored = this.store.get(id)!;
+      const stored = this.stored(id);
       if (stored.task.state !== 'running') return this.view(stored);
+      const watch = this.watched.get(id);
+      if (!watch || watch.exited || (!stored.process?.host && !watch.child)) {
+        throw new AppError('TASK_CONTROL_UNAVAILABLE', 'This task cannot be stopped safely after a restart', 409);
+      }
       stored.task.state = 'cancelling';
       stored.task.cancelRequestedAt = now();
       this.store.save(stored);
       this.emit(stored.task);
-      if (identity === 'same' && stored.process) {
-        signalGroup(stored.process.pgid, 'SIGTERM');
-        this.armKill(id, this.killGraceMs);
-      }
+      await this.stop(stored, watch);
+      if (!watch.cancelSent && this.watched.get(id) === watch) this.schedule(id, watch);
       return this.view(stored);
     });
   }
 
-  private armKill(id: string, delayMs: number): void {
-    if (this.closed) return;
-    clearTimeout(this.kills.get(id));
-    const timer = setTimeout(() => {
-      this.kills.delete(id);
-      void (async () => {
-        const stored = this.store.get(id);
-        if (!stored?.process || !isOpen(stored.task.state)) return;
-        if (this.watched.get(id)?.child || (await identify(stored.process)) === 'same') signalGroup(stored.process.pgid, 'SIGKILL');
-      })().catch(() => undefined);
-    }, Math.max(0, delayMs));
-    timer.unref();
-    this.kills.set(id, timer);
+  private async stop(stored: StoredTask, watch: Watch): Promise<void> {
+    const { process: identity, task: { id } } = stored;
+    if (!identity || watch.cancelSent || watch.exited || this.watched.get(id) !== watch) return;
+    if (identity.host) {
+      // The host recognises only the token given over its original private pipe. A
+      // duplicate after an interrupted acknowledgement cannot reset its deadline.
+      if (!watch.child && await identify(identity.host) !== 'same') return;
+      if (this.watched.get(id) !== watch) return;
+      watch.cancelSent = await requestHostCancel(this.directory(id), identity.host);
+      return;
+    }
+    // Development wrapper only. Never reconstruct authority from the recorded PGID.
+    const { child } = watch;
+    if (!child) return;
+    const send = (signal: NodeJS.Signals): boolean => {
+      try { return signalOwnedGroup(child, signal); }
+      catch (error) { console.warn(`[riffet] task ${id} could not receive ${signal}:`, error); return false; }
+    };
+    if (!send('SIGTERM')) return;
+    watch.cancelSent = true;
+    watch.kill = setTimeout(() => {
+      if (this.watched.get(id) === watch && !watch.exited) send('SIGKILL');
+    }, this.killGraceMs);
+    watch.kill.unref();
   }
 
   // ── Watching ───────────────────────────────────────────────────────────────
@@ -546,50 +578,90 @@ export class TaskService {
     if (this.closed || this.watched.has(id)) return;
     const watch: Watch = { busy: false, ...(child ? { child } : {}) };
     this.watched.set(id, watch);
-    child?.once('exit', (code, signal) => { watch.exited = { code, signal }; void this.check(id); });
-    this.schedule(id);
+    if (!child) {
+      if (this.store.get(id)?.process?.host) {
+        watch.lifetime = watchHost(this.directory(id));
+        watch.lifetime?.once('close', () => {
+          if (this.watched.get(id) !== watch) return;
+          watch.lifetime = undefined;
+          void this.check(id);
+        });
+      }
+      return;
+    }
+    watch.onExit = (code, signal) => {
+      if (this.watched.get(id) !== watch) return;
+      watch.exited = { code, signal };
+      clearTimeout(watch.kill);
+      void this.check(id);
+    };
+    child.once('exit', watch.onExit);
   }
 
-  private schedule(id: string): void {
-    const watch = this.watched.get(id);
-    if (!watch || this.closed) return;
+  private schedule(id: string, watch: Watch): void {
+    clearTimeout(watch.timer);
     watch.timer = setTimeout(() => void this.check(id), this.pollMs);
     watch.timer.unref();
   }
 
   private unwatch(id: string): void {
-    clearTimeout(this.watched.get(id)?.timer);
+    const watch = this.watched.get(id);
+    clearTimeout(watch?.timer);
+    clearTimeout(watch?.kill);
+    if (watch?.onExit) watch.child?.off('exit', watch.onExit);
+    watch?.lifetime?.destroy();
     this.watched.delete(id);
-    clearTimeout(this.kills.get(id));
-    this.kills.delete(id);
   }
 
-  /** One look at a task: finished if its exit file exists, or its process is gone. */
+  /** Common path for recovering, retrying uncertain probes and observing a child exit. */
   private async check(id: string): Promise<void> {
     const watch = this.watched.get(id);
     if (!watch || watch.busy || this.closed) return;
     watch.busy = true;
     clearTimeout(watch.timer);
+    let retry = true;
     try {
       const stored = this.store.get(id);
       if (!stored || !isOpen(stored.task.state)) { this.unwatch(id); return; }
       const code = await readExitCode(this.exitPath(id));
+      if (this.watched.get(id) !== watch) return;
       if (code !== undefined) return await this.finish(stored, { kind: 'exit', exitCode: code });
-      if (watch.exited) {
-        // The wrapper died before it could write: killed from outside, or by the SIGKILL that follows a cancel. The status is the shell's own.
+
+      const identity = stored.process;
+      if (watch.exited && !identity?.host) {
         const lost = watch.exited.code ?? signalExitCode(watch.exited.signal);
         return await this.finish(stored, lost === undefined ? { kind: 'gone' } : { kind: 'exit', exitCode: lost });
       }
-      if (!watch.child && !(stored.process && isAlive(stored.process.pid))) {
-        // It may have written its code between the two looks.
-        const late = await readExitCode(this.exitPath(id));
-        return await this.finish(stored, late === undefined ? { kind: 'gone' } : { kind: 'exit', exitCode: late });
+      if (stored.task.state === 'cancelling') await this.stop(stored, watch);
+      if (watch.child && !watch.exited) {
+        // A live direct parent reports its own exit. No periodic process or file lookups.
+        retry = stored.task.state === 'cancelling' && !watch.cancelSent;
+        return;
       }
+      // The command can exit just before its parent publishes the receipt.
+      // Conversely a dead host does not prove that its command has stopped.
+      if (identity?.host && !watch.exited) {
+        const host = await identify(identity.host);
+        if (host === 'same' && watch.lifetime && !watch.lifetime.destroyed) {
+          retry = stored.task.state === 'cancelling' && !watch.cancelSent;
+          return;
+        }
+        if (host === 'same' || host === 'unknown') return;
+      }
+      const result = await identify(identity);
+      if (result === 'same' || result === 'unknown') return;
+      if (stored.plan.completion === 'tree' && !await taskTreeDrained(id, identity?.start, identity?.treeEvents)) return;
+      const late = await readExitCode(this.exitPath(id));
+      if (this.watched.get(id) !== watch) return;
+      if (late !== undefined) return await this.finish(stored, { kind: 'exit', exitCode: late });
+      await this.finish(stored, result === 'gone' ? { kind: 'gone' } : {
+        kind: 'other', reason: 'The recorded process id was reused. The replacement was left alone.',
+      });
     } catch (error) {
       console.warn(`[riffet] task ${id} could not be checked:`, error instanceof Error ? error.message : error);
     } finally {
       watch.busy = false;
-      if (this.watched.get(id) === watch) this.schedule(id);
+      if (retry && this.watched.get(id) === watch) this.schedule(id, watch);
     }
   }
 
@@ -634,8 +706,10 @@ export class TaskService {
   private async finish(stored: StoredTask, outcome: Outcome): Promise<void> {
     const id = stored.task.id;
     const { diagnostics, note } = await this.diagnose(stored);
-    const files = outcome.kind === 'exit' && outcome.exitCode === 0 && stored.plan.artifacts ? await expandArtifacts(stored.root, stored.plan.artifacts).catch(() => []) : [];
+    const treeStopped = stored.plan.completion === 'tree' && await readExitCode(join(this.directory(id), 'tree-stopped')) === 1;
+    const files = !treeStopped && outcome.kind === 'exit' && outcome.exitCode === 0 && stored.plan.artifacts ? await expandArtifacts(stored.root, stored.plan.artifacts).catch(() => []) : [];
     // Read again: a cancel may have been recorded while the log was read, and only one writer's state may stand.
+    if (this.closed) return;
     const fresh = this.store.get(id);
     if (!fresh || !isOpen(fresh.task.state)) { this.unwatch(id); return; }
     const { task } = fresh;
@@ -643,7 +717,7 @@ export class TaskService {
     let state: TaskState;
     if (outcome.kind === 'exit') {
       task.exitCode = outcome.exitCode;
-      state = outcome.exitCode === 0 ? 'succeeded' : cancelled ? 'cancelled' : 'failed';
+      state = outcome.exitCode === 0 && !treeStopped ? 'succeeded' : cancelled ? 'cancelled' : 'failed';
     } else if (outcome.kind === 'gone' && cancelled) state = 'cancelled';
     else {
       state = 'unknown';
@@ -661,31 +735,23 @@ export class TaskService {
     this.unwatch(id);
     this.emit(task);
     this.prune();
+    if (fresh.plan.completion === 'tree') await taskTreeDrained(id, fresh.process?.start, fresh.process?.treeEvents, true);
   }
 
   // ── Recovery ───────────────────────────────────────────────────────────────
 
-  /**
-   * Run once when the server starts. A task still `running` or `cancelling` is finished if its exit
-   * file exists, followed again if its process is alive and is the one that was started, and
-   * otherwise `unknown`. Nothing is ever started again.
-   */
+  /** Reattach to the original work only. An uncertain probe retains its lock and is retried. */
   async recover(): Promise<void> {
     for (const stored of this.store.open()) {
-      const id = stored.task.id;
-      try {
-        const code = await readExitCode(this.exitPath(id));
-        if (code !== undefined) { await this.finish(stored, { kind: 'exit', exitCode: code }); continue; }
-        if (!stored.process) { await this.finish(stored, { kind: 'other', reason: 'The server stopped before the process was started.' }); continue; }
-        const identity = await identify(stored.process);
-        if (identity === 'same') {
-          this.watch(id);
-          if (stored.task.state === 'cancelling') this.armKill(id, Math.max(0, Date.parse(stored.task.cancelRequestedAt ?? '') + this.killGraceMs - Date.now() || 0));
-        } else if (identity === 'gone') await this.finish(stored, { kind: 'gone' });
-        else await this.finish(stored, { kind: 'other', reason: 'A process with the recorded id exists but could not be matched to this task, so it was left alone.' });
-      } catch (error) { console.warn(`[riffet] task ${id} could not be recovered:`, error instanceof Error ? error.message : error); }
+      if (this.closed) return;
+      if (stored.preparing) {
+        this.spawnFailed(stored, new Error('The server stopped before releasing the command'));
+        continue;
+      }
+      this.watch(stored.task.id);
+      await this.check(stored.task.id);
     }
-    this.prune();
+    if (!this.closed) this.prune();
   }
 
   /** Finished tasks past their retention: the newest per project stay, and so does anything recent. */
@@ -702,8 +768,6 @@ export class TaskService {
   close(): void {
     this.closed = true;
     for (const id of [...this.watched.keys()]) this.unwatch(id);
-    for (const timer of this.kills.values()) clearTimeout(timer);
-    this.kills.clear();
     this.listeners.clear();
     this.store.close();
   }

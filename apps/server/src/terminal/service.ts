@@ -9,11 +9,11 @@ import type {
 import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError, requireString } from '../errors.js';
-import { ExecError, exec } from '../exec.js';
+import { canTerminateInstance, snapshot } from '../process/index.js';
+import { stopInstances } from '../process/stop.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
 import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
-import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { resolveTerminalAppearance, sameTerminalAppearance } from './appearance.js';
 import { launchArgAccepted } from './launch-args.js';
 import { preferredTerminalHost } from './mux-bin.js';
@@ -24,8 +24,7 @@ import {
   type MuxSurfaceFramePayload,
   type MuxSurfaceWatchOptions,
 } from './mux-host.js';
-import { processExists } from './orphans.js';
-import { PaneInspector, surfaceBaseKey } from './pane-inspection.js';
+import { collectDescendantPids, PaneInspector, surfaceBaseKey } from './pane-inspection.js';
 import { detectShellKind, prepareShellLaunch } from './shell-integration.js';
 import { TerminalStream } from './stream.js';
 import { surfaceOptionsKey } from './surface-frame.js';
@@ -288,9 +287,9 @@ export class TerminalService {
       await this.streams.attach(info, currentProject);
       return this.withRuntime(this.store.getTerminal(terminalId));
     } catch (error) {
-      await host.kill(terminalId).catch(() => undefined);
+      const stopped = await host.kill(terminalId).then(() => true, () => false);
       const stored = this.store.listTerminals().find(item => item.id === terminalId);
-      if (stored) {
+      if (stored && stopped) {
         const updated = this.store.updateTerminal(terminalId, { state: 'exited', ownerId: undefined, epoch: stored.epoch + 1 });
         this.streams.emit(terminalId, { type: 'state', terminal: updated });
         this.streams.clearObservers(terminalId);
@@ -858,7 +857,7 @@ export class TerminalService {
   tail(id: string, rows: number): Promise<{ text: string; cols: number } | undefined> { return this.inspector.tail(id, rows); }
   paneText(id: string, timeoutMs = 2000): Promise<string | undefined> { return this.inspector.paneText(id, timeoutMs); }
   reapStraySessions(minAgeMs: number, now = Date.now(), timeoutMs = 2000): Promise<string[]> { return this.inspector.reapStraySessions(minAgeMs, now, timeoutMs); }
-  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number }>; muxMissingIds?: string[] }> { return this.inspector.paneProcesses(timeoutMs); }
+  paneProcesses(timeoutMs = 2000): Promise<{ serverPid?: number; panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; muxMissingIds?: string[] }> { return this.inspector.paneProcesses(timeoutMs); }
   viewerCount(): number { return this.streams.viewerCount(); }
   hasViewer(id: string): boolean { return this.streams.hasViewer(id); }
   inspectPane(terminalId: string, sessionId: string, options: { deadline: number; select: (argv: string[], launchMarker: string | undefined) => boolean }): Promise<PaneProcess[] | undefined> {
@@ -897,14 +896,9 @@ export class TerminalService {
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
       const host = this.hosts[hostOf(info)];
-      if (expectedEpoch !== undefined) {
-        await this.forceStopPane(id, host);
-        await host.kill(id, true);
-      } else {
-        const panePid = await this.inspector.livePanePid(id, 2000);
-        await host.kill(id, false);
-        if (panePid) await stopProcessGroup(panePid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
-      }
+      const force = expectedEpoch !== undefined;
+      if (hostOf(info) === 'mux') await host.kill(id, force);
+      else await this.stopTmuxPane(id, host, force);
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);
@@ -987,7 +981,7 @@ export class TerminalService {
       if (info.state === 'exited' || this.runtime.has(id)) return;
       const host = this.hosts[hostOf(info)];
       if (isWarmupTerminal(info) && info.warmup.expiresAt <= Date.now()) {
-        await host.kill(id).catch(() => undefined);
+        await host.kill(id);
         const updated = this.store.updateTerminal(id, { state: 'exited', ownerId: undefined, epoch: info.epoch + 1 });
         this.streams.emit(id, { type: 'state', terminal: updated });
         this.streams.emit(id, { type: 'exit', exitCode: info.exitCode });
@@ -1104,48 +1098,26 @@ export class TerminalService {
     }
   }
 
-  private async forceStopPane(id: string, host: TerminalHost): Promise<void> {
+  private async stopTmuxPane(id: string, host: TerminalHost, force: boolean): Promise<void> {
     const livePid = () => host.livePanePidStrict(id, SERVER_BUDGET.nativeStopProcessLookupMs);
     const root = await livePid();
-    if (root === undefined) return;
-    // Some CLIs launch a model transport in a separate job-control group. Capture
-    // descendants while the pane still owns them and before tmux can deliver HUP/CONT.
-    const { stdout } = await exec('ps', ['-eo', 'pid=,ppid=,stat='], { timeout: SERVER_BUDGET.nativeStopProcessLookupMs });
-    const children = new Map<number, number[]>();
-    for (const line of stdout.trim().split('\n')) {
-      const [pid, parent, state] = line.trim().split(/\s+/);
-      if (state?.startsWith('Z') || Number(pid) <= 1) continue;
-      const siblings = children.get(Number(parent)) ?? [];
-      siblings.push(Number(pid));
-      children.set(Number(parent), siblings);
+    if (root === undefined) return host.kill(id);
+    // Capture the tree before tmux hangs up the pane. A transport can use a separate job-control group.
+    const table = await snapshot(Date.now() + SERVER_BUDGET.nativeStopProcessLookupMs);
+    // A normal close leaves programs that deliberately detached from the pane group alone.
+    const pids = table?.complete && (force ? collectDescendantPids(root, table, table.rows.size)
+      : table.rows.get(root)?.pgid === root ? table.groups.get(root) : undefined);
+    if (!pids || !table) {
+      if (!force) return host.kill(id);
+      throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI process tree could not be verified', 409);
     }
-    const pids = [root];
-    for (let i = 0; i < pids.length; i++) pids.push(...(children.get(pids[i]) ?? []));
-    if (await livePid() !== root) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The CLI process changed before shutdown', 409);
-    for (const pid of pids.reverse()) {
-      try { process.kill(pid, 'SIGKILL'); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
-    }
-    const deadline = Date.now() + SERVER_BUDGET.nativeStopProcessExitMs;
-    const fastCheckUntil = Math.min(deadline, Date.now() + 500);
-    while (Date.now() < fastCheckUntil) {
-      if (!pids.some(processExists)) return;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    while (Date.now() < deadline) {
-      const alive = pids.filter(processExists);
-      if (!alive.length) return;
-      const remaining = await exec('ps', ['-o', 'stat=', '-p', alive.join(',')], { timeout: Math.max(50, deadline - Date.now()) })
-        .then(result => result.stdout, error => {
-          if (error instanceof ExecError && error.code === 1) return error.stdout;
-          return undefined;
-        });
-      if (!pids.some(processExists)) return;
-      if (remaining !== undefined && !remaining.split(/\s+/).some(state => state && !state.startsWith('Z'))) return;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    if (!pids.some(processExists)) return;
-    throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI processes did not exit after shutdown', 409);
+    const current = await livePid();
+    if (current === undefined) return host.kill(id);
+    if (current !== root) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The CLI process changed before shutdown', 409);
+    const instances = pids.map(pid => table.rows.get(pid)!).reverse();
+    await host.kill(id, force);
+    const stopped = await stopInstances(instances, { force, graceMs: force && canTerminateInstance ? 0 : PANE_HANGUP_GRACE_MS });
+    if (!stopped && force) throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The CLI processes did not exit after shutdown', 409);
   }
 
   private prepareSocketDirectory(): void {

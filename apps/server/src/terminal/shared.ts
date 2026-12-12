@@ -287,6 +287,8 @@ export type TerminalSubscription = (() => void) & { ack(chars: number): void };
 /** A process found in a native terminal's pane, running in the terminal's own project directory. */
 export interface PaneProcess {
   pid: number;
+  /** Identity sampled with argv and cwd. */
+  start?: string;
   argv: string[];
   /** The pane's own process, the one tmux started, rather than one of its descendants. */
   root?: boolean;
@@ -356,7 +358,7 @@ export const LAUNCH_MARKER = /^[a-f0-9]{64}$/;
 export const LAUNCH_RECORDS_FRESH_MS = 750;
 export const MAX_PANE_PROCESSES = 32;
 /**
- * Per-command cap inside a pane lookup's budget. A cold `lsof` or a tmux server busy with a
+ * Per-command cap inside a pane lookup's budget. A tmux server busy with a
  * restart's reconnects can take a few hundred milliseconds; a tighter cap reads as "unverified"
  * and blocks writes to a terminal that was never wrong.
  */

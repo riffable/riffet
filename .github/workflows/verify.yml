@@ -129,6 +129,14 @@ jobs:
           else
             echo '::warning::The Linux runner cannot create bubblewrap namespaces. The strict sandbox test is unavailable.'
           fi
+      - name: Native process library and task host
+        run: |
+          pnpm build:process
+          cargo test --locked --manifest-path crates/riffet-process/Cargo.toml
+          node crates/riffet-process/smoke.cjs bin/process
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pnpm soak:process --seconds 1
+          fi
       - name: Tests
         run: pnpm test
       - name: Production build

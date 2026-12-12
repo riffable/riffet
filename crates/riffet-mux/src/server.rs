@@ -30,7 +30,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const OUTPUT_TAIL_CAP: usize = 512 * 1024;
 const MAX_PTY_READ_PER_TICK: usize = 64 * 1024;
-const MAX_PTY_DRAIN_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_PTY_DRAIN_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PTY_DRAIN_MS: u64 = 100;
 const MAX_CLIENT_CONTROL_BUF: usize = 16 * 1024 * 1024;
 const MAX_CLIENT_OUTPUT_BUF: usize = 4 * 1024 * 1024;
@@ -480,10 +480,21 @@ impl Drop for ClientConn {
     }
 }
 
+fn unconfirmed_exit(req_id: u32) -> Frame {
+    Frame::res_json(
+        req_id,
+        &json!({
+            "ok": false, "code": "MUX_EXIT_UNCONFIRMED",
+            "error": "Terminal exit could not be confirmed",
+        }),
+    )
+}
+
 enum KillStage {
     Grace { deadline: Instant },
     SigkillDrain { deadline: Instant },
     MasterClosedReap { deadline: Instant },
+    AwaitingExit,
 }
 
 struct KillState {
@@ -493,11 +504,12 @@ struct KillState {
 }
 
 impl KillState {
-    fn deadline(&self) -> Instant {
+    fn deadline(&self) -> Option<Instant> {
         match self.stage {
             KillStage::Grace { deadline }
             | KillStage::SigkillDrain { deadline }
-            | KillStage::MasterClosedReap { deadline } => deadline,
+            | KillStage::MasterClosedReap { deadline } => Some(deadline),
+            KillStage::AwaitingExit => None,
         }
     }
 }
@@ -656,15 +668,21 @@ impl MuxHost {
     }
 
     fn send_kill_reply_by_id(&mut self, client_id: u64, req_id: u32) {
-        let reply = Frame::res_json(
-            req_id,
-            &json!({
-                "ok": true,
-                "paneDead": self.child_exited,
-                "exitCode": self.exit_code,
-                "signal": self.exit_signal,
-            }),
-        );
+        let reply = if self.pty.is_some() && !self.child_exited {
+            unconfirmed_exit(req_id)
+        } else {
+            Frame::res_json(
+                req_id,
+                &json!({
+                    "ok": true,
+                    "exitConfirmed": self.child_exited,
+                    "created": self.pty.is_some(),
+                    "paneDead": self.child_exited,
+                    "exitCode": self.exit_code,
+                    "signal": self.exit_signal,
+                }),
+            )
+        };
         if let Some(c) = self
             .clients
             .iter_mut()
@@ -1390,6 +1408,13 @@ impl MuxHost {
 
         let now = Instant::now();
         if let Some(ref mut ks) = self.pending_kill {
+            if matches!(ks.stage, KillStage::AwaitingExit) {
+                ks.exit_after |= exit_after;
+                if let Some((cid, req_id)) = reply_target {
+                    self.send_kill_reply_by_id(cid, req_id);
+                }
+                return;
+            }
             if let Some(target) = reply_target {
                 ks.reply_targets.push(target);
             }
@@ -1468,7 +1493,8 @@ impl MuxHost {
         let stage_expired = self
             .pending_kill
             .as_ref()
-            .map(|ks| now >= ks.deadline())
+            .and_then(KillState::deadline)
+            .map(|deadline| now >= deadline)
             .unwrap_or(false);
         if !stage_expired {
             return;
@@ -1516,11 +1542,13 @@ impl MuxHost {
                 };
             }
         } else {
-            // MasterClosedReap deadline expired: final reap attempt, then force finalize
-            if let Some((code, sig)) = self.pty.as_ref().and_then(|p| p.try_wait()) {
-                self.finalize_exit(code, sig);
-            } else {
-                self.finalize_exit(None, Some(libc::SIGKILL));
+            // Expire the RPC, not the child. SIGCHLD will wake poll when waitpid can
+            // supply the real result. Keep the socket and any shutdown intent until then.
+            if let Some(ks) = self.pending_kill.as_mut() {
+                ks.stage = KillStage::AwaitingExit;
+                for (cid, req_id) in std::mem::take(&mut ks.reply_targets) {
+                    self.send_kill_reply_by_id(cid, req_id);
+                }
             }
         }
     }
@@ -1662,6 +1690,7 @@ impl MuxHost {
                             "output_tail",
                             "dual_lane_backpressure",
                             "nonblocking_kill",
+                            "confirmed_exit",
                             "metrics",
                             "surface_delta",
                             "surface_watch",
@@ -1914,6 +1943,7 @@ impl MuxHost {
                         "createdAt": created_at,
                         "alive": self.pty.is_some() && !self.child_exited,
                         "paneDead": self.child_exited,
+                        "exitConfirmed": self.child_exited,
                         "childPid": self.pty.as_ref().map(|p| p.pid),
                         "cols": cols,
                         "rows": rows,
@@ -3199,6 +3229,10 @@ impl MuxHost {
             }
 
             "ack_destroy" | "ackDestroy" => {
+                if self.pty.is_some() && !self.child_exited {
+                    self.clients[client_idx].enqueue_control(&unconfirmed_exit(req_id));
+                    return;
+                }
                 self.request_exit();
                 let reply = Frame::res_json(req_id, &json!({ "ok": true }));
                 self.clients[client_idx].enqueue_control(&reply);
@@ -3560,8 +3594,8 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
                 .unwrap_or(0);
             timeout_ms = min_poll_timeout(timeout_ms, rem.min(50));
         }
-        if let Some(ref ks) = host.pending_kill {
-            timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, ks.deadline()));
+        if let Some(deadline) = host.pending_kill.as_ref().and_then(KillState::deadline) {
+            timeout_ms = min_poll_timeout(timeout_ms, remaining_ms_ceil(now, deadline));
         }
         if host.child_exited {
             if let Some(exited_at) = host.exited_at {
@@ -3868,4 +3902,54 @@ pub fn run_serve(config: ServeConfig) -> io::Result<()> {
     }
     drop(lock_file);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn reap_timeout_leaves_the_child_tracked_until_the_real_exit() {
+        let mut host = MuxHost::new(ServeConfig {
+            socket_path: PathBuf::new(),
+            state_dir: PathBuf::new(),
+            terminal_id: "late-exit".into(),
+            dead_retention_ms: 30_000,
+            uncreated_ttl_ms: 30_000,
+            detach_stdio: false,
+        });
+        // Hold a real child at a pipe read while expiring its RPC deadline.
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read line; exit 7"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        host.pty = Some(PtyChild {
+            master_fd: -1,
+            pid: child.id() as i32,
+            pgid: child.id() as i32,
+            closed: true,
+        });
+        host.pending_kill = Some(KillState {
+            stage: KillStage::MasterClosedReap { deadline: Instant::now() },
+            reply_targets: vec![(1, 1)],
+            exit_after: true,
+        });
+        host.advance_pending_kill();
+        assert!(!host.child_exited && !host.should_exit);
+        let pending = host.pending_kill.as_ref().unwrap();
+        assert!(pending.reply_targets.is_empty() && pending.deadline().is_none());
+
+        drop(child.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !host.child_exited {
+            assert!(Instant::now() < deadline);
+            host.handle_child_exit();
+            std::thread::yield_now();
+        }
+        assert_eq!(host.exit_code, Some(7));
+        assert_eq!(host.exit_signal, None);
+        assert!(host.should_exit);
+    }
 }

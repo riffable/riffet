@@ -10,6 +10,7 @@ import { NativeInteractions } from '../agent-host/interactions.js';
 import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
+import { loopbackPorts } from '../process/index.js';
 import { backendIdOf } from '../session-identity.js';
 import { bucketOfRun } from '../store/run-lifecycle.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
@@ -617,6 +618,28 @@ export class PluginBackendDriver implements NativeBackendDriver {
       }
       return info;
     };
+    const inspectLaunch = async (terminalId: string, expected: Parameters<AgentHost['terminals']['inspect']>[1]) => {
+      const { sessionId, epoch } = ownTerminal(terminalId);
+      const { command, launchMarker } = expected;
+      if (!sessionId || !/^[a-f0-9]{64}$/.test(launchMarker)) return undefined;
+      const args = [...expected.args];
+      const deadline = Date.now() + 3000;
+      const current = () => {
+        if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
+        const terminal = ownTerminal(terminalId);
+        return terminal.sessionId === sessionId && terminal.epoch === epoch && terminal.state !== 'exited'
+          && own(sessionId).terminalId === terminalId && Date.now() < deadline;
+      };
+      const matches = await native.terminal.inspectPane?.(terminalId, sessionId, {
+        deadline,
+        select: (argv, marker) => marker === launchMarker
+          // A launcher script that `exec`s the real binary leaves that binary's path in argv[0].
+          && basename(argv[0] ?? '') === basename(command)
+          && argv.length === args.length + 1
+          && args.every((arg, index) => argv[index + 1] === arg),
+      });
+      return matches && current() ? { matches, current } : undefined;
+    };
     const readOwnSurface = async (terminalId: string, capture: () => Promise<TerminalSurfaceFrame | undefined> | undefined) => {
       if (this.revoked) throw new AppError('AGENT_HOST_REVOKED', 'Agent is disabled', 409);
       const before = ownTerminal(terminalId);
@@ -850,17 +873,17 @@ export class PluginBackendDriver implements NativeBackendDriver {
         },
         panePid: async terminalId => { ownTerminal(terminalId); return native.terminal.panePid(terminalId); },
         inspect: async (terminalId, expected) => {
-          const terminal = ownTerminal(terminalId);
-          if (!terminal.sessionId || !/^[a-f0-9]{64}$/.test(expected.launchMarker)) return undefined;
-          const matches = await native.terminal.inspectPane?.(terminalId, terminal.sessionId, {
-            deadline: Date.now() + 3000,
-            select: (argv, marker) => marker === expected.launchMarker
-              // A launcher script that `exec`s the real binary leaves that binary's path in argv[0].
-              && basename(argv[0] ?? '') === basename(expected.command)
-              && argv.length === expected.args.length + 1
-              && expected.args.every((arg, index) => argv[index + 1] === arg),
-          });
-          return matches?.map(item => item.pid);
+          const inspection = await inspectLaunch(terminalId, expected);
+          return inspection?.matches.map(item => item.pid);
+        },
+        loopbackPorts: async (terminalId, expected) => {
+          const inspection = await inspectLaunch(terminalId, expected);
+          if (!inspection || inspection.matches.length !== 1) return undefined;
+          const candidate = inspection.matches[0]!;
+          if (!candidate.start) return undefined;
+          const ports = await loopbackPorts(candidate.pid, candidate.start);
+          if (!ports || !inspection.current()) return undefined;
+          return { pid: candidate.pid, ports };
         },
         reserve: async request => {
           const project = native.getProject(request.projectId);

@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parsePsCommandLine } from '../../terminal/ps-argv.js';
 import { codexInvocation, codexInvocationFingerprint, codexTerminalEndpoint } from './endpoint.js';
 
 const dirs: string[] = [];
@@ -28,14 +27,11 @@ describe('Codex terminal endpoint identification', () => {
     expect(codexInvocation(['/opt/homebrew/bin/codex', '--remote', 'unix://relative/socket', '--cd', cwd, 'resume', threadId], cwd, threadId)).toBeUndefined();
   });
 
-  it('parses ps output without evaluating quoted arguments', () => {
-    expect(parsePsCommandLine(`/opt/homebrew/bin/codex --remote '${endpoint}' --cd "/Users/me/project with spaces" resume ${threadId}`))
-      .toEqual(['/opt/homebrew/bin/codex', '--remote', endpoint, '--cd', '/Users/me/project with spaces', 'resume', threadId]);
-    expect(parsePsCommandLine(`/opt/homebrew/bin/codex --cd "unfinished`)).toBeUndefined();
-    // `ps` is a display string, not a reversible argv API. If a host omits quoting around a
-    // project path with spaces, the exact --cd argument cannot be recovered, so lookup fails safe.
-    const unquotedPath = parsePsCommandLine(`/opt/homebrew/bin/codex --remote '${endpoint}' --cd /Users/me/project with spaces resume ${threadId}`)!;
-    expect(codexInvocation(unquotedPath, '/Users/me/project with spaces', threadId)).toBeUndefined();
+  it('requires an exact argument boundary for a path containing spaces', () => {
+    const path = '/Users/me/project with spaces';
+    const invocation = [...argv.slice(0, 4), path, ...argv.slice(5)];
+    expect(codexInvocation(invocation, path, threadId)).toEqual({ cwd: path, threadId, endpoint });
+    expect(codexInvocation([...argv.slice(0, 4), ...path.split(' '), ...argv.slice(5)], path, threadId)).toBeUndefined();
   });
 
   it('stores only an opaque fingerprint for a launch identity', () => {

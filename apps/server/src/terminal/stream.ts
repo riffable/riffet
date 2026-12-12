@@ -15,6 +15,7 @@ import type { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { stripTerminalSequences } from '../../../../packages/plugin-api/src/kit/terminal-text.js';
+import { deliver, emitViewers, flushMuxOutput, sendSnapshot } from './stream-output.js';
 import { ControlClient } from './control.js';
 import {
   normalizeMuxCommandBlock,
@@ -30,13 +31,15 @@ import type { TerminalHost } from './terminal-host.js';
 import {
   appearanceCommands, ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
   closeRuntimeTransport, HISTORY_CAPTURE_BYTES, hostOf, IDLE_DETACH_DEFAULT_MS, isAgentTerminal,
-  isWarmupTerminal, MAX_UNACKED_CHARS, observationFor, OutputTail, overlayRuntimeTerminalState,
+  isWarmupTerminal, observationFor, OutputTail, overlayRuntimeTerminalState,
   PANE_EXIT_FORMAT, parsePaneExitCode, REATTACH_DELAY_MS, REATTACH_MAX_DELAY_MS, RESEED_MAX_WAIT_MS,
   SEED_RETRY_MAX_MS, SEED_RETRY_MS, setContinuousCoverage, SNAPSHOT_OUTPUT_QUIET_MS,
   STARTUP_SCAN_LINES, terminalName, warmupOf, type TerminalBehaviour, type TerminalObservation,
   type TerminalObserver, type TerminalRuntime, type TerminalSubscribeOptions,
   type TerminalSubscription, type Viewer,
 } from './shared.js';
+
+export { splitCompleteUtf8, utf8ToUtf16Length } from './stream-output.js';
 
 function settledPaneTitle(title: string | undefined): string | undefined {
   return title?.replace(/^[\u2800-\u28ff]+\s*/, '').trim() || undefined;
@@ -54,58 +57,6 @@ function muxStatusExitCode(status: { exitCode?: unknown; signal?: unknown }): nu
   if (typeof status.exitCode === 'number') return status.exitCode;
   if (typeof status.signal === 'number' && status.signal > 0) return 128 + status.signal;
   return null;
-}
-
-/**
- * Splits a UTF-8 byte buffer so `complete` never ends mid-character.
- * Inspects at most the last 3 bytes in O(1) with zero allocation in the common complete case.
- */
-export function splitCompleteUtf8(buf: Buffer): { complete: Buffer; carry: Buffer | undefined } {
-  const len = buf.length;
-  if (len === 0 || buf[len - 1]! < 0x80) return { complete: buf, carry: undefined };
-  const min = Math.max(0, len - 3);
-  let leadIndex = -1;
-  for (let i = len - 1; i >= min; i -= 1) {
-    const b = buf[i]!;
-    if ((b & 0xc0) !== 0x80) {
-      leadIndex = i;
-      break;
-    }
-  }
-  if (leadIndex < 0) return { complete: buf, carry: undefined };
-  const lead = buf[leadIndex]!;
-  let expectedLen: number;
-  if (lead < 0x80) expectedLen = 1;
-  else if (lead >= 0xc2 && lead <= 0xdf) expectedLen = 2;
-  else if (lead >= 0xe0 && lead <= 0xef) expectedLen = 3;
-  else if (lead >= 0xf0 && lead <= 0xf4) expectedLen = 4;
-  else return { complete: buf, carry: undefined };
-  if (len - leadIndex >= expectedLen) return { complete: buf, carry: undefined };
-  return {
-    complete: buf.subarray(0, leadIndex),
-    carry: Buffer.from(buf.subarray(leadIndex)),
-  };
-}
-
-/** Counts UTF-16 code units represented by a UTF-8 byte buffer in a single allocation-free pass. */
-export function utf8ToUtf16Length(bytes: Uint8Array): number {
-  let units = 0;
-  for (let i = 0; i < bytes.length; i += 1) {
-    const b = bytes[i]!;
-    if (b < 0x80) units += 1;
-    else if (b >= 0xc0) units += b >= 0xf0 ? 2 : 1;
-  }
-  return units;
-}
-
-function concatRawChunks(carry: Buffer | undefined, chunks: readonly { seq: number; data: Buffer }[]): Buffer {
-  if (!carry?.length) {
-    if (chunks.length === 0) return Buffer.alloc(0);
-    if (chunks.length === 1) return chunks[0]!.data;
-    return Buffer.concat(chunks.map(chunk => chunk.data));
-  }
-  if (chunks.length === 0) return carry;
-  return Buffer.concat([carry, ...chunks.map(chunk => chunk.data)]);
 }
 
 export interface TerminalStreamDeps {
@@ -404,31 +355,8 @@ export class TerminalStream {
     }).catch(() => retry(targets));
   }
 
-  /** The seed replaces everything this viewer shows, so it also replaces its debt of unacked output. */
-  sendSnapshot(
-    viewer: Viewer,
-    source: Pick<TerminalRuntime, 'sequence' | 'streamId'>,
-    seed: Seed,
-    seedMuxSeq?: number,
-    rawSeedBytes?: Uint8Array,
-  ): void {
-    viewer.seeding = false;
-    viewer.seedInFlight = false;
-    viewer.minMuxSeq = seedMuxSeq;
-    if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot && rawSeedBytes) {
-      viewer.unacked = viewer.seedChars = utf8ToUtf16Length(rawSeedBytes);
-      try {
-        viewer.sendBinarySnapshot(source.sequence, seed.cols, seed.rows, source.streamId, rawSeedBytes);
-      } catch { /* A disconnected browser does not own the terminal process. */ }
-      return;
-    }
-    let data = seed.data;
-    if (viewer.stripper) {
-      viewer.stripper.reset();
-      data = viewer.stripper.feed(data);
-    }
-    viewer.unacked = viewer.seedChars = data.length;
-    try { viewer.send({ type: 'snapshot', data, cols: seed.cols, rows: seed.rows, sequence: source.sequence, streamId: source.streamId }); } catch { /* A disconnected browser does not own the terminal process. */ }
+  sendSnapshot(...args: Parameters<typeof sendSnapshot>): void {
+    sendSnapshot(...args);
   }
 
   /** A phone that viewed the CLI leaves it narrow; widen it again once no browser is watching. */
@@ -560,7 +488,7 @@ export class TerminalStream {
     const muxHost = this.deps.muxHost;
     if (!muxHost) throw new AppError('MUX_UNAVAILABLE', 'riffet-mux host is not configured', 503);
     const status = await muxHost.status(info.id);
-    if (!status) throw new AppError('MUX_SOCKET_MISSING', 'riffet-mux terminal is unavailable', 503, { missing: true });
+    if (!status) throw new AppError('MUX_STATUS_UNKNOWN', 'Terminal status could not be confirmed', 503);
     if (isMuxStatusDead(status)) {
       await this.finishExit(info.id, muxStatusExitCode(status));
       return;
@@ -687,6 +615,9 @@ export class TerminalStream {
           return;
         }
         if (evt.event === 'exit') {
+          // Legacy hosts synthesized SIGKILL on a reap timeout. Only hosts
+          // advertising explicit exit confirmation can vouch for this signal.
+          if (evt.signal === 9 && status.exitConfirmed === undefined) return;
           const code = muxStatusExitCode({ exitCode: evt.exitCode, signal: evt.signal });
           if (!attachReady) {
             earlyExit = { code };
@@ -877,119 +808,8 @@ export class TerminalStream {
         runtime.muxUtf8Carry = undefined;
         return;
       }
-      const combined = concatRawChunks(runtime.muxUtf8Carry, chunks);
-      let complete: Buffer;
-      if (flushCarry) {
-        runtime.muxUtf8Carry = undefined;
-        complete = combined;
-      } else {
-        const split = splitCompleteUtf8(combined);
-        runtime.muxUtf8Carry = split.carry;
-        complete = split.complete;
-      }
-
-      let minBatchSeq: number | undefined;
-      let maxBatchSeq: number | undefined;
-      if (chunks.length === 1) {
-        minBatchSeq = maxBatchSeq = chunks[0]!.seq;
-      } else if (chunks.length > 1) {
-        minBatchSeq = maxBatchSeq = chunks[0]!.seq;
-        for (let i = 1; i < chunks.length; i += 1) {
-          const s = chunks[i]!.seq;
-          if (s < minBatchSeq) minBatchSeq = s;
-          if (s > maxBatchSeq) maxBatchSeq = s;
-        }
-      } else {
-        minBatchSeq = maxBatchSeq = runtime.muxLastSeq;
-      }
-
-      if (complete.length > 0) {
-        runtime.lastOutputAt = Date.now();
-        runtime.sequence += 1;
-        const seq = runtime.sequence;
-        const streamId = runtime.streamId;
-
-        let fullCharCount: number | undefined;
-        const legacyViewers: Viewer[] = [];
-        const filteredLegacyViewers: Array<{ viewer: Viewer; data: Buffer }> = [];
-
-        for (const viewer of [...(this.deps.listeners.get(id) ?? [])]) {
-          if (viewer.seeding || viewer.closed) continue;
-          const minMuxSeq = viewer.minMuxSeq;
-          const needsFilter = minMuxSeq !== undefined && minBatchSeq !== undefined && minBatchSeq <= minMuxSeq;
-          if (needsFilter) {
-            if (maxBatchSeq !== undefined && maxBatchSeq <= minMuxSeq) continue;
-            const matching = chunks.filter(chunk => chunk.seq > minMuxSeq);
-            if (!matching.length) continue;
-            const filteredRaw = concatRawChunks(undefined, matching);
-            const filteredBytes = flushCarry ? filteredRaw : splitCompleteUtf8(filteredRaw).complete;
-            if (!filteredBytes.length) continue;
-            if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinaryOutput) {
-              const chars = utf8ToUtf16Length(filteredBytes);
-              if ((viewer.unacked += chars) > MAX_UNACKED_CHARS + viewer.seedChars) {
-                this.seedViewers(id, [viewer]);
-                continue;
-              }
-              try { viewer.sendBinaryOutput(seq, streamId, filteredBytes); } catch { /* Disconnected browsers do not own the terminal process. */ }
-              continue;
-            }
-            filteredLegacyViewers.push({ viewer, data: filteredBytes });
-            continue;
-          }
-
-          if (viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinaryOutput) {
-            fullCharCount ??= utf8ToUtf16Length(complete);
-            if ((viewer.unacked += fullCharCount) > MAX_UNACKED_CHARS + viewer.seedChars) {
-              this.seedViewers(id, [viewer]);
-              continue;
-            }
-            try { viewer.sendBinaryOutput(seq, streamId, complete); } catch { /* Disconnected browsers do not own the terminal process. */ }
-            continue;
-          }
-          legacyViewers.push(viewer);
-        }
-
-        const sendLegacy = (viewer: Viewer, text: string) => {
-          if (viewer.seeding || viewer.closed || !text) return;
-          let outgoingText = text;
-          if (viewer.stripper) {
-            const filtered = viewer.stripper.feed(text);
-            if (!filtered) return;
-            outgoingText = filtered;
-          }
-          if (viewer.protocol >= 3 && (viewer.unacked += outgoingText.length) > MAX_UNACKED_CHARS + viewer.seedChars) {
-            this.seedViewers(id, [viewer]);
-            return;
-          }
-          try { viewer.send({ type: 'output', data: outgoingText, sequence: seq, streamId }); } catch { /* Disconnected browsers do not own the terminal process. */ }
-        };
-
-        for (const item of filteredLegacyViewers) {
-          sendLegacy(item.viewer, new TextDecoder('utf-8').decode(item.data));
-        }
-
-        const hasObservers = Boolean(this.deps.observers.get(id)?.size);
-        const needsBehaviour = Boolean(runtime.behaviour && (!runtime.agentReady || runtime.behaviour.startupError));
-        if (legacyViewers.length > 0 || hasObservers || needsBehaviour) {
-          const data = (runtime.muxDecoder ??= new TextDecoder('utf-8')).decode(complete, { stream: !flushCarry });
-          if (data) {
-            runtime.output.append(data);
-            if (runtime.behaviour?.ready && !runtime.agentReady) {
-              runtime.agentReady = runtime.behaviour.ready(stripTerminalSequences(runtime.output.tail(16 * 1024)));
-            }
-            for (const viewer of legacyViewers) {
-              sendLegacy(viewer, data);
-            }
-            if (hasObservers) {
-              this.deliver(id, { type: 'output', terminalId: id, data, sequence: seq });
-            }
-          }
-        } else {
-          // Pure zero-copy path: avoid keeping a stale OutputTail or partial decoder state if an observer attaches later.
-          if (runtime.output.length) runtime.output = new OutputTail();
-          runtime.muxDecoder = undefined;
-        }
-      }
+      flushMuxOutput(id, runtime, chunks, flushCarry, this.deps.listeners.get(id), this.deps.observers,
+        viewer => this.seedViewers(id, [viewer]));
       if (!runtime.pending.length) return;
     }
 
@@ -1030,9 +850,9 @@ export class TerminalStream {
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
     if (dead !== undefined) { await this.finishExit(id, dead, runtime); return; }
     if (this.deps.runtime.get(id) === runtime) this.deps.runtime.delete(id);
-    const alive = await this.deps.hostFor(id).hasSession(id).catch(() => false);
+    const alive = await this.deps.hostFor(id).hasSession(id).catch(() => undefined);
     if (this.deps.isShuttingDown() || this.deps.stopping.has(id)) return;
-    if (alive) {
+    if (alive !== false) {
       const info = this.deps.store.findTerminal(id);
       if (!info || info.state === 'exited') return;
       const updated = this.deps.store.updateTerminal(id, { state: 'detached', ownerId: undefined });
@@ -1260,39 +1080,11 @@ export class TerminalStream {
   }
 
   private emitViewers(id: string, message: TerminalServerMessage, muxSeq?: number): void {
-    for (const viewer of [...this.deps.listeners.get(id) ?? []]) {
-      if (viewer.closed) continue;
-      if (message.type === 'output') {
-        if (viewer.seeding) continue;
-        if (viewer.minMuxSeq !== undefined && muxSeq !== undefined && muxSeq <= viewer.minMuxSeq) continue;
-        let outgoing = message;
-        if (viewer.stripper) {
-          const filtered = viewer.stripper.feed(message.data);
-          if (!filtered) continue;
-          if (filtered !== message.data) outgoing = { ...message, data: filtered };
-        }
-        if (viewer.protocol >= 3 && (viewer.unacked += outgoing.data.length) > MAX_UNACKED_CHARS + viewer.seedChars) {
-          this.seedViewers(id, [viewer]);
-          continue;
-        }
-        try { viewer.send(outgoing); } catch { /* Disconnected browsers do not own the terminal process. */ }
-        continue;
-      }
-      if (message.type === 'commandBlock' || message.type === 'clipboard') {
-        if (viewer.seeding) continue;
-        try { viewer.send(message); } catch { /* Disconnected browsers do not own the terminal process. */ }
-        continue;
-      }
-      try { viewer.send(message); } catch { /* Disconnected browsers do not own the terminal process. */ }
-    }
+    emitViewers(this.deps.listeners.get(id), message, muxSeq, viewer => this.seedViewers(id, [viewer]));
   }
 
   private deliver(id: string, observation: TerminalObservation): void {
-    const group = this.deps.observers.get(id);
-    if (!group || group.size === 0) return;
-    for (const callback of [...group]) {
-      try { callback(observation); } catch { /* Observers are best-effort hints; they must not interrupt terminal handling. */ }
-    }
+    deliver(this.deps.observers.get(id), observation);
   }
 
   clearObservers(id: string): void {

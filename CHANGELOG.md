@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Background tasks keep their project locks when a restart temporarily prevents process verification. On Linux, tasks can keep that lock until all descendants exit. The process monitor checks the selected instance before stopping it. Interactive remote shells use the bundled terminal host without Python.
 - Android pauses transcript rendering in the background. Returning during a reconnect keeps your reading position and shows the latest reply.
 - Android keeps the app icon visible while restoring a connection. Links to long cached conversations open faster on a cold start.
 - Android reads only the selected conversation’s cache on open and prepares recent messages first in long conversations.

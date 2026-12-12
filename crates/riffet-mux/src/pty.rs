@@ -58,7 +58,7 @@ pub struct UnixPty {
 
 pub type PtyChild = UnixPty;
 
-fn set_cloexec(fd: RawFd) -> io::Result<()> {
+pub(crate) fn set_cloexec(fd: RawFd) -> io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
     if flags < 0 {
         return Err(io::Error::last_os_error());
@@ -69,7 +69,7 @@ fn set_cloexec(fd: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-fn set_nonblock(fd: RawFd) -> io::Result<()> {
+pub(crate) fn set_nonblock(fd: RawFd) -> io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return Err(io::Error::last_os_error());
@@ -417,11 +417,15 @@ impl UnixPty {
 
     pub fn try_wait(&self) -> Option<(Option<i32>, Option<i32>)> {
         let mut status: libc::c_int = 0;
-        let rc = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
-        if rc == self.pid {
-            Some(decode_wait_status(status))
-        } else {
-            None
+        loop {
+            let rc = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
+            if rc == self.pid {
+                return (libc::WIFEXITED(status) || libc::WIFSIGNALED(status))
+                    .then(|| decode_wait_status(status));
+            }
+            if rc >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return None;
+            }
         }
     }
 

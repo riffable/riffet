@@ -1,10 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import {
-  collectDescendantPids,
-  PaneInspector,
-  parseLsofCwdOutput,
-  parsePsSnapshot,
-} from './pane-inspection.js';
+import { collectDescendantPids, PaneInspector } from './pane-inspection.js';
+import type { ProcessSnapshot } from '../process/index.js';
 import { processExists } from './orphans.js';
 
 it('keeps permission denial distinct from an OS-confirmed process exit', () => {
@@ -18,57 +14,34 @@ it('keeps permission denial distinct from an OS-confirmed process exit', () => {
 });
 
 const probe = vi.hoisted(() => ({
-  psStdout: undefined as string | undefined,
-  lsofStdout: undefined as string | undefined,
+  parents: [] as Array<[number, number]>,
+  complete: true,
   argvs: {} as Record<number, string[]>,
   cwds: {} as Record<number, string | undefined>,
-  calls: [] as Array<{ command: string; args: string[]; timeout?: number }>,
+  calls: [] as Array<[number, string]>,
+  scans: 0,
 }));
+
+function sample(parents: Array<[number, number]>): ProcessSnapshot {
+  const rows = new Map(parents.map(([pid, ppid]) => [pid, {
+    pid, ppid, pgid: pid, uid: 1, start: `test-${pid}`, name: 'test', startSec: 0, rssBytes: 1, cpuSeconds: 0, elapsedSec: 1,
+  }]));
+  const children = new Map<number, number[]>();
+  for (const [pid, ppid] of parents) children.set(ppid, [...children.get(ppid) ?? [], pid]);
+  return { rows, children, groups: new Map(), complete: probe.complete, sampledAt: Date.now() };
+}
 
 vi.mock('node:fs/promises', async importOriginal => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   realpath: async (path: string) => path,
-  readFile: async (path: string | Buffer | URL) => {
-    const match = /\/proc\/(\d+)\/cmdline$/.exec(String(path));
-    if (match) {
-      const argv = probe.argvs[Number(match[1])];
-      if (!argv) throw new Error('lookup failed');
-      return Buffer.from(`${argv.join('\0')}\0`);
-    }
-    throw new Error(`unexpected readFile(${String(path)})`);
-  },
-  readlink: async (path: string | Buffer | URL) => {
-    const match = /\/proc\/(\d+)\/cwd$/.exec(String(path));
-    if (match) {
-      const cwd = probe.cwds[Number(match[1])];
-      if (cwd === undefined) throw new Error('lookup timed out');
-      return cwd;
-    }
-    throw new Error(`unexpected readlink(${String(path)})`);
-  },
 }));
 
-vi.mock('../exec.js', async importOriginal => ({
-  ...(await importOriginal<typeof import('../exec.js')>()),
-  exec: async (command: string, args: string[], options?: { timeout?: number }) => {
-    probe.calls.push({ command, args: [...args], timeout: options?.timeout });
-    if (command === 'ps') {
-      if (probe.psStdout !== undefined) return { stdout: probe.psStdout, stderr: '' };
-      throw new Error('ps timed out');
-    }
-    if (command === 'lsof') {
-      if (probe.lsofStdout !== undefined) return { stdout: probe.lsofStdout, stderr: '' };
-      const pidArg = args[args.indexOf('-p') + 1] ?? '';
-      const pids = pidArg.split(',').map(Number);
-      const lines: string[] = [];
-      for (const pid of pids) {
-        const cwd = probe.cwds[pid];
-        if (cwd === undefined) throw new Error('lookup timed out');
-        lines.push(`p${pid}`, 'fcwd', `n${cwd}`);
-      }
-      return { stdout: `${lines.join('\n')}\n`, stderr: '' };
-    }
-    throw new Error(`unexpected command: ${command}`);
+vi.mock('../process/index.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../process/index.js')>()),
+  snapshot: async () => { probe.scans++; return sample(probe.parents); },
+  details: async ({ pid }: { pid: number }, fields: string[]) => {
+    for (const field of fields) probe.calls.push([pid, field]);
+    return { argv: probe.argvs[pid], cwd: probe.cwds[pid] };
   },
 }));
 
@@ -87,8 +60,9 @@ function createInspector(paneReply = '12345 0'): PaneInspector {
 }
 
 beforeEach(() => {
-  probe.psStdout = '  12345     1 agy\n';
-  probe.lsofStdout = undefined;
+  probe.parents = [[12345, 1]];
+  probe.complete = true;
+  probe.scans = 0;
   probe.argvs = { 12345: ['agy'] };
   probe.cwds = {};
   probe.calls = [];
@@ -99,20 +73,16 @@ it('leaves an incomplete OS lookup unknown and requires the verified project dir
   const inspect = () => inspector.inspectPane('t', 's', { deadline: Date.now() + 3000, select: argv => argv[0] === 'agy' });
   await expect(inspect()).resolves.toBeUndefined();
   probe.cwds = { 12345: '/workspace/project' };
-  await expect(inspect()).resolves.toEqual([{ pid: 12345, argv: ['agy'], root: true }]);
+  await expect(inspect()).resolves.toEqual([{ pid: 12345, start: 'test-12345', argv: ['agy'], root: true }]);
+  probe.complete = false;
+  await expect(inspect()).resolves.toBeUndefined();
+  probe.complete = true;
   probe.cwds = { 12345: '/workspace/other' };
   await expect(inspect()).resolves.toEqual([]);
 });
 
-it('snapshots the process tree and batches cwd lookups into at most two OS calls', async () => {
-  probe.psStdout = [
-    '      1     0 /sbin/launchd',
-    '  12345     1 /bin/zsh -i',
-    '  12346 12345   /usr/local/bin/agy --project \'/workspace/my project\'',
-    '  12347 12346 /usr/local/bin/agy --worker',
-    '  12348 12345 /usr/bin/sleep 60',
-    '  99999     1 /usr/local/bin/agy --unrelated',
-  ].join('\n');
+it('uses one snapshot and only inspects the pane tree and matching working directories', async () => {
+  probe.parents = [[1, 0], [12345, 1], [12346, 12345], [12347, 12346], [12348, 12345], [99999, 1]];
   probe.argvs = {
     12345: ['/bin/zsh', '-i'],
     12346: ['/usr/local/bin/agy', '--project', '/workspace/my project'],
@@ -131,25 +101,15 @@ it('snapshots the process tree and batches cwd lookups into at most two OS calls
   });
 
   expect(found).toEqual([
-    { pid: 12346, argv: ['/usr/local/bin/agy', '--project', '/workspace/my project'] },
+    { pid: 12346, start: 'test-12346', argv: ['/usr/local/bin/agy', '--project', '/workspace/my project'] },
   ]);
-  expect(probe.calls.filter(c => c.command === 'pgrep')).toHaveLength(0);
-  expect(probe.calls.filter(c => c.command === 'ps')).toEqual([
-    expect.objectContaining({ command: 'ps', args: ['-ww', '-eo', 'pid=,ppid=,command='] }),
-  ]);
-  if (process.platform !== 'linux') {
-    expect(probe.calls.filter(c => c.command === 'lsof')).toEqual([
-      expect.objectContaining({ command: 'lsof', args: ['-a', '-p', '12346,12347', '-d', 'cwd', '-Fpn'] }),
-    ]);
-  }
+  expect(probe.scans).toBe(1);
+  expect(probe.calls.filter(([, field]) => field === 'cwd')).toEqual([[12346, 'cwd'], [12347, 'cwd']]);
+  expect(probe.calls.some(([pid]) => pid === 99999)).toBe(false);
 });
 
-it('skips lsof when no process matches select and rejects partial lsof cwd output', async () => {
-  probe.psStdout = [
-    '  12345     1 /bin/zsh -i',
-    '  12346 12345 agy --one',
-    '  12347 12345 agy --two',
-  ].join('\n');
+it('skips cwd when no process matches and rejects partial results', async () => {
+  probe.parents = [[12345, 1], [12346, 12345], [12347, 12345]];
   probe.argvs = {
     12345: ['/bin/zsh', '-i'],
     12346: ['agy', '--one'],
@@ -161,38 +121,18 @@ it('skips lsof when no process matches select and rejects partial lsof cwd outpu
     deadline: Date.now() + 3000,
     select: () => false,
   })).resolves.toEqual([]);
-  expect(probe.calls.filter(c => c.command === 'lsof')).toHaveLength(0);
+  expect(probe.calls.filter(([, field]) => field === 'cwd')).toHaveLength(0);
 
-  // One selected PID missing from lsof / readlink must yield undefined (unknown), not a partial match.
   probe.cwds = { 12346: '/workspace/project' };
-  probe.lsofStdout = 'p12346\nfcwd\nn/workspace/project\n';
   await expect(inspector.inspectPane('t', 's', {
     deadline: Date.now() + 3000,
     select: argv => argv[0] === 'agy',
   })).resolves.toBeUndefined();
 });
 
-it('handles cycles, missing roots, process limits, and lsof field records cleanly', () => {
-  const cyclic = parsePsSnapshot([
-    '  10   20 root-cmd',
-    '  20   10 child-cmd',
-    '  30   20 leaf-cmd --with   spaces',
-  ].join('\n'));
+it('handles cycles, missing roots, and process limits', () => {
+  const cyclic = sample([[10, 20], [20, 10], [30, 20]]);
   expect(collectDescendantPids(10, cyclic, 32)).toEqual([10, 20, 30]);
   expect(collectDescendantPids(999, cyclic, 32)).toBeUndefined();
   expect(collectDescendantPids(10, cyclic, 2)).toBeUndefined();
-  expect(cyclic.commands.get(30)).toBe('leaf-cmd --with   spaces');
-
-  const cwds = parseLsofCwdOutput([
-    'p10',
-    'ftxt',
-    'n/usr/bin/ignore-non-cwd',
-    'fcwd',
-    'n/workspace/with spaces',
-    'p20',
-    'fcwd',
-    'n/workspace/second',
-  ].join('\n'));
-  expect(cwds.get(10)).toBe('/workspace/with spaces');
-  expect(cwds.get(20)).toBe('/workspace/second');
 });

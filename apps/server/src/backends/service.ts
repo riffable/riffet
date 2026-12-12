@@ -676,9 +676,9 @@ export class NativeBackendService {
     if (address) {
       // Never kill an App Server process still referenced by another live conversation.
       const shared = this.options.store.listSessions().some(other => other.id !== sessionId && !other.archivedAt && other.nativeRuntime?.address === address);
-      if (!shared) {
-        const stop = stopWorkbenchAppServerAt(address, appServerCredentialDirs());
-        await (forced ? stop : stop.catch(() => undefined));
+      const stopped = shared ? undefined : await stopWorkbenchAppServerAt(address, appServerCredentialDirs()).catch(() => undefined);
+      if (forced && stopped === undefined) {
+        throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The app-server shutdown has not been confirmed', 409);
       }
     }
     // The final transcript can depend on the very process that failed to answer Stop.

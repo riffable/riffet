@@ -440,6 +440,7 @@ data class ServiceProcess(
     val backendId: NativeBackendId? = null,
     /** Only processes in the service's own tree other than the server itself. */
     val canTerminate: Boolean = false,
+    val instance: String? = null,
 )
 
 /** A 10-second bucket of the service's own load. `errors` are the 5xx part of `requests`. */

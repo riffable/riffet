@@ -1,4 +1,4 @@
-import { readdirSync, statSync, unlinkSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   TerminalAppearance,
@@ -8,17 +8,12 @@ import type {
   TerminalProgress,
 } from '../../../../packages/contracts/src/index.js';
 import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
-import type {
-  Cell,
-  CellColor,
-  CellGrid,
-  CellGridRow,
-  CellStyle,
-  CellStyleRun,
-  TerminalSurfaceFrame,
-} from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import type { CellGridRow, TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
+import {
+  MuxCellGrid, assembleMuxSurfaceFrame, buildStoredRow, partitionMuxRows, validatePayloadGeometry,
+  type MuxSurfaceFramePayload,
+} from './mux-surface.js';
 import { AppError } from '../errors.js';
-import { stopProcessGroup } from '../backends/shared/codex-app-server.js';
 import { terminalAppearanceTone } from './appearance.js';
 import { normalizeTerminalKeys } from './key-names.js';
 import { muxExecutable } from './mux-bin.js';
@@ -35,11 +30,16 @@ import {
 import {
   PANE_HANGUP_GRACE_MS,
   isAgentTerminal,
-  surfaceFrameTiming,
   terminalName,
   trimTrailingBlankLines,
   type TerminalRuntime,
 } from './shared.js';
+
+export {
+  MuxCellGrid, buildMuxSurfaceFrame,
+  type MuxWireColor, type MuxWireStyle, type MuxWireStyleRunTuple, type MuxWireStyleRun,
+  type MuxWireRow, type MuxSurfaceFramePayload,
+} from './mux-surface.js';
 
 export interface MuxCreateOptions {
   terminalId: string;
@@ -56,6 +56,8 @@ export interface MuxCreateOptions {
 }
 
 export interface MuxStatus {
+  created?: boolean;
+  exitConfirmed?: boolean;
   terminalId?: string;
   paneId?: string;
   daemonPid?: number;
@@ -143,87 +145,6 @@ export function normalizeMuxCommandBlock(raw: unknown): TerminalCommandBlock | u
 
 export type MuxReadTextMode = 'plain_trimmed' | 'styled' | 'joined' | 'tail';
 
-/** Wire representation of a color returned by `riffet-mux surface_frame`. */
-export type MuxWireColor =
-  | 'default'
-  | null
-  | undefined
-  | number
-  | readonly [number, number, number]
-  | { kind: 'default' }
-  | { kind: 'indexed'; value: number }
-  | { kind: 'rgb'; r: number; g: number; b: number };
-
-export interface MuxWireStyle {
-  fg?: MuxWireColor;
-  bg?: MuxWireColor;
-  dim?: boolean;
-  bold?: boolean;
-  inverse?: boolean;
-  underline?: boolean;
-}
-
-/**
- * Compact 7-tuple emitted by `crates/riffet-mux/src/surface.rs`:
- * `[startCol, endCol, fgType, fgVal, bgType, bgVal, flags]`
- * where `type` is `0=default | 1=palette | 2=rgb(0xRRGGBB)` and `flags` is
- * `1=bold | 2=dim | 4=inverse | 8=underline`.
- */
-export type MuxWireStyleRunTuple = readonly [number, number, number, number, number, number, number];
-
-export type MuxWireStyleRun =
-  | MuxWireStyleRunTuple
-  | {
-      start: number;
-      end: number;
-      style: MuxWireStyle;
-    };
-
-export interface MuxWireRow {
-  text: string;
-  /**
-   * Either the per-column UTF-16 offset table emitted by `crates/riffet-mux/src/surface.rs`
-   * (`-1` for wide-char trailing spacer, omitted when pure ASCII 1:1), or an explicit column count.
-   */
-  columns?: number | readonly number[];
-  textColumns?: number;
-  /** Optional explicit per-column offset into `text` (`-1` marks wide-character continuation cells). */
-  offsets?: readonly number[];
-  offsetUnit?: 'utf16' | 'utf8';
-  runs?: readonly MuxWireStyleRun[];
-  softWrapped?: boolean;
-  geometryUnknown?: boolean;
-  viewportY?: number;
-  rowId?: string;
-  dirty?: boolean;
-}
-
-export interface MuxSurfaceFramePayload {
-  paneId?: string;
-  cols: number;
-  rows: number;
-  cursorX: number;
-  cursorY: number;
-  cursorVisible: boolean;
-  cursorPendingWrap?: boolean;
-  alternateScreen: boolean;
-  paneDead: boolean;
-  outputRevision?: number;
-  capturedAtMs?: number;
-  lastOutputAtMs?: number;
-  quietMs?: number;
-  syncActive?: boolean;
-  styleAvailable?: boolean;
-  truncated?: boolean;
-  dirty?: 'none' | 'partial' | 'full';
-  delta?: boolean;
-  passwordInput?: boolean;
-  cursorVisualStyle?: 'bar' | 'block' | 'underline' | 'block_hollow';
-  overscanAbove?: number;
-  overscanBelow?: number;
-  rowsData: readonly MuxWireRow[];
-}
-
 export interface MuxSurfaceWatchOptions {
   mode?: 'sync_or_quiet' | 'sync_only' | 'quiet_only';
   quietMs?: number;
@@ -273,479 +194,6 @@ export interface MuxSurfaceCaptureOptions {
   forceFull?: boolean;
 }
 
-const DEFAULT_STYLE: CellStyle = Object.freeze({
-  fg: 'default',
-  bg: 'default',
-  dim: false,
-  bold: false,
-  inverse: false,
-  underline: false,
-});
-
-const BLANK_CELL: Cell = Object.freeze({
-  char: ' ',
-  width: 1,
-  continuation: false,
-  style: DEFAULT_STYLE,
-});
-
-const NO_RUNS: readonly CellStyleRun[] = Object.freeze([]);
-
-function normalizeColor(wire: MuxWireColor): CellColor {
-  if (wire === undefined || wire === null || wire === 'default') return 'default';
-  if (typeof wire === 'number') return Object.freeze({ kind: 'indexed', value: wire & 0xff });
-  if (Array.isArray(wire)) {
-    return Object.freeze({ kind: 'rgb', r: (wire[0] ?? 0) & 0xff, g: (wire[1] ?? 0) & 0xff, b: (wire[2] ?? 0) & 0xff });
-  }
-  if (typeof wire === 'object' && 'kind' in wire) {
-    if (wire.kind === 'indexed') return Object.freeze({ kind: 'indexed', value: wire.value & 0xff });
-    if (wire.kind === 'rgb') return Object.freeze({ kind: 'rgb', r: wire.r & 0xff, g: wire.g & 0xff, b: wire.b & 0xff });
-  }
-  return 'default';
-}
-
-function normalizeStyle(wire: MuxWireStyle | undefined): CellStyle {
-  if (!wire) return DEFAULT_STYLE;
-  const fg = normalizeColor(wire.fg);
-  const bg = normalizeColor(wire.bg);
-  const dim = Boolean(wire.dim);
-  const bold = Boolean(wire.bold);
-  const inverse = Boolean(wire.inverse);
-  const underline = Boolean(wire.underline);
-  if (fg === 'default' && bg === 'default' && !dim && !bold && !inverse && !underline) {
-    return DEFAULT_STYLE;
-  }
-  return Object.freeze({ fg, bg, dim, bold, inverse, underline });
-}
-
-function decodePackedColor(type: number, value: number): CellColor {
-  if (type === 1) return Object.freeze({ kind: 'indexed', value: value & 0xff });
-  if (type === 2) {
-    return Object.freeze({
-      kind: 'rgb',
-      r: (value >>> 16) & 0xff,
-      g: (value >>> 8) & 0xff,
-      b: value & 0xff,
-    });
-  }
-  return 'default';
-}
-
-function normalizeStyleRun(wire: MuxWireStyleRun): CellStyleRun | undefined {
-  if (Array.isArray(wire)) {
-    const [start, end, fgType, fgVal, bgType, bgVal, flags] = wire;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) return undefined;
-    const fg = decodePackedColor(fgType, fgVal);
-    const bg = decodePackedColor(bgType, bgVal);
-    const bold = (flags & 1) !== 0;
-    const dim = (flags & 2) !== 0;
-    const inverse = (flags & 4) !== 0;
-    const underline = (flags & 8) !== 0;
-    const style: CellStyle =
-      fg === 'default' && bg === 'default' && !bold && !dim && !inverse && !underline
-        ? DEFAULT_STYLE
-        : Object.freeze({ fg, bg, dim, bold, inverse, underline });
-    return Object.freeze({ start, end, style });
-  }
-  const obj = wire as { start: number; end: number; style: MuxWireStyle };
-  if (!Number.isInteger(obj.start) || !Number.isInteger(obj.end) || obj.end <= obj.start) return undefined;
-  return Object.freeze({ start: obj.start, end: obj.end, style: normalizeStyle(obj.style) });
-}
-
-function styleAt(runs: readonly CellStyleRun[], column: number): CellStyle {
-  let low = 0;
-  let high = runs.length - 1;
-  while (low <= high) {
-    const mid = (low + high) >>> 1;
-    const run = runs[mid]!;
-    if (column < run.start) high = mid - 1;
-    else if (column >= run.end) low = mid + 1;
-    else return run.style;
-  }
-  return DEFAULT_STYLE;
-}
-
-/** Converts UTF-8 byte offsets (from Rust `String`) to JS UTF-16 code unit offsets without ANSI parsing. */
-function utf8OffsetsToUtf16(text: string, offsets: readonly number[]): Int32Array {
-  // Build a mapping from UTF-8 byte index -> UTF-16 code unit index in O(text.length).
-  const byteToCodeUnit = new Map<number, number>();
-  let bytePos = 0;
-  for (let i = 0; i < text.length; ) {
-    byteToCodeUnit.set(bytePos, i);
-    const cp = text.codePointAt(i)!;
-    const utf16Len = cp > 0xffff ? 2 : 1;
-    const utf8Len = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
-    i += utf16Len;
-    bytePos += utf8Len;
-  }
-  byteToCodeUnit.set(bytePos, text.length);
-
-  const mapped = new Int32Array(offsets.length);
-  for (let i = 0; i < offsets.length; i += 1) {
-    const raw = offsets[i]!;
-    if (raw < 0) {
-      mapped[i] = -1;
-    } else {
-      mapped[i] = byteToCodeUnit.get(raw) ?? text.length;
-    }
-  }
-  return mapped;
-}
-
-interface StoredMuxRow {
-  readonly text: string;
-  readonly columns: number;
-  readonly textColumns: number;
-  readonly offsets?: Int32Array;
-  readonly runs: readonly CellStyleRun[];
-  readonly softWrapped: boolean;
-  readonly geometryUnknown: boolean;
-}
-
-const FROM_STORED_ROWS = Symbol('MuxCellGrid.fromStoredRows');
-
-interface StoredRowsInit {
-  readonly [FROM_STORED_ROWS]: true;
-  readonly cols: number;
-  readonly rows: number;
-  readonly styleAvailable: boolean;
-  readonly truncated: boolean;
-  readonly stored: readonly StoredMuxRow[];
-}
-
-function emptyStoredRow(cols: number): StoredMuxRow {
-  return Object.freeze({
-    text: '',
-    columns: cols,
-    textColumns: 0,
-    runs: NO_RUNS,
-    softWrapped: false,
-    geometryUnknown: false,
-  });
-}
-
-function isPlainAscii(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) > 0x7f) return false;
-  }
-  return true;
-}
-
-function buildStoredRow(wire: MuxWireRow, frameCols: number): StoredMuxRow {
-  const text = wire.text ?? '';
-  const columnsArray = Array.isArray(wire.columns) ? wire.columns : undefined;
-  const columns = typeof wire.columns === 'number' && Number.isInteger(wire.columns) && wire.columns >= 0
-    ? wire.columns
-    : frameCols;
-
-  const normalizedRuns: CellStyleRun[] = [];
-  if (wire.runs?.length) {
-    for (const rawRun of wire.runs) {
-      const normalized = normalizeStyleRun(rawRun);
-      if (normalized) normalizedRuns.push(normalized);
-    }
-  }
-  const runs: readonly CellStyleRun[] = normalizedRuns.length ? Object.freeze(normalizedRuns) : NO_RUNS;
-
-  let offsets: Int32Array | undefined;
-  let textColumns: number;
-  if (columnsArray) {
-    // `crates/riffet-mux/src/surface.rs` emits `columns: Vec<i32>` of length `cols` containing UTF-16 offsets.
-    offsets = Int32Array.from(columnsArray);
-    textColumns = offsets.length;
-  } else if (wire.offsets) {
-    offsets = wire.offsetUnit === 'utf8' ? utf8OffsetsToUtf16(text, wire.offsets) : Int32Array.from(wire.offsets);
-    textColumns = Number.isInteger(wire.textColumns) ? wire.textColumns! : Math.max(0, offsets.length - 1);
-  } else if (isPlainAscii(text)) {
-    textColumns = Math.min(text.length, columns);
-  } else {
-    // Non-ASCII row without explicit column offsets: index codepoints directly (zero VT/ANSI parsing).
-    const idx: number[] = [];
-    for (let i = 0; i < text.length && idx.length < columns; ) {
-      idx.push(i);
-      const cp = text.codePointAt(i)!;
-      i += cp > 0xffff ? 2 : 1;
-    }
-    textColumns = idx.length;
-    idx.push(text.length);
-    offsets = Int32Array.from(idx);
-  }
-
-  return Object.freeze({
-    text,
-    columns,
-    textColumns,
-    ...(offsets ? { offsets } : {}),
-    runs,
-    softWrapped: Boolean(wire.softWrapped),
-    geometryUnknown: Boolean(wire.geometryUnknown),
-  });
-}
-
-function partitionMuxRows(
-  payload: Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'rowsData'>,
-): { viewportRows: readonly StoredMuxRow[]; overscanAboveRows?: readonly CellGridRow[] } {
-  const emptyRow = emptyStoredRow(payload.cols);
-  const hasViewportY = payload.rowsData.some(row => typeof row.viewportY === 'number');
-  if (!hasViewportY) {
-    const viewportRows: StoredMuxRow[] = [];
-    for (let y = 0; y < payload.rows; y += 1) {
-      const wireRow = payload.rowsData[y];
-      viewportRows.push(wireRow ? buildStoredRow(wireRow, payload.cols) : emptyRow);
-    }
-    return { viewportRows: Object.freeze(viewportRows) };
-  }
-
-  const viewportRows: StoredMuxRow[] = new Array<StoredMuxRow>(payload.rows).fill(emptyRow);
-  const above: Array<{ vy: number; row: CellGridRow }> = [];
-  for (const wireRow of payload.rowsData) {
-    const vy = wireRow.viewportY;
-    if (typeof vy !== 'number' || !Number.isInteger(vy)) continue;
-    if (vy < 0) {
-      above.push({
-        vy,
-        row: Object.freeze({
-          text: wireRow.text ?? '',
-          ...(wireRow.softWrapped ? { softWrapped: true } : {}),
-          ...(wireRow.geometryUnknown ? { geometryUnknown: true } : {}),
-        }),
-      });
-    } else if (vy < payload.rows) {
-      viewportRows[vy] = buildStoredRow(wireRow, payload.cols);
-    }
-  }
-  above.sort((a, b) => a.vy - b.vy);
-  return {
-    viewportRows: Object.freeze(viewportRows),
-    ...(above.length > 0 ? { overscanAboveRows: Object.freeze(above.map(entry => entry.row)) } : {}),
-  };
-}
-
-/**
- * Zero-reparse read-only `CellGrid` constructed directly from `riffet-mux` structured row payloads.
- * Conforms strictly to `packages/plugin-api/src/kit/surface-grid.ts#CellGrid`.
- */
-export class MuxCellGrid implements CellGrid {
-  readonly cols: number;
-  readonly rows: number;
-  readonly styleAvailable: boolean;
-  readonly truncated: boolean;
-  private readonly rowsData: readonly StoredMuxRow[];
-
-  constructor(
-    payload:
-      | Pick<MuxSurfaceFramePayload, 'cols' | 'rows' | 'styleAvailable' | 'truncated' | 'rowsData'>
-      | StoredRowsInit,
-  ) {
-    this.cols = payload.cols;
-    this.rows = payload.rows;
-    this.styleAvailable = payload.styleAvailable ?? true;
-    this.truncated = Boolean(payload.truncated);
-
-    if (FROM_STORED_ROWS in payload) {
-      if (payload.stored.length === payload.rows) {
-        this.rowsData = Object.isFrozen(payload.stored) ? payload.stored : Object.freeze([...payload.stored]);
-      } else {
-        const emptyRow = emptyStoredRow(payload.cols);
-        const normalized: StoredMuxRow[] = [];
-        for (let y = 0; y < payload.rows; y += 1) {
-          normalized.push(payload.stored[y] ?? emptyRow);
-        }
-        this.rowsData = Object.freeze(normalized);
-      }
-    } else {
-      this.rowsData = partitionMuxRows(payload).viewportRows;
-    }
-    Object.freeze(this);
-  }
-
-  static fromStoredRows(
-    cols: number,
-    rows: number,
-    styleAvailable: boolean,
-    truncated: boolean,
-    rowsData: readonly StoredMuxRow[],
-  ): MuxCellGrid {
-    return new MuxCellGrid({
-      [FROM_STORED_ROWS]: true,
-      cols,
-      rows,
-      styleAvailable,
-      truncated,
-      stored: rowsData,
-    });
-  }
-
-  /** Internal read-only row storage for zero-copy incremental delta merges. */
-  storedRows(): readonly StoredMuxRow[] {
-    return this.rowsData;
-  }
-
-  row(y: number): CellGridRow | undefined {
-    if (!Number.isInteger(y) || y < 0 || y >= this.rows) return undefined;
-    const stored = this.rowsData[y];
-    if (!stored) return undefined;
-    return Object.freeze({
-      text: stored.text,
-      ...(stored.softWrapped ? { softWrapped: true } : {}),
-      ...(stored.geometryUnknown ? { geometryUnknown: true } : {}),
-    });
-  }
-
-  rowText(y: number): string | undefined {
-    if (!Number.isInteger(y) || y < 0 || y >= this.rows) return undefined;
-    return this.rowsData[y]?.text;
-  }
-
-  styledRuns(y: number): readonly CellStyleRun[] {
-    if (!Number.isInteger(y) || y < 0 || y >= this.rows) return NO_RUNS;
-    return this.rowsData[y]?.runs ?? NO_RUNS;
-  }
-
-  cell(x: number, y: number): Cell | undefined {
-    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= this.cols || y >= this.rows) {
-      return undefined;
-    }
-    const stored = this.rowsData[y];
-    if (!stored) return undefined;
-    if (x >= stored.columns) return undefined;
-
-    const style = styleAt(stored.runs, x);
-    if (x >= stored.textColumns) {
-      return style === DEFAULT_STYLE ? BLANK_CELL : Object.freeze({ char: ' ', width: 1, continuation: false, style });
-    }
-
-    if (!stored.offsets) {
-      const char = stored.text[x] ?? ' ';
-      if (char === ' ' && style === DEFAULT_STYLE) return BLANK_CELL;
-      return Object.freeze({ char, width: 1, continuation: false, style });
-    }
-
-    const offset = stored.offsets[x];
-    if (offset === undefined) {
-      return style === DEFAULT_STYLE ? BLANK_CELL : Object.freeze({ char: ' ', width: 1, continuation: false, style });
-    }
-    if (offset === -1) {
-      return Object.freeze({ char: '', width: 0, continuation: true, style });
-    }
-
-    let nextCol = x + 1;
-    while (nextCol < stored.textColumns && stored.offsets[nextCol] === -1) {
-      nextCol += 1;
-    }
-    const endOffset = nextCol < stored.offsets.length ? stored.offsets[nextCol]! : stored.text.length;
-    if (offset >= endOffset) {
-      return style === DEFAULT_STYLE ? BLANK_CELL : Object.freeze({ char: ' ', width: 1, continuation: false, style });
-    }
-    const width: 1 | 2 = nextCol > x + 1 ? 2 : 1;
-    const char = stored.text.slice(offset, endOffset) || ' ';
-    if (char === ' ' && width === 1 && style === DEFAULT_STYLE) return BLANK_CELL;
-    return Object.freeze({ char, width, continuation: false, style });
-  }
-
-  plainText(): string {
-    return this.rowsData.map(row => row.text).join('\n');
-  }
-}
-
-function validatePayloadGeometry(payload: MuxSurfaceFramePayload): { cols: number; rows: number; cursorX: number; cursorY: number } | undefined {
-  const { cols, rows, cursorY } = payload;
-  if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols < 1 || rows < 1) return undefined;
-  // Map Ghostty's `(cols - 1, cursorPendingWrap=true)` onto the shared contract's `cursorX === cols`.
-  const cursorX = payload.cursorPendingWrap && payload.cursorX === cols - 1 ? cols : payload.cursorX;
-  if (!Number.isSafeInteger(cursorX) || cursorX < 0 || cursorX > cols || !Number.isSafeInteger(cursorY) || cursorY < 0 || cursorY >= rows) {
-    return undefined;
-  }
-  return { cols, rows, cursorX, cursorY };
-}
-
-function assembleMuxSurfaceFrame(
-  terminalId: string,
-  epoch: number,
-  payload: MuxSurfaceFramePayload,
-  geometry: { cols: number; rows: number; cursorX: number; cursorY: number },
-  grid: MuxCellGrid,
-  overscanAboveRows: readonly CellGridRow[] | undefined,
-  nextFrameId: () => number,
-  runtime?: TerminalRuntime,
-): { frame: TerminalSurfaceFrame; raw: readonly string[] } {
-  const { cols, rows, cursorX, cursorY } = geometry;
-  const hasHostTiming = typeof payload.outputRevision === 'number'
-    || typeof payload.capturedAtMs === 'number'
-    || typeof payload.lastOutputAtMs === 'number'
-    || typeof payload.quietMs === 'number';
-  const fallbackTiming = hasHostTiming ? undefined : surfaceFrameTiming(runtime);
-  const capturedAt = typeof payload.capturedAtMs === 'number' && Number.isFinite(payload.capturedAtMs) && payload.capturedAtMs > 0
-    ? payload.capturedAtMs
-    : fallbackTiming?.capturedAt ?? Date.now();
-  const outputRevision = typeof payload.outputRevision === 'number' && Number.isFinite(payload.outputRevision)
-    ? payload.outputRevision
-    : fallbackTiming?.outputRevision ?? runtime?.outputRevision;
-  const lastOutputAt = typeof payload.lastOutputAtMs === 'number' && Number.isFinite(payload.lastOutputAtMs)
-    ? (payload.lastOutputAtMs > 0 ? payload.lastOutputAtMs : undefined)
-    : fallbackTiming?.lastOutputAt ?? runtime?.lastReceivedByteAt;
-  const quietMs = typeof payload.quietMs === 'number' && Number.isFinite(payload.quietMs)
-    ? Math.max(0, payload.quietMs)
-    : payload.lastOutputAtMs !== undefined
-      ? undefined
-      : fallbackTiming?.quietMs;
-  const timing = {
-    capturedAt,
-    ...(outputRevision !== undefined ? { outputRevision } : {}),
-    ...(lastOutputAt !== undefined ? { lastOutputAt } : {}),
-    ...(quietMs !== undefined ? { quietMs } : {}),
-    coverage: 'continuous' as const,
-  };
-  const paneId = payload.paneId?.trim() || runtime?.pane || `mux:${terminalName(terminalId)}`;
-  const frame: TerminalSurfaceFrame = Object.freeze({
-    terminalId,
-    paneId,
-    epoch,
-    ...(runtime ? { streamId: runtime.streamId } : {}),
-    frameId: nextFrameId(),
-    ...timing,
-    cols,
-    rows,
-    cursorX,
-    cursorY,
-    cursorVisible: Boolean(payload.cursorVisible),
-    alternateScreen: Boolean(payload.alternateScreen),
-    paneInMode: false,
-    paneDead: Boolean(payload.paneDead),
-    ...(grid.truncated ? { truncated: true } : {}),
-    ...(payload.dirty !== undefined ? { dirty: payload.dirty } : {}),
-    ...(payload.passwordInput !== undefined ? { passwordInput: Boolean(payload.passwordInput) } : {}),
-    ...(payload.cursorVisualStyle !== undefined ? { cursorVisualStyle: payload.cursorVisualStyle } : {}),
-    ...(typeof payload.overscanAbove === 'number' && Number.isFinite(payload.overscanAbove) ? { overscanAbove: payload.overscanAbove } : {}),
-    ...(typeof payload.overscanBelow === 'number' && Number.isFinite(payload.overscanBelow) ? { overscanBelow: payload.overscanBelow } : {}),
-    ...(overscanAboveRows && overscanAboveRows.length > 0 ? { overscanAboveRows } : {}),
-    grid,
-  });
-  const raw = grid.storedRows().map(row => row.text);
-  return { frame, raw };
-}
-
-/** Builds a frozen `TerminalSurfaceFrame` directly from a `riffet-mux` payload without reparsing VT. */
-export function buildMuxSurfaceFrame(
-  terminalId: string,
-  epoch: number,
-  payload: MuxSurfaceFramePayload,
-  nextFrameId: () => number,
-  runtime?: TerminalRuntime,
-): { frame: TerminalSurfaceFrame; raw: readonly string[] } | undefined {
-  const geometry = validatePayloadGeometry(payload);
-  if (!geometry) return undefined;
-  const { viewportRows, overscanAboveRows } = partitionMuxRows(payload);
-  const grid = MuxCellGrid.fromStoredRows(
-    geometry.cols,
-    geometry.rows,
-    payload.styleAvailable ?? true,
-    Boolean(payload.truncated),
-    viewportRows,
-  );
-  return assembleMuxSurfaceFrame(terminalId, epoch, payload, geometry, grid, overscanAboveRows, nextFrameId, runtime);
-}
-
 interface CachedMuxSurface {
   readonly epoch: number;
   readonly outputRevision?: number;
@@ -769,6 +217,23 @@ export interface MuxHostDeps {
   socketDirectory: string;
   runtime: Map<string, TerminalRuntime>;
   getTerminalIds(): Map<string, TerminalInfo>;
+}
+
+// Keep the same connection through acknowledgement. A new socket at the same
+// path may already belong to another host. Only the lock holder removes it.
+async function stopMuxChild(client: MuxSessionClient, signal: 'SIGTERM' | 'SIGKILL', graceMs: number, timeoutMs: number): Promise<void> {
+  const result = await client.requestJson<Pick<MuxStatus, 'created' | 'exitConfirmed' | 'paneDead' | 'signal' | 'exitCode'>>(
+    'kill', { signal, graceMs }, timeoutMs,
+  );
+  if (result.created !== false && !(result.paneDead && result.exitConfirmed)) {
+    // Older hosts synthesized SIGKILL on timeout. Preserve their socket until
+    // retention expires. Normal wait statuses are still usable on those hosts.
+    if (result.exitConfirmed === undefined && result.paneDead
+      && (typeof result.exitCode === 'number' || (typeof result.signal === 'number' && result.signal > 0 && result.signal !== 9))) return;
+    throw new AppError('MUX_EXIT_UNCONFIRMED', 'Terminal exit could not be confirmed', 503);
+  }
+  // An acknowledgement timeout cannot undo the already confirmed child exit.
+  await client.requestJson('ack_destroy', {}, timeoutMs).catch(() => undefined);
 }
 
 /**
@@ -839,8 +304,7 @@ export class MuxHost {
 
     let client: MuxSessionClient | undefined;
     try {
-      client = await MuxSessionClient.connect(sockPath, {}, 5_000);
-      await client.requestJson('hello', { protocol: MUX_PROTOCOL_VERSION, role: 'server' }, 5_000);
+      client = await this.connect(options.terminalId, {}, 5_000, daemonPid);
       const agent = isAgentTerminal(options.kind);
       const created = await client.requestJson<{ paneId?: string; pid?: number; childPid?: number }>('create', {
         terminalId: options.terminalId,
@@ -875,23 +339,8 @@ export class MuxHost {
       };
     } catch (error) {
       if (client && !client.isClosed) {
-        await client.requestJson('kill', { signal: 'SIGKILL', graceMs: 0 }, 2_000).catch(() => undefined);
-        await client.requestJson('ack_destroy', {}, 2_000).catch(() => undefined);
-        client.close();
-      } else {
-        await muxRequestOnce(sockPath, 'kill', { signal: 'SIGKILL', graceMs: 0 }, 2_000).catch(() => undefined);
-        await muxRequestOnce(sockPath, 'ack_destroy', {}, 2_000).catch(() => undefined);
+        await stopMuxChild(client, 'SIGKILL', 0, 2_000).catch(() => undefined);
       }
-      if (Number.isSafeInteger(daemonPid) && daemonPid > 0) {
-        try {
-          process.kill(daemonPid, 'SIGTERM');
-        } catch (killError) {
-          if ((killError as NodeJS.ErrnoException).code !== 'ESRCH') {
-            // Best-effort cleanup; preserve original create error.
-          }
-        }
-      }
-      this.cleanupSocketFile(sockPath);
       throw error;
     } finally {
       client?.close();
@@ -899,10 +348,16 @@ export class MuxHost {
   }
 
   /** Connects a persistent `MuxSessionClient` and completes the `hello` handshake. */
-  async connect(terminalId: string, handlers: MuxSessionHandlers): Promise<MuxSessionClient> {
-    const client = await MuxSessionClient.connect(this.socketPath(terminalId), handlers, 5_000);
+  async connect(terminalId: string, handlers: MuxSessionHandlers, timeoutMs = 5_000, daemonPid?: number): Promise<MuxSessionClient> {
+    const client = await MuxSessionClient.connect(this.socketPath(terminalId), handlers, timeoutMs);
     try {
-      await client.requestJson('hello', { protocol: MUX_PROTOCOL_VERSION, role: 'server' }, 5_000);
+      const hello = await client.requestJson<{ terminalId: string; pid: number; protocolVersion: number }>(
+        'hello', { protocol: MUX_PROTOCOL_VERSION, role: 'server' }, timeoutMs,
+      );
+      if (hello.terminalId !== terminalId || hello.protocolVersion !== MUX_PROTOCOL_VERSION
+        || (daemonPid !== undefined && hello.pid !== daemonPid)) {
+        throw new AppError('MUX_TARGET_CHANGED', 'Terminal host changed before connection', 409);
+      }
       return client;
     } catch (error) {
       client.close();
@@ -1388,7 +843,8 @@ export class MuxHost {
   async status(terminalId: string, timeoutMs = 2_000): Promise<MuxStatus | undefined> {
     try {
       const raw = await this.request<MuxStatus & { progress?: unknown }>(terminalId, 'status', {}, timeoutMs);
-      if (!raw || typeof raw !== 'object') return raw;
+      if (!raw || typeof raw !== 'object' || (raw.terminalId && raw.terminalId !== terminalId)) return undefined;
+      if (raw.paneDead && raw.signal === 9 && !raw.exitConfirmed) return undefined;
       const progress = normalizeMuxProgress(raw.progress);
       return {
         ...raw,
@@ -1429,28 +885,26 @@ export class MuxHost {
 
   async kill(terminalId: string, signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM', graceMs = PANE_HANGUP_GRACE_MS): Promise<void> {
     this.invalidateSurfaceCache(terminalId);
+    const active = this.activeClient(terminalId);
+    const client = active ?? await this.connect(terminalId, {}, 2_000);
     try {
-      await this.request(terminalId, 'kill', { signal, graceMs }, Math.max(3_000, graceMs + 2_000));
-      await this.request(terminalId, 'ack_destroy', {}, 2_000).catch(() => undefined);
-    } catch (error) {
-      if (!muxTargetMissing(error)) throw error;
+      await stopMuxChild(client, signal, graceMs, Math.max(3_000, graceMs + 2_000));
     } finally {
+      if (!active) client.close();
       this.invalidateSurfaceCache(terminalId);
-      this.cleanupSocketFile(this.socketPath(terminalId));
     }
   }
 
   async ackDestroy(terminalId: string): Promise<void> {
     this.invalidateSurfaceCache(terminalId);
+    const client = await MuxSessionClient.connect(this.socketPath(terminalId), {}, 2_000);
     try {
-      await this.request(terminalId, 'ack_destroy', {}, 2_000);
-    } catch (error) {
-      if (!muxTargetMissing(error)) {
-        // Best-effort destruction; do not mask terminal exit completion.
+      const status = await client.requestJson<MuxStatus>('status', {}, 2_000);
+      if (status.terminalId === terminalId && status.exitConfirmed && status.paneDead) {
+        await client.requestJson('ack_destroy', {}, 2_000);
       }
     } finally {
-      this.invalidateSurfaceCache(terminalId);
-      this.cleanupSocketFile(this.socketPath(terminalId));
+      client.close();
     }
   }
 
@@ -1473,19 +927,20 @@ export class MuxHost {
    * Probes every non-exited `mux` terminal: returns live `{ terminalId, pid }` entries plus `missingIds`
    * for terminals confirmed absent (socket gone) or dead. Transient timeouts leave a terminal unknown.
    */
-  async paneProcessSnapshot(timeoutMs = 2_000): Promise<{ panes: Array<{ terminalId: string; pid: number }>; missingIds: string[] }> {
+  async paneProcessSnapshot(timeoutMs = 2_000): Promise<{ panes: Array<{ terminalId: string; pid: number; daemonPid?: number }>; missingIds: string[] }> {
     const muxTerminals = [...this.deps.getTerminalIds().values()].filter(t => t.host === 'mux' && t.state !== 'exited');
-    const panes: Array<{ terminalId: string; pid: number }> = [];
+    const panes: Array<{ terminalId: string; pid: number; daemonPid?: number }> = [];
     const missingIds: string[] = [];
     await Promise.all(muxTerminals.map(async terminal => {
       try {
         const st = await this.request<MuxStatus>(terminal.id, 'status', {}, timeoutMs);
+        if (st.terminalId !== terminal.id || (st.paneDead && st.signal === 9 && !st.exitConfirmed)) return;
         if (this.isDeadStatus(st)) {
           missingIds.push(terminal.id);
           return;
         }
         if (st.childPid && st.childPid > 0) {
-          panes.push({ terminalId: terminal.id, pid: st.childPid });
+          panes.push({ terminalId: terminal.id, pid: st.childPid, ...(st.daemonPid ? { daemonPid: st.daemonPid } : {}) });
         }
       } catch (error) {
         if (muxTargetMissing(error)) {
@@ -1497,7 +952,7 @@ export class MuxHost {
   }
 
   /** Lists `{ terminalId, pid }` for every live `mux` terminal hosted by this service. */
-  async paneProcesses(timeoutMs = 2_000): Promise<Array<{ terminalId: string; pid: number }>> {
+  async paneProcesses(timeoutMs = 2_000): Promise<Array<{ terminalId: string; pid: number; daemonPid?: number }>> {
     return (await this.paneProcessSnapshot(timeoutMs)).panes;
   }
 
@@ -1524,28 +979,24 @@ export class MuxHost {
           return undefined;
         }
       };
-      let statusMissing = false;
-      const st = await muxRequestOnce<MuxStatus>(sockPath, 'status', {}, timeoutMs).catch(error => {
-        statusMissing = muxTargetMissing(error);
-        return undefined;
-      });
-      if (!st) {
-        const mtime = sockMtimeMs();
-        if (mtime === undefined || now - mtime < minAgeMs) continue;
-        if (statusMissing) this.cleanupSocketFile(sockPath);
-        continue;
+      const client = await MuxSessionClient.connect(sockPath, {}, timeoutMs).catch(() => undefined);
+      if (!client) continue;
+      try {
+        const st = await client.requestJson<MuxStatus>('status', {}, timeoutMs);
+        if (!st.terminalId || terminalName(st.terminalId) !== name) continue;
+        const createdAt = typeof st.createdAt === 'number' && Number.isFinite(st.createdAt) && st.createdAt > 0
+          ? st.createdAt
+          : sockMtimeMs();
+        if (createdAt === undefined || now - createdAt < minAgeMs) continue;
+        const current = this.deps.getTerminalIds().get(st.terminalId);
+        if (current && current.state !== 'exited') continue;
+        await stopMuxChild(client, 'SIGTERM', PANE_HANGUP_GRACE_MS, timeoutMs);
+        reaped.push(name);
+      } catch {
+        // Leave the original host reachable for the next sweep.
+      } finally {
+        client.close();
       }
-      const createdAt = typeof st.createdAt === 'number' && Number.isFinite(st.createdAt) && st.createdAt > 0
-        ? st.createdAt
-        : sockMtimeMs();
-      if (createdAt === undefined || now - createdAt < minAgeMs) continue;
-      await muxRequestOnce(sockPath, 'kill', { signal: 'SIGTERM', graceMs: PANE_HANGUP_GRACE_MS }, timeoutMs).catch(() => undefined);
-      if (st.childPid && st.childPid > 0) {
-        await stopProcessGroup(st.childPid, PANE_HANGUP_GRACE_MS).catch(() => undefined);
-      }
-      await muxRequestOnce(sockPath, 'ack_destroy', {}, timeoutMs).catch(() => undefined);
-      this.cleanupSocketFile(sockPath);
-      reaped.push(name);
     }
     return reaped;
   }
@@ -1556,9 +1007,15 @@ export class MuxHost {
     const entries = this.listSocketFiles();
     await Promise.allSettled(entries.map(async file => {
       const sockPath = join(this.deps.socketDirectory, file);
-      await muxRequestOnce(sockPath, 'kill', { signal: 'SIGKILL', graceMs: 0 }, 2_000).catch(() => undefined);
-      await muxRequestOnce(sockPath, 'ack_destroy', {}, 2_000).catch(() => undefined);
-      this.cleanupSocketFile(sockPath);
+      const client = await MuxSessionClient.connect(sockPath, {}, 2_000);
+      try {
+        const st = await client.requestJson<MuxStatus>('status', {}, 2_000);
+        if (st.terminalId && this.socketPath(st.terminalId) === sockPath) {
+          await stopMuxChild(client, 'SIGKILL', 0, 2_000);
+        }
+      } finally {
+        client.close();
+      }
     }));
   }
 
@@ -1568,10 +1025,5 @@ export class MuxHost {
     } catch {
       return [];
     }
-  }
-
-  private cleanupSocketFile(sockPath: string): void {
-    try { unlinkSync(sockPath); } catch { /* already gone */ }
-    try { unlinkSync(`${sockPath}.lock`); } catch { /* already gone */ }
   }
 }

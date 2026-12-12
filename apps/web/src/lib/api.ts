@@ -722,7 +722,7 @@ export const api = {
   maintainStorage: () => request<StorageReport>('/api/system/storage/maintain', json('POST')),
   scheduleCompaction: (scheduled: boolean) => request<StorageReport>('/api/system/storage/compaction', json('PUT', { scheduled })),
   /** SIGTERM to a process in the service's own tree; the server refuses anything without `canTerminate`. */
-  terminateServiceProcess: (pid: number) => request<{ ok: true }>(`/api/system/processes/${pid}/terminate`, json('POST')),
+  terminateServiceProcess: (pid: number, instance: string) => request<{ ok: true }>(`/api/system/processes/${pid}/terminate`, json('POST', { instance })),
   /** 收藏, newest first. Read conditionally: a list push re-reads it, and an unchanged one costs a 304. */
   marks: (query: MarkListQuery, etag?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams();

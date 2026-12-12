@@ -3575,12 +3575,21 @@ describe('service monitor', () => {
     cleanups.push(async () => { child.kill('SIGKILL'); });
     const snapshot = (await call('GET', '/api/system/monitor')).json();
     expect(snapshot.processes[0]).toMatchObject({ pid: process.pid, kind: 'server', canTerminate: false });
-    expect(snapshot.processes.find((item: { pid: number }) => item.pid === child.pid)).toMatchObject({ kind: 'child', canTerminate: true });
+    const target = snapshot.processes.find((item: { pid: number }) => item.pid === child.pid);
+    expect(target).toMatchObject({ kind: 'child' });
     expect(snapshot.requests.total).toBeGreaterThan(0);
     expect((await call('POST', `/api/system/processes/${process.pid}/terminate`)).statusCode).toBe(403);
     for (const pid of [process.ppid, 1]) expect((await call('POST', `/api/system/processes/${pid}/terminate`)).statusCode).toBe(404);
     expect((await call('POST', '/api/system/processes/-1/terminate')).statusCode).toBe(400);
-    expect((await call('POST', `/api/system/processes/${child.pid}/terminate`)).json()).toEqual({ ok: true });
+    const url = `/api/system/processes/${child.pid}/terminate`;
+    if (!target.canTerminate) {
+      expect(target.instance).toBeUndefined();
+      expect((await call('POST', url)).statusCode).toBe(403);
+      return;
+    }
+    expect((await call('POST', url)).statusCode).toBe(409);
+    expect((await call('POST', url, { instance: 'stale' })).statusCode).toBe(409);
+    expect((await call('POST', url, { instance: target.instance })).json()).toEqual({ ok: true });
     expect(await exited).toBe('SIGTERM');
     expect((await call('GET', '/api/system/monitor')).json().requests.inFlight).toBe(1);
   });

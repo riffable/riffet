@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
-import { discussionPrompt, waitForExit } from '@riffet/plugin-api/kit';
+import { discussionPrompt, signalOwnedGroup, waitForExit } from '@riffet/plugin-api/kit';
 import { droidProjectSessionDir } from './history.js';
 import { isHiddenMessage, messageFromProtocol } from './events.js';
 import { DroidRpcClient } from './rpc.js';
@@ -89,14 +89,10 @@ export async function streamDroidDiscussion(profile: AgentProfile, request: Agen
       request.signal.removeEventListener('abort', abort);
       rpc.close();
       child.stdin!.end();
-      const kill = (signal: NodeJS.Signals) => {
-        try { if (group && child.pid) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already exited */ }
-      };
-      kill('SIGTERM');
-      const exited = await waitForExit(child, 2_000);
-      // A wrapper can exit on TERM before a child in its dedicated process group.
-      if (group || !exited) kill('SIGKILL');
-      if (!exited) await waitForExit(child, 2_000);
+      if (signalOwnedGroup(child, 'SIGTERM') && !await waitForExit(child, 2_000)) {
+        signalOwnedGroup(child, 'SIGKILL');
+        await waitForExit(child, 2_000);
+      }
     }
   } finally {
     try { if (ownsSessionDir) await rm(sessionDir, { force: true, recursive: true }); }

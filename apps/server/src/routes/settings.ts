@@ -271,5 +271,5 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
   });
   // tmux and Tailscale are the machine's, not an Agent's: this answers while any Agent plugin is off.
   app.get('/api/system/machine',async()=>machineReport());
-  app.post<{Params:{pid:string}}>('/api/system/processes/:pid/terminate',async(request)=>{await monitor.terminate(request.params.pid);return {ok:true};});
+  app.post<{Params:{pid:string};Body:{instance?:string}}>('/api/system/processes/:pid/terminate',async(request)=>{await monitor.terminate(request.params.pid,request.body?.instance);return {ok:true};});
 }

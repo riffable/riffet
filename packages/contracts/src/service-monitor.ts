@@ -9,7 +9,7 @@ export interface ServiceProcess {
   name: string;
   /** The full command line, truncated; arguments that look like secrets are masked. */
   command: string;
-  /** Share of one core, as `ps` reports it. */
+  /** Share of one core in percent. */
   cpuPercent: number;
   rssBytes: number;
   elapsedSec: number;
@@ -17,6 +17,8 @@ export interface ServiceProcess {
   terminalId?: string; sessionId?: string; sessionTitle?: string; backendId?: NativeBackendId;
   /** Only processes in the service's own tree that are not the server itself may be stopped. */
   canTerminate: boolean;
+  /** Short-lived reference to the instance displayed when the user requested a stop. */
+  instance?: string;
 }
 /**
  * What keeps a conversation's CLI running (docs/guide/performance.md §3.10): `turn` an unfinished turn

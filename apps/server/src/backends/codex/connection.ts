@@ -264,7 +264,7 @@ export class CodexConnection {
     }
     // Reattached Unix clients have no process handle. Stop only the verified Riffet-owned daemon.
     if (this.borrowed && !transport.processId
-      && !await stopWorkbenchAppServerAt(binding.address, [credentialDirFor(this.ctx.flavor)])) {
+      && !await stopWorkbenchAppServerAt(binding.address, [credentialDirFor(this.ctx.flavor)], transport.processGroup)) {
       throw new AppError('NATIVE_LAUNCH_ABORTED', 'The existing backend process could not be verified; it was left running.', 409);
     }
     await this.ctx.dispose();
@@ -302,7 +302,7 @@ export class CodexConnection {
     // A borrowed Unix connection has no process handle. Only a verified Riffet process group
     // may be stopped; closing the socket alone must never be mistaken for stopping its owner.
     if (stopBorrowed
-      && !await stopWorkbenchAppServerAt(binding.address, [credentialDirFor(this.ctx.flavor)])) {
+      && !await stopWorkbenchAppServerAt(binding.address, [credentialDirFor(this.ctx.flavor)], transport.processGroup)) {
       throw new AppError('NATIVE_LAUNCH_ABORTED', 'The existing backend process could not be verified; it was left running.', 409);
     }
     await this.ctx.dispose();
@@ -562,7 +562,8 @@ export class CodexConnection {
         await transport.dispose();
         // A verified borrowed Unix transport observes the owner but its dispose only closes the socket.
         if (this.borrowed && !transport.processId && transport.processGroup) {
-          await stopWorkbenchAppServerAt(transport.remoteAddress, [credentialDirFor(this.ctx.flavor)]);
+          const stopped = await stopWorkbenchAppServerAt(transport.remoteAddress, [credentialDirFor(this.ctx.flavor)], transport.processGroup);
+          if (stopped === undefined) throw new AppError('NATIVE_STOP_SHUTDOWN_UNCONFIRMED', 'The app-server shutdown has not been confirmed', 409);
         }
       }
     } finally { await this.releaseAttachment(Boolean(preserveOwner)); }

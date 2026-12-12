@@ -1,3 +1,4 @@
+import { canTerminateInstance, nativeProcessAvailable, probe, taskHostBinary } from './process/index.js';
 import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -375,6 +376,15 @@ export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Stora
 export async function doctorChecks(input: { stateDir: string; host: string; port: string; settings: SettingsService; machine: DoctorMachineReport; daemon?: { host: string; port: number } }): Promise<DoctorSection[]> {
   const { agents, others } = await pluginChecks(input.stateDir, input.settings);
   const core = await backendChecks(input.settings);
+  const processReady = nativeProcessAvailable && (await probe(process.pid)).kind === 'found';
+  const processCheck: DoctorCheck = {
+    id: 'riffet-process', label: 'riffet-process',
+    status: processReady && taskHostBinary() ? 'ok' : 'warn',
+    detail: [processReady ? 'native queries available' : 'native queries unavailable',
+      taskHostBinary() ? 'task host installed' : 'task host missing',
+      canTerminateInstance ? (process.platform === 'darwin' ? 'audit token control' : 'pidfd control') : 'host control only'].join(', '),
+    ...(!processReady || !taskHostBinary() ? { fix: 'Reinstall Riffet or run pnpm build:process in a source checkout.' } : {}),
+  };
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
     hasLegacyTmuxSocket: existsSync(join(input.stateDir, 'tmux.sock')),
@@ -382,7 +392,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), ...terminalChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...terminalChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

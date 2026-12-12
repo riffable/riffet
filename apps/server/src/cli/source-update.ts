@@ -1,8 +1,10 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import type { BuildInfo, ReleaseTag } from '@contracts';
+import { basename, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { SERVER_BUDGET, type BuildInfo, type ReleaseTag } from '@contracts';
 import { runProcess } from '../git/exec.js';
+import { details, mapProcesses, nativeProcessAvailable, probe, snapshot, type ProcessRow } from '../process/index.js';
 import { satisfiesMinimum } from '../doctor.js';
 import { CliError, duration, err, hint, MARK, note, spinner, success, type Spinner } from './ui.js';
 import { checkForUpdates, compareReleaseTags, fetchRelease, gitEnvironment, readSourceInfo } from '../update/git.js';
@@ -42,11 +44,46 @@ export function readAppInstallation(root: string, selected?: string): AppInstall
   throw new Error('No App built from this checkout was found. Run `./scripts/build.sh debug` or `./scripts/build.sh release` in apps/macos once first.');
 }
 
+interface RunningCommand { pid: number; command: string; argv?: string[]; row?: ProcessRow }
+
+/** A source checkout can be upgraded before its first native build. Only that case uses system tools. */
+async function runningCommands(root: string, failure: string): Promise<RunningCommand[]> {
+  if (!nativeProcessAvailable) {
+    const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: 4 * 1024 * 1024 });
+    if (result.code !== 0 || result.timedOut || result.truncated) throw new Error(failure);
+    return result.stdout.split('\n').flatMap(line => {
+      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+      return match ? [{ pid: Number(match[1]), command: match[2]! }] : [];
+    });
+  }
+  const table = await snapshot();
+  if (!table?.complete) throw new Error(failure);
+  const names = new Set([basename(process.execPath), 'MainThread', 'node', 'nodejs', 'tsx', 'Riffet', 'riffet', 'bun', 'sh', 'bash', 'zsh']);
+  const candidates = [...table.rows.values()].filter(row => names.has(row.name) || row.name.startsWith('riffet-'));
+  const deadline = Date.now() + SERVER_BUDGET.nativeStopProcessLookupMs;
+  const commands = await mapProcesses(candidates, async (row): Promise<RunningCommand | undefined> => {
+    // A short-lived process can be exiting between the scan and the argv read. Recheck only
+    // that instance and fail closed if the checkout is still in doubt at the shared deadline.
+    let argv = (await details(row, ['argv']))?.argv;
+    while (!argv?.length) {
+      const current = await probe(row.pid);
+      if (current.kind === 'gone') return undefined;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || (current.kind === 'found' && current.start !== row.start)) throw new Error(failure);
+      // The standalone updater must keep the event loop alive while holding the checkout lock.
+      await sleep(Math.min(remaining, SERVER_BUDGET.processExitPollMs));
+      argv = (await details(row, ['argv']))?.argv;
+    }
+    if (!argv.some(arg => arg.includes('dist/cli.js') || arg.includes('apps/server/src/cli.ts') || arg.includes('/Contents/'))) return undefined;
+    return { pid: row.pid, command: argv.join(' '), argv, row };
+  });
+  return commands.filter((entry): entry is RunningCommand => Boolean(entry));
+}
+
 async function assertAppStopped(root: string, app: AppInstallation): Promise<void> {
-  const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: 4 * 1024 * 1024 });
-  if (result.code !== 0 || result.timedOut || result.truncated) throw new Error('Could not check running App processes; the source was not changed.');
+  const commands = await runningCommands(root, 'Could not check running App processes; the source was not changed.');
   const target = realpathSync(app.path);
-  const usesApp = result.stdout.split('\n').some(line => {
+  const usesApp = commands.some(({ command: line }) => {
     if (line.includes(join(app.path, 'Contents/MacOS/Riffet')) || line.includes(join(app.path, 'Contents/Resources/server/'))) return true;
     // ps preserves argv aliases and does not retain argument boundaries. Try each absolute path
     // boundary before the bundle suffix, including paths with spaces and symlinked clone roots.
@@ -97,36 +134,30 @@ export function assertSourceStartAllowed(root: string): void {
 /** Catch a server using this clone even when it uses a different state directory. */
 async function assertSourceProcessesStopped(root: string, allowedPids?: number | readonly number[]): Promise<void> {
   const allowed = new Set<number>([process.pid, ...(Array.isArray(allowedPids) ? allowedPids : allowedPids !== undefined ? [allowedPids] : [])]);
-  const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: 4 * 1024 * 1024 });
-  if (result.code !== 0 || result.timedOut || result.truncated) throw new Error('Could not check running processes for this checkout; the source was not changed.');
+  const commands = await runningCommands(root, 'Could not check running processes for this checkout; the source was not changed.');
   const entries = [join(root, 'dist/cli.js'), join(root, 'apps/server/src/cli.ts')];
-  for (const line of result.stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const pid = Number(match[1]);
+  for (const { pid, command, argv, row } of commands) {
     if (allowed.has(pid)) continue;
-    const command = match[2];
     let usesSource = entries.some(entry => command.includes(entry));
-    if (!usesSource && /(?:dist\/cli\.js|apps\/server\/src\/cli\.ts)(?:\s|$)/.test(command)) {
-      // ps does not expose argv boundaries portably; inspect cwd for relative CLI invocations.
-      const relative = /(?:^|\s)([^\s]*(?:dist\/cli\.js|apps\/server\/src\/cli\.ts))(?=\s|$)/.exec(command)?.[1];
-      if (relative) {
-        let cwd: string | undefined;
-        try {
-          if (relative.startsWith('/')) cwd = '/';
+    const paths = argv?.filter(arg => arg.endsWith('dist/cli.js') || arg.endsWith('apps/server/src/cli.ts'))
+      ?? [...command.matchAll(/(?:^|\s)([^\s]*(?:dist\/cli\.js|apps\/server\/src\/cli\.ts))(?=\s|$)/g)].map(match => match[1]!);
+    let cwd: string | undefined;
+    for (const path of paths) {
+      if (usesSource) break;
+      try {
+        if (!path.startsWith('/') && !cwd) {
+          if (row) cwd = (await details(row, ['cwd']))?.cwd;
           else if (process.platform === 'linux') cwd = realpathSync(`/proc/${pid}/cwd`);
           else if (process.platform === 'darwin') {
             const files = await runProcess('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { cwd: root });
             cwd = files.stdout.split('\n').find(value => value.startsWith('n'))?.slice(1);
           }
           if (!cwd) throw new Error('missing cwd');
-          // A path that does not exist from the process's cwd is not this checkout's entry.
-          let target: string | undefined;
-          try { target = realpathSync(resolve(cwd, relative)); }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-          usesSource = target !== undefined && entries.includes(target);
-        } catch { throw new Error(`Could not tell which source CLI process ${pid} uses; stop the related Riffet instances first.`); }
-      }
+        }
+        // A path that does not exist from the process's cwd is not this checkout's entry.
+        try { usesSource = entries.includes(realpathSync(resolve(cwd ?? '/', path))); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      } catch { throw new Error(`Could not tell which source CLI process ${pid} uses; stop the related Riffet instances first.`); }
     }
     if (usesSource) throw new Error(`Process ${pid} is still using this checkout; stop the server or App running from another state directory, then update again.`);
   }

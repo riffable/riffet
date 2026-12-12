@@ -84,6 +84,7 @@ function runBuild() {
     verifyRecord(record);
     runTool('tsx', ['scripts/third-party-notices.ts', 'dist/runtime-package.json', bundled, 'dist/THIRD_PARTY_NOTICES.md']);
     verifyRecord(record);
+    execFileSync(process.execPath, [resolve(root, 'scripts/build-process.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
     execFileSync(process.execPath, [resolve(root, 'scripts/build-mux.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
     verifyRecord(record);
   } finally {

@@ -126,6 +126,7 @@ export function ServiceStatusSection() {
   const [terminating, setTerminating] = useState<number>();
 
   const terminate = async (process: ServiceProcess) => {
+    if (!process.instance) return;
     const session = process.sessionTitle ? t`会话「${process.sessionTitle}」` : t`它所在的会话`;
     const confirmed = await confirmDialog({
       title: t`结束进程 ${process.name}（PID ${process.pid}）？`,
@@ -139,7 +140,7 @@ export function ServiceStatusSection() {
     if (!confirmed) return;
     setTerminating(process.pid);
     try {
-      await api.terminateServiceProcess(process.pid);
+      await api.terminateServiceProcess(process.pid, process.instance);
       toast.success(t`已向 ${process.name}（PID ${process.pid}）发送结束信号`);
       await refresh(true);
     } catch (reason) {
@@ -580,7 +581,7 @@ function ProcessTable({ processes, agentProcesses, terminating, onTerminate }: {
                     <td className="text-right tabular-nums text-fg-2">{formatBytes(process.rssBytes)}</td>
                     <td className="text-right tabular-nums text-fg-3">{formatUptime(process.elapsedSec)}</td>
                     <td className="text-right">
-                      {process.canTerminate && (
+                      {process.canTerminate && process.instance && (
                         <Button size="xs" variant="danger-ghost" disabled={terminating !== undefined && terminating !== process.pid} busy={terminating === process.pid} onClick={() => onTerminate(process)}>
                           <IconOctagonX /><Trans>结束进程</Trans>
                         </Button>

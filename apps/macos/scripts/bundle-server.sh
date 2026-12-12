@@ -90,6 +90,7 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   while IFS= read -r -d '' binary; do
     sign "$binary"
   done < <(find "$DEST/node_modules" -type f \( -name '*.node' -o -name 'spawn-helper' -o -name '*.dylib' -o -path '*/@esbuild/darwin-*/bin/esbuild' \) -print0)
+  for binary in "$DEST"/bin/process/*; do sign "$binary"; done
   if [[ -x "$DEST/bin/riffet-mux" ]]; then
     sign "$DEST/bin/riffet-mux"
   fi

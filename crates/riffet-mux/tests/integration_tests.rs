@@ -707,6 +707,10 @@ fn integration_nonblocking_kill_escalates_without_stalling_other_clients() {
 
     wait_for_text(&mut c1, "TRAP_READY", Duration::from_secs(5));
 
+    let early_ack = c2.request_json(&json!({ "op": "ack_destroy" })).unwrap();
+    assert_eq!(early_ack["code"], "MUX_EXIT_UNCONFIRMED");
+    assert!(host.sock.exists());
+
     // Initiate kill(SIGTERM, graceMs: 1200) on connection A without waiting yet
     let kill_started = Instant::now();
     let kill_req_id = c1.alloc_req_id();
@@ -747,6 +751,7 @@ fn integration_nonblocking_kill_escalates_without_stalling_other_clients() {
     assert_eq!(kill_resp["ok"], true);
     assert_eq!(kill_resp["paneDead"], true);
     assert_eq!(kill_resp["signal"], libc::SIGKILL);
+    assert_eq!(kill_resp["exitConfirmed"], true);
     assert!(
         kill_elapsed >= Duration::from_millis(1000),
         "kill should have waited for grace window before SIGKILL, elapsed={:?}",

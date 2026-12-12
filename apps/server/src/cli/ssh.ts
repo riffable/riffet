@@ -105,7 +105,8 @@ async function interactiveShell(client: Api, server: ServerInfo, cwd?: string): 
 
   const socket = new WebSocket(url, { headers: { ...client.authHeaders(), origin: client.base } });
   const tty = Boolean(process.stdin.isTTY);
-  let exitCode = 0;
+  // Only an explicit exit frame can report a successful login shell.
+  let exitCode = 1;
 
   return new Promise<number>((resolveCode, reject) => {
     let settled = false;

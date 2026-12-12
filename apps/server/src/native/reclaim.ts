@@ -4,6 +4,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { AGENT_PROCESS_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { AgentProcessReport, AgentProcessUsage, AgentRetention, AppSettings, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { TerminalService } from '../terminal/service.js';
 import { isWarmupTerminal } from '../terminal/service.js';
 import { isAgentTerminal } from '../terminal/kinds.js';
@@ -38,7 +39,7 @@ export interface AgentReclaimDeps {
   /** `memoryPressure` when absent. */
   pressure?: () => Promise<MemoryPressure>;
   /** Ends unreachable tmux servers and `riffet-mux` daemons of other instances; not run when absent. */
-  sweepOrphans?: () => Promise<Array<TmuxServerProcess | MuxDaemonProcess>>;
+  sweepOrphans?: (table: ProcessSnapshot) => Promise<Array<TmuxServerProcess | MuxDaemonProcess>>;
 }
 
 interface LiveAgent {
@@ -149,12 +150,14 @@ export class AgentReclaimer {
       if (address) bound.add(address);
     }
     const owner = appServerOwner();
-    const sweep = await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs());
+    const table = await snapshot();
+    const sweep = table ? await sweepWorkbenchAppServers({ ...(owner ? { owner } : {}), bound, archived: bindings(all.filter(archived)) }, appServerCredentialDirs(), table)
+      : { stopped: [], live: [], removedArtifacts: 0 };
     if (sweep.stopped.length || sweep.removedArtifacts) this.deps.log('swept unreachable app-servers', { stopped: sweep.stopped.map(server => server.pgid), removedArtifacts: sweep.removedArtifacts });
     await this.deps.terminal.claimServer?.();
     const strays = await this.deps.terminal.reapStraySessions(ORPHAN_GRACE_MS, now);
     if (strays.length) this.deps.log('reaped stray terminal sessions', { sessions: strays });
-    const orphans = await this.deps.sweepOrphans?.().catch(() => []) ?? [];
+    const orphans = table?.complete ? await this.deps.sweepOrphans?.(table).catch(() => []) ?? [] : [];
     if (orphans.length) this.deps.log('ended unreachable tmux servers', { servers: orphans.map(server => ({ pid: server.pid, socket: server.socket })) });
     // Archiving through the API stops the CLI; any other path (an attempt discarded, say) leaves it to this.
     const stale: string[] = [];
@@ -197,7 +200,7 @@ export class AgentReclaimer {
 
     const roots = new Map(live.map(entry => [entry.session.id, { ...(entry.terminal && panePids.has(entry.terminal.id) ? { panePid: panePids.get(entry.terminal.id)! } : {}), ...(entry.appServer ? { appServerPgid: entry.appServer.pgid } : {}) }]));
     const [memory, pressure] = await Promise.all([
-      (this.deps.memory ?? agentMemory)(roots).catch(() => new Map<string, number>()),
+      this.deps.memory?.(roots).catch(() => new Map<string, number>()) ?? agentMemory(roots, table),
       (this.deps.pressure ?? memoryPressure)().catch((): MemoryPressure => 'normal'),
     ]);
     for (const entry of live) entry.rssBytes = memory.get(entry.session.id) ?? 0;
@@ -245,6 +248,7 @@ export class AgentReclaimer {
       try { session = this.deps.store.getSession(sessionId); } catch { return false; }
       if (session.archivedAt || session.lastActivityAt !== picked.lastActivityAt) return false;
       const terminal = this.liveTerminal(session);
+      if (terminal?.id !== entry.terminal?.id || terminal?.epoch !== entry.terminal?.epoch) return false;
       // Nor may its screen have moved on since, or be unreadable: the CLI may have taken up a turn of its
       // own while the pass was deciding. If the live tmux server already confirmed this exact pane is gone,
       // skip the pane read so the stale `detached` record can transition to `exited`.

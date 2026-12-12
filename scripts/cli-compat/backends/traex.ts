@@ -5,7 +5,8 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { TUI_TOKEN_ENV } from '../../../apps/server/src/backends/codex/config.js';
 import { listWorkbenchAppServers } from '../../../apps/server/src/backends/shared/app-server-daemons.js';
-import { stopProcessGroup } from '../../../apps/server/src/backends/shared/codex-app-server.js';
+import { stopVerifiedGroup } from '../../../apps/server/src/backends/shared/child-process.js';
+import { snapshot } from '../../../apps/server/src/process/index.js';
 import { SANDBOX_EXEC } from '../../../apps/server/src/plugins-host/sandbox.js';
 import { shellQuote } from '../../../apps/server/src/cli/source-update.js';
 import { resolveCliExecutable } from '../../../packages/plugin-api/src/kit/cli-resolve.js';
@@ -145,9 +146,13 @@ export async function prepareTraexMock(input: {
   // Fastify shuts down before this hook and can leave its native app-servers running for takeover.
   // Only daemons with the token file or socket in this sandbox belong to this run.
   sandbox.registerCleanup(async () => {
-    const servers = await listWorkbenchAppServers([credentialDir]);
+    const table = await snapshot();
+    if (!table?.complete) throw new Error('Could not verify the TRAE CLI sandbox processes');
+    const servers = await listWorkbenchAppServers([credentialDir], table);
     await Promise.all(servers
       .filter(server => server.tokenFile?.startsWith(`${credentialDir}/`) || server.directory?.startsWith(`${tmp}/`))
-      .map(server => stopProcessGroup(server.pgid)));
+      .map(async server => {
+        if (!await stopVerifiedGroup(table.rows.get(server.pid)!, table)) throw new Error('TRAE CLI sandbox shutdown unconfirmed');
+      }));
   });
 }

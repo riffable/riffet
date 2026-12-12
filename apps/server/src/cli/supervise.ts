@@ -1,8 +1,8 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { resolveServerProfile, serverProfileBudget, type ServerProfileInput } from '../memory/profile.js';
 import { stampServerOutput } from '../server-log.js';
-import { entry, pidExists } from './context.js';
+import { entry, cliProcess } from './context.js';
 import { argsFor, type LaunchOptions } from './launch.js';
 
 /**
@@ -51,10 +51,8 @@ export function nextSupervisorDecision(
 }
 
 /** Whether `pid` is still a Riffet supervisor process from this installation (guards against PID reuse). */
-export function ownsSupervisorPid(pid: number): boolean {
-  if (!pidExists(pid)) return false;
-  const ps = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-  return ps.status === 0 && ps.stdout.includes(entry) && /\ssupervise(?:\s|$)/.test(ps.stdout);
+export async function ownsSupervisorPid(pid: number, start?: string): Promise<boolean> {
+  return Boolean(await cliProcess(pid, 'supervise', start));
 }
 
 const STOP_KILL_TIMEOUT_MS = 10_000;
