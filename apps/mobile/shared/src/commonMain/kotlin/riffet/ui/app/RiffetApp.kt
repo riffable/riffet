@@ -4,7 +4,6 @@ import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.delay
@@ -192,7 +191,7 @@ import riffet.shared.serverOrigin
 @Composable
 fun RiffetApp(
     installed: InstalledWorkbench?,
-    touching: State<Boolean>,
+    load: TempoLoad,
     connection: RiffetConnection,
     connectionScope: CoroutineScope,
     onPaired: (RiffetApi) -> Unit,
@@ -347,6 +346,7 @@ fun RiffetApp(
                 LocalFocusCoordinator provides focusCoordinator,
                 LocalInteractionDrafts provides interactionDrafts,
                 LocalPageBackDispatcher provides navigation.backDispatcher,
+                riffet.ui.theme.LocalWarmupAllowed provides remember(load) { { load.canWarm } },
                 // 文字大小 rides on the system's own font scale, so every `sp` in the app follows it.
                 LocalDensity provides Density(density.density, density.fontScale * display.textSize.scale),
             ) {
@@ -441,7 +441,7 @@ fun RiffetApp(
                                 Box(Modifier.fillMaxSize().then(if (page == RiffetPage.Workbench) Modifier else Modifier.keyboardPadding())) {
                                 when (page) {
                                     RiffetPage.Workbench -> Workbench(
-                                        installed = installed, navigation = navigation, touching = touching,
+                                        installed = installed, navigation = navigation, load = load,
                                         preferences = serverPreferences, connectionScope = connectionScope,
                                         connection = connection,
                                         onPaired = paired,
@@ -596,7 +596,7 @@ fun RiffetApp(
 @Composable
 internal fun Workbench(
     installed: InstalledWorkbench,
-    touching: State<Boolean>,
+    load: TempoLoad,
     navigation: RiffetNavigation,
     preferences: AppPreferences,
     connectionScope: CoroutineScope,
@@ -1253,16 +1253,17 @@ internal fun Workbench(
                     val activeTabs = riffet.ui.theme.visualWorkActive()
                     val ime = WindowInsets.ime
                     val density = LocalDensity.current
-                    LaunchedEffect(installed, activeTabs, tabPager, ime, density, touching) {
+                    LaunchedEffect(installed, activeTabs, tabPager, ime, density, load) {
                         if (!activeTabs) return@LaunchedEffect
                         installed.tempo.awaitContent()
+                        fun canWarm() = load.canWarm && installed.tempo.work.idle && !installed.tempo.pending &&
+                            !tabPager.isScrollInProgress && !navigation.drawerOpen && !navigation.detailsOpen &&
+                            ime.getBottom(density) == 0
                         while (warmRadius < HomeTab.entries.lastIndex) {
+                            // Let queued work drain before starting the spacing interval.
+                            androidx.compose.runtime.snapshotFlow { canWarm() }.first { it }
                             delay(riffet.contracts.ANDROID_TAB_WARM_INTERVAL_MS.toLong())
-                            androidx.compose.runtime.snapshotFlow {
-                                !touching.value && !tabPager.isScrollInProgress && !navigation.drawerOpen &&
-                                    !navigation.detailsOpen && ime.getBottom(density) == 0
-                            }.first { it }
-                            warmRadius++
+                            if (canWarm()) warmRadius++
                         }
                     }
                     // Retain the tabs under a session; covered controls leave the accessibility tree.

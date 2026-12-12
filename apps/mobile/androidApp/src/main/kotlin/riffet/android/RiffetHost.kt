@@ -58,6 +58,7 @@ import riffet.ui.composer.migrateLegacyOutbox
 import riffet.ui.app.RiffetNavigation
 import riffet.ui.app.InstalledWorkbench
 import riffet.ui.app.Tempo
+import riffet.ui.state.BackgroundWork
 import riffet.ui.state.ListPolling
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
@@ -300,7 +301,7 @@ object RiffetHost {
         }
         installed.tempo.submit(Tempo.Task.SHORTCUTS) {
             // Register the continuing observer in the installation, not the frame callback.
-            installed.scope.launch { observeShortcuts(store, origin) }
+            installed.scope.launch { observeShortcuts(installed, origin) }
         }
         launch {
             combine(
@@ -460,8 +461,9 @@ object RiffetHost {
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         AppLog.log("app", "store installed for ${api.baseUrl}")
         val next = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
-        val tempo = Tempo(child)
+        val tempo = Tempo(child, foreground)
         val store = SessionStore(
+            backgroundWork = tempo.work,
             deferIndexRepair = { repair -> tempo.submit(Tempo.Task.INDEX_REPAIR, run = repair) },
             api = api,
             scope = child,
@@ -486,13 +488,18 @@ object RiffetHost {
         RiffetShortcuts.clear(appContext)
     }
 
-    private suspend fun observeShortcuts(store: SessionStore, origin: String) {
+    private suspend fun observeShortcuts(installed: InstalledWorkbench, origin: String) {
+        val store = installed.store
         store.list
             .filter { it.loaded || it.sessions.isNotEmpty() }
-            .map { RiffetShortcuts.recent(it.sessions) }
+            .map { list ->
+                installed.tempo.work.run(BackgroundWork.Slice.SHORTCUT_UPDATE) {
+                    withContext(Dispatchers.Default) { RiffetShortcuts.recent(list.sessions) }
+                }
+            }
             .distinctUntilChanged()
-            .flowOn(Dispatchers.Default)
             .collect { entries ->
+                installed.tempo.work.checkpoint()
                 if (!isCurrentStore(store)) return@collect
                 pendingShortcuts = entries to origin
                 publishShortcuts()
@@ -535,6 +542,7 @@ object RiffetHost {
         AppLog.log("app", "foreground")
         foreground = true
         inFront.value = true
+        installed.value?.tempo?.work?.foreground = true
         when {
             blockedInBackground -> reportCutOff("network blocked in background")
             backgroundFailures >= CUT_OFF_FAILURES -> cutOffPending = true
@@ -559,6 +567,7 @@ object RiffetHost {
         AppLog.log("app", "background")
         foreground = false
         inFront.value = false
+        installed.value?.tempo?.work?.foreground = false
         currentStore?.flush()
     }
 

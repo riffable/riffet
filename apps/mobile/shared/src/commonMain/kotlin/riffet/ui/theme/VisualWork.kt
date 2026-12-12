@@ -22,7 +22,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import riffet.contracts.ANDROID_HIDDEN_LIST_REFRESH_MS
 
@@ -32,6 +34,9 @@ internal val LocalPageActive = compositionLocalOf { true }
 // the bar over it already blurs the page arriving instead of catching up once the pages settle.
 internal val LocalPageInView = compositionLocalOf { false }
 
+// Read in the warmup coroutine, never in composition. Visible work bypasses this signal.
+internal val LocalWarmupAllowed = compositionLocalOf<() -> Boolean> { { true } }
+
 /**
  * Split the first layout of an unseen tab across frames. Once exposed, even during
  * a cancelled swipe, keep the entire tab so hiding it never changes its scroll range.
@@ -40,15 +45,17 @@ internal val LocalPageInView = compositionLocalOf { false }
 internal fun rememberTabWarmup(steps: Int, immediate: Boolean): Int {
     val active = LocalPageActive.current
     val inView = LocalPageInView.current
+    val allowed = LocalWarmupAllowed.current
     val showAll = immediate || active || inView
     // Restore with the scroll state so the first measure cannot clamp its saved position.
     var ready by rememberSaveable { mutableIntStateOf(if (showAll) steps else 0) }
     if (ready < steps) {
         if (showAll) SideEffect { ready = steps }
-        else LaunchedEffect(steps) {
+        else LaunchedEffect(steps, allowed) {
             while (ready < steps) {
+                if (!allowed()) snapshotFlow(allowed).first { it }
                 withFrameNanos { }
-                ready++
+                if (allowed()) ready++
             }
         }
     }

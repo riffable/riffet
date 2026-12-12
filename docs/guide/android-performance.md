@@ -133,6 +133,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。交互场景没有帧时重测。用 `frames report 场景 --stdin --json` 回放原始 framestats。无完整帧时退出码为 2。存在未完成帧或缺少有效截止时间时超时率为 null，单列有效帧分母。带 [HWUI SkippedFrame 位](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/libs/hwui/FrameInfo.h#81) 的记录计入 `incomplete`，其中的 `skipped` 单列。它们可能保留以前的完成时间。其他非零标记照常统计。长场景拆开量，或在 Android 12 及以上另行采集 [Perfetto FrameTimeline](android/measurement.md#2-用一条真实路径校准)。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。
 - 用 `pnpm trace:android 10 io.github.riffable.android.benchmark` 定位主线程阻塞。脚本分别查询主线程 `doFrame` 和 FrameTimeline 的卡顿类型。缺少后者时查看原始 trace，保留缺测标记。找不到完整的主线程帧，或追踪缓冲区已覆盖旧记录时，脚本以 2 退出。缩短时间后再测。
+- 启动回归加 `--check-tempo`。指定旅程用 `--check-tempo=PREFETCH_PLAN,INDEX_WRITE` 等任务名。每个进程单独判定，超限、缺样、未完成和失败或取消均返回 2。执行经过时间包含挂起，排队另列。详见[预算与回归](android/startup.md#预算与回归)。
 - 用 `pnpm trace:android --replay 本地文件.pftrace` 回放已有记录。输出最长的五次主线程 `postAndWait` 及其与同进程渲染工作的重叠时间，单位为毫秒。按时间区间关联，上一帧的绘制也可能挡住这一帧。列之间存在嵌套，不能相加。空值表示没有记录到对应切片。
 - 对照图表首次绘制时，同时看脚本中的触摸区间。按进程、主线程和输入设备配对相邻的 DOWN 与 UP 或 CANCEL。只统计已配对区间，边界不全时检查 `unmatched_edges`，手势数要对得上实际操作。表中给出与这些区间有交集的最长 doFrame 和 WebView 绘制的完整时长。空值表示没有匹配，抬手后的惯性滚动、输入排队时间和整段操作的卡顿另查原始切片。Perfetto 的 `data_loss` 或覆盖旧记录会让脚本以 2 退出，标为 `info` 的计数保留作诊断。
 

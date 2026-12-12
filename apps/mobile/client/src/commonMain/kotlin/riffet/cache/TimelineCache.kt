@@ -277,38 +277,44 @@ class TimelineCache(
 
     /** Decode outside the cache lock. Only the revision we actually indexed can retire its work. */
     suspend fun indexPending() {
-        val index = index ?: return
-        while (true) {
-            val (id, change, source) = locked {
-                val (id, change) = pending.entries.firstOrNull()?.toPair() ?: return@locked null
-                val key = laneKey(id, MAIN_LANE)
-                Triple(id, change, metas()[key]?.let { it to files.read(logPath(key)) })
-            } ?: return
-            val meta = source?.first
-            val decoded = source?.second?.let { withContext(io) { replay(it) } }
-            if (meta != null && (decoded == null || !decoded.matches(meta))) {
-                // Loading repairs torn logs, upgrades old logs or forgets a missing file.
-                load(id)
-                continue
-            }
-            val done = indexed {
-                withContext(io) {
-                    try {
-                        when {
-                            id == CLEAR_INDEX -> index.clear()
-                            decoded == null -> index.forget(id)
-                            else -> index.replaceVersioned(id, rowIndexEntries(id, decoded.rows), checkNotNull(meta?.revision))
-                        }
-                        true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
+        while (indexOne()) { /* drain */ }
+    }
+
+    /** A scheduling boundary between documents. Never suspend for admission inside either mutex. */
+    internal suspend fun indexOne(): Boolean {
+        val index = index ?: return false
+        val (id, change, source) = locked {
+            val (id, change) = pending.entries.firstOrNull()?.toPair() ?: return@locked null
+            val key = laneKey(id, MAIN_LANE)
+            Triple(id, change, metas()[key]?.let { it to files.read(logPath(key)) })
+        } ?: return false
+        val meta = source?.first
+        val decoded = source?.second?.let { withContext(io) { replay(it) } }
+        if (meta != null && (decoded == null || !decoded.matches(meta))) {
+            // Loading repairs torn logs, upgrades old logs or forgets a missing file.
+            load(id)
+            return true
+        }
+        val done = indexed {
+            withContext(io) {
+                try {
+                    when {
+                        id == CLEAR_INDEX -> index.clear()
+                        decoded == null -> index.forget(id)
+                        else -> index.replaceVersioned(id, rowIndexEntries(id, decoded.rows), checkNotNull(meta?.revision))
                     }
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
                 }
             }
-            if (done != true) return
-            locked { if (pending[id] == change) pending.remove(id) }
+        }
+        if (done != true) return false
+        return locked {
+            if (pending[id] == change) pending.remove(id)
+            pending.isNotEmpty()
         }
     }
 
