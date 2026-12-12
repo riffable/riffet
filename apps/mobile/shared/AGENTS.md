@@ -46,6 +46,7 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 转录滑过公式或图表时出现长帧，查 `WebViewChromium.init` 是否落在手势内。文档准备完成后仍要经 `SettledPreview` 核对窗口可见性和滚动状态，避免预取行直接创建 WebView。生成的图表页只把短地址交给主线程。图表切回预览时重复请求脚本，先看按 UTF-8 字节计费的 `renderer-pages` 和本次装载的 `LocalImageScope`。WebView 为每个请求各开一条流。页面加载期间列表可能重新滚动，首次绘制再读一次 `LocalListSettled`，已画出的图表保持显示。只响应当前文档的主框架 GET，子框架保留原来的 sandbox 和 CSP。
 
 - Mermaid 静态图走系统图片查看器。只有本地外页能收到一次性图片端口，子框架只使用原有图表结果消息。不要给页面注册应用对象或把返回的 SVG 写入外页 DOM。动态、超高、出错或不兼容时保留已加载的网页预览。
+- 工作台入口不取出转录 Presenter。由实际会话页取本次装载的实例。启动等待与执行时长查 [Tempo](../../../docs/guide/android/startup.md) 的 wait 和 run。
 - 首页就绪后如果突然停顿，核对页签预热。按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围，被覆盖、失焦、横滑、键盘或侧栏打开时暂停扩大范围。只对从未露出的页签分帧排版，第一帧露出就恢复全量，预热进度和滚动位置一起恢复，防止短列表截断偏移。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
