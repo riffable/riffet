@@ -1,3 +1,12 @@
+//! Cross-platform PTY backend abstraction (`PtyBackend`) and Unix implementation (`UnixPty`).
+//!
+//! Platform extension boundary:
+//! - Unix (macOS / Linux): [`UnixPty`] uses `openpty(3)` + `fork(2)` + `execve(2)` and exposes
+//!   the non-blocking master `RawFd` for the server's `poll(2)` event loop.
+//! - Future Windows support: implement [`PtyBackend`] for a `ConPty` backend backed by
+//!   `CreatePseudoConsole` / `ResizePseudoConsole` and anonymous pipes, then switch the
+//!   `PtyChild` type alias under `#[cfg(windows)]` without touching upper-layer session logic.
+
 use crate::proc_info;
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -5,7 +14,6 @@ use std::io;
 use std::os::fd::RawFd;
 use std::path::Path;
 use std::ptr;
-use std::time::{Duration, Instant};
 
 pub struct PtySpawnSpec<'a> {
     pub command: &'a str,
@@ -15,14 +23,39 @@ pub struct PtySpawnSpec<'a> {
     pub secret_env: &'a BTreeMap<String, String>,
     pub cols: u16,
     pub rows: u16,
+    pub cell_width_px: u32,
+    pub cell_height_px: u32,
 }
 
-pub struct PtyChild {
+/// Platform-agnostic interface for a spawned pseudo-terminal child process.
+pub trait PtyBackend {
+    fn master_fd(&self) -> RawFd;
+    fn pid(&self) -> libc::pid_t;
+    fn pgid(&self) -> libc::pid_t;
+    fn is_closed(&self) -> bool;
+    fn resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u32,
+        cell_height_px: u32,
+    ) -> io::Result<()>;
+    fn try_wait(&self) -> Option<(Option<i32>, Option<i32>)>;
+    fn signal_group(&self, signal: libc::c_int);
+    fn escalate_sigkill(&self);
+    fn foreground_command(&self) -> Option<String>;
+    fn foreground_cwd(&self) -> Option<String>;
+    fn close_master(&mut self);
+}
+
+pub struct UnixPty {
     pub master_fd: RawFd,
     pub pid: libc::pid_t,
     pub pgid: libc::pid_t,
     pub closed: bool,
 }
+
+pub type PtyChild = UnixPty;
 
 fn set_cloexec(fd: RawFd) -> io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
@@ -126,7 +159,7 @@ impl Drop for ZeroizeStringMap {
     }
 }
 
-impl PtyChild {
+impl UnixPty {
     pub fn spawn(spec: PtySpawnSpec<'_>) -> io::Result<Self> {
         // Merge strictly env + secret_env (secret_env overrides env; NEVER inherit host env!)
         let mut merged_map = spec.env.clone();
@@ -184,11 +217,17 @@ impl PtyChild {
 
         let mut master_fd: RawFd = -1;
         let mut slave_fd: RawFd = -1;
+        let cols = spec.cols.max(1);
+        let rows = spec.rows.max(1);
         let mut ws = libc::winsize {
-            ws_row: spec.rows.max(1),
-            ws_col: spec.cols.max(1),
-            ws_xpixel: spec.cols.max(1).saturating_mul(8),
-            ws_ypixel: spec.rows.max(1).saturating_mul(16),
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: (cols as u32)
+                .saturating_mul(spec.cell_width_px)
+                .min(u16::MAX as u32) as u16,
+            ws_ypixel: (rows as u32)
+                .saturating_mul(spec.cell_height_px)
+                .min(u16::MAX as u32) as u16,
         };
         if unsafe {
             libc::openpty(
@@ -347,15 +386,27 @@ impl PtyChild {
         })
     }
 
-    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+    pub fn resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u32,
+        cell_height_px: u32,
+    ) -> io::Result<()> {
         if self.closed {
             return Ok(());
         }
+        let cols = cols.max(1);
+        let rows = rows.max(1);
         let ws = libc::winsize {
-            ws_row: rows.max(1),
-            ws_col: cols.max(1),
-            ws_xpixel: cols.max(1).saturating_mul(8),
-            ws_ypixel: rows.max(1).saturating_mul(16),
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: (cols as u32)
+                .saturating_mul(cell_width_px)
+                .min(u16::MAX as u32) as u16,
+            ws_ypixel: (rows as u32)
+                .saturating_mul(cell_height_px)
+                .min(u16::MAX as u32) as u16,
         };
         if unsafe { libc::ioctl(self.master_fd, libc::TIOCSWINSZ, &ws) } != 0 {
             return Err(io::Error::last_os_error());
@@ -373,67 +424,16 @@ impl PtyChild {
         }
     }
 
-    fn wait_pty_or_sleep(&self, max_wait: Duration) {
-        let ms = max_wait.as_millis().min(5) as libc::c_int;
-        if ms <= 0 {
-            return;
+    /// Send `sig` to the entire child process group and direct child pid (non-blocking).
+    pub fn signal_group(&self, sig: libc::c_int) {
+        unsafe {
+            let _ = libc::killpg(self.pgid, sig);
+            let _ = libc::kill(self.pid, sig);
         }
-        if !self.closed && self.master_fd >= 0 {
-            let mut pfd = libc::pollfd {
-                fd: self.master_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            let rc = unsafe { libc::poll(&mut pfd, 1, ms) };
-            if rc > 0 && (pfd.revents & libc::POLLIN) != 0 {
-                return;
-            }
-            if rc == 0 {
-                return;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(ms as u64));
     }
 
-    /// Terminate the entire child process group (`killpg(pgid, sig)`), draining PTY output
-    /// while waiting up to `grace_ms` before escalating to `SIGKILL` and reaping the child.
-    ///
-    /// Draining/closing `master_fd` avoids the macOS XNU deadlock where a dying child holding
-    /// the slave PTY blocks in `exit1() -> ttyclose() -> ttywait()` waiting for unread output
-    /// on an open master fd while the parent blocks in `waitpid()`.
-    pub fn kill_group<F: FnMut()>(
-        &mut self,
-        signal: libc::c_int,
-        grace_ms: u64,
-        mut drain: F,
-    ) -> (Option<i32>, Option<i32>) {
-        let grace_ms = grace_ms.min(10_000);
-        drain();
-        if let Some(res) = self.try_wait() {
-            return res;
-        }
-
-        unsafe {
-            let _ = libc::killpg(self.pgid, signal);
-            let _ = libc::kill(self.pid, signal);
-        }
-
-        let deadline = Instant::now() + Duration::from_millis(grace_ms);
-        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-            drain();
-            if let Some(res) = self.try_wait() {
-                drain();
-                return res;
-            }
-            self.wait_pty_or_sleep(remaining);
-        }
-
-        drain();
-        if let Some(res) = self.try_wait() {
-            return res;
-        }
-
-        // Escalate to SIGKILL on entire process group & flush PTY queues
+    /// Escalate to `SIGKILL` on the process group and flush PTY queues (non-blocking).
+    pub fn escalate_sigkill(&self) {
         unsafe {
             let _ = libc::killpg(self.pgid, libc::SIGKILL);
             let _ = libc::kill(self.pid, libc::SIGKILL);
@@ -441,33 +441,6 @@ impl PtyChild {
                 let _ = libc::tcflush(self.master_fd, libc::TCIOFLUSH);
             }
         }
-
-        // Brief drain + non-blocking wait window
-        let kill_wait = Instant::now() + Duration::from_millis(100);
-        while let Some(remaining) = kill_wait.checked_duration_since(Instant::now()) {
-            drain();
-            if let Some(res) = self.try_wait() {
-                return res;
-            }
-            self.wait_pty_or_sleep(remaining);
-        }
-
-        // Release master_fd so macOS XNU `ttyclose()` immediately unblocks any child in P_WEXIT
-        self.close_master();
-        unsafe {
-            let _ = libc::killpg(self.pgid, libc::SIGKILL);
-            let _ = libc::kill(self.pid, libc::SIGKILL);
-        }
-
-        let reap_deadline = Instant::now() + Duration::from_millis(1500);
-        while Instant::now() < reap_deadline {
-            if let Some(res) = self.try_wait() {
-                return res;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
-        (None, Some(libc::SIGKILL))
     }
 
     pub fn foreground_pid(&self) -> Option<libc::pid_t> {
@@ -503,7 +476,59 @@ impl PtyChild {
     }
 }
 
-impl Drop for PtyChild {
+impl PtyBackend for UnixPty {
+    fn master_fd(&self) -> RawFd {
+        self.master_fd
+    }
+
+    fn pid(&self) -> libc::pid_t {
+        self.pid
+    }
+
+    fn pgid(&self) -> libc::pid_t {
+        self.pgid
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    fn resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u32,
+        cell_height_px: u32,
+    ) -> io::Result<()> {
+        UnixPty::resize(self, cols, rows, cell_width_px, cell_height_px)
+    }
+
+    fn try_wait(&self) -> Option<(Option<i32>, Option<i32>)> {
+        UnixPty::try_wait(self)
+    }
+
+    fn signal_group(&self, signal: libc::c_int) {
+        UnixPty::signal_group(self, signal)
+    }
+
+    fn escalate_sigkill(&self) {
+        UnixPty::escalate_sigkill(self)
+    }
+
+    fn foreground_command(&self) -> Option<String> {
+        UnixPty::foreground_command(self)
+    }
+
+    fn foreground_cwd(&self) -> Option<String> {
+        UnixPty::foreground_cwd(self)
+    }
+
+    fn close_master(&mut self) {
+        UnixPty::close_master(self)
+    }
+}
+
+impl Drop for UnixPty {
     fn drop(&mut self) {
         self.close_master();
     }
