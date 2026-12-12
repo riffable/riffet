@@ -5,6 +5,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import riffet.theme.RiffetCodeColors
 import riffet.theme.RiffetColors
 import riffet.theme.RiffetDefaultCodeTheme
@@ -152,7 +154,8 @@ internal fun languageForPath(path: String): String? {
     return extension.takeIf { it.isNotEmpty() && it in syntaxes }
 }
 
-internal fun isHighlightable(language: String?): Boolean = language != null && language.lowercase() in syntaxes
+internal fun isHighlightable(language: String?, length: Int = 0): Boolean =
+    length <= MAX_HIGHLIGHT_CHARS && language != null && language.lowercase() in syntaxes
 
 private class Palette(colors: RiffetColors, code: RiffetCodeColors) {
     val comment = SpanStyle(
@@ -177,13 +180,14 @@ internal fun highlightCode(
     language: String?,
     colors: RiffetColors,
     codeColors: RiffetCodeColors = RiffetDefaultCodeTheme.light,
+    job: Job? = null,
 ): AnnotatedString {
     val syntax = language?.lowercase()?.let { syntaxes[it] } ?: return AnnotatedString(code)
     if (code.length > MAX_HIGHLIGHT_CHARS) return AnnotatedString(code)
     val palette = Palette(colors, codeColors)
     return buildAnnotatedString {
         append(code)
-        SyntaxScanner(code, syntax, palette) { style, start, end -> addStyle(style, start, end) }.run()
+        SyntaxScanner(code, syntax, palette, job) { style, start, end -> addStyle(style, start, end) }.run()
     }
 }
 
@@ -194,13 +198,24 @@ private class SyntaxScanner(
     private val text: String,
     private val syntax: Syntax,
     private val palette: Palette,
+    private val job: Job?,
     private val emit: (SpanStyle, Int, Int) -> Unit,
 ) {
     private var i = 0
+    private var nextCheck = 0
+
+    // A streaming tail can be replaced while the scanner is still building spans.
+    private fun checkCancellation() {
+        if (job != null && i >= nextCheck) {
+            job.ensureActive()
+            nextCheck = i + 1024
+        }
+    }
 
     fun run() {
         if (syntax.family == Family.MARKUP) return markup()
         while (i < text.length) {
+            checkCancellation()
             val start = i
             val ch = text[i]
             when {
@@ -236,7 +251,7 @@ private class SyntaxScanner(
                 }
                 else -> i++
             }
-            // This runs on the UI thread: a rule that consumed nothing must not spin forever.
+            // A rule that consumed nothing must not spin forever.
             if (i <= start) i = start + 1
         }
     }
@@ -329,6 +344,7 @@ private class SyntaxScanner(
 
     private fun markup() {
         while (i < text.length) {
+            checkCancellation()
             val start = i
             when {
                 text.startsWith("<!--", i) -> {
@@ -351,6 +367,7 @@ private class SyntaxScanner(
         emit(palette.punctuation, start, start + 1)
         emit(palette.tag, start + 1, i)
         while (i < text.length && text[i] != '>') {
+            checkCancellation()
             val c = text[i]
             val at = i
             when {

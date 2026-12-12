@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Long code blocks open faster on Android. Syntax colors appear as you scroll, and the full code is available to copy immediately.
 - On Android, scrolling to a diagram in a long conversation pauses less when the diagram first appears.
 - Consecutive tool calls such as repeated edits to one file now share a single row while running. Expand it to see each call.
 - File links starting with `sandbox:/` in Codex replies now open in the conversation’s file preview, including in past replies.
