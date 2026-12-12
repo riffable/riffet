@@ -10,6 +10,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -314,7 +315,7 @@ class RiffetApi(
         val error = text?.let { withContext(parseContext) { runCatching { RiffetJson.instance.decodeFromString<ApiError>(it) }.getOrNull() } }
         val code = error?.error?.code
         val message = error?.error?.message ?: text ?: response.status.description
-        if (response.status == HttpStatusCode.Unauthorized) throw RiffetUnauthenticatedException(code, message)
+        if (response.status == HttpStatusCode.Unauthorized) throw RiffetUnauthenticatedException(code, message, response.request.url.encodedPath)
         throw RiffetHttpException(response.status.value, code, message, error?.error?.details, error?.error?.params.orEmpty().mapValues { it.value.content })
     }
 

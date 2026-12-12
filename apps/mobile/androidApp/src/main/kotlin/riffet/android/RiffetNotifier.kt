@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import riffet.contracts.NativeInteraction
 import riffet.contracts.Session
 import riffet.contracts.SessionState
@@ -36,6 +37,7 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** Conversations whose slot holds a waiting dialog, cleared once the dialog is gone. */
     private val waiting = mutableSetOf<Pair<String, String>>()
+    private val preparing = SessionAlertWork()
 
     /** Rendering inputs only: a language change never re-fetches or repeats an alert's action. */
     private class Posted(val recordedAt: Long, val expiresAt: Long?, val render: () -> Notification.Builder)
@@ -102,20 +104,23 @@ class RiffetNotifier(private val rawContext: Context) {
         posted[tag to id] = Posted(now, timeout?.let { now + it }, render)
     }
 
-    suspend fun alert(store: SessionStore, alert: SessionAlert, origin: String) {
+    fun alert(scope: CoroutineScope, store: SessionStore, alert: SessionAlert, origin: String) {
         val session = alert.session
         when (alert.kind) {
-            SessionAlertKind.WAITING -> {
-                val interaction = try {
+            SessionAlertKind.WAITING -> preparing.submit(scope, origin, session.id, session.state, load = {
+                try {
                     store.currentInteraction(session.id)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Throwable) {
                     null
                 }
-                postInteraction(store, session, interaction, origin)
+            }) { postInteraction(store, session, it, origin) }
+            SessionAlertKind.FINISHED -> preparing.submit(scope, origin, session.id, session.state, load = {
+                reply(store, session)
+            }) {
+                postTurn(store, session, riffet.shared.R.string.host_notification_turn_finished, it, origin)
             }
-            SessionAlertKind.FINISHED -> postTurn(store, session, riffet.shared.R.string.host_notification_turn_finished, reply(store, session), origin)
             SessionAlertKind.FAILED -> postTurn(store, session, riffet.shared.R.string.host_notification_turn_failed, session.error, origin)
             SessionAlertKind.INTERRUPTED -> postTurn(store, session, riffet.shared.R.string.host_notification_turn_interrupted, session.error, origin)
         }
@@ -123,7 +128,8 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** [interaction] as the conversation's alert; null still says that something is waiting. */
     fun postInteraction(store: SessionStore, session: Session, interaction: NativeInteraction?, origin: String) {
-        if (!RiffetHost.isCurrentStore(store) || RiffetHost.isReading(store, session.id)) return
+        if (!RiffetHost.canNotify(store, session.id)) return
+        preparing.cancel(origin, session.id)
         val project = store.list.value.projects.firstOrNull { it.id == session.projectId }?.name
         post(tag(origin, session.id), ALERT_ID) { interactionNotification(project, session, interaction, origin) }
         waiting += origin to session.id
@@ -169,7 +175,8 @@ class RiffetNotifier(private val rawContext: Context) {
     }
 
     private fun postTurn(store: SessionStore, session: Session, outcomeId: Int, detail: String?, origin: String) {
-        if (!RiffetHost.isCurrentStore(store) || RiffetHost.isReading(store, session.id)) return
+        if (!RiffetHost.canNotify(store, session.id)) return
+        preparing.cancel(origin, session.id)
         val project = store.list.value.projects.firstOrNull { it.id == session.projectId }?.name
         post(tag(origin, session.id), ALERT_ID) {
             val outcome = context.getString(outcomeId)
@@ -182,6 +189,7 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** Replaces the conversation's alert with a short receipt that clears itself. */
     fun settle(sessionId: String, title: String?, text: String, origin: String, localizeText: (() -> String)? = null) {
+        preparing.cancel(origin, sessionId)
         post(tag(origin, sessionId), ALERT_ID, SETTLED_TIMEOUT_MILLIS) {
             Notification.Builder(context, CHANNEL_TURNS)
                 .setSmallIcon(riffet.shared.R.drawable.ic_stat_riffet)
@@ -196,6 +204,7 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** Keeps the alert, saying what went wrong, so it can still be opened and handled in the app. */
     fun problem(sessionId: String, title: String?, text: String, origin: String, localizeText: (() -> String)? = null) {
+        preparing.cancel(origin, sessionId)
         post(tag(origin, sessionId), ALERT_ID) {
             val body = localizeText?.invoke() ?: text
             Notification.Builder(context, CHANNEL_TURNS)
@@ -212,14 +221,16 @@ class RiffetNotifier(private val rawContext: Context) {
 
     /** Drops waiting alerts whose dialog the server no longer reports, e.g. answered on the Mac. */
     fun resolve(sessions: List<Session>, origin: String) {
-        if (waiting.isEmpty()) return
-        val states = sessions.associate { it.id to it.state }
+        if (waiting.isEmpty() && preparing.isEmpty) return
+        val states = buildMap { for (session in sessions) if (session.archivedAt == null) put(session.id, session.state) }
+        preparing.reconcile(origin, states)
         waiting.filter { (source, sessionId) -> source == origin && states[sessionId] != SessionState.WAITING }
             .forEach { (_, sessionId) -> cancel(sessionId, origin) }
     }
 
     @Synchronized
     fun cancel(sessionId: String, origin: String) {
+        preparing.cancel(origin, sessionId)
         manager.cancel(tag(origin, sessionId), ALERT_ID)
         posted.remove(tag(origin, sessionId) to ALERT_ID)
         waiting -= origin to sessionId

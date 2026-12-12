@@ -117,6 +117,8 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    testImplementation(kotlin("test-junit", libs.versions.kotlin.get()))
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(project(":shared"))
     implementation(project(":client"))
     implementation(project(":contracts"))

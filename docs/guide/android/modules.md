@@ -1,10 +1,8 @@
 # Android 模块、功能边界与状态所有权
 
-[返回 Android 架构](../android-architecture.md) · 调研基线 `e9828f8f` · 2026-12-12
+[返回 Android 架构](../android-architecture.md) · [工程清单](../../../apps/mobile/settings.gradle.kts) · [边界检查](../../../scripts/check-compose-pitfalls.mjs)
 
-**实施结果**　宿主显式引用 client 等直接依赖。窗口、可见性、图片和文件预览分别归设计、主题、平台和预览包。新增 `InstalledWorkbench`、`RiffetNavigation`、`DirectoryController`、`SessionListProjection`，沿用六个 Gradle 工程。依赖方向由 `pnpm check:compose` 检查显式导入。 下文保留重构前的证据和后续验收条件。
-
-**现在保留六个 Gradle 工程。先让宿主声明实际依赖，拆开窗口、图片和预览的反向引用，再用增量构建对照决定是否独立编译。** 模块边界最先要解决的问题是同一份业务状态被多个页面写入。编译时间是另一项独立验收。
+**保留六个工程。** 契约、纯规则、终端和无界面客户端已有不同的消费方与独立测试。Apple 通过 `:client` 导出的 RiffetKit 消费 `:core` 和 `:contracts`。Android 的系统入口和 Compose 则分属宿主与 `:shared`。现有十条直接工程边没有环。功能包仍有双向引用，尚无把这些包独立编译后改善增量构建的对照。
 
 ## 1. 三种实现分别解决什么问题
 
@@ -16,17 +14,46 @@
 
 ## 2. 依赖图里有两类容易混淆的边
 
-**源码引用。** 在 `:shared/commonMain` 里，41 个 Kotlin 文件显式导入 `RiffetApi`，18 个导入 `SessionStore`，直接导入 Ktor client 的只有 `TimelineImages.kt`。因此只查 Ktor 导入仍会放过页面直接访问业务 API 的情形。计数按文件去重，不覆盖同包访问或全限定名。可以在仓库根运行下列命令复核。
+**直接工程依赖。** 与[架构总图](../android-architecture.md#3-模块与依赖方向)一致。`:androidApp` 用 `implementation` 引用 `:shared`、`:client` 和 `:contracts`。`:shared` 用 `api` 暴露 `:client`、`:contracts`、`:core` 和 `:terminal`。`:client` 公开 `:contracts` 与 `:core`，后者公开 `:contracts`。`export` 表示框架导出，不能把三个 Apple 目标上的重复声明计作额外的工程边。
+
+**源码引用。** 以下按 `10c47f83` 和本轮改动分别在干净快照复查。仅统计 Android 宿主的 `main` 和 KMP 的 `androidMain`、`commonMain` 生产源集，不含其他平台实现和测试。只计 Kotlin 文件，排除文件名含 `.generated.` 的文件。每列按文件去重。行数按换行符计，含空行和注释，与 AIF 有效行口径不同。
+
+| 范围 | `10c47f83` | 本轮 |
+|---|---:|---:|
+| 六工程生产文件 | 501 | 506 |
+| `:androidApp` / `:shared` / `:client` | 20 / 272 / 156 | 21 / 275 / 157 |
+| `:contracts` / `:core` / `:terminal` | 29 / 13 / 11 | 29 / 13 / 11 |
+| 超过 1,000 行的文件 | 17 | 17 |
+| `:shared` 显式导入 RiffetApi / SessionStore | 44 / 21 | 45 / 21 |
+| 未导入、直接写全限定名的额外文件 | 1 / 1 | 1 / 1 |
+| design 或 theme 的代码提及 RiffetApi / SessionStore | 3 / 0 | 0 / 0 |
+
+在仓库根目录的干净检出中执行以下命令。最后两条列出原始匹配，需剔除注释、字面量和已经导入该类型的文件。
 
 ```sh
-base=apps/mobile/shared/src/commonMain/kotlin
+rg '^\s*(api|implementation)\(project\(' apps/mobile/*/build.gradle.kts
+sources() {
+  rg --files --no-ignore apps/mobile/*/src -g '*.kt' -g '!*.generated.*' | grep -E '/src/(main|androidMain|commonMain)/'
+}
+sources | cut -d/ -f3 | sort | uniq -c
+sources | xargs wc -l | sort -rn | head -19
+cd apps/mobile/shared/src
 for name in 'riffet\.shared\.RiffetApi' 'riffet\.ui\.state\.SessionStore' 'io\.ktor\.client\..*'
 do
-  rg -l -g '*.kt' "^import $name( |$)" "$base" | wc -l
+  rg -l -g '*.kt' -g '!*.generated.*' "^import $name( |$)" commonMain androidMain | wc -l
 done
+rg -l -g '*.kt' -g '!*.generated.*' '^import riffet\.ui\.app\.' commonMain androidMain | grep -v '/ui/app/' | wc -l
+rg -l -g '*.kt' '^import riffet\.ui\.theme\.' commonMain androidMain | grep '/ui/design/' | wc -l
+rg -l -g '*.kt' '^import riffet\.ui\.design\.' commonMain androidMain | grep '/ui/theme/' | wc -l
+rg -n -g '*.kt' -g '!*.generated.*' '\briffet\.(shared\.RiffetApi|ui\.state\.SessionStore)\b' commonMain androidMain | grep -v ':import '
+rg -n -g '*.kt' '\b(RiffetApi|SessionStore)\b' commonMain androidMain | grep -E '/ui/(theme|design)/' || true
 ```
 
-**编译依赖。** [宿主](../../../apps/mobile/androidApp/build.gradle.kts) 只声明 `:shared` 一个工程依赖，却直接使用 client 的日志、配对、缓存和设备类。下面的对照在临时副本完成，使用 JDK 21、compileSdk 37 和同一套 Kotlin 源码。命令为 `./gradlew --offline :androidApp:compileBenchmarkKotlin`。配置变化逐行累加。
+[PluginPageView](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/plugins/PluginPageView.kt) 的参数和 [TimelinePrimitives](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelinePrimitives.kt) 的 CompositionLocal 分别使用全限定名。`ActivityRows.kt` 仅在注释引用后者。依赖位置从主题移到装配层，总引用文件数并未随之减少。上述扫描能定位审查范围，不统计请求次数、二进制 ABI 或动态调用。
+
+**公开面。** [RiffetApp](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt) 公开 `InstalledWorkbench` 和 `RiffetConnection`，前者又持有 `RiffetApi`、`SessionStore`。[TerminalSurfaceState](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/terminal/TerminalCanvas.kt) 暴露模拟器。[createRiffetHttpClient](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetClient.kt) 返回 Ktor 类型。[client](../../../apps/mobile/client/build.gradle.kts) 的 Ktor core、协程和序列化仍是 `api`。[shared](../../../apps/mobile/shared/build.gradle.kts) 的 Ktor 声明改为 `implementation` 后，宿主仍可能经 client 看见它。显式导入 Ktor client 的界面文件只有 [RiffetImages](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/platform/RiffetImages.kt)。
+
+**早期隔离编译记录。** 在 `e9828f8f` 的临时副本中，[宿主](../../../apps/mobile/androidApp/build.gradle.kts) 当时只声明 shared。使用 JDK 21、compileSdk 37 和同一套 Kotlin 源码，运行 `./gradlew --offline :androidApp:compileBenchmarkKotlin`。下表的配置变化逐行累加。
 
 | 改动 | 观察 |
 |---|---|
@@ -35,21 +62,14 @@ done
 | 宿主直接声明 `implementation(project(":client"))` 和 `implementation(project(":contracts"))` | 编译通过。此步同时声明两项，未单独证明二者都必需。 |
 | 再将 shared 的 Ktor core 改为 `implementation`，加 `--rerun` 强制执行宿主编译 | 编译通过。`:androidApp:dependencyInsight --configuration benchmarkCompileClasspath --dependency ktor-client-core` 仍显示经 client 引入 Ktor 3.6.0。 |
 
-该实验只验证当前宿主的编译可见性。没测编译加速，没验证外部消费者。正式改动先检查 [Gradle API 暴露规则](https://docs.gradle.org/current/userguide/java_library_plugin.html) 和 [Kotlin/Native 框架导出](https://kotlinlang.org/docs/multiplatform/multiplatform-build-native-binaries.html)。
-
-- [RiffetApp](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt) 的公开参数仍有 `SessionStore`、`RiffetConnection`、`RiffetApi`。保留 shared 对 client 的公开依赖，直至收窄公开入口。宿主直接声明所用模块能让依赖更清晰。
-- [TerminalSurfaceState](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/terminal/TerminalCanvas.kt) 暴露模拟器。[createRiffetHttpClient](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetClient.kt) 返回 Ktor 类型。两者先审查外部调用方，再考虑降低可见性。保持 [RiffetKit](../../../apps/mobile/client/build.gradle.kts) 导出 core 和 contracts。
+该实验仅验证当时的编译可见性。调整公开签名前，检查 [Gradle API 暴露规则](https://docs.gradle.org/current/userguide/java_library_plugin.html)、[Kotlin/Native 框架导出](https://kotlinlang.org/docs/multiplatform/multiplatform-build-native-binaries.html) 和外部调用方。
 
 ## 3. 先改哪些文件
 
-以下路径是包之间的直接引用。当前它们在同一 Gradle 工程，物理拆分时才会成为工程循环。按文件所在目录和导入命名空间计数，存在跨工程同包类型，迁移时以声明位置为准。
-
-| 相互引用 | 最小改动 | 可以删除什么 |
-|---|---|---|
-| design → app 的 `Dialogs` 读取自适应窗口。app → design 有 12 个文件。 | 窗口测量留在宿主。把已有布局结果和弹窗参数交给设计组件。 | 设计层对页面路由所在包的直接引用。 |
-| design → timeline 的 `OwnerAvatar` 读取图片加载器。timeline → design 有 15 个文件。 | 把现有 Coil 装配与资源身份处理从转录移到 shared 图片适配处，头像和转录复用。 | 头像对转录的引用，以及其他独立加载器的需要。 |
-| design 有 19 个文件引用 theme，反向有 4 个。`VisualWork` 还依赖 app 与 timeline。 | 先让基础主题和组件留在一起。外观选择页面移回设置，减弱动效由窗口提供。页面可见性仍由页面栈决定。 | 基础主题对设置页和转录的依赖。 |
-| files 的 `FilesPanel`、`HtmlPreview` 读取 timeline 的图片、代码高亮、进度和颜色助手。转录又使用 files 的 PDF 和 HTML 平台入口。 | 共用的预览、图片和高亮与业务操作分开。PDF 和 HTML 沿用已有 expect/actual。纯格式化仍留 client。 | 文件浏览与时间线对彼此页面实现的依赖。 |
+- **装配与业务。** 57 个 `:shared` 中位于 `ui/app` 目录外的生产文件显式导入 `riffet.ui.app.*` 下的符号，包括导航与容器能力。按导入前缀统计，不能将每个匹配都当成工程循环。装配层也引用功能页。下一次改动先判断能否由功能入口绑定目标、叶子组件接收值和回调。`ProjectHome.kt`、`SessionScreen.kt`、`Composer.kt`、`RiffetApp.kt`、`SessionList.kt` 在基线均超过 1,500 行，优先复核新写入者和异步任务的归属。
+- **基础层。** 按显式导入统计，20 个 design 文件使用 theme，反向有 4 个。两者先留在同一工程。窗口信息归设计层，图片归平台适配器，文件与转录共用预览能力。外观资源加载和设备绑定由 [ui/app](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/AppearanceResources.kt) 负责。主题保留解析、选择状态和偏好。
+- **同步。** 基线的 `SessionSync.kt`、`SessionStore.kt`、`SessionLists.kt` 各超过 1,300 行。[SyncDial](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SyncDial.kt) 已承接每次连接的队列与溢出重拨，行窗口和应用游标仍归 `SessionSync`。终端模拟器虽最长，已有独立工程、状态转换和回放样本，按协议和改动频率决定拆分。
+- **持续检查。** `pnpm check:compose` 检查逻辑模块导入 Compose、宿主和界面导入 Ktor client、design/theme 导入 app、timeline、settings。对 design/theme 另查 `RiffetApi` 和 `SessionStore` 标识符，覆盖别名导入、全限定引用和通配导入后的显式类型。它仍是文本规则，无法证明推断类型、跨包转发、反射或生命周期正确。新增隐式依赖须审查具体调用方和公开签名。
 
 核对入口见 [Dialogs](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/Dialogs.kt)、[OwnerAvatar](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/OwnerAvatar.kt)、[主题](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/theme/RiffetTheme.kt)、[FilesPanel](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/files/FilesPanel.kt) 和 [Attachments](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/Attachments.kt)。
 
@@ -63,6 +83,6 @@ done
 | 目录控制器 | 刷新、加载下一页、查询词和模式 | 同一次查询只允许一个相同页请求。刷新后旧分页无权追加。查询取消不覆盖新错误。控制器输出一份一致的列表状态。 |
 | 渲染函数 | 只读目录状态与打开、重试、返回回调 | 页面自己维护焦点和滚动。文件编辑结果由原目标接收。页面不读取全局当前服务器。 |
 
-沿用 [主设计的文件案例](../android-architecture.md#文件目录迁移样例)。同一改动删除页面旧请求和重复状态。验收要求新渲染函数没有 API 参数，刷新与旧分页交错仍只发布新目录，进出双窗格只产生一次写入。跨平台公共签名有变化时先编译 Apple 宿主。
+沿用[主设计的文件案例](../android-architecture.md#文件目录迁移样例)。同一改动删除页面旧请求和重复状态。验收要求新渲染函数没有 API 参数，刷新与旧分页交错仍只发布新目录，进出双窗格只产生一次写入。跨平台公共签名有变化时先编译 Apple 宿主。
 
 **物理拆分的判据。** 在同一机器与依赖缓存、相同 Gradle 选项下，分别测空改动、控件私有实现、文件页私有实现、公开签名变化。每组预热后交替跑两方案各 10 次，记录编译任务集合、缓存命中、中位数、最慢两次和 APK 体积。候选模块必须消除对应反向引用。若目标是缩短构建，还须看到无关编译任务消失、耗时收益超过同配置重复运行的波动。否则在包级结束迁移。任何一次拆分都保留可单独回退的构建提交。

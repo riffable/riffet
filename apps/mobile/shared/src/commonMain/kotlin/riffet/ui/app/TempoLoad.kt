@@ -4,9 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import riffet.contracts.ANDROID_TEMPO_CONSTRAINED_RECOVERY_MS
 import riffet.contracts.ANDROID_TEMPO_CONSTRAINED_WORKERS
@@ -52,15 +53,20 @@ class TempoLoad(private val clock: TimeSource = TimeSource.Monotonic) {
 
     private fun pause(scope: CoroutineScope, ms: Int, reason: String) {
         val duration = ms.milliseconds
-        if (recovering && -deadline.elapsedNow() >= duration) return
+        if (timer?.isActive == true && -deadline.elapsedNow() >= duration) return
         deadline = clock.markNow() + duration
         if (timer?.isActive == true) return
-        traced("riffet.tempo.pressure.$reason") { recovering = true }
-        timer = scope.launch {
+        // A scroll scope may leave composition in the very same frame. Establish
+        // ownership and cleanup before yielding so cancellation cannot strand a pause.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val owner = coroutineContext.job
+            timer = owner
             try {
+                traced("riffet.tempo.pressure.$reason") { recovering = true }
                 while (deadline.hasNotPassedNow()) delay(-deadline.elapsedNow())
             } finally {
-                if (timer === currentCoroutineContext()[Job]) {
+                if (timer === owner) {
+                    timer = null
                     traced("riffet.tempo.pressure.resume") { recovering = false }
                 }
             }

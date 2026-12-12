@@ -36,6 +36,7 @@ class RiffetNavigation {
         get() = selectedTab
         internal set(value) {
             if (value != HomeTab.NEW_SESSION) linkDraft = null
+            if (value != selectedTab && requested is FavoriteRequest) requested = null
             selectedTab = value
         }
     internal var tabRestored = false
@@ -103,17 +104,14 @@ class RiffetNavigation {
         pairingAddress = null
         pairingScan = false
         restored = skipRestore
-        requested = null
-        startRequest = null
         focus = null
     }
 
     internal var fileTarget: FileTarget? by mutableStateOf(null)
     internal var restored = false
-    internal var requested: SessionRequest? by mutableStateOf(null)
-
-    /** A one-shot entry into 新建任务 with text in the composer (`riffet://new?prompt=`). */
-    internal var startRequest: StartRequest? by mutableStateOf(null)
+    /** A newer destination supersedes any link waiting for the list or folder waiting for the server. */
+    internal var requested: WorkbenchRequest? by mutableStateOf(null)
+        private set
     internal var focus: TimelineFocus? by mutableStateOf(null)
     var backSwipe: BackSwipe? by mutableStateOf(null)
         private set
@@ -124,8 +122,8 @@ class RiffetNavigation {
     /** A cold link can already name a conversation in the installed list. There is
      * no previous tab to animate away from. Unresolved and team routes stay pending. */
     fun openInitialSession(store: SessionStore) {
-        val request = requested ?: return
-        if (tabRestored || restored || startRequest != null || session != null || pages.canPop || store.unauthenticated.value) return
+        val request = requested as? SessionRequest ?: return
+        if (tabRestored || restored || session != null || pages.canPop || store.unauthenticated.value) return
         val prepared = store.listPresentation.value
         val list = prepared.list
         val assistant = if (list.teamMembers == null) assistantMain(assistantProject(list.projects), list.sessions) else null
@@ -172,9 +170,23 @@ class RiffetNavigation {
 
     /** Opens the pairing page, with [address] filled in or straight on the scanner. */
     internal fun requestPairing(address: String? = null, scan: Boolean = false) {
+        requested = null
         pairingAddress = address
         pairingScan = scan
         pairingRequested = true
+    }
+
+    /** Reserve the intent before awaiting the store. Only the latest intent can claim its destination. */
+    fun reserveLaunch(): (signedOut: Boolean) -> Boolean {
+        val launch = LaunchRequest()
+        requested = launch
+        return { signedOut -> consume(launch) && !signedOut }
+    }
+
+    private fun consume(request: WorkbenchRequest): Boolean {
+        if (requested !== request) return false
+        requested = null
+        return true
     }
 
     fun request(sessionId: String, sequence: Long? = null) { requested = SessionRequest(sessionId, sequence) }
@@ -196,6 +208,7 @@ class RiffetNavigation {
      * [serverId] is the linked server it is on, "" for the entry server.
      */
     fun openApproval(serverId: String, pluginId: String, approvalId: String) {
+        requested = null
         cancelBackGesture()
         pages.removeFrom { it is RiffetPage.PluginApproval }
         pages.push(RiffetPage.PluginApproval(serverId, "$pluginId/$approvalId"))
@@ -203,8 +216,15 @@ class RiffetNavigation {
 
     /** Opens 新建任务 with [text] in the composer. */
     fun requestStart(text: String?) {
-        startRequest = StartRequest(text)
+        requested = StartRequest(text)
     }
+
+    internal fun requestFavorite(): FavoriteRequest =
+        FavoriteRequest(pages.entries.last(), projectId).also { requested = it }
+
+    /** The folder write may complete after another visit. Only its original page can use the result. */
+    internal fun finishFavorite(request: FavoriteRequest): Boolean =
+        consume(request) && pages.entries.last() == request.page && projectId == request.projectId
 
     /** Opens the 新会话 tab on 新建任务 in [projectId], or the last-used project. */
     fun openStart(projectId: String? = null) {
@@ -218,6 +238,7 @@ class RiffetNavigation {
 
     fun open(target: Session) {
         visit++
+        requested = null
         linkDraft = null
         cancelBackGesture()
         pages.popToRoot()
@@ -230,6 +251,7 @@ class RiffetNavigation {
     /** Leaves the UI visit; the selected session's stream remains open in the store. */
     fun close() {
         visit++
+        requested = null
         linkDraft = null
         cancelBackGesture()
         pages.popToRoot()
@@ -283,9 +305,12 @@ class RiffetNavigation {
 /** The full-screen project panels a session can open. */
 internal enum class ProjectPanel { GIT, FILES }
 
-internal data class SessionRequest(val sessionId: String, val sequence: Long?)
-
-internal data class StartRequest(val text: String?)
+/** Request identity distinguishes repeated opens of the same target. */
+internal sealed interface WorkbenchRequest
+internal class LaunchRequest : WorkbenchRequest
+internal class SessionRequest(val sessionId: String, val sequence: Long?) : WorkbenchRequest
+internal class StartRequest(val text: String?) : WorkbenchRequest
+internal class FavoriteRequest(val page: PageEntry<RiffetPage>, val projectId: String?) : WorkbenchRequest
 
 /** [token] tells two requests for the same event apart, so the second one scrolls again. */
 internal data class TimelineFocus(val sessionId: String, val sequence: Long, val token: Long)

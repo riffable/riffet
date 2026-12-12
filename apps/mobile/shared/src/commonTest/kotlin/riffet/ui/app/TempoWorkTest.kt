@@ -2,7 +2,9 @@ package riffet.ui.app
 
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -91,5 +93,22 @@ class TempoWorkTest {
         assertTrue(load.busy)
         advanceTimeBy(cooldown)
         assertFalse(load.busy)
+    }
+
+    @Test fun removingAScrollOwnerBeforeDispatchCannotStrandTheNextInstallation() = runTest {
+        val load = TempoLoad(testScheduler.timeSource)
+        val owner = Job()
+        load.scrolling(CoroutineScope(coroutineContext + owner))
+        assertTrue(load.busy)
+        owner.cancel()
+        runCurrent()
+        assertFalse(load.busy)
+
+        load.scrolling(this)
+        load.reset()
+        load.frame(this, 32, 16)
+        runCurrent()
+        assertTrue(load.busy)
+        load.reset()
     }
 }

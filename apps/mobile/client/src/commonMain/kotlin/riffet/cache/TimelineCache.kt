@@ -123,6 +123,8 @@ class TimelineCache(
     private val mutex = Mutex()
     private val metadata = mutableMapOf<String, TimelineMeta>()
     private var listed = false
+    // A miss has no logId. Don't repopulate missing rows after a purge, even on a miss → write → miss.
+    private var removals = 0L
 
     /** Lanes whose `accessedAt` moved by a read but is not on disk yet; the next save writes them. */
     private val touched = mutableSetOf<String>()
@@ -157,6 +159,33 @@ class TimelineCache(
     suspend fun meta(sessionId: String, lane: SyncLane = MAIN_LANE): TimelineMeta? = locked { metadataFor(laneKey(sessionId, lane)) }
 
     suspend fun save(snapshot: TimelineSnapshot) = locked { traced("riffet.cache.save") { write(snapshot) } }
+
+    /** Notification text and the background pass can both request changes from the same cursor. */
+    internal suspend fun readForPrefetch(sessionId: String): Prefetch = locked {
+        val stored = traced("riffet.cache.load") { read(sessionId, MAIN_LANE) }
+        Prefetch(sessionId, stored, removals)
+    }
+
+    internal inner class Prefetch(
+        private val sessionId: String,
+        val stored: CachedTimeline?,
+        private val removedAtRead: Long,
+    ) {
+        suspend fun save(snapshot: TimelineSnapshot) = locked {
+            require(snapshot.sessionId == sessionId && snapshot.lane == MAIN_LANE)
+            val current = metadata[laneKey(sessionId, MAIN_LANE)]
+            val base = stored?.meta
+            if (base == null) {
+                if (current != null || removals != removedAtRead) return@locked
+            } else {
+                // A read only touches accessedAt. Even a delta with zero ops can advance lastSeq.
+                if (current?.copy(accessedAt = base.accessedAt) != base) return@locked
+                if (base.generation == snapshot.generation && base.lastSeq != null &&
+                    snapshot.lastSeq != null && snapshot.lastSeq < base.lastSeq) return@locked
+            }
+            traced("riffet.cache.save") { write(snapshot) }
+        }
+    }
 
     private fun write(snapshot: TimelineSnapshot) {
         if (snapshot.sessionId in deleted) return
@@ -242,6 +271,7 @@ class TimelineCache(
 
     /** Drops everything stored for this server. */
     suspend fun clear() = locked {
+        removals++
         files.deleteTree(root)
         metadata.clear()
         listed = true
@@ -485,6 +515,7 @@ class TimelineCache(
     }
 
     private fun forgetLocked(key: String) {
+        removals++
         val meta = metadataFor(key)
         metadata.remove(key)
         files.delete(logPath(key))

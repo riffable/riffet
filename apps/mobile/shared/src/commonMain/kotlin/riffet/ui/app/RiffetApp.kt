@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -168,7 +169,6 @@ import androidx.compose.ui.graphics.toArgb
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.ThemeEntry
 import riffet.ui.theme.RiffetTheme
-import riffet.ui.theme.WorkbenchAppearance
 import riffet.ui.theme.applyWorkbenchAppearance
 import riffet.ui.theme.themeCatalog
 import riffet.ui.timeline.TimelineFocusTarget
@@ -220,7 +220,7 @@ fun RiffetApp(
         onDispose { uninstall() }
     }
     val iconPacks = riffet.ui.icons.rememberIconPacks(api, preferences, installed?.tempo)
-    val appearanceResources = riffet.ui.theme.rememberAppearanceResources(api)
+    val appearanceResources = rememberAppearanceResources(api)
     val origin = api?.baseUrl?.let(::serverOrigin)
     val serverPreferences = remember(preferences, origin) { serverPreferences(preferences, origin) }
     val composerDraftsRoot = drafts ?: remember(preferences) { ComposerDrafts(preferences) }
@@ -627,12 +627,12 @@ internal fun Workbench(
 
     // Reopen where the reader left off (the web's persisted `KEYS.session`), once the list is in.
     LaunchedEffect(list.loaded) {
-        if (!list.loaded || navigation.restored) return@LaunchedEffect
+        if (!list.loaded || navigation.restored || store.unauthenticated.value) return@LaunchedEffect
         navigation.restored = true
-        if (navigation.session != null) return@LaunchedEffect
+        if (navigation.session != null || navigation.requested != null || navigation.pages.canPop) return@LaunchedEffect
         // The last conversation belongs to 任务; a launch on another tab stays there.
         if (navigation.tab != HomeTab.TASKS) return@LaunchedEffect
-        val last = preferences.string(PreferenceKeys.SESSION)?.let { id -> list.sessions.firstOrNull { it.id == id } }
+        val last = preferences.string(PreferenceKeys.SESSION)?.let(prepared::sessionById)
         if (last != null) {
             store.select(last)
             navigation.open(last)
@@ -663,7 +663,7 @@ internal fun Workbench(
     var teamStarted by remember { mutableStateOf<Session?>(null) }
     val teamMain = remember(teamCurrent, list.projects, list.sessions, teamTopicId, teamNewTopic, teamStarted) {
         teamCurrent?.let { member ->
-            val picked = teamTopicId?.let { id -> list.sessions.firstOrNull { it.id == id } ?: teamStarted?.takeIf { it.id == id } }
+            val picked = teamTopicId?.let { id -> prepared.sessionById(id) ?: teamStarted?.takeIf { it.id == id } }
             when {
                 member.continuous -> memberMain(member, list.projects, list.sessions) ?: picked
                 teamNewTopic -> null
@@ -693,7 +693,7 @@ internal fun Workbench(
     val assistantMain = remember(assistantProject, list.sessions, assistantStarted) {
         // A conversation just made shows before the project's own `mainSessionId` arrives.
         assistantMain(assistantProject, list.sessions)
-            ?: assistantStarted?.let { made -> list.sessions.firstOrNull { it.id == made.id } ?: made }
+            ?: assistantStarted?.let { made -> prepared.sessionById(made.id) ?: made }
                 ?.takeIf { assistantProject != null && it.projectId == assistantProject.id && it.archivedAt == null }
     }
     // Derived reads of the tab here and below: a swipe between tabs recomposes this workbench only
@@ -714,10 +714,11 @@ internal fun Workbench(
 
     val openSession: (Session) -> Unit = { target ->
         navigation.open(target)
+        val visit = navigation.visit
         navigationScope.launch {
             // Let the destination's first frame start before resetting the previous transcript.
             androidx.compose.runtime.withFrameNanos { }
-            if (navigation.session?.id == target.id) store.select(target)
+            if (navigation.visit == visit && !store.unauthenticated.value) store.select(target)
         }
     }
 
@@ -783,26 +784,20 @@ internal fun Workbench(
 
     val requested = navigation.requested
     LaunchedEffect(requested, list.sessions) {
-        val request = requested ?: return@LaunchedEffect
-        navigation.openRequestedSession(request, prepared, assistantMain, switchMember, openSession)
+        if (requested !== navigation.requested || store.unauthenticated.value) return@LaunchedEffect
+        when (requested) {
+            is SessionRequest -> navigation.openRequestedSession(requested, prepared, assistantMain, switchMember, openSession)
+            is StartRequest -> {
+                navigation.restored = true
+                navigation.openStart()
+                if (!requested.text.isNullOrBlank()) navigation.linkDraft = drafts?.forPrompt(HOME_DRAFT_ID, requested.text)
+            }
+            is FavoriteRequest, is LaunchRequest, null -> Unit // Waiting for the directory or host.
+        }
     }
     // A focus belongs to one visit; coming back to the session later starts at the tail again.
     LaunchedEffect(session?.id) {
         if (navigation.focus?.sessionId != session?.id) navigation.focus = null
-    }
-
-    // A link with a prompt opens 新建任务 rather than reopening the last conversation.
-    LaunchedEffect(navigation.startRequest) {
-        val request = navigation.startRequest ?: return@LaunchedEffect
-        navigation.startRequest = null
-        navigation.restored = true
-        navigation.statsOpen = false
-        navigation.downloadsOpen = false
-        navigation.pairingRequested = false
-        navigation.openStart()
-        if (!request.text.isNullOrBlank()) {
-            navigation.linkDraft = drafts?.forPrompt(HOME_DRAFT_ID, request.text)
-        }
     }
 
     // A scope whose project left a confirmed server list falls back to every project; a missing
@@ -1083,14 +1078,21 @@ internal fun Workbench(
         val teamPageState = teamPage?.takeIf { team != null }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
         val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
             navigation.drawerOpen = false
+            val request = navigation.requestFavorite()
+            fun acceptResult() = navigation.finishFavorite(request) && navigationScope.isActive && !store.unauthenticated.value
             scope.launch {
-                try {
-                    navigation.openStart(store.openDirectory(favorite.path).id)
+                val project = try {
+                    store.openDirectory(favorite.path)
                 } catch (cancellation: CancellationException) {
+                    navigation.finishFavorite(request)
                     throw cancellation
                 } catch (failure: Throwable) {
-                    snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: cannotUseDirectory)
+                    if (acceptResult()) {
+                        snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: cannotUseDirectory)
+                    }
+                    return@launch
                 }
+                if (acceptResult()) navigation.openStart(project.id)
             }
         }
         val startDrawer: @Composable () -> Unit = {

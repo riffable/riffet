@@ -51,7 +51,7 @@ import riffet.ui.plugins.PluginHub
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
-import riffet.ui.theme.WorkbenchAppearance
+import riffet.ui.app.WorkbenchAppearance
 import java.io.File
 
 /**

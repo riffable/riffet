@@ -106,6 +106,39 @@ class TimelineCacheTest {
     }
 
     @Test
+    fun aLatePrefetchCannotResurrectOrRollBackAnotherWritersWindow(): Unit = runBlocking {
+        val cache = cache()
+        fun snapshot(seq: Long, generation: String = "g", changed: Set<String>? = null) =
+            TimelineSnapshot("s1", generation = generation, lastSeq = seq, hasBefore = false,
+                rows = listOf(decoded(row("a", 1, seq))), changed = changed)
+        val miss = cache.readForPrefetch("s1")
+        cache.clear()
+        miss.save(snapshot(1))
+        assertNull(cache.load("s1"))
+
+        val delayed = cache.readForPrefetch("s1")
+        cache.readForPrefetch("s1").save(snapshot(2))
+        delayed.save(snapshot(1))
+        val base = cache.readForPrefetch("s1")
+        assertEquals(2L, base.stored?.meta?.lastSeq)
+        // A cursor can advance without an append. A stale delta still cannot attach to it.
+        cache.save(TimelineSnapshot("s1", generation = "g", lastSeq = 4, hasBefore = false,
+            rows = snapshot(2).rows, changed = emptySet()))
+        base.save(snapshot(5, changed = setOf("a")))
+        assertEquals(4L, cache.meta("s1")?.lastSeq)
+
+        val previous = cache.readForPrefetch("s1")
+        cache.forget("s1")
+        cache.save(snapshot(1, generation = "new"))
+        previous.save(snapshot(6))
+        assertEquals("new", cache.meta("s1")?.generation)
+        val current = cache.readForPrefetch("s1")
+        cache.load("s1") // Another reader only touches access time.
+        current.save(snapshot(2, generation = "new", changed = setOf("a")))
+        assertEquals(2L, cache.load("s1")?.rows?.single()?.seq)
+    }
+
+    @Test
     fun aFullRewriteWithEqualCountsCannotUseThePreviousGenerationsCursor(): Unit = runBlocking {
         val cache = cache()
         cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = 10, hasBefore = false, rows = listOf(decoded(row("a", 1, 10)))))

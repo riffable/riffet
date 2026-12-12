@@ -1,6 +1,9 @@
 package riffet.ui.state
 
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -54,4 +57,12 @@ class CollectBoundedTest {
         }
         assertEquals(listOf(1, 2), seen)
     }
+}
+
+internal suspend fun <T> Flow<T>.collectBounded(
+    budget: SyncQueueBudget,
+    weigh: (T) -> Int = { 0 },
+    action: suspend (T) -> Unit,
+): Boolean = coroutineScope {
+    BoundedQueue(this, this@collectBounded, budget, EmptyCoroutineContext, weigh).consume(action)
 }
