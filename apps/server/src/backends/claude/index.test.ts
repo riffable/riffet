@@ -1124,17 +1124,32 @@ describe('Claude gateway-declared context windows', () => {
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-unknown[1m]');
       // The CLI sizes a `claude-` id from its own table and takes no window for it but `[1m]`.
       h.profile.config.modelContextWindows = { 'claude-fable-9': 1048576, 'claude-haiku-9': 200000 };
+      const declaredNative = await h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession());
+      expect(declaredNative.find(model => model.value === 'claude-fable-9')?.configOptions.some(option => option.id === 'context')).toBe(true);
       await configure('claude-fable-9[effort=high]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-fable-9[1m]');
+      await configure('claude-fable-9[context=1m]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-fable-9[1m]');
       await configure('claude-haiku-9[effort=high]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-haiku-9');
+      // An explicit profile override below 1M takes precedence over a 1M gateway catalog entry.
+      h.profile.config.modelContextWindows = { 'claude-opus-5-5': 200000, 'custom-long': 200000 };
+      const limited = await h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession());
+      expect(limited.find(model => model.value === 'custom-long')?.configOptions.some(option => option.id === 'context')).toBe(false);
+      await configure('claude-opus-5-5[effort=high,fast=true]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5');
       delete h.profile.config.modelContextWindows;
 
       await configure('custom-unknown[effort=high,fast=false]');
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
+      await configure('custom-long[effort=high]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-long[1m]');
+      expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       await configure('custom-long[context=1m]');
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('custom-long[1m]');
+      expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       await configure('claude-opus-5-5[effort=high,fast=true]');
+      expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5[1m]');
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
       expect(await overlay()).toHaveProperty('fastMode', true);
 
@@ -1147,10 +1162,29 @@ describe('Claude gateway-declared context windows', () => {
       h.profile.config.apiKey = 'rotated-gateway-key';
       await expect(h.adapter.listModels(h.host, h.host.getProject(h.getSession().projectId), h.profile, h.getSession())).rejects.toThrow(/503/);
       await expect(h.adapter.configure(h.host, h.getSession(), h.profile, { model: `${custom}[context=1m]` })).rejects.toMatchObject({ code: 'NATIVE_MODEL_CATALOG_UNAVAILABLE' });
+      requests.mockClear();
       await configure(`${custom}[effort=high,fast=false]`);
+      expect(requests.mock.calls.filter(([input]) => String(input) === 'https://metadata.example.invalid/v1/models')).toHaveLength(1);
       expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe(custom);
       expect((await overlay()).env).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS');
     } finally { requests.mockRestore(); }
+  });
+
+  it('does not inject --autocompact for standing launches unless compactAtTokens is explicitly set', async () => {
+    const h = await makeHarness();
+    const standingCli = join(root, `claude-autocompact-${randomUUID()}`);
+    await writeFile(standingCli, STUB_CLI.replace('--permission-mode', '--permission-mode --autocompact'), { mode: 0o755 });
+    h.profile.config.executable = standingCli;
+    h.store.update({ model: 'claude-opus-5-5[context=1m]' });
+    h.host.standing = {
+      launch: () => ({
+        systemPromptFile: join(root, 'sys.md'), memoryDir: join(root, 'mem'), mcpConfigFiles: [],
+        pluginDirs: [], protectedFiles: [], instructionFiles: [], skillsDir: join(root, 'skills'),
+      }),
+    };
+    await h.open();
+    expect(h.launches.at(-1)!.args).not.toContain('--autocompact');
+    expect(flagValue(h.launches.at(-1)!.args, '--model')).toBe('claude-opus-5-5[1m]');
   });
 });
 

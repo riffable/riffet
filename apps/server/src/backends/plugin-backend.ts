@@ -972,8 +972,10 @@ export class PluginBackendDriver implements NativeBackendDriver {
       ...(native.standing ? {
         standing: {
           launch: (project, session) => {
-            try { return native.standing!.launch(native.getProject(project.id), session); }
-            catch { return undefined; }
+            try {
+              const launch = native.standing!.launch(native.getProject(project.id), session);
+              return launch ? { ...launch, compactAtTokens: launch.compactAtTokens ?? 0 } : undefined;
+            } catch { return undefined; }
           },
           ...(native.standing.compacting ? { compacting: (id: string) => { own(id); native.standing!.compacting?.(id); } } : {}),
           ...(native.standing.newTopic ? { newTopic: (id: string, text: string) => { own(id); return native.standing!.newTopic?.(id, text) ?? false; } } : {}),

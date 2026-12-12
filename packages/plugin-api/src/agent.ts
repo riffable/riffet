@@ -1032,6 +1032,7 @@ export interface AgentStandingLaunch {
   mcpConfigFiles: string[];
   pluginDirs: string[];
   protectedFiles: string[];
+  /** Zero leaves compaction to the CLI. A positive value requests a specific token threshold. */
   compactAtTokens: number;
   allow?: string[];
   instructionFiles: string[];

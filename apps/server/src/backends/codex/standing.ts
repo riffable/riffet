@@ -22,7 +22,7 @@ import { asArray, asRecord, str } from './util.js';
  * - the thread's sandbox is a permission profile ({@link STANDING_PROFILE}) that leaves the owner's files read-only,
  *   in place of the workspace-write preset; a turn that names a sandbox of its own replaces it until the thread is
  *   loaded again, so the runtime names none while the profile stands (`runtime.ts`);
- * - it summarizes at the same size as Claude Code does for it (`model_auto_compact_token_limit`).
+ * - when `compactAtTokens` is explicitly set, it summarizes at that threshold (`model_auto_compact_token_limit`); otherwise it follows the model window.
  *
  * Two things have no switch: the owner's global `$CODEX_HOME/AGENTS.md` is always loaded (the developer
  * instructions say it is not addressed to the 助理), and the owner's hooks still run (Riffet's own command
@@ -40,7 +40,7 @@ export interface CodexStanding {
   mcpServers: Record<string, Record<string, unknown>>;
   /** The owner's files (`StandingLaunch.protectedFiles`): exact paths, or a folder's contents as `<folder>/**`. */
   protectedFiles: string[];
-  compactAtTokens: number;
+  compactAtTokens?: number;
   /** Plugin folders (`.claude-plugin/plugin.json`, which Codex reads, naming their skills `<plugin>:<skill>`) and the owner's skill folder. */
   skillRoots: string[];
 }
@@ -63,7 +63,7 @@ export function codexStanding(launch: StandingLaunch | undefined, flavor: CodexF
     developerInstructions: [...(flavor === 'codex' ? [GLOBAL_NOTE] : [`Your memory directory for this conversation is ${launch.memoryDir}.`]), ...files].join('\n\n'),
     skillRoots: [...launch.pluginDirs, launch.skillsDir],
     protectedFiles: launch.protectedFiles,
-    compactAtTokens: launch.compactAtTokens,
+    ...(launch.compactAtTokens && launch.compactAtTokens > 0 ? { compactAtTokens: launch.compactAtTokens } : {}),
     mcpServers: Object.assign({}, ...launch.mcpConfigFiles.map(file => codexMcpServers(file)), ...launch.pluginDirs.map(dir => codexMcpServers(join(dir, '.mcp.json'), dir))),
   };
 }
@@ -174,7 +174,7 @@ export async function standingThreadConfig(transport: CodexAppServerClient, cwd:
     // Only suppress `<cwd>/AGENTS.md` when cwd IS the member directory (already passed in developerInstructions);
     // project-scoped members still read the bound code repository's `AGENTS.md` (docs/TEAM.md §3.3).
     ...(sameDir ? { project_doc_max_bytes: 0 } : {}),
-    model_auto_compact_token_limit: standing.compactAtTokens,
+    ...(standing.compactAtTokens && standing.compactAtTokens > 0 ? { model_auto_compact_token_limit: standing.compactAtTokens } : {}),
     ...(flavor.id === 'traex' ? {
       'features.hooks': false,
       'features.memories': false,

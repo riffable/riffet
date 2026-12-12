@@ -246,8 +246,8 @@ export interface StandingLaunch {
   pluginDirs: string[];
   /** Files of the directory the owner writes and the CLI's file tools must not: its rules, and what it launches with. */
   protectedFiles: string[];
-  /** The context size at which the CLI summarizes on its own, applied when the model's window is larger. */
-  compactAtTokens: number;
+  /** Optional override for the context size at which the CLI summarizes on its own; absent follows the model and CLI window. */
+  compactAtTokens?: number;
   /** Permission rules allowed without asking, for a conversation nobody answers (the 助理's background runs). */
   allow?: string[];
   /**
