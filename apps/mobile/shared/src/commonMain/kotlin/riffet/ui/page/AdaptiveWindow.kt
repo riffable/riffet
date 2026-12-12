@@ -1,4 +1,4 @@
-package riffet.ui.app
+package riffet.ui.page
 
 import riffet.ui.design.AdaptiveSmallWindowHeightThreshold
 import riffet.ui.design.AdaptiveTabletMinWidth
@@ -111,3 +111,9 @@ internal fun TabletopInputModal(content: @Composable () -> Unit) {
     } else main
     CompositionLocalProvider(LocalAdaptiveModalTarget provides target, content = content)
 }
+
+@Immutable
+internal data class TabletPanes(val sidebarDocked: Boolean, val detailsDocked: Boolean, val canDockDetails: Boolean)
+
+internal val LocalTabletPanes = compositionLocalOf<TabletPanes?> { null }
+internal val LocalTabletSettingsDismiss = compositionLocalOf<(() -> Unit)?> { null }

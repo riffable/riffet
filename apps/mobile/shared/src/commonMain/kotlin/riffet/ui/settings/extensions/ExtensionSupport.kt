@@ -21,7 +21,7 @@ import riffet.contracts.ExtensionCreateTarget
 import riffet.ui.icons.Icon
 import riffet.shared.RiffetApi
 import riffet.shared.extensionAction
-import riffet.ui.app.RiffetSnackbar
+import riffet.ui.page.RiffetSnackbar
 import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.SettingsIconPresentation

@@ -1446,7 +1446,7 @@
 - **原因**：用户认为原列表像毛坯：状态散在行尾、每行一个绿色「完成」点是噪音、运行中的会话淹没在时间分组里。列表的好看应来自顺序、节奏和字的层级（Things、Linear 的手机列表），不是来自效果。「进行中」现在是任务状态，分组标题改用「正在运行」。
 - **否决**：页头的主题色光晕（在白底上成了灰蓝的雾）；把待处理与运行中放进一张磨砂卡片（比内容重，「运行中」重复三次，筛选胶囊夹在卡片和列表中间却同时筛两者）；顶栏按钮的圆形磨砂底板；大标题（在 56 高的顶栏里过大）；带圆底的 Agent 头像加角标；任务状态环替代 Agent 标志（会话失去「谁在做」）；毛玻璃顶栏（静止时把筛选胶囊模糊进顶栏底部，成了一条灰影）。
 - **范围**：Android。iPhone 的页签名与行待跟进；Web 侧栏已用同一个状态图标。
-- **规则**：[Android](system/android.md) §10「会话行」；[TASK-BOARD.md](../TASK-BOARD.md)「状态图标」。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt`、`ui/design/TaskStatusIcon.kt`、`ui/app/RiffetPageScaffold.kt`（`solidTopBar`）。
+- **规则**：[Android](system/android.md) §10「会话行」；[TASK-BOARD.md](../TASK-BOARD.md)「状态图标」。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/sessionlist/SessionList.kt`、`ui/design/TaskStatusIcon.kt`、`ui/page/RiffetPageScaffold.kt`（`solidTopBar`）。
 
 ## 2026-12-05 · 默认主题色降饱和为钴蓝
 
@@ -1520,7 +1520,7 @@
 - **否决**：名字后的 ▾；名字下面的全队汇总行（「● N 等你 · ◌ N 在跑 · ● N 新回复」）；后面的头像只露出不到一半、emoji 居中被切；琥珀色、比 ⓘ 大的离线图标；填充的「恢复」文字胶囊；顶栏下沿在磨砂淡出处铺满底色、一刀切开正文；话题行的白色圆钮 +。
 - **替代**：2026-12-05「手机团队标签的根页改为成员的会话……」中顶栏一行的写法（头像大半藏在当前头像后面、名字加 ▾、汇总行、键盘起来时顶栏缩成一行）、「右边一个与成员面板卡片同款的圆钮 +」和「磨砂在下沿淡出的那一段直接是顶栏底色」；2026-12-01「手机的连接状态改为顶栏一个图标位」中「服务器离线、会话连接断开是 `server-off`，警示色」，以及 2026-12-01「侧栏时间视图……」中「手机仍是标题栏的「恢复」按钮」；成员面板、话题面板与成员色的其余部分不变。
 - **范围**：Android 的团队标签与会话页（顶栏的连接状态与「恢复」、行内代码与文件链接两处都一样）。iPhone 的会话页还没跟进，记在移动端页面 §7.4。
-- **规则**：[移动端页面](system/mobile.md) §1.1「成员色」「团队页与新会话页的底座」、§9.8、§9.12。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/team/TeamHeader.kt`、`TopicStrip.kt`、`session/ConnectionIndicator.kt`、`session/SessionScreen.kt`（`ResumeAction`）、`app/RiffetPageScaffold.kt`（`tintedBarVeil`）、`timeline/MarkdownRender.kt`。
+- **规则**：[移动端页面](system/mobile.md) §1.1「成员色」「团队页与新会话页的底座」、§9.8、§9.12。代码见 `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/team/TeamHeader.kt`、`TopicStrip.kt`、`session/ConnectionIndicator.kt`、`session/SessionScreen.kt`（`ResumeAction`）、`page/RiffetPageScaffold.kt`（`tintedBarVeil`）、`timeline/MarkdownRender.kt`。
 
 ## 2026-12-06 · 手机视觉基线：字阶、单行行、贴边面板、成员列表
 
@@ -1660,7 +1660,7 @@
   - [Android](system/android.md) §3.3；
   - [iOS](system/ios.md) §4 选择行。
 - **代码**：
-  - `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/PageHost.kt`（`LocalPageCoversBars`）；
+  - `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/page/PageHost.kt`（`LocalPageCoversBars`）；
   - `design/Groups.kt`（`chevronIcon`）；
   - `settings/BackendsSection.kt`、`settings/SettingsScreen.kt`；
   - `i18n/errors/sessions.json`（`PROJECT_PATH_UNAVAILABLE`）。
@@ -1709,7 +1709,7 @@
   - [移动端页面](system/mobile.md) §2.7 原来「进行中的行尾是『停止』文字按钮」「低频操作是第二个操作条」「删除单独一张卡片」三条。
 - **规则**：[移动端页面](system/mobile.md) §2.7、§9.12；[Android](system/android.md) §3.1、§10；[MOBILE.md](../MOBILE.md)「左抽屉」「会话详情是右抽屉」。取值在 `packages/contracts/src/mobile-styles.ts` 的 `MOBILE_SIDE_PANES`。
 - **代码**：
-  - `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/WorkbenchDrawer.kt`（`DrawerFigures`）、`app/PaneParts.kt`（`PaneIdentity`、`PaneTiles`、`PaneMoreSheet`、`rememberPaneTint`）、`app/SideDrawers.kt`（`DrawerSheet`、`LocalPaneTopInset`）；
+  - `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/WorkbenchDrawer.kt`（`DrawerFigures`）、`page/PaneParts.kt`（`PaneIdentity`、`PaneTiles`、`PaneMoreSheet`、`rememberPaneTint`）、`app/SideDrawers.kt`（`DrawerSheet`、`LocalPaneTopInset`）；
   - `apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt`（`refreshSubagentLanes`）、`ui/home/HomeServers.kt`（`selfServerName`）；
   - `session/SessionDetailsPane.kt`、`team/MemberPane.kt`；
   - `design/Groups.kt`（`GroupRow` 的长按）。
@@ -1985,7 +1985,7 @@
   - 离开底部就隐藏：往回翻历史时输入框会先消失再出现。
   - 滚到任一端或回到最新一行时自动出现：先实现过，用户认为到底时不需要额外的出现，往回拉一下就够。
 - **范围**：Android。iPhone 待跟进，tab 栏用系统的滚动时缩小。
-- **规则**：[移动端页面](system/mobile.md) §1.1、§9.1；[Android](system/android.md) §3.1。实现见 `ui/app/ScrollAway.kt`。
+- **规则**：[移动端页面](system/mobile.md) §1.1、§9.1；[Android](system/android.md) §3.1。实现见 `ui/page/ScrollAway.kt`。
 
 ## 2026-12-10 · `riffet-mux` 取代 `tmux`：移除 Mac 私有 `tmux` 打包与 Web `tmux` 运行前提界面
 

@@ -248,7 +248,7 @@ internal fun GitCommitPage(
 internal fun GitTextPrompt(title: String, placeholder: String, confirm: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit, required: Boolean = true) {
     var text by remember { mutableStateOf("") }
     val pageActive = LocalPageActive.current
-    if (pageActive) riffet.ui.app.PageBackHandler { onDismiss() }
+    if (pageActive) riffet.ui.page.PageBackHandler { onDismiss() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

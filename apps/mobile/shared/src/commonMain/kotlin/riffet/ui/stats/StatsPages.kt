@@ -2,7 +2,7 @@ package riffet.ui.stats
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.cardColor
+import riffet.ui.page.cardColor
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
@@ -219,7 +219,7 @@ internal fun PerformancePage(controller: StatsController, dashboard: StatsDashbo
 private fun PageScroll(modifier: Modifier, content: @Composable () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(riffet.ui.app.LocalPageChromeInsets.current).padding(PaddingValues(horizontal = metrics.pageInset, vertical = metrics.pageInset)),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(riffet.ui.page.LocalPageChromeInsets.current).padding(PaddingValues(horizontal = metrics.pageInset, vertical = metrics.pageInset)),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         content()

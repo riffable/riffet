@@ -57,6 +57,7 @@ import riffet.ui.composer.latestTodoEntries
 import riffet.ui.composer.todoEntries
 import riffet.ui.composer.visibleTimeline
 import riffet.ui.state.OpenedTimeline
+import riffet.ui.state.Projection
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.currentStep
@@ -107,6 +108,7 @@ data class TimelinePresentation(
     val criticalRefreshRevision: Long = 0,
     /** Changes when a requested history page, jump or return to the latest rows is applied. */
     val requestedRefreshRevision: Long = 0,
+    internal val epoch: Int = 0,
 ) {
     /** How many of [subagents] are still working. */
     val runningSubagents: Int get() = subagents.count { it.state == SubagentState.RUNNING }
@@ -157,6 +159,7 @@ class TimelinePresenter(
     private val context: CoroutineContext = Dispatchers.Default,
     private val prepare: (TimelineGrouping) -> Unit = {},
     private val withOutputs: Boolean = false,
+    whileSubscribed: Boolean = false,
 ) {
     private class Input(
         val opened: OpenedTimeline,
@@ -171,7 +174,7 @@ class TimelinePresenter(
     )
 
     private var previous: TimelineGrouping? = null
-    private var previousSession: String? = null
+    private var previousEpoch: Int? = null
     private val outputsCache = SessionOutputsCache()
     private val refresh = TranscriptRefresh(collectJobs = true)
 
@@ -197,8 +200,12 @@ class TimelinePresenter(
         Transcript(opened, subagents, stopping, goal.takeIf { goalSession == opened.sessionId }, syncOutputs)
     }
 
+    // Android collects while its window is started. The combined Apple model must follow
+    // the same policy or it would keep the transcript alive with no visible subscriber.
+    private val sharing = if (whileSubscribed) SharingStarted.WhileSubscribed() else SharingStarted.Eagerly
+
     /** The rolling rate belongs to the working indicator. Metrics update settled footers only. */
-    val content: StateFlow<TimelinePresentation?> = combine(transcript, store.queued, store.working, activity, L10n.changes) { transcript, queued, working, activity, _ ->
+    private val frames = combine(transcript, store.queued, store.working, activity, L10n.changes) { transcript, queued, working, activity, _ ->
         val opened = transcript.opened
         val current = activity.takeIf { it.first == opened.sessionId }
         Input(opened, queued.mapTo(HashSet()) { it.id }, working, current?.second, transcript.subagents, current?.third, transcript.stopping, transcript.goal, transcript.syncOutputs)
@@ -207,20 +214,26 @@ class TimelinePresenter(
         .map { riffet.ui.state.traced("client.present") { ClientPerf.measure("client.present") { present(it) } } }
         .combine(metrics) { frame, byRun -> if (byRun.isEmpty()) frame else frame.copy(speeds = rowSpeeds(frame.grouping, byRun)) }
         .flowOn(context)
-        .stateIn(scope, SharingStarted.Eagerly, null)
+        .stateIn(scope, sharing, null)
+
+    // Keep scroll content through a stop/start. If the store opened another window in
+    // between (including A → B → A), the cached frame belongs to the previous opening.
+    val content: StateFlow<TimelinePresentation?> = Projection(frames, sameRef = true) { frame ->
+        frame?.takeIf { it.epoch == store.openedTimeline.value.epoch }
+    }
 
     /** Apple hosts consume the original combined model, including the current rolling rate. */
     val presentation: StateFlow<TimelinePresentation?> = combine(content, store.outputRate, store.connection) { frame, rate, connection ->
         if (frame == null || rate == null || connection !is RiffetConnectionState.Live || store.openedTimeline.value.sessionId != frame.sessionId) frame
         else frame.copy(sessionSpeed = outputRateTag(rate))
-    }.flowOn(context).stateIn(scope, SharingStarted.Eagerly, null)
+    }.flowOn(context).stateIn(scope, sharing, null)
 
     private fun present(input: Input): TimelinePresentation {
         val opened = input.opened
-        if (opened.sessionId != previousSession) {
+        if (opened.epoch != previousEpoch) {
             // Another conversation is grouped from scratch: its rows are none of these.
             previous = null
-            previousSession = opened.sessionId
+            previousEpoch = opened.epoch
             outputsCache.clear()
             refresh.clearRows()
         }
@@ -228,6 +241,7 @@ class TimelinePresenter(
         refresh.update(frame.grouping.items, opened.transcriptRevision, opened.hasNewerHistory, input.stopping)
         return frame
             .copy(
+                epoch = opened.epoch,
                 loaded = opened.loaded,
                 goal = input.goal,
                 working = input.working,

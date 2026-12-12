@@ -2,7 +2,7 @@ package riffet.ui.team
 
 import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.runtime.Composable
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabletPanes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider

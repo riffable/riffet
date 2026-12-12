@@ -27,8 +27,8 @@ import riffet.shared.createExtensionDocument
 import riffet.shared.extensionAction
 import riffet.shared.extensionDocument
 import riffet.shared.saveExtensionDocument
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.GroupField
 import riffet.ui.design.RiffetTextField

@@ -27,6 +27,52 @@ import kotlin.test.assertTrue
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionStoreSettingsTest {
     @Test
+    fun aPushBurstSharesThePollAndRechecksOnlyTheLastRevisionEvenAfterFailureOrReset() = runTest {
+        val opened = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val current = UnconfinedTestDispatcher(testScheduler)
+        val requests = mutableListOf<String?>()
+        val client = HttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = current
+            addHandler { request ->
+                if (request.url.encodedPath == "/api/projects") {
+                    return@addHandler respond("[]", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+                requests += request.headers[HttpHeaders.IfNoneMatch]
+                val attempt = requests.size
+                if (attempt == 1) {
+                    opened.complete(Unit)
+                    release.await()
+                    return@addHandler respond("unavailable", HttpStatusCode.ServiceUnavailable)
+                }
+                val revision = if (attempt == 2) 9 else 1
+                respond("[]", headers = headersOf(
+                    HttpHeaders.ContentType to listOf("application/json"),
+                    HttpHeaders.ETag to listOf("W/\"$revision\""),
+                ))
+            }
+        }))
+        val store = SessionStore(RiffetApi(client, "http://127.0.0.1:9"), CoroutineScope(current), background = EmptyCoroutineContext)
+        val poll = async(current) { runCatching { store.pollSessions() } }
+        opened.await()
+        for (revision in 1..9) store.listsChanged("""{"revision":$revision,"projects":1}""")
+        settle()
+        assertEquals(1, requests.size)
+        release.complete(Unit)
+        assertTrue(poll.await().isFailure)
+        settle()
+        store.listsChanged("""{"revision":9,"projects":1}""")
+        settle()
+        assertEquals(2, requests.size)
+        store.listsChanged("""{"revision":1,"projects":1}""")
+        settle()
+        store.listsChanged("""{"projects":1}""")
+        settle()
+        assertEquals(listOf(null, null, "W/\"9\"", "W/\"1\""), requests)
+        client.close()
+    }
+
+    @Test
     fun projectPushRevisionSkipsSessionActivityAndRetriesFailedReads() = runTest {
         var projectReads = 0
         var failProjects = false

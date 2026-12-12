@@ -1,4 +1,4 @@
-package riffet.ui.app
+package riffet.ui.page
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf

@@ -131,7 +131,7 @@ internal val surfaces: RiffetSurfaces
 
 /**
  * A grouped page's scope (设置, the drawer, side panes): the page becomes [RiffetSurfaces.groupedPage] and its cards
- * [RiffetSurfaces.groupedCard], so [pageColor][riffet.ui.app.pageColor], [Group] and [Notice] pick them up unchanged.
+ * [RiffetSurfaces.groupedCard], so [pageColor][riffet.ui.page.pageColor], [Group] and [Notice] pick them up unchanged.
  */
 @Composable
 internal fun GroupedSurfaces(

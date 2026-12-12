@@ -16,17 +16,18 @@
 
 **直接工程依赖。** 与[架构总图](../android-architecture.md#3-模块与依赖方向)一致。`:androidApp` 用 `implementation` 引用 `:shared`、`:client` 和 `:contracts`。`:shared` 用 `api` 暴露 `:client`、`:contracts`、`:core` 和 `:terminal`。`:client` 公开 `:contracts` 与 `:core`，后者公开 `:contracts`。`export` 表示框架导出，不能把三个 Apple 目标上的重复声明计作额外的工程边。
 
-**源码引用。** 以下按 `10c47f83` 和本轮改动分别在干净快照复查。仅统计 Android 宿主的 `main` 和 KMP 的 `androidMain`、`commonMain` 生产源集，不含其他平台实现和测试。只计 Kotlin 文件，排除文件名含 `.generated.` 的文件。每列按文件去重。行数按换行符计，含空行和注释，与 AIF 有效行口径不同。
+**源码引用。** 以下按 `10c47f83`、`80786ca5` 和本轮改动分别在干净快照复查。仅统计 Android 宿主的 `main` 和 KMP 的 `androidMain`、`commonMain` 生产源集，不含其他平台实现和测试。只计 Kotlin 文件，排除文件名含 `.generated.` 的文件。每列按文件去重。行数按换行符计，含空行和注释，与 AIF 有效行口径不同。
 
-| 范围 | `10c47f83` | 本轮 |
-|---|---:|---:|
-| 六工程生产文件 | 501 | 506 |
-| `:androidApp` / `:shared` / `:client` | 20 / 272 / 156 | 21 / 275 / 157 |
-| `:contracts` / `:core` / `:terminal` | 29 / 13 / 11 | 29 / 13 / 11 |
-| 超过 1,000 行的文件 | 17 | 17 |
-| `:shared` 显式导入 RiffetApi / SessionStore | 44 / 21 | 45 / 21 |
-| 未导入、直接写全限定名的额外文件 | 1 / 1 | 1 / 1 |
-| design 或 theme 的代码提及 RiffetApi / SessionStore | 3 / 0 | 0 / 0 |
+| 范围 | `10c47f83` | `80786ca5` | 本轮 |
+|---|---:|---:|---:|
+| 六工程生产文件 | 501 | 506 | 512 |
+| `:androidApp` / `:shared` / `:client` | 20 / 272 / 156 | 21 / 275 / 157 | 21 / 278 / 160 |
+| `:contracts` / `:core` / `:terminal` | 29 / 13 / 11 | 29 / 13 / 11 | 29 / 13 / 11 |
+| 超过 1,000 行的文件 | 17 | 17 | 16 |
+| `:shared` 在 ui/app 外显式导入 ui.app | 57 | 57 | 3 |
+| `:shared` 显式导入 RiffetApi / SessionStore | 44 / 21 | 45 / 21 | 46 / 22 |
+| 未导入、直接写全限定名的额外文件 | 1 / 1 | 1 / 1 | 1 / 1 |
+| design 或 theme 的代码提及 RiffetApi / SessionStore | 3 / 0 | 0 / 0 | 0 / 0 |
 
 在仓库根目录的干净检出中执行以下命令。最后两条列出原始匹配，需剔除注释、字面量和已经导入该类型的文件。
 
@@ -49,7 +50,7 @@ rg -n -g '*.kt' -g '!*.generated.*' '\briffet\.(shared\.RiffetApi|ui\.state\.Ses
 rg -n -g '*.kt' '\b(RiffetApi|SessionStore)\b' commonMain androidMain | grep -E '/ui/(theme|design)/' || true
 ```
 
-[PluginPageView](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/plugins/PluginPageView.kt) 的参数和 [TimelinePrimitives](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelinePrimitives.kt) 的 CompositionLocal 分别使用全限定名。`ActivityRows.kt` 仅在注释引用后者。依赖位置从主题移到装配层，总引用文件数并未随之减少。上述扫描能定位审查范围，不统计请求次数、二进制 ABI 或动态调用。
+[PluginPageView](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/plugins/PluginPageView.kt) 的参数和 [TimelinePrimitives](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/TimelinePrimitives.kt) 的 CompositionLocal 分别使用全限定名。`ActivityRows.kt` 仅在注释引用后者。与 `80786ca5` 相比，新增的 API 和 Store 导入分别位于拆出的 `Workbench.kt` 和 `WorkbenchNavigation.kt`。上述扫描能定位审查范围，不统计请求次数、二进制 ABI 或动态调用。
 
 **公开面。** [RiffetApp](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/RiffetApp.kt) 公开 `InstalledWorkbench` 和 `RiffetConnection`，前者又持有 `RiffetApi`、`SessionStore`。[TerminalSurfaceState](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/terminal/TerminalCanvas.kt) 暴露模拟器。[createRiffetHttpClient](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetClient.kt) 返回 Ktor 类型。[client](../../../apps/mobile/client/build.gradle.kts) 的 Ktor core、协程和序列化仍是 `api`。[shared](../../../apps/mobile/shared/build.gradle.kts) 的 Ktor 声明改为 `implementation` 后，宿主仍可能经 client 看见它。显式导入 Ktor client 的界面文件只有 [RiffetImages](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/platform/RiffetImages.kt)。
 
@@ -66,9 +67,10 @@ rg -n -g '*.kt' '\b(RiffetApi|SessionStore)\b' commonMain androidMain | grep -E 
 
 ## 3. 先改哪些文件
 
-- **装配与业务。** 57 个 `:shared` 中位于 `ui/app` 目录外的生产文件显式导入 `riffet.ui.app.*` 下的符号，包括导航与容器能力。按导入前缀统计，不能将每个匹配都当成工程循环。装配层也引用功能页。下一次改动先判断能否由功能入口绑定目标、叶子组件接收值和回调。`ProjectHome.kt`、`SessionScreen.kt`、`Composer.kt`、`RiffetApp.kt`、`SessionList.kt` 在基线均超过 1,500 行，优先复核新写入者和异步任务的归属。
+- **装配与业务。** `RiffetApp.kt` 从 1,617 行降至 546 行，负责连接和装载。[Workbench](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/Workbench.kt) 装配页签和功能入口，[WorkbenchNavigation](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/WorkbenchNavigation.kt) 恢复导航并处理等待中的链接。返回栈、页面容器、顶栏和提示统一由 [ui/page](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/page/PageHost.kt) 提供。功能页通过值和回调接入工作台。
+- **仍有三处反向引用。** `Composer.kt` 用生成的快捷键类型，`IconPackState.kt` 用 Tempo，`SettingsNavigation.kt` 用首页页签、团队可用性和标题。边界检查按文件和符号保留现有引用，新增引用需移到装配层。页面基础组件不能依赖工作台。
 - **基础层。** 按显式导入统计，20 个 design 文件使用 theme，反向有 4 个。两者先留在同一工程。窗口信息归设计层，图片归平台适配器，文件与转录共用预览能力。外观资源加载和设备绑定由 [ui/app](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/app/AppearanceResources.kt) 负责。主题保留解析、选择状态和偏好。
-- **同步。** 基线的 `SessionSync.kt`、`SessionStore.kt`、`SessionLists.kt` 各超过 1,300 行。[SyncDial](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SyncDial.kt) 已承接每次连接的队列与溢出重拨，行窗口和应用游标仍归 `SessionSync`。终端模拟器虽最长，已有独立工程、状态转换和回放样本，按协议和改动频率决定拆分。
+- **同步。** [SyncDial](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SyncDial.kt) 持有单次订阅的有界队列。[LaneRows](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/LaneRows.kt) 持有行窗口和已应用游标，[MainLane](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/MainLane.kt) 构建主转录并跟踪待发布的变更。`SessionSync.kt` 保留拨号、分页和发布，从 1,436 行降至 967 行。`SessionStore.kt` 把列表推送交给 `SessionLists.kt`，每台服务器的全量读取、增量合并和并发请求由 [SessionReads](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionReads.kt) 统一处理。列表里的项目、团队和本地写入仍由 `SessionLists` 协调。
 - **持续检查。** `pnpm check:compose` 检查逻辑模块导入 Compose、宿主和界面导入 Ktor client、design/theme 导入 app、timeline、settings。对 design/theme 另查 `RiffetApi` 和 `SessionStore` 标识符，覆盖别名导入、全限定引用和通配导入后的显式类型。它仍是文本规则，无法证明推断类型、跨包转发、反射或生命周期正确。新增隐式依赖须审查具体调用方和公开签名。
 
 核对入口见 [Dialogs](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/Dialogs.kt)、[OwnerAvatar](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/OwnerAvatar.kt)、[主题](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/theme/RiffetTheme.kt)、[FilesPanel](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/files/FilesPanel.kt) 和 [Attachments](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/timeline/Attachments.kt)。

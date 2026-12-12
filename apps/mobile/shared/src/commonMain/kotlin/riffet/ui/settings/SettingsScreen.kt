@@ -48,16 +48,15 @@ import riffet.contracts.AppSettingsUpdate
 import riffet.contracts.NativeBackendId
 import riffet.i18n.L10n
 import riffet.shared.*
-import riffet.ui.app.PageLeaveGuard
-import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet.ui.page.PageLeaveGuard
+import riffet.ui.page.LocalTabletSettingsDismiss
 import riffet.ui.design.AdaptiveSettingsCategoryWidth
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.app.title
-import riffet.ui.app.PageBackHandler
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.SnackbarNotice
+import riffet.ui.page.PageBackHandler
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.SnackbarNotice
 import riffet.ui.icons.BrandMark
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
@@ -217,7 +216,7 @@ internal fun SettingsScreen(
         CompositionLocalProvider(LocalSettingsCategoryRoot provides (tablet && route is SettingsPageRoute.Section)) {
         when (route) {
             SettingsPageRoute.Home -> if (searching) SettingsPage(stringResource(Res.string.settings_title), onBack, large = true,
-                search = riffet.ui.app.PageSearch(searchQuery, { searchQuery = it }, stringResource(Res.string.settings_search),
+                search = riffet.ui.page.PageSearch(searchQuery, { searchQuery = it }, stringResource(Res.string.settings_search),
                     open = true, onClose = {
                         searching = false
                         if (tablet) pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS))
@@ -417,8 +416,8 @@ internal fun SettingsNavigationRow(title: String, summary: String, icon: ImageVe
 internal fun SettingsPage(
     title: String, onBack: () -> Unit, large: Boolean = false,
     searchTarget: SettingsSearchTarget? = null,
-    navigation: riffet.ui.app.PageNavigation = riffet.ui.app.PageNavigation.BACK,
-    search: riffet.ui.app.PageSearch? = null,
+    navigation: riffet.ui.page.PageNavigation = riffet.ui.page.PageNavigation.BACK,
+    search: riffet.ui.page.PageSearch? = null,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
@@ -430,8 +429,8 @@ internal fun SettingsPage(
         LocalSettingsSearchTarget provides searchTarget,
     ) {
         riffet.ui.design.GroupedSurfaces {
-            val barNavigation = if (LocalSettingsCategoryRoot.current) riffet.ui.app.PageNavigation.NONE else navigation
-            riffet.ui.app.ScrollablePage(title, onBack, large, compactTitle = true, navigation = barNavigation, search = search,
+            val barNavigation = if (LocalSettingsCategoryRoot.current) riffet.ui.page.PageNavigation.NONE else navigation
+            riffet.ui.page.ScrollablePage(title, onBack, large, compactTitle = true, navigation = barNavigation, search = search,
                 refreshing = refreshing, onRefresh = onRefresh, actions = actions, content = content)
         }
     }
@@ -457,8 +456,8 @@ internal fun EditPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (guard) UnsavedSettingsGuard(dirty = dirty, busy = busy)
-    SettingsPage(title, onBack, navigation = riffet.ui.app.PageNavigation.CLOSE, actions = {
-        if (busy) riffet.ui.app.PageBarProgress()
+    SettingsPage(title, onBack, navigation = riffet.ui.page.PageNavigation.CLOSE, actions = {
+        if (busy) riffet.ui.page.PageBarProgress()
         else riffet.ui.design.RiffetTextButton(onClick = onSave, enabled = canSave) { Text(saveLabel) }
     }, content = content)
 }
@@ -848,7 +847,7 @@ private fun EditorCommandPage(controller: SettingsController, onBack: () -> Unit
     val state by controller.state.collectAsState()
     val saved = state.settings?.editorCommand.orEmpty()
     var draft by remember { mutableStateOf(saved) }
-    val pageBack = riffet.ui.app.LocalPageBack.current
+    val pageBack = riffet.ui.page.LocalPageBack.current
     val savedMessage = stringResource(Res.string.settings_saved)
     val title = stringResource(Res.string.settings_editor_command)
     val save = {

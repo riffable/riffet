@@ -215,7 +215,7 @@ internal fun AttachmentImage(
     detail: String?,
     modifier: Modifier = Modifier,
 ) {
-    riffet.ui.app.TraceLifecycle("image")
+    riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
     val density = LocalDensity.current
 
@@ -279,7 +279,7 @@ internal fun FlexibleImage(
     detail: String? = null,
     onDownload: (() -> Unit)? = null,
 ) {
-    riffet.ui.app.TraceLifecycle("image")
+    riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
     val resolved = rememberImageUrl(source)
     val url = (resolved as? ResolvedUrl.Ready)?.url

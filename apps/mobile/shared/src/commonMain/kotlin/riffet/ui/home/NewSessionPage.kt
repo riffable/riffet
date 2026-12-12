@@ -39,13 +39,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
-import riffet.ui.app.LocalTabContentBottomPadding
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabContentBottomPadding
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.RiffetPageScaffold
-import riffet.ui.app.blockTouchesWhen
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.blockTouchesWhen
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.NewSessionFoldDistance
 import riffet.ui.design.NewSessionPlaceGap
@@ -177,7 +177,7 @@ private fun NewSessionStage(insets: PaddingValues, scene: @Composable (below: ()
     val metrics = LocalInterfaceStyle.current.metrics
     val tabBar = LocalTabContentBottomPadding.current
     val windowHeight = LocalWindowInfo.current.containerSize.height
-    val merged = riffet.ui.app.LocalTabDockMerge.current != null
+    val merged = riffet.ui.page.LocalTabDockMerge.current != null
     // Written while measuring, read by the scene while placing: never state, so it invalidates nothing.
     val below = remember { IntArray(1) }
     val sceneContent = remember(scene) { @Composable { scene { below[0] } } }

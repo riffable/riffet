@@ -32,8 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.DisplaySettings
 import riffet.theme.RiffetCodeThemes
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.settings.SettingsChoiceRow
 import riffet.ui.settings.SettingsFootnote

@@ -7,9 +7,9 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
 import androidx.compose.ui.unit.sp
 import riffet.ui.design.surfaces
-import riffet.ui.app.pageColor
-import riffet.ui.app.cardColor
-import riffet.ui.app.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.cardColor
+import riffet.ui.page.pageBackground
 import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
@@ -73,9 +73,9 @@ import riffet.shared.downloadMimeType
 import riffet.shared.APK_MIME_TYPE
 import riffet.shared.INTERRUPTED_DOWNLOAD_ERROR
 import riffet.ui.files.formatBytes
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.SnackbarNotice
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.SnackbarNotice
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuSeparator
@@ -114,7 +114,7 @@ fun DownloadsScreen(
 
     SnackbarNotice(message) { shown -> if (message == shown) message = null }
 
-    riffet.ui.app.RiffetPageScaffold(modifier = modifier, topBar = {
+    riffet.ui.page.RiffetPageScaffold(modifier = modifier, topBar = {
         PageTopBar(title = stringResource(Res.string.downloads_title), onBack = onBack) {
             if (items.any { it.state != DownloadState.RUNNING }) {
                 RiffetTextButton(onClick = { clearingHistory = true }) {

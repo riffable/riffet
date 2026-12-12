@@ -1,6 +1,6 @@
 package riffet.ui.pickers
 
-import riffet.ui.app.LocalAdaptiveWorkbenchLayout
+import riffet.ui.page.LocalAdaptiveWorkbenchLayout
 import riffet.ui.theme.EmphasisWeight
 
 import androidx.compose.animation.EnterExitState
@@ -108,12 +108,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.PageBackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import riffet.ui.app.traceFirstDraw
+import riffet.ui.page.traceFirstDraw
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -1150,14 +1150,14 @@ internal fun SheetNotice(text: String, kind: SettingsNoticeKind, action: String?
  */
 @Composable
 internal fun AnimatedSheetNotice(text: String?, kind: SettingsNoticeKind) {
-    val entries = riffet.ui.composer.rememberFeedback(Unit, listOfNotNull(text?.let {
-        riffet.ui.composer.FeedbackValue(it, it to kind)
+    val entries = riffet.ui.feedback.rememberFeedback(Unit, listOfNotNull(text?.let {
+        riffet.ui.feedback.FeedbackValue(it, it to kind)
     }))
     var entered by remember { mutableStateOf(false) }
     riffet.ui.composer.Reveal(entries.takeIf { it.isNotEmpty() }, onEnteredChanged = { entered = it }) { retained ->
         Column {
             retained.forEach { entry ->
-                riffet.ui.composer.FeedbackVisible(entry, entered) {
+                riffet.ui.feedback.FeedbackVisible(entry, entered) {
                     SheetNotice(entry.value.first, if (entry.current) entry.value.second else SettingsNoticeKind.INFO)
                 }
             }

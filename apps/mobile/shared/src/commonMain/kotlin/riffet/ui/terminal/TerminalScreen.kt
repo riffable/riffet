@@ -6,12 +6,12 @@ import riffet.ui.theme.appearancePageBackground
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageTopBar
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.materialBackdropEnabled
 import riffet.ui.design.materialContentBackground
-import riffet.ui.app.snackbarBottomBar
+import riffet.ui.page.snackbarBottomBar
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import riffet.contracts.TERMINAL_KEPT_ROWS_PHONE
@@ -377,7 +377,7 @@ internal fun TerminalScreen(
                 val fontSp = (autoFontSp * userFontScale).coerceIn(MIN_FONT_SP, MAX_FONT_SP)
                 val metrics = rememberTerminalCellMetrics(fontSp.sp)
                 val gridWidth = with(LocalDensity.current) { (cols * metrics.width).toDp() }
-                riffet.ui.app.PageBody(Modifier.fillMaxSize()) {
+                riffet.ui.page.PageBody(Modifier.fillMaxSize()) {
                     Box(
                         Modifier
                             .fillMaxSize()

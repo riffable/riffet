@@ -17,8 +17,8 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AppSettingsUpdate
 import riffet.contracts.NativeBackendDefaults
 import riffet.contracts.NativeBackendId
-import riffet.ui.app.LocalTabletSettingsDismiss
-import riffet.ui.app.PageBarAction
+import riffet.ui.page.LocalTabletSettingsDismiss
+import riffet.ui.page.PageBarAction
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.RiffetIcons

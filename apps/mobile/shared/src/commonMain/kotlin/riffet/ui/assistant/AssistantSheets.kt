@@ -26,9 +26,9 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AssistantDelegation
 import riffet.contracts.AssistantMemoryEntry
-import riffet.ui.app.PaneIcon
-import riffet.ui.app.PaneRow
-import riffet.ui.app.PaneSection
+import riffet.ui.page.PaneIcon
+import riffet.ui.page.PaneRow
+import riffet.ui.page.PaneSection
 import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.Group
 import riffet.ui.design.GroupField

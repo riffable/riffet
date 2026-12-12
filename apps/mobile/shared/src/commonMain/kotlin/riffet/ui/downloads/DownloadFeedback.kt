@@ -13,7 +13,7 @@ import riffet.shared.DownloadState
 import riffet.shared.RiffetApi
 import riffet.shared.downloadMimeType
 import riffet.shared.openDownload
-import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.page.LocalRiffetSnackbar
 
 /** A download's latest state replaces its own pending feedback in the shared snackbar queue. */
 @Composable

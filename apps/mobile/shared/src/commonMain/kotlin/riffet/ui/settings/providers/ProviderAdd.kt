@@ -15,7 +15,7 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettingsUpdate
 import riffet.contracts.PatchValue
-import riffet.ui.app.LocalPageBack
+import riffet.ui.page.LocalPageBack
 import riffet.ui.design.GroupField
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.settings.*

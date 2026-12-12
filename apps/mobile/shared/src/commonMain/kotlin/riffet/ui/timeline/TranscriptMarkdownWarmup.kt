@@ -22,7 +22,7 @@ import riffet.ui.theme.visualWorkActive
 
 /** The host supplies the installed store's scope, never a window or the process write scope. */
 internal fun createAndroidTimelinePresenter(store: SessionStore, scope: CoroutineScope): TimelinePresenter =
-    TimelinePresenter(store, scope, prepare = { prepareTail(it) { scope.isActive } })
+    TimelinePresenter(store, scope, prepare = { prepareTail(it) { scope.isActive } }, whileSubscribed = true)
 
 /** A child lane's collector owns its preparation. No process-wide history queue survives it. */
 internal fun prepareTranscriptMarkdown(grouping: TimelineGrouping) = prepareTail(grouping) { true }

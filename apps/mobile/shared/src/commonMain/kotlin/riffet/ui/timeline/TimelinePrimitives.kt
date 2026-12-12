@@ -607,7 +607,7 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
     val motion = LocalRiffetMotion.current
     val clock = remember() { riffet.ui.feedback.FeedbackTiming(1500.0 + 32.0 + motion.SHORT) }
     LaunchedEffect(generation, active) {
-        val now = riffet.ui.composer.feedbackNowMillis()
+        val now = riffet.ui.feedback.feedbackNowMillis()
         clock.update(now, false)
         if (generation != appliedGeneration) {
             clock.restart(now)
@@ -615,12 +615,12 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
         }
         if (!copied || !active) return@LaunchedEffect
         try {
-            clock.update(riffet.ui.composer.feedbackNowMillis(), true)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), true)
             delay(kotlin.math.ceil(clock.remainingMillis).toLong().coerceAtLeast(1L))
-            clock.update(riffet.ui.composer.feedbackNowMillis(), true)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), true)
             if (clock.complete) copied = false
         } finally {
-            clock.update(riffet.ui.composer.feedbackNowMillis(), false)
+            clock.update(riffet.ui.feedback.feedbackNowMillis(), false)
         }
     }
     Box(Modifier.visualWorkVisibility(visibility)) {

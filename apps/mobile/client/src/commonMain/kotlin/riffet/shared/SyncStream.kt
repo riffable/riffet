@@ -12,17 +12,18 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.sse.ServerSentEvent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.serialization.json.JsonObject
@@ -90,6 +91,12 @@ class SyncStream(
     val connection: StateFlow<StreamConnection> = _connection.asStateFlow()
 
     private val gate = SyncGate(initial)
+    private val waiting = MutableStateFlow<CompletableDeferred<Unit>?>(null)
+
+    /** A wake during a dial belongs to neither this socket nor a future backoff. */
+    internal fun wake() {
+        waiting.value?.complete(Unit)
+    }
 
     /** What the next dial resumes from; null asks for a snapshot. */
     val cursor: SyncCursor? get() = gate.cursor
@@ -103,7 +110,6 @@ class SyncStream(
         val budget = consumer ?: SyncQueueBudget()
         var attempt = 0
         while (true) {
-            _connection.value = if (attempt == 0) StreamConnection.Connecting else StreamConnection.Reconnecting(attempt)
             var progressed = false
             try {
                 val token = tokenProvider()
@@ -148,6 +154,12 @@ class SyncStream(
                             if (verdict.live) _connection.value = StreamConnection.Live
                             if (verdict.progressed) progressed = true
                             for (item in verdict.frames) emit(item)
+                            // A replay can precede the first row with more metrics than the queue
+                            // holds. Let the consumer drain the queue before reading the next event.
+                            // Bytes, parked rows and all other frame types keep their overflow rules.
+                            if (frame is SyncFrame.Metrics && budget.full) {
+                                withTimeoutOrNull(config.silenceTimeout) { budget.awaitDrained() } ?: throw SyncQueueFull()
+                            }
                             verdict.redial?.let { reason ->
                                 AppLog.log(TAG, "$reason, redialling from ${gate.cursor}")
                                 break
@@ -175,8 +187,14 @@ class SyncStream(
             if (progressed) attempt = 0
             val backoff = config.retry.delayFor(attempt)
             AppLog.log(TAG, "retry in $backoff")
-            delay(backoff)
-            attempt += 1
+            val resume = CompletableDeferred<Unit>()
+            waiting.value = resume
+            try {
+                _connection.value = StreamConnection.Reconnecting(++attempt)
+                withTimeoutOrNull(backoff) { resume.await() }
+            } finally {
+                waiting.value = null
+            }
         }
     }
 
@@ -368,20 +386,27 @@ fun decodeSyncFrame(event: ServerSentEvent, pluginAgents: Boolean = false): Sync
 /** Single producer, single consumer. The producer checks both parked and queued work before admitting a frame. */
 @OptIn(ExperimentalAtomicApi::class)
 internal class SyncQueueBudget(val capacity: Int = STREAM_QUEUE_FRAMES, private val maxBytes: Long = STREAM_QUEUE_BYTES) {
-    private val queued = AtomicInt(0)
+    private val queued = MutableStateFlow(0)
     private val bytes = AtomicLong(0)
 
-    fun fits(count: Int, weight: Long): Boolean = count <= capacity - queued.load() && weight <= maxBytes - bytes.load()
+    val full get() = queued.value == capacity
+    val empty get() = queued.value == 0
+
+    suspend fun awaitDrained() {
+        queued.first { it == 0 }
+    }
+
+    fun fits(count: Int, weight: Long): Boolean = count <= capacity - queued.value && weight <= maxBytes - bytes.load()
 
     fun enqueue(weight: Int) {
         if (!fits(1, weight.toLong())) throw SyncQueueFull()
-        queued.addAndFetch(1)
+        queued.update { it + 1 }
         bytes.addAndFetch(weight.toLong())
     }
 
     fun dequeue(weight: Int) {
         bytes.addAndFetch(-weight.toLong())
-        queued.addAndFetch(-1)
+        queued.update { it - 1 }
     }
 }
 

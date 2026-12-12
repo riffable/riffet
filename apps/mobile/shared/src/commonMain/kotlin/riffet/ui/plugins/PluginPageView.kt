@@ -59,9 +59,9 @@ import riffet.ui.agents.AgentGlyph
 import riffet.ui.agents.LocalAgentRoster
 import riffet.ui.agents.rememberAgentRosterState
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.LocalRiffetSnackbar
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.PageBarProgress
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageBarProgress
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupField

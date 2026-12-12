@@ -22,9 +22,15 @@
 |---|---|---|
 | 单行 `alpha` 完成索引，同一行改为 `bravo`，保存后跳过索引。重建并执行 `indexMissing()`、`indexPending()`。再 `forgetSession`，跳过索引并重复重建。 | 更新后日志 seq=2，旧词命中 1，新词 0。删除后日志为空，旧词仍命中 1。 | [SessionStore](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionStore.kt) 在连续保存告一段落后补索引。待办只在内存中，启动时只找缺少会话 ID 的索引，遗漏同 ID 的旧内容与孤立条目。 |
 | 把一行一操作的 g1/10 改写成一行一操作的 g2/1，保留新日志并恢复旧元数据，模拟两次写之间退出。 | 读取的行 seq=1，元数据仍为 g1/10。 | `TimelineCache.read` 只校验格式、解析完整性、操作数和行数。等量改写可以通过。 |
-| 同样的单行样本文本改为 1000 个“汉”字，seq=3，比较元数据与日志实际 UTF-8 编码长度。 | `logBytes` 为 1225，实际 3225 字节。 | `String.length` 计算代码单元。[SessionSync.rowBytes](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionSync.kt) 与磁盘日志都使用此口径。 |
+| 同样的单行样本文本改为 1000 个“汉”字，seq=3，比较元数据与日志实际 UTF-8 编码长度。 | `logBytes` 为 1225，实际 3225 字节。 | `String.length` 计算代码单元。[rowBytes](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/LaneRows.kt) 与磁盘日志都使用此口径。 |
 
 ## 2. 修复路径与接口约束
+
+**恢复时保持一次有效订阅。** [SyncStream](../../../apps/mobile/client/src/commonMain/kotlin/riffet/shared/SyncStream.kt) 只唤醒当前退避。回前台时，连接中和已就绪的请求继续使用原队列。切换网络时立即替换旧连接。主通道应用快照或增量后，如果在发布前被取消，下一次拨号先在窗口锁内补发当前结果，再带已应用游标续传。即使服务端只回 hello，最后一行仍能显示。换会话后旧订阅失去发布权。
+
+**长会话先回放用量时也要读到正文。** [SyncDial](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SyncDial.kt) 按运行 ID 或原生消息 ID 合并连续的累计指标。遇到其他帧、队列读空或达到帧数预算时发布。指标帧填满队列时，生产者等待消费端排空，超过流静默时限才重拨。字节超限、正文和控制帧沿用原有溢出处理。
+
+**列表读取按服务器合并。** [SessionReads](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/SessionReads.kt) 让推送与轮询复用正在执行的读取。期间只保留最后一次推送的版本，结束时对照 ETag 决定是否补读。缺少版本或重启后版本回退也要核对。入口推送只读入口，宿主的兜底轮询会检查可用的对端。移除对端时取消其读取。
 
 **预取不能覆盖较新的副本。** `SessionPrefetch` 在磁盘读取、联网返回和提交前核对当前访问、装载与目标对端。网络等待不持缓存锁。`TimelineCache.readForPrefetch` 返回本次读取的写回条件。`Prefetch.save` 在同一把锁内比较原始元数据，只忽略访问时间。即使没有行变化，游标也可能已前进。读时未命中则要求该通道仍为空且期间没有移除操作。删除后再建、清空缓存和重启恢复用 `TimelineCacheTest` 核对。条件不满足时放弃本次预取，后续刷新再追平。
 

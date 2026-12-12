@@ -23,8 +23,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
-import riffet.ui.app.PageLeaveGuard
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.PageLeaveGuard
+import riffet.ui.page.PageBackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource

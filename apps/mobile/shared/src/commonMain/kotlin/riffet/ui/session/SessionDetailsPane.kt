@@ -1,21 +1,21 @@
 package riffet.ui.session
 
+import riffet.ui.agents.AgentGlyph
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
-import riffet.ui.app.LocalPaneTopInset
-import riffet.ui.app.PaneAgentMark
-import riffet.ui.app.PaneFootnote
-import riffet.ui.app.PaneIdentity
-import riffet.ui.app.PaneMoreSheet
-import riffet.ui.app.PaneSheetGap
-import riffet.ui.app.PaneStatus
-import riffet.ui.app.PaneStatusMark
-import riffet.ui.app.PaneTiles
-import riffet.ui.app.rememberPaneTint
+import riffet.ui.page.LocalPaneTopInset
+import riffet.ui.page.PaneFootnote
+import riffet.ui.page.PaneIdentity
+import riffet.ui.page.PaneMoreSheet
+import riffet.ui.page.PaneSheetGap
+import riffet.ui.page.PaneStatus
+import riffet.ui.page.PaneStatusMark
+import riffet.ui.page.PaneTiles
+import riffet.ui.page.rememberPaneTint
 import riffet.ui.design.SidePaneAvatar
 import riffet.ui.design.SidePaneBarMark
 import riffet.ui.design.SidePaneMark
@@ -64,18 +64,18 @@ import riffet.shared.isAssistant
 import riffet.shared.RiffetApi
 import riffet.shared.SessionLane
 import riffet.shared.SessionUpdate
-import riffet.ui.app.LocalRiffetSnackbar
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.state.supportsNativeTerminal
-import riffet.ui.app.PageBackHandler
-import riffet.ui.app.PaneAction
-import riffet.ui.app.PaneActionBar
-import riffet.ui.app.PaneEnd
-import riffet.ui.app.PaneIcon
-import riffet.ui.app.PaneRow
-import riffet.ui.app.PaneSection
-import riffet.ui.app.PaneGap
-import riffet.ui.app.PaneHeader
-import riffet.ui.app.PaneValueRow
+import riffet.ui.page.PageBackHandler
+import riffet.ui.page.PaneAction
+import riffet.ui.page.PaneActionBar
+import riffet.ui.page.PaneEnd
+import riffet.ui.page.PaneIcon
+import riffet.ui.page.PaneRow
+import riffet.ui.page.PaneSection
+import riffet.ui.page.PaneGap
+import riffet.ui.page.PaneHeader
+import riffet.ui.page.PaneValueRow
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.Group
 import riffet.ui.design.GroupRow
@@ -252,8 +252,8 @@ internal fun SessionDetailsPane(
                 subtitle = member?.member?.description?.takeIf { it.isNotBlank() }
                     ?: listOfNotNull(state.first, modelName ?: agentLabel.takeIf { assistant == null }).joinToString(" · "),
                 markSize = if (member != null) SidePaneAvatar.dp else SidePaneMark.dp,
-                mark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member) else PaneAgentMark(backendWire, SidePaneMark.dp) },
-                barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else PaneAgentMark(backendWire, SidePaneBarMark.dp) },
+                mark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member) else AgentGlyph(backendWire, SidePaneMark.dp) },
+                barMark = { if (member != null) riffet.ui.team.MemberPaneMark(member.member, folded = true) else AgentGlyph(backendWire, SidePaneBarMark.dp) },
                 onMore = { moreOpen = true },
                 onClose = onClose,
                 tint = if (member != null) riffet.ui.team.memberPaneTint(member.member) else rememberPaneTint(),
@@ -344,7 +344,7 @@ internal fun SessionDetailsPane(
         PaneMoreSheet(
             title = current.shownTitle,
             meta = meta,
-            mark = { if (member != null) riffet.ui.team.MemberAvatar(member.member, SidePaneSheetMark.dp) else PaneAgentMark(backendWire, SidePaneSheetMark.dp) },
+            mark = { if (member != null) riffet.ui.team.MemberAvatar(member.member, SidePaneSheetMark.dp) else AgentGlyph(backendWire, SidePaneSheetMark.dp) },
             onDismiss = { moreOpen = false },
         ) { act ->
             if (!inAssistant) {

@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.jetbrains.compose.resources.stringResource
-import riffet.ui.app.PaneAction
-import riffet.ui.app.PaneActionBar
+import riffet.ui.page.PaneAction
+import riffet.ui.page.PaneActionBar
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.LocalPickerHost

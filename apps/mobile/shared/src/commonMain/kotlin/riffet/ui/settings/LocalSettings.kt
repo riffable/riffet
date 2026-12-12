@@ -10,8 +10,8 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
 import riffet.shared.ThemeMode
 import riffet.shared.appIconSupported
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.icons.IconPackState
 import riffet.ui.onboarding.LocalSetupActions
 import riffet.ui.onboarding.NeedsServerState

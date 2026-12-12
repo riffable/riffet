@@ -79,7 +79,7 @@ Binder 调用（`LocaleManager`、`PackageManager`、`ConnectivityManager`）和
 
 服务端按同步预算截断的行（`truncated`）在读者打开时取全行（`SessionStore.expandRow`）。在取全之前，不把截断后的内容当成完整数据去计算统计和 diff。
 
-- 截断的编辑只剩旧文本的开头、新文本为空，显示成「整段删除，−194」；打开时取全行后为 +466 −466。取全行的解码曾因服务端的行内容不带 `seq`、`rev` 而对工具行全部失败（`SessionSync.kt` 的 `expandedRow`，`ExpandedRowTest` 覆盖）。
+- 截断的编辑只剩旧文本的开头、新文本为空，显示成「整段删除，−194」；打开时取全行后为 +466 −466。取全行的解码曾因服务端的行内容不带 `seq`、`rev` 而对工具行全部失败（`LaneRows.kt` 的 `expandedRow`，`ExpandedRowTest` 覆盖）。
 
 ### 2.9 看不见的不画
 
@@ -98,6 +98,8 @@ debug 构建可调试，代码大多解释执行，帧时是 release 的数倍�
 启动任务按 [Tempo](android/startup.md) 的任务表和窗口信号放行。Perfetto 的 `riffet.tempo.*.wait` 记录排队时间，`run` 包含协程挂起时间，核算主线程占用要看线程轨道。
 
 工作台启动时，页签按 `ANDROID_TAB_WARM_INTERVAL_MS` 逐步扩大保留范围。工作台可见、窗口获得焦点、横向滚动停止且键盘和侧栏收起后才扩大范围。未露出的会话列表逐帧扩大首屏测量高度，设置按分组排版。页签进入视口或被选中就展示全部内容，随后保持完整布局。预热进度和滚动位置一同保存。已预热的标签页和压在下面的页面保持组合（返回时不重建），所以它们读的高频状态要在看不见时停下：列表这类每秒变几次的流用 `collectAsStateWhileShown`（`VisualWork.kt`），看不见时最多每 `ANDROID_HIDDEN_LIST_REFRESH_MS` 取一次，回到可见时立即取最新；在布局阶段读 insets 的修饰符，页面不活跃时保持上一次的值（`KeyboardPadding.kt`）。交给子组件的修饰符要在输入不变时保持同一个实例，`layout {}` 每次调用都是新的，会让接收方无法跳过重组（`SystemBarsCover.kt`）。
+
+窗口停止时，`collectAsStateWhileStarted` 取消高频展示订阅，隐藏列表的定时采样也随之停止。窗口再次可见时读取最新值。[生命周期](android/lifecycle.md#2-什么情况下用户正在阅读)说明停止订阅与连接、已读判定的区别。
 
 - 会话里每 0.25 秒一次列表更新：隐藏的会话列表和新会话页每次都重组，主线程 377 ms / 8 秒；改后 150 ms。列表可见时 1088 ms、32 帧超过 8 ms，改后 538 ms、1 帧。
 
@@ -120,6 +122,7 @@ benchmark 默认沿用 release 的 R8 收缩、优化与混淆，使用调试签
 ```bash
 pnpm perf:android seed /tmp/riffet-perf --server http://127.0.0.1:4399   # 造会话（默认 1500 个）、项目、图片并导入
 pnpm perf:android startup 20 --json  # 每轮强停所选测试包并重新启动
+pnpm perf:android resume 20 --json   # 先打开要测的页面，每轮回桌面 3 秒再从启动器恢复
 pnpm perf:android frames reset
 # 操作 App
 pnpm perf:android frames report 转录快滑
@@ -130,6 +133,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 - 数据用真实规模：会话列表上千条（`--sessions`），至少两个会话在运行。
 - 每个场景量两遍：没有无障碍服务，和开着一个无障碍服务（如系统的「无障碍菜单」，用户手机上常见的是 GKD 这类自动化工具）。开着时 Compose 每次变化都重算语义树，输入时约占主线程四分之一。
 - `startup` 只记录 `am start -W` 返回成功且为 COLD 的 TotalTime，任一轮无效时整组失败。中位数取中间值，偶数个取中间两值的平均，p95 取从小到大第 ⌈0.95 × 样本数⌉ 个值。启动前固定配对、缓存和编译状态，另测可操作时间。
+- `resume` 每轮要求 `am start -W` 成功、LaunchState 为 HOT、TotalTime 为正整数，且包进程 PID 与开始时相同。任一轮无效时整组失败。JSON 的 `hotResumeMs` 是逐轮系统耗时，统计口径同 `startup`。检查草稿、阅读位置和最新消息时，另录屏幕与流的进度。
 - `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。交互场景没有帧时重测。用 `frames report 场景 --stdin --json` 回放原始 framestats。无完整帧时退出码为 2。存在未完成帧或缺少有效截止时间时超时率为 null，单列有效帧分母。带 [HWUI SkippedFrame 位](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/libs/hwui/FrameInfo.h#81) 的记录计入 `incomplete`，其中的 `skipped` 单列。它们可能保留以前的完成时间。其他非零标记照常统计。长场景拆开量，或在 Android 12 及以上另行采集 [Perfetto FrameTimeline](android/measurement.md#2-用一条真实路径校准)。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。
 - 用 `pnpm trace:android 10 io.github.riffable.android.benchmark` 定位主线程阻塞。脚本分别查询主线程 `doFrame` 和 FrameTimeline 的卡顿类型。缺少后者时查看原始 trace，保留缺测标记。找不到完整的主线程帧，或追踪缓冲区已覆盖旧记录时，脚本以 2 退出。缩短时间后再测。
@@ -155,6 +159,7 @@ pnpm perf:android profile 8 'riffet\.ui\.timeline'                        # 采�
 | 进行中的会话 | 每 0.5 秒追加一轮，持续 10 秒；滑动中发起提问 | 每帧 ≤ 16 ms；未变化的行不重算，提问从客户端收到到可见小于 1 秒 |
 | 终端、文件、Git | 打开 shell；打开 1 MB 日志并快滑；打开 diff | 打开 ≤ 50 ms；滑动预算 |
 | 设置 | 逐个打开子页并上下滑 | 单帧 ≤ 32 ms |
+| 日常返回 | 从首页草稿、滚动后的列表、二级设置页、长转录分别回桌面再返回。长转录分别在贴底、停读历史时持续追加，期间断流再恢复 | 同进程保留草稿、当前页面和阅读锚点。贴底时追平最新行。比较恢复首帧、后台 CPU、`client.present`、`riffet.sync.build`，按游标核对重连和末条消息。 |
 | 断线与恢复 | 停掉服务 30 秒，再启动；切到后台 20 秒再回来 | §1 断线预算；恢复后数据补齐 |
 | 冷启动 | `am force-stop` 后 `am start -W` 三次 | `TotalTime` ≤ 400 ms |
 

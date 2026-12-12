@@ -3,7 +3,7 @@ package riffet.ui.home
 import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.appearancePageBackground
 
-import riffet.ui.app.LocalTabContentBottomPadding
+import riffet.ui.page.LocalTabContentBottomPadding
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -15,7 +15,7 @@ import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.ui.unit.Dp
-import riffet.ui.app.TabTopBar
+import riffet.ui.page.TabTopBar
 import riffet.ui.sessionlist.isRunningSession
 import riffet_mobile.shared.generated.resources.onboarding_brand
 import riffet.ui.assistant.AssistantEntries
@@ -28,7 +28,7 @@ import riffet_mobile.shared.generated.resources.assistant_title
 import riffet_mobile.shared.generated.resources.assistant_memory
 import riffet_mobile.shared.generated.resources.assistant_rules
 import riffet_mobile.shared.generated.resources.assistant_abilities
-import riffet.ui.app.RiffetPageScaffold
+import riffet.ui.page.RiffetPageScaffold
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
@@ -140,7 +140,7 @@ import riffet.ui.design.ChipItem
 import riffet.ui.pickers.PickerSheet
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.pickers.SendSettingRow
 import riffet.ui.pickers.ToolsPickerPage
 import riffet.ui.pickers.extensionsPick
@@ -979,7 +979,7 @@ private fun HomeContent(
                 Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset)
                     // Above the tab bar too, now that a member's page is the 团队 tab's root.
                     // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
-                    .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.app.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
+                    .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
             ) {
                 if (composerError != null) Text(text = composerError, style = typography.caption, color = colors.danger,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))

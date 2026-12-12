@@ -15,8 +15,8 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 
 ## 入口
 
-- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/app/PageStack.kt#PageStack`。
-- 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/app/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
+- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。
+- 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
 - 新增只在某平台可用的能力 → 在 commonMain 声明 `expect`，各平台源集写 `actual`，不在 commonMain 里判断平台。
@@ -40,6 +40,8 @@ Android 的 Compose Material 3 界面：导航与页面栈、设计变量与控�
 - 界面默认用 Lucide，七个旧内置图标包的偏好回退到 Lucide。外观插件图标包按服务器加载，暂不可用时保留选择。
 
 ## 排障
+
+- 回前台后页签或转录落后，先查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止时只暂停高频界面投影，保留最后快照和滚动位置。分屏可见时继续收集，装饰动画另看焦点和 RESUMED。删除、授权和跳转等一次性事件不能跟着界面暂停。
 
 - 快速打开两个链接后跳回旧会话，先查 `RiffetNavigation.requested`。系统入口等待配对前预留请求，恢复后只能领取一次。切服、打开审批、配对和用户直接进入其他会话都会使原请求失效。收藏目录写入可以结束，旧访问的回调不能再跳转或显示错误。凭据已撤销时到达的链接直接失效，仍有效的配对离线时可以查看本地缓存。
 

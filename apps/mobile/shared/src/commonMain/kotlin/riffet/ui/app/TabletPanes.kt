@@ -1,5 +1,14 @@
 package riffet.ui.app
 
+import riffet.ui.page.AdaptivePaneContent
+import riffet.ui.page.LocalAdaptiveWorkbenchLayout
+import riffet.ui.page.LocalTabletPanes
+import riffet.ui.page.LocalTabletSettingsDismiss
+import riffet.ui.page.TabletPanes
+import riffet.ui.page.coverSystemBars
+import riffet.ui.page.pageColor
+import riffet.ui.page.systemBarsPadding
+
 import riffet.ui.design.adaptiveDialogProperties
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,9 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,12 +47,6 @@ import riffet.ui.design.AdaptiveSettingsSheetMaxWidth
 import riffet.ui.design.AdaptiveSidebarWidth
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-
-@Immutable
-internal data class TabletPanes(val sidebarDocked: Boolean, val detailsDocked: Boolean, val canDockDetails: Boolean)
-
-internal val LocalTabletPanes = compositionLocalOf<TabletPanes?> { null }
-internal val LocalTabletSettingsDismiss = compositionLocalOf<(() -> Unit)?> { null }
 
 /** The panes have one mount each. Docking changes their space and layer, and the conversation keeps its slot. */
 @Composable

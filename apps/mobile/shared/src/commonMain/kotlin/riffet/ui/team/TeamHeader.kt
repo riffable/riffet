@@ -47,10 +47,10 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AgentMember
 import riffet.shared.MemberRowMark
 import riffet.shared.MemberRowState
-import riffet.ui.app.PageBarAction
+import riffet.ui.page.PageBarAction
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
 import riffet.ui.icons.RiffetIcons

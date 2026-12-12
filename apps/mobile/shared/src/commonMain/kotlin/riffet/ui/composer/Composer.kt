@@ -1,18 +1,18 @@
 package riffet.ui.composer
 
-import riffet.ui.app.LocalAdaptiveWorkbenchLayout
-import riffet.ui.app.LocalTightTabletopDock
+import riffet.ui.page.LocalAdaptiveWorkbenchLayout
+import riffet.ui.page.LocalTightTabletopDock
 import riffet.ui.app.AndroidShortcut
 import riffet.ui.app.AndroidShortcutAction
-import riffet.ui.app.dockHangRoom
-import riffet.ui.app.dockHangSurface
+import riffet.ui.page.dockHangRoom
+import riffet.ui.page.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.contracts.SessionGoal
 import riffet.ui.design.riffetMaterial
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.composerBottomGap
-import riffet.ui.app.besideTabDock
+import riffet.ui.page.besideTabDock
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.offset
 import riffet.ui.design.RiffetMaterialContent
@@ -446,7 +446,7 @@ fun Composer(
             .keepsFocusOnTap()
             // In the 团队 tab's dock the card stands right on the bar it runs on into, and later on the keyboard.
             .padding(start = metrics.pageInset, end = metrics.pageInset,
-                top = metrics.controlInset / 2, bottom = if (riffet.ui.app.LocalTabDockMerge.current != null) 0.dp else metrics.composerBottomGap),
+                top = metrics.controlInset / 2, bottom = if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.composerBottomGap),
         verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
         // Dock order matches the web's `ComposerDock`: the goal, then the todos, then the queue. A
@@ -506,7 +506,7 @@ fun Composer(
             onSend = { submit() },
             onQueue = if (steer) ({ submit(enqueue = true) }) else null,
             sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && steer) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
-            allowCompact = riffet.ui.app.LocalTabletPanes.current == null,
+            allowCompact = riffet.ui.page.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,
             sessionCandidates = if (supportsSessionReferences) sessionList.sessions else emptyList(),
@@ -646,7 +646,7 @@ internal fun ComposerCard(
     val stoppable = stopping || running || background > 0
     val stopDescription = if (stopping) L10n.uiText("activity.state.stopping") else if (running) stringResource(Res.string.composer_stop) else stringResource(Res.string.composer_stop_background)
     // In a merged dock the lower corners follow the tab bar's face (`TabDockMerge.shape`).
-    val shape = riffet.ui.app.LocalTabDockMerge.current?.shape(LocalInterfaceStyle.current.composerRadius)
+    val shape = riffet.ui.page.LocalTabDockMerge.current?.shape(LocalInterfaceStyle.current.composerRadius)
         ?: RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val scrollState = rememberScrollState()
@@ -874,7 +874,7 @@ internal fun ComposerCard(
     val raisedHero = hero && LocalInterfaceStyle.current.components.surfaces.card == riffet.ui.design.CardPresentation.STEPPED &&
         !LocalRiffetSurfaces.current.dark
     // The 团队 tab's dock: the card's surface hangs down behind the tab bar, which keeps the page's room as it was.
-    val dockMerge = riffet.ui.app.LocalTabDockMerge.current
+    val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     // On the session page, the body yields space to the footer and scrolls when the keyboard shrinks
     // the viewport. The home composer keeps its intrinsic input height inside its scrolling page.
     Column(

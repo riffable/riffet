@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
-import riffet.ui.app.cardColor
+import riffet.ui.page.cardColor
 import riffet.ui.design.Group
 import riffet.ui.design.GroupRow
 import riffet.ui.design.RiffetButton

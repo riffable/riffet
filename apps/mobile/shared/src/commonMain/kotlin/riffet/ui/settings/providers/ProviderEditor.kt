@@ -19,8 +19,8 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeBackendProfileSettings
 import riffet.contracts.PatchValue
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageBackHandler
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupField
@@ -79,7 +79,7 @@ private fun ProviderEditor(
     var apiKeyDraft by remember(profile) { mutableStateOf("") }
     var clearKey by remember(profile) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val pages = remember { riffet.ui.app.PageStack<ProviderSub>(ProviderSub.Editor) }
+    val pages = remember { riffet.ui.page.PageStack<ProviderSub>(ProviderSub.Editor) }
     val busy = state.saving
     val isDefault = defaultProfileId(state, backendId) == profile.id
     val pageBack = LocalPageBack.current
@@ -131,7 +131,7 @@ private fun ProviderEditor(
     // On the provider's own page, not the editor inside the stack: every way out of the provider,
     // from any page beneath the editor too, asks before dropping the draft.
     UnsavedSettingsGuard(dirty = dirty, busy = busy)
-    riffet.ui.app.PageHost(pages) { page, back ->
+    riffet.ui.page.PageHost(pages) { page, back ->
         when (page) {
             ProviderSub.Editor -> ProviderEditorRoot(
                 controller, backendId, profile, draft, { draft = it }, apiKeyDraft, { apiKeyDraft = it }, clearKey, { clearKey = it },

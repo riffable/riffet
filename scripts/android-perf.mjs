@@ -10,6 +10,8 @@
 //       CLAUDE_CONFIG_DIR=<dir>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR --no-auth. Nothing is sent to an agent.
 //   node scripts/android-perf.mjs startup [runs=20] [--json]
 //       Force-stops the selected package before each launch. A warm or missing run invalidates the series.
+//   node scripts/android-perf.mjs resume [runs=20] [--json]
+//       Open the target page first. Each sample goes Home for 3 s, then returns via the launcher.
 //   node scripts/android-perf.mjs frames reset
 //   node scripts/android-perf.mjs frames report [label] [--stdin] [--json]
 //       Whole frames since `reset` (vsync to the GPU finishing, so main-thread stalls before the
@@ -29,37 +31,45 @@ const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer
 const [command, ...rest] = process.argv.slice(2);
 
 if (command === 'frames') frames(rest[0], rest[1]?.startsWith('--') ? '' : rest[1]);
-else if (command === 'startup') startup();
+else if (command === 'startup' || command === 'resume') measureLaunch(command === 'resume');
 else if (command === 'profile') profile(Number(rest[0] ?? 8), rest[1]);
 else if (command === 'seed') {
   const option = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
   await seed(rest[0], option('--server', 'http://127.0.0.1:4399'), { shortSessions: Number(option('--sessions', 1500)) });
 }
 else {
-  console.error('usage: android-perf.mjs seed <dir> | startup [runs] [--json] | frames reset|report [label] [--stdin] [--json] | profile <seconds> [filter]');
+  console.error('usage: android-perf.mjs seed <dir> | startup [runs] [--json] | resume [runs] [--json] | frames reset|report [label] [--stdin] [--json] | profile <seconds> [filter]');
   process.exit(2);
 }
 
-function startup() {
+function measureLaunch(resume) {
   const args = rest.filter(arg => arg !== '--json');
   const runs = Number(args[0] ?? 20);
-  if (args.length > 1 || !Number.isSafeInteger(runs) || runs < 1 || runs > 100) throw new Error('Expected 1–100 cold starts');
+  if (args.length > 1 || !Number.isSafeInteger(runs) || runs < 1 || runs > 100) throw new Error('Expected 1–100 runs');
   if (!/^[a-zA-Z0-9_.]+$/.test(app)) throw new Error('Invalid package');
+  const pid = resume ? adb('shell', 'pidof', app).trim() : null;
+  if (resume && !/^[1-9]\d*$/.test(pid)) throw new Error(`Open the target page in ${app} before measuring resume`);
+  const launch = resume
+    ? 'input keyevent KEYCODE_HOME && sleep 3 && am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER'
+    : `am force-stop ${app} && sleep 0.6 && am start -W`;
+  const expected = resume ? 'HOT' : 'COLD';
   const samples = [];
   for (let i = 0; i < runs; i++) {
-    const output = adb('shell', `am force-stop ${app} && sleep 0.6 && am start -W -n ${app}/riffet.android.RiffetActivity && sleep 3`);
+    const output = adb('shell', `${launch} -n ${app}/riffet.android.RiffetActivity && sleep 3`);
     const ms = Number(output.match(/^TotalTime:\s*(\d+)\s*$/m)?.[1]);
-    if (!/^Status:\s*ok\s*$/m.test(output) || !/^LaunchState:\s*COLD\s*$/m.test(output) || !(ms > 0)) {
-      throw new Error(`Run ${i + 1} did not report a successful cold launch with TotalTime`);
+    const state = output.match(/^LaunchState:\s*(\w+)\s*$/m)?.[1];
+    if (!/^Status:\s*ok\s*$/m.test(output) || state !== expected || !Number.isSafeInteger(ms) || ms <= 0) {
+      throw new Error(`Run ${i + 1} expected a successful ${expected} launch with TotalTime, got ${state ?? 'unknown'} (${ms} ms)`);
     }
+    if (resume && adb('shell', 'pidof', app).trim() !== pid) throw new Error(`Run ${i + 1} changed the app process`);
     samples.push(ms);
   }
   const sorted = [...samples].sort((a, b) => a - b);
   const median = (sorted[Math.floor((runs - 1) / 2)] + sorted[Math.floor(runs / 2)]) / 2;
   const p95 = sorted[Math.ceil(runs * 0.95) - 1];
   const max = sorted.at(-1);
-  if (rest.includes('--json')) console.log(JSON.stringify({ package: app, coldStartMs: samples, median, p95, max }));
-  else console.log(`Cold start TotalTime (ms): ${samples.join(' ')} · median ${median} · p95 ${p95} · max ${max}`);
+  if (rest.includes('--json')) console.log(JSON.stringify({ package: app, [resume ? 'hotResumeMs' : 'coldStartMs']: samples, median, p95, max }));
+  else console.log(`${resume ? 'Hot resume' : 'Cold start'} TotalTime (ms): ${samples.join(' ')} · median ${median} · p95 ${p95} · max ${max}`);
 }
 
 function frames(action, label = '') {

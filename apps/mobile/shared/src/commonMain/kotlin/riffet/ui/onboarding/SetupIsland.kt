@@ -1,7 +1,7 @@
 package riffet.ui.onboarding
 
-import riffet.ui.app.dockHangRoom
-import riffet.ui.app.dockHangSurface
+import riffet.ui.page.dockHangRoom
+import riffet.ui.page.dockHangSurface
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -205,7 +205,7 @@ private fun SetupIsland(steps: List<Pair<String, StepState>>, body: @Composable 
     val style = LocalInterfaceStyle.current
     val metrics = style.metrics
     // In the merged dock the card runs on down behind the tab bar, as the composer it stands in for does.
-    val dockMerge = riffet.ui.app.LocalTabDockMerge.current
+    val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     val shape = dockMerge?.shape(style.composerRadius) ?: RoundedCornerShape(style.composerRadius)
     Column(
         Modifier.fillMaxWidth()

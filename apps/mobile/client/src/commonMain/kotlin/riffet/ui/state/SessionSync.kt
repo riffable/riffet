@@ -1,7 +1,5 @@
 package riffet.ui.state
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -27,41 +25,27 @@ import riffet.cache.CachedTimeline
 import riffet.cache.MAIN_LANE
 import riffet.cache.SyncWindow
 import riffet.cache.TimelineCache
-import riffet.cache.TimelineSnapshot
 import riffet.contracts.NativeActivity
 import riffet.i18n.L10n
-import riffet.contracts.NativeContext
 import riffet.contracts.NativeHistoryState
 import riffet.contracts.Run
 import riffet.contracts.RunMetrics
-import riffet.contracts.RunState
 import riffet.contracts.Session
 import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SyncFrame
 import riffet.contracts.SyncLane
-import riffet.contracts.SyncMode
 import riffet.contracts.SessionOutputsSummary
 import riffet.contracts.SyncOutline
 import riffet.contracts.TimelinePage
 import riffet.contracts.TimelineRow
 import riffet.contracts.TurnOutlineV3
-import riffet.contracts.RiffetJson
-import riffet.core.PENDING_ROW_POS
-import riffet.core.StoredSubagent
-import riffet.core.SubagentTranscript
 import riffet.core.isActive
-import riffet.core.isSteer
-import riffet.core.isWithdrawn
 import riffet.core.TimelineItem
-import riffet.core.pendingUserItem
-import riffet.core.rowRun
 import riffet.core.timelineItem
-import riffet.core.timelineItemTime
 import riffet.core.userRowKey
 import riffet.shared.AppLog
 import riffet.shared.HEARTBEAT
 import riffet.shared.StreamConnection
-import riffet.shared.SyncCursor
 import riffet.shared.SyncRejectedException
 import riffet.shared.SyncServerTooOldException
 import riffet.shared.TimelineAnchor
@@ -74,7 +58,6 @@ import riffet.shared.sessionBlob
 import riffet.shared.syncStream
 import riffet.shared.syncTimeline
 import riffet.ui.composer.OutboxEntry
-import riffet.ui.timeline.instantMillis
 
 /** The open conversation's turns as hello and `outline` frames report them, oldest first. */
 data class SyncOutlineState(val turnCount: Long, val turns: List<TurnOutlineV3>)
@@ -143,6 +126,7 @@ internal class SessionSync(
 ) {
     private var main: MainLane? = null
     private var streamJob: Job? = null
+    private var currentDial: SyncDial? = null
     private var connectionJob: Job? = null
     private var pageJob: Job? = null
     private var saveJob: Job? = null
@@ -242,7 +226,7 @@ internal class SessionSync(
             coroutineContext.ensureActive()
             if (core.value.dial != token || main !== lane) return@launch
             streamJob = coroutineContext[Job]
-            val first = if (redial) null else {
+            val first = if (lane.restored) null else {
                 traceAsyncBegin("riffet.open.restore", token)
                 try {
                     restoreAndPublish(token, lane)
@@ -286,7 +270,13 @@ internal class SessionSync(
         _liveActivities.value = emptyList()
     }
 
+    /** Skip only the current transport backoff. A dial already on the wire keeps its queue. */
+    fun wake() {
+        currentDial?.wake()
+    }
+
     private fun stopStream() {
+        currentDial = null
         streamJob?.cancel()
         streamJob = null
         connectionJob?.cancel()
@@ -315,7 +305,10 @@ internal class SessionSync(
                 val first = if (stored != null || hooks.unauthenticated.value || _serverTooOld.value) null
                     else SyncDial(subscription, api.syncStream(lane.sessionId, MAIN_LANE, window, lane.rows.applied), background)
                 val built = buildLocked(lane)
-                withContext(owner) { commitLocked(token, lane, built, stored = stored) }
+                withContext(owner) {
+                    lane.restored = true
+                    commitLocked(token, lane, built, stored = stored)
+                }
                 first
             }
         }
@@ -335,7 +328,10 @@ internal class SessionSync(
             // a delta or a snapshot, as after any reconnect.
             redialOnOverflow { redial ->
                 val dial = if (!redial && first != null) first else {
-                    val cursor = lock.withLock { lane.rows.applied }
+                    val cursor = lock.withLock {
+                        if (lane.pendingPublication) publishLocked(token, lane)
+                        lane.rows.applied
+                    }
                     if (redial) log("sync overflow ${lane.sessionId} resuming from $cursor")
                     SyncDial(this, api.syncStream(lane.sessionId, MAIN_LANE, window, cursor), background)
                 }
@@ -344,11 +340,6 @@ internal class SessionSync(
                     // A redial after an overflow is not a lost connection: the lane stays as it was until the new one is live.
                     val states = if (redial) dial.connection.dropWhile { it is StreamConnection.Connecting } else dial.connection
                     states.collect { state ->
-                        when (state) {
-                            is StreamConnection.Live -> hooks.reached()
-                            is StreamConnection.Reconnecting -> hooks.failed()
-                            is StreamConnection.Connecting -> Unit
-                        }
                         core.reduceDial(token) { current ->
                             val next = current.copy(
                                 connection = when (state) {
@@ -359,9 +350,26 @@ internal class SessionSync(
                             )
                             if (state !is StreamConnection.Live) next.withoutLiveStatus() else next
                         }
+                        // Recovery can synchronously wake the store. Publish the state first.
+                        when (state) {
+                            is StreamConnection.Live -> hooks.reached()
+                            is StreamConnection.Reconnecting -> hooks.failed()
+                            is StreamConnection.Connecting -> Unit
+                        }
                     }
                 }
-                val overflowed = dial.consume { handle(token, lane, it) }
+                currentDial = dial
+                val overflowed = try {
+                    dial.consume(onMetrics = { updates ->
+                        if (core.value.dial == token && main === lane) {
+                            hooks.liveMetrics.update { held ->
+                                if (updates.all { (key, value) -> held[key] == value }) held else held + updates
+                            }
+                        }
+                    }) { handle(token, lane, it) }
+                } finally {
+                    if (currentDial === dial) currentDial = null
+                }
                 if (overflowed) core.reduceDial(token) { it.withoutLiveStatus() }
                 overflowed
             }
@@ -435,7 +443,7 @@ internal class SessionSync(
             is SyncFrame.Snapshot -> {
                 lock.withLock {
                     val built = withContext(background) {
-                        if (lane.rows.snapshot(frame)) buildLocked(lane) else null
+                        if (lane.rows.snapshot(frame)) buildReceived(lane) else null
                     } ?: return
                     commitLocked(token, lane, built)
                 }
@@ -445,9 +453,14 @@ internal class SessionSync(
                 frame.upserts.filter { (it.body as? TimelineRow.Body.Assistant)?.phase == TimelineRow.Phase.FINAL_ANSWER }.forEach { row ->
                     log("sync final answer ${lane.sessionId} seq=${row.seq} chars=${(row.body as TimelineRow.Body.Assistant).text.length}")
                 }
-                val (changed, caught) = lock.withLock { withContext(background) { lane.rows.rows(frame) to lane.rows.caughtUp } }
-                if (changed) publish(token, lane)
-                if (caught && core.value.cachedAt != null) caughtUp(token, lane) else if (changed) scheduleSave(lane)
+                lock.withLock {
+                    val built = withContext(background) {
+                        if (lane.rows.rows(frame)) buildReceived(lane) else null
+                    }
+                    if (built != null) commitLocked(token, lane, built)
+                    if (lane.rows.caughtUp && core.value.cachedAt != null) caughtUp(token, lane)
+                    else if (built != null) scheduleSave(lane)
+                }
             }
             is SyncFrame.Reset -> {
                 // Reset invalidates an observation even if the generation or dialog contents repeat.
@@ -486,12 +499,7 @@ internal class SessionSync(
                 core.reduceDial(token) { it.copy(context = measuredContext(it.selected, it.sessionId, frame.context)) }
                 scheduleSave(lane)
             }
-            is SyncFrame.Metrics -> {
-                // A turn typed in the CLI has no Run; its receipt names it, as the presenter looks it up.
-                val runId = frame.runId ?: frame.nativeMessageId?.let { "native:$it" }
-                val aggregate = frame.run
-                if (runId != null && aggregate != null) hooks.liveMetrics.update { it + (runId to aggregate) }
-            }
+            is SyncFrame.Metrics -> Unit // Folded by SyncDial before the next ordered frame.
             is SyncFrame.SessionUpdate -> hooks.applySession(frame.session)
             is SyncFrame.Control -> {
                 val previous = core.value.control?.stops
@@ -542,6 +550,11 @@ internal class SessionSync(
         commitLocked(token, lane, built, requested)
     }
 
+    private fun buildReceived(lane: MainLane): LaneBuild {
+        lane.pendingPublication = true
+        return buildLocked(lane)
+    }
+
     private fun buildLocked(lane: MainLane): LaneBuild {
         val state = core.value
         val receiptKey = state.createdReceipts[lane.sessionId]?.let(::userRowKey)
@@ -552,6 +565,7 @@ internal class SessionSync(
         token: Int, lane: MainLane, built: LaneBuild, requested: Boolean = false, stored: CachedTimeline? = null,
     ) {
         if (core.value.dial != token || main !== lane) return
+        lane.pendingPublication = false
         val meta = stored?.meta
         if (meta != null) {
             meta.outline?.let { _outline.value = SyncOutlineState(it.turnCount, it.turns) }
@@ -930,489 +944,6 @@ internal class SessionSync(
         is SyncFrame.Unknown -> "Unknown ${frame.type}"
         else -> frame::class.simpleName.orEmpty()
     }
-}
-
-/** A built item and what it was built from: the same row instance and Run build the same item. */
-private class CachedItem(val row: TimelineRow?, val run: Run?, val item: TimelineItem)
-
-/** One built timeline, carried out of the background build. */
-private class LaneBuild(
-    val timeline: List<TimelineItem>,
-    val history: NativeHistoryState?,
-    val hasAfter: Boolean,
-    val truncated: Map<String, Long>,
-    val subagents: List<StoredSubagent>,
-)
-
-/** The open conversation's main lane: its rows, and the items built from them. */
-private class MainLane(val sessionId: String, window: SyncWindow) {
-    val rows = LaneRows(window)
-    val writeLock = Mutex()
-    /** Latest live control generation; the resident window can temporarily belong to an older one. */
-    var interactionGeneration: String? = null
-
-    /** Full rows fetched for truncated ones, kept while the row's seq is the one they were fetched for. */
-    val expanded = HashMap<String, TimelineRow>()
-    private var items = HashMap<String, CachedItem>()
-    private var subagents: List<StoredSubagent> = emptyList()
-    /**
-     * Local non-steer sends (and a newly created session's opening receipt) drawn before the
-     * server's `user` row landed. Each key records the generation it started under and stays pinned
-     * until the data plane covers it (`covered`), rather than guessing from `Run` delivery / `nativeMessageId`.
-     */
-    private val handoffGenerations = HashMap<String, String?>()
-    private var seededReceiptKey: String? = null
-
-    fun build(runs: List<Run>, receiptKey: String? = null): LaneBuild {
-        val byId = runs.associateBy { it.id }
-        val byCommand = runs.filter { it.commandId.isNotEmpty() }.associateBy { it.commandId }
-        val window = rows.window
-        val failedRunIds = HashSet<String>()
-        val failedTurnIds = HashSet<String>()
-        for (row in window.list) {
-            if (row.body !is TimelineRow.Body.Status || row.event.type != "run_failed") continue
-            row.runId?.let(failedRunIds::add)
-            row.event.runId?.let(failedRunIds::add)
-            row.event.nativeTurnId?.let(failedTurnIds::add)
-        }
-        fun failureShown(run: Run?): Boolean = failureShown(run, failedRunIds, failedTurnIds)
-        val timeline = ArrayList<TimelineItem>(window.size + 2)
-        val cached = HashMap<String, CachedItem>(window.size)
-        val covered = HashSet<String>()
-        val truncated = LinkedHashMap<String, Long>()
-        val children = ArrayList<StoredSubagent>()
-        for (held in window.list) {
-            val full = expanded[held.key]?.takeIf { it.seq == held.seq }
-            val row = full ?: held
-            val run = rowRun(row, byId, byCommand)
-            val previous = items[row.key]
-            val shown = failureShown(run)
-            val item = if (previous != null && previous.row === row && previous.run == run &&
-                ((previous.item as? TimelineItem.User)?.failureShown ?: false) == shown) previous.item
-            else timelineItem(row, sessionId, run, shown)
-            if (item != null) {
-                timeline += item
-                cached[row.key] = CachedItem(row, run, item)
-            }
-            if (row.body is TimelineRow.Body.User) {
-                covered += row.key
-                row.runId?.let(covered::add)
-            }
-            if (full == null) held.truncated?.let { truncated[held.key] = it.bytes }
-            (row.body as? TimelineRow.Body.Tool)?.subagent?.let { child ->
-                val toolCallId = child.lane.removePrefix("sub:").ifEmpty { return@let }
-                children += StoredSubagent(
-                    toolCallId,
-                    SubagentTranscript(
-                        agentId = child.agentId,
-                        subagentType = child.subagentType,
-                        title = child.title,
-                        model = child.model,
-                        events = emptyList(),
-                        running = child.running,
-                        status = child.status,
-                        turnId = child.turnId,
-                        startedAt = child.startedAt,
-                        endedAt = child.endedAt,
-                    ),
-                )
-            }
-        }
-        expanded.keys.retainAll { key -> window.row(key)?.let { expanded[key]?.seq == it.seq } == true }
-        val generation = window.generation
-        if (receiptKey != null && receiptKey != seededReceiptKey) {
-            seededReceiptKey = receiptKey
-            if (receiptKey !in handoffGenerations) handoffGenerations[receiptKey] = generation
-        }
-        for (run in runs) {
-            if (run.native?.fingerprint == "client-pending" && !run.isSteer()) {
-                val key = userRowKey(run)
-                if (key !in handoffGenerations) handoffGenerations[key] = generation
-            }
-        }
-        if (handoffGenerations.isNotEmpty()) {
-            val byKey = HashMap<String, Run>(runs.size)
-            for (run in runs) {
-                val key = userRowKey(run)
-                val prior = byKey[key]
-                if (prior == null || prior.native?.fingerprint == "client-pending") byKey[key] = run
-            }
-            val oldestPlacedAt = if (window.hasBefore && !window.hasAfter) {
-                window.list.firstOrNull { it.pos < PENDING_ROW_POS }?.let { instantMillis(it.event.createdAt) }
-            } else null
-            val iterator = handoffGenerations.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                val key = entry.key
-                val run = byKey[key]
-                if (run == null || key in covered || run.id in covered) {
-                    iterator.remove()
-                    continue
-                }
-                if (entry.value == null && generation != null) entry.setValue(generation)
-                if (run.native?.fingerprint == "client-pending") continue
-                if (run.isSteer() || run.isWithdrawn()) {
-                    iterator.remove()
-                    continue
-                }
-                val terminal = run.isHandoffTerminal()
-                if (!terminal) continue
-                val superseded = entry.value != null && generation != null && entry.value != generation
-                val runAt = instantMillis(run.createdAt)
-                val scrolledAboveWindow = oldestPlacedAt != null && runAt != null && runAt < oldestPlacedAt
-                if (superseded || scrolledAboveWindow) iterator.remove()
-            }
-        }
-        // Locate each missing send against the same server page, before adding any local rows.
-        val insertions = mutableMapOf<Int, MutableList<TimelineItem>>()
-        for (run in runs) {
-            val key = userRowKey(run)
-            if (key in covered || run.id in covered) continue
-            val awaitingHandoff = key in handoffGenerations && !window.hasAfter
-            if (!awaitingHandoff && !needsLocalRow(run)) continue
-            val index = localRowIndex(run, timeline, window, awaitingHandoff) ?: continue
-            val previous = items[key]
-            val shown = failureShown(run)
-            val item = if (previous != null && previous.row == null && previous.run == run &&
-                (previous.item as? TimelineItem.User)?.failureShown == shown) previous.item
-            else pendingUserItem(run).copy(failureShown = shown)
-            insertions.getOrPut(index) { mutableListOf() }.add(item)
-            cached[key] = CachedItem(null, run, item)
-        }
-        for (index in insertions.keys.sortedDescending()) {
-            val group = insertions.getValue(index)
-            if (group.size > 1) group.sortBy { instantMillis(it.event.createdAt) ?: Long.MAX_VALUE }
-            timeline.addAll(index, group)
-        }
-        items = cached
-        if (children != subagents) subagents = children
-        val history = generation?.let {
-            NativeHistoryState(it, cursor = window.firstPos?.takeIf { window.hasBefore }?.let { pos -> "pos:$pos" }, hasMore = window.hasBefore)
-        }
-        return LaneBuild(timeline, history, window.hasAfter, truncated, subagents)
-    }
-}
-
-/**
- * One lane's rows as its frames leave them: the window, the lane seq the window is current to
- * ([applied], what the device copy resumes from), a snapshot being received, and whether a delta has
- * reached the head the hello named.
- */
-internal class LaneRows(cap: SyncWindow) {
-    val window = RowWindow(cap)
-    var applied: SyncCursor? = null
-        private set
-    private var parts: MutableList<TimelineRow>? = null
-    private var head: Long? = null
-    var caughtUp = false
-        private set
-
-    fun restore(stored: CachedTimeline) {
-        val meta = stored.meta
-        window.install(meta.generation, stored.rows, meta.hasBefore, meta.hasAfter, stored.sizes)
-        window.drain()
-        applied = meta.lastSeq?.let { SyncCursor(meta.generation, it) }
-    }
-
-    /** True when the hello says the window is already at the head. */
-    fun hello(frame: SyncFrame.Hello): Boolean {
-        val resumed = frame.mode == SyncMode.DELTA && applied?.generation == frame.generation
-        if (!resumed) {
-            applied = null
-            parts = mutableListOf()
-            caughtUp = false
-            head = null
-            return false
-        }
-        // A snapshot cut short by a redial is not resumed by a delta.
-        parts = null
-        head = frame.headSeq
-        caughtUp = (applied?.seq ?: -1) >= frame.headSeq
-        return caughtUp
-    }
-
-    /** True once a snapshot is complete and has replaced the window. */
-    fun snapshot(frame: SyncFrame.Snapshot): Boolean {
-        val received = parts ?: mutableListOf<TimelineRow>().also { parts = it }
-        received += frame.rows
-        if (!frame.final) return false
-        window.install(frame.generation, received, frame.hasBefore)
-        applied = SyncCursor(frame.generation, frame.asOfSeq)
-        parts = null
-        head = null
-        caughtUp = true
-        return true
-    }
-
-    /** True when the frame changed the window. */
-    fun rows(frame: SyncFrame.Rows): Boolean {
-        val changed = window.apply(frame.upserts, frame.deletes.orEmpty())
-        applied = SyncCursor(frame.generation, frame.to)
-        head?.let { if (frame.to >= it) caughtUp = true }
-        return changed
-    }
-
-    fun reset() {
-        applied = null
-        parts = mutableListOf()
-        head = null
-        caughtUp = false
-    }
-
-    /** The server went quiet after a hello: nothing more is coming, whatever the head said. */
-    fun heartbeat(): Boolean {
-        if (parts != null || caughtUp) return false
-        caughtUp = true
-        return true
-    }
-
-    /** A dial after this asks for a fresh snapshot. */
-    fun forgetCursor() {
-        applied = null
-    }
-
-    /** Applies a page; false when it belongs to another generation (the stream's reset will follow). */
-    fun page(anchor: TimelineAnchor, page: TimelinePage): Boolean {
-        if (page.generation != window.generation) return false
-        when (anchor) {
-            TimelineAnchor.BEFORE -> window.prepend(page.rows, page.hasBefore)
-            TimelineAnchor.FROM -> window.appendPage(page.rows, page.hasAfter)
-            TimelineAnchor.AROUND -> window.around(page.generation, page.rows, page.hasBefore, page.hasAfter)
-        }
-        return true
-    }
-
-    /** What the device stores of this lane: not resumable while the window is away from the head. */
-    fun capture(sessionId: String, context: NativeContext?, activity: String?, outline: SyncOutline?, synced: Boolean): TimelineSnapshot? {
-        val generation = window.generation ?: return null
-        val (changed, deleted) = window.drain()
-        val seq = applied?.takeIf { it.generation == generation && !window.hasAfter && parts == null }?.seq
-        return TimelineSnapshot(
-            sessionId = sessionId,
-            lane = MAIN_LANE,
-            generation = generation,
-            lastSeq = seq,
-            hasBefore = window.hasBefore,
-            hasAfter = window.hasAfter,
-            rows = window.list,
-            changed = changed,
-            deleted = deleted,
-            context = context,
-            activity = activity,
-            outline = outline,
-            synced = synced,
-            sizes = window.sizes(),
-        )
-    }
-}
-
-/**
- * A lane's rows in `pos` order, capped at [cap], with what changed since the last [drain] (null
- * when the whole window was replaced). Rows past the end are not taken while [hasAfter].
- */
-internal class RowWindow(private val cap: SyncWindow) {
-    var generation: String? = null
-        private set
-    var hasBefore = false
-        private set
-    var hasAfter = false
-        private set
-    var list: List<TimelineRow> = emptyList()
-        private set
-    private val byKey = HashMap<String, TimelineRow>()
-    private val sizes = HashMap<String, Int>()
-    private var bytes = 0L
-    private var changed: MutableSet<String>? = mutableSetOf()
-    private val deleted = mutableSetOf<String>()
-
-    val size: Int get() = list.size
-
-    /** The oldest real row; pending rows sit after all of them. */
-    val firstPos: Long? get() = list.firstOrNull { it.pos < PENDING_ROW_POS }?.pos
-    val lastPos: Long? get() = list.lastOrNull { it.pos < PENDING_ROW_POS }?.pos
-
-    fun row(key: String): TimelineRow? = byKey[key]
-
-    /** [sizes], when given, are [rows]' wire sizes in order (the device copy read them off its log), so none is encoded again. */
-    fun install(generation: String, rows: List<TimelineRow>, hasBefore: Boolean, hasAfter: Boolean = false, sizes: List<Int>? = null) {
-        this.generation = generation
-        this.hasBefore = hasBefore
-        this.hasAfter = hasAfter
-        byKey.clear()
-        this.sizes.clear()
-        bytes = 0
-        val known = sizes?.takeIf { it.size == rows.size }
-        rows.forEachIndexed { index, row -> put(row, known?.get(index)) }
-        list = byKey.values.sortedWith(ORDER)
-        changed = null
-        deleted.clear()
-        trimOldest()
-    }
-
-    /** A `rows` frame; true when the window changed. */
-    fun apply(upserts: List<TimelineRow>, deletes: List<String>): Boolean {
-        // A row outside the held range belongs to rows not held: before the window's start while
-        // older rows exist, or past its end while away from the head. A held row that moved there
-        // leaves, so the window's edges stay the paging cursors; the page that reaches it brings it back.
-        val start = if (hasBefore) firstPos else null
-        val end = if (hasAfter) lastPos else null
-        var reorder = false
-        var any = false
-        for (row in upserts) {
-            val held = byKey[row.key]
-            if ((start != null && row.pos < start) || (end != null && row.pos > end)) {
-                if (held != null && remove(row.key)) any = true
-                continue
-            }
-            if (held == null || held.pos != row.pos) reorder = true
-            put(row)
-            changed?.add(row.key)
-            deleted -= row.key
-            any = true
-        }
-        for (key in deletes) if (remove(key)) any = true
-        if (!any) return false
-        list = if (reorder) byKey.values.sortedWith(ORDER) else list.mapNotNull { byKey[it.key] }
-        if (!hasAfter) trimOldest()
-        return true
-    }
-
-    /** Older rows paged in; past the cap the newest go and the window is away from the head. */
-    fun prepend(rows: List<TimelineRow>, hasBefore: Boolean) {
-        for (row in rows) if (row.key !in byKey) {
-            put(row)
-            changed?.add(row.key)
-        }
-        this.hasBefore = hasBefore
-        list = byKey.values.sortedWith(ORDER)
-        while (list.size > 1 && (list.size > cap.rows || bytes > cap.bytes)) {
-            hasAfter = true
-            drop(list.last().key)
-            list = list.dropLast(1)
-        }
-    }
-
-    /** Newer rows paged in while away from the head; past the cap the oldest go. */
-    fun appendPage(rows: List<TimelineRow>, hasAfter: Boolean) {
-        for (row in rows) {
-            put(newest(row))
-            changed?.add(row.key)
-        }
-        this.hasAfter = hasAfter
-        list = byKey.values.sortedWith(ORDER)
-        trimOldest()
-    }
-
-    /** The rows around a jump; a row the stream already brought further keeps that version. */
-    fun around(generation: String, rows: List<TimelineRow>, hasBefore: Boolean, hasAfter: Boolean) =
-        install(generation, rows.map(::newest), hasBefore, hasAfter)
-
-    /** A page is read apart from the stream: a version of a row it already brought is not taken back. */
-    private fun newest(row: TimelineRow): TimelineRow = byKey[row.key]?.takeIf { it.seq > row.seq } ?: row
-
-    /** What changed since the previous call; null keys mean the whole window was replaced. */
-    fun drain(): Pair<Set<String>?, Set<String>> {
-        val result = changed?.toSet() to deleted.toSet()
-        changed = mutableSetOf()
-        deleted.clear()
-        return result
-    }
-
-    /** The next save rewrites the stored copy whole, e.g. after a failed write. */
-    fun markRewrite() {
-        changed = null
-        deleted.clear()
-    }
-
-    private fun trimOldest() {
-        var cut = 0
-        while (list.size - cut > 1 && (list.size - cut > cap.rows || bytes > cap.bytes)) {
-            drop(list[cut].key)
-            cut += 1
-        }
-        if (cut > 0) {
-            hasBefore = true
-            list = list.subList(cut, list.size).toList()
-        }
-    }
-
-    /** Every held row's wire size by key, for the device copy to cap and write without encoding them again. */
-    fun sizes(): Map<String, Int> = HashMap(sizes)
-
-    private fun put(row: TimelineRow, known: Int? = null) {
-        sizes.remove(row.key)?.let { bytes -= it }
-        val size = known ?: rowBytes(row)
-        sizes[row.key] = size
-        bytes += size
-        byKey[row.key] = row
-    }
-
-    private fun remove(key: String): Boolean {
-        if (byKey.remove(key) == null) return false
-        sizes.remove(key)?.let { bytes -= it }
-        changed?.remove(key)
-        deleted += key
-        return true
-    }
-
-    private fun drop(key: String) {
-        remove(key)
-    }
-
-    private companion object {
-        /** By position; pending rows share one, and keep the order they were sent in. */
-        val ORDER = compareBy<TimelineRow> { it.pos }.thenBy { it.event.createdAt }
-    }
-}
-
-/** A row's size as the wire carries it: what the window's byte cap counts. */
-private fun rowBytes(row: TimelineRow): Int = RiffetJson.instance.encodeToString(TimelineRow.serializer(), row).encodeToByteArray().size
-
-
-/** Server positions order the page. A provisional send can only choose a gap between those rows. */
-private fun localRowIndex(run: Run, page: List<TimelineItem>, window: RowWindow, awaitingHandoff: Boolean = false): Int? {
-    val queued = !run.isSteer() && (run.isActive() || (awaitingHandoff && run.native?.fingerprint != "client-pending"))
-    if (queued && window.hasAfter) return null
-    val at = instantMillis(run.createdAt) ?: return page.size.takeUnless { window.hasAfter }
-    // In-flight prompts wait behind the current turn, including output written after they were sent.
-    val start = if (queued) page.indexOfLast { it.event.sequence < PENDING_ROW_POS } + 1 else 0
-    val index = (start until page.size).firstOrNull { i ->
-        (instantMillis(timelineItemTime(page[i])) ?: Long.MIN_VALUE) > at
-    } ?: page.size
-    // A device-only outbox entry or one awaiting its server row has no server row to page back to.
-    if (!window.hasAfter && (awaitingHandoff || run.native?.fingerprint == "client-pending")) return index
-    if (!queued && index == 0 && window.hasBefore) {
-        val first = instantMillis(page.firstOrNull()?.event?.createdAt)
-        if (first == null || at < first) return null
-    }
-    if (index == page.size && window.hasAfter) {
-        val last = instantMillis(page.lastOrNull()?.let(::timelineItemTime))
-        if (last == null || at > last) return null
-    }
-    return index
-}
-
-/** [row] with the full content of its blob: the whole row when the blob is one, else its full text. */
-internal fun expandedRow(row: TimelineRow, blob: String): TimelineRow? {
-    // A whole row's blob is the server's row content, which carries no `seq` or `rev`: those
-    // belong to the lane, so the held row lends them. Without them no tool row could be expanded.
-    val whole = runCatching {
-        val content = RiffetJson.instance.parseToJsonElement(blob) as JsonObject
-        val placed = JsonObject(content + listOfNotNull(
-            ("seq" to JsonPrimitive(row.seq)).takeIf { "seq" !in content },
-            ("rev" to JsonPrimitive(row.rev)).takeIf { "rev" !in content },
-        ))
-        RiffetJson.instance.decodeFromJsonElement(TimelineRow.serializer(), placed)
-    }.getOrNull()
-    if (whole != null && whole.key == row.key && whole.body !is TimelineRow.Body.Unknown) return whole.copy(seq = row.seq, truncated = null)
-    val body = when (val held = row.body) {
-        is TimelineRow.Body.User -> held.copy(text = blob)
-        is TimelineRow.Body.Assistant -> held.copy(text = blob)
-        is TimelineRow.Body.Thought -> held.copy(text = blob)
-        is TimelineRow.Body.Status -> held.copy(text = blob)
-        else -> return null
-    }
-    return row.copy(body = body, truncated = null)
 }
 
 /** What the connection says once the server turns out not to speak sync v3 (docs/SYNC-V3.md, 下线 v2). */

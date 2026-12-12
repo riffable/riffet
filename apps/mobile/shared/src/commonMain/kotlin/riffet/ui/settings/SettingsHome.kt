@@ -1,7 +1,7 @@
 package riffet.ui.settings
 
 import androidx.compose.foundation.background
-import riffet.ui.app.LocalTabletSettingsDismiss
+import riffet.ui.page.LocalTabletSettingsDismiss
 import riffet.ui.design.LocalRiffetSurfaces
 
 import androidx.compose.foundation.ScrollState
@@ -57,12 +57,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
-import riffet.ui.app.LocalTabContentBottomPadding
-import riffet.ui.app.LocalTabMenu
-import riffet.ui.app.PageBarAction
-import riffet.ui.app.RiffetPageScaffold
-import riffet.ui.app.pageBackground
-import riffet.ui.app.pageColor
+import riffet.ui.page.LocalTabContentBottomPadding
+import riffet.ui.page.LocalTabMenu
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.pageBackground
+import riffet.ui.page.pageColor
 import riffet.ui.design.GroupedSurfaces
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.riffetMaterial

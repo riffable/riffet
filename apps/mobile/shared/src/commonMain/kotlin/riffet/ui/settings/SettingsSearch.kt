@@ -170,7 +170,7 @@ internal fun settingsSearchResults(query: String): List<SettingsSearchResult> {
     }.sortedBy { it.first }.map { it.second }
 }
 
-/** What the settings home's search ([riffet.ui.app.PageSearch], opened from the bar) finds. */
+/** What the settings home's search ([riffet.ui.page.PageSearch], opened from the bar) finds. */
 @Composable
 internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchEntry) -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics

@@ -521,8 +521,9 @@ class OpenedTimeline(
     val timeline: List<TimelineItem>,
     val transcriptRevision: Long,
     val hasNewerHistory: Boolean,
+    internal val epoch: Int = 0,
 ) {
-    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.sessionId == sessionId &&
+    override fun equals(other: Any?): Boolean = other is OpenedTimeline && other.epoch == epoch && other.sessionId == sessionId &&
         other.loaded == loaded && other.timeline === timeline && other.transcriptRevision == transcriptRevision &&
         other.hasNewerHistory == hasNewerHistory
 

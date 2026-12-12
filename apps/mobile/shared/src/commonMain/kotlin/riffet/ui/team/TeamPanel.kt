@@ -66,10 +66,10 @@ import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.PageBackHandler
+import riffet.ui.page.PageBackHandler
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.app.LocalTabletPanes
+import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveSwitcherWidth
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.design.MaterialRole

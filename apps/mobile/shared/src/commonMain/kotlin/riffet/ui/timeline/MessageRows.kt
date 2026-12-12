@@ -118,7 +118,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
     val blockage = controlStore?.blockage?.collectAsState()?.value
     val blockagePending = controlStore?.blockageActionPending?.collectAsState()?.value == true
     val controlConnection = controlStore?.connection?.collectAsState()?.value
-    val snackbar = riffet.ui.app.LocalRiffetSnackbar.current
+    val snackbar = riffet.ui.page.LocalRiffetSnackbar.current
     val messageRun = item.run
     val messageCheckBlockage = blockage?.takeIf { wait ->
         messageRun != null && wait.operation == "release_input" && wait.target?.runId == messageRun.id && wait.deadline == null &&

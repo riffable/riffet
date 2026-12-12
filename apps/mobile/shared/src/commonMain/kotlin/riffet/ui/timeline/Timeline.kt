@@ -7,7 +7,7 @@ import riffet.ui.design.RiffetMaterialSourceContent
 import riffet.ui.design.rememberListSettled
 import riffet.ui.preview.LocalListSettled
 import riffet.ui.theme.LocalPageActive
-import riffet.ui.app.plus
+import riffet.ui.page.plus
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -136,7 +136,7 @@ internal fun Timeline(
     follow: TimelineFollow = remember { TimelineFollow() },
     viewportHeld: Boolean = false,
 ) {
-    riffet.ui.app.TraceLifecycle("timeline")
+    riffet.ui.page.TraceLifecycle("timeline")
     val openedSession = LocalSessionReferenceStore.current?.openSession?.collectAsState()?.value
     val hiddenStoppedTurns = remember(layout, openedSession?.sessionId, openedSession?.control?.blockage) {
         unconfirmedStopTurns(layout, openedSession?.sessionId, openedSession?.control?.blockage)
@@ -438,7 +438,7 @@ internal fun Timeline(
     CompositionLocalProvider(LocalListSettled provides settled) {
     LazyColumn(
         state = state,
-        modifier = modifier.riffetMaterialSource(key = follow, enabled = riffet.ui.app.pageShowsGlass).nestedScroll(nestedDrag)
+        modifier = modifier.riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(nestedDrag)
             .pointerInput(nestedDrag) { with(nestedDrag) { clearOnRelease() } }
             .onPlaced { listPlace[0] = it },
         // Every tail state clears the composer's edge by the same small amount. A larger

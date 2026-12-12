@@ -5,9 +5,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import riffet.ui.app.LocalPageBack
-import riffet.ui.app.PageHost
-import riffet.ui.app.PageStack
+import riffet.ui.page.LocalPageBack
+import riffet.ui.page.PageHost
+import riffet.ui.page.PageStack
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
 import androidx.compose.foundation.text.KeyboardActions

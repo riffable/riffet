@@ -16,7 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
-import riffet.ui.app.PageBarAction
+import riffet.ui.page.PageBarAction
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.icons.RiffetIcons
