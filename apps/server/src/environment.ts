@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { expandHome, isExecutableFile, mergePath, nodeDirectories, pathEntries } from '../../../packages/plugin-api/src/kit/environment.js';
+import { inWsl, onWindowsDrive } from './wsl.js';
 
 export { expandHome, isExecutableFile, mergePath, nodeDirectories, pathEntries };
 
@@ -305,8 +306,14 @@ export async function resolveEnvironmentPath(options: ResolveOptions = {}): Prom
   const base = pathEntries(chosen.value);
   const additions = pathAdditions(env, options.home, options.executablePath);
   const added = additions.filter(entry => !base.includes(entry));
+  // Windows npm shims can shadow Linux CLIs even when they have no .exe extension.
+  // Keep Windows tools reachable for interop and respect an explicitly configured RIFFET_PATH.
+  const entries = [...base, ...added];
+  if (chosen.source !== 'explicit' && inWsl(env)) {
+    entries.sort((a, b) => Number(onWindowsDrive(a)) - Number(onWindowsDrive(b)));
+  }
   return {
-    value: mergePath([chosen.value, ...additions]),
+    value: mergePath(entries),
     source: chosen.source,
     added,
     ...(chosen.note ? { note: chosen.note } : {}),

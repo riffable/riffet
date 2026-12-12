@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { AGENT_PROCESS_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { isTempStateDir } from '../terminal/orphans.js';
 import { muxOriginLabel, probeTerminalHostSummary } from '../terminal/mux-bin.js';
+import { inWsl, wslHostPath } from '../wsl.js';
 import { createApp } from '../app.js';
 import { isServerProfileInput, parseIdleExitMs, resolveServerProfile, serverProfileBudget, type ServerProfileInput } from '../memory/profile.js';
 import { claimStateDirectory, StateDirectoryBusy } from '../compat.js';
@@ -48,6 +49,10 @@ export function configure(command: Command): Command {
     .option('--allow-host <hostname>', 'also accept this hostname; repeatable', collect)
     .option('--trust-network <cidr>', 'treat browsers on this network as encrypted (a VPN subnet); repeatable', collect)
     .option('--workspace <path>', 'add this directory as a project')
+    .hook('preAction', async action => {
+      const workspace = action.opts<LaunchOptions>().workspace;
+      if (workspace) action.setOptionValueWithSource('workspace', await wslHostPath(workspace), 'cli');
+    })
     .addOption(new Option('--profile <profile>', 'memory profile: full, lite, or auto').env('RIFFET_PROFILE').default('full'))
     .addOption(new Option('--idle-exit <duration>', 'stop after being idle for this duration (e.g. 30m, 2h, 0 to disable)').env('RIFFET_IDLE_EXIT'))
     .addOption(new Option('--mdns', 'advertise on the local network').hideHelp())
@@ -508,9 +513,11 @@ export async function open(options: LaunchOptions, command: Command): Promise<vo
   const running = await active(dir);
   const record = running ?? await start(resolveLaunchOptions(options, command, savedLaunchArgs(dir)));
   const url = serverUrl(record) + '/';
-  const opener = process.platform === 'darwin' ? 'open' : process.platform === 'linux' ? 'xdg-open' : undefined;
-  const result = opener ? spawnSync(opener, [url], { stdio: 'ignore' }) : undefined;
-  if (!result || result.error || result.status !== 0) throw new CliError(`Could not open a browser; visit ${out.url(url)}`);
+  const launch = (file: string, ...args: string[]) => spawnSync(file, [...args, url], { stdio: 'ignore' }).status === 0;
+  // Pass the address as one argument. No shell, login token or Windows-side server.
+  const opened = process.platform === 'darwin' ? launch('open')
+    : process.platform === 'linux' && ((inWsl() && launch('rundll32.exe', 'url.dll,FileProtocolHandler')) || launch('xdg-open'));
+  if (!opened) throw new CliError(`Could not open a browser; visit ${out.url(url)}`);
   if (running) process.stdout.write(`${out.ok(MARK.running)} Opened ${out.url(url)} ${out.dim(`· running ${duration(Date.now() - Date.parse(running.startedAt))}`)}\n`);
   else note(`Opened ${err.url(url)}`);
 }

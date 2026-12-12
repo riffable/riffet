@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { SERVER_BUDGET, type MachineReport, type NativeBackendId } from '../../../packages/contracts/src/index.js';
 export type { MachineReport };
 import { type DoctorCheck, type DoctorStatus } from '@riffet/plugin-api';
-import { detectTailscale, tmuxTooOld } from '@riffet/plugin-api/kit';
+import { detectTailscale, resolveCliExecutable, tmuxTooOld } from '@riffet/plugin-api/kit';
 import { CLAUDE_CLI_VERSIONS } from './backends/claude/index.js';
 import { codexFlavor, traexFlavor } from './backends/codex/flavors.js';
 import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
@@ -19,6 +19,7 @@ import { runProcess } from './git/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { TMUX_MIN_VERSION } from './terminal/control.js';
 import { isMuxSourceCheckout, muxOriginLabel, preferredTerminalHost, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
+import { inWsl, onWindowsDrive } from './wsl.js';
 import { BUNDLED_NODE } from './version.js';
 import { PluginRegistry } from './plugins/registry.js';
 import type { SettingsService } from './settings/index.js';
@@ -166,7 +167,12 @@ async function backendChecks(settings: SettingsService): Promise<Array<DoctorChe
     try {
       for (const profile of settings.getNativeBackendProfiles(id as NativeBackendId).profiles) if (profile.executable?.trim()) commands.push(profile.executable.trim());
     } catch { note = '; saved profiles could not be read'; }
-    return cliCheck({ id, name: backend.label, commands, note, install: backend.install, versions: backend.versions, readVersion });
+    return cliCheck({
+      id, name: backend.label, commands, note, install: backend.install, versions: backend.versions, readVersion,
+      blocked: where => inWsl() && onWindowsDrive(where)
+        ? { detail: `${where} · on a Windows drive`, fix: 'Install and sign in to the Linux CLI inside this distribution, or set the profile executable.' }
+        : undefined,
+    });
   }));
 }
 
@@ -344,6 +350,22 @@ export function runtimeTerminalChecks(input: {
   return checks;
 }
 
+function wslChecks(): DoctorCheck[] {
+  if (!inWsl()) return [];
+  const distro = process.env.WSL_DISTRO_NAME || 'Linux';
+  // The browser launcher and npm update run bare commands, without Agent install-directory fallbacks.
+  const checks: DoctorCheck[] = [resolveCliExecutable({ command: 'rundll32.exe' }).source === 'path'
+    ? { id: 'wsl', label: 'WSL', status: 'ok', detail: distro }
+    : { id: 'wsl', label: 'WSL', status: 'warn', detail: `${distro} · Windows browser launcher not found`,
+        fix: 'Run `riffet start` and open the address printed by `riffet url` in Windows.' }];
+  const npm = resolveCliExecutable({ command: 'npm' });
+  if (npm.source === 'path' && onWindowsDrive(npm.executable)) {
+    checks.push({ id: 'wsl:npm', label: 'npm', status: 'warn', detail: `${npm.executable} · on a Windows drive`,
+      fix: 'Use Linux Node.js and npm in this distribution before running `riffet update`.' });
+  }
+  return checks;
+}
+
 export interface DoctorSection { title: 'Runtime' | 'Agents' | 'Server' | 'Storage' | 'Plugins'; checks: DoctorCheck[] }
 
 /**
@@ -360,10 +382,10 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...terminalChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), ...terminalChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
-      ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: 'Install and sign in to at least one of the CLIs above.' }],
+      ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],
     ]) },
     { title: 'Server' as const, checks: [await portCheck(input.host, input.port, input.daemon), await stateDirCheck(input.stateDir), crashHistoryCheck(input.stateDir)] },
     { title: 'Storage' as const, checks: await storageChecks(input.stateDir) },

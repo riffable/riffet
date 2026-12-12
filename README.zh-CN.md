@@ -56,6 +56,8 @@ Riffet 选择直接对接各厂商最完整的一等接口：**Codex** 直连原
 
 ## 快速开始
 
+**Windows** · 已有服务器时直接用浏览器连接。本机运行请用 [WSL 2 安装指南](docs/guide/wsl.md)，在 Ubuntu 里安装，可添加 Windows 开始菜单快捷方式。
+
 需要 macOS 或 Linux、Node.js 22.21+，并在主机上安装和登录 **Claude Code** 或 **Codex**（默认使用内置终端宿主 `riffet-mux`，无预编译产物时自动回退至 `tmux 3.2+`）。
 
 ```bash

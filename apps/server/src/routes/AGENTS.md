@@ -44,6 +44,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 排障
 
+- WSL 的项目目录在目标服务器用 `wslHostPath` 转换后再取真实路径。仅在添加项目、浏览宿主目录与收藏宿主目录时转换，项目内相对路径仍走原有边界检查。
 - 旧客户端整页报错或看不到会话：确认请求头 `CLIENT_FEATURES_HEADER`，再看 `apps/server/src/native/client-features.ts#sessionVisibleToClient`；多半是新 Agent 没进过滤。
 - 令牌模式下被拒、反向代理后无法登录：`apps/server/src/auth.ts#proxiedRequest` 与 `apps/server/src/routes/auth.ts` 里的 Host 校验，错误码在响应体的 `code` 上。
 - 手机换地址后找不到服务：`POST /api/devices/prove`（`apps/server/src/routes/devices.ts`），以及配对二维码里的 `hosts`（`apps/server/src/routes/auth.ts`）。
